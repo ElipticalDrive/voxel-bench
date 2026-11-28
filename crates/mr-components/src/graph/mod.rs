@@ -1228,7 +1228,7 @@ mod tests {
         bind(&mut g, "shadow", "wk");
         g.validate().unwrap();
         // Reasons: geometry without acceleration structures, two of them, mesh shadows of the
-        // face drawer, a CPU-only storage on the GPU (its capabilities checked first).
+        // face drawer (accepted now), a CPU-only storage on the GPU (its capabilities checked first).
         let mut g = of("raycast-gpu");
         g.nodes
             .insert("pts".into(), Node::new(Role::Geometry, "points"));
@@ -1254,8 +1254,8 @@ mod tests {
             .unwrap()
             .inputs
             .insert("shadow".into(), "rq".into());
-        let e = g.validate().unwrap_err();
-        assert!(e.contains("`meshes`.shadow → `rq`: the gpu executor (for this shape) reads `refloor`, `incremental`, ") && e.ends_with("here, not `rayquery`"), "{e}");
+        // Accepted since the meshes' shadow site may be any GPU kernel (2026-11-28).
+        g.validate().unwrap();
         let mut g = of("raycast-gpu");
         g.nodes
             .insert("st".into(), Node::new(Role::Storage, "palette"));

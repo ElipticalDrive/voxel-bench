@@ -593,7 +593,10 @@ environment = { sun_direction = [1.0, -0.15, 0.3] }
 meshes = [{ shape = "box", position = [0, 26, 0], scale = 2, count = 80, spread = [30, 8, 30], seed = 2 }]"#;
     let rq = r#"{ node = "meshes", input = "shadow", from = { role = "traversal", component = "rayquery" } }, { node = "traversal", input = "geometry", from = "geometry" }"#;
     let gbuffer = r#"{ node = "draw", component = "gbuffer" }"#;
-    for (i, (plain, edits)) in [(String::new(), rq.to_string()), (gbuffer.to_string(), format!("{rq}, {gbuffer}"))].iter().enumerate() {
+    // The ray queries over a geometry node of their own (greedy, as the drawn one: the same
+    // blocks, the same image).
+    let own = r#"{ node = "meshes", input = "shadow", from = { role = "traversal", component = "rayquery" } }, { node = "traversal", input = "geometry", from = { role = "geometry", component = "greedy" } }"#;
+    for (i, (plain, edits)) in [(String::new(), rq.to_string()), (gbuffer.to_string(), format!("{rq}, {gbuffer}")), (String::new(), own.to_string())].iter().enumerate() {
         let (a, b) = (format!("meshes-rq-shadow-{i}-plain"), format!("meshes-rq-shadow-{i}"));
         let (ok, log) = launch_in(&a, "raster-gpu", plain, HILLS, MODES);
         assert!(ok, "[{plain}]: {log}");
