@@ -658,8 +658,10 @@ mod nodes {
 
     /// The nodes of `g`'s passes on the casters' GPU, in frame order.
     pub(super) fn of<C: Cast + 'static>(g: &graph::Checked) -> anyhow::Result<Vec<crate::exec::Pass<Raycast<C>>>> {
-        crate::exec::passes(g, crate::home_slot(g), |role| -> Option<Box<dyn Node<Raycast<C>>>> {
+        crate::exec::passes(g, crate::home_slot(g), |role, component| -> Option<Box<dyn Node<Raycast<C>>>> {
             Some(match role {
+                // A culling the ray queries trace the set of: read when the TLAS is built.
+                Role::Visibility if component == "faces" => return None,
                 Role::Traversal => Box::new(Accel),
                 Role::Storage => Box::new(Storage),
                 Role::Meshes => Box::new(Meshes),

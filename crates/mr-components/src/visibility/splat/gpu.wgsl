@@ -25,6 +25,8 @@ struct Point { pos: vec3<i32>, info: u32 } // info: block | face_mask << 16
 // Point `i` (over several bindings where the device binds less than the points: the region's
 // `PointPages` replaces this).
 fn point_at(i: u32) -> Point { return points[i]; }
+// The `i`-th point the passes splat: its id (its place in the array) and the face directions
+// kept for it (`point_slot`, before this text: every point, or a culling's set).
 @group(0) @binding(9) var<storage, read_write> zbuf: array<atomic<u32>>;
 @group(0) @binding(10) var<storage, read_write> idbuf: array<atomic<u32>>;
 
@@ -46,7 +48,9 @@ struct Big { n: atomic<u32>, ids: array<u32> }
 // if a corner is behind the camera).
 struct Splat { ok: bool, big: bool, x0: i32, y0: i32, x1: i32, y1: i32, bmin: vec3<f32>, pos: vec3<i32> }
 
-fn project(id: u32) -> Splat {
+// `dirs`: the face directions a culling keeps for the point's chunk (bit `f`: `face_normal(f)`;
+// all six without one).
+fn project(id: u32, dirs: u32) -> Splat {
     var s: Splat;
     s.ok = false;
     let pt = point_at(id);
@@ -56,7 +60,7 @@ fn project(id: u32) -> Splat {
     let z = dot(c, cam.forward);
     if (z < -1.0 || z > vp.max_dist) { return s; }
     // Back-face style cull: skip if no exposed face looks toward the camera.
-    let mask = pt.info >> 16u;
+    let mask = (pt.info >> 16u) & dirs;
     var vis = false;
     for (var f = 0u; f < 6u; f++) {
         if ((mask & (1u << f)) != 0u && dot(face_normal(f), -c) > -0.5) { vis = true; }
@@ -148,9 +152,11 @@ fn id_px(s: Splat, id: u32, x: i32, y: i32) {
 
 @compute @workgroup_size(64)
 fn splat_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let id = gid.x + gid.y * 65535u * 64u;
-    if (id >= cam.count) { return; }
-    let s = project(id);
+    let i = gid.x + gid.y * 65535u * 64u;
+    if (i >= cam.count) { return; }
+    let slot = point_slot(i);
+    let id = slot.x;
+    let s = project(id, slot.y);
     if (!s.ok) { return; }
     if (s.big) {
         let slot = atomicAdd(&big.n, 1u);
@@ -164,9 +170,11 @@ fn splat_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn splat_id(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let id = gid.x + gid.y * 65535u * 64u;
-    if (id >= cam.count) { return; }
-    let s = project(id);
+    let i = gid.x + gid.y * 65535u * 64u;
+    if (i >= cam.count) { return; }
+    let slot = point_slot(i);
+    let id = slot.x;
+    let s = project(id, slot.y);
     if (!s.ok || s.big) { return; }
     for (var y = s.y0; y <= s.y1; y++) {
         for (var x = s.x0; x <= s.x1; x++) { id_px(s, id, x, y); }
@@ -179,7 +187,7 @@ fn splat_id(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn splat_big_depth(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>, @builtin(local_invocation_index) t: u32) {
     let n = min(atomicLoad(&big.n), arrayLength(&big.ids));
     for (var i = wg.x; i < n; i += groups.x) {
-        let s = project(big.ids[i]);
+        let s = project(big.ids[i], 0x3fu);
         let w = u32(s.x1 - s.x0 + 1);
         for (var k = t; k < w * u32(s.y1 - s.y0 + 1); k += 64u) { depth_px(s, s.x0 + i32(k % w), s.y0 + i32(k / w)); }
     }
@@ -190,7 +198,7 @@ fn splat_big_id(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) g
     let n = min(atomicLoad(&big.n), arrayLength(&big.ids));
     for (var i = wg.x; i < n; i += groups.x) {
         let id = big.ids[i];
-        let s = project(id);
+        let s = project(id, 0x3fu);
         let w = u32(s.x1 - s.x0 + 1);
         for (var k = t; k < w * u32(s.y1 - s.y0 + 1); k += 64u) { id_px(s, id, s.x0 + i32(k % w), s.y0 + i32(k / w)); }
     }

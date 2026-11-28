@@ -292,6 +292,11 @@ impl Points {
     pub fn bytes(&self) -> u64 {
         self.all.len() as u64 * 16
     }
+
+    /// Each chunk's points' place in the array (a culling's set is a list of them).
+    pub fn slots(&self) -> impl Iterator<Item = (IVec3, Range<usize>)> + '_ {
+        self.slots.iter().map(|(&c, s)| (c, s.off..s.off + s.len))
+    }
 }
 
 #[cfg(test)]

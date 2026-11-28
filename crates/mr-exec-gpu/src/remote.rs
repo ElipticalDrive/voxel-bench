@@ -136,7 +136,7 @@ pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph:
     let meshes = meshed.then(|| Meshes { meshes: mr_gpu::meshes::GpuMeshes::new(&core.gpu, None), shadow: mesh_shadow, variants: [None, None], on: None });
     core.gpu.save_cache();
     tracing::info!("shading on gpu{slot} ({}): shadow {}, bounce {}", core.gpu.info.name, walks.label(shadow), walks.label(bounce));
-    let passes = exec::far_passes(g, slot, |role| -> Option<Box<dyn Node<Shade>>> {
+    let passes = exec::far_passes(g, slot, |role, _component| -> Option<Box<dyn Node<Shade>>> {
         Some(match role {
             Role::Traversal => Box::new(Accel),
             Role::Storage => Box::new(Storage),

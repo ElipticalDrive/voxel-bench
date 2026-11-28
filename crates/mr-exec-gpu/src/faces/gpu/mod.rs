@@ -296,7 +296,7 @@ impl Node<GpuSampler> for Shading {
 /// shading as nodes, each running what it reads first (the drawer's faces iterate through
 /// hole detection and discovery: last frame's list, then this frame's).
 pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &Checked) -> anyhow::Result<Box<dyn Renderer>> {
-    let mut passes = exec::passes(g, crate::home_slot(g), |role| -> Option<Box<dyn Node<GpuSampler>>> {
+    let mut passes = exec::passes(g, crate::home_slot(g), |role, _component| -> Option<Box<dyn Node<GpuSampler>>> {
         Some(match role {
             Role::Storage => Box::new(Storage),
             Role::Holes => Box::new(Holes),

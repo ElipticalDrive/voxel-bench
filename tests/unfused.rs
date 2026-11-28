@@ -347,7 +347,6 @@ fn gpu_records_shaded_on_the_cpu() {
     }
 }
 
-/// GPU: a culling over another's culled set (both for this frame's camera: the same set).
 /// GPU ray queries through a culling: they trace its culled set (the chunks in view, the face
 /// directions turned to the camera), so the primary rays see what the shipped graph's do
 /// (unlit frames the same) and the shadow rays miss the casters culled away (lit frames
@@ -363,6 +362,25 @@ fn gpu_ray_queries_trace_a_culled_set() {
     check("rayquery-gpu", "", &format!("{culled}, {cpu}"), &["unlit"]);
 }
 
+/// GPU splats through a culling: they splat its culled set (the points of the chunks in view,
+/// through the face directions turned to the camera), which holds every point a pixel shows,
+/// so the frames are the shipped graph's (the shadow rays walk the storage, not the points),
+/// over points and over quads as their blocks, on either device's culling, with or without
+/// the culling's lookup storage (read by nothing here).
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_splats_splat_a_culled_set() {
+    let culled = r#"{ add = "cull", role = "visibility", component = "faces" }, { node = "cull", input = "faces", from = "geometry" }, { node = "visibility", input = "points", from = "cull" }"#;
+    check("splat-gpu", "", culled, BOTH);
+    let greedy = r#"{ node = "geometry", component = "greedy" }"#;
+    check("splat-gpu", greedy, &format!("{greedy}, {culled}"), BOTH);
+    let cpu = r#"{ node = "cull", device = "cpu" }"#;
+    check("splat-gpu", "", &format!("{culled}, {cpu}"), BOTH);
+    let lookup = r#"{ node = "cull", input = "storage", from = "storage" }"#;
+    check("splat-gpu", "", &format!("{culled}, {lookup}"), BOTH);
+}
+
+/// GPU: a culling over another's culled set (both for this frame's camera: the same set).
 #[test]
 #[ignore = "needs a GPU"]
 fn gpu_culling_over_a_culled_set() {

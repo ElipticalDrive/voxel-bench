@@ -699,11 +699,20 @@ impl Checked {
     }
 
     /// The ids of the nodes of `roles`, in that order: what a timed stage runs (callers only, the storages and kernels fused into them are timed with them).
-    /// A role without a node (added live, e.g. a prepass switched on) is named by the role.
+    /// A role without a node (added live, e.g. a prepass switched on) is named by the role; of
+    /// several, the one whose hits a node reads (a ray caster or the splats, not a culling
+    /// beside them), else the first.
     pub fn ids(&self, roles: &[Role]) -> Vec<String> {
         roles
             .iter()
-            .map(|&r| self.find(r).unwrap_or(r.name()).to_string())
+            .map(|&r| {
+                let hits = self.graph.nodes.values().filter_map(|n| n.inputs.get("hits"));
+                hits.map(String::as_str)
+                    .find(|h| self.graph.nodes.get(*h).is_some_and(|n| n.role == r))
+                    .or_else(|| self.find(r))
+                    .unwrap_or(r.name())
+                    .to_string()
+            })
             .collect()
     }
 

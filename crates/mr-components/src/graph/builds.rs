@@ -812,7 +812,7 @@ pub const CPU_SAMPLER: Builds = Builds {
 };
 
 /// Point splatting (`splat-gpu`): the points (any drawn geometry as its exposed blocks; and a
-/// geometry for ray-queried bounce rays), the splat passes, the shading (its shadow rays walked
+/// geometry for ray-queried bounce rays) and a culling of them, the splat passes, the shading (its shadow rays walked
 /// or ray-queried).
 pub const GPU_SPLAT: Builds = Builds {
     nodes: &[
@@ -823,7 +823,13 @@ pub const GPU_SPLAT: Builds = Builds {
         )
         .count(1, 2),
         Build::one(Role::Visibility, &["splat"], impls::GPU_COMPUTE),
-        // The shadow rays' walk (and the bounces'), or none (no shadow rays).
+        // A culling between the geometry and the splats (on the host either way, as the
+        // rasteriser's): they splat its culled set, the points of the chunks in view with an
+        // exposed face turned to the camera.
+        Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 1),
+        Build::one(Role::Visibility, &["faces"], impls::CPU_SCALAR).count(0, 1),
+        // The shadow rays' walk (and the bounces'), or none (no shadow rays); a culling's
+        // lookup (read by nothing: points need no merged faces' lookup).
         Build::providing(Role::Storage, Cap::Voxels, impls::GPU_COMPUTE).count(0, 2),
         Build::picking(Role::Traversal, GPU_KERNELS, impls::GPU_COMPUTE).count(0, 2),
         Build::picking(Role::Shading, Pick::Every, impls::GPU_COMPUTE).count(0, 1),
@@ -836,10 +842,24 @@ pub const GPU_SPLAT: Builds = Builds {
     only: &[
         Only {
             role: Role::Visibility,
-            of: &[],
+            of: &["splat"],
             port: "points",
+            components: Pick::Any(&[Pick::Named(&["faces"]), SPLATTED]),
+            bound: true,
+        },
+        Only {
+            role: Role::Visibility,
+            of: &["faces"],
+            port: "faces",
             components: SPLATTED,
             bound: true,
+        },
+        Only {
+            role: Role::Visibility,
+            of: &["faces"],
+            port: "storage",
+            components: Pick::Providing(Cap::Voxels),
+            bound: false,
         },
         // Shadow rays walked or ray-queried (into a geometry's acceleration structure), or none.
         SHADOW_ANY,

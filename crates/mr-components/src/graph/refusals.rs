@@ -239,8 +239,9 @@ mod tests {
             (Why::Role, 1),
             // The GPU rasteriser's culling placed on the CPU (2026-11-28): 11 -> 10. The shading
             // on the CPU over a GPU drawer's, splats' or CPU discovery drawer's hit records
-            // read back (2026-11-28): 10 -> 1.
-            (Why::Kind, 1),
+            // read back (2026-11-28): 10 -> 1. The splat region builds a CPU culling
+            // (2026-11-28): CPU quadtree -> splat is refused by its component: 1 -> 0.
+            (Why::Kind, 0),
             // Boxes and points drawn by the GPU rasteriser as their exposed faces (2026-11-27):
             // component 17 -> 11, port 11 -> 7. The ray-query caster with `depth` meshes
             // (2026-11-28) is refused by its component as the walk's is (+1); the GPU ray
@@ -252,7 +253,9 @@ mod tests {
             // `faces` culling over GPU discovery's set (passed on whole; 2026-11-28): 6 -> 3.
             // The shading on the CPU over hit records (2026-11-28): CPU discovery with a GPU
             // culling, refused by kind before, reaches the meshing region: 3 -> 4. Ray queries
-            // through a culling, tracing its culled set (2026-11-28): 4 -> 3.
+            // through a culling, tracing its culled set (2026-11-28): 4 -> 3. Splats through a
+            // culling, splatting its culled set (2026-11-28): -1, CPU quadtree -> splat from
+            // kind: +1, 3.
             (Why::Component, 3),
             // CPU discovery's exposure tests in another storage than its rays walk (2026-11-27,
             // on the GPU drawer): 23 -> 6. GPU shadings without a shadow site (no shadow rays,

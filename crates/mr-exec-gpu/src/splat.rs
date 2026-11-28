@@ -12,6 +12,12 @@
 //! ids -> records adapter, `mr_components::draw::DECODE_WGSL`) writes `pack_hit` records into
 //! the hits edge, what crosses.
 //!
+//! Through a culling (visibility `faces` between the geometry and the splats, on the host
+//! either way, as the rasteriser's) the splat passes run over its culled set: each frame the
+//! slots of the chunks in the frustum, with the face directions turned to the camera
+//! (`faces::mesh::directions_in_view`), go to a buffer of ranges (`splat::culled_ranges`)
+//! the passes look their points up in; a point is splatted only through a kept face.
+//!
 //! A gate on the points (the visibility's `points` edge) sits between the geometry's rebuild
 //! and the array the buffer mirrors: each chunk whose points changed crosses as one message
 //! ([`ChunkPoints`]: position and points; one ordered stream per chunk), applied as it
@@ -198,10 +204,29 @@ pub(crate) struct Splat {
     gate: Option<PointsGate>,
     /// Entries in the buffer (points and holes).
     count: u32,
+    /// Through a culling: its node, the culled set's ranges, the points in it this frame and
+    /// the host's time culling.
+    culled: Option<Culled>,
     max_splat: u32,
     /// This frame's world bind group and storages' bind groups.
     world: Option<wgpu::BindGroup>,
     bound: Bound,
+}
+
+/// A culling's set: the ranges' buffer ([`splat::culled_ranges`]), the points in it this frame,
+/// the host's time culling.
+struct Culled {
+    node: String,
+    buf: wgpu::Buffer,
+    drawn: u32,
+    ms: f32,
+}
+
+/// The culled set's ranges (a binding past the points' pages and the view's).
+const CULLED_BINDING: u32 = 32;
+
+fn ranges_buffer(gpu: &Gpu, n: u64) -> wgpu::Buffer {
+    gpu.storage("culled ranges", n.max(1) * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, || format!("the culled set ({n} chunks)"))
 }
 
 fn pixel_buffer(gpu: &Gpu, w: u32, h: u32) -> wgpu::Buffer {
@@ -283,21 +308,24 @@ fn big_buffer(gpu: &Gpu, points_bytes: u64) -> wgpu::Buffer {
 impl Splat {
     fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked) -> anyhow::Result<(Core, Self, Option<crate::remote::Far>)> {
         let opts: Options = p.options()?;
-        let visibility = g.find(Role::Visibility).ok_or_else(|| anyhow::anyhow!("no visibility node"))?;
+        let visibility = g.graph.nodes.iter().find(|(_, n)| n.role == Role::Visibility && n.component == "splat").map(|(id, _)| id.as_str()).ok_or_else(|| anyhow::anyhow!("no splat node"))?;
+        // A culling between the geometry and the splats: they splat its culled set.
+        let culling = g.node(visibility).inputs.get("points").map(String::as_str).filter(|c| g.node(c).role == Role::Visibility).map(str::to_string);
         let v: VisibilityKnobs = g.knobs(visibility).map_err(anyhow::Error::msg)?;
         let shading = &g.node(g.shading()).component;
         let k: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
         // The points cross from the CPU (geometry) to the GPU (visibility): the schedule's
         // transfer, its adapter `upload`.
         let schedule = g.schedule().map_err(|e| anyhow::anyhow!(e))?;
-        if !schedule.transfers.iter().any(|e| e.port == "points" && g.node(&e.to).role == Role::Visibility) {
+        if !schedule.transfers.iter().any(|e| (e.port == "points" || e.port == "faces") && g.node(&e.to).role == Role::Visibility) {
             anyhow::bail!("the points do not cross from the CPU to the GPU");
         }
         // The sites' walks: shadow rays (the storage and traversal stages),
         // bounces their own or the same.
         // The shading on another GPU: splats only, their ids decoded into the records that cross.
         let draw_only = crate::remote::split_off(g);
-        let (walks, mut program, own, deps) = if draw_only { draw_program(g) } else { program(g, shading)? };
+        let culled = culling.is_some().then_some(CULLED_BINDING);
+        let (walks, mut program, own, deps) = if draw_only { draw_program(g, culled) } else { program(g, shading, culled)? };
         let spec = CoreSpec {
                 gpu: GpuNeeds { experimental: false, required_features: wgpu::Features::empty(), optional_features: wgpu::Features::TIMESTAMP_QUERY },
                 walks: &walks,
@@ -318,12 +346,16 @@ impl Splat {
         core.bind_program(&mut program, "0u");
         let gpu = &core.gpu;
         let (points_buf, zbuf) = (PointPages::new(gpu, 1024), pixel_buffer(gpu, p.width, p.height));
-        let (layout0, pipes) = pipelines(&core, &program, &points_buf.wgsl(&own), &deps, draw_only, points_buf.pages());
+        let culled = culling.map(|node| Culled { node, buf: ranges_buffer(gpu, 64), drawn: 0, ms: 0.0 });
+        let (layout0, pipes) = pipelines(&core, &program, &points_buf.wgsl(&own), &deps, draw_only, points_buf.pages(), culled.is_some());
         let big_buf = big_buffer(gpu, points_buf.size());
         let ids = draw_only.then(|| pixel_buffer(gpu, p.width, p.height));
-        let bind0 = bind0(&core, &layout0, &points_buf, &zbuf, &big_buf, ids.as_ref());
+        let bind0 = bind0(&core, &layout0, &points_buf, &zbuf, &big_buf, ids.as_ref(), culled.as_ref());
+        if culled.is_some() && g.gates_on(visibility, "points").is_some() {
+            anyhow::bail!("a gate on the culled points (`{visibility}`.points): the splats take no gate after a culling yet");
+        }
         let gate = g.gates_on(visibility, "points").map(|e| PointsGate { chain: GateChain::new(&e.edge(), &e.gates), pending: vec![], sent: HashMap::new(), ms: 0.0 });
-        let splat = Self { pipes, layout0, program, own, deps, draw_only, zbuf, points_buf, big_buf, ids, bind0, points: Points::default(), gate, count: 0, max_splat: v.max_splat.clamp(1, 64), world: None, bound: Bound(Vec::new()) };
+        let splat = Self { pipes, layout0, program, own, deps, draw_only, zbuf, points_buf, big_buf, ids, bind0, points: Points::default(), gate, count: 0, culled, max_splat: v.max_splat.clamp(1, 64), world: None, bound: Bound(Vec::new()) };
         Ok((core, splat, far))
     }
 
@@ -338,10 +370,10 @@ impl Splat {
             self.points_buf = PointPages::new(&core.gpu, ch.all.len() as u64 * 3 / 2);
             if self.points_buf.pages() != pages {
                 // Another number of bindings: the program reads them all.
-                (self.layout0, self.pipes) = pipelines(core, &self.program, &self.points_buf.wgsl(&self.own), &self.deps, self.draw_only, self.points_buf.pages());
+                (self.layout0, self.pipes) = pipelines(core, &self.program, &self.points_buf.wgsl(&self.own), &self.deps, self.draw_only, self.points_buf.pages(), self.culled.is_some());
             }
             self.big_buf = big_buffer(&core.gpu, self.points_buf.size());
-            self.bind0 = bind0(core, &self.layout0, &self.points_buf, &self.zbuf, &self.big_buf, self.ids.as_ref());
+            self.bind0 = bind0(core, &self.layout0, &self.points_buf, &self.zbuf, &self.big_buf, self.ids.as_ref(), self.culled.as_ref());
             self.points_buf.write(queue, 0, ch.all);
             let rest = ch.all.len() as u64 - ch.ranges.iter().map(|r| r.len() as u64).sum::<u64>();
             self.points.uploaded += rest;
@@ -351,6 +383,37 @@ impl Splat {
             self.points_buf.write(queue, r.start as u64, &ch.all[r]);
         }
     }
+
+    fn rebind(&mut self, core: &Core) {
+        self.bind0 = bind0(core, &self.layout0, &self.points_buf, &self.zbuf, &self.big_buf, self.ids.as_ref(), self.culled.as_ref());
+    }
+
+    /// The points the splat passes run over this frame: all the slots, or a culling's set for
+    /// `camera` (the chunks in the frustum, the face directions turned to the camera).
+    fn cull(&mut self, core: &Core, camera: &Camera) -> u32 {
+        let Some(c) = &mut self.culled else { return self.count };
+        let start = Instant::now();
+        let (block, frac) = camera.split_position();
+        let planes = crate::faces::mesh::frustum_planes(camera.projection(core.width as f32 / core.height as f32) * camera.view_rotation());
+        let size = mr_core::CHUNK_SIZE as f32;
+        let kept = self.points.slots().filter_map(|(pos, r)| {
+            let min = (pos * mr_core::CHUNK_SIZE - block).as_vec3() - frac;
+            let max = min + size;
+            crate::faces::mesh::aabb_visible(&planes, min, max).then(|| (r, crate::faces::mesh::directions_in_view(min, max)))
+        });
+        let (ranges, drawn) = splat::culled_ranges(kept);
+        let grown = ranges.len() as u64 * 16 > c.buf.size();
+        if grown {
+            c.buf = ranges_buffer(&core.gpu, ranges.len() as u64 * 3 / 2);
+        }
+        core.gpu.queue.write_buffer(&c.buf, 0, bytemuck::cast_slice(&ranges));
+        c.drawn = drawn;
+        c.ms = start.elapsed().as_secs_f32() * 1e3;
+        if grown {
+            self.rebind(core);
+        }
+        drawn
+    }
 }
 
 /// Group 0: the core's (with the hits edge's records when drawing only), the points, the
@@ -358,22 +421,24 @@ impl Splat {
 /// list.
 /// The splat program's group 0 layout and pipelines, its points over `pages` bindings
 /// (`own` already reads them so).
-fn pipelines(core: &Core, program: &mr_gpu::program::Program, own: &str, deps: &[String], draw_only: bool, pages: u32) -> (wgpu::BindGroupLayout, [wgpu::ComputePipeline; 6]) {
+fn pipelines(core: &Core, program: &mr_gpu::program::Program, own: &str, deps: &[String], draw_only: bool, pages: u32, culled: bool) -> (wgpu::BindGroupLayout, [wgpu::ComputePipeline; 6]) {
     let gpu = &core.gpu;
     let module = mr_gpu::program::compile(&gpu.device, "splat", program, own, &deps.iter().map(String::as_str).collect::<Vec<_>>());
     let mut entries = core.layout_entries();
     entries.extend([storage_entry(REGION_BINDING, true, core.stages), storage_entry(REGION_BINDING + 1, false, core.stages), storage_entry(REGION_BINDING + 2, false, core.stages), storage_entry(REGION_BINDING + 3, false, core.stages)]);
     entries.extend((1..pages).map(|p| storage_entry(PointPages::binding(p), true, core.stages)));
+    entries.extend(culled.then(|| storage_entry(CULLED_BINDING, true, core.stages)));
     let layout0 = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("splat"), entries: &entries });
     let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("splat"), bind_group_layouts: &core.storages.layouts(&[Some(&layout0), Some(core.world.layout())]), immediate_size: 0 });
     let pipe = |e: &str| gpu.device.compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: Some(&pl), module: &module, entry_point: Some(e), compilation_options: Default::default(), cache: gpu.cache() });
     (layout0, splat::ENTRIES.map(|e| pipe(if draw_only && e == "shade" { "decode" } else { e })))
 }
 
-fn bind0(core: &Core, layout: &wgpu::BindGroupLayout, pts: &PointPages, z: &wgpu::Buffer, big: &wgpu::Buffer, own: Option<&wgpu::Buffer>) -> wgpu::BindGroup {
+fn bind0(core: &Core, layout: &wgpu::BindGroupLayout, pts: &PointPages, z: &wgpu::Buffer, big: &wgpu::Buffer, own: Option<&wgpu::Buffer>, culled: Option<&Culled>) -> wgpu::BindGroup {
     let view = core.output.create_view(&Default::default());
     let mut entries = core.bind_entries(&view);
     entries.extend((1..pts.pages()).map(|p| wgpu::BindGroupEntry { binding: PointPages::binding(p), resource: pts.bufs[p as usize].as_entire_binding() }));
+    entries.extend(culled.map(|c| wgpu::BindGroupEntry { binding: CULLED_BINDING, resource: c.buf.as_entire_binding() }));
     entries.extend([
         wgpu::BindGroupEntry { binding: REGION_BINDING, resource: pts.bufs[0].as_entire_binding() },
         wgpu::BindGroupEntry { binding: REGION_BINDING + 1, resource: z.as_entire_binding() },
@@ -388,27 +453,27 @@ fn bind0(core: &Core, layout: &wgpu::BindGroupLayout, pts: &PointPages, z: &wgpu
 
 /// The shader: the shadow and bounce rays' walks, the splat passes, the
 /// shading component and the common deferred pass (the resolve) as the root.
-fn program(g: &graph::Checked, shading: &str) -> anyhow::Result<(Walks, mr_gpu::program::Program, String, Vec<String>)> {
+fn program(g: &graph::Checked, shading: &str, culled: Option<u32>) -> anyhow::Result<(Walks, mr_gpu::program::Program, String, Vec<String>)> {
     let mut walks = Walks::of(g);
     // No shadow site: no shadow rays.
     let shadow = g.site(Role::Shading, "shadow").map_or(Walks::NO_RAYS, |s| walks.site(g, s, &[2, 3, 4], false));
     let bounce = g.site(Role::Shading, "bounce").map_or(shadow, |s| walks.site(g, s, &[2, 3, 4], false));
     let shade = mr_components::shading::gpu_wgsl(shading).expect("validated");
-    let own = format!("{}\n{}\n{shade}\n{}", splat::gpu_wgsl(), ShadeState::wgsl(0, crate::STATE_BINDING), mr_components::shading::DEFERRED_WGSL);
+    let own = format!("{}\n{}\n{shade}\n{}", splat::gpu_wgsl(culled), ShadeState::wgsl(0, crate::STATE_BINDING), mr_components::shading::DEFERRED_WGSL);
     let (program, deps) = mr_components::shaders::sites_program(&walks, None, shadow, bounce);
     Ok((walks, program, own, deps))
 }
 
 /// The shader drawing only (the shading on another GPU): the splat passes and the decode of
 /// their ids into the hits edge's records (entry `decode`), no shading and no walks.
-fn draw_program(g: &graph::Checked) -> (Walks, mr_gpu::program::Program, String, Vec<String>) {
+fn draw_program(g: &graph::Checked, culled: Option<u32>) -> (Walks, mr_gpu::program::Program, String, Vec<String>) {
     let program = mr_gpu::program::Program::world(None);
     let root = format!(
         "{}
 fn view_origin() -> vec3<f32> {{ return cam.origin; }}
 {}
 {}",
-        splat::gpu_wgsl(),
+        splat::gpu_wgsl(culled),
         crate::exec::Hits::store_wgsl(0, crate::RECORDS_BINDING),
         mr_components::draw::DECODE_WGSL
     );
@@ -437,11 +502,11 @@ impl State for Splat {
         if self.ids.is_some() {
             self.ids = Some(pixel_buffer(&core.gpu, core.width, core.height));
         }
-        self.bind0 = bind0(core, &self.layout0, &self.points_buf, &self.zbuf, &self.big_buf, self.ids.as_ref());
+        self.rebind(core);
     }
 
     fn memory(&self, core: &Core) -> (u64, u64) {
-        (self.points.bytes(), self.points_buf.size() + self.big_buf.size() + core.width as u64 * core.height as u64 * if self.ids.is_some() { 8 } else { 4 })
+        (self.points.bytes(), self.points_buf.size() + self.big_buf.size() + self.culled.as_ref().map_or(0, |c| c.buf.size()) + core.width as u64 * core.height as u64 * if self.ids.is_some() { 8 } else { 4 })
     }
 }
 
@@ -459,7 +524,8 @@ impl Region for Splat {
 
     fn setup(&mut self, core: &mut Core, req: &FrameRequest) {
         let c = &req.camera;
-        core.write_camera(c, req.mode, [self.count, self.max_splat]);
+        let drawn = self.cull(core, c);
+        core.write_camera(c, req.mode, [drawn, self.max_splat]);
         core.accum.begin(&core.gpu, c, req.mode);
         self.world = Some(core.world.prepare(&core.gpu, c).clone());
         self.bound = core.storages.prepare(&core.gpu, &core.world);
@@ -467,9 +533,11 @@ impl Region for Splat {
 
     fn stats(&self, core: &Core, req: &FrameRequest) -> (Vec<(String, f64)>, Option<Legend>, Vec<StageTime>) {
         let (accel, stages) = core.accel_stats();
-        let counters = [("points".into(), self.points.live() as f64), ("point_slots".into(), self.count as f64), ("points_uploaded".into(), self.points.uploaded as f64)].into_iter().chain(accel).chain(core.accum.counter(req.mode)).collect();
+        let drawn = self.culled.as_ref().map(|c| ("points_drawn".to_string(), c.drawn as f64));
+        let counters = [("points".into(), self.points.live() as f64), ("point_slots".into(), self.count as f64), ("points_uploaded".into(), self.points.uploaded as f64)].into_iter().chain(drawn).chain(accel).chain(core.accum.counter(req.mode)).collect();
         let gate = self.gate.as_ref().map(|g| StageTime::cpu("gate", &g.chain.nodes.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), g.ms));
-        (counters, None, gate.into_iter().chain(stages).collect())
+        let cull = self.culled.as_ref().map(|c| StageTime::cpu("cull", std::slice::from_ref(&c.node), c.ms));
+        (counters, None, gate.into_iter().chain(cull).chain(stages).collect())
     }
 
     fn gates(&self) -> Vec<GateReport> {
@@ -489,9 +557,9 @@ impl Node<Splat> for Visibility {
     fn run(&mut self, cx: &mut Cx<Splat>) {
         let (core, r, enc, ticket) = (&mut *cx.core, &mut *cx.region, &mut *cx.enc, cx.ticket);
         if core.build_accel(enc, ticket, cx.req) {
-            r.bind0 = bind0(core, &r.layout0, &r.points_buf, &r.zbuf, &r.big_buf, r.ids.as_ref());
+            r.rebind(core);
         }
-        let groups = r.count.div_ceil(64);
+        let groups = r.culled.as_ref().map_or(r.count, |c| c.drawn).div_ceil(64);
         let (gx, gy) = (groups.min(65535), groups.div_ceil(65535));
         core.ring.stage(enc, ticket, "splat", &core.stage_nodes[1]);
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("splat"), timestamp_writes: core.ring.compute_timestamps(ticket, true, false) });
@@ -539,8 +607,10 @@ impl Node<Splat> for Shading {
 /// built on the CPU and uploaded before the frame: the geometry node and its transfer); with
 /// the shading on another GPU, that GPU's executor too.
 pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked) -> anyhow::Result<Box<dyn Renderer>> {
-    let passes = exec::passes(g, crate::home_slot(g), |role| -> Option<Box<dyn Node<Splat>>> {
+    let passes = exec::passes(g, crate::home_slot(g), |role, component| -> Option<Box<dyn Node<Splat>>> {
         match role {
+            // A culling's set is taken at the frame's setup (`Splat::cull`).
+            Role::Visibility if component == "faces" => None,
             Role::Visibility => Some(Box::new(Visibility)),
             Role::Shading => Some(Box::new(Shading)),
             _ => None,
@@ -569,7 +639,7 @@ mod tests {
                     if gr.validate().is_err() {
                         continue;
                     }
-                    let (_, p, root, deps) = program(&gr.check().unwrap(), shading).unwrap();
+                    let (_, p, root, deps) = program(&gr.check().unwrap(), shading, None).unwrap();
                     let m = p.naga(&root, &deps.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_else(|e| panic!("{flat:?}: {e}"));
                     Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{flat:?}: {e:?}"));
                     n += 1;
@@ -587,7 +657,7 @@ mod tests {
         let g = mr_components::graph::shipped("splat-gpu").unwrap().with_edits(&[mr_components::graph::Change::Device("shading".into(), Some(graph::Device::Gpu(1)))]).unwrap();
         let ck = g.check().unwrap();
         assert_eq!(crate::remote::far_slot(&ck), Some(1));
-        let (_, p, root, deps) = draw_program(&ck);
+        let (_, p, root, deps) = draw_program(&ck, None);
         let m = p.naga(&root, &deps.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
         Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&m).unwrap();
         for e in ["clear", "splat_depth", "splat_big_depth", "splat_id", "splat_big_id", "decode"] {

@@ -14,12 +14,50 @@
 
 pub const GPU_WGSL: &str = include_str!("gpu.wgsl");
 
-/// [`GPU_WGSL`] with the constants it reads (`CHUNK_BITS`).
-pub fn gpu_wgsl() -> String {
+/// [`GPU_WGSL`] with the constants it reads (`CHUNK_BITS`) and the points it splats
+/// (`point_slot`): every point of the array, or, through a culling (`culled`: its binding in
+/// group 0), the culled set's ranges ([`culled_ranges`]).
+pub fn gpu_wgsl(culled: Option<u32>) -> String {
+    let slot = match culled {
+        None => "fn point_slot(i: u32) -> vec2<u32> { return vec2<u32>(i, 0x3fu); }\n".to_string(),
+        Some(b) => format!(
+            "@group(0) @binding({b}) var<storage, read> culled: array<vec4<u32>>;\n\
+             fn point_slot(i: u32) -> vec2<u32> {{\n\
+             \x20   var lo = 1u;\n\
+             \x20   var hi = culled[0].x;\n\
+             \x20   while (lo < hi) {{\n\
+             \x20       let mid = (lo + hi + 1u) / 2u;\n\
+             \x20       if (culled[mid].x <= i) {{ lo = mid; }} else {{ hi = mid - 1u; }}\n\
+             \x20   }}\n\
+             \x20   let r = culled[lo];\n\
+             \x20   return vec2<u32>(r.y + i - r.x, r.w);\n\
+             }}\n"
+        ),
+    };
     format!(
-        "const CHUNK_BITS: u32 = {}u;\n{GPU_WGSL}",
+        "const CHUNK_BITS: u32 = {}u;\n{slot}{GPU_WGSL}",
         mr_core::chunk::CHUNK_BITS
     )
+}
+
+/// A culling's set as the splat passes read it (`point_slot` of [`gpu_wgsl`]): a header
+/// `[n, 0, 0, 0]`, then per kept chunk `[first, offset, len, directions]` (its points are the
+/// passes' `first..first + len`, the array's `offset..offset + len`, splatted only through a
+/// face of `directions`), and the number of points in the set.
+pub fn culled_ranges(
+    kept: impl IntoIterator<Item = (std::ops::Range<usize>, u32)>,
+) -> (Vec<[u32; 4]>, u32) {
+    let mut out = vec![[0; 4]];
+    let mut first = 0u32;
+    for (r, dirs) in kept {
+        if r.is_empty() || dirs == 0 {
+            continue;
+        }
+        out.push([first, r.start as u32, r.len() as u32, dirs]);
+        first += r.len() as u32;
+    }
+    out[0][0] = out.len() as u32 - 1;
+    (out, first)
 }
 
 /// The points' read in [`GPU_WGSL`] with one binding.

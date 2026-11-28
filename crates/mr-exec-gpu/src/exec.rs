@@ -332,18 +332,19 @@ fn held_parts<R: Region>(core: &Core, region: &R, reader: &str, port: &str) -> a
 /// A pass of the frame: its node's id and implementation.
 pub(crate) type Pass<R> = (String, Box<dyn Node<R>>);
 
-/// The nodes of `g`'s passes on GPU slot `slot` in frame order, each by its node's role
-/// (`node`; a role without one has no pass of its own here).
+/// The nodes of `g`'s passes on GPU slot `slot` in frame order, each by its node's role and
+/// component (`node`; a node without one has no pass of its own here: a culling whose set the
+/// region reads at its own pass).
 /// The shading is the second executor's when it is split off ([`crate::remote::far_slot`]),
 /// on another GPU or, behind gates, on the same.
-pub(crate) fn passes<R>(g: &graph::Checked, slot: usize, node: impl Fn(Role) -> Option<Box<dyn Node<R>>>) -> anyhow::Result<Vec<Pass<R>>> {
+pub(crate) fn passes<R>(g: &graph::Checked, slot: usize, node: impl Fn(Role, &str) -> Option<Box<dyn Node<R>>>) -> anyhow::Result<Vec<Pass<R>>> {
     let schedule = g.schedule().map_err(|e| anyhow::anyhow!(e))?;
     let split = crate::remote::split_off(g);
     let passes: Vec<Pass<R>> = schedule
         .passes()
         .filter(|p| matches!(p.device, graph::Device::Gpu(i) if i as usize == slot))
         .filter(|p| !(split && g.node(&p.node).role == Role::Shading))
-        .filter_map(|p| Some((p.node.clone(), node(g.node(&p.node).role)?)))
+        .filter_map(|p| Some((p.node.clone(), { let n = g.node(&p.node); node(n.role, &n.component)? })))
         .collect();
     Ok(producers_first(g, passes, split))
 }
@@ -397,9 +398,9 @@ fn producers_first<R>(g: &graph::Checked, passes: Vec<Pass<R>>, split: bool) -> 
 /// The passes of the executor the shading is split off to, on GPU slot `slot`: its node's
 /// role's (`node`) for every node there (what the near executor also runs there, when both
 /// are one GPU's, it runs on its own copy).
-pub(crate) fn far_passes<R>(g: &graph::Checked, slot: usize, node: impl Fn(Role) -> Option<Box<dyn Node<R>>>) -> anyhow::Result<Vec<Pass<R>>> {
+pub(crate) fn far_passes<R>(g: &graph::Checked, slot: usize, node: impl Fn(Role, &str) -> Option<Box<dyn Node<R>>>) -> anyhow::Result<Vec<Pass<R>>> {
     let schedule = g.schedule().map_err(|e| anyhow::anyhow!(e))?;
-    Ok(schedule.passes().filter(|p| matches!(p.device, graph::Device::Gpu(i) if i as usize == slot)).filter_map(|p| Some((p.node.clone(), node(g.node(&p.node).role)?))).collect())
+    Ok(schedule.passes().filter(|p| matches!(p.device, graph::Device::Gpu(i) if i as usize == slot)).filter_map(|p| Some((p.node.clone(), { let n = g.node(&p.node); node(n.role, &n.component)? }))).collect())
 }
 
 /// One GPU slot's executor: its core, a region and its nodes' passes in frame order (static

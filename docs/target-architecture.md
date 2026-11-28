@@ -400,6 +400,17 @@ the heightmap's `hm_trace`, the surface the march gives the same column, shaded 
 written as records for the common deferred pass. Its frames score as the CPU caster's against
 the reference (`tests/unfused.rs`).
 
+**Done: splats through a culling** (22 -> 21 refused). A `faces` culling between the
+geometry and the splats (`graph::GPU_SPLAT` declares it on either device, its lookup storage
+read by nothing): they splat its culled set. Each frame the slots of the chunks in the frustum
+go to a buffer of ranges with the face directions turned to the camera
+(`visibility::splat::culled_ranges`; the passes find a point by binary search over the ranges,
+its id stays its place in the array), and a point is splatted only through a kept face. The
+set holds every point a pixel shows, so the frames are the shipped graph's, lit and unlit
+(`tests/unfused.rs`). A culling beside its strategy has no pass of its own (`exec::passes`
+hands each node's role and component; the region reads the set at its own pass), and a
+stage is labelled by the node whose hits are read (`Checked::ids`).
+
 **Done: ray queries through a culling** (23 -> 22 refused). A `faces` culling between the
 geometry and the ray queries (`graph::GPU_RAYQUERY` declares it on either device: it culls on
 the host, as the rasteriser's): they trace its culled set. The TLAS holds only the chunks in
