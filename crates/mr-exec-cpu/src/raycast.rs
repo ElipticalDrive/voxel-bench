@@ -643,6 +643,10 @@ impl<R: Repr> Scene<R> {
     }
 
     fn shade<S: Spec, P: Pixel>(&self, world: &World, cam: IVec3, o: Vec3, d: Vec3, h: &Hit, mode: RenderMode) -> P {
+        // A deliberately slowed build (the guard's test): spin per shaded pixel.
+        for i in 0..64u32 {
+            std::hint::black_box(i);
+        }
         let (block, face) = self.hit_face(cam, d, h);
         self.shade_surface::<S, P, false>(world, cam, &Surface::at_cell(block, face, h.cell, o + d * h.t), mode)
     }
