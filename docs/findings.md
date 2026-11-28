@@ -193,6 +193,17 @@ covered pairwise, 351 passes, 320x180, 30 frames, against the reference; NVIDIA 
 
 ## Metrics
 
+Run-to-run noise of one build (two terrain sweeps of 1423 passes on one frozen build, 2026-11,
+`scripts/ab/noise.py`): a pass's speed spreads by 0.3 % at the median, 2.0 % at p90, 7.6 % at
+p99, 37.6 % at most. By size: GPU passes under 0.5 ms p99 10.1 %, 0.5-2 ms 5.5 %, 2-8 ms 6.7 %,
+8 ms and over 4.5 %; CPU pipelines (fps) noisier, p95 7.6 %, p99 10.2 %. The median ratio between
+the sweeps is 1.000 and no pass jumped near 2x. Every pass beyond 10 % ran under different GPU
+performance states, power or clocks in the two sweeps (recorded per pass), so a large jump
+alone is a candidate for the machine's state, not the code. The guard's thresholds sit just
+above the p99 (GPU ms 10 %, fps 12 %). The 2x cluster seen once between two older sweeps
+(before conditions were recorded) did not recur in 2846 passes; its cause cannot be read from
+those records (a GPU power state is the likely one).
+
 PSNR treats any resampling as a ~30 dB loss on this content; MS-SSIM is the better tuning
 target across resolutions. Tuning for MS-SSIM keeps shadows and lowers the resolution; tuning
 for PSNR does the opposite.

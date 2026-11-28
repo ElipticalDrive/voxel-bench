@@ -8,7 +8,10 @@ beyond noise:
 
 - speed: GPU ms where both sides measured it, else fps (CPU pipelines). Beyond noise means
   slower by more than --speed % (default 10) and --abs-ms (default 0.01 ms, timer granularity
-  for very fast passes) for GPU ms, --fps % (default 10) for fps. Sweeps run each pass once,
+  for very fast passes) for GPU ms, --fps % (default 12) for fps. The defaults sit just above
+  the 99th percentile of one build's run-to-run spread (`noise.py`, two terrain sweeps:
+  GPU ms 4.5-6.7 %, 10.1 % under 0.5 ms; CPU fps 10.2 %; docs/findings.md "Metrics"), so
+  about one pass in a hundred or fewer is flagged by noise alone. Sweeps run each pass once,
   and one pass varies by several percent between sweeps (the median pass by under 1 %, the
   tail by far more), so a pass's verdict is a candidate to confirm with perf.py (interleaved
   runs), not a measurement. Where both sides repeated a pass (run.repeats > 1), the threshold
@@ -107,7 +110,7 @@ def main():
     ap.add_argument('--base', default=default_base())
     ap.add_argument('--speed', type=float, default=10.0, help='GPU ms threshold, percent')
     ap.add_argument('--abs-ms', type=float, default=0.01, help='GPU ms threshold, absolute')
-    ap.add_argument('--fps', type=float, default=10.0, help='fps threshold, percent (no GPU ms)')
+    ap.add_argument('--fps', type=float, default=12.0, help='fps threshold, percent (no GPU ms)')
     ap.add_argument('--db', type=float, default=0.5, help='score drop threshold, dB')
     ap.add_argument('--floor', type=float, default=35.0, help='the catalogue floor, dB')
     ap.add_argument('--shift', type=float, default=2.0, help='per-component median shift, percent')
