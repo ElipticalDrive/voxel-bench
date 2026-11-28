@@ -16,6 +16,7 @@ the guard compares the passes both have.
   OUT=target/turn/base scripts/turn-sweep.py               # into a given directory (adds to it)
   GPU=radv scripts/turn-sweep.py terrain    # on the GPU adapter whose name contains this
   COMPILE=native scripts/turn-sweep.py terrain  # the pipelines compiled for this machine (the native sample)
+  EXECUTOR=cpu COMPILE=native scripts/turn-sweep.py terrain  # only the CPU executor's graphs (native compiling changes nothing else)
 
 A plan not in the list below takes every pair. Results: target/turn/<time>/<run>/observations.jsonl,
 and target/turn/<time>/catalogue.md / .csv. Runs resume as sweep.py's do: the same command
@@ -51,6 +52,8 @@ if os.environ.get("FRAMES"):
     args += ["-s", f"run.frames={os.environ['FRAMES']}", "-s", "run.warmup=10"]
 if os.environ.get("COMPILE"):  # off (the default), native, break-in: every CPU pipeline compiled for this machine
     args += ["-s", f'run.compile="{os.environ["COMPILE"]}"']
+if os.environ.get("EXECUTOR"):  # cpu or gpu: only the swept graphs running there (a native sample: cpu)
+    args += ["-s", f'sweep.executor="{os.environ["EXECUTOR"]}"']
 if os.environ.get("GPU"):
     args += ["-s", f'run.devices={{gpus=["{os.environ["GPU"]}"]}}']
 if os.environ.get("RES"):

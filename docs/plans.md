@@ -251,6 +251,9 @@ vary = [
   product, pairwise coverage a small fraction of it (`run PLAN --list` prints both sizes). `[sweep] part = k, parts = n` (k from 0) spreads the pairs over
   n runs, each still with every value: the k-th, (k+n)-th, ... pipeline the greedy choice
   picks, completed with every value; the n parts together have every pair (the parts are about equal).
+- `[sweep] executor = "cpu"` (or `"gpu"`) keeps only the swept entries whose graph runs on that
+  executor, each chosen exactly as without it (its part of the pairs the same): a native sample
+  (`run.compile = "native"`) changes only the CPU's pipelines (`EXECUTOR=cpu` for the sweep scripts).
 
 `multirenderer run PLAN --list` (with the same `-s` / `-u`) renders nothing: it prints the
 plan's renderers, sweeps expanded, and per mode how many passes it would run.

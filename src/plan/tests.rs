@@ -707,6 +707,19 @@ fn pair_covering_sweeps() {
     let n = |r: &str, more: &str| one(r, more).unwrap().renderers.len();
     assert!(n(&format!("{vary}\ncover = \"pairs\""), "") < n(vary, ""));
     assert_eq!(n(&format!("{vary}\ncover = \"all\""), "[sweep]\ncover = \"pairs\"\n"), n(vary, ""));
+    // `executor`: only the entries on it, each as chosen without it.
+    let sweep_all = format!("renderer={}", sweep["renderer"]);
+    let on = |x: &str| Plan::parse(base, &[sweep_all.clone(), "sweep.cover=\"pairs\"".into(), "sweep.part=1".into(), "sweep.parts=15".into(), format!("sweep.executor=\"{x}\"")]).unwrap();
+    let whole = Plan::parse(base, &[sweep_all.clone(), "sweep.cover=\"pairs\"".into(), "sweep.part=1".into(), "sweep.parts=15".into()]).unwrap();
+    let (cpu, gpu) = (on("cpu"), on("gpu"));
+    assert!(!cpu.renderers.is_empty() && cpu.renderers.iter().all(|r| r.pipeline().unwrap().runs_on() == "cpu"));
+    assert!(gpu.renderers.iter().all(|r| r.pipeline().unwrap().runs_on() == "gpu"));
+    let mut both = written(&cpu);
+    both.extend(written(&gpu));
+    both.sort();
+    let mut w = written(&whole);
+    w.sort();
+    assert_eq!(both, w, "the two executors' shares are the whole");
     // `except`: `*` but those.
     let every = |except: &str| n(&format!("graph = \"raycast-gpu\"\nvary = [{{ node = \"storage\", component = \"*\"{except} }}]"), "");
     assert_eq!(every(", except = [\"bricks\", \"hier\"]") + 2, every(""));
@@ -716,6 +729,7 @@ fn pair_covering_sweeps() {
         (vary.to_string(), "[sweep]\nlimit = 3\n", "`sweep.limit`"),
         (vary.to_string(), "[sweep]\ncover = \"pairs\"\npart = 15\nparts = 15\n", "the part counted from 0"),
         (vary.to_string(), "[sweep]\ncover = \"pairs\"\npart = 1\n", "both"),
+        (vary.to_string(), "[sweep]\nexecutor = \"tpu\"\n", "\"cpu\" or \"gpu\""),
         ("graph = \"raycast-gpu\"\nvary = [{ node = \"storage\", component = \"*\", except = [\"nope\"] }]".to_string(), "", "which `\"*\"` does not offer"),
         ("graph = \"raycast-gpu\"\nvary = [{ node = \"storage\", component = [\"bricks\", \"hier\"], except = [\"bricks\"] }]".to_string(), "", "not a list"),
     ] {

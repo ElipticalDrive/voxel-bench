@@ -31,20 +31,23 @@ impl Cover {
     }
 }
 
-/// The plan's `[sweep]` table: `cover`, the entries' default, and `part` of `parts` (the
-/// pairs spread over that many runs, [`cover`]).
+/// The plan's `[sweep]` table: `cover`, the entries' default, `part` of `parts` (the
+/// pairs spread over that many runs, [`cover`]), and `executor`: only the swept entries whose
+/// graph runs on that executor (`"cpu"` or `"gpu"`), each chosen as without it (a native
+/// sample changes only the CPU's pipelines).
 #[derive(Clone, Copy, Debug)]
 struct Settings {
     cover: Cover,
     part: Option<(usize, usize)>,
+    executor: Option<&'static str>,
 }
 
 impl Settings {
     fn of(v: Option<toml::Value>) -> anyhow::Result<Settings> {
-        let Some(v) = v else { return Ok(Settings { cover: Cover::All, part: None }) };
+        let Some(v) = v else { return Ok(Settings { cover: Cover::All, part: None, executor: None }) };
         let t = v.as_table().context("`sweep` is a table (`[sweep] cover = \"pairs\"`)")?;
-        if let Some(k) = t.keys().find(|k| !["cover", "part", "parts"].contains(&k.as_str())) {
-            bail!("`sweep.{k}`: the sweep table has `cover`, `part` and `parts`");
+        if let Some(k) = t.keys().find(|k| !["cover", "part", "parts", "executor"].contains(&k.as_str())) {
+            bail!("`sweep.{k}`: the sweep table has `cover`, `part`, `parts` and `executor`");
         }
         let int = |k: &str| t.get(k).map(|v| v.as_integer().and_then(|i| usize::try_from(i).ok()).with_context(|| format!("`sweep.{k} = {v}`: a count"))).transpose();
         let part = match (int("part")?, int("parts")?) {
@@ -52,7 +55,15 @@ impl Settings {
             (Some(k), Some(n)) if k < n => Some((k, n)),
             _ => bail!("`sweep.part` of `sweep.parts`: both, the part counted from 0 (`part = 2, parts = 15`)"),
         };
-        Ok(Settings { cover: Cover::of(t.get("cover"), Cover::All)?, part })
+        let executor = match t.get("executor") {
+            None => None,
+            Some(v) => Some(match v.as_str() {
+                Some("cpu") => "cpu",
+                Some("gpu") => "gpu",
+                _ => bail!("`sweep.executor = {v}`: \"cpu\" or \"gpu\" (only the swept graphs running there)"),
+            }),
+        };
+        Ok(Settings { cover: Cover::of(t.get("cover"), Cover::All)?, part, executor })
     }
 }
 
@@ -169,6 +180,9 @@ fn expand_varied(e: &toml::Table, default: Settings) -> anyhow::Result<Vec<toml:
     // component on an unplaced node of a CPU graph) is the node's move, an entry of its own
     // (its `edits` place the node; as `Graph::choices`).
     let on = base.runs_on().to_string();
+    if default.executor.is_some_and(|x| x != on) {
+        return Ok(vec![]);
+    }
     for (n, combo) in varied(&base, vary).map_err(|e| anyhow::anyhow!("vary: {e}"))?.into_iter().enumerate() {
         let moved = |g: mr_components::graph::Graph| if g.runs_on() == on { Ok(g) } else { Err(format!("runs on the {} executor, not the sweep's {on}", g.runs_on())) };
         let g = match base.with_edits(&combo).and_then(moved).and_then(|g| g.accept().map(|_| g)) {
