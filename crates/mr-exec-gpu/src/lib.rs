@@ -388,7 +388,7 @@ impl Core {
             view: None,
             view_max: 256,
             storages,
-            accel_nodes: s.walks.geometry.iter().map(|g| g.node.clone()).collect(),
+            accel_nodes: s.walks.geometry.iter().flat_map(|g| std::iter::once(g.node.clone()).chain(g.culled.clone())).collect(),
             accel_gates: s.accel.as_ref().map_or(vec![], |a| a.gate_nodes()),
             accel,
             world,
@@ -448,7 +448,9 @@ impl Core {
         let Some(a) = &mut self.accel else { return false };
         self.ring.start_clock(&self.gpu, enc, ticket);
         self.ring.stage(enc, ticket, "geometry", &self.accel_nodes);
-        a.build(self.geometry.as_ref().unwrap_or(&self.world), enc, req.camera.split_position().0, req.time)
+        let (block, frac) = req.camera.split_position();
+        let view = a.culled().then(|| (req.camera.projection(self.width as f32 / self.height as f32) * req.camera.view_rotation(), frac));
+        a.build(self.geometry.as_ref().unwrap_or(&self.world), enc, block, view, req.time)
     }
 
     /// The acceleration structures' counters and CPU stage time.

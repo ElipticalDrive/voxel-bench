@@ -37,6 +37,10 @@ pub(crate) struct AccelSpec {
     pub build_budget: usize,
     /// The gates on the geometry's edges into the ray queries (the edge, its gates).
     pub gates: Option<(String, Vec<GateNode>)>,
+    /// A culling node between the geometry and the ray queries: they trace its culled set
+    /// (the chunks in view, the face directions turned to the camera), as the rasteriser
+    /// draws it.
+    pub culled: Option<String>,
 }
 
 const MAX_SLOTS: u32 = 1 << 16;
@@ -210,6 +214,7 @@ impl AccelSpec {
             fast_build: knobs.get("fast_build").and_then(|v| v.as_bool()).unwrap_or(false),
             build_budget: knobs.get("build_budget").and_then(|v| v.as_integer()).unwrap_or(0).max(0) as usize,
             gates: gates_of(g, &geo.node),
+            culled: geo.culled.clone(),
         }))
     }
 }
@@ -246,6 +251,9 @@ pub(crate) struct Accel {
     gate: Option<GeometryGate>,
     /// The bindings changed (the TLAS or the geometry buffer grew).
     rebind: bool,
+    /// Through a culling: only the chunks in view are instances, each with its face
+    /// directions turned to the camera in its custom data (bits 16-21 over the slot).
+    culled: bool,
     /// This frame's TLAS instances, BLAS rebuilds and their CPU time.
     instances: u32,
     rebuilt: usize,
@@ -275,6 +283,7 @@ impl Accel {
             dirty: HashSet::new(),
             gate: s.gates.as_ref().map(|(edge, nodes)| GeometryGate { chain: GateChain::new(edge, nodes), sent: HashMap::new(), arrived: HashMap::new(), ms: 0.0 }),
             rebind: false,
+            culled: s.culled.is_some(),
             instances: 0,
             rebuilt: 0,
             build_ms: 0.0,
@@ -286,7 +295,12 @@ impl Accel {
     /// shadow)`; `flags` is the ray flags of rays that are not shadow rays (a WGSL
     /// expression: the primary rays' triangle culling, or `0u`).
     pub fn wgsl(&self, flags: &str) -> String {
-        wgsl(&self.geometry, flags)
+        wgsl(&self.geometry, flags, self.culled)
+    }
+
+    /// Whether the ray queries trace a culling's set (the TLAS needs the camera's frustum).
+    pub fn culled(&self) -> bool {
+        self.culled
     }
 
     /// Only the boxes' DDA reads voxels.
@@ -325,9 +339,11 @@ impl Accel {
     }
 
     /// Builds this frame's structures into `enc`: dirty chunks' BLASes (through the gates
-    /// at `now`, if any), then the TLAS with the instances relative to `cam_block`. Returns
-    /// whether the bindings changed.
-    pub fn build(&mut self, world: &VoxelWorld, enc: &mut wgpu::CommandEncoder, cam_block: IVec3, now: f64) -> bool {
+    /// at `now`, if any), then the TLAS with the instances relative to `cam_block`; through a
+    /// culling (`view`: the camera's view-projection and its offset in its block) only the
+    /// chunks in view, with the face directions turned to the camera. Returns whether the
+    /// bindings changed.
+    pub fn build(&mut self, world: &VoxelWorld, enc: &mut wgpu::CommandEncoder, cam_block: IVec3, view: Option<(glam::Mat4, glam::Vec3)>, now: f64) -> bool {
         let start = Instant::now();
         self.rebuilt = self.rebuild(world, enc, cam_block >> 5, now);
         self.build_ms = start.elapsed().as_secs_f64() * 1e3;
@@ -337,11 +353,23 @@ impl Accel {
             self.tlas = tlas(&self.gpu, self.tlas_cap);
             self.rebind = true;
         }
-        for (k, (pos, ch)) in self.chunks.iter().enumerate() {
+        let view = view.filter(|_| self.culled).map(|(m, frac)| (crate::faces::mesh::frustum_planes(m), frac));
+        let mut k = 0;
+        for (pos, ch) in &self.chunks {
             let t = (*pos * 32 - cam_block).as_vec3();
+            let mut custom = ch.slot;
+            if let Some((planes, frac)) = &view {
+                let (min, max) = (t - *frac, t - *frac + 32.0);
+                if !crate::faces::mesh::aabb_visible(planes, min, max) {
+                    continue;
+                }
+                custom |= crate::faces::mesh::directions_in_view(min, max) << 16;
+            }
             let transform = [1.0, 0.0, 0.0, t.x, 0.0, 1.0, 0.0, t.y, 0.0, 0.0, 1.0, t.z];
-            self.tlas[k] = Some(wgpu::TlasInstance::new(&ch.blas, transform, ch.slot, 0xff));
+            self.tlas[k] = Some(wgpu::TlasInstance::new(&ch.blas, transform, custom, 0xff));
+            k += 1;
         }
+        let n = k as u32;
         let used = self.tlas.get().iter().filter(|i| i.is_some()).count() as u32;
         for k in n..used.max(n) {
             self.tlas[k as usize] = None;
@@ -599,13 +627,18 @@ impl Drop for Accel {
 
 /// The root code of ray queries over `geometry`'s acceleration structures (see
 /// [`Accel::wgsl`]).
-pub(crate) fn wgsl(geometry: &str, flags: &str) -> String {
+/// `culled`: the instances carry the face directions to keep (`rt_culled`, `rt_keeps`; the
+/// slot is `rt_slot` of the custom data).
+pub(crate) fn wgsl(geometry: &str, flags: &str, culled: bool) -> String {
     let (geo, _) = mr_components::geometry::rt(geometry).expect("checked");
     format!(
         "@group(0) @binding({b0}) var acc: acceleration_structure;\n\
          @group(0) @binding({b1}) var<storage, read> geo: array<u32>;              // quads or brick lists\n\
          @group(0) @binding({b2}) var<storage, read> chunk_info: array<vec4<u32>>; // per instance slot\n\
-         fn rt_flags() -> u32 {{ return {flags}; }}\n{geo}",
+         fn rt_flags() -> u32 {{ return {flags}; }}\n\
+         const RT_CULLED: bool = {culled};\n\
+         fn rt_slot(custom: u32) -> u32 {{ return custom & 0xffffu; }}\n\
+         fn rt_keeps(custom: u32, face: u32) -> bool {{ return ((custom >> (16u + face)) & 1u) != 0u; }}\n{geo}",
         b0 = ACCEL_BINDING,
         b1 = ACCEL_BINDING + 1,
         b2 = ACCEL_BINDING + 2,

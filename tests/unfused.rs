@@ -348,6 +348,21 @@ fn gpu_records_shaded_on_the_cpu() {
 }
 
 /// GPU: a culling over another's culled set (both for this frame's camera: the same set).
+/// GPU ray queries through a culling: they trace its culled set (the chunks in view, the face
+/// directions turned to the camera), so the primary rays see what the shipped graph's do
+/// (unlit frames the same) and the shadow rays miss the casters culled away (lit frames
+/// differ), over quads and over boxes, on either device's culling.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_ray_queries_trace_a_culled_set() {
+    let culled = r#"{ add = "cull", role = "visibility", component = "faces" }, { node = "cull", input = "faces", from = "geometry" }, { node = "kernel", input = "geometry", from = "cull" }"#;
+    check("rayquery-gpu", "", culled, &["unlit"]);
+    let boxes = r#"{ node = "geometry", component = "boxes" }"#;
+    check("rayquery-gpu", boxes, &format!("{boxes}, {culled}"), &["unlit"]);
+    let cpu = r#"{ node = "cull", device = "cpu" }"#;
+    check("rayquery-gpu", "", &format!("{culled}, {cpu}"), &["unlit"]);
+}
+
 #[test]
 #[ignore = "needs a GPU"]
 fn gpu_culling_over_a_culled_set() {

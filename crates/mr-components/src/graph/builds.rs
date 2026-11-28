@@ -227,6 +227,16 @@ pub struct Builds {
 }
 
 impl Builds {
+    /// The declaration a node of `role` on a device of `kind` running `component` falls under:
+    /// the first of that role and kind taking the component (a region may build one role
+    /// twice on one device kind, as a ray caster beside a culling), else the first of that
+    /// role and kind (which then refuses the component).
+    pub fn build_for(&self, role: Role, kind: Kind, component: &str) -> Option<&Build> {
+        let mut of = self.nodes.iter().filter(|b| b.role == role && b.at.kind == kind);
+        let first = of.clone().next();
+        of.find(|b| b.components.takes(role, kind, component)).or(first)
+    }
+
     /// Region `id` with nothing built and no choices: the base the declarations fill in.
     const fn plain(id: RegionId) -> Builds {
         Builds {
@@ -567,8 +577,8 @@ pub const GPU_WALK: Builds = Builds {
     ..Builds::plain(RegionId::GpuWalk)
 };
 
-/// GPU ray queries (`rayquery-gpu`): the geometry of the acceleration structures (on the CPU), the
-/// primary ray queries, storages and kernels for walked shadow and bounce rays, the visibility
+/// GPU ray queries (`rayquery-gpu`): the geometry of the acceleration structures (on the CPU) and
+/// a culling of it, the primary ray queries, storages and kernels for walked shadow and bounce rays, the visibility
 /// and the shading (on this GPU or another), the mesh records (primary queries end at them). No
 /// prepass.
 pub const GPU_RAYQUERY: Builds = Builds {
@@ -578,6 +588,11 @@ pub const GPU_RAYQUERY: Builds = Builds {
         Build::providing(Role::Storage, Cap::Voxels, impls::GPU_RAYQUERY).count(0, 2),
         Build::picking(Role::Traversal, GPU_KERNELS, impls::GPU_RAYQUERY).count(1, 3),
         Build::one(Role::Visibility, &["raycast"], impls::GPU_RAYQUERY),
+        // A culling between the geometry and the ray queries (on the host either way, as the
+        // rasteriser's): they trace its culled set, the chunks in view and the face
+        // directions turned to the camera.
+        Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 1),
+        Build::one(Role::Visibility, &["faces"], impls::CPU_SCALAR).count(0, 1),
         Build::picking(Role::Shading, Pick::Every, impls::GPU_RAYQUERY),
     ],
     same: &[],
@@ -1075,6 +1090,7 @@ impl Checked {
                 d => return Err(format!("{at}: {executor} runs no gates on {} edges yet", d.name())),
             }
         }
+        let region = builds;
         let Builds {
             nodes: builds,
             same,
@@ -1104,7 +1120,7 @@ impl Checked {
                 ));
             }
             let kind = self.devices[id.as_str()].kind();
-            let Some(b) = of_role.iter().find(|b| b.at.kind == kind) else {
+            let Some(b) = region.build_for(n.role, kind, &n.component) else {
                 let kinds: Vec<&str> = of_role.iter().map(|b| b.at.kind.name()).collect();
                 return Err(format!(
                     "`{id}`: {executor} builds {} on {}, not on {}",
@@ -1132,7 +1148,11 @@ impl Checked {
                 .graph
                 .nodes
                 .iter()
-                .filter(|(id, n)| n.role == b.role && self.devices[id.as_str()].kind() == b.at.kind)
+                .filter(|(id, n)| {
+                    region
+                        .build_for(n.role, self.devices[id.as_str()].kind(), &n.component)
+                        .is_some_and(|x| std::ptr::eq(x, b))
+                })
                 .map(|(id, _)| id.as_str())
                 .collect();
             if ids.len() < b.least || ids.len() > b.most {

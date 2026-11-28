@@ -175,11 +175,14 @@ pub struct KernelInst {
     pub consts: KernelConsts,
 }
 
-/// The geometry node ray queries trace (its acceleration structures are the executor's).
+/// The geometry node ray queries trace (its acceleration structures are the executor's);
+/// `culled`: the culling node (visibility `faces`) between them, whose culled set they trace
+/// (the chunks in view, the face directions turned to the camera).
 #[derive(Clone, Debug, PartialEq)]
 pub struct QueryGeometry {
     pub node: String,
     pub component: String,
+    pub culled: Option<String>,
 }
 
 /// The walks of a pipeline's GPU ray-casting sites: one module per storage
@@ -254,9 +257,16 @@ impl Walks {
         }
         let n = ck.node(site.kernel);
         let st = if traversal::rt_wgsl(&n.component).is_some() {
+            // Through a culling: its culled set of the geometry it reads.
+            let culling = ck.node(site.storage);
+            let (node, culled) = match culling.inputs.get("faces") {
+                Some(geo) if culling.role == crate::Role::Visibility => (geo.as_str(), Some(site.storage.to_string())),
+                _ => (site.storage, None),
+            };
             let g = QueryGeometry {
-                node: site.storage.into(),
-                component: ck.node(site.storage).component.clone(),
+                node: node.into(),
+                component: ck.node(node).component.clone(),
+                culled,
             };
             match &self.geometry {
                 Some(have) => assert!(

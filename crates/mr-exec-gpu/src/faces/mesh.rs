@@ -643,16 +643,24 @@ impl Meshing {
 }
 
 /// Frustum planes (left, right, bottom, top, near) from a reverse-Z infinite projection.
-fn frustum_planes(m: Mat4) -> [Vec4; 5] {
+pub(crate) fn frustum_planes(m: Mat4) -> [Vec4; 5] {
     let (r0, r1, r2, r3) = (m.row(0), m.row(1), m.row(2), m.row(3));
     [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2]
 }
 
-fn aabb_visible(planes: &[Vec4; 5], min: Vec3, max: Vec3) -> bool {
+/// Whether the box `min..max` (relative to the camera) is in the frustum `planes`.
+pub(crate) fn aabb_visible(planes: &[Vec4; 5], min: Vec3, max: Vec3) -> bool {
     planes.iter().all(|p| {
         let v = Vec3::new(if p.x >= 0.0 { max.x } else { min.x }, if p.y >= 0.0 { max.y } else { min.y }, if p.z >= 0.0 { max.z } else { min.z });
         p.truncate().dot(v) + p.w >= 0.0
     })
+}
+
+/// The face directions of a chunk `min..max` (relative to the camera) that can face the camera,
+/// as bits by face index (`2 * axis` +, `2 * axis + 1` -): faces pointing +axis are only seen
+/// from beyond the chunk's min plane.
+pub(crate) fn directions_in_view(min: Vec3, max: Vec3) -> u32 {
+    (0..6).filter(|f| if f % 2 == 0 { 0.0 > min[f / 2] } else { 0.0 < max[f / 2] }).fold(0, |m, f| m | 1 << f)
 }
 
 impl Meshing {
@@ -687,11 +695,9 @@ impl Meshing {
                 continue;
             }
             let mut off = m.offset;
+            let seen = directions_in_view(min, max);
             for (f, &n) in m.counts.iter().enumerate() {
-                let axis = f / 2;
-                // Faces pointing +axis are only visible from beyond the chunk's min plane.
-                let visible = if f % 2 == 0 { 0.0 > min[axis] } else { 0.0 < max[axis] };
-                if n > 0 && visible {
+                if n > 0 && seen & 1 << f != 0 {
                     draws.push(DrawArgs { vertex_count: geo.verts, instance_count: n, first_vertex: 0, first_instance: off });
                     drawn += n as u64;
                 }

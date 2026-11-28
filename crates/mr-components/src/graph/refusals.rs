@@ -251,8 +251,9 @@ mod tests {
             // unread; 2026-11-28): 7 -> 6. CPU discovery's rays walking `incremental`, a
             // `faces` culling over GPU discovery's set (passed on whole; 2026-11-28): 6 -> 3.
             // The shading on the CPU over hit records (2026-11-28): CPU discovery with a GPU
-            // culling, refused by kind before, reaches the meshing region: 3 -> 4.
-            (Why::Component, 4),
+            // culling, refused by kind before, reaches the meshing region: 3 -> 4. Ray queries
+            // through a culling, tracing its culled set (2026-11-28): 4 -> 3.
+            (Why::Component, 3),
             // CPU discovery's exposure tests in another storage than its rays walk (2026-11-27,
             // on the GPU drawer): 23 -> 6. GPU shadings without a shadow site (no shadow rays,
             // as on the CPU; 2026-11-28): 6 -> 1 (the splat without a storage then refused by

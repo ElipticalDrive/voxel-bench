@@ -395,9 +395,7 @@ fn api_blocker(ck: &Checked) -> Option<String> {
         for st in stages {
             let role = g.nodes[st].role;
             let Some(place) = b
-                .nodes
-                .iter()
-                .find(|d| d.role == role && d.at.kind == ck.devices[st].kind())
+                .build_for(role, ck.devices[st].kind(), &g.nodes[st].component)
                 .map(|d| d.at)
             else {
                 continue;

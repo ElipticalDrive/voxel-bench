@@ -62,7 +62,7 @@ fn g_rt_trace(o: vec3<f32>, d: vec3<f32>, max_t: f32, shadow: bool) -> Hit {
     while (rayQueryProceed(&rq)) {
         let c = rayQueryGetCandidateIntersection(&rq);
         if (c.kind != RAY_QUERY_INTERSECTION_AABB) { continue; }
-        let info = chunk_info[c.instance_custom_data];
+        let info = chunk_info[rt_slot(c.instance_custom_data)];
         let origin = vec3<i32>(round(c.object_to_world[3]));
         let b = geo[info.y + c.primitive_index];
         var corner = origin;
@@ -72,7 +72,10 @@ fn g_rt_trace(o: vec3<f32>, d: vec3<f32>, max_t: f32, shadow: bool) -> Hit {
             size = 4;
         }
         let h = box_dda(o, d, origin, info.x, corner, size, best_t);
-        if (h.hit && h.t <= best_t) {
+        // Through a culling: the face entered (+axis when the ray goes -axis) kept in its chunk.
+        let face = h.axis * 2u + select(1u, 0u, d[min(h.axis, 2u)] < 0.0);
+        let kept = !RT_CULLED || h.axis > 2u || rt_keeps(c.instance_custom_data, face);
+        if (h.hit && h.t <= best_t && kept) {
             best = h;
             best_t = h.t;
             // (naga 30 mis-scopes a struct-field argument here; pass a loaded local.)

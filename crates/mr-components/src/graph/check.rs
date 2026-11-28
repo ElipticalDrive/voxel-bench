@@ -707,13 +707,14 @@ impl Checked {
             .collect()
     }
 
-    /// The node bound to input `port` of `role`'s node.
+    /// The node bound to input `port` of `role`'s node (of the first of the role's nodes with
+    /// that port bound, where a role has several: a culling beside a ray caster).
     pub fn input(&self, role: Role, port: &str) -> Option<&str> {
         self.graph
             .nodes
-            .get(self.find(role)?)?
-            .inputs
-            .get(port)
+            .values()
+            .filter(|n| n.role == role)
+            .find_map(|n| n.inputs.get(port))
             .map(String::as_str)
     }
 

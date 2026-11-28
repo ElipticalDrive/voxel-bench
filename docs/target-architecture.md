@@ -400,6 +400,18 @@ the heightmap's `hm_trace`, the surface the march gives the same column, shaded 
 written as records for the common deferred pass. Its frames score as the CPU caster's against
 the reference (`tests/unfused.rs`).
 
+**Done: ray queries through a culling** (23 -> 22 refused). A `faces` culling between the
+geometry and the ray queries (`graph::GPU_RAYQUERY` declares it on either device: it culls on
+the host, as the rasteriser's): they trace its culled set. The TLAS holds only the chunks in
+the frustum, each instance's custom data the face directions turned to the camera (bits 16-21
+over its slot, `faces::mesh::directions_in_view`, the rasteriser's rule), and the trace
+confirms only candidates facing a kept direction (`RT_CULLED`; a constant `false` elsewhere,
+so graphs without a culling compile the plain opaque query). Primary rays see the shipped
+graph's image; shadow rays miss the casters culled away (`tests/unfused.rs`). A region may now
+build one role twice on one device kind (the ray caster beside the culling):
+`Builds::build_for` gives a node the first declaration of its role and kind taking its
+component, and counts are per declaration.
+
 **Done: GPU shadings without a shadow site** (55 -> 50 refused). Where the strategy casts no
 rays of its own for the shading to follow (`check`'s rule: an unbound `shadow` port takes the
 strategy's lead kernel where there is one), a shading whose `shadow` port is unbound lights
