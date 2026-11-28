@@ -222,10 +222,12 @@ impl DrawParts<'_> {
 
 /// The drawer `draw` runs as in graph `g`: a forward drawer (`raster`) whose hits the
 /// shading reads a frame late runs unfused, drawing hit records as `gbuffer` does (its
-/// fragment shader cannot shade the last frame's hits), for the shading's pass to read.
+/// fragment shader cannot shade the last frame's hits), for the shading's pass to read; so
+/// does one whose shading runs on the CPU (the records read back and shaded there).
 pub(crate) fn drawn_as<'a>(g: &mr_components::graph::Graph, draw: &'a str) -> &'a str {
-    let late = g.nodes.values().any(|n| n.role == Role::Shading && n.when("hits") == mr_components::graph::When::Prev);
-    if late && !DrawMode::parse(draw).is_some_and(DrawMode::deferred) { "gbuffer" } else { draw }
+    let on_cpu = |n: &mr_components::graph::Node| n.device == Some(Device::Cpu) || (n.device.is_none() && g.executor == "cpu");
+    let apart = g.nodes.values().any(|n| n.role == Role::Shading && (n.when("hits") == mr_components::graph::When::Prev || on_cpu(n)));
+    if apart && !DrawMode::parse(draw).is_some_and(DrawMode::deferred) { "gbuffer" } else { draw }
 }
 
 /// The form of the hits edge from drawer `draw` to the shading: a deferred drawer's target
@@ -346,7 +348,7 @@ fn depth_view(gpu: &Gpu, w: u32, h: u32, read: bool) -> wgpu::TextureView {
 /// The core and the drawing for a face source's spec.
 fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, o: &CoreOpts, depth_prepass: bool, src: SourceSpec) -> anyhow::Result<(Core, Draw, Option<crate::remote::Far>)> {
     // The shading on another GPU: the drawer draws its target only.
-    let draw_only = crate::remote::far_slot(g).is_some();
+    let draw_only = crate::remote::split_off(g);
     let spec = CoreSpec {
         gpu: GpuNeeds { experimental: false, required_features: src.features, optional_features: wgpu::Features::TIMESTAMP_QUERY | shade_state::FRAGMENT_FEATURE },
         walks: &src.walks,

@@ -306,6 +306,47 @@ fn gpu_raster_culling_on_the_cpu() {
     check("raster-gpu", "", &format!("{twice}, {cpu}"), BOTH);
 }
 
+/// GPU drawers whose shading runs on the CPU (a graph cut at the shading's hits: the drawer's
+/// records read back and shaded by the CPU's deferred pass, its shadow rays walking a CPU
+/// storage): raster-cpu with a GPU drawer (run by the GPU executor), raster-gpu with its
+/// shading and shadow site moved to the CPU, forward (drawn as records) and deferred, and
+/// discover-cpu's drawer shaded on the CPU (its own shadow storage, or discovery's). Each
+/// scores against the reference as the all-GPU deferred graph does (the same records, the
+/// same lighting model), within `DB` dB and `PTS` points of bad pixels; lit frames show
+/// shadows (they differ from `shadows = "none"`).
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_records_shaded_on_the_cpu() {
+    const DB: f64 = 1.0;
+    const PTS: f64 = 0.5;
+    let gbuffer = r#"{ remove = "meshes" }, { node = "draw", component = "gbuffer" }"#;
+    let (ok, log) = launch("host-gpu-shaded", "raster-gpu", gbuffer);
+    assert!(ok, "{log}");
+    let (gpu, gpu_bad) = score("host-gpu-shaded");
+    let on_cpu = r#"{ node = "shading", device = "cpu" }, { node = "storage", device = "cpu" }, { node = "kernel", device = "cpu" }"#;
+    let cases = [
+        ("raster-cpu", "gbuffer", r#"{ node = "draw", component = "gbuffer" }"#.to_string()),
+        ("raster-cpu", "visbuffer", r#"{ node = "draw", component = "visbuffer" }"#.to_string()),
+        ("raster-gpu", "gbuffer", format!("{gbuffer}, {on_cpu}")),
+        ("raster-gpu", "forward", format!(r#"{{ remove = "meshes" }}, {on_cpu}"#)),
+        ("discover-cpu", "gbuffer", r#"{ node = "draw", component = "gbuffer" }, { node = "shading", device = "cpu" }, { node = "shadow.storage", device = "cpu" }, { node = "shadow.kernel", device = "cpu" }"#.to_string()),
+        ("discover-cpu", "shared", r#"{ node = "shading", device = "cpu" }, { node = "shading", input = "shadow", from = "kernel" }, { remove = "shadow.kernel" }, { remove = "shadow.storage" }"#.to_string()),
+    ];
+    for (graph, how, edits) in cases {
+        let name = format!("host-{graph}-{how}");
+        let (ok, log) = launch(&name, graph, &edits);
+        assert!(ok, "{graph} {how}: {log}");
+        let (p, bad) = score(&name);
+        println!("{graph} {how}: {p:.1} dB, {bad:.2} % bad (GPU-shaded {gpu:.1} dB, {gpu_bad:.2} %)");
+        assert!(p > gpu - DB && bad < gpu_bad + PTS, "{graph} {how}: {p:.1} dB, {bad:.2} % bad; GPU-shaded {gpu:.1} dB, {gpu_bad:.2} %");
+        let unshadowed = format!("{name}-none");
+        let (ok, log) = launch(&unshadowed, graph, &format!(r#"{edits}, {{ node = "shading", knobs = {{ shadows = "none" }} }}"#));
+        assert!(ok, "{graph} {how} unshadowed: {log}");
+        assert!(images(&name, "unlit") == images(&unshadowed, "unlit"), "{graph} {how}: unlit frames depend on shadows");
+        assert!(images(&name, "lit") != images(&unshadowed, "lit"), "{graph} {how}: lit frames show no shadows");
+    }
+}
+
 /// GPU: a culling over another's culled set (both for this frame's camera: the same set).
 #[test]
 #[ignore = "needs a GPU"]

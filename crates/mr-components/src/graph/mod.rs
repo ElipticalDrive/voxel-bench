@@ -108,7 +108,16 @@ mod tests {
         for base in bases() {
             let mut all = vec![base.clone()];
             for id in base.nodes.keys() {
-                let ch = base.choices(id);
+                // Choices that keep the node on its device, combined: one that moves it (a
+                // component only another device runs, on an unplaced node) takes its walks
+                // along and is valid alone (`choices`), not with every other node's choice.
+                let n = &base.nodes[id];
+                let here = model::default_device(&base.executor, n.role, &n.component);
+                let ch: Vec<_> = base
+                    .choices(id)
+                    .into_iter()
+                    .filter(|c| n.device.is_some() || model::default_device(&base.executor, n.role, c) == here)
+                    .collect();
                 if ch.len() > 1 {
                     all = all
                         .iter()
@@ -851,16 +860,14 @@ mod tests {
             .values_mut()
             .filter(|n| matches!(n.role, Role::Visibility | Role::Shading))
             .for_each(|n| n.device = Some(Device::Gpu(0)));
+        // A CPU graph with a node placed on a GPU runs on the GPU executor.
         assert_eq!(g.region().map(|b| b.id), Some(RegionId::GpuWalk));
-        assert!(
-            g.check().unwrap().built().unwrap_err().contains(
-                "the cpu executor builds no pipeline of this shape (the gpu executor does)"
-            )
-        );
-        // A shape no region has keeps its reasons.
-        let mut g = file("raster-cpu");
-        g.nodes.get_mut("draw").unwrap().device = Some(Device::Gpu(0));
-        assert_eq!(g.region().map(|b| b.id), Some(RegionId::GpuMeshing));
+        assert_eq!(g.runs_on(), "gpu");
+        assert!(g.check().unwrap().built().is_ok());
+        // A shape no region has keeps its reasons: GPU discovery with its drawer on the CPU.
+        let mut g = file("discover-gpu");
+        g.nodes.get_mut("draw").unwrap().device = Some(Device::Cpu);
+        assert!(g.region().is_none());
         assert!(g.validate().is_err());
     }
 

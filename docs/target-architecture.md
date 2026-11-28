@@ -308,10 +308,15 @@ region of its shape, `Graph::region`, names it), the CPU side as its host stage.
 Done: the GPU rasteriser's culling placed on the CPU (it culls on the host in either place,
 into the indirect draws; with the culling on the CPU these are what crosses: the meshing
 region declares `faces` on both kinds; a compiled GPU pipeline builds CPU discovery in by
-its region, no longer by a visibility on the CPU). Left: the hit-record cut both ways (CPU shading of GPU
-records; GPU shading of CPU records), GPU-executor routing of CPU-executor graphs with a GPU
-stage, CPU culling or discovery feeding GPU splatting, and faces read back from a GPU culling
-or discovery into the CPU rasteriser.
+its region, no longer by a visibility on the CPU). Done (23 refused left): the CPU shading of
+GPU records (`exec::HostSplit`: the GPU executor runs every pass but the shading, reads the
+drawer's or splats' records back and the CPU's deferred pass shades them, its shadow rays over
+a CPU storage; the meshing, splat and CPU discovery regions declare it), and CPU-executor
+graphs with a GPU node routed to the GPU executor (`Graph::runs_on`; a component choice or a
+sweep's `*` that would hand a graph to the other executor is a device move, not offered).
+Left: meshes, gates and layered records beside the CPU shading; GPU shading of CPU records;
+CPU culling or discovery feeding GPU splatting; faces read back from a GPU culling or
+discovery into the CPU rasteriser.
 
 **Done: `prev` on any CPU edge.** The CPU executor's regions declare `Builds::late`: any edge
 that is not fused data may be timed `prev`. A hold pass on the edge keeps a copy of last

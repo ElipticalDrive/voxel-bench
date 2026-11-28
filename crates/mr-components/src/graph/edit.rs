@@ -864,16 +864,19 @@ pub const SHIPPED: &[(&str, &str)] = &[
 
 impl Graph {
     /// The components node `id` may be instead, each leaving a pipeline its executor builds
-    /// (`accept`); its own among them when the graph is one. Empty: no such node.
+    /// (`accept`) on the same executor; its own among them when the graph is one. Empty: no
+    /// such node. (A component that would hand the graph to the other executor, a GPU-only one
+    /// on an unplaced node of a CPU graph, is the node's move to a GPU: its device's choice.)
     pub fn choices(&self, id: &str) -> Vec<&'static str> {
         let Some(n) = self.nodes.get(id) else {
             return vec![];
         };
+        let on = self.runs_on();
         super::role_components(n.role)
             .into_iter()
             .filter(|c| {
                 self.edit(&Change::Component(id.into(), c.to_string()))
-                    .is_ok_and(|g| g.accept().is_ok())
+                    .is_ok_and(|g| g.runs_on() == on && g.accept().is_ok())
             })
             .collect()
     }

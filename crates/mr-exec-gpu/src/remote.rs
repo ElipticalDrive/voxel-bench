@@ -42,6 +42,18 @@ pub(crate) fn far_slot(g: &graph::Checked) -> Option<usize> {
     }
 }
 
+/// Whether the shading runs on the CPU over hits a GPU node writes: the graph cut at the
+/// shading's hits, the records read back and shaded on the host ([`crate::host`]).
+pub(crate) fn host_shading(g: &graph::Checked) -> bool {
+    let near = g.input(Role::Shading, "hits").map(|id| g.devices[id]);
+    matches!(near, Some(Device::Gpu(_))) && g.find(Role::Shading).is_some_and(|id| g.devices[id] == Device::Cpu)
+}
+
+/// Whether the shading is split off this GPU's passes: to another GPU, or to the host.
+pub(crate) fn split_off(g: &graph::Checked) -> bool {
+    far_slot(g).is_some() || host_shading(g)
+}
+
 /// The second GPU's executor.
 pub(crate) type Far = Executor<Shade>;
 

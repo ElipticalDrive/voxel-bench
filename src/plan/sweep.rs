@@ -165,8 +165,13 @@ fn expand_varied(e: &toml::Table, default: Settings) -> anyhow::Result<Vec<toml:
     let mut keys: HashMap<_, usize> = HashMap::new();
     let mut holds: Vec<HashSet<Held>> = vec![];
     let (mut out, mut first) = (vec![], None);
+    // A sweep stays on its graph's executor: a combination handing it to the other (a GPU-only
+    // component on an unplaced node of a CPU graph) is the node's move, an entry of its own
+    // (its `edits` place the node; as `Graph::choices`).
+    let on = base.runs_on().to_string();
     for (n, combo) in varied(&base, vary).map_err(|e| anyhow::anyhow!("vary: {e}"))?.into_iter().enumerate() {
-        let g = match base.with_edits(&combo).and_then(|g| g.accept().map(|_| g)) {
+        let moved = |g: mr_components::graph::Graph| if g.runs_on() == on { Ok(g) } else { Err(format!("runs on the {} executor, not the sweep's {on}", g.runs_on())) };
+        let g = match base.with_edits(&combo).and_then(moved).and_then(|g| g.accept().map(|_| g)) {
             Ok(g) => g,
             Err(why) => {
                 first.get_or_insert(why);

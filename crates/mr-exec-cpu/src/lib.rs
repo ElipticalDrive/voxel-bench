@@ -34,6 +34,27 @@ pub use mr_reference::Shadows;
 pub use mr_core::lighting::{Half4, Pixel, Tone};
 use mr_core::lighting::PixelFormat;
 pub use raycast::{Traversal, level_mask, shadow_kernel, storage_type, traversal};
+pub use mr_components::visibility::record::Record;
+
+/// The shading node on the CPU over hit records another device's executor wrote (a GPU's,
+/// read back: the records' layout is one on both devices). The GPU executor runs it as the
+/// host side of a graph cut at the shading's hits.
+pub trait RecordShader: Send {
+    /// The world's changes (the shadow rays' storage, the lights, the environment).
+    fn update(&mut self, updates: Vec<WorldUpdate>);
+    /// The image (RGBA8 sRGB, top row first) of `records` (one per pixel, `w` x `h`), seen
+    /// from `req`'s camera in its mode.
+    fn shade(&mut self, records: &[Record], req: &FrameRequest, w: u32, h: u32) -> Vec<[u8; 4]>;
+    /// The shading's `shadows` knob changed.
+    fn set_shadows(&mut self, value: &ParamValue) -> anyhow::Result<()>;
+    fn memory(&self) -> u64;
+}
+
+/// The CPU shading of graph `g` over records from another device (see [`RecordShader`]):
+/// monomorphised for the storage its shadow rays walk.
+pub fn record_shader(p: &InitParams, g: &graph::Checked) -> anyhow::Result<Box<dyn RecordShader>> {
+    raycast::host_shader(p, g)
+}
 
 /// What a pipeline compiled for one graph bakes in: a generated crate
 /// implements this with the graph's values, so they are constants the compiler folds (no

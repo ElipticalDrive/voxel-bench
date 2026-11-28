@@ -296,7 +296,7 @@ impl Splat {
         // The sites' walks: shadow rays (the storage and traversal stages),
         // bounces their own or the same.
         // The shading on another GPU: splats only, their ids decoded into the records that cross.
-        let draw_only = crate::remote::far_slot(g).is_some();
+        let draw_only = crate::remote::split_off(g);
         let (walks, mut program, own, deps) = if draw_only { draw_program(g) } else { program(g, shading)? };
         let spec = CoreSpec {
                 gpu: GpuNeeds { experimental: false, required_features: wgpu::Features::empty(), optional_features: wgpu::Features::TIMESTAMP_QUERY },
@@ -546,7 +546,7 @@ pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph:
             _ => None,
         }
     })?;
-    exec::run_or_split(Splat::new(p, devices, waker, g)?, g, passes)
+    exec::run_or_split(p, Splat::new(p, devices, waker, g)?, g, passes)
 }
 
 #[cfg(test)]

@@ -659,9 +659,12 @@ pub struct Graph {
 }
 
 impl Graph {
-    /// The executor that runs it: `cpu` or `gpu` (also when none is written).
+    /// The executor that runs it: `cpu` or `gpu` (also when none is written). A `cpu` graph
+    /// with a node placed on a GPU runs on the GPU executor (the CPU executor has no GPU; the
+    /// GPU executor runs the CPU side as its host stage), also one placed there for want of a
+    /// CPU implementation. The executor written still places the nodes without a device.
     pub fn runs_on(&self) -> &str {
-        if self.executor.is_empty() {
+        if self.executor.is_empty() || self.nodes.values().any(|n| matches!(n.device.unwrap_or_else(|| default_device(&self.executor, n.role, &n.component)), Device::Gpu(_))) {
             "gpu"
         } else {
             &self.executor

@@ -36,6 +36,10 @@ renderer = [
         { node = "draw", component = "*" },
         { node = "shading", component = "*" },
     ] },
+    # The shading on the CPU over the GPU drawer's hit records read back (forward drawers draw
+    # them as records), its shadow walk there too.
+    { graph = "raster-gpu", edits = [{ remove = "meshes" }, { node = "shading", device = "cpu" }, { node = "storage", device = "cpu" }, { node = "kernel", device = "cpu" }], vary = [{ node = "draw", component = "*" }] },
+    { graph = "discover-cpu", edits = [{ node = "shading", device = "cpu" }, { node = "shadow.storage", device = "cpu" }, { node = "shadow.kernel", device = "cpu" }], vary = [{ node = "draw", component = "*" }] },
     # The shadow walk's storage beside the CPU visibility (the default `bricks` is in the entry above).
     { graph = "discover-cpu", vary = [
         { node = "shadow.storage", component = "*", except = ["bricks"] },

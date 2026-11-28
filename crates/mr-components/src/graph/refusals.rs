@@ -231,12 +231,16 @@ mod tests {
             // region does not build: a few reasons below rose while the total fell (129 -> 95).
             // discover-cpu with its drawer moved to the CPU, and CPU graphs whose drawer moved
             // to a GPU: the other executor's shape (cross-device graphs).
-            (Why::OtherExecutor, 9),
+            // A CPU graph with a node placed on a GPU runs on the GPU executor (2026-11-28):
+            // 9 -> 8.
+            (Why::OtherExecutor, 8),
             // Meshes (`composite`) in the ray-query caster (2026-11-28): 5 -> 3; meshes in
             // GPU discovery's drawer (2026-11-28): 3 -> 1.
             (Why::Role, 1),
-            // The GPU rasteriser's culling placed on the CPU (2026-11-28): 11 -> 10.
-            (Why::Kind, 10),
+            // The GPU rasteriser's culling placed on the CPU (2026-11-28): 11 -> 10. The shading
+            // on the CPU over a GPU drawer's, splats' or CPU discovery drawer's hit records
+            // read back (2026-11-28): 10 -> 1.
+            (Why::Kind, 1),
             // Boxes and points drawn by the GPU rasteriser as their exposed faces (2026-11-27):
             // component 17 -> 11, port 11 -> 7. The ray-query caster with `depth` meshes
             // (2026-11-28) is refused by its component as the walk's is (+1); the GPU ray
@@ -246,7 +250,9 @@ mod tests {
             // cubes): 8 -> 7. A heightmap as the GPU face source's lookup (a pass of its own,
             // unread; 2026-11-28): 7 -> 6. CPU discovery's rays walking `incremental`, a
             // `faces` culling over GPU discovery's set (passed on whole; 2026-11-28): 6 -> 3.
-            (Why::Component, 3),
+            // The shading on the CPU over hit records (2026-11-28): CPU discovery with a GPU
+            // culling, refused by kind before, reaches the meshing region: 3 -> 4.
+            (Why::Component, 4),
             // CPU discovery's exposure tests in another storage than its rays walk (2026-11-27,
             // on the GPU drawer): 23 -> 6. GPU shadings without a shadow site (no shadow rays,
             // as on the CPU; 2026-11-28): 6 -> 1 (the splat without a storage then refused by

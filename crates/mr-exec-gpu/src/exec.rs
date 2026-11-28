@@ -338,7 +338,7 @@ pub(crate) type Pass<R> = (String, Box<dyn Node<R>>);
 /// on another GPU or, behind gates, on the same.
 pub(crate) fn passes<R>(g: &graph::Checked, slot: usize, node: impl Fn(Role) -> Option<Box<dyn Node<R>>>) -> anyhow::Result<Vec<Pass<R>>> {
     let schedule = g.schedule().map_err(|e| anyhow::anyhow!(e))?;
-    let split = crate::remote::far_slot(g).is_some();
+    let split = crate::remote::split_off(g);
     let passes: Vec<Pass<R>> = schedule
         .passes()
         .filter(|p| matches!(p.device, graph::Device::Gpu(i) if i as usize == slot))
@@ -431,9 +431,19 @@ pub(crate) fn run<R: Region + 'static>(core: Core, region: R, passes: Vec<Pass<R
 
 /// The renderer of a region's GPU, alone or (the shading on another GPU, `far`) split with
 /// that GPU's executor.
-pub(crate) fn run_or_split<R: Region + 'static>((core, region, far): (Core, R, Option<crate::remote::Far>), g: &graph::Checked, passes: Vec<Pass<R>>) -> anyhow::Result<Box<dyn Renderer>> {
+/// Or the shading on the CPU: the records read back and shaded on the host ([`HostSplit`]).
+pub(crate) fn run_or_split<R: Region + 'static>(p: &InitParams, (core, region, far): (Core, R, Option<crate::remote::Far>), g: &graph::Checked, passes: Vec<Pass<R>>) -> anyhow::Result<Box<dyn Renderer>> {
     match far {
         Some(far) => split(g, Executor::new(core, region, passes, true), far),
+        None if crate::remote::host_shading(g) => {
+            anyhow::ensure!(g.find(Role::Meshes).is_none_or(|id| g.node(id).component == "none"), "meshes beside a shading on the cpu: not yet (the records name mesh triangles the host does not hold)");
+            core.gpu.save_cache();
+            let transfer = Transfer::to_host(g, &core)?;
+            let shader = mr_exec_cpu::record_shader(p, g)?;
+            tracing::info!("shading `{}` on the cpu over records read back", g.node(g.shading()).component);
+            let near = Executor::new(core, region, passes, true);
+            Ok(Box::new(HostSplit { near, transfer, shader, shading: vec![g.shading().to_string()] }))
+        }
         None => run(core, region, passes),
     }
 }
@@ -801,5 +811,83 @@ impl<R: Region, F: Region> Renderer for Split<R, F> {
     fn memory(&self) -> MemoryReport {
         let (near, far) = (self.near.memory(), self.far.memory());
         MemoryReport { cpu_bytes: near.cpu_bytes + far.cpu_bytes, gpu_bytes: near.gpu_bytes + far.gpu_bytes + self.transfer.memory_bytes(), gpu_device_bytes: if std::sync::Arc::ptr_eq(&self.near.core.gpu, &self.far.core.gpu) { near.gpu_device_bytes } else { near.gpu_device_bytes + far.gpu_device_bytes } }
+    }
+}
+
+/// A pipeline cut at the shading's hits with the shading on the CPU: this GPU's executor runs
+/// every pass but the shading; the hit records' transfer reads them back
+/// ([`Transfer::arrive_host`]); the CPU shading (the CPU executor's deferred pass over a CPU
+/// storage: [`mr_exec_cpu::RecordShader`]) shades them with the camera they were cast with,
+/// its image the frame's. A frame completes once its records are shaded.
+struct HostSplit<R> {
+    near: Executor<R>,
+    transfer: Transfer,
+    shader: Box<dyn mr_exec_cpu::RecordShader>,
+    shading: Vec<String>,
+}
+
+impl<R: Region> Renderer for HostSplit<R> {
+    fn update(&mut self, updates: Vec<WorldUpdate>) -> anyhow::Result<()> {
+        self.shader.update(updates.clone());
+        self.near.update(updates)
+    }
+
+    fn update_meshes(&mut self, update: MeshUpdate) -> anyhow::Result<()> {
+        self.near.update_meshes(update)
+    }
+
+    fn render(&mut self, req: &FrameRequest, sink: &mut dyn FrameSink) -> anyhow::Result<()> {
+        let (near, transfer) = (&mut self.near, &mut self.transfer);
+        let (enc, ticket, stats) = near.encode(req, transfer.sink())?;
+        transfer.send(&mut near.core, enc, ticket, req, stats)?;
+        near.region.submitted(&near.core);
+        let (w, h) = (near.core.width, near.core.height);
+        // Before any records arrive (edge `prev`'s first frame): sky.
+        let (mut stats, camera, records) = transfer.arrive_host(&mut near.core)?.unwrap_or_else(|| (FrameStats::default(), req.camera, vec![mr_exec_cpu::Record::SKY; (w * h) as usize]));
+        let start = std::time::Instant::now();
+        let pixels = self.shader.shade(&records, &FrameRequest { camera, ..req.clone() }, w, h);
+        let shade_ms = start.elapsed().as_secs_f32() * 1e3;
+        let (stage, wait_ms, cpu_ms) = transfer.times();
+        stats.stages.push(stage);
+        stats.stages.push(StageTime::cpu("shade", &self.shading, shade_ms));
+        stats.counters.push(("transfer_wait_ms".into(), wait_ms as f64));
+        stats.cpu_ms += cpu_ms + shade_ms;
+        let pixels: &[u8] = bytemuck::cast_slice(&pixels);
+        sink.complete(CompletedFrame { frame_id: req.frame_id, stats, pixels: req.readback.then_some(pixels) });
+        Ok(())
+    }
+
+    fn set_param(&mut self, name: &str, value: &ParamValue) -> anyhow::Result<()> {
+        if name == "shadows" {
+            self.shader.set_shadows(value)?;
+        }
+        match self.near.offer(name, value) {
+            Some(r) => r,
+            None if name == "shadows" => Ok(()),
+            None => anyhow::bail!("`{name}` cannot change while running"),
+        }
+    }
+
+    fn edit(&mut self, edits: &str) -> anyhow::Result<()> {
+        let (g, switches) = graph::live(&self.near.core.graph, edits)?;
+        anyhow::ensure!(!switches.iter().any(|s| s.node == self.shading[0]), "the shading on the cpu is not switched while running");
+        switched(&switches, |s| self.near.replace(s))?;
+        self.near.core.graph = g.graph;
+        Ok(())
+    }
+
+    fn flush(&mut self, _sink: &mut dyn FrameSink) -> anyhow::Result<()> {
+        // Every frame completed in `render`; the first GPU's stats go with their records.
+        self.near.flush(self.transfer.sink())
+    }
+
+    fn resize(&mut self, width: u32, height: u32) -> anyhow::Result<()> {
+        self.near.resize(width, height)?;
+        self.transfer.resize(&self.near.core)
+    }
+
+    fn memory(&self) -> MemoryReport {
+        let near = self.near.memory();
+        MemoryReport { cpu_bytes: near.cpu_bytes + self.shader.memory(), gpu_bytes: near.gpu_bytes + self.transfer.memory_bytes(), gpu_device_bytes: near.gpu_device_bytes }
     }
 }

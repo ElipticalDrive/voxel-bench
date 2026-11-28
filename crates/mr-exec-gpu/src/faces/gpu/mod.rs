@@ -319,5 +319,5 @@ pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &Checke
             passes.insert(l, draw);
         }
     }
-    crate::exec::run_or_split(GpuSampler::new(p, devices, waker, g)?, g, passes)
+    crate::exec::run_or_split(p, GpuSampler::new(p, devices, waker, g)?, g, passes)
 }

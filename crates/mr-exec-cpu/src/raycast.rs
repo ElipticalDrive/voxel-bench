@@ -1559,6 +1559,68 @@ mod nodes {
     }
 }
 
+// ------------------------------------------------------------------------- shading on the host
+
+/// The shading node on the CPU over hit records another device wrote (a GPU's, read back): the
+/// common deferred pass ([`shade_records`]) over the records, its shadow rays walking the
+/// shading's CPU storage and kernel (`shadow` site; none bound: an empty scene, nothing
+/// occludes), the world's
+/// lights and environment its own copy.
+struct Host<R> {
+    scene: Scene<R>,
+    world: World,
+}
+
+/// A CPU shading over records arriving from another device (see [`crate::RecordShader`]).
+pub(crate) fn host_shader(p: &InitParams, g: &Checked) -> anyhow::Result<Box<dyn crate::RecordShader>> {
+    let sk: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
+    let world = crate::world::<[u8; 4]>(p, g, sk.shadows)?;
+    match g.site(Role::Shading, "shadow") {
+        Some(site) => by_storage!(g.node(site.storage).component.as_str(), host_in::<_>(p, g, site, world)),
+        None => Ok(Box::new(Host::<U16> { scene: empty_scene(p), world })),
+    }
+}
+
+fn empty_scene<R>(p: &InitParams) -> Scene<R> {
+    Scene { chunks: HashMap::new(), grid: Grid::default(), grid_dirty: false, traversal: Traversal::Refloor, levels: level_mask([true; 4]), shadow: None, blocks: p.blocks.clone() }
+}
+
+fn host_in<R: Repr>(p: &InitParams, g: &Checked, site: mr_components::graph::Site, world: World) -> anyhow::Result<Box<dyn crate::RecordShader>> {
+    let (storage, kernel) = (&g.node(site.storage).component, &g.node(site.kernel).component);
+    let k: KernelKnobs = g.knobs(site.kernel).map_err(anyhow::Error::msg)?;
+    if storage == "u8" && p.blocks.blocks.len() > 256 {
+        anyhow::bail!("storage u8 needs <= 256 block types, registry has {}", p.blocks.blocks.len());
+    }
+    let scene = Scene::<R> { traversal: traversal(kernel, k.exact)?, levels: level_mask([k.skip2, k.skip4, k.skip8, k.skip16]), ..empty_scene(p) };
+    Ok(Box::new(Host { scene, world }))
+}
+
+impl<R: Repr> crate::RecordShader for Host<R> {
+    fn update(&mut self, updates: Vec<WorldUpdate>) {
+        let rest = self.world.apply(updates);
+        self.scene.apply(&rest);
+    }
+
+    fn shade(&mut self, records: &[Record], req: &FrameRequest, w: u32, h: u32) -> Vec<[u8; 4]> {
+        if self.scene.grid_dirty {
+            self.scene.rebuild_grid();
+        }
+        self.world.prepare();
+        let mut pixels = vec![[0u8; 4]; (w * h) as usize];
+        shade_records::<R, Generic, [u8; 4]>(&self.scene, &self.world, records, false, req, w, h, &mut pixels);
+        pixels
+    }
+
+    fn set_shadows(&mut self, value: &ParamValue) -> anyhow::Result<()> {
+        self.world.shadows = mr_reference::parse_shadows(value)?;
+        Ok(())
+    }
+
+    fn memory(&self) -> u64 {
+        self.scene.memory()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

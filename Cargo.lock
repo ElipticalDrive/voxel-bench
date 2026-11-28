@@ -2124,6 +2124,7 @@ dependencies = [
  "glam",
  "mr-components",
  "mr-core",
+ "mr-exec-cpu",
  "mr-gpu",
  "mr-mesh",
  "pollster",

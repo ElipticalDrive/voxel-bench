@@ -165,6 +165,51 @@ impl Transfer {
         Ok(Self { staging: staging(near, late), sent: VecDeque::new(), late, near: Captured::default(), nodes: vec![edge.from.clone(), edge.to.clone()], wait_ms: 0.0, upload_ms: 0.0, gates, layers: near.edges.layers() })
     }
 
+    /// The transfer of `g`'s hits edge from `near`'s GPU to the host, where the shading runs
+    /// on the CPU (the same read-back; no gates on it yet).
+    pub fn to_host(g: &graph::Checked, near: &Core) -> anyhow::Result<Self> {
+        let Some(edge) = near.edges.hits().filter(|h| h.holds_records()) else { anyhow::bail!("the shading on the cpu shades hit records read back: placement = deferred (rays), draw = gbuffer or visbuffer (faces), or splats") };
+        anyhow::ensure!(g.gates_on(&edge.to, "hits").is_none(), "gates on the hits of a shading on the cpu: not yet (the records cross to the host without them)");
+        let late = g.graph.nodes.get(&edge.to).is_some_and(|n| n.when("hits") == When::Prev);
+        tracing::info!("`{}` -> `{}`.hits: {} -> the host ({})", edge.from, edge.to, near.gpu.info.name, if late { "prev" } else { "now" });
+        Ok(Self { staging: staging(near, late), sent: VecDeque::new(), late, near: Captured::default(), nodes: vec![edge.from.clone(), edge.to.clone()], wait_ms: 0.0, upload_ms: 0.0, gates: None, layers: near.edges.layers() })
+    }
+
+    /// [`Self::arrive`] on the host: the records the edge's timing names, waited for and
+    /// copied out (one per pixel, rows unpadded), with the first GPU's stats of their frame and
+    /// the camera they were cast with; `None` before any arrived (edge `prev`'s first frame).
+    pub fn arrive_host(&mut self, near: &mut Core) -> anyhow::Result<Option<(FrameStats, Camera, Vec<mr_exec_cpu::Record>)>> {
+        anyhow::ensure!(self.layers == 1, "layered hit records (transparency) are not shaded on the cpu yet");
+        let Some(s) = (self.sent.len() > usize::from(self.late)).then(|| self.sent.pop_front()).flatten() else {
+            (self.wait_ms, self.upload_ms) = (0.0, 0.0);
+            return Ok(None);
+        };
+        let start = Instant::now();
+        let mut stats = None;
+        loop {
+            near.ring.poll(&near.gpu, &mut self.near, false)?;
+            stats = stats.or_else(|| self.near.take(s.frame_id));
+            if s.mapped.load(Ordering::Acquire) && stats.is_some() {
+                break;
+            }
+            near.gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(s.index.clone()), timeout: None })?;
+        }
+        let arrived = Instant::now();
+        let staging = &self.staging[s.buffer];
+        let data = staging.slice(..).get_mapped_range()?;
+        let (w, h) = (near.width as usize, near.height as usize);
+        let row = padded_row(near).map_or(w * 8, |r| r as usize);
+        let mut records = Vec::with_capacity(w * h);
+        for y in 0..h {
+            records.extend(data[y * row..y * row + w * 8].as_chunks::<8>().0.iter().map(|r| mr_exec_cpu::Record(u64::from_le_bytes(*r))));
+        }
+        drop(data);
+        staging.unmap();
+        self.wait_ms = (arrived - start).as_secs_f32() * 1e3;
+        self.upload_ms = arrived.elapsed().as_secs_f32() * 1e3;
+        Ok(Some((stats.unwrap_or_default(), s.camera, records)))
+    }
+
     /// The first GPU's frame sink: its frames' stats, kept for the frame the second completes.
     pub fn sink(&mut self) -> &mut dyn FrameSink {
         &mut self.near

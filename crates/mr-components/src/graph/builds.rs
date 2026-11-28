@@ -395,6 +395,9 @@ const SPLATTED: Pick = DRAWN;
 /// The CPU rasteriser's storages: the shadow rays' (voxels) and a face source's lookup (any
 /// storage it keeps as a pass of its own: voxels or heights).
 const LOOKUPS: Pick = Pick::Any(&[Pick::Providing(Cap::Voxels), Pick::Providing(Cap::Heights)]);
+/// The shadings a GPU executor runs on the CPU over hit records read back (the CPU deferred
+/// pass shades directly lit surfaces).
+const HOST_SHADINGS: &[&str] = &["direct"];
 
 /// Ray queries trace an acceleration structure built from one of `RT_GEOMETRY` (only ray
 /// queries have a `geometry` port).
@@ -610,7 +613,12 @@ pub const GPU_MESHING: Builds = Builds {
         Build::picking(Role::Storage, LOOKUPS, impls::GPU_DRAWN).count(0, 3),
         // The walks or ray queries, or none (no shadow rays: the shading's `shadow` unbound).
         Build::picking(Role::Traversal, GPU_KERNELS, impls::GPU_DRAWN).count(0, 3),
-        Build::picking(Role::Shading, Pick::Every, impls::GPU_DRAWN),
+        Build::picking(Role::Shading, Pick::Every, impls::GPU_DRAWN).count(0, 1),
+        // Or the shading on the CPU (the graph cut at its hits: the drawer's records read back
+        // and shaded by the CPU's deferred pass), its shadow rays' storage and walk there too.
+        Build::one(Role::Shading, HOST_SHADINGS, impls::CPU_SCALAR).count(0, 1),
+        Build::picking(Role::Storage, Pick::Providing(Cap::Voxels), impls::CPU_SCALAR).count(0, 1),
+        Build::picking(Role::Traversal, WALKS, impls::CPU_SCALAR).count(0, 1),
     ],
     same: &[],
     only: &[
@@ -742,10 +750,11 @@ pub const GPU_SAMPLER: Builds = Builds {
 /// geometry on the CPU).
 pub const CPU_SAMPLER: Builds = Builds {
     nodes: &[
-        // The storage discovery rays walk, and the one its exposure tests read if another.
-        Build::providing(Role::Storage, Cap::Voxels, impls::CPU_SCALAR).count(1, 2),
-        // The discovery rays' walk.
-        Build::one(Role::Traversal, &["refloor", "incremental"], impls::CPU_SCALAR),
+        // The storage discovery rays walk, the one its exposure tests read if another, and a
+        // shading on the CPU's shadow storage if another.
+        Build::providing(Role::Storage, Cap::Voxels, impls::CPU_SCALAR).count(1, 3),
+        // The discovery rays' walk (and a shading on the CPU's, if another).
+        Build::one(Role::Traversal, &["refloor", "incremental"], impls::CPU_SCALAR).count(1, 2),
         Build::one(
             Role::Visibility,
             &["quadtree", "cluster"],
@@ -756,7 +765,9 @@ pub const CPU_SAMPLER: Builds = Builds {
         // The shading's walks or ray queries, or none (no shadow rays: `shadow` unbound).
         Build::picking(Role::Traversal, GPU_KERNELS, impls::GPU_DRAWN).count(0, 2),
         Build::picking(Role::Geometry, RT_GEOMETRY, impls::CPU_SCALAR).count(0, 1),
-        Build::picking(Role::Shading, Pick::Every, impls::GPU_DRAWN),
+        Build::picking(Role::Shading, Pick::Every, impls::GPU_DRAWN).count(0, 1),
+        // Or the shading on the CPU over the drawer's records read back (as the meshing's).
+        Build::one(Role::Shading, HOST_SHADINGS, impls::CPU_SCALAR).count(0, 1),
     ],
     same: &[],
     only: &[
@@ -800,7 +811,11 @@ pub const GPU_SPLAT: Builds = Builds {
         // The shadow rays' walk (and the bounces'), or none (no shadow rays).
         Build::providing(Role::Storage, Cap::Voxels, impls::GPU_COMPUTE).count(0, 2),
         Build::picking(Role::Traversal, GPU_KERNELS, impls::GPU_COMPUTE).count(0, 2),
-        Build::picking(Role::Shading, Pick::Every, impls::GPU_COMPUTE),
+        Build::picking(Role::Shading, Pick::Every, impls::GPU_COMPUTE).count(0, 1),
+        // Or the shading on the CPU over the splats' records read back (as the meshing's).
+        Build::one(Role::Shading, HOST_SHADINGS, impls::CPU_SCALAR).count(0, 1),
+        Build::picking(Role::Storage, Pick::Providing(Cap::Voxels), impls::CPU_SCALAR).count(0, 1),
+        Build::picking(Role::Traversal, WALKS, impls::CPU_SCALAR).count(0, 1),
     ],
     same: &[],
     only: &[
