@@ -597,6 +597,9 @@ pub const GPU_MESHING: Builds = Builds {
         // The culling, or none (the drawer reads the geometry's faces straight, unculled), or
         // two (a culling over another's culled set: culled for the same camera, the same set).
         Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 2),
+        // The culling placed on the CPU: the same pass (it culls on the host either way, into
+        // the indirect draws the drawer reads), its culled draws crossing to the GPU.
+        Build::one(Role::Visibility, &["faces"], impls::CPU_SCALAR).count(0, 2),
         Build::picking(Role::Draw, Pick::Every, impls::GPU_RASTER),
         Build::providing(Role::Meshes, Cap::FaceDepth, impls::GPU_RASTER).count(0, 1),
         // The walks' storages, or none (every ray a ray query).

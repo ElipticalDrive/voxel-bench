@@ -225,7 +225,7 @@ names (`multirenderer audit --refused` prints the table; the test
 | no region of that shape | no region has the shape | 1 (33 before the unfused passes) | GPU discovery drawn by the CPU rasteriser |
 | no region of that shape | the shape is the other executor's | 9 | the visibility on one device kind, the drawer on the other (cross-device graphs) |
 | node outside the declarations | role not built | 1 (5) | holes (GPU) beside CPU discovery |
-| node outside the declarations | role on the other device kind | 11 | a kernel, a culling or a shading on the other device than its region's |
+| node outside the declarations | role on the other device kind | 10 | a kernel, a culling or a shading on the other device than its region's (the GPU rasteriser's culling on the CPU runs: 11 before) |
 | node outside the declarations | component not built | 8 (19) | a culling or splatting over GPU discovery, faces beside ray queries or splatting, a heightmap in the meshing region |
 | node outside the declarations | number of nodes of a role | 1 (37) | a second heightmap for the GPU column march |
 | node outside the declarations | what a port reads | 7 (10) | faces splatted as points, ray queries into GPU discovery's set, ray-queried mesh shadows |
@@ -278,6 +278,40 @@ per gap:
   the fused regions are; GPU passes are composed into as few programs as the edges allow, edge
   resources stay on the device; every pass and edge boundary an unfused graph adds is measured
   against the hand-fused equivalent of the same pieces.
+
+**Design: cross-device graphs** (2026-11-28). A graph whose nodes sit on both device kinds
+is cut at its device edges (`Schedule::transfers`, already computed for every graph): each
+side is a run of passes its own device's executor builds by its existing regions, and each
+cut edge is a transfer adapter carrying the edge's resource between them, through the host.
+The worker holds both executors (one process), so the side whose device owns the output is
+the frame's executor and the other side runs as a stage of it (as the CPU discoverer and the
+CPU face meshing already run inside the GPU executor, and the second GPU's shading inside the
+first's frame: `remote::Far`, `transfer::Transfer`). What a transfer needs is the edge's one
+form both devices read; the existing ones:
+
+- *Hit records* (the shading's `hits`): one layout on both devices (`visibility::record`,
+  `pack_hit`: `t`, face, block, cell parity), so GPU records read back are CPU records as
+  they are, and CPU records are written into a GPU records buffer unchanged (the second
+  GPU's transfer already does this between two GPUs). This is the cut for a shading on the
+  other kind than its visibility or drawer: GPU visibility then a CPU shading (records read
+  back, shaded by the common deferred pass `shading::deferred` over a CPU storage, the
+  image the frame's), or a CPU visibility then a GPU shading (records uploaded into the
+  far shading's edge). A forward drawer whose hits cross draws records (`faces::drawn_as`).
+- *Faces* (a drawer's `faces`): face records and indirect draws are made on the host and
+  uploaded (CPU discovery's face set, the meshing's per-chunk faces and culled draws), so a
+  geometry or culling on the CPU feeding a GPU drawer is the upload the region does anyway.
+- *Points* (the splats'): uploaded per chunk the same way.
+
+A side's executor without a device of the other kind does not host the other: the CPU
+executor has no GPU, so a CPU-executor graph with a GPU stage runs in the GPU executor (the
+region of its shape, `Graph::region`, names it), the CPU side as its host stage.
+Done: the GPU rasteriser's culling placed on the CPU (it culls on the host in either place,
+into the indirect draws; with the culling on the CPU these are what crosses: the meshing
+region declares `faces` on both kinds; a compiled GPU pipeline builds CPU discovery in by
+its region, no longer by a visibility on the CPU). Left: the hit-record cut both ways (CPU shading of GPU
+records; GPU shading of CPU records), GPU-executor routing of CPU-executor graphs with a GPU
+stage, CPU culling or discovery feeding GPU splatting, and faces read back from a GPU culling
+or discovery into the CPU rasteriser.
 
 **Done: `prev` on any CPU edge.** The CPU executor's regions declare `Builds::late`: any edge
 that is not fused data may be timed `prev`. A hold pass on the edge keeps a copy of last

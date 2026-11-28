@@ -102,7 +102,7 @@ pub struct Compiled {
 
 /// What a renderer run by an executor bakes in (`None` for other renderers).
 pub fn bake(spec: &RendererSpec) -> anyhow::Result<Option<Bake>> {
-    use mr_components::graph::{Device, Role};
+    use mr_components::graph::Role;
     let Some(mut graph) = spec.worker_graph()? else { return Ok(None) };
     let Some((executor, params)) = executor_of(&graph) else { return Ok(None) };
     // The knobs the generated code bakes: those declared specialisable (`ParamSpec::baked`)
@@ -142,7 +142,8 @@ pub fn bake(spec: &RendererSpec) -> anyhow::Result<Option<Bake>> {
         // The GPU executor's CPU work, built for this CPU; discovery on the CPU in the graph's
         // storages alone (the one its rays walk, and the one its exposure tests read).
         let entry = "mr_exec_gpu::compiled_entry::<Baked>()".to_string();
-        if ck.find(Role::Draw).is_some() && ck.find(Role::Visibility).is_some_and(|v| ck.devices[v] == Device::Cpu) {
+        // (By the region: a culling placed on the CPU is the meshing region's, no discovery.)
+        if ck.region.is_some_and(|r| r.id == mr_components::graph::RegionId::CpuSampler) {
             let kernel = ck.input(Role::Visibility, "rays").context("discovery casts no rays")?;
             let storage = ck.node(ck.node(kernel).inputs.get("storage").context("the discovery rays walk no storage")?).component.clone();
             let exposure = ck.node(ck.input(Role::Visibility, "exposure").context("exposure is not bound")?).component.clone();
