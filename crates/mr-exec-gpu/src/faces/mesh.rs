@@ -441,7 +441,8 @@ impl Meshing {
         // The faces cross from the CPU (meshing) to the GPU (the drawer): the schedule's
         // transfer; its adapter is the per-chunk upload.
         let schedule = g.schedule().map_err(|e| anyhow::anyhow!(e))?;
-        if !schedule.transfers.iter().any(|e| e.port == "faces" && e.to == faces_reader) {
+        // (A culling placed on the CPU: its culled faces cross further on, to a culling or the drawer.)
+        if !schedule.transfers.iter().any(|e| e.port == "faces" && matches!(g.node(&e.to).role, Role::Visibility | Role::Draw)) {
             anyhow::bail!("the faces do not cross from the CPU to the GPU");
         }
         let (mut walks, shadow, bounce, mesh_shadow) = walks(g)?;

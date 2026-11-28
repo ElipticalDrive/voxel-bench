@@ -292,6 +292,20 @@ fn gpu_drawer_reads_the_geometry_straight() {
     check("raster-gpu", naive, &format!("{straight}, {naive}"), BOTH);
 }
 
+/// GPU: the rasteriser's culling placed on the CPU (cross-device: its culled draws cross to the
+/// GPU drawer). The culling culls on the host in either place, so the frames are the shipped
+/// graph's, with its drawers and with two cullings, one on each device.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_raster_culling_on_the_cpu() {
+    let cpu = r#"{ node = "visibility", device = "cpu" }"#;
+    check("raster-gpu", "", cpu, BOTH);
+    let gbuffer = r#"{ node = "draw", component = "gbuffer" }"#;
+    check("raster-gpu", gbuffer, &format!("{cpu}, {gbuffer}"), BOTH);
+    let twice = r#"{ add = "cull2", role = "visibility", component = "faces" }, { node = "cull2", input = "faces", from = "visibility" }, { node = "draw", input = "faces", from = "cull2" }"#;
+    check("raster-gpu", "", &format!("{twice}, {cpu}"), BOTH);
+}
+
 /// GPU: a culling over another's culled set (both for this frame's camera: the same set).
 #[test]
 #[ignore = "needs a GPU"]

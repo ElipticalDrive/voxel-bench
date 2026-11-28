@@ -235,7 +235,8 @@ mod tests {
             // Meshes (`composite`) in the ray-query caster (2026-11-28): 5 -> 3; meshes in
             // GPU discovery's drawer (2026-11-28): 3 -> 1.
             (Why::Role, 1),
-            (Why::Kind, 11),
+            // The GPU rasteriser's culling placed on the CPU (2026-11-28): 11 -> 10.
+            (Why::Kind, 10),
             // Boxes and points drawn by the GPU rasteriser as their exposed faces (2026-11-27):
             // component 17 -> 11, port 11 -> 7. The ray-query caster with `depth` meshes
             // (2026-11-28) is refused by its component as the walk's is (+1); the GPU ray
