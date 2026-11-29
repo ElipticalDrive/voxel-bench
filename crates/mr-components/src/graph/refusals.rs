@@ -159,24 +159,47 @@ fn moves(g: &Graph) -> Vec<Graph> {
 /// component swapped: [`edits`]; a node moved to another device or an edge timed `prev`:
 /// [`moves`]) that `accept` refuses, each once (by canonical form), in a stable order.
 pub fn refused() -> Vec<Refused> {
+    refused_within(1)
+}
+
+/// The valid graphs at most `depth` edits from the shipped files (not the files themselves),
+/// each once (by canonical form), in a stable order, with `accept`'s verdict. Every edit step
+/// starts from a valid graph: an invalid one is not edited further.
+pub fn valid_within(depth: usize) -> Vec<(Graph, Result<(), String>)> {
     let mut seen = HashSet::new();
     let mut v = Vec::new();
-    for (name, _) in SHIPPED {
-        let g = shipped(name).expect("a shipped file");
-        let all = edits(&g).into_iter().chain(moves(&g));
-        for h in all.map(Graph::pruned) {
-            let Ok(ck) = h.check() else { continue };
-            let Some(key) = ck.graph.canonical().ok() else { continue };
-            if !seen.insert(key.clone()) {
-                continue;
-            }
-            if let Err(message) = h.accept() {
-                v.push((key, Refused { graph: h, why: Why::of(&message), message }));
-            }
+    let mut frontier: Vec<Graph> = SHIPPED.iter().map(|(name, _)| shipped(name).expect("a shipped file")).collect();
+    for g in &frontier {
+        if let Ok(key) = g.check().and_then(|ck| ck.graph.canonical()) {
+            seen.insert(key);
         }
     }
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for g in &frontier {
+            for h in edits(g).into_iter().chain(moves(g)).map(Graph::pruned) {
+                let Ok(ck) = h.check() else { continue };
+                let Ok(key) = ck.graph.canonical() else { continue };
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let verdict = h.accept();
+                next.push(h.clone());
+                v.push((key, (h, verdict)));
+            }
+        }
+        frontier = next;
+    }
     v.sort_by(|a, b| a.0.cmp(&b.0));
-    v.into_iter().map(|(_, r)| r).collect()
+    v.into_iter().map(|(_, x)| x).collect()
+}
+
+/// [`refused`] at most `depth` edits away.
+pub fn refused_within(depth: usize) -> Vec<Refused> {
+    valid_within(depth)
+        .into_iter()
+        .filter_map(|(graph, verdict)| verdict.err().map(|message| Refused { graph, why: Why::of(&message), message }))
+        .collect()
 }
 
 /// How many of `refused` fall under each reason.
@@ -191,9 +214,17 @@ pub fn refused_counts(refused: &[Refused]) -> BTreeMap<Why, usize> {
 /// The table of [`refused`] (CLI `multirenderer audit --refused`): per gap and reason the
 /// count and one example message.
 pub fn refused_markdown() -> String {
-    let r = refused();
+    refused_markdown_within(1)
+}
+
+/// [`refused_markdown`] at most `depth` edits away (CLI `--depth`).
+pub fn refused_markdown_within(depth: usize) -> String {
+    let all = valid_within(depth);
+    let n_all = all.len();
+    let r: Vec<Refused> = all.into_iter().filter_map(|(graph, verdict)| verdict.err().map(|message| Refused { graph, why: Why::of(&message), message })).collect();
+    let away = if depth == 1 { "one edit".to_string() } else { format!("at most {depth} edits") };
     let mut s = format!(
-        "{} valid graphs one edit from the shipped files are refused by `accept`.\n\n| gap | reason | graphs | example |\n|---|---|---|---|\n",
+        "{} of the {n_all} valid graphs {away} from the shipped files are refused by `accept`.\n\n| gap | reason | graphs | example |\n|---|---|---|---|\n",
         r.len()
     );
     for (why, n) in refused_counts(&r) {
@@ -290,5 +321,15 @@ mod tests {
             let bound = most.iter().find(|(w, _)| w == why).map_or(usize::MAX, |(_, b)| *b);
             assert!(*n <= bound, "{}: {n} valid graphs refused, at most {bound}", why.name());
         }
+    }
+
+    /// Two edits away (each step from a valid graph): the refused total only falls (711 of
+    /// 8559 valid graphs on 2026-11-28; `multirenderer audit --refused --depth 2` per reason).
+    #[test]
+    fn valid_graphs_two_edits_away_refused_only_go_down() {
+        let all = valid_within(2);
+        let refused = all.iter().filter(|(_, v)| v.is_err()).count();
+        assert!(all.len() >= 8559, "{} valid graphs two edits away (fewer edits made?)", all.len());
+        assert!(refused <= 711, "{refused} of {} valid graphs two edits away refused, at most 711", all.len());
     }
 }

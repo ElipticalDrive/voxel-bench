@@ -101,6 +101,9 @@ enum Cmd {
         /// per reason (each a graph meant to run).
         #[arg(long)]
         refused: bool,
+        /// With `--refused`: graphs at most this many edits away (each step from a valid graph).
+        #[arg(long, default_value_t = 1)]
+        depth: usize,
     },
     /// A pipeline as a graph: its nodes (TOML, for a plan's
     /// `[renderer.graph]`), label, canonical form, cache key and schedule. The renderer as for
@@ -200,8 +203,8 @@ fn main() -> anyhow::Result<()> {
             print!("{}", schedule.to_string().lines().map(|l| format!("#{l}\n")).collect::<String>());
             Ok(())
         }
-        Cmd::Audit { refused } => {
-            print!("{}", if refused { mr_components::graph::refused_markdown() } else { mr_components::graph::audit_markdown() });
+        Cmd::Audit { refused, depth } => {
+            print!("{}", if refused { mr_components::graph::refused_markdown_within(depth) } else { mr_components::graph::audit_markdown() });
             Ok(())
         }
         Cmd::List => {
