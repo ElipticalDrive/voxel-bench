@@ -267,14 +267,20 @@ pub trait DynNode: Send {
         vec![]
     }
     /// For a node whose state lives in an API that cannot allocate while it runs (its
-    /// functions writing state run there): called after each such call, with `read(K)` reading
-    /// back its binding `K` (a wait for the device). If its code asked for more room than its
-    /// bindings have (in words of its own, read here), it returns the new contents of every
-    /// binding, the old contents moved across; the system then replaces them and runs the call
-    /// again. `None`: nothing to grow.
+    /// functions writing state run there): called after the calls that ran there as one unit
+    /// (see [`crate::Program`]), with `read(K)` giving its binding `K` as they left it. If its
+    /// code asked for more room than its bindings have (in words of its own, read here), it
+    /// returns the new contents of every binding, the old contents moved across; the system
+    /// then replaces them and runs the unit again. `None`: nothing to grow.
     fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
         let _ = read;
         None
+    }
+    /// The bindings [`DynNode::grow`] reads to decide whether it grows: the system reads them
+    /// with the unit's other checks, in one wait; any other binding it reads costs a wait of
+    /// its own.
+    fn grow_reads(&self) -> Vec<usize> {
+        vec![]
     }
     /// Whether [`DynNode::take_words`] is implemented: a node whose state lives in an API
     /// holding words can then have its open functions called natively elsewhere.

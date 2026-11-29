@@ -161,6 +161,9 @@ impl DynNode for Node {
         self.1 += 1;
         Some(self.words())
     }
+    fn grow_reads(&self) -> Vec<usize> {
+        vec![2]
+    }
     fn takes_words(&self) -> bool {
         true
     }

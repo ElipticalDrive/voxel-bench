@@ -55,12 +55,15 @@ pub struct ApiDecl {
 }
 
 /// What one run of a function covers, for a back end that runs it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Calls {
+#[derive(Clone, Copy)]
+pub enum Calls<'a> {
     /// The pixels of rows `.1[0]...1[1]` of a frame of size `.0` (all its rows unless the node
     /// is split across devices); the output holds one value per pixel of those rows.
     Pixels(Screen, [u32; 2]),
     Items(usize),
+    /// As many items as the first word of buffer `.0` says, at most `.1`: a count the device
+    /// wrote and reads itself, with no wait for the host.
+    Counted(&'a Buf, usize),
     Once,
 }
 
@@ -102,7 +105,7 @@ pub trait Backend: Send + Sync {
         unreachable!("only a back end of a native API calls the node")
     }
     /// Runs a built function with its bindings in order (`None` for [`Bind::System`]).
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls) {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>) {
         let _ = (built, binds, calls);
         unreachable!("only a back end of an API that is not native runs built code")
     }
@@ -125,6 +128,10 @@ pub trait Backend: Send + Sync {
     fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
         let _ = (buf, words);
         unreachable!("only a back end of an API that is not native holds words")
+    }
+    /// The first words of each buffer, as [`Backend::download`] gives them, in one wait.
+    fn download_many(&self, bufs: &[(&Buf, usize)]) -> Vec<Vec<u32>> {
+        bufs.iter().map(|(b, w)| self.download(b, *w)).collect()
     }
 }
 

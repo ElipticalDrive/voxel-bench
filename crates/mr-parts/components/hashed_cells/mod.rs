@@ -184,6 +184,9 @@ impl DynNode for Node {
         self.1 += 1;
         Some(table(&cells, [head[0], head[1], head[2]], [head[3], head[4], head[5]], head[7] as usize))
     }
+    fn grow_reads(&self) -> Vec<usize> {
+        vec![0]
+    }
     fn takes_words(&self) -> bool {
         true
     }

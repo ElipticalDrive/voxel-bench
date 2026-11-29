@@ -222,3 +222,34 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
         }
     }
 }
+
+/// The whole spine in a kernel on `gpu`, with every storage that fits: its calls run as one
+/// unit driven from the device, so a frame where nothing outgrows its room waits for the device
+/// once to check the unit's end and once to read the image back (growing costs waits of its
+/// own); the images match the reference. Skipped where `gpu` cannot be opened.
+#[test]
+fn a_kernel_on_one_device_drives_itself() {
+    let lib = mr_parts::library();
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib) {
+        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+        eprintln!("SKIPPED: {e:?}");
+        return;
+    }
+    let mut spine = graph("spine.graph");
+    spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    spine.nodes.iter_mut().for_each(|n| n.kernel = Some("gpu".into()));
+    let mut tried = 0;
+    for (c, _) in &lib.components {
+        let mut g = spine.clone();
+        g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+        let Ok(mut p) = Program::compile(&g, &lib) else {
+            continue;
+        };
+        tried += 1;
+        let waits: Vec<usize> = (0..3).map(|_| (p.frame(SCREEN), p.waits()).1).collect();
+        eprintln!("store {c}: waits per frame {waits:?}");
+        assert!(waits[1..].iter().all(|&w| w == 2), "store {c}: waits per frame {waits:?}");
+        assert_matches(&g, &format!("store {c}, all in one kernel on the GPU"));
+    }
+    assert!(tried >= 2, "{tried} storages fit");
+}

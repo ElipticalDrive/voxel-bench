@@ -6,6 +6,35 @@ use std::sync::{Arc, OnceLock};
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Turns a count on the device into the system words and workgroups of an items run.
+    counts: OnceLock<Pipeline>,
+}
+
+/// The run of an items function over a count the device holds (first word of binding 0, at
+/// most binding 3's word): its system words (binding 1: the number of items and calls per row
+/// of workgroups) and workgroups (binding 2, for an indirect dispatch), as `Gpu::dispatch`
+/// computes them on the host.
+const COUNTS: &str = "
+@group(0) @binding(0) var<storage, read> count: array<u32>;
+@group(0) @binding(1) var<storage, read_write> sys: array<u32, 4>;
+@group(0) @binding(2) var<storage, read_write> groups: array<u32, 3>;
+@group(0) @binding(3) var<storage, read> room: array<u32>;
+@compute @workgroup_size(1)
+fn main() {
+    let n = min(count[0], room[0]);
+    let gx = min((n + 63u) / 64u, 65535u);
+    var gy = 0u;
+    if (gx > 0u) { gy = (n + 64u * gx - 1u) / (64u * gx); }
+    sys[0] = n; sys[1] = gx * 64u; sys[2] = 0u; sys[3] = 0u;
+    groups[0] = gx; groups[1] = gy; groups[2] = 1u;
+}
+";
+
+/// How many workgroups a dispatch runs.
+pub enum Groups<'a> {
+    Fixed([u32; 2]),
+    /// As three words of this buffer say, written by work before.
+    Indirect(&'a wgpu::Buffer),
 }
 
 impl Gpu {
@@ -54,7 +83,7 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu { device, queue })
+        Ok(Gpu { device, queue, counts: OnceLock::new() })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
@@ -73,6 +102,7 @@ impl Gpu {
             label: None,
             size: 4 * words.max(1) as u64,
             usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -90,26 +120,45 @@ impl Gpu {
 
     /// The first `words` words of `buf`, waiting for the work writing it.
     pub fn download(&self, buf: &wgpu::Buffer, words: usize) -> Vec<u32> {
-        let size = 4 * words.max(1) as u64;
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        self.download_many(&[(buf, words)]).pop().unwrap()
+    }
+
+    /// The first words of each buffer, as [`Gpu::download`] gives them, in one wait.
+    pub fn download_many(&self, bufs: &[(&wgpu::Buffer, usize)]) -> Vec<Vec<u32>> {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(buf, 0, &staging, 0, size);
+        let staging: Vec<wgpu::Buffer> = bufs
+            .iter()
+            .map(|&(buf, words)| {
+                let size = 4 * words.max(1) as u64;
+                let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                enc.copy_buffer_to_buffer(buf, 0, &staging, 0, size);
+                staging
+            })
+            .collect();
         self.queue.submit([enc.finish()]);
-        staging.map_async(wgpu::MapMode::Read, .., |r| r.expect("mapping a download"));
+        for s in &staging {
+            s.map_async(wgpu::MapMode::Read, .., |r| r.expect("mapping a download"));
+        }
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("waiting for the GPU");
-        let view = staging.get_mapped_range(..).expect("mapped download");
-        view.as_chunks::<4>()
-            .0
+        staging
             .iter()
-            .take(words)
-            .map(|c| u32::from_le_bytes(*c))
+            .zip(bufs)
+            .map(|(s, &(_, words))| {
+                let view = s.get_mapped_range(..).expect("mapped download");
+                view.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .take(words)
+                    .map(|c| u32::from_le_bytes(*c))
+                    .collect()
+            })
             .collect()
     }
 
@@ -166,8 +215,20 @@ impl Gpu {
         Ok(Pipeline { pipeline, layout })
     }
 
+    /// The system words and workgroups (buffers of 4 and 3 words) of an items run over as many
+    /// items as the first word of `count` says, at most `room`, written on the device.
+    pub fn counted(&self, count: &wgpu::Buffer, room: usize) -> (wgpu::Buffer, wgpu::Buffer) {
+        let p = self
+            .counts
+            .get_or_init(|| self.pipeline(COUNTS, &[false, true, true, false]).expect("COUNTS builds"));
+        let (sys, groups) = (self.output(4), self.output(3));
+        let room = self.upload(&[room.min(u32::MAX as usize) as u32]);
+        self.dispatch(p, &[count, &sys, &groups, &room], Groups::Fixed([1, 1]));
+        (sys, groups)
+    }
+
     /// Runs `p` over `groups` workgroups with `buffers` bound in order.
-    pub fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], groups: [u32; 2]) {
+    pub fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], groups: Groups) {
         let entries: Vec<_> = buffers
             .iter()
             .enumerate()
@@ -186,7 +247,10 @@ impl Gpu {
             let mut pass = enc.begin_compute_pass(&Default::default());
             pass.set_pipeline(&p.pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(groups[0], groups[1], 1);
+            match groups {
+                Groups::Fixed([x, y]) => pass.dispatch_workgroups(x, y, 1),
+                Groups::Indirect(b) => pass.dispatch_workgroups_indirect(b, 0),
+            }
         }
         self.queue.submit([enc.finish()]);
     }

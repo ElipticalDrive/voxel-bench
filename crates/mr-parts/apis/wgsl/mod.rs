@@ -36,7 +36,7 @@ mod gpu;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpu::{Gpu, Pipeline};
+use gpu::{Gpu, Groups, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Domain, Invalid, Out, Plan,
     Port, Reach, Read, Write,
@@ -106,8 +106,15 @@ impl Backend for Wgsl {
         Ok((Box::new(pipeline), binds))
     }
 
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls) {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>) {
         let pipeline: &Pipeline = built.downcast_ref().expect("built by this back end");
+        if let Calls::Counted(count, room) = calls {
+            // The count stays on the device: it turns into the system words and workgroups
+            // there, with no wait.
+            let (sys, groups) = self.0.counted(buffer(count), room);
+            let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
+            return self.0.dispatch(pipeline, &refs, Groups::Indirect(&groups));
+        }
         let (groups, sys) = match calls {
             Calls::Items(count) => {
                 // Workgroups of 64 in rows of at most 65535 groups; the system words hold the
@@ -119,10 +126,11 @@ impl Backend for Wgsl {
             Calls::Once => ([1, 1], [1, 1, 0, 0]),
             // The frame's size and the rows covered.
             Calls::Pixels(s, [a, b]) => ([s.w.div_ceil(8), (b - a).div_ceil(8)], [s.w, s.h, a, b]),
+            Calls::Counted(..) => unreachable!("run above"),
         };
         let sys = self.0.upload(&sys);
         let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
-        self.0.dispatch(pipeline, &refs, groups);
+        self.0.dispatch(pipeline, &refs, Groups::Fixed(groups));
     }
 
     fn upload(&self, words: &[u32]) -> Buf {
@@ -136,6 +144,10 @@ impl Backend for Wgsl {
     }
     fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
         self.0.download(buffer(buf), words)
+    }
+    fn download_many(&self, bufs: &[(&Buf, usize)]) -> Vec<Vec<u32>> {
+        let bufs: Vec<(&wgpu::Buffer, usize)> = bufs.iter().map(|(b, w)| (buffer(b), *w)).collect();
+        self.0.download_many(&bufs)
     }
 }
 

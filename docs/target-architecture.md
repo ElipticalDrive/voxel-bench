@@ -291,6 +291,12 @@ coprocessor.
 - **◇** Items a function emits there go into room the system gives; when a call emits more
   than that room holds, the system gives more and runs the call again from the node's state
   as it was before the call, so a call that writes state may emit too.
+- **◇** A kernel's control runs on its device: consecutive calls on one back end that holds
+  words run as one unit with no host step between them. A count the device wrote (items
+  emitted) is read there by the calls after it; the checks (an emission outgrowing its room, a
+  state needing to grow) are made once at the unit's end, in one wait, and the unit runs again
+  from the states it started with (the grown ones moved across by their own code) when one
+  fails. A node names the bindings its growth decides on, so they are read with that check.
 
 ## Speed
 
