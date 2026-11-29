@@ -15,11 +15,11 @@
 pub const GPU_WGSL: &str = include_str!("gpu.wgsl");
 
 /// [`GPU_WGSL`] with the constants it reads (`CHUNK_BITS`) and the points it splats
-/// (`point_slot`): every point of the array, or, through a culling (`culled`: its binding in
-/// group 0), the culled set's ranges ([`culled_ranges`]).
+/// (`point_slot`, `point_count`: the camera's `count`): every point of the array, or, through
+/// a culling (`culled`: its binding in group 0), the culled set's ranges ([`culled_ranges`]).
 pub fn gpu_wgsl(culled: Option<u32>) -> String {
     let slot = match culled {
-        None => "fn point_slot(i: u32) -> vec2<u32> { return vec2<u32>(i, 0x3fu); }\n".to_string(),
+        None => ALL.to_string(),
         Some(b) => format!(
             "@group(0) @binding({b}) var<storage, read> culled: array<vec4<u32>>;\n\
              fn point_slot(i: u32) -> vec2<u32> {{\n\
@@ -34,10 +34,25 @@ pub fn gpu_wgsl(culled: Option<u32>) -> String {
              }}\n"
         ),
     };
-    format!(
-        "const CHUNK_BITS: u32 = {}u;\n{slot}{GPU_WGSL}",
-        mr_core::chunk::CHUNK_BITS
-    )
+    with_points(&format!("{slot}fn point_count() -> u32 {{ return cam.count; }}\n"))
+}
+
+/// [`GPU_WGSL`] over points whose number is on the device (made there: GPU discovery's face
+/// set, [`crate::visibility::quadtree::POINTS_WGSL`]): every point of the array, as many as
+/// word 3 of the buffer at binding `count` (group 0) says; its words 0-2 are the per-point
+/// passes' indirect dispatch.
+pub fn gpu_wgsl_counted(count: u32) -> String {
+    with_points(&format!(
+        "{ALL}@group(0) @binding({count}) var<storage, read> point_args: array<u32>;\n\
+         fn point_count() -> u32 {{ return point_args[3]; }}\n"
+    ))
+}
+
+/// Every point of the array, through every face direction.
+const ALL: &str = "fn point_slot(i: u32) -> vec2<u32> { return vec2<u32>(i, 0x3fu); }\n";
+
+fn with_points(points: &str) -> String {
+    format!("const CHUNK_BITS: u32 = {}u;\n{points}{GPU_WGSL}", mr_core::chunk::CHUNK_BITS)
 }
 
 /// A culling's set as the splat passes read it (`point_slot` of [`gpu_wgsl`]): a header

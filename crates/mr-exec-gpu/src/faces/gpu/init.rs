@@ -26,11 +26,17 @@ use crate::faces::{CoreOpts, SourceSpec};
 impl GpuSampler {
     pub(super) fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &Checked) -> anyhow::Result<(Core, Self, Option<crate::remote::Far>)> {
         let opts: Options = p.options()?;
-        let node = |role: Role| g.find(role).ok_or_else(|| anyhow::anyhow!("no {} node", role.name()));
-        let vis: VisibilityKnobs = g.knobs(node(Role::Visibility)?).map_err(anyhow::Error::msg)?;
-        let draw_id = node(Role::Draw)?;
-        let draw = crate::faces::drawn_as(&g.graph, &g.node(draw_id).component).to_string();
-        let dk: DrawKnobs = g.knobs(draw_id).map_err(anyhow::Error::msg)?;
+        let quadtree = g.graph.nodes.iter().find(|(_, n)| n.role == Role::Visibility && n.component == "quadtree").map(|(id, _)| id.as_str()).ok_or_else(|| anyhow::anyhow!("no quadtree node"))?;
+        let vis: VisibilityKnobs = g.knobs(quadtree).map_err(anyhow::Error::msg)?;
+        // Splats of the set instead of the drawer: the face drawer is still made (the
+        // discovery's program is its), never drawn; drawing only, as records.
+        let splat = g.graph.nodes.iter().find(|(_, n)| n.role == Role::Visibility && n.component == "splat").map(|(id, _)| id.to_string());
+        let draw_id = g.find(Role::Draw);
+        let (draw, dk) = match draw_id {
+            Some(d) => (crate::faces::drawn_as(&g.graph, &g.node(d).component).to_string(), g.knobs::<DrawKnobs>(d).map_err(anyhow::Error::msg)?),
+            None if splat.is_some() => ((if crate::remote::split_off(g) { "gbuffer" } else { "raster" }).to_string(), DrawKnobs::default()),
+            None => anyhow::bail!("no draw node"),
+        };
         let shading = g.node(g.shading()).component.clone();
         let k: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
         // Hole detection is a node of the graph (the drawer's faces iterating through it).
@@ -62,6 +68,7 @@ impl GpuSampler {
             draw_meshes: meshes,
             features: wgpu::Features::empty(),
             depth_read: true,
+            splat: splat.is_some(),
             nodes: DrawNodes { draw: g.ids(&[Role::Draw]), shade: g.ids(&[Role::Shading]), extra: g.ids(&[Role::Meshes]) },
         })?;
         // Forward drawers shade the meshes through the region's shading component.
@@ -206,6 +213,7 @@ impl GpuSampler {
             _ => None,
         };
         let list_cap = vis.max_faces.clamp(1 << 16, 1 << 24);
+        let splats = splat.as_deref().map(|node| super::splats::Splats::new(&core, g, node, drawing.draw_only, &drawing.program, &drawing.deps, &program, &disc_deps, &disc_entries, list_cap)).transpose()?;
         let table_cap = (list_cap * 2).next_power_of_two();
         let none = wgpu::BufferUsages::empty();
         let uniform = |label, size| dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -248,14 +256,14 @@ impl GpuSampler {
             .collect();
         let sized = make_sized(gpu, p.width, p.height, holes.is_some_and(|h| g.gates_on(h, "sky").is_some()));
         // A gate on the faces in the loop: hole detection draws what last crossed.
-        let replay_faces = (g.gates_on(draw_id, "faces").is_some() && matches!(g.node(draw_id).when("faces"), mr_components::graph::When::Iterate(_))).then(|| {
+        let replay_faces = draw_id.filter(|&d| g.gates_on(d, "faces").is_some() && matches!(g.node(d).when("faces"), mr_components::graph::When::Iterate(_))).map(|_| {
             let list = storage(gpu, "face list crossed", list_cap as u64 * 16, none, FACES_SET_BY);
             let args = storage(gpu, "discover args crossed", ARGS_WORDS * 4, wgpu::BufferUsages::INDIRECT, "fixed sizes");
             let bind = drawing.bind(&core, &list, &cpos);
             (list, args, bind)
         });
         let s = Self {
-            vis_nodes: g.ids(&[Role::Visibility]),
+            vis_nodes: g.ids(&[Role::Visibility]).into_iter().filter(|id| Some(id) != splat.as_ref()).collect(),
             holes_nodes: g.ids(&[Role::Holes]),
             draw_ids: g.ids(&[Role::Draw]),
             sized,
@@ -334,11 +342,17 @@ impl GpuSampler {
             mesh,
             now: Frame::default(),
             traced,
+            splats,
         };
         Ok((core, s, far))
     }
 
     pub(super) fn make_bind_disc(&self, core: &Core) -> [wgpu::BindGroup; 2] {
+        self.make_bind_disc_with(core, &self.layout_disc, &[])
+    }
+
+    /// Discovery's group 0 per parity, with `extra` buffers (at their bindings) for `layout`.
+    pub(super) fn make_bind_disc_with(&self, core: &Core, layout: &wgpu::BindGroupLayout, extra: &[(u32, &wgpu::Buffer)]) -> [wgpu::BindGroup; 2] {
         let s = &self.sized;
         [0usize, 1].map(|par| {
             let prev = 1 - par;
@@ -375,8 +389,9 @@ impl GpuSampler {
                 (26, res(&self.sorted)),
                 (27, res(&self.merged)),
             ];
-            let entries: Vec<_> = bufs.into_iter().map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }).collect();
-            core.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("discover"), layout: &self.layout_disc, entries: &entries })
+            let extra = extra.iter().map(|(b, buf)| (*b, buf.as_entire_binding()));
+            let entries: Vec<_> = bufs.into_iter().chain(extra).map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }).collect();
+            core.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("discover"), layout, entries: &entries })
         })
     }
 }

@@ -480,6 +480,7 @@ impl Meshing {
                 draw_meshes: meshes,
                 features: wgpu::Features::INDIRECT_FIRST_INSTANCE,
                 depth_read: false,
+                splat: false,
                 nodes: DrawNodes { draw: g.ids(&[Role::Visibility, Role::Draw]), shade: g.ids(&[Role::Shading]), extra: g.ids(&[Role::Meshes]) },
             },
         )?;

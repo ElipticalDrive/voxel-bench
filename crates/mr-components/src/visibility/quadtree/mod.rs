@@ -11,3 +11,6 @@ pub mod cpu;
 pub const SET: &str = "quadtree::set";
 pub const SET_WGSL: &str = include_str!("set.wgsl");
 pub const GPU_WGSL: &str = include_str!("gpu.wgsl");
+/// The face set as splat points (a root over [`SET_WGSL`], entries `set_points` and
+/// `set_points_args`; its points at group 0 binding 28, the splats' dispatch at 29).
+pub const POINTS_WGSL: &str = include_str!("points.wgsl");

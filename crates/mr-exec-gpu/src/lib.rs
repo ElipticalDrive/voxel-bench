@@ -182,6 +182,10 @@ fn create_region(p: InitParams, devices: &Devices, waker: Waker, cpu_world: Opti
     if g.find(Role::Draw).is_some() {
         return faces::create(&p, devices, waker, g, cpu_world);
     }
+    // Splats of GPU discovery's set are the GPU sampler's (no drawer).
+    if g.region.is_some_and(|r| r.id == RegionId::GpuSampler) {
+        return faces::gpu::create(&p, devices, waker, g);
+    }
     // A ray caster over a heightmap's march is the columns region's.
     if g.region.is_some_and(|r| r.id == RegionId::GpuColumns) {
         return columns::create(&p, devices, waker, g);

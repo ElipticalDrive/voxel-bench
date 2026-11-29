@@ -226,7 +226,7 @@ names (`multirenderer audit --refused` prints the table; the test
 | no region of that shape | the shape is the other executor's | 0 (8) | |
 | node outside the declarations | role not built | 1 (5) | holes (GPU) beside CPU discovery (CPU discovery takes no `where` tiles) |
 | node outside the declarations | role on the other device kind | 0 (11) | |
-| node outside the declarations | component not built | 1 (19) | GPU discovery's set splatted on the GPU |
+| node outside the declarations | component not built | 0 (19) | |
 | node outside the declarations | number of nodes of a role | 0 (37) | |
 | node outside the declarations | what a port reads | 0 (10) | |
 | edge without a resource form | device boundary | 2 (6) | GPU discovery's face set on another GPU than its drawer (a face set crossing GPUs) |
@@ -438,6 +438,20 @@ set holds every point a pixel shows, so the frames are the shipped graph's, lit 
 (`tests/unfused.rs`). A culling beside its strategy has no pass of its own (`exec::passes`
 hands each node's role and component; the region reads the set at its own pass), and a
 stage is labelled by the node whose hits are read (`Checked::ids`).
+
+**Done: splats of GPU discovery's set** (component 1 -> 0). A `splat` node reading the GPU
+`quadtree` is the GPU sampler's (`Graph::region` routes it to `GPU_SAMPLER`, which declares
+the splats beside or instead of the drawer; hole detection reads a drawer only). After
+discovery a pass turns this frame's list into points on the device
+(`quadtree::POINTS_WGSL`: entry `i` a point for the block of the first of its faces in the
+set, its mask the block's faces in the set or, `through = "exposed"`, its exposed faces; the
+block's other entries holes), a one-thread pass writes the splats' indirect dispatch and
+count (`splat::gpu_wgsl_counted`), then the splat region's passes and resolve
+(`faces/gpu/splats.rs`). Nothing is read back. With the shading on a second GPU the ids are
+decoded into records there, as the splat region's. Terrain: 99.0 dB as splat-gpu, frames
+splat-gpu's but for discovery's first frame (one pixel). Costs, unmeasured: a point slot per
+list entry (holes for a block's other faces), the face drawer's pipelines compiled unused
+(the sampler's discovery program is the drawing's).
 
 **Done: ray queries over GPU discovery's set** (11 -> 10 refused). `GPU_SAMPLER` takes the
 `quadtree` as a ray query's geometry (as `CPU_SAMPLER` takes CPU discovery's). The face list

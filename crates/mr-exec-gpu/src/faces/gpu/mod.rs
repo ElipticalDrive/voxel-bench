@@ -56,6 +56,7 @@ mod knobs;
 mod passes;
 mod region;
 mod report;
+mod splats;
 #[cfg(test)]
 mod tests;
 mod traced;
@@ -83,7 +84,7 @@ pub(crate) fn info() -> RendererInfo {
         description: "GPU discovery + raster (the user's idea): a GPU adaptive quadtree of corner rays discovers the visible block faces (coherent tiles add a whole plane footprint), kept in a GPU hash set across frames and rasterised as one quad per face; no read-back. Rays, exposure tests and shadow rays read the composed storage".into(),
         tags: vec!["gpu".into(), "raster".into(), "raytrace".into(), "hybrid".into(), "modular".into(), "wgpu".into()],
         features: Features::of(&[Feature::Lit, Feature::Volume, Feature::Meshes, Feature::MeshRays]),
-        params: REGION.lighting_knobs(knobs::params()),
+        params: REGION.lighting_knobs(knobs::params().into_iter().chain(crate::splat::splat_knobs()).collect()),
     }
 }
 
@@ -225,6 +226,8 @@ pub(crate) struct GpuSampler {
     now: Frame,
     /// Ray queries over the face set: what they trace (read back each frame).
     traced: Option<traced::Traced>,
+    /// Splats of the set drawn instead of the face drawer (a `splat` node reading it).
+    splats: Option<splats::Splats>,
 }
 
 /// What a frame's nodes share.
@@ -299,10 +302,12 @@ impl Node<GpuSampler> for Shading {
 /// shading as nodes, each running what it reads first (the drawer's faces iterate through
 /// hole detection and discovery: last frame's list, then this frame's).
 pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &Checked) -> anyhow::Result<Box<dyn Renderer>> {
-    let mut passes = exec::passes(g, crate::home_slot(g), |role, _component| -> Option<Box<dyn Node<GpuSampler>>> {
+    let mut passes = exec::passes(g, crate::home_slot(g), |role, component| -> Option<Box<dyn Node<GpuSampler>>> {
         Some(match role {
             Role::Storage => Box::new(Storage),
             Role::Holes => Box::new(Holes),
+            // Splats of the set: drawn in the drawer's place.
+            Role::Visibility if component == "splat" => Box::new(DrawFaces),
             Role::Visibility => Box::new(Visibility),
             Role::Draw => Box::new(DrawFaces),
             Role::Shading => Box::new(Shading),

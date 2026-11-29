@@ -122,6 +122,9 @@ impl exec::State for GpuSampler {
     fn resize(&mut self, core: &Core) {
         self.drawing.resize(core);
         self.sized = make_sized(&core.gpu, core.width, core.height, self.sized.sky_in.is_some());
+        if let Some(s) = &mut self.splats {
+            s.resize(core);
+        }
         self.bind_faces(core);
         self.bind_disc = None;
         self.views = None;
@@ -131,12 +134,16 @@ impl exec::State for GpuSampler {
     fn memory(&self, core: &Core) -> (u64, u64) {
         let s = &self.sized;
         let set = (self.keys[0].size() + self.vals[0].size() + self.lists[0].size()) * 2 + self.jobs.size() + self.seen.size() + s.changed_tiles.size() + s.need.size() + core.width as u64 * core.height as u64 * 4;
-        (0, set + s.cache_c.size() + s.cache_t.size() + s.claim.size() + s.rayq.size() + s.tileq.size() + self.ctable.size() + self.cpos.size() + self.drawing.memory_bytes(core))
+        (0, set + s.cache_c.size() + s.cache_t.size() + s.claim.size() + s.rayq.size() + s.tileq.size() + self.ctable.size() + self.cpos.size() + self.drawing.memory_bytes(core) + self.splats.as_ref().map_or(0, |s| s.memory()))
     }
 }
 
 impl Region for GpuSampler {
     fn compile(&mut self, core: &mut Core, req: &FrameRequest) -> anyhow::Result<()> {
+        // Splats are shaded by their resolve, once per pixel: no drawer runs.
+        if self.splats.is_some() {
+            return Ok(());
+        }
         if self.drawing.drawer.mode().deferred() && self.order == "painter" {
             anyhow::bail!("order = painter needs draw = raster (it draws forward)");
         }
@@ -294,6 +301,10 @@ impl Region for GpuSampler {
         }
         core.gpu.queue.write_buffer(&self.level_buf, 0, bytemuck::cast_slice(&lvls));
         self.drawing.write_frame(core, c, req.mode, IVec3::ZERO);
+        // The splats read the largest splat a thread draws in the camera's region words.
+        if let Some(s) = &self.splats {
+            core.write_camera(c, req.mode, [0, s.max_splat]);
+        }
         let world = core.world.prepare(&core.gpu, c).clone();
         if self.bind_disc.is_none() {
             self.bind_disc = Some(self.make_bind_disc(core));
