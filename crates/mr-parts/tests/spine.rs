@@ -83,8 +83,8 @@ fn every_storage_and_walk_that_fits_matches_reference() {
     }
 }
 
-/// Every placement of the spine's nodes on the CPU and the GPU: each valid one matches the
-/// reference; an invalid one may only lack code for its device, carry a type with no stored
+/// Every placement of the spine's nodes on the CPU and the GPU, with every storage that fits:
+/// each valid one matches the reference; an invalid one may only lack code for its device, carry a type with no stored
 /// form across devices, or ask for what the GPU does not run yet. Skipped, saying so, where no GPU can be opened.
 #[test]
 fn every_placement_matches_reference() {
@@ -97,16 +97,26 @@ fn every_placement_matches_reference() {
     spine.kernels.push(("gpu".into(), "gpu".into()));
     let n = spine.nodes.len();
     let (mut valid, mut lacking) = (0, 0);
-    for mask in 0..1u32 << n {
+    let storages: Vec<Graph> = lib
+        .components
+        .iter()
+        .map(|(c, _)| {
+            let mut g = spine.clone();
+            g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+            g
+        })
+        .filter(|g| Program::compile(g, &lib).is_ok())
+        .collect();
+    for (spine, mask) in storages.iter().flat_map(|g| (0..1u32 << n).map(move |m| (g, m))) {
         let mut g = spine.clone();
         for (i, node) in g.nodes.iter_mut().enumerate() {
             node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
         }
-        let on_gpu: Vec<&str> = g
+        let on_gpu: Vec<String> = g
             .nodes
             .iter()
             .filter(|n| n.kernel.is_some())
-            .map(|n| n.id.as_str())
+            .map(|n| format!("{} ({})", n.id, n.component))
             .collect();
         match Program::compile(&g, &lib) {
             Ok(_) => {

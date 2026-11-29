@@ -43,11 +43,56 @@ fn world(s: i32) -> Vec<Change> {
     out
 }
 
+/// The same world in WGSL, emitted by one invocation in the order [`world`] gives. Binding 0:
+/// whether it was sent.
+const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.sent: array<u32, 1>;
+fn $self.set(x: i32, y: i32, z: i32, material: u32) {
+    $emit.changes(Change(x, y, z, material));
+}
+fn $self.changes() {
+    if ($self.sent[0] != 0u) { return; }
+    $self.sent[0] = 1u;
+    let s = max(i32($knob.size), 10);
+    for (var x = 0; x < s; x++) {
+        for (var z = 0; z < s; z++) {
+            $self.set(x, 0, z, u32(1 + (x / 4 + z / 4) % 2));
+        }
+    }
+    var pillars = array<vec2<i32>, 3>(vec2(s / 5, s / 5), vec2(s - s / 5, s / 5), vec2(s / 5, s - s / 5));
+    for (var p = 0; p < 3; p++) {
+        let at = pillars[p];
+        for (var y = 1; y < s / 2; y++) {
+            $self.set(at.x, y, at.y, 3u);
+            $self.set(at.x + 1, y, at.y, 3u);
+        }
+    }
+    let c = vec3<i32>(s / 2, s / 4 + 1, s / 2);
+    let r = s / 5;
+    for (var x = c.x - r; x <= c.x + r; x++) {
+        for (var y = c.y - r; y <= c.y + r; y++) {
+            for (var z = c.z - r; z <= c.z + r; z++) {
+                let d = vec3<i32>(x, y, z) - c;
+                if (dot(d, d) <= r * r) { $self.set(x, y, z, 4u); }
+            }
+        }
+    }
+    for (var x = s / 5; x < s - s / 5; x++) {
+        for (var z = s / 5; z < s / 5 + 2; z++) {
+            $self.set(x, s / 2, z, 5u);
+        }
+    }
+}
+";
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes = if self.sent { vec![] } else { world(self.size) };
         self.sent = true;
         io.put::<world_changes::Value>(0, Arc::new(changes));
+    }
+    fn gpu_words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.sent as u32]]
     }
 }
 
@@ -63,9 +108,9 @@ pub fn component() -> Component {
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
         }],
         new: |k: &Knobs| Box::new(Node { size: (k.get("size") as i32).max(10), sent: false }),
-        wgsl: None,
+        wgsl: Some(WGSL),
     }
 }

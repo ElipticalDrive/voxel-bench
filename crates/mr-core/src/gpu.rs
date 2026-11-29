@@ -16,6 +16,10 @@
 //! - `$knob.NAME`: the knob's value, as a float literal;
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
+//! - `$emit.PORT(item)`: emits one item into its output `PORT` (a set of items with a stored
+//!   form), from a function that declares it emits there; items land in any order, and
+//!   emitting more than the room given runs the call again with more room, from the node's
+//!   state as it was before the call.
 //!
 //! A screen function `NAME` is `fn $self.NAME(px: vec2<u32>, screen: vec2<u32>, ...) -> E`:
 //! after the pixel and the frame size, one argument per input it reads at its own index (in
@@ -23,7 +27,8 @@
 //! the input is not connected); `E` is its output's
 //! element. An items function `NAME` is `fn $self.NAME(i: u32, count: u32, ...)`: the item's
 //! index and the number of items, then one argument per input it reads at its own index (the
-//! item's element); it writes only the node's state. An open function has the name and
+//! item's element); it writes the node's state and emits items. A once function `NAME` is
+//! `fn $self.NAME()`, run by one invocation; it reads no stored input, writes state and emits. An open function has the name and
 //! signature its edge type states. Every shader
 //! starts with [`PRELUDE`] and the declarations of the types its nodes' ports carry.
 use std::sync::{Arc, OnceLock};
@@ -112,6 +117,15 @@ impl Gpu {
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
+    }
+
+    /// A new buffer holding the first `words` words of `buf` (after the work writing it).
+    pub(crate) fn copy(&self, buf: &wgpu::Buffer, words: usize) -> wgpu::Buffer {
+        let to = self.output(words);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(buf, 0, &to, 0, 4 * words.max(1) as u64);
+        self.queue.submit([enc.finish()]);
+        to
     }
 
     /// The first `words` words of `buf`, waiting for the work writing it.

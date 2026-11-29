@@ -88,6 +88,9 @@ enum Bind {
     State(usize, usize),
     Input(usize),
     Output(usize),
+    /// The items an emitting function writes into a slot, and their counter.
+    Emit(usize),
+    Count(usize),
 }
 
 struct GpuFn {
@@ -122,6 +125,9 @@ pub struct Program {
     gpu: Option<Arc<Gpu>>,
     gpu_fns: HashMap<(usize, usize), GpuFn>,
     gpu_states: Vec<GpuState>,
+    /// Per slot written by emission on the GPU, the room its buffer is given (in items):
+    /// what the last call emitted, grown by readback when a call emits more.
+    emit_room: HashMap<usize, usize>,
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
@@ -294,7 +300,15 @@ impl Program {
                         Ok((src, binds)) => {
                             let writable: Vec<bool> = binds
                                 .iter()
-                                .map(|b| matches!(b, Bind::Output(_) | Bind::State(..)))
+                                .map(|b| {
+                                    matches!(
+                                        b,
+                                        Bind::Output(_)
+                                            | Bind::State(..)
+                                            | Bind::Emit(_)
+                                            | Bind::Count(_)
+                                    )
+                                })
                                 .collect();
                             match gpu.pipeline(&src, &writable) {
                                 Ok(pipeline) => {
@@ -334,6 +348,7 @@ impl Program {
             outputs,
             gpu,
             gpu_fns,
+            emit_room: HashMap::new(),
         })
     }
 
@@ -427,15 +442,23 @@ impl Program {
         let binds = self.gpu_fns[&(n, f)].binds.clone();
         let decl = &self.nodes[n].decl.functions[f];
         let (writes_state, domain) = (decl.writes_state(), decl.domain);
-        // The number of calls: one per pixel or one per item.
+        // The number of calls: one per pixel, one per item, or one.
         let calls = match domain {
             Domain::Items { input } => {
                 let slot = self.nodes[n].bound[input].expect("an items input is needed");
                 self.put_on_gpu(&gpu, slot)
             }
+            Domain::Once => 1,
             _ => screen.pixels(),
         };
+        let emits = binds.iter().any(|b| matches!(b, Bind::Emit(_)));
         if calls == 0 {
+            // Nothing to call: what it emits is no items.
+            for b in &binds {
+                if let Bind::Emit(slot) = *b {
+                    self.slots[slot].gpu = Some((gpu.output(1), 0));
+                }
+            }
             return;
         }
         let (groups, sys) = match domain {
@@ -445,10 +468,25 @@ impl Program {
                 let gy = calls.div_ceil(64 * gx as usize) as u32;
                 ([gx, gy], [calls as u32, gx * 64])
             }
-            _ => ([screen.w.div_ceil(8), screen.h.div_ceil(8)], [screen.w, screen.h]),
+            Domain::Once => ([1, 1], [1, 1]),
+            _ => (
+                [screen.w.div_ceil(8), screen.h.div_ceil(8)],
+                [screen.w, screen.h],
+            ),
         };
         loop {
+            // A call that emits more than its room is run again from the state it started
+            // with, so a copy of that state is kept while it runs.
+            let start = (writes_state && emits).then(|| {
+                self.state_on_gpu(&gpu, n);
+                let state = &self.gpu_states[n].buffers;
+                state
+                    .iter()
+                    .map(|(b, w)| (gpu.copy(b, *w), *w))
+                    .collect::<Vec<_>>()
+            });
             let mut out = None;
+            let mut emitted = vec![];
             let mut owned = vec![];
             for b in &binds {
                 owned.push(match *b {
@@ -473,12 +511,43 @@ impl Program {
                         out = Some((slot, buf.clone()));
                         buf
                     }
+                    Bind::Emit(slot) => {
+                        let words = self.ports[slot].stored.expect("checked").words;
+                        let room = *self.emit_room.entry(slot).or_insert(64);
+                        let buf = gpu.output(room.max(1) * words);
+                        emitted.push((slot, buf.clone(), None));
+                        buf
+                    }
+                    Bind::Count(slot) => {
+                        let buf = gpu.output(1);
+                        let e = emitted.iter_mut().find(|e| e.0 == slot).expect("emit first");
+                        e.2 = Some(buf.clone());
+                        buf
+                    }
                 });
             }
             let refs: Vec<&wgpu::Buffer> = owned.iter().collect();
             gpu.dispatch(&self.gpu_fns[&(n, f)].pipeline, &refs, groups);
             if let Some((slot, buf)) = out {
                 self.slots[slot].gpu = Some((buf, calls));
+            }
+            // How many items each emitted output got (a wait for the GPU); more than its room
+            // grows the room and runs the call again.
+            let mut too_small = false;
+            for (slot, buf, count) in emitted {
+                let count = gpu.download(&count.expect("a counter"), 1)[0] as usize;
+                let room = self.emit_room.get_mut(&slot).unwrap();
+                if count > (*room).max(1) {
+                    too_small = true;
+                }
+                *room = count;
+                self.slots[slot].gpu = Some((buf, count));
+            }
+            if too_small {
+                if let Some(start) = start {
+                    self.gpu_states[n].buffers = start;
+                }
+                continue;
             }
             if !writes_state {
                 return;
@@ -669,25 +738,41 @@ fn place(
             let one_output = decl.writes.len() == 1
                 && matches!(decl.writes[0], Write::Output { how: Out::One, .. });
             let screen = decl.domain == Domain::Screen && one_output && !decl.reads_state();
-            let items = matches!(decl.domain, Domain::Items { .. })
-                && decl.writes.iter().all(|w| *w == Write::State);
-            if !screen && !items {
+            let state_or_emit = decl.writes.iter().all(|w| {
+                matches!(
+                    w,
+                    Write::State
+                        | Write::Output {
+                            how: Out::Emit,
+                            ..
+                        }
+                )
+            });
+            let items = matches!(decl.domain, Domain::Items { .. }) && state_or_emit;
+            let reads_stored = decl
+                .reads
+                .iter()
+                .any(|r| matches!(r, Read::Input { how, .. } if *how != Access::Calls));
+            let once = decl.domain == Domain::Once && state_or_emit && !reads_stored;
+            if !screen && !items && !once {
                 errors.push(invalid(
                     name(n, f),
-                    "not yet on the GPU: only screen functions writing one value per pixel and reading no state, and items functions writing only state",
+                    "not yet on the GPU: only screen functions writing one value per pixel and reading no state, items functions writing state and emitting items, and once functions doing so with no stored input",
                 ));
                 continue;
             }
-            if let Write::Output { port, .. } = decl.writes[0]
-                && node.decl.outputs[port].stored.is_none()
-            {
-                errors.push(invalid(
-                    name(n, f),
-                    format!(
-                        "its output {} has no stored form on the GPU",
-                        node.decl.outputs[port].ty_name
-                    ),
-                ));
+            for w in &decl.writes {
+                if let Write::Output { port, .. } = *w
+                    && node.decl.outputs[port].stored.is_none()
+                {
+                    errors.push(invalid(
+                        name(n, f),
+                        format!(
+                            "its output {} has no stored form on the GPU",
+                            node.decl.outputs[port].ty_name
+                        ),
+                    ));
+                }
             }
         }
         for r in &decl.reads {
@@ -748,6 +833,8 @@ fn shader(
     let mut code = String::new();
     let mut todo = vec![n];
     let mut included = HashSet::new();
+    // Every (node, output) whose `$emit.PORT` some included code names.
+    let mut emit_names: Vec<(usize, usize)> = vec![];
     while let Some(m) = todo.pop() {
         if !included.insert(m) {
             continue;
@@ -788,6 +875,23 @@ fn shader(
                     .ok_or(format!("`$bound.{name}`: no input `{name}`"))?;
                 Ok(node.bound[i].is_some().to_string())
             }
+            "emit" => {
+                let p = node
+                    .decl
+                    .outputs
+                    .iter()
+                    .position(|p| p.name == name)
+                    .ok_or(format!("`$emit.{name}`: no output `{name}`"))?;
+                if node.decl.outputs[p].stored.is_none() {
+                    return Err(format!(
+                        "`$emit.{name}`: its type has no stored form on the GPU"
+                    ));
+                }
+                if !emit_names.contains(&(m, p)) {
+                    emit_names.push((m, p));
+                }
+                Ok(format!("n{m}_emit_{p}"))
+            }
             port => {
                 let i = node
                     .decl
@@ -816,6 +920,43 @@ fn shader(
     };
     let s = bind(Bind::Screen, &mut binds);
     entry += &format!("@group(0) @binding({s}) var<storage, read> sys_screen: vec2<u32>;\n");
+    // What this function emits goes to a buffer of the room it is given, with a counter; the
+    // emitters other code in the shader names (functions not run here) discard.
+    for w in &decl.writes {
+        if let Write::Output {
+            port,
+            how: Out::Emit,
+        } = *w
+        {
+            let slot = node.slots[port];
+            let element = ports[slot].stored.expect("placement checked").element;
+            let b = bind(Bind::Emit(slot), &mut binds);
+            let c = bind(Bind::Count(slot), &mut binds);
+            entry += &format!(
+                "@group(0) @binding({b}) var<storage, read_write> sys_emit{port}: array<{element}>;\n\
+                 @group(0) @binding({c}) var<storage, read_write> sys_count{port}: atomic<u32>;\n\
+                 fn n{n}_emit_{port}(e: {element}) {{\n\
+                 \x20   let k = atomicAdd(&sys_count{port}, 1u);\n\
+                 \x20   if (k < arrayLength(&sys_emit{port})) {{ sys_emit{port}[k] = e; }}\n\
+                 }}\n"
+            );
+        }
+    }
+    for &(m, p) in &emit_names {
+        let emitted_here = m == n && decl.writes.contains(&Write::Output { port: p, how: Out::Emit });
+        if !emitted_here {
+            let element = nodes[m].decl.outputs[p].stored.expect("checked").element;
+            entry += &format!("fn n{m}_emit_{p}(e: {element}) {{}}\n");
+        }
+    }
+    if decl.domain == Domain::Once {
+        entry += &format!(
+            "@compute @workgroup_size(1)\nfn main() {{\n    n{n}_{}();\n}}\n",
+            decl.name
+        );
+        let src = format!("{}{}\n{code}\n{entry}", gpu::PRELUDE, decls.concat());
+        return Ok((src, binds));
+    }
     let items = matches!(decl.domain, Domain::Items { .. });
     let mut args = String::new();
     for (j, r) in decl.reads.iter().enumerate() {

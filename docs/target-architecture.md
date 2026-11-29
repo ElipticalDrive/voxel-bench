@@ -268,6 +268,9 @@ coprocessor.
   node's code there says how much room it needs, the system reads that back and, when more is
   needed, gives the node larger room with its old contents moved across by the node's own
   code, then runs the call again. The cost is a wait for the device when it checks.
+- **◇** Items a function emits there go into room the system gives; when a call emits more
+  than that room holds, the system gives more and runs the call again from the node's state
+  as it was before the call, so a call that writes state may emit too.
 
 ## Speed
 
