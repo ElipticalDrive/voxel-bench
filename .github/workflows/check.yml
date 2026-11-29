@@ -1,7 +1,6 @@
-# scripts/check.py on every push: builds, clippy and tests without warnings, and the Windows
-# cross-checks. No GPU here: the GPU tests that fit run on Mesa's lavapipe (`check.py
-# lavapipe`), the rest (`check.py gpu`) on a machine with one. The toolchain is the
-# one `rust-toolchain.toml` pins (rustup installs it, with its components and targets).
+# scripts/check.py on every push: builds, clippy and tests (the binding tests among them)
+# without warnings, and the Windows cross-checks. The toolchain is the one
+# `rust-toolchain.toml` pins (rustup installs it, with its components and targets).
 name: check
 on:
   push:
@@ -13,26 +12,9 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
-      # The full-disk test mounts a small tmpfs in a user namespace (tests/records.rs), which
-      # Ubuntu's AppArmor default forbids unprivileged.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: python3 scripts/check.py build clippy test windows
+      - run: python3 scripts/check.py all
       - if: always()
         uses: actions/upload-artifact@v7
         with:
           name: logs
-          path: target/logs/
-  lavapipe:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
-      - run: rustup toolchain install && rustup show
-      - uses: Swatinem/rust-cache@v2
-      - run: vulkaninfo --summary | grep -iE "deviceName|driverInfo|apiVersion" || true
-      - run: python3 scripts/check.py only lavapipe
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: lavapipe-logs
           path: target/logs/

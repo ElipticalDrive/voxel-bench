@@ -3,110 +3,25 @@ name = "multirenderer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-default-run = "multirenderer"
 
 [lints]
 workspace = true
 
 [workspace]
-members = [
-    "crates/mr-core",
-    "crates/mr-world",
-    "crates/mr-ipc",
-    "crates/mr-worker",
-    "crates/mr-serve",
-    "crates/mr-gpu",
-    "crates/mr-mesh",
-    "crates/mr-reference",
-    "crates/mr-components",
-    "crates/mr-exec-gpu",
-    "crates/mr-exec-cpu",
-]
+members = ["crates/mr-core", "crates/mr-parts"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
-# Hot loops take their state as arguments, and one-off tuples are clearer than aliases.
-[workspace.lints.clippy]
-too_many_arguments = "allow"
-type_complexity = "allow"
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.dependencies]
 mr-core = { path = "crates/mr-core" }
-mr-world = { path = "crates/mr-world" }
-mr-ipc = { path = "crates/mr-ipc" }
-mr-worker = { path = "crates/mr-worker" }
-mr-serve = { path = "crates/mr-serve" }
-mr-gpu = { path = "crates/mr-gpu" }
-mr-mesh = { path = "crates/mr-mesh" }
-mr-reference = { path = "crates/mr-reference" }
-mr-exec-cpu = { path = "crates/mr-exec-cpu" }
-mr-components = { path = "crates/mr-components" }
-mr-exec-gpu = { path = "crates/mr-exec-gpu" }
-
-anyhow = "1"
-bytemuck = { version = "1", features = ["derive"] }
-clap = { version = "4", features = ["derive"] }
-crossbeam-channel = "0.5"
-glam = { version = "0.34", features = ["serde", "bytemuck"] }
-image = { version = "0.25", default-features = false, features = ["png", "hdr"] }
-memmap2 = "0.9"
-interprocess = "2"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Memory"] }
-pollster = "1"
-postcard = { version = "1", features = ["use-std"] }
-rayon = "1"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-toml = "1"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-wgpu = { version = "30", features = ["naga-ir"] }
-naga_oil = { version = "=0.23.0", default-features = false }
-winit = "0.30"
-eframe = "0.36"
-egui = "0.36"
-egui_plot = "0.37"
+mr-parts = { path = "crates/mr-parts" }
 
 [dependencies]
 mr-core.workspace = true
-mr-components.workspace = true
-mr-world.workspace = true
-mr-ipc.workspace = true
-mr-worker.workspace = true
-mr-serve.workspace = true
-mr-gpu.workspace = true
-mr-exec-cpu.workspace = true
-mr-exec-gpu.workspace = true
-anyhow.workspace = true
-clap.workspace = true
-crossbeam-channel.workspace = true
-glam.workspace = true
-image.workspace = true
-rayon.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-pollster.workspace = true
-toml.workspace = true
-tracing.workspace = true
-tracing-subscriber.workspace = true
-winit.workspace = true
-eframe.workspace = true
-egui.workspace = true
-egui_plot.workspace = true
-
-[dev-dependencies]
-# Tests register components of their own (`mr_components::register_on_this_thread`).
-mr-components = { workspace = true, features = ["test-hooks"] }
-
-[profile.release]
-debug = "line-tables-only"
-codegen-units = 16
-
-[profile.dev]
-opt-level = 1
-
-[profile.dev.package."*"]
-opt-level = 3
+mr-parts.workspace = true

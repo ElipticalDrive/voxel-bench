@@ -1,8 +1,8 @@
 /target
 /runs
+/plans
 .idea/
 /.agent/
 /CLAUDE.local.md
 /notes/
 __pycache__/
-/plans/untitled.toml

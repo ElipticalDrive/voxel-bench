@@ -1,8 +1,8 @@
 # Target architecture
 
-**Accepted by the project owner, 2026-11-29.** This is what the bench is meant to be. The code does not follow it yet. [design.md](design.md), [pipelines.md](pipelines.md) and
-[architecture.md](architecture.md) describe earlier requirements and today's code; where they
-disagree with this document, this one is the target.
+**Accepted by the project owner, 2026-11-29.** This is what the bench is meant to be. The code is being rebuilt to it from an empty
+skeleton; the earlier tree, with its own documents (`design.md`, `pipelines.md`,
+`architecture.md`), is kept under the git tag `old-tree`.
 
 **How to read it.** Lines marked **◇** are proposals: they stand until the owner overrules
 them, which may happen at any time. Unmarked lines are
