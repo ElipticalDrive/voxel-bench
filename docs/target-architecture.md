@@ -83,7 +83,9 @@ hostile to other instruction sets or platforms without a technical reason.
 6. **Composition costs nothing while a pipeline runs.** Work done before it runs is fine.
 7. **A feature costs only the pipelines that use it.**
 8. **Algorithms keep their advantage.** An algorithm must be able to exploit the data
-   structures it is fast with, under all of the above.
+   structures it is fast with, under all of the above. This does not conflict with 4: a node
+   asks nothing of its neighbour except that it supply a specific interface, which is the
+   whole point of typing.
 
 ## Vocabulary
 
@@ -99,6 +101,7 @@ hostile to other instruction sets or platforms without a technical reason.
 | **Kernel** | A domain of separate executive control, such as a coprocessor, pinned to exactly one set of devices. (Not the ray walks that graphs call `kernel` today; one of the two needs another name.) |
 | **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. The device comes from the node's kernel; the node specifies only the API. |
 | **Gate** | A simulated gap between domains, placed on an edge. |
+| **Frame** | One output set of data. A new one is requested when the previous one finishes, or, under a frame cap, when the previous one has finished and the next cap period begins. |
 | **◇ System** | Everything outside the nodes that drives them: the compiler and what runs its output. |
 
 ## The graph
@@ -110,6 +113,8 @@ hostile to other instruction sets or platforms without a technical reason.
 - An **asynchronous** edge is one whose arrival cannot be known at compile time relative to
   frames (loading from disk or the network, a slow rebuild). Only certain nodes can take one in,
   storage nodes among them.
+- The nondeterminism this brings is fundamental to nondeterministic features such as
+  networking and disk access, and accepted.
 - A node taking an asynchronous edge sees nothing different in the input itself; it is invoked
   to process that input at a time that cannot be known in advance.
 - **◇** Taking an asynchronous edge is a property a node's input declares; binding one to an
@@ -264,7 +269,8 @@ essential (precision, layout, a trade-off), is not redundant.
 - Edges may cross devices, and so kernels; the cost is known and accepted.
 - A **gate** can sit on any edge, in one place or several. What crosses is serialized, and
   latency, bandwidth and loss act on the bytes as over a real network; serialization cost is
-  part of the simulation. There are no per-type safeguards against what loss does. Renderers
+  part of the simulation. Network emulation goes through the network stack itself, to emulate
+  fully what networking is like. There are no per-type safeguards against what loss does. Renderers
   need not share a server side.
 - A renderer is isolated by a worker process or by a thread. Both remain choices: a process
   survives any crash and costs a copy of the world and frame transfers; a thread shares memory,
@@ -274,10 +280,16 @@ essential (precision, layout, a trade-off), is not redundant.
 
 - Features (lighting models, meshes, levels of detail, transparency, animation, world edits,
   debug views, HDR, post effects and later ones) need not be universal.
+- The set of features is in effect constant. Beyond those already taken on (animated non-voxel
+  instances integrated with the world, lighting, lighting integrated with meshes, transparent
+  meshes and voxels), most likely no more will be added.
 - What a pipeline supports is declared for that graph, including its devices and node
   configuration. It is never asked for what it lacks, and reports name what was left out.
 - An unused feature is not built, bound or branched on.
-- **◇** A graph's support is worked out from what its nodes each declare about themselves.
+- Not every graph supports every feature. A graph's supported set is determined from the graph
+  at compile time, never stated by the user. **◇** It is worked out from what its nodes each
+  declare about themselves.
+- The features are presented as knobs on the graph's output.
 
 ## Validity and failure
 
@@ -295,6 +307,8 @@ essential (precision, layout, a trade-off), is not redundant.
 - Not every graph can be verified by enumeration. Graphs are sampled; an exact reference
   renderer and tests establish correctness, as a degree of ideal-ness rather than pass or
   fail.
+- Testing measures exist to catch compiler bugs that a continuous score could otherwise
+  hide.
 
 ## The editor
 
