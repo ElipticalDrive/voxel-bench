@@ -233,11 +233,12 @@ mod tests {
             // to a GPU: the other executor's shape (cross-device graphs).
             // A CPU graph with a node placed on a GPU runs on the GPU executor (2026-11-28):
             // 9 -> 8. The CPU rasteriser's frame shaded on a GPU (region `CPU_DRAWN`,
-            // 2026-11-29): 8 -> 2 (left: a GPU culling feeding the CPU drawer).
-            (Why::OtherExecutor, 2),
+            // 2026-11-28): 8 -> 2. A culling placed on a GPU feeding the CPU drawer, run by the
+            // CPU executor (it culls on the host either way; 2026-11-28): 2 -> 0.
+            (Why::OtherExecutor, 0),
             // Meshes (`composite`) in the ray-query caster (2026-11-28): 5 -> 3; meshes in
             // GPU discovery's drawer (2026-11-28): 3 -> 1. raster-gpu with its drawer moved to
-            // the CPU reaches `CPU_DRAWN`, which draws no meshes (2026-11-29): 1 -> 2.
+            // the CPU reaches `CPU_DRAWN`, which draws no meshes (2026-11-28): 1 -> 2.
             (Why::Role, 2),
             // The GPU rasteriser's culling placed on the CPU (2026-11-28): 11 -> 10. The shading
             // on the CPU over a GPU drawer's, splats' or CPU discovery drawer's hit records
@@ -269,7 +270,7 @@ mod tests {
             // The splats over any drawn geometry as its exposed blocks, their shadow rays
             // walked or ray-queried (2026-11-28): 7 -> 3. The GPU rasteriser's meshes lit
             // through ray queries (2026-11-28): 3 -> 2. Ray queries over CPU discovery's face
-            // set (2026-11-29): 2 -> 1.
+            // set (2026-11-28): 2 -> 1.
             (Why::Port, 1),
             // The world's changes timed per copy of the world on the GPU executor (2026-11-27:
             // the geometry its own copy, the CPU storages theirs): 12 -> 6. A geometry's or

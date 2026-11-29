@@ -220,10 +220,10 @@ an edge timed `prev`) and keeps those `accept` refuses, grouped by the reason it
 names (`multirenderer audit --refused` prints the table; the test
 `valid_graphs_refused_only_go_down` pins each count, which may only fall).
 
-| gap | reason | graphs (2026-11-29) | what is missing |
+| gap | reason | graphs (2026-11-28) | what is missing |
 |---|---|---|---|
 | no region of that shape | no region has the shape | 1 (33 before the unfused passes) | GPU discovery drawn by the CPU rasteriser |
-| no region of that shape | the shape is the other executor's | 2 (8) | a GPU culling feeding the CPU rasteriser (the CPU rasteriser shaded on a GPU runs: `CPU_DRAWN`) |
+| no region of that shape | the shape is the other executor's | 0 (8) | |
 | node outside the declarations | role not built | 2 (5) | holes (GPU) beside CPU discovery; meshes beside the CPU rasteriser shaded on a GPU |
 | node outside the declarations | role on the other device kind | 0 (11) | |
 | node outside the declarations | component not built | 1 (19) | GPU discovery's set splatted on the GPU |
@@ -304,7 +304,10 @@ form both devices read; the existing ones:
 
 A side's executor without a device of the other kind does not host the other: the CPU
 executor has no GPU, so a CPU-executor graph with a GPU stage runs in the GPU executor (the
-region of its shape, `Graph::region`, names it), the CPU side as its host stage.
+region of its shape, `Graph::region`, names it), the CPU side as its host stage. Unless the
+CPU executor's region for the shape declares that node on a GPU as its own: a culling placed
+on a GPU culls on the host either way (as the GPU rasteriser's does), so `CPU_RASTER` takes
+it and the graph stays on the CPU executor (`Graph::runs_on`), no GPU needed.
 Done: the GPU rasteriser's culling placed on the CPU (it culls on the host in either place,
 into the indirect draws; with the culling on the CPU these are what crosses: the meshing
 region declares `faces` on both kinds; a compiled GPU pipeline builds CPU discovery in by
@@ -314,12 +317,14 @@ drawer's or splats' records back and the CPU's deferred pass shades them, its sh
 a CPU storage; the meshing, splat and CPU discovery regions declare it), and CPU-executor
 graphs with a GPU node routed to the GPU executor (`Graph::runs_on`; a component choice or a
 sweep's `*` that would hand a graph to the other executor is a device move, not offered).
-Done (13 refused left, 2026-11-29): the GPU shading of the CPU rasteriser's records (region
+Done (13 refused left, 2026-11-28): the GPU shading of the CPU rasteriser's records (region
 `graph::CPU_DRAWN`, the GPU executor's: `mr_exec_cpu::RecordSource` runs every CPU pass up to
 the drawer, its last turning the quad ids into hit records in the GPU's layout; they are
 uploaded to the hits edge of the second GPU's shading region, `remote::Shade`, on the
-shading's GPU, any slot; `drawn.rs`). Left: meshes, gates and layered records beside either
-cut; faces read back from a GPU culling or discovery into the CPU rasteriser.
+shading's GPU, any slot; `drawn.rs`). Done (11 refused left, 2026-11-28): a culling placed
+on a GPU (either) feeding the CPU rasteriser, run by the CPU executor as its own culling
+(pixel-equal to raster-cpu). Left: meshes, gates and layered records beside either cut; GPU
+discovery's face set read back into the CPU rasteriser.
 
 **Done: `prev` on any CPU edge.** The CPU executor's regions declare `Builds::late`: any edge
 that is not fused data may be timed `prev`. A hold pass on the edge keeps a copy of last

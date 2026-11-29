@@ -662,13 +662,29 @@ impl Graph {
     /// The executor that runs it: `cpu` or `gpu` (also when none is written). A `cpu` graph
     /// with a node placed on a GPU runs on the GPU executor (the CPU executor has no GPU; the
     /// GPU executor runs the CPU side as its host stage), also one placed there for want of a
-    /// CPU implementation. The executor written still places the nodes without a device.
+    /// CPU implementation, unless the CPU executor's region for its shape declares every such
+    /// node on a GPU as its own (a culling placed on a GPU: it culls on the host either way, as
+    /// the GPU rasteriser's does). The executor written still places the nodes without a device.
     pub fn runs_on(&self) -> &str {
-        if self.executor.is_empty() || self.nodes.values().any(|n| matches!(n.device.unwrap_or_else(|| default_device(&self.executor, n.role, &n.component)), Device::Gpu(_))) {
-            "gpu"
-        } else {
-            &self.executor
+        if self.executor.is_empty() {
+            return "gpu";
         }
+        let on_gpu: Vec<&Node> = self
+            .nodes
+            .values()
+            .filter(|n| matches!(n.device.unwrap_or_else(|| default_device(&self.executor, n.role, &n.component)), Device::Gpu(_)))
+            .collect();
+        if on_gpu.is_empty() {
+            return &self.executor;
+        }
+        let hosted = self.executor == "cpu"
+            && self.region().is_some_and(|b| {
+                b.executor() == "cpu"
+                    && on_gpu.iter().all(|n| {
+                        b.nodes.iter().any(|x| x.role == n.role && x.at.kind == crate::Kind::Gpu && x.components.takes(n.role, crate::Kind::Gpu, &n.component))
+                    })
+            });
+        if hosted { "cpu" } else { "gpu" }
     }
 }
 

@@ -114,6 +114,15 @@ fn raster_culling_over_a_culled_set() {
     check("raster-cpu", "", twice, BOTH);
 }
 
+/// raster-cpu with its culling placed on a GPU (either): the CPU executor runs it as its own
+/// (it culls on the host either way, as the GPU rasteriser's does); no GPU needed.
+#[test]
+fn raster_culling_placed_on_a_gpu() {
+    for d in ["gpu", "gpu1"] {
+        check("raster-cpu", "", &format!(r#"{{ node = "visibility", device = "{d}" }}"#), BOTH);
+    }
+}
+
 #[test]
 fn raster_lookup_storage_kept_as_a_pass() {
     // The shadow rays' storage as the lookup, then a storage of its own (voxels, heights).
@@ -206,7 +215,8 @@ fn raster_draws_cpu_discovery() {
             let (p, bad) = score(&name);
             println!("{c} {how}: {p:.1} dB, {bad:.2} % bad (meshed {meshed:.1} dB, {meshed_bad:.2} %)");
             assert!(p > meshed - db && bad < meshed_bad + pts, "{c} {how}: {p:.1} dB, {bad:.2} % bad; meshed {meshed:.1} dB, {meshed_bad:.2} %");
-            assert!(images(&name, "unlit")[0] != images(&name, "lit")[0], "{c} {how}: no surface drawn");
+            // The last frame: a frame-late graph's first may be the sky.
+            assert!(images(&name, "unlit").last() != images(&name, "lit").last(), "{c} {how}: no surface drawn");
         }
     }
 }

@@ -482,6 +482,9 @@ pub const CPU_RASTER: Builds = Builds {
         // Quads, or cubes drawn as their six faces, or boxes' and points' exposed faces.
         Build::picking(Role::Geometry, DRAWN, impls::CPU_SCALAR).count(0, 1),
         Build::one(Role::Visibility, &["faces", "quadtree", "cluster"], impls::CPU_SCALAR).count(0, 2),
+        // The culling placed on a GPU: the same pass (it culls on the host either way, as the
+        // GPU rasteriser's does), the graph staying on this executor (`Graph::runs_on`).
+        Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 2),
         Build::picking(Role::Draw, Pick::Every, impls::CPU_SCALAR),
         Build::picking(Role::Storage, LOOKUPS, impls::CPU_SCALAR).count(0, 2),
         Build::picking(Role::Traversal, WALKS, impls::CPU_SCALAR).count(0, 2),

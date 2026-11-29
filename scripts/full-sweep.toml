@@ -40,6 +40,8 @@ renderer = [
     # them as records), its shadow walk there too.
     { graph = "raster-gpu", edits = [{ remove = "meshes" }, { node = "shading", device = "cpu" }, { node = "storage", device = "cpu" }, { node = "kernel", device = "cpu" }], vary = [{ node = "draw", component = "*" }] },
     { graph = "discover-cpu", edits = [{ node = "shading", device = "cpu" }, { node = "shadow.storage", device = "cpu" }, { node = "shadow.kernel", device = "cpu" }], vary = [{ node = "draw", component = "*" }] },
+    # The CPU rasteriser's frame shaded on a GPU (its records uploaded), its shadow walk there.
+    { graph = "raster-cpu", edits = [{ node = "shading", device = "gpu" }, { node = "storage", device = "gpu" }, { node = "kernel", device = "gpu" }], vary = [{ node = "shading", component = "*" }] },
     # The shadow walk's storage beside the CPU visibility (the default `bricks` is in the entry above).
     { graph = "discover-cpu", vary = [
         { node = "shadow.storage", component = "*", except = ["bricks"] },

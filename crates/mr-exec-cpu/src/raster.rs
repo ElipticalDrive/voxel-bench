@@ -731,8 +731,10 @@ fn passes<S: Spec, P: Pixel>(p: &InitParams, g: &Checked, cut: bool) -> anyhow::
     let occluded = walked.as_ref().map_or(never as Occluded, |w| w.occluded);
     let (mut passes, mut index): (Vec<Pass>, HashMap<String, usize>) = (vec![], HashMap::new());
     let storage_first = |p: &&mr_components::graph::Pass| g.node(&p.node).role == Role::Storage;
-    // Cut: the GPU's nodes left out, the shading's place taken by the records.
-    let on_cpu = |p: &&mr_components::graph::Pass| p.device == mr_components::graph::Device::Cpu || p.node == g.shading();
+    // Cut: the GPU's nodes left out, the shading's place taken by the records. Not cut, every
+    // node is this executor's (a culling placed on a GPU culls here, as the GPU rasteriser's
+    // culls on its host).
+    let on_cpu = |p: &&mr_components::graph::Pass| !cut || p.device == mr_components::graph::Device::Cpu || p.node == g.shading();
     for pass in schedule.passes().filter(storage_first).chain(schedule.passes().filter(|p| !storage_first(p))).filter(on_cpu) {
         let id = pass.node.as_str();
         let mut ins = vec![];

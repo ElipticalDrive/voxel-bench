@@ -903,6 +903,11 @@ pub fn shipped(name: &str) -> Option<Graph> {
     Some(toml::from_str(text).unwrap_or_else(|e| panic!("pipelines/{name}.toml: {e}")))
 }
 
+/// The regions with no shipped file of their own: a graph cut across devices, reached by an
+/// edit of a file (`CpuDrawn`: raster-cpu with its shading moved to a GPU).
+pub const UNSHIPPED: &[(crate::graph::RegionId, &str, &str)] =
+    &[(crate::graph::RegionId::CpuDrawn, "raster-cpu", r#"{ node = "shading", device = "gpu" }"#)];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1052,11 +1057,6 @@ mod tests {
             v => panic!("{v}"),
         });
     }
-
-    /// The regions with no shipped file of their own: a graph cut across devices, reached by
-    /// an edit of a file (`CpuDrawn`: raster-cpu with its shading moved to a GPU).
-    const UNSHIPPED: &[(crate::graph::RegionId, &str, &str)] =
-        &[(crate::graph::RegionId::CpuDrawn, "raster-cpu", r#"{ node = "shading", device = "gpu" }"#)];
 
     /// Every region but the [`UNSHIPPED`] ones has one shipped file, whose graph it builds;
     /// those are reached by their edit of a file; the files' keys are pinned (the files are
