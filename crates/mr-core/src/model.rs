@@ -22,6 +22,20 @@ pub struct Port {
     pub wgsl: &'static str,
     /// The type's stored form on a GPU, if it has one: how values cross between devices.
     pub stored: Option<Stored>,
+    /// For an input: whether the node needs it connected.
+    pub need: Need,
+}
+
+/// What a node needs of one of its inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// It must be connected.
+    Always,
+    /// It may be left unconnected.
+    Optional,
+    /// One of a group of alternative interfaces: at least one input of the group named so must
+    /// be connected.
+    OneOf(&'static str),
 }
 
 impl Port {
@@ -32,7 +46,18 @@ impl Port {
             ty_name: std::any::type_name::<T>(),
             wgsl: "",
             stored: None,
+            need: Need::Always,
         }
+    }
+    /// An input the node can do without.
+    pub fn optional(mut self) -> Port {
+        self.need = Need::Optional;
+        self
+    }
+    /// An input that is one of the alternatives in `group`.
+    pub fn one_of(mut self, group: &'static str) -> Port {
+        self.need = Need::OneOf(group);
+        self
     }
     pub fn wgsl(mut self, decls: &'static str) -> Port {
         self.wgsl = decls;
@@ -214,9 +239,15 @@ pub struct Io<'a> {
 impl Io<'_> {
     /// The value on input `i`, of the type the input declares.
     pub fn input<T: Any>(&self, i: usize) -> &T {
-        let v = self.inputs[i].unwrap_or_else(|| panic!("input {i} has no value this frame"));
-        v.downcast_ref()
-            .unwrap_or_else(|| panic!("input {i} is not a {}", std::any::type_name::<T>()))
+        self.input_if::<T>(i)
+            .unwrap_or_else(|| panic!("input {i} has no value this frame"))
+    }
+    /// The value on input `i` if it is connected (an optional or alternative input).
+    pub fn input_if<T: Any>(&self, i: usize) -> Option<&T> {
+        self.inputs[i].map(|v| {
+            v.downcast_ref()
+                .unwrap_or_else(|| panic!("input {i} is not a {}", std::any::type_name::<T>()))
+        })
     }
     /// Stores output `i`.
     pub fn put<T: Any + Send + Sync>(&mut self, i: usize, value: T) {

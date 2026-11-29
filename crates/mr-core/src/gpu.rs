@@ -11,11 +11,14 @@
 //! - `$bind.K`: the binding number of its `K`-th binding, declared
 //!   `@group(0) @binding($bind.K) var<storage, read> $self.NAME: TYPE;`, whose words the node
 //!   gives ([`crate::DynNode::gpu_words`]) from its state, wherever that lives;
-//! - `$knob.NAME`: the knob's value, as a float literal.
+//! - `$knob.NAME`: the knob's value, as a float literal;
+//! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
+//!   unconnected input's functions is an error, so only optional or alternative inputs need it).
 //!
 //! A screen function `NAME` is `fn $self.NAME(px: vec2<u32>, screen: vec2<u32>, ...) -> E`:
 //! after the pixel and the frame size, one argument per input it reads at its own index (in
-//! the order of its reads), each the element of that input's stored form; `E` is its output's
+//! the order of its reads), each the element of that input's stored form (its zero value when
+//! the input is not connected); `E` is its output's
 //! element. An open function has the name and signature its edge type states. Every shader
 //! starts with [`PRELUDE`] and the declarations of the types its nodes' ports carry.
 use std::sync::{Arc, OnceLock};

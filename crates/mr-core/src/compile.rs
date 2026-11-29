@@ -19,7 +19,7 @@ use crate::{
     gpu::{self, Gpu, Pipeline},
     graph::{End, Graph},
     image::Image,
-    model::{Access, Domain, Out, Read, Write},
+    model::{Access, Domain, Need, Out, Read, Write},
 };
 
 /// Why a graph cannot run, attached to the node or edge at fault.
@@ -63,8 +63,8 @@ struct Node {
     knobs: Knobs,
     device: Device,
     dynamic: Box<dyn DynNode>,
-    /// Per input, the slot of the output bound to it.
-    bound: Vec<usize>,
+    /// Per input, the slot of the output bound to it, if any.
+    bound: Vec<Option<usize>>,
     /// Per output, its slot.
     slots: Vec<usize>,
 }
@@ -192,7 +192,7 @@ impl Program {
             let dynamic = (decl.new)(&knobs);
             let slots = (slot_count..slot_count + decl.outputs.len()).collect();
             slot_count += decl.outputs.len();
-            let bound = vec![usize::MAX; decl.inputs.len()];
+            let bound = vec![None; decl.inputs.len()];
             nodes.push(Node {
                 id: spec.id.clone(),
                 decl,
@@ -231,21 +231,14 @@ impl Program {
                         edge.from, out.ty_name, edge.to, inp.ty_name
                     ),
                 ));
-            } else if nodes[to.0].bound[to.1] != usize::MAX {
+            } else if nodes[to.0].bound[to.1].is_some() {
                 errors.push(invalid(&at, format!("{} is already bound", edge.to)));
             } else {
-                nodes[to.0].bound[to.1] = nodes[from.0].slots[from.1];
+                nodes[to.0].bound[to.1] = Some(nodes[from.0].slots[from.1]);
             }
         }
         for n in &nodes {
-            for (i, &b) in n.bound.iter().enumerate() {
-                if b == usize::MAX {
-                    errors.push(invalid(
-                        &n.id,
-                        format!("input `{}` is not bound", n.decl.inputs[i].name),
-                    ));
-                }
-            }
+            errors.extend(missing_inputs(n));
         }
         let ports: Vec<crate::Port> = nodes
             .iter()
@@ -346,8 +339,9 @@ impl Program {
                 for r in decl.reads.clone() {
                     if let Read::Input { input, how } = r
                         && how != Access::Calls
+                        && let Some(slot) = self.nodes[n].bound[input]
                     {
-                        self.bring_to_cpu(self.nodes[n].bound[input], screen);
+                        self.bring_to_cpu(slot, screen);
                     }
                 }
                 self.host_call(n, f, screen);
@@ -375,7 +369,7 @@ impl Program {
             inputs: node
                 .bound
                 .iter()
-                .map(|&s| self.slots[s].cpu.as_ref())
+                .map(|s| s.and_then(|s| self.slots[s].cpu.as_ref()))
                 .collect(),
             outputs: (0..node.slots.len()).map(|_| None).collect(),
             screen,
@@ -493,6 +487,39 @@ fn find(nodes: &[Node], e: &End, outputs: bool) -> Result<(usize, usize), Invali
     Ok((n, p))
 }
 
+/// Why `n` lacks inputs it needs: each one it always needs, and each group of alternatives
+/// with none connected.
+fn missing_inputs(n: &Node) -> Vec<Invalid> {
+    let mut errors = vec![];
+    let mut groups: Vec<&str> = vec![];
+    for (i, port) in n.decl.inputs.iter().enumerate() {
+        match port.need {
+            Need::Always if n.bound[i].is_none() => errors.push(invalid(
+                &n.id,
+                format!("needs input `{}`, which is not connected", port.name),
+            )),
+            Need::OneOf(g) if !groups.contains(&g) => groups.push(g),
+            _ => {}
+        }
+    }
+    for g in groups {
+        let group = (0..n.bound.len()).filter(|&i| n.decl.inputs[i].need == Need::OneOf(g));
+        if group.clone().all(|i| n.bound[i].is_none()) {
+            let names: Vec<_> = group
+                .map(|i| format!("`{}`", n.decl.inputs[i].name))
+                .collect();
+            errors.push(invalid(
+                &n.id,
+                format!(
+                    "needs one of its inputs {} connected ({g})",
+                    names.join(", ")
+                ),
+            ));
+        }
+    }
+    errors
+}
+
 /// Per slot, the (node, function) writing it.
 fn writers(nodes: &[Node]) -> HashMap<usize, (usize, usize)> {
     nodes
@@ -583,7 +610,10 @@ fn place(
             let Read::Input { input, how } = *r else {
                 continue;
             };
-            let slot = node.bound[input];
+            // An unconnected input is not read: the node sees it is not there.
+            let Some(slot) = node.bound[input] else {
+                continue;
+            };
             let (p, g) = writer[&slot];
             let port = nodes[p].slots.iter().position(|&s| s == slot).unwrap();
             let callable = out_kind(&nodes[p], g, port) == Out::Callable;
@@ -665,6 +695,15 @@ fn shader(
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| format!("({v:?})"))
                 .ok_or(format!("no knob `{name}`")),
+            "bound" => {
+                let i = node
+                    .decl
+                    .inputs
+                    .iter()
+                    .position(|p| p.name == name)
+                    .ok_or(format!("`$bound.{name}`: no input `{name}`"))?;
+                Ok(node.bound[i].is_some().to_string())
+            }
             port => {
                 let i = node
                     .decl
@@ -672,7 +711,10 @@ fn shader(
                     .iter()
                     .position(|p| p.name == port)
                     .ok_or(format!("`${port}` is no input"))?;
-                let (p, _) = writer[&node.bound[i]];
+                let slot = node.bound[i].ok_or(format!(
+                    "calls `${port}.{name}`, and input `{port}` is not connected (test `$bound.{port}`)"
+                ))?;
+                let (p, _) = writer[&slot];
                 todo.push(p);
                 Ok(format!("n{p}_{name}"))
             }
@@ -697,8 +739,15 @@ fn shader(
             how: Access::AtOwn,
         } = *r
         {
-            let slot = node.bound[input];
-            let element = ports[slot].stored.expect("placement checked").element;
+            let element = node.decl.inputs[input]
+                .stored
+                .expect("placement checked")
+                .element;
+            let Some(slot) = node.bound[input] else {
+                // Not connected: the function gets its element's zero value.
+                args += &format!(", {element}()");
+                continue;
+            };
             let b = bind(Bind::Input(slot), &mut binds);
             entry += &format!(
                 "@group(0) @binding({b}) var<storage, read> sys_in{j}: array<{element}>;\n"
@@ -788,9 +837,11 @@ fn order(
     for (n, node) in nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             let me = index[&(n, f)];
-            for (i, &slot) in node.bound.iter().enumerate() {
-                if decl.reads_input(i) {
-                    after[me].push(index[&writer_of_slot[&slot]]);
+            for (i, slot) in node.bound.iter().enumerate() {
+                if let Some(slot) = slot
+                    && decl.reads_input(i)
+                {
+                    after[me].push(index[&writer_of_slot[slot]]);
                 }
             }
             if decl.reads_state() || decl.writes_state() {
@@ -888,9 +939,49 @@ mod tests {
         }
     }
 
+    /// Adds what is connected: one of `a` and `b` (alternatives), and `bias` if there.
+    struct Sum;
+    impl DynNode for Sum {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let v: u32 = (0..3).filter_map(|i| io.input_if::<u32>(i)).sum();
+            io.put(0, v);
+        }
+    }
+
+    fn sum() -> Component {
+        let read = |input| Read::Input {
+            input,
+            how: Access::AtOwn,
+        };
+        Component {
+            doc: "",
+            inputs: vec![
+                Port::of::<u32>("a").one_of("operand"),
+                Port::of::<u32>("b").one_of("operand"),
+                Port::of::<u32>("bias").optional(),
+            ],
+            outputs: vec![Port::of::<u32>("out")],
+            knobs: vec![],
+            functions: vec![FnDecl {
+                name: "f",
+                domain: crate::Domain::Once,
+                reads: vec![read(0), read(1), read(2)],
+                writes: vec![Write::Output {
+                    port: 0,
+                    how: Out::One,
+                }],
+                pure: true,
+                apis: vec!["scalar"],
+            }],
+            new: |_| Box::new(Sum),
+            wgsl: None,
+        }
+    }
+
     fn lib() -> Library {
         Library {
             components: vec![
+                ("sum", sum),
                 ("source", || component(false, Port::of::<u32>("out"))),
                 ("double", || component(true, Port::of::<u32>("out"))),
                 ("other", || component(false, Port::of::<f32>("out"))),
@@ -912,6 +1003,30 @@ mod tests {
             .collect()
     }
 
+    /// The value of node `id`'s first output after one frame.
+    fn run(text: &str, id: &str) -> u32 {
+        let mut p = compile(text).unwrap_or_else(|e| panic!("{e:?}"));
+        p.frame(Screen { w: 1, h: 1 });
+        let n = p.nodes.iter().position(|n| n.id == id).unwrap();
+        let slot = p.nodes[n].slots[0];
+        *p.slots[slot].cpu.as_ref().unwrap().downcast_ref().unwrap()
+    }
+
+    #[test]
+    fn a_node_needs_only_the_inputs_it_says_it_needs() {
+        let s = "node x = source\nnode s = sum\n";
+        assert_eq!(run(&format!("{s}edge x.out -> s.a\n"), "s"), 1);
+        assert_eq!(run(&format!("{s}edge x.out -> s.b\n"), "s"), 1);
+        let both = format!(
+            "{s}node y = source\nedge x.out -> s.a\nedge y.out -> s.b\nedge y.out -> s.bias\n"
+        );
+        assert_eq!(run(&both, "s"), 3);
+        assert_eq!(
+            reasons(&format!("{s}edge x.out -> s.bias\n")),
+            ["s: needs one of its inputs `a`, `b` connected (operand)"]
+        );
+    }
+
     #[test]
     fn a_chain_runs_in_dependency_order_whatever_the_file_order() {
         let p = compile("node b = double\nnode a = source\nedge a.out -> b.in\n").unwrap();
@@ -922,7 +1037,10 @@ mod tests {
     fn invalid_graphs_say_why_where() {
         let r = reasons("node a = other\nnode b = double\nedge a.out -> b.in\n");
         assert!(r[0].starts_with("a.out -> b.in: mismatched types"), "{r:?}");
-        assert_eq!(reasons("node b = double\n"), ["b: input `in` is not bound"]);
+        assert_eq!(
+            reasons("node b = double\n"),
+            ["b: needs input `in`, which is not connected"]
+        );
         assert_eq!(
             reasons("node a = source k=1\n"),
             ["a: `source` has no knob `k`"]

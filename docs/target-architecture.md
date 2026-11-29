@@ -324,10 +324,15 @@ essential (precision, layout, a trade-off), is not redundant.
 - A **valid graph** is one that can compile and run without errors, whether or not it produces
   the intended image. Every valid graph must execute.
 - A node that cannot support a connection makes the graph invalid, with the reason shown.
+- Not every input of a node need be connected: some are optional, and some are alternative
+  interfaces. A graph is valid only if every node has the inputs it needs.
+- **◇** A node states what it needs of each input: always, optionally, or as one of a group of
+  alternatives of which at least one must be connected. It can tell which of its inputs are
+  connected, never what is on the other end.
 - A feature of the graph that a node's kernel does not offer makes the graph invalid.
-- **◇** The only reasons for invalidity: mismatched types, no implementation for a node's
-  kernel devices and API, a feature its kernel does not offer, and a cycle with no timing to
-  break it. A component cannot refuse a named
+- **◇** The only reasons for invalidity: mismatched types, a node missing an input it needs,
+  no implementation for a node's kernel devices and API, a feature its kernel does not offer,
+  and a cycle with no timing to break it. A component cannot refuse a named
   partner, a pairing, a position or a count.
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.
