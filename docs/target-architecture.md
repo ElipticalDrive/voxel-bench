@@ -264,6 +264,10 @@ coprocessor.
   is in: its component needs code for the caller's API, and the state it reads reaches the
   caller's device in a form the component itself gives (its layout stays private). Stored
   values cross devices through their type's stored form.
+- A device that cannot allocate while it works (a GPU) grows a node's state by readback: the
+  node's code there says how much room it needs, the system reads that back and, when more is
+  needed, gives the node larger room with its old contents moved across by the node's own
+  code, then runs the call again. The cost is a wait for the device when it checks.
 
 ## Speed
 

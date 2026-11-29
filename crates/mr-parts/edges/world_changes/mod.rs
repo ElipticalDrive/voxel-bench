@@ -1,8 +1,9 @@
 //! Changes to the world this frame: a set of items, each one cell set to a material (0 =
-//! empty). The initial world arrives as changes from an empty one.
+//! empty). The initial world arrives as changes from an empty one. A cell appears at most once
+//! in one frame's set, so the items may be applied in any order, or all at once.
 use std::sync::Arc;
 
-use mr_core::Port;
+use mr_core::{Port, Screen, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -10,13 +11,30 @@ pub struct Change {
     pub material: u16,
 }
 
-/// What a world-changes edge carries: this frame's items, in order (a later change to a cell
-/// wins).
+/// What a world-changes edge carries: this frame's items, each cell at most once.
 pub type Value = Arc<Vec<Change>>;
 
-/// A port carrying world changes.
+/// What WGSL code sees of a change.
+const WGSL: &str = "struct Change { cx: i32, cy: i32, cz: i32, material: u32 }\n";
+
+/// A port carrying world changes; on a GPU, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name)
+    Port::of::<Value>(name).stored(Stored { element: "Change", decls: WGSL, words: 4, upload, download })
+}
+
+fn upload(v: &mr_core::Value) -> Vec<u32> {
+    let changes = v.downcast_ref::<Value>().expect("world changes");
+    changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
+}
+
+fn download(words: &[u32], _: Screen) -> mr_core::Value {
+    let changes = words
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| Change { cell: [w[0] as i32, w[1] as i32, w[2] as i32], material: w[3] as u16 })
+        .collect();
+    Box::new(Arc::new(changes) as Value)
 }
 
 pub fn observers() -> Vec<mr_core::Observer> {

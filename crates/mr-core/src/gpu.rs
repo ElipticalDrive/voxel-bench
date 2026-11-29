@@ -9,8 +9,10 @@
 //! - `$PORT.NAME`: the open function `NAME` of whatever is bound to its input `PORT`, compiled
 //!   in (an open function is always compiled into its caller);
 //! - `$bind.K`: the binding number of its `K`-th binding, declared
-//!   `@group(0) @binding($bind.K) var<storage, read> $self.NAME: TYPE;`, whose words the node
-//!   gives ([`crate::DynNode::gpu_words`]) from its state, wherever that lives;
+//!   `@group(0) @binding($bind.K) var<storage, read_write> $self.NAME: TYPE;`, whose words the
+//!   node gives ([`crate::DynNode::gpu_words`]) from its state, wherever that lives (always
+//!   `read_write`: every shader compiling in some of the node's code gets all of it, its
+//!   state-writing functions too);
 //! - `$knob.NAME`: the knob's value, as a float literal;
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
@@ -19,11 +21,12 @@
 //! after the pixel and the frame size, one argument per input it reads at its own index (in
 //! the order of its reads), each the element of that input's stored form (its zero value when
 //! the input is not connected); `E` is its output's
-//! element. An open function has the name and signature its edge type states. Every shader
+//! element. An items function `NAME` is `fn $self.NAME(i: u32, count: u32, ...)`: the item's
+//! index and the number of items, then one argument per input it reads at its own index (the
+//! item's element); it writes only the node's state. An open function has the name and
+//! signature its edge type states. Every shader
 //! starts with [`PRELUDE`] and the declarations of the types its nodes' ports carry.
 use std::sync::{Arc, OnceLock};
-
-use crate::Screen;
 
 /// What every shader may use: the core's shared values.
 pub const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\n";
@@ -189,8 +192,8 @@ impl Gpu {
         Ok(Pipeline { pipeline, layout })
     }
 
-    /// Runs `p` once per pixel of `screen` with `buffers` bound in order.
-    pub(crate) fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], screen: Screen) {
+    /// Runs `p` over `groups` workgroups with `buffers` bound in order.
+    pub(crate) fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], groups: [u32; 2]) {
         let entries: Vec<_> = buffers
             .iter()
             .enumerate()
@@ -209,7 +212,7 @@ impl Gpu {
             let mut pass = enc.begin_compute_pass(&Default::default());
             pass.set_pipeline(&p.pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(screen.w.div_ceil(8), screen.h.div_ceil(8), 1);
+            pass.dispatch_workgroups(groups[0], groups[1], 1);
         }
         self.queue.submit([enc.finish()]);
     }

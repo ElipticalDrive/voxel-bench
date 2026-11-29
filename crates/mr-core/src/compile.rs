@@ -72,11 +72,12 @@ struct Node {
 /// Shows a value as an image.
 type Show = fn(&Value) -> Image;
 
-/// What a slot holds this frame: the value on the CPU, its stored form on the GPU, or both.
+/// What a slot holds this frame: the value on the CPU, its stored form on the GPU (with its
+/// number of elements), or both.
 #[derive(Default)]
 struct Slot {
     cpu: Option<Value>,
-    gpu: Option<wgpu::Buffer>,
+    gpu: Option<(wgpu::Buffer, usize)>,
 }
 
 /// What one binding of a GPU function is bound to.
@@ -94,11 +95,15 @@ struct GpuFn {
     binds: Vec<Bind>,
 }
 
-/// A node's bindings on the GPU and the version of its words they hold.
+/// A node's bindings on the GPU and the version of its words they hold. Where the node's
+/// state-writing functions run on the GPU, the buffers are its state: uploaded once, then
+/// replaced only when it grows.
 #[derive(Default)]
 struct GpuState {
     version: Option<u64>,
-    buffers: Vec<wgpu::Buffer>,
+    owned: bool,
+    /// Each binding's buffer and length in words.
+    buffers: Vec<(wgpu::Buffer, usize)>,
 }
 
 /// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
@@ -287,8 +292,10 @@ impl Program {
                 if node.device == Device::Gpu && node.decl.functions[f].domain != Domain::Open {
                     match shader(&nodes, &writer, &ports, n, f) {
                         Ok((src, binds)) => {
-                            let writable: Vec<bool> =
-                                binds.iter().map(|b| matches!(b, Bind::Output(_))).collect();
+                            let writable: Vec<bool> = binds
+                                .iter()
+                                .map(|b| matches!(b, Bind::Output(_) | Bind::State(..)))
+                                .collect();
                             match gpu.pipeline(&src, &writable) {
                                 Ok(pipeline) => {
                                     gpu_fns.insert((n, f), GpuFn { pipeline, binds });
@@ -311,7 +318,14 @@ impl Program {
             return Err(errors);
         }
         Ok(Program {
-            gpu_states: (0..nodes.len()).map(|_| GpuState::default()).collect(),
+            gpu_states: nodes
+                .iter()
+                .map(|n| GpuState {
+                    owned: n.device == Device::Gpu
+                        && n.decl.functions.iter().any(|f| f.writes_state()),
+                    ..Default::default()
+                })
+                .collect(),
             nodes,
             schedule,
             host_open,
@@ -396,7 +410,7 @@ impl Program {
         let stored = self.ports[slot]
             .stored
             .expect("placement checked crossings");
-        let buf = self.slots[slot]
+        let (buf, count) = self.slots[slot]
             .gpu
             .as_ref()
             .expect("a value was not produced");
@@ -404,59 +418,119 @@ impl Program {
             .gpu
             .as_ref()
             .unwrap()
-            .download(buf, screen.pixels() * stored.words);
+            .download(buf, count * stored.words);
         self.slots[slot].cpu = Some((stored.download)(&words, screen));
     }
 
     fn gpu_call(&mut self, n: usize, f: usize, screen: Screen) {
         let gpu = self.gpu.clone().expect("a GPU node without a GPU");
         let binds = self.gpu_fns[&(n, f)].binds.clone();
-        let mut out = None;
-        let mut owned = vec![];
-        for b in &binds {
-            owned.push(match *b {
-                Bind::Screen => gpu.upload(&[screen.w, screen.h]),
-                Bind::State(m, k) => {
-                    let version = self.nodes[m].dynamic.gpu_version();
-                    let state = &mut self.gpu_states[m];
-                    if state.version != Some(version) {
-                        state.buffers = self.nodes[m]
-                            .dynamic
-                            .gpu_words()
-                            .iter()
-                            .map(|w| gpu.upload(w))
-                            .collect();
-                        state.version = Some(version);
-                    }
-                    state.buffers.get(k).cloned().unwrap_or_else(|| {
-                        panic!("{} gives no words for its `$bind.{k}`", self.nodes[m].id)
-                    })
-                }
-                Bind::Input(slot) => {
-                    if self.slots[slot].gpu.is_none() {
-                        let stored = self.ports[slot]
-                            .stored
-                            .expect("placement checked crossings");
-                        let value = self.slots[slot]
-                            .cpu
-                            .as_ref()
-                            .expect("a value was not produced");
-                        self.slots[slot].gpu = Some(gpu.upload(&(stored.upload)(value)));
-                    }
-                    self.slots[slot].gpu.clone().unwrap()
-                }
-                Bind::Output(slot) => {
-                    let words = self.ports[slot].stored.expect("checked").words;
-                    let buf = gpu.output(screen.pixels() * words);
-                    out = Some((slot, buf.clone()));
-                    buf
-                }
-            });
+        let decl = &self.nodes[n].decl.functions[f];
+        let (writes_state, domain) = (decl.writes_state(), decl.domain);
+        // The number of calls: one per pixel or one per item.
+        let calls = match domain {
+            Domain::Items { input } => {
+                let slot = self.nodes[n].bound[input].expect("an items input is needed");
+                self.put_on_gpu(&gpu, slot)
+            }
+            _ => screen.pixels(),
+        };
+        if calls == 0 {
+            return;
         }
-        let refs: Vec<&wgpu::Buffer> = owned.iter().collect();
-        gpu.dispatch(&self.gpu_fns[&(n, f)].pipeline, &refs, screen);
-        if let Some((slot, buf)) = out {
-            self.slots[slot].gpu = Some(buf);
+        let (groups, sys) = match domain {
+            Domain::Items { .. } => {
+                // Workgroups of 64 in rows of at most 65535 groups.
+                let gx = calls.div_ceil(64).min(65535) as u32;
+                let gy = calls.div_ceil(64 * gx as usize) as u32;
+                ([gx, gy], [calls as u32, gx * 64])
+            }
+            _ => ([screen.w.div_ceil(8), screen.h.div_ceil(8)], [screen.w, screen.h]),
+        };
+        loop {
+            let mut out = None;
+            let mut owned = vec![];
+            for b in &binds {
+                owned.push(match *b {
+                    Bind::Screen => gpu.upload(&sys),
+                    Bind::State(m, k) => {
+                        self.state_on_gpu(&gpu, m);
+                        self.gpu_states[m]
+                            .buffers
+                            .get(k)
+                            .map(|b| b.0.clone())
+                            .unwrap_or_else(|| {
+                                panic!("{} gives no words for its `$bind.{k}`", self.nodes[m].id)
+                            })
+                    }
+                    Bind::Input(slot) => {
+                        self.put_on_gpu(&gpu, slot);
+                        self.slots[slot].gpu.as_ref().unwrap().0.clone()
+                    }
+                    Bind::Output(slot) => {
+                        let words = self.ports[slot].stored.expect("checked").words;
+                        let buf = gpu.output(calls * words);
+                        out = Some((slot, buf.clone()));
+                        buf
+                    }
+                });
+            }
+            let refs: Vec<&wgpu::Buffer> = owned.iter().collect();
+            gpu.dispatch(&self.gpu_fns[&(n, f)].pipeline, &refs, groups);
+            if let Some((slot, buf)) = out {
+                self.slots[slot].gpu = Some((buf, calls));
+            }
+            if !writes_state {
+                return;
+            }
+            let state = &self.gpu_states[n];
+            let mut read = |k: usize| {
+                let (buf, words) = &state.buffers[k];
+                gpu.download(buf, *words)
+            };
+            let Some(grown) = self.nodes[n].dynamic.gpu_grow(&mut read) else {
+                return;
+            };
+            self.gpu_states[n].buffers =
+                grown.iter().map(|w| (gpu.upload(w), w.len())).collect();
+        }
+    }
+
+    /// Puts the value in `slot` on the GPU if it is only on the CPU; returns its number of
+    /// elements.
+    fn put_on_gpu(&mut self, gpu: &Gpu, slot: usize) -> usize {
+        if self.slots[slot].gpu.is_none() {
+            let stored = self.ports[slot]
+                .stored
+                .expect("placement checked crossings");
+            let value = self.slots[slot]
+                .cpu
+                .as_ref()
+                .expect("a value was not produced");
+            let words = (stored.upload)(value);
+            let count = words.len() / stored.words;
+            self.slots[slot].gpu = Some((gpu.upload(&words), count));
+        }
+        self.slots[slot].gpu.as_ref().unwrap().1
+    }
+
+    /// Makes node `m`'s bindings current on the GPU: from its words when they changed, or once
+    /// where the GPU owns its state.
+    fn state_on_gpu(&mut self, gpu: &Gpu, m: usize) {
+        let state = &mut self.gpu_states[m];
+        let version = if state.owned {
+            0
+        } else {
+            self.nodes[m].dynamic.gpu_version()
+        };
+        if state.version != Some(version) {
+            state.buffers = self.nodes[m]
+                .dynamic
+                .gpu_words()
+                .iter()
+                .map(|w| (gpu.upload(w), w.len()))
+                .collect();
+            state.version = Some(version);
         }
     }
 }
@@ -582,21 +656,31 @@ fn place(
         }
         if device == Device::Cpu && decl.domain == Domain::Open {
             host_open.insert((n, f));
+            if node.device == Device::Gpu && node.decl.functions.iter().any(|g| g.writes_state())
+            {
+                errors.push(invalid(
+                    name(n, f),
+                    "not yet on the GPU: called on the CPU, and its node's state lives on the GPU",
+                ));
+                continue;
+            }
         }
         if device == Device::Gpu && decl.domain != Domain::Open {
             let one_output = decl.writes.len() == 1
                 && matches!(decl.writes[0], Write::Output { how: Out::One, .. });
-            if decl.domain != Domain::Screen || !one_output || decl.reads_state() {
+            let screen = decl.domain == Domain::Screen && one_output && !decl.reads_state();
+            let items = matches!(decl.domain, Domain::Items { .. })
+                && decl.writes.iter().all(|w| *w == Write::State);
+            if !screen && !items {
                 errors.push(invalid(
                     name(n, f),
-                    "not yet on the GPU: only screen functions writing one value per pixel and reading no state",
+                    "not yet on the GPU: only screen functions writing one value per pixel and reading no state, and items functions writing only state",
                 ));
                 continue;
             }
-            let Write::Output { port, .. } = decl.writes[0] else {
-                unreachable!()
-            };
-            if node.decl.outputs[port].stored.is_none() {
+            if let Write::Output { port, .. } = decl.writes[0]
+                && node.decl.outputs[port].stored.is_none()
+            {
                 errors.push(invalid(
                     name(n, f),
                     format!(
@@ -732,6 +816,7 @@ fn shader(
     };
     let s = bind(Bind::Screen, &mut binds);
     entry += &format!("@group(0) @binding({s}) var<storage, read> sys_screen: vec2<u32>;\n");
+    let items = matches!(decl.domain, Domain::Items { .. });
     let mut args = String::new();
     for (j, r) in decl.reads.iter().enumerate() {
         if let Read::Input {
@@ -754,6 +839,21 @@ fn shader(
             );
             args += &format!(", sys_in{j}[i]");
         }
+    }
+    if items {
+        // `sys_screen` holds the number of items and the calls per row of workgroups.
+        entry += &format!(
+            "@compute @workgroup_size(64)\n\
+             fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
+             \x20   let count = sys_screen.x;\n\
+             \x20   let i = g.y * sys_screen.y + g.x;\n\
+             \x20   if (i >= count) {{ return; }}\n\
+             \x20   n{n}_{}(i, count{args});\n\
+             }}\n",
+            decl.name
+        );
+        let src = format!("{}{}\n{code}\n{entry}", gpu::PRELUDE, decls.concat());
+        return Ok((src, binds));
     }
     let Write::Output { port, .. } = decl.writes[0] else {
         unreachable!("placement checked")

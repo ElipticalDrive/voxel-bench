@@ -26,7 +26,7 @@ impl Camera for Pinhole {
 
 /// The same, in WGSL; its one binding holds eye, forward, right, up and tan(fov / 2).
 const WGSL: &str = "
-@group(0) @binding($bind.0) var<storage, read> $self.p: array<f32, 13>;
+@group(0) @binding($bind.0) var<storage, read_write> $self.p: array<f32, 13>;
 fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
     let forward = vec3<f32>($self.p[3], $self.p[4], $self.p[5]);

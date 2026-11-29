@@ -64,10 +64,30 @@ impl VoxelVolume for Grid {
     }
 }
 
-/// The volume's functions in WGSL. Bindings: min and size; one material per cell (as `u32`).
+/// The volume's functions and the update in WGSL. Bindings: min and size; one material per
+/// cell (as `u32`); the box the update needs beyond the grid's (min, max; empty when nothing
+/// fell outside), which [`Node::gpu_grow`] reads.
 const WGSL: &str = "
-@group(0) @binding($bind.0) var<storage, read> $self.box: array<i32, 6>;
-@group(0) @binding($bind.1) var<storage, read> $self.cells: array<u32>;
+@group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 6>;
+@group(0) @binding($bind.1) var<storage, read_write> $self.cells: array<u32>;
+@group(0) @binding($bind.2) var<storage, read_write> $self.need: array<atomic<i32>, 6>;
+fn $self.update(i: u32, count: u32, ch: Change) {
+    let cell = vec3<i32>(ch.cx, ch.cy, ch.cz);
+    let size = vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
+    let l = cell - $self.bounds_min();
+    if (any(l < vec3<i32>(0)) || any(l >= size)) {
+        if (ch.material != 0u) {
+            atomicMin(&$self.need[0], cell.x);
+            atomicMin(&$self.need[1], cell.y);
+            atomicMin(&$self.need[2], cell.z);
+            atomicMax(&$self.need[3], cell.x + 1);
+            atomicMax(&$self.need[4], cell.y + 1);
+            atomicMax(&$self.need[5], cell.z + 1);
+        }
+        return;
+    }
+    $self.cells[(l.z * size.y + l.y) * size.x + l.x] = ch.material;
+}
 fn $self.bounds_min() -> vec3<i32> {
     return vec3<i32>($self.box[0], $self.box[1], $self.box[2]);
 }
@@ -115,7 +135,22 @@ impl DynNode for Node {
     fn gpu_words(&self) -> Vec<Vec<u32>> {
         let g = &self.0;
         let header = g.min.iter().chain(&g.size).map(|&v| v as u32).collect();
-        vec![header, g.cells.iter().map(|&m| m as u32).collect()]
+        let nothing = [i32::MAX; 3].into_iter().chain([i32::MIN; 3]).map(|v| v as u32).collect();
+        vec![header, g.cells.iter().map(|&m| m as u32).collect(), nothing]
+    }
+    fn gpu_grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+        let need: Vec<i32> = read(2).into_iter().map(|w| w as i32).collect();
+        if (0..3).any(|a| need[a] >= need[a + 3]) {
+            return None;
+        }
+        // The cells as the GPU has them, in a grid grown to hold what the update needed.
+        let mut grid = Grid { min: self.0.min, size: self.0.size, cells: read(1).into_iter().map(|w| w as u16).collect() };
+        grid.cells.truncate((grid.size[0] * grid.size[1] * grid.size[2]) as usize);
+        grid.reach([need[0], need[1], need[2]]);
+        grid.reach([need[3] - 1, need[4] - 1, need[5] - 1]);
+        self.0 = Arc::new(grid);
+        self.1 += 1;
+        Some(self.gpu_words())
     }
 }
 
@@ -129,10 +164,10 @@ pub fn component() -> Component {
             FnDecl {
                 name: "update",
                 domain: Domain::Items { input: 0 },
-                reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+                reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
-                apis: vec!["scalar"],
+                apis: vec!["scalar", "wgsl"],
             },
             FnDecl {
                 name: "volume",

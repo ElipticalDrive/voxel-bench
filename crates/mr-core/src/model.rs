@@ -227,6 +227,15 @@ pub trait DynNode: Send {
     fn gpu_words(&self) -> Vec<Vec<u32>> {
         vec![]
     }
+    /// For a node whose state lives on the GPU (its functions writing state run there): called
+    /// after each such call, with `read(K)` reading back its binding `$bind.K` (a wait for the
+    /// GPU). If its code asked for more room than its bindings have (in words of its own, read
+    /// here), it returns the new contents of every binding, the old contents moved across; the
+    /// system then replaces them and runs the call again. `None`: nothing to grow.
+    fn gpu_grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+        let _ = read;
+        None
+    }
 }
 
 /// What a call sees: the values bound to its inputs, places for its outputs, the frame size.
