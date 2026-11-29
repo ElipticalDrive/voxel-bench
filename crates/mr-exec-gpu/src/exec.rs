@@ -250,7 +250,7 @@ pub(crate) struct Cx<'a, R> {
 
 /// A node's implementation on the GPU: one pass of the schedule (fused nodes are compiled
 /// into its region's program).
-pub(crate) trait Node<R> {
+pub(crate) trait Node<R>: Send {
     /// Records its work for this frame.
     fn run(&mut self, cx: &mut Cx<R>);
 }
@@ -602,6 +602,11 @@ impl<R: Region> Executor<R> {
             stats.gates.extend(self.gates.iter().flat_map(EdgeGate::reports));
         }
         Ok((enc, ticket, stats))
+    }
+
+    /// Its core and region, between [`Self::encode`] and [`Self::submit`].
+    pub(crate) fn parts(&mut self) -> (&mut Core, &mut R) {
+        (&mut self.core, &mut self.region)
     }
 
     /// Submits the frame as this GPU's image and completes finished frames.

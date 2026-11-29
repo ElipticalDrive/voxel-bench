@@ -24,16 +24,20 @@ impl Graph {
         let shading = self.nodes.values().find(|n| n.role == Role::Shading)?;
         let hits = self.nodes.get(shading.inputs.get("hits")?)?;
         let gpu = |n: &Node| dev(n) == Kind::Gpu;
+        let at = |n: &Node| n.device.unwrap_or_else(|| default_device(&self.executor, n.role, &n.component));
         if hits.role == Role::Draw {
             let src = self.nodes.get(hits.inputs.get("faces")?)?;
             // The CPU rasteriser's frame shaded on a GPU.
             let cpu_raster = if gpu(shading) { &CPU_DRAWN } else { &CPU_RASTER };
             return match (src.role, src.component.as_str()) {
+                // GPU discovery drawn on its GPU is one region; on another GPU its face set
+                // is read back and drawn as CPU discovery's.
                 (Role::Visibility, "quadtree" | "cluster") if gpu(hits) => {
-                    Some(if gpu(src) { &GPU_SAMPLER } else { &CPU_SAMPLER })
+                    Some(if gpu(src) && at(src) == at(hits) { &GPU_SAMPLER } else { &CPU_SAMPLER })
                 }
-                // CPU discovery drawn by the CPU rasteriser.
-                (Role::Visibility, "quadtree" | "cluster") if !gpu(src) => Some(cpu_raster),
+                // CPU discovery drawn by the CPU rasteriser, or GPU discovery's set read back
+                // for it (its frame shaded on a GPU).
+                (Role::Visibility, "quadtree" | "cluster") if !gpu(src) || gpu(shading) => Some(cpu_raster),
                 // A culling over discovery's set (which it passes on whole): GPU discovery's,
                 // or CPU discovery's drawn on the GPU.
                 (Role::Visibility, "faces")

@@ -538,6 +538,9 @@ pub const CPU_DRAWN: Builds = Builds {
         Build::one(Role::Visibility, &["faces", "quadtree", "cluster"], impls::CPU_SCALAR).count(0, 2),
         // The culling placed on a GPU: culled on the host either way (as `CPU_RASTER`'s).
         Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 2),
+        // GPU discovery, its face set read back each frame (its rays' and exposure tests'
+        // storages and walk on its GPU, below).
+        Build::one(Role::Visibility, &["quadtree"], impls::GPU_DRAWN).count(0, 1),
         Build::picking(Role::Draw, Pick::Every, impls::CPU_SCALAR),
         // Discovery's storages (its rays', its exposure tests') or a face source's lookup.
         Build::picking(Role::Storage, LOOKUPS, impls::CPU_SCALAR).count(0, 2),
@@ -842,22 +845,27 @@ pub const CPU_SAMPLER: Builds = Builds {
     nodes: &[
         // The storage discovery rays walk, the one its exposure tests read if another, and a
         // shading on the CPU's shadow storage if another.
-        Build::providing(Role::Storage, Cap::Voxels, impls::CPU_SCALAR).count(1, 3),
+        Build::providing(Role::Storage, Cap::Voxels, impls::CPU_SCALAR).count(0, 3),
         // The discovery rays' walk (and a shading on the CPU's, if another).
-        Build::one(Role::Traversal, &["refloor", "incremental"], impls::CPU_SCALAR).count(1, 2),
+        Build::one(Role::Traversal, &["refloor", "incremental"], impls::CPU_SCALAR).count(0, 2),
         Build::one(
             Role::Visibility,
             &["quadtree", "cluster"],
             impls::CPU_SCALAR,
-        ),
+        )
+        .count(0, 1),
+        // Or GPU discovery on another GPU than the drawer's, its face set read back each frame
+        // and drawn as CPU discovery's (its storages and walk on its GPU, below).
+        Build::one(Role::Visibility, &["quadtree"], impls::GPU_DRAWN).count(0, 1),
         // A culling over its face set, on either device (every face of it was discovered in
         // view: passed on whole, the drawer drawing the set itself).
         Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 1),
         Build::one(Role::Visibility, &["faces"], impls::CPU_SCALAR).count(0, 1),
         Build::picking(Role::Draw, Pick::Every, impls::GPU_RASTER),
-        Build::providing(Role::Storage, Cap::Voxels, impls::GPU_DRAWN).count(0, 2),
-        // The shading's walks or ray queries, or none (no shadow rays: `shadow` unbound).
-        Build::picking(Role::Traversal, GPU_KERNELS, impls::GPU_DRAWN).count(0, 2),
+        Build::providing(Role::Storage, Cap::Voxels, impls::GPU_DRAWN).count(0, 3),
+        // The shading's walks or ray queries, or none (no shadow rays: `shadow` unbound); GPU
+        // discovery's walk.
+        Build::picking(Role::Traversal, GPU_KERNELS, impls::GPU_DRAWN).count(0, 3),
         Build::picking(Role::Geometry, RT_GEOMETRY, impls::CPU_SCALAR).count(0, 1),
         Build::picking(Role::Shading, Pick::Every, impls::GPU_DRAWN).count(0, 1),
         // Or the shading on the CPU over the drawer's records read back (as the meshing's).

@@ -12,16 +12,23 @@ fn dir() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("unfused")
 }
 
+/// The terrain, the camera orbiting.
+const TERRAIN: &str = r#"generator = { type = "terrain", seed = 3 }
+camera = { type = "orbit", center = [0, 30, 0], radius = 40, height = 20, period = 600 }"#;
+
 /// Runs a one-renderer plan of `edits` on `graph` with the camera orbiting, saving every
 /// frame: its success and log.
 fn launch(name: &str, graph: &str, edits: &str) -> (bool, String) {
-    const TERRAIN: &str = r#"generator = { type = "terrain", seed = 3 }
-camera = { type = "orbit", center = [0, 30, 0], radius = 40, height = 20, period = 600 }"#;
     launch_in(name, graph, edits, TERRAIN, r#"["unlit", "lit"]"#)
 }
 
 /// [`launch`] in another scene (the `[scene]` table's lines) and pass modes.
 fn launch_in(name: &str, graph: &str, edits: &str, scene: &str, modes: &str) -> (bool, String) {
+    launch_opts(name, graph, edits, scene, modes, "{}")
+}
+
+/// [`launch_in`] with the pipeline's own knobs (`options`, an inline table).
+fn launch_opts(name: &str, graph: &str, edits: &str, scene: &str, modes: &str, options: &str) -> (bool, String) {
     let d = dir().join(name);
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -37,6 +44,7 @@ view_radius = 2
 [[renderer]]
 graph = "{graph}"
 edits = [{edits}]
+options = {options}
 [output]
 dir = {:?}
 save = {{ every = 1 }}
@@ -911,4 +919,68 @@ fn gpu_raster_meshes_split_over_two_gpus() {
             assert!(!q.is_empty() && p == q, "discover-gpu {draw} {mode}: the split frames differ from the one-GPU gbuffer's");
         }
     }
+}
+
+/// The frames of a run's settled pass (frames held still; a pipeline with a late edge) or
+/// its plain one, per pass mode.
+fn frames_of(name: &str, mode: &str, settled: bool) -> Vec<Vec<u8>> {
+    let mut paths: Vec<PathBuf> = vec![];
+    for run in std::fs::read_dir(dir().join(name).join("out")).into_iter().flatten().flatten() {
+        for d in std::fs::read_dir(run.path().join("frames")).into_iter().flatten().flatten() {
+            let n = d.file_name().to_string_lossy().into_owned();
+            if n.starts_with("cpu-reference") || !n.ends_with(&format!("-{mode}")) || n.contains("settled") != settled {
+                continue;
+            }
+            paths.extend(std::fs::read_dir(d.path()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.to_string_lossy().contains("diff")));
+        }
+    }
+    paths.sort();
+    paths.iter().map(|p| std::fs::read(p).unwrap()).collect()
+}
+
+/// GPU discovery whose face set leaves its region, read back each frame: drawn on another GPU
+/// than discovery's (either way round; in the drawer's frame or a frame late) as CPU
+/// discovery's set is, or by the CPU rasteriser (its frame shaded on the GPU). The set is
+/// discovery's own, so drawn on another GPU in the drawer's frame the frames are the one-GPU
+/// graph's, pixel for pixel; a frame late they are once settled (the camera held still), and
+/// the first frame is the sky (nothing found yet; the one-GPU graph's first two are); drawn by
+/// the CPU rasteriser it scores as the GPU's drawing of it does.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_discovery_set_read_back() {
+    let gbuffer = r#"{ node = "draw", component = "gbuffer" }"#;
+    // The drawer on the second GPU (a forward drawer split off its shading draws as `gbuffer`).
+    check("discover-gpu", gbuffer, r#"{ node = "draw", device = "gpu1" }"#, BOTH);
+    // Discovery and its storage on the second GPU, drawn on the first (the shading's walk its
+    // own there).
+    let shadow = r#"{ add = "s.storage", role = "storage", component = "bricks" }, { node = "s.storage", input = "changes", from = "world" }, { add = "s.kernel", role = "traversal", component = "refloor" }, { node = "s.kernel", input = "storage", from = "s.storage" }, { node = "shading", input = "shadow", from = "s.kernel" }"#;
+    let moved = r#"{ node = "visibility", device = "gpu1" }, { node = "storage", device = "gpu1" }, { node = "kernel", device = "gpu1" }"#;
+    check("discover-gpu", &format!("{shadow}, {gbuffer}"), &format!("{shadow}, {moved}"), BOTH);
+    // The same a frame late, the camera not predicted.
+    let late = format!(r#"{shadow}, {{ node = "draw", input = "faces", when = "prev" }}"#);
+    let moved_late = format!("{late}, {moved}");
+    for (name, edits, options) in [("read-back-late-plain", late.as_str(), "{}"), ("read-back-late", moved_late.as_str(), "{ predict = false }")] {
+        let (ok, log) = launch_opts(name, "discover-gpu", edits, TERRAIN, r#"["unlit", "lit"]"#, options);
+        assert!(ok, "{edits}: {log}");
+    }
+    for mode in BOTH {
+        let (p, q) = (frames_of("read-back-late-plain", mode, false), frames_of("read-back-late", mode, false));
+        assert!(q.len() == 4 && q[0] == p[0], "discovery on the second GPU, drawn a frame late, {mode}: the first frame is not the sky");
+        let (p, q) = (frames_of("read-back-late-plain", mode, true), frames_of("read-back-late", mode, true));
+        assert!(q.len() == 4 && p[1..] == q[1..], "discovery on the second GPU, drawn a frame late, {mode}: the settled frames differ from the one-GPU graph's");
+        assert!(q[3] != frames_of("read-back-late", mode, false)[0], "{mode}: no surface drawn");
+    }
+    // Drawn by the CPU rasteriser, shaded on the GPU: as the CPU rasteriser's meshed faces
+    // shaded there score (measured 2026-11-28: both 99.0 dB, 0 % bad; the GPU's drawing of the
+    // set 35.9 dB, its rasteriser's precision).
+    let on_gpu = r#"{ node = "shading", device = "gpu" }, { node = "storage", device = "gpu" }, { node = "kernel", device = "gpu" }"#;
+    let runs = [("read-back-meshed", "raster-cpu", format!("{DEFERRED}, {on_gpu}")), ("read-back-gpu", "discover-gpu", gbuffer.to_string()), ("read-back-cpu", "discover-gpu", r#"{ node = "draw", device = "cpu" }"#.to_string())];
+    for (name, graph, edits) in &runs {
+        let (ok, log) = launch(name, graph, edits);
+        assert!(ok, "{edits}: {log}");
+    }
+    let [(m, m_bad), (g, g_bad), (c, c_bad)] = runs.each_ref().map(|r| score(r.0));
+    println!("drawn by the CPU {c:.1} dB, {c_bad:.2} % bad; meshed faces {m:.1} dB, {m_bad:.2} %; drawn on the GPU {g:.1} dB, {g_bad:.2} %");
+    assert!(c > m - 1.0 && c_bad < m_bad + 0.5, "drawn by the CPU {c:.1} dB ({c_bad:.2} %), meshed faces {m:.1} ({m_bad:.2} %)");
+    assert!(images("read-back-cpu", "unlit").last() != images("read-back-cpu", "lit").last(), "drawn by the CPU: no surface drawn");
 }

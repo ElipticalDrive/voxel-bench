@@ -225,7 +225,8 @@ mod tests {
             }
         }
         let most: &[(Why, usize)] = &[
-            (Why::NoRegion, 1),
+            // GPU discovery drawn by the CPU rasteriser, its set read back (2026-11-28): 1 -> 0.
+            (Why::NoRegion, 0),
             // Graphs with no region before (2026-11-27: the GPU drawer reading the geometry's
             // faces straight now has the meshing region's shape) are refused now by what the
             // region does not build: a few reasons below rose while the total fell (129 -> 95).
@@ -282,7 +283,9 @@ mod tests {
             // refused by its devices.
             // Splits at a face drawer's hits with a forward drawer (drawn as records) and its meshes; the
             // GPU rasteriser's culling and meshes counted on the drawer's GPU (2026-11-28): 6 -> 2.
-            (Why::Devices, 2),
+            // GPU discovery on another GPU than its drawer, its set read back and drawn as CPU
+            // discovery's (2026-11-28): 2 -> 0.
+            (Why::Devices, 0),
             (Why::Api, 0),
             (Why::Other, 0),
         ];

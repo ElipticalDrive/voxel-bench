@@ -365,7 +365,43 @@ fn gpu_placed(ck: &Checked) -> std::collections::HashMap<String, Device> {
             }
         }
     }
+    for id in read_back_discovery(ck) {
+        devices.insert(id, Device::Cpu);
+    }
     devices
+}
+
+/// The nodes of a GPU discovery whose face set is read back to the host each frame (drawn on
+/// another GPU, or by the CPU rasteriser): the discovery node and what only it reads (its
+/// rays' walk and storages), a pipeline of their own on their GPU whose read-back is the
+/// transfer. None in a region drawing GPU discovery's set on its GPU.
+pub fn read_back_discovery(ck: &Checked) -> Vec<String> {
+    let g = &ck.graph;
+    if !ck.region.is_some_and(|b| matches!(b.id, RegionId::CpuSampler | RegionId::CpuDrawn)) {
+        return vec![];
+    }
+    let Some(disc) = g.nodes.iter().find(|(id, n)| n.role == Role::Visibility && n.component == "quadtree" && matches!(ck.devices[*id], Device::Gpu(_))).map(|(id, _)| id.clone()) else {
+        return vec![];
+    };
+    // Discovery's upstream nodes, then those another node reads dropped (to a fixed point).
+    let mut set = std::collections::BTreeSet::from([disc.clone()]);
+    let mut stack = vec![disc.clone()];
+    while let Some(id) = stack.pop() {
+        for s in g.nodes[&id].inputs.values() {
+            if matches!(g.nodes[s].role, Role::Storage | Role::Traversal) && set.insert(s.clone()) {
+                stack.push(s.clone());
+            }
+        }
+    }
+    loop {
+        let shared: Vec<String> = set.iter().filter(|id| **id != disc && g.nodes.iter().any(|(r, n)| !set.contains(r) && n.inputs.values().any(|s| s == *id))).cloned().collect();
+        if shared.is_empty() {
+            return set.into_iter().collect();
+        }
+        for id in shared {
+            set.remove(&id);
+        }
+    }
 }
 
 /// Why a face source cannot draw its faces, if it can't: quads merged across block types

@@ -864,9 +864,14 @@ mod tests {
         assert_eq!(g.region().map(|b| b.id), Some(RegionId::GpuWalk));
         assert_eq!(g.runs_on(), "gpu");
         assert!(g.check().unwrap().built().is_ok());
-        // A shape no region has keeps its reasons: GPU discovery with its drawer on the CPU.
+        // GPU discovery drawn by the CPU rasteriser, its frame shaded on the GPU: its set read
+        // back for the CPU's drawing.
         let mut g = file("discover-gpu");
         g.nodes.get_mut("draw").unwrap().device = Some(Device::Cpu);
+        assert_eq!(g.region().map(|b| b.id), Some(RegionId::CpuDrawn));
+        g.accept().unwrap();
+        // A shape no region has keeps its reasons: that frame shaded on the CPU.
+        g.nodes.get_mut("shading").unwrap().device = Some(Device::Cpu);
         assert!(g.region().is_none());
         assert!(g.validate().is_err());
     }
@@ -1174,9 +1179,15 @@ mod tests {
         g.accept().unwrap();
         let why = g.with_edits(&[Change::component("draw", "visbuffer")]).unwrap().accept().unwrap_err();
         assert!(why.contains("draw = gbuffer"), "{why}");
-        // GPU discovery is not: its face set stays on its GPU.
-        let why = file("discover-gpu").with_edits(&[Change::Device("draw".into(), Some(Device::Gpu(1)))]).unwrap().accept().unwrap_err();
-        assert!(why.contains("`visibility` on gpu"), "{why}");
+        // GPU discovery's face set drawn on another GPU is read back each frame and drawn as
+        // CPU discovery's (the CPU sampler's region); discovery and what only it reads count as
+        // on the host.
+        let g = file("discover-gpu").with_edits(&[Change::Device("draw".into(), Some(Device::Gpu(1)))]).unwrap();
+        g.accept().unwrap();
+        let ck = g.check().unwrap();
+        assert_eq!(ck.region.map(|r| r.id), Some(RegionId::CpuSampler));
+        // Its rays' walk is the shading's too: it stays with the shading.
+        assert_eq!(read_back_discovery(&ck), vec!["visibility".to_string()]);
         // Splats: their ids are deferred by construction (decoded into records on the first
         // GPU); the shading's walks go with it.
         let mut g = file("splat-gpu");
