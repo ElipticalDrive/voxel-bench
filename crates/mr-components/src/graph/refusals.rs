@@ -279,7 +279,9 @@ mod tests {
             (Why::Timing, 0),
             // One graph refused by its timing before (2026-11-27) now meets it and is
             // refused by its devices.
-            (Why::Devices, 6),
+            // Splits at a face drawer's hits with a forward drawer (drawn as records) and its meshes; the
+            // GPU rasteriser's culling and meshes counted on the drawer's GPU (2026-11-28): 6 -> 2.
+            (Why::Devices, 2),
             (Why::Api, 0),
             (Why::Other, 0),
         ];

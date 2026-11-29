@@ -1155,9 +1155,8 @@ mod tests {
         sh.inputs.insert("shadow".into(), "s.kernel".into());
         sh.device = Some(Device::Gpu(1));
         // A drawer's shading on the second GPU: the gbuffer's records cross (and the
-        // visbuffer's, decoded from its ids; forward shading has none).
-        let why = g.accept().unwrap_err();
-        assert!(why.contains("draw = gbuffer") && !why.contains("meshes"), "{why}");
+        // visbuffer's, decoded from its ids; a forward drawer draws records as `gbuffer`).
+        g.accept().unwrap();
         let g = g
             .with_edits(&["meshes", "kernel", "storage"].map(|n| Change::Remove(n.into())).into_iter().chain([Change::component("draw", "gbuffer")]).collect::<Vec<_>>())
             .unwrap();
@@ -1165,12 +1164,19 @@ mod tests {
         let sched = g.check().unwrap().schedule().unwrap().to_string();
         assert!(sched.contains("gpu -> gpu1"), "{sched}");
         g.with_edits(&[Change::component("draw", "visbuffer")]).unwrap().accept().unwrap();
-        let why = g
-            .with_edits(&[Change::component("draw", "raster")])
-            .unwrap()
-            .accept()
-            .unwrap_err();
-        assert!(why.contains("draw = gbuffer or visbuffer"), "{why}");
+        g.with_edits(&[Change::component("draw", "raster")]).unwrap().accept().unwrap();
+        // The rasteriser's culling is made on the host and uploaded to the drawer's GPU, so
+        // placed on either GPU it leaves the graph on one; its meshes cross as records (drawn
+        // into a gbuffer: a visbuffer's mesh ids are not decoded into records).
+        let g = file("raster-gpu");
+        g.with_edits(&[Change::Device("visibility".into(), Some(Device::Gpu(1)))]).unwrap().accept().unwrap();
+        let g = g.with_edits(&[Change::Device("draw".into(), Some(Device::Gpu(1)))]).unwrap();
+        g.accept().unwrap();
+        let why = g.with_edits(&[Change::component("draw", "visbuffer")]).unwrap().accept().unwrap_err();
+        assert!(why.contains("draw = gbuffer"), "{why}");
+        // GPU discovery is not: its face set stays on its GPU.
+        let why = file("discover-gpu").with_edits(&[Change::Device("draw".into(), Some(Device::Gpu(1)))]).unwrap().accept().unwrap_err();
+        assert!(why.contains("`visibility` on gpu"), "{why}");
         // Splats: their ids are deferred by construction (decoded into records on the first
         // GPU); the shading's walks go with it.
         let mut g = file("splat-gpu");

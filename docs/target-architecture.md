@@ -229,7 +229,7 @@ names (`multirenderer audit --refused` prints the table; the test
 | node outside the declarations | component not built | 1 (19) | GPU discovery's set splatted on the GPU |
 | node outside the declarations | number of nodes of a role | 0 (37) | |
 | node outside the declarations | what a port reads | 1 (10) | ray queries into GPU discovery's set (CPU discovery's set runs: its faces as unit quads, `through = "set"` or `"exposed"`) |
-| edge without a resource form | device boundary | 6 | a second GPU anywhere but at the split's hit records |
+| edge without a resource form | device boundary | 2 (6) | GPU discovery's face set on another GPU than its drawer (a face set crossing GPUs) |
 
 **Edges timed `prev` on the GPU** (2026-11-27). An edge one GPU executor holds between two
 passes (its region's `Builds::crossings`, and on one GPU the shading's hits) may be timed
@@ -323,8 +323,14 @@ the drawer, its last turning the quad ids into hit records in the GPU's layout; 
 uploaded to the hits edge of the second GPU's shading region, `remote::Shade`, on the
 shading's GPU, any slot; `drawn.rs`). Done (11 refused left, 2026-11-28): a culling placed
 on a GPU (either) feeding the CPU rasteriser, run by the CPU executor as its own culling
-(pixel-equal to raster-cpu). Left: meshes, gates and layered records beside either cut; GPU
-discovery's face set read back into the CPU rasteriser.
+(pixel-equal to raster-cpu). Done (7 refused left, 2026-11-28): splits over two GPUs at a face
+drawer's hits with any drawer: a forward one whose shading is on another GPU draws records as
+`gbuffer` (`faces::drawn_as`), its meshes into them as mesh records (decoded by the shading
+GPU's copy; a visbuffer's mesh ids are not: refused by name); a node made on the host and
+uploaded to the drawer's GPU (the GPU rasteriser's culling, the meshes) counts as on the
+drawer's GPU wherever it is placed (`accept::gpu_placed`), so a culling on the second GPU
+leaves the graph on one. Left: meshes, gates and layered records beside the CPU cuts; GPU
+discovery's face set read back into the CPU rasteriser or crossing to a drawer on another GPU.
 
 **Done: `prev` on any CPU edge.** The CPU executor's regions declare `Builds::late`: any edge
 that is not fused data may be timed `prev`. A hold pass on the edge keeps a copy of last

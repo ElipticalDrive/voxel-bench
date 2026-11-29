@@ -941,8 +941,11 @@ impl Region for Meshing {
             if self.drawing.rebuild(core, source_wgsl(&o.geometry), geometry(&o.geometry).strip, &o.shading, o.meshes != "none")? {
                 self.bind0.clear();
             }
-            // The forward mesh passes shade through the drawer's shading.
-            self.mesh.set_forward(&core.gpu, ForwardSpec { module: &self.drawing.mesh_module(core).expect("raster-gpu has meshes"), layout: &self.drawing.pl_draw, format: core.output_format() });
+            // The forward mesh passes shade through the drawer's shading (none when draw-only:
+            // the shading is on another GPU).
+            if let Some(module) = self.drawing.mesh_module(core) {
+                self.mesh.set_forward(&core.gpu, ForwardSpec { module: &module, layout: &self.drawing.pl_draw, format: core.output_format() });
+            }
             if o.geometry != self.built {
                 self.built = o.geometry.clone();
                 self.remesh_all();
