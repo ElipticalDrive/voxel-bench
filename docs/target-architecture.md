@@ -316,6 +316,9 @@ coprocessor.
   a costly shading model) is accepted as slow.
 - **◇** Hand-written equivalents remain the yardstick where they exist. Differences beyond
   measurement noise are logged, explained or not.
+  New hand-written versions are not made by default to check speed: an educated estimate
+  (shader alone, known costs, existing yardsticks) that lands in the ballpark is enough; one is
+  written only when numbers look clearly off and the cause cannot be found otherwise.
 - Quality is subjective, but an objective number is wanted, which also guards against quality
   regressions. **◇** It is the ideal-ness scale above.
 - Performance data is gathered in the background and nothing waits for it. Its format accepts
