@@ -209,6 +209,10 @@ needed so far.
 - Ideal-ness is measured against the results of a reference renderer that is guaranteed
   correct, together with a few judgements of speed, timing and consistency against a model of
   the speed, timing and consistency requested.
+- What is requested is set at run time by what the user asks of the software: "60 fps", say,
+  which naturally means perfect consistency, one frame exactly every 16.666... ms.
+- These judgements are made per circumstance. Renderers perform differently in different
+  circumstances, and judging one once is not a fair test.
 - An output read by a part that is fused and by one that is not stays fused where it is fused
   and is also written to a buffer for the other reader.
 - Existing compilers (`rustc`, the GPU driver) are used, and no compiler or JIT of our own is
@@ -305,6 +309,8 @@ essential (precision, layout, a trade-off), is not redundant.
 - **◇** Only the owner changes these rules or grants an exception. Anything in the code that
   differs is recorded as a violation, never reclassified as "by design". An open question stays
   open until the owner answers it.
+- Where a question to the owner makes the vision clearer, the answer may be added to this
+  document without asking. Removing or weakening anything in it is asked first.
 - **◇** Binding tests, run with every change:
   - adding a component of existing types touches only its own files;
   - adding a new type of node or edge touches only it and the components using it;
@@ -344,6 +350,4 @@ document.
   element declaration, or where an optional function offers a raw layout.)
 - Do roles (storage, shading, and so on) have any behaviour, or only group components for
   people? (◇ only group.)
-- Who states the requested speed, timing and consistency that ideal-ness is judged against,
-  and where? (◇ per graph, with defaults the user sets; edited on the graph like a knob.)
 - What is today's ray-walking node called once *kernel* means a control domain? (◇ `walk`.)
