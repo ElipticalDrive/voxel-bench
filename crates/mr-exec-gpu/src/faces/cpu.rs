@@ -79,6 +79,14 @@ fn params() -> Vec<ParamSpec> {
         ParamSpec::bool("pipelined", "Discover frame N+1 while the GPU renders frame N (false = synchronous, zero latency)", true, true),
         ParamSpec::bool("audit", "Also cast one CPU ray per pixel and count visible faces missing from S", false, true),
         ParamSpec::int("threads", "Discovery threads (0 = all cores)", 0, 256, 0, false),
+        ParamSpec::choice(
+            "through",
+            "Ray queries over the discovered face set: they hit the set's faces (set) or every exposed face of the set's blocks (exposed)",
+            &["set", "exposed"],
+            "set",
+            false,
+        )
+        .of("traversal", &["rayquery"]),
         shadows_param(),
         ParamSpec::int("max_steps", "Shadow-ray DDA step limit (compiled into the kernels)", 32, 16384, 2048, false).baked(true),
         ParamSpec::bool("depth_prepass", "Lit mode, draw = raster: depth pre-pass so lighting runs once per pixel", true, true),
@@ -198,6 +206,8 @@ pub(crate) struct CpuSampler {
     drawing: Draw,
     /// The gates on the faces, if any.
     gate: Option<FacesGate>,
+    /// Ray queries tracing the face set, if any.
+    rt: Option<RtSet>,
     /// This frame's state: what its nodes did so far, its counters and its groups.
     frame: Frame,
 }
@@ -244,6 +254,52 @@ struct FacesGate {
     tags: Vec<u32>,
     /// This frame's serialization and crossing, in ms.
     ms: f32,
+}
+
+/// The face set as the ray queries trace it: the records as of the last pass applied, their
+/// anchor, and whether they read it within the frame (`now`) or a frame late; a frame-late
+/// read beside a drawer within the frame traces the set held from the frame before.
+struct RtSet {
+    mirror: Vec<[u32; 2]>,
+    anchor: IVec3,
+    now: bool,
+    /// Every exposed face of the set's blocks rather than the set's faces.
+    exposed: bool,
+    /// The pending pass's records are applied already (discovered for the ray queries
+    /// within the frame, then handed on to the drawer): each pass's records once.
+    ahead: bool,
+    held: Option<(Vec<[u32; 2]>, IVec3)>,
+}
+
+impl RtSet {
+    fn apply(&mut self, r: &Records) {
+        r.apply(&mut self.mirror);
+        self.anchor = r.anchor;
+    }
+
+    /// The set the ray queries trace this frame into the acceleration structures (the
+    /// records as of the last pass, or held from the frame before).
+    fn trace(&mut self, core: &mut Core, late: bool) {
+        let Some(a) = &mut core.accel else { return };
+        let (records, anchor) = if late {
+            let now = (self.mirror.clone(), self.anchor);
+            self.held.replace(now).unwrap_or_default()
+        } else {
+            (self.mirror.clone(), self.anchor)
+        };
+        let faces = records.into_iter().map(|r| mr_components::visibility::discover::unpack_record(r, anchor));
+        if !self.exposed {
+            a.set_faces(faces);
+            return;
+        }
+        // A block's every exposed face (its point's mask: `points::of_faces`).
+        let world = &core.world;
+        let points = mr_components::geometry::points::of_faces(faces, Some(&|c| world.chunk(c)));
+        a.set_faces(points.into_values().flatten().flat_map(|p| {
+            let cell = IVec3::new(p[0] as i32, p[1] as i32, p[2] as i32);
+            (0..6u32).filter(move |f| p[3] >> (16 + f) & 1 != 0).map(move |f| (cell, f, p[3] as u16))
+        }));
+    }
 }
 
 /// What a frame's nodes share.
@@ -331,6 +387,18 @@ impl CpuSampler {
         let draw_id = g.find(Role::Draw).expect("found above");
         let gate = g.gates_on(draw_id, "faces").map(|e| FacesGate { chain: GateChain::new(&e.edge(), &e.gates), sent: Vec::new(), anchor: IVec3::ZERO, tags: Vec::new(), ms: 0.0 });
         let pool = Arc::new(rayon::ThreadPoolBuilder::new().num_threads(p.devices.cpu_threads(opts.threads)).thread_name(|i| format!("discover-{i}")).build()?);
+        // Ray queries over discovery's set: their geometry edge's timing.
+        let rt = core.accel.as_ref().filter(|a| a.of_set()).map(|_| {
+            let reader = g.graph.nodes.values().find(|n| n.inputs.get("geometry").map(String::as_str) == Some(vis_id));
+            RtSet {
+                mirror: Vec::new(),
+                anchor: IVec3::ZERO,
+                now: reader.is_none_or(|n| n.when("geometry") == mr_components::graph::When::Now),
+                exposed: reader.and_then(|n| n.knobs.get("through")).and_then(|v| v.as_str()) == Some("exposed"),
+                ahead: false,
+                held: None,
+            }
+        });
         let s = Self {
             cpu: match world {
                 Some(world) => world(),
@@ -355,6 +423,7 @@ impl CpuSampler {
             vis_nodes: g.ids(&[Role::Visibility]),
             drawing,
             gate,
+            rt,
             frame: Frame::default(),
         };
         Ok((core, s, far))
@@ -366,6 +435,10 @@ impl CpuSampler {
         if let Some(rx) = self.pending.take()
             && let Ok(out) = rx.recv() {
             self.receive(&out.records);
+            if let Some(rt) = &mut self.rt
+                && !std::mem::take(&mut rt.ahead) {
+                rt.apply(&out.records);
+            }
             self.state = Some(out.state);
         }
         if self.state.is_none() {
@@ -605,7 +678,17 @@ impl Region for CpuSampler {
         };
         let wait_ms = start.elapsed().as_secs_f64() * 1e3;
 
-        // 2. The faces to the GPU (through the gates on them, if any).
+        // 2. The faces to the GPU (through the gates on them, if any), and to the ray queries
+        //    tracing them: the set discovered for this frame's camera (pipelined, they read it
+        //    within the frame: discovered now, the drawer's next set) or the drawer's.
+        if let Some(rt) = &mut self.rt {
+            if !std::mem::take(&mut rt.ahead) {
+                rt.apply(&out.records);
+            }
+            if !(rt.now && self.opts.pipelined) {
+                rt.trace(core, !rt.now && !self.opts.pipelined);
+            }
+        }
         self.receive(&out.records);
         let (anchor, n) = match self.cross(req, out.records.anchor, &out.records.tags) {
             Some((anchor, tags)) => (anchor, self.upload(core, &tags)),
@@ -621,22 +704,37 @@ impl Region for CpuSampler {
             None
         };
 
-        // 4. Launch discovery for the next frame; it runs while the GPU draws this one.
+        // 4. Launch discovery for the next frame; it runs while the GPU draws this one (or
+        //    hand on the set discovered now).
         let faces_s = out.state.s.len();
         let next_cam = match (&self.prev_cam, self.opts.predict) {
             (Some(prev), true) => extrapolate(prev, &c),
             _ => c,
         };
         self.prev_cam = Some(c);
-        self.state = Some(out.state);
-        if self.opts.pipelined {
-            let st = self.state.take().unwrap();
+        if let Some(rt) = &mut self.rt
+            && rt.now && self.opts.pipelined {
+            // The ray queries read discovery's value of this frame, the set the drawer draws
+            // the frame after: discovered now (for the camera it is discovered for), handed on.
+            let o = self.pool.install(|| grid.discover(out.state, &next_cam, w, h, &settings));
+            rt.apply(&o.records);
+            rt.ahead = true;
+            rt.trace(core, false);
             let (tx, rx) = channel();
-            let g = grid.clone();
-            self.pool.spawn(move || {
-                let _ = tx.send(g.discover(st, &next_cam, w, h, &settings));
-            });
+            let _ = tx.send(o);
             self.pending = Some(rx);
+            self.state = None;
+        } else {
+            self.state = Some(out.state);
+            if self.opts.pipelined {
+                let st = self.state.take().unwrap();
+                let (tx, rx) = channel();
+                let g = grid.clone();
+                self.pool.spawn(move || {
+                    let _ = tx.send(g.discover(st, &next_cam, w, h, &settings));
+                });
+                self.pending = Some(rx);
+            }
         }
 
         // 5. The frame's camera and world for drawing S.

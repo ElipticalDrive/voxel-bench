@@ -418,6 +418,11 @@ const RT: Only = Only {
     components: RT_GEOMETRY,
     bound: false,
 };
+/// Or the face set discovery found (on the CPU: its faces as unit quads, per chunk).
+const RT_OR_SET: Only = Only {
+    components: Pick::Any(&[RT_GEOMETRY, Pick::Named(&["quadtree", "cluster"])]),
+    ..RT
+};
 /// The shading's shadow rays, walked, or none (unbound: no shadow rays).
 const SHADOW_WALKED: Only = Only {
     role: Role::Shading,
@@ -815,7 +820,7 @@ pub const CPU_SAMPLER: Builds = Builds {
             bound: true,
         },
         SHADOW_ANY,
-        RT,
+        RT_OR_SET,
     ],
     // Discovery a frame ahead of the drawer, or within its frame.
     free: &[(Role::Draw, "faces", &[When::Now, When::Prev]), HITS_LATE[0]],
@@ -1255,12 +1260,9 @@ impl Checked {
                         let s = &self.graph.nodes[src];
                         let kind = self.devices[src.as_str()].kind();
                         if !o.components.takes(s.role, kind, &s.component) {
-                            return Err(format!(
-                                "`{id}`.{} → `{src}`: {executor} reads {} here, not `{}`",
-                                o.port,
-                                list(&o.components.names(s.role, kind)),
-                                s.component
-                            ));
+                            let names = o.components.names(s.role, kind);
+                            let reads = if names.is_empty() { format!("no {} node", s.role.name()) } else { list(&names) };
+                            return Err(format!("`{id}`.{} → `{src}`: {executor} reads {reads} here, not `{}`", o.port, s.component));
                         }
                     }
                     _ => {}

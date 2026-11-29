@@ -414,6 +414,37 @@ fn gpu_splats_cpu_discovery() {
     }
 }
 
+/// CPU discovery's shadow rays ray-queried against discovery's own face set (one unit quad per
+/// discovered face, per chunk): read within the frame beside the pipelined drawer (the set is
+/// discovered for the frame's camera, then drawn the frame after), and beside a drawer within
+/// the frame. Unlit frames are discover-cpu's; lit, the set casts shadows (the frames differ
+/// from those without shadow rays) and only faces in view do (no shadow from what is out of
+/// view), so it scores no better than discover-cpu's walked shadows over the whole world.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_ray_queries_over_cpu_discovery() {
+    let rq = r#"{ node = "shading", input = "shadow", from = { role = "traversal", component = "rayquery" } }, { node = "traversal", input = "geometry", from = "visibility" }, { remove = "shadow.kernel" }, { remove = "shadow.storage" }"#;
+    let none = r#"{ node = "shading", unbind = "shadow" }, { remove = "shadow.kernel" }, { remove = "shadow.storage" }"#;
+    let now = r#"{ node = "draw", input = "faces", when = "now" }"#;
+    for (case, timing) in [("pipelined", ""), ("now", now)] {
+        let join = |a: &str| if timing.is_empty() { a.to_string() } else { format!("{a}, {timing}") };
+        check("discover-cpu", &join(none), &join(rq), &["unlit"]);
+        let exposed = format!(r#"{rq}, {{ node = "traversal", knobs = {{ through = "exposed" }} }}"#);
+        check("discover-cpu", &join(none), &join(&exposed), &["unlit"]);
+        let names = ["walked", "set", "exposed", "none"].map(|n| format!("rq-{n}-{case}"));
+        for (name, edits) in names.iter().zip([timing.to_string(), join(rq), join(&exposed), join(none)]) {
+            let (ok, log) = launch(name, "discover-cpu", &edits);
+            assert!(ok, "{log}");
+        }
+        let [(w, w_bad), (s, s_bad), (e, e_bad), (n, n_bad)] = names.each_ref().map(|n| score(n));
+        println!("{case}: set {s:.1} dB, {s_bad:.2} % bad; exposed {e:.1} dB, {e_bad:.2} %; walked {w:.1} dB, {w_bad:.2} %; none {n:.1} dB, {n_bad:.2} %");
+        // Every shadow the set casts is one the world casts, and the set's blocks' exposed faces
+        // cast those and more: none <= set <= exposed <= walked.
+        assert!(e <= w + 0.5 && s <= e + 0.5, "{case}: set {s:.1} dB, exposed {e:.1}, whole world {w:.1}");
+        assert!(s > n + 3.0 && e > n + 3.0 && s_bad < n_bad && e_bad < n_bad, "{case}: set {s:.1} dB ({s_bad:.2} %), exposed {e:.1} ({e_bad:.2} %), no better than none's {n:.1} ({n_bad:.2} %)");
+    }
+}
+
 /// CPU discovery's face set through a `faces` culling (on the GPU or the CPU) into the GPU
 /// drawer, a frame late as discover-cpu draws it: every face of the set was discovered in
 /// view, so the culling passes it on whole and the frames are discover-cpu's, pixel for pixel.

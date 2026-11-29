@@ -220,15 +220,15 @@ an edge timed `prev`) and keeps those `accept` refuses, grouped by the reason it
 names (`multirenderer audit --refused` prints the table; the test
 `valid_graphs_refused_only_go_down` pins each count, which may only fall).
 
-| gap | reason | graphs (2026-11-28) | what is missing |
+| gap | reason | graphs (2026-11-29) | what is missing |
 |---|---|---|---|
 | no region of that shape | no region has the shape | 1 (33 before the unfused passes) | GPU discovery drawn by the CPU rasteriser |
-| no region of that shape | the shape is the other executor's | 9 | the visibility on one device kind, the drawer on the other (cross-device graphs) |
+| no region of that shape | the shape is the other executor's | 8 | the CPU rasteriser beside GPU nodes (a culling, storage, shading on the GPU or a second GPU: cross-device graphs) |
 | node outside the declarations | role not built | 1 (5) | holes (GPU) beside CPU discovery |
-| node outside the declarations | role on the other device kind | 10 | a kernel, a culling or a shading on the other device than its region's (the GPU rasteriser's culling on the CPU runs: 11 before) |
-| node outside the declarations | component not built | 3 (19) | a splatting over GPU discovery, faces beside ray queries or splatting |
+| node outside the declarations | role on the other device kind | 0 (11) | |
+| node outside the declarations | component not built | 1 (19) | GPU discovery's set splatted on the GPU |
 | node outside the declarations | number of nodes of a role | 0 (37) | |
-| node outside the declarations | what a port reads | 2 (10) | ray queries into GPU discovery's set |
+| node outside the declarations | what a port reads | 1 (10) | ray queries into GPU discovery's set (CPU discovery's set runs: its faces as unit quads, `through = "set"` or `"exposed"`) |
 | edge without a resource form | device boundary | 6 | a second GPU anywhere but at the split's hit records |
 
 **Edges timed `prev` on the GPU** (2026-11-27). An edge one GPU executor holds between two

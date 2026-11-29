@@ -41,6 +41,9 @@ pub(crate) struct AccelSpec {
     /// (the chunks in view, the face directions turned to the camera), as the rasteriser
     /// draws it.
     pub culled: Option<String>,
+    /// The geometry is a discovery node's face set ([`Accel::set_faces`] each frame), not
+    /// meshed from the world.
+    pub set: bool,
 }
 
 const MAX_SLOTS: u32 = 1 << 16;
@@ -205,6 +208,9 @@ impl AccelSpec {
     /// per-pixel block lookup).
     pub fn of(g: &mr_components::graph::Checked, walks: &mr_components::shaders::Walks) -> anyhow::Result<Option<Self>> {
         let Some(geo) = &walks.geometry else { return Ok(None) };
+        if geo.set {
+            return Ok(Some(Self { geometry: geo.component.clone(), cull: true, fast_build: false, build_budget: 0, gates: gates_of(g, &geo.node), culled: None, set: true }));
+        }
         let knobs = &g.node(&geo.node).knobs;
         let merge = knobs.get("merge").and_then(|v| v.as_str()).unwrap_or("block");
         anyhow::ensure!(merge == "block", "`{}`: merge = `{merge}`: ray queries have no per-pixel block lookup (only `block`)", geo.node);
@@ -215,6 +221,7 @@ impl AccelSpec {
             build_budget: knobs.get("build_budget").and_then(|v| v.as_integer()).unwrap_or(0).max(0) as usize,
             gates: gates_of(g, &geo.node),
             culled: geo.culled.clone(),
+            set: false,
         }))
     }
 }
@@ -254,6 +261,8 @@ pub(crate) struct Accel {
     /// Through a culling: only the chunks in view are instances, each with its face
     /// directions turned to the camera in its custom data (bits 16-21 over the slot).
     culled: bool,
+    /// A face set's unit quads per chunk (the geometry is the set, not the world's).
+    set: Option<HashMap<IVec3, Vec<[u32; 2]>>>,
     /// This frame's TLAS instances, BLAS rebuilds and their CPU time.
     instances: u32,
     rebuilt: usize,
@@ -284,6 +293,7 @@ impl Accel {
             gate: s.gates.as_ref().map(|(edge, nodes)| GeometryGate { chain: GateChain::new(edge, nodes), sent: HashMap::new(), arrived: HashMap::new(), ms: 0.0 }),
             rebind: false,
             culled: s.culled.is_some(),
+            set: s.set.then(HashMap::new),
             instances: 0,
             rebuilt: 0,
             build_ms: 0.0,
@@ -325,6 +335,9 @@ impl Accel {
     /// Chunks the GPU world changed (triangles: their neighbours too, whose face culling
     /// depends on them).
     pub fn updated(&mut self, world: &VoxelWorld, changed: &[IVec3]) {
+        if self.set.is_some() {
+            return;
+        }
         for &pos in changed {
             self.dirty.insert(pos);
             if let RtKind::Triangles(_) = self.rt {
@@ -336,6 +349,21 @@ impl Accel {
                 }
             }
         }
+    }
+
+    /// Whether the geometry is a face set ([`Self::set_faces`]).
+    pub fn of_set(&self) -> bool {
+        self.set.is_some()
+    }
+
+    /// The face set traced from now on (absolute cell, face in `Face::ALL` order, block): one
+    /// unit quad per face; the chunks whose quads changed are rebuilt.
+    pub fn set_faces(&mut self, faces: impl IntoIterator<Item = (IVec3, u32, u16)>) {
+        let Some(old) = &mut self.set else { return };
+        let new = unit_quads(faces);
+        self.dirty.extend(new.iter().filter(|(c, q)| old.get(c) != Some(q)).map(|(c, _)| *c));
+        self.dirty.extend(old.keys().filter(|c| !new.contains_key(c)).copied());
+        *old = new;
     }
 
     /// Builds this frame's structures into `enc`: dirty chunks' BLASes (through the gates
@@ -424,6 +452,9 @@ impl Accel {
     }
 
     fn build_geometry(&self, world: &VoxelWorld, pos: IVec3) -> Option<Built> {
+        if let Some(set) = &self.set {
+            return set.get(&pos).filter(|q| !q.is_empty()).map(|q| Built::triangles(q.clone()));
+        }
         match self.rt {
             RtKind::Triangles(mesh) => {
                 let center = world.chunk(pos)?;
@@ -604,6 +635,21 @@ impl Accel {
     }
 }
 
+/// Faces (absolute cell, face in `Face::ALL` order, block) as unit quads per chunk, each
+/// chunk's sorted (the quads `naive` meshes for the same faces).
+fn unit_quads(faces: impl IntoIterator<Item = (IVec3, u32, u16)>) -> HashMap<IVec3, Vec<[u32; 2]>> {
+    let mut chunks: HashMap<IVec3, Vec<[u32; 2]>> = HashMap::new();
+    for (cell, face, block) in faces {
+        let l = cell.rem_euclid(IVec3::splat(CHUNK_SIZE));
+        let w0 = l.x as u32 | (l.y as u32) << 5 | (l.z as u32) << 10 | face << 25;
+        chunks.entry(cell.div_euclid(IVec3::splat(CHUNK_SIZE))).or_default().push([w0, block as u32]);
+    }
+    for q in chunks.values_mut() {
+        q.sort_unstable();
+    }
+    chunks
+}
+
 /// The chunks of `chunks` to build this frame, nearest `near` first, and the rest (`budget` 0:
 /// all).
 fn budgeted(mut chunks: Vec<IVec3>, budget: usize, near: IVec3) -> (Vec<IVec3>, Vec<IVec3>) {
@@ -643,4 +689,34 @@ pub(crate) fn wgsl(geometry: &str, flags: &str, culled: bool) -> String {
         b1 = ACCEL_BINDING + 1,
         b2 = ACCEL_BINDING + 2,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A face set's unit quads are `naive`'s quads of the same faces: every exposed face of a
+    /// chunk, by its cell, face and block, gives the chunk's naive mesh (culled).
+    #[test]
+    fn unit_quads_are_naives() {
+        let mut c = ChunkData::Uniform(BlockId::AIR);
+        for x in 0..32 {
+            for z in 0..32 {
+                for y in 0..(3 + (x * 7 + z * 3) % 5) {
+                    c.set(IVec3::new(x, y, z), BlockId(1 + ((x ^ z) % 3) as u16));
+                }
+            }
+        }
+        let pos = IVec3::new(-1, 0, 2);
+        let mesh = mr_components::geometry::naive::mesh(&c, [None; 6], 0, true);
+        let faces = mesh.quads.iter().map(|&q| {
+            let q = mr_mesh::Quad::decode(q);
+            (pos * CHUNK_SIZE + q.pos, q.face as u32, q.block.0)
+        });
+        let mut want = mesh.quads.clone();
+        want.sort_unstable();
+        let got = unit_quads(faces);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[&pos], want);
+    }
 }

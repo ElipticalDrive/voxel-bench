@@ -38,6 +38,12 @@ strategy's own rays where it casts any (the primary or discovery rays' kernel); 
 none (columns, rasterisation, splatting, plane sweeping, CPU discovery's drawer) the shading
 lights without shadow rays and bounces.
 
+A ray query (`rayquery`) traces the acceleration structures of what its `geometry` input
+gives: a geometry's quads or boxes, a culling's culled set, or CPU discovery's face set (the
+discovered faces as unit quads, per chunk; knob `through = "set"`, or `"exposed"`: every
+exposed face of the set's blocks). Only what discovery found casts shadows there, so faces
+out of view (often the ones facing the light) do not.
+
 Each node also has:
 - a **device**: a slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...);
 - an **API**: how it runs there (`compute`, `raster`, `rayquery` on a GPU; `scalar`, `avx2`,

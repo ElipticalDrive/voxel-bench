@@ -157,6 +157,7 @@ pub const DEFAULTS: &[(Role, &str, &[(&str, Value)])] = &[
         ],
     ),
     (Role::Visibility, "splat", &[("max_splat", I(16)), ("through", S("set"))]),
+    (Role::Traversal, "rayquery", &[("through", S("set"))]),
 ];
 
 /// The default of knob `knob` of `role` component `component`, where it has one everywhere.

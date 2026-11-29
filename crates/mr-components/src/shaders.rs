@@ -177,12 +177,15 @@ pub struct KernelInst {
 
 /// The geometry node ray queries trace (its acceleration structures are the executor's);
 /// `culled`: the culling node (visibility `faces`) between them, whose culled set they trace
-/// (the chunks in view, the face directions turned to the camera).
+/// (the chunks in view, the face directions turned to the camera); `set`: `node` is a
+/// discovery node and they trace its face set, one unit quad per face (`component` is then
+/// `naive`, the triangles' trace).
 #[derive(Clone, Debug, PartialEq)]
 pub struct QueryGeometry {
     pub node: String,
     pub component: String,
     pub culled: Option<String>,
+    pub set: bool,
 }
 
 /// The walks of a pipeline's GPU ray-casting sites: one module per storage
@@ -259,15 +262,14 @@ impl Walks {
         let st = if traversal::rt_wgsl(&n.component).is_some() {
             // Through a culling: its culled set of the geometry it reads.
             let culling = ck.node(site.storage);
+            let set = culling.role == crate::Role::Visibility && culling.component != "faces";
             let (node, culled) = match culling.inputs.get("faces") {
                 Some(geo) if culling.role == crate::Role::Visibility => (geo.as_str(), Some(site.storage.to_string())),
                 _ => (site.storage, None),
             };
-            let g = QueryGeometry {
-                node: node.into(),
-                component: ck.node(node).component.clone(),
-                culled,
-            };
+            // A discovery node's face set: its faces as unit quads.
+            let component = if set { "naive".to_string() } else { ck.node(node).component.clone() };
+            let g = QueryGeometry { node: node.into(), component, culled, set };
             match &self.geometry {
                 Some(have) => assert!(
                     *have == g,

@@ -169,7 +169,7 @@ impl RayQuery {
         };
         let mesh_shadow = g.site(Role::Meshes, "shadow").map_or(shadow, |s| walks.site(g, s, STORAGE_GROUPS, false));
         let meshes = g.find(Role::Meshes).is_some_and(|id| g.node(id).component != "none");
-        let accel = AccelSpec { geometry, cull: gk.cull, fast_build: opts.fast_build, build_budget: opts.build_budget, gates: crate::accel::gates_of(g, geometry_id), culled: walks.geometry.as_ref().and_then(|q| q.culled.clone()) };
+        let accel = AccelSpec { geometry, cull: gk.cull, fast_build: opts.fast_build, build_budget: opts.build_budget, gates: crate::accel::gates_of(g, geometry_id), culled: walks.geometry.as_ref().and_then(|q| q.culled.clone()), set: false };
         let spec = CoreSpec {
                 gpu: GpuNeeds { experimental: true, required_features: wgpu::Features::EXPERIMENTAL_RAY_QUERY, optional_features: wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS },
                 walks: &walks,
