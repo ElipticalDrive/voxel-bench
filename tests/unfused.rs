@@ -849,3 +849,66 @@ fn gpu_shading_of_cpu_records_with_meshes() {
         }
     }
 }
+
+/// GPU graphs over two GPUs (both slots the default adapter here): the rasteriser's culling
+/// placed on the second GPU (it culls on the host in either place: its draws are uploaded to
+/// the drawer's GPU), the drawer on the second GPU with its culling and meshes left on the
+/// first beside the shading (the records cross back; the meshes are kept on both), and
+/// discover-cpu with its forward drawer or its shading on the second GPU (the drawer draws
+/// records as `gbuffer`, which cross). Each frame is the one-GPU graph's, pixel for pixel.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_graphs_split_over_two_gpus() {
+    check("raster-gpu", "", r#"{ node = "visibility", device = "gpu1" }"#, BOTH);
+    check("raster-gpu", "", r#"{ node = "draw", device = "gpu1" }"#, BOTH);
+    check("discover-cpu", "", r#"{ node = "draw", device = "gpu1" }"#, BOTH);
+    check("discover-cpu", "", r#"{ node = "shading", device = "gpu1" }, { node = "shadow.storage", device = "gpu1" }, { node = "shadow.kernel", device = "gpu1" }"#, BOTH);
+}
+
+/// GPU: raster-gpu's drawer on a second GPU in the meshes room: its meshes go into the records
+/// as mesh records, decoded on the shading's GPU by its own copy of the meshes. The frames are
+/// the one-GPU graph's, forward and gbuffer, pixel for pixel, and the meshes show (they differ
+/// from the split graph's without meshes).
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_raster_meshes_split_over_two_gpus() {
+    const MODES: &str = r#"["unlit+meshes", "lit+meshes"]"#;
+    let split = r#"{ node = "draw", device = "gpu1" }"#;
+    let gbuffer = r#"{ node = "draw", component = "gbuffer" }"#;
+    let runs = [
+        ("split-meshes-plain", String::new()),
+        ("split-meshes", split.to_string()),
+        ("split-meshes-gbuffer-plain", gbuffer.to_string()),
+        ("split-meshes-gbuffer", format!("{gbuffer}, {split}")),
+        ("split-meshes-none", format!(r#"{split}, {{ node = "draw", unbind = "meshes" }}, {{ remove = "meshes" }}"#)),
+    ];
+    for (name, edits) in &runs {
+        let (ok, log) = launch_in(name, "raster-gpu", edits, MESH_ROOM, MODES);
+        assert!(ok, "raster-gpu with {edits}: {log}");
+    }
+    for mode in ["unlit+meshes", "lit+meshes"] {
+        let im = |n| images(n, mode);
+        assert!(im("split-meshes").len() >= 4, "{mode}: frames saved");
+        assert!(im("split-meshes-gbuffer") == im("split-meshes-gbuffer-plain"), "{mode}: gbuffer split differs from one GPU");
+        // A forward drawer split off its shading draws as `gbuffer` (its mesh fragments decoded
+        // from records, not shaded forward).
+        assert!(im("split-meshes") == im("split-meshes-gbuffer-plain"), "{mode}: forward split differs from the one-GPU gbuffer");
+        assert!(im("split-meshes") != im("split-meshes-none"), "{mode}: the meshes do not show");
+    }
+    // GPU discovery's drawer with meshes, its shading on a second GPU (a shadow walk of its
+    // own there, also in the one-GPU graph).
+    let meshes = r#"{ add = "meshes", role = "meshes", component = "depth" }, { node = "meshes", input = "changes", from = "world" }, { node = "meshes", input = "shadow", from = "kernel" }, { node = "draw", input = "meshes", from = "meshes" }, { add = "s.storage", role = "storage", component = "bricks" }, { node = "s.storage", input = "changes", from = "world" }, { add = "s.kernel", role = "traversal", component = "refloor" }, { node = "s.kernel", input = "storage", from = "s.storage" }, { node = "shading", input = "shadow", from = "s.kernel" }"#;
+    for draw in ["gbuffer", "raster"] {
+        let plain = format!(r#"{meshes}, {{ node = "draw", component = "{draw}" }}"#);
+        let (a, b) = (format!("split-disc-{draw}-plain"), format!("split-disc-{draw}"));
+        let (ok, log) = launch_in(&a, "discover-gpu", &plain, MESH_ROOM, MODES);
+        assert!(ok, "{plain}: {log}");
+        let edits = format!(r#"{plain}, {{ node = "shading", device = "gpu1" }}"#);
+        let (ok, log) = launch_in(&b, "discover-gpu", &edits, MESH_ROOM, MODES);
+        assert!(ok, "{edits}: {log}");
+        for mode in ["unlit+meshes", "lit+meshes"] {
+            let (p, q) = (images("split-disc-gbuffer-plain", mode), images(&b, mode));
+            assert!(!q.is_empty() && p == q, "discover-gpu {draw} {mode}: the split frames differ from the one-GPU gbuffer's");
+        }
+    }
+}

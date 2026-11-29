@@ -267,6 +267,11 @@ the previous frame's hit records while the first GPU casts the current frame's r
 meshes node the second GPU keeps its own copy of the meshes to decode the records' mesh
 triangles (lit through the meshes' own rays where it walks them, else through the shading's
 shadow rays).
+A face drawer's shading splits the same way: a forward drawer (`raster`) whose shading is on
+another GPU draws records as `gbuffer` does, and its meshes go into them as mesh records (a
+`visbuffer`'s mesh ids are not decoded into records: refused by name). The GPU rasteriser's
+culling and its meshes are made on the host and uploaded to the drawer's GPU, so placed on
+either GPU they need no split of their own.
 
 A renderer's `options` set a knob on every stage it belongs to; knobs written on a node stay
 that node's own.

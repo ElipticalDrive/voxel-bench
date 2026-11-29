@@ -236,8 +236,8 @@ pub struct WorldTiming {
 /// last frame's (`hits` timed `prev`, which only a split runs).
 fn device_blocker(ck: &Checked) -> Option<String> {
     let g = &ck.graph;
-    let mut slots: Vec<u8> = ck
-        .devices
+    let devices = gpu_placed(ck);
+    let mut slots: Vec<u8> = devices
         .values()
         .filter_map(|d| {
             if let Device::Gpu(i) = d {
@@ -264,7 +264,7 @@ fn device_blocker(ck: &Checked) -> Option<String> {
             .nodes
             .keys()
             .map(String::as_str)
-            .filter(|id| ck.devices[*id] == d)
+            .filter(|id| devices[*id] == d)
             .collect();
         v.sort();
         v.iter()
@@ -293,21 +293,21 @@ fn device_blocker(ck: &Checked) -> Option<String> {
             "a pipeline over two GPUs is split between its shading and the node its hits come from (here: {used})"
         ));
     };
-    let (near, far) = (ck.devices[hid], ck.devices[sid]);
+    let (near, far) = (devices[hid], devices[sid]);
     // The nodes on the shading's GPU are the shading and what is compiled into it (the post;
     // fused nodes follow their callers), the rest on the hits' GPU.
     let stray: Vec<String> = g
         .nodes
         .iter()
         .filter(|(id, n)| {
-            matches!(ck.devices[*id], Device::Gpu(_))
-                && ck.devices[*id] != near
+            matches!(devices[*id], Device::Gpu(_))
+                && devices[*id] != near
                 && (far == near
                     || (*id != sid
                         && n.role != Role::Post
                         && !output(n.role, &n.component).fused()))
         })
-        .map(|(id, _)| format!("`{id}` on {}", ck.devices[id]))
+        .map(|(id, _)| format!("`{id}` on {}", devices[id]))
         .collect();
     if slots.len() > 2 || far == near || !matches!(near, Device::Gpu(_)) || !stray.is_empty() {
         return Some(format!(
@@ -320,14 +320,11 @@ fn device_blocker(ck: &Checked) -> Option<String> {
         ));
     }
     let mut why = Vec::new();
-    // What crosses is the records: rays write them deferred, a drawer as `gbuffer` or
-    // `visbuffer`, splats always (ids decoded into records on the first GPU; forward shading
-    // has none).
+    // What crosses is the records: rays write them deferred, any drawer (a forward one as
+    // `gbuffer`), splats always (ids decoded into records on the first GPU).
     match hn.role {
-        Role::Draw if !crate::caps::declares(Role::Draw, &hn.component, crate::Cap::Records) => why.push(format!(
-            "`{sid}` on {far} shades the hit records `{hid}` draws on {near}: draw = {}",
-            records_drawers()
-        )),
+        // A forward drawer whose hits cross draws records as `gbuffer` does (the executor's
+        // choice: its fragment shader cannot shade on the other GPU).
         Role::Draw => {}
         // Splatting settles visibility only once every point is in: its ids are deferred by
         // construction, decoded into records on the first GPU as a visbuffer's.
@@ -337,8 +334,38 @@ fn device_blocker(ck: &Checked) -> Option<String> {
         )),
         _ => {}
     }
-    // Mesh records name triangles of the shading GPU's own copy of the meshes.
+    // Mesh records name triangles of the shading GPU's own copy of the meshes. A face drawer
+    // draws its meshes into its target as records (a gbuffer, or a forward drawer drawing as
+    // one); a visbuffer's mesh ids are not decoded into records.
+    let meshed = |id: &str| g.nodes.get(id).is_some_and(|m| m.component != "none");
+    if hn.role == Role::Draw && hn.component == "visbuffer" && hn.inputs.get("meshes").is_some_and(|m| meshed(m)) {
+        why.push(format!("`{hid}` draws meshes on {near} for `{sid}` on {far}: its mesh ids are not decoded into records there (draw = gbuffer or raster)"));
+    }
     (!why.is_empty()).then(|| why.join("; "))
+}
+
+/// The GPU each node of `ck` holds its value on, for splitting over GPUs: a node made on the
+/// host and uploaded to the GPU of the drawer reading it (the GPU rasteriser's culling, which
+/// culls into indirect draws on the host in either place; the meshes, which the drawer's GPU
+/// and a shading's on another keep a copy of each) counts as on the drawer's GPU wherever it
+/// is placed: its upload is the transfer.
+fn gpu_placed(ck: &Checked) -> std::collections::HashMap<String, Device> {
+    let g = &ck.graph;
+    let drawer = ck.find(Role::Draw).map(|d| (d, ck.devices[d]));
+    let mut devices = ck.devices.clone();
+    if let Some((d, at @ Device::Gpu(_))) = drawer {
+        for (id, n) in &g.nodes {
+            let culling = n.role == Role::Visibility
+                && n.component == "faces"
+                && g.nodes[d].inputs.get("faces") == Some(id)
+                && ck.region.is_some_and(|b| b.build_for(Role::Visibility, crate::Kind::Cpu, "faces").is_some());
+            let meshes = n.role == Role::Meshes && g.nodes[d].inputs.get("meshes") == Some(id);
+            if (culling || meshes) && matches!(ck.devices[id], Device::Gpu(_)) {
+                devices.insert(id.clone(), at);
+            }
+        }
+    }
+    devices
 }
 
 /// Why a face source cannot draw its faces, if it can't: quads merged across block types

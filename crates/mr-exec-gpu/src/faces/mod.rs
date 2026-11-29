@@ -223,10 +223,14 @@ impl DrawParts<'_> {
 /// The drawer `draw` runs as in graph `g`: a forward drawer (`raster`) whose hits the
 /// shading reads a frame late runs unfused, drawing hit records as `gbuffer` does (its
 /// fragment shader cannot shade the last frame's hits), for the shading's pass to read; so
-/// does one whose shading runs on the CPU (the records read back and shaded there).
+/// does one whose shading runs on the CPU (the records read back and shaded there) or on
+/// another GPU (the records cross to it).
 pub(crate) fn drawn_as<'a>(g: &mr_components::graph::Graph, draw: &'a str) -> &'a str {
     let on_cpu = |n: &mr_components::graph::Node| n.device == Some(Device::Cpu) || (n.device.is_none() && g.executor == "cpu");
-    let apart = g.nodes.values().any(|n| n.role == Role::Shading && (n.when("hits") == mr_components::graph::When::Prev || on_cpu(n)));
+    // A GPU node with no device set runs on the first GPU.
+    let gpu = |n: &mr_components::graph::Node| if on_cpu(n) { None } else { Some(n.device.unwrap_or(Device::Gpu(0))) };
+    let drawer = g.nodes.values().find(|n| n.role == Role::Draw).and_then(gpu);
+    let apart = g.nodes.values().any(|n| n.role == Role::Shading && (n.when("hits") == mr_components::graph::When::Prev || on_cpu(n) || (drawer.is_some() && gpu(n) != drawer)));
     if apart && !DrawMode::parse(draw).is_some_and(DrawMode::deferred) { "gbuffer" } else { draw }
 }
 
@@ -370,7 +374,10 @@ fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, o: &
     let shading = o.shading.to_string();
     // The walks' modules: the roots cast through the discovery rays' kernel and read the
     // exposure storage; shading's rays through theirs.
-    anyhow::ensure!(!(draw_only && src.draw_meshes), "meshes drawn with the faces are not split over two GPUs yet (the shading on another GPU)");
+    // Draw-only, meshes go into the target as their records (`pack_mesh_hit`), which the
+    // shading's GPU decodes with its own copy of the meshes; a visbuffer's mesh ids are not
+    // decoded into records.
+    anyhow::ensure!(!(draw_only && src.draw_meshes && DrawMode::parse(o.draw) != Some(DrawMode::Gbuffer)), "meshes drawn with the faces cross to the shading on another GPU as records: draw = gbuffer (or raster), not `{}`", o.draw);
     let (mut program, deps, mut meshed) = if draw_only {
         let (program, deps) = draw_program(&src.walks, src.lead, src.lookup);
         (program, deps, None)
@@ -422,7 +429,7 @@ fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, o: &
         draw_src,
         program,
         deps,
-        draw_meshes: src.draw_meshes && meshed.is_some(),
+        draw_meshes: src.draw_meshes && (meshed.is_some() || draw_only),
         meshed,
         layout_draw,
         pl_draw,
@@ -487,7 +494,7 @@ impl Draw {
         self.draw_src = draw_src(&source, self.varyings);
         self.source = source;
         self.strip = strip;
-        self.draw_meshes = meshes && self.meshed.is_some();
+        self.draw_meshes = meshes && (self.meshed.is_some() || self.draw_only);
         self.drawer = self.drawer(core, &self.draw)?;
         Ok(rebound)
     }
