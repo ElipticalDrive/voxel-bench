@@ -99,6 +99,11 @@ pub trait Backend: Send + Sync {
         let _ = (plan, n, f);
         unreachable!("only a back end of an API that is not native builds")
     }
+    /// Whether code it builds holds node `n`'s knob values (so a knob change rebuilds it).
+    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
+        let _ = (plan, n);
+        true
+    }
     /// Calls function `f` of `node`, for a native API.
     fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
         let _ = (node, f, io);

@@ -1,4 +1,6 @@
 //! The bench's command line.
+mod window;
+
 use std::{fs, path::Path, process::ExitCode};
 
 use mr_core::{Graph, Image, Program, Screen};
@@ -6,12 +8,13 @@ use mr_core::{Graph, Image, Program, Screen};
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
   multirenderer run GRAPH [WxH] [OUT_DIR]      make one frame, save each output as OUT_DIR/NAME.ppm
-  multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's";
+  multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
+  multirenderer fly GRAPH [WxH] [NODE]         a window showing the outputs live, flying NODE's pose";
 
-fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
+fn compile(path: &str) -> Result<(Graph, Program), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-    let mut program = Program::compile(&graph, &mr_parts::library()).map_err(|errs| {
+    let program = Program::compile(&graph, &mr_parts::library()).map_err(|errs| {
         format!(
             "{path} is invalid:\n{}",
             errs.iter()
@@ -20,7 +23,11 @@ fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
                 .join("\n")
         )
     })?;
-    Ok(program.frame(screen))
+    Ok((graph, program))
+}
+
+fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
+    Ok(compile(path)?.1.frame(screen))
 }
 
 fn screen(arg: Option<&String>) -> Result<Screen, String> {
@@ -57,6 +64,11 @@ fn run(args: &[String]) -> Result<(), String> {
             for ((name, x), (_, y)) in a.iter().zip(&b) {
                 println!("{name}: {:.4} % of pixels equal", 100.0 * x.matching(y));
             }
+        }
+        Some("fly") if args.len() >= 2 => {
+            let (graph, program) = compile(&args[1])?;
+            eprintln!("{}", window::KEYS);
+            window::fly(&graph, program, screen(args.get(2))?, args.get(3).map(String::as_str))?;
         }
         _ => return Err(USAGE.into()),
     }

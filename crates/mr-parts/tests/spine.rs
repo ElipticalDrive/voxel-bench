@@ -253,3 +253,33 @@ fn a_kernel_on_one_device_drives_itself() {
     }
     assert!(tried >= 2, "{tried} storages fit");
 }
+
+#[test]
+fn knobs_change_live() {
+    let lib = mr_parts::library();
+    let low = [("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)];
+    let reference = &frames(&views(&graph("spine-reference.graph"))[1])[1];
+    let mut all_gpu = graph("spine.graph");
+    all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    all_gpu.nodes.iter_mut().for_each(|n| n.kernel = Some("gpu".into()));
+    for (what, g) in [("spine.graph", graph("spine.graph")), ("all on the GPU", all_gpu)] {
+        let mut p = match Program::compile(&g, &lib) {
+            Ok(p) => p,
+            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                eprintln!("SKIPPED {what}: {e:?}");
+                continue;
+            }
+            Err(e) => panic!("{what}: {e:?}"),
+        };
+        p.frame(SCREEN);
+        for (k, v) in low {
+            p.set_knob("cam", k, v).unwrap();
+        }
+        let image = p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1;
+        assert_eq!(image.matching(reference), 1.0, "{what}: camera moved live");
+        // A knob whose value the world's code holds: rebuilt, and the program still runs.
+        p.set_knob("world", "size", 40.0).unwrap();
+        p.frame(SCREEN);
+        assert!(p.set_knob("cam", "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
+    }
+}

@@ -497,6 +497,50 @@ impl Program {
             .collect()
     }
 
+    /// Sets knob `knob` of node `node` to `value`, live: the node is made anew from its knobs
+    /// (its state starts over, as at the first frame), its words are uploaded again where
+    /// used, and code holding knob values (by [`Backend::bakes_knobs`]) is rebuilt on its
+    /// engine.
+    pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        let n = self
+            .plan
+            .nodes
+            .iter()
+            .position(|p| p.id == node)
+            .ok_or(format!("no node `{node}`"))?;
+        let p = &mut self.plan.nodes[n];
+        let k = p
+            .knobs
+            .values
+            .iter_mut()
+            .find(|(name, _)| *name == knob)
+            .ok_or(format!("`{node}` has no knob `{knob}`"))?;
+        if k.1 == value {
+            return Ok(());
+        }
+        k.1 = value;
+        self.dynamic[n] = (p.decl.new)(&p.knobs);
+        self.states[n].copies.clear();
+        self.states[n].stale = false;
+        let keys: Vec<(usize, usize, usize)> = self.built.keys().copied().collect();
+        let mut rebuild = HashSet::new();
+        for e in keys.iter().map(|k| k.2) {
+            if self.engines[e].backend.bakes_knobs(&self.plan, n) {
+                rebuild.insert(e);
+            }
+        }
+        for key @ (m, f, e) in keys {
+            if rebuild.contains(&e) {
+                let b = self.engines[e]
+                    .backend
+                    .build(&self.plan, m, f)
+                    .map_err(|err| err.to_string())?;
+                self.built.insert(key, b);
+            }
+        }
+        Ok(())
+    }
+
     /// How many times the last frame waited for a device (to read a value back, or to check a
     /// unit's end).
     pub fn waits(&self) -> usize {

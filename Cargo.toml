@@ -27,3 +27,5 @@ wgpu = "30"
 [dependencies]
 mr-core.workspace = true
 mr-parts.workspace = true
+softbuffer = "0.4"
+winit = "0.30"

@@ -106,6 +106,13 @@ impl Backend for Wgsl {
         Ok((Box::new(pipeline), binds))
     }
 
+    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
+        plan.nodes[n].decl.code(API).is_some_and(|c| c.contains("$knob."))
+            || plan.nodes[n].decl.outputs.iter().chain(&plan.nodes[n].decl.inputs).any(|p| {
+                p.decls(API).iter().any(|c| c.contains("$knob."))
+            })
+    }
+
     fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>) {
         let pipeline: &Pipeline = built.downcast_ref().expect("built by this back end");
         if let Calls::Counted(count, room) = calls {

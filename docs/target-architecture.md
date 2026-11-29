@@ -381,6 +381,9 @@ essential (precision, layout, a trade-off), is not redundant.
 - The graph is the document. Editing is always allowed; diagnostics sit on the node or edge at
   fault, with the reason. A choice that cannot work says why.
 - Knobs and API are on the node, devices on its kernel; changes apply live where they can.
+- **◇** A knob changed live remakes its node from its knobs (its state starts over, as at the
+  first frame) and rebuilds only code that holds knob values. A viewer flies a pose as knobs of
+  one node (`x y z`, `tx ty tz`), knowing nothing else of it.
 - Views show how a pipeline is running, per pixel and per situation.
 - A concise text form of graphs, convertible to and from the canvas, may be added.
 
