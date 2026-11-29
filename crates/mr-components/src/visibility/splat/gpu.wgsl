@@ -153,7 +153,7 @@ fn id_px(s: Splat, id: u32, x: i32, y: i32) {
 @compute @workgroup_size(64)
 fn splat_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x + gid.y * 65535u * 64u;
-    if (i >= cam.count) { return; }
+    if (i >= point_count()) { return; }
     let slot = point_slot(i);
     let id = slot.x;
     let s = project(id, slot.y);
@@ -171,7 +171,7 @@ fn splat_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
 @compute @workgroup_size(64)
 fn splat_id(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x + gid.y * 65535u * 64u;
-    if (i >= cam.count) { return; }
+    if (i >= point_count()) { return; }
     let slot = point_slot(i);
     let id = slot.x;
     let s = project(id, slot.y);

@@ -366,6 +366,7 @@ impl CpuSampler {
             draw_meshes: false,
             features: wgpu::Features::empty(),
             depth_read: false,
+            splat: false,
             nodes: DrawNodes { draw: g.ids(&[Role::Draw]), shade: g.ids(&[Role::Shading]), extra: Vec::new() },
         })?;
         // The post's view (the drawing's group 0 never binds its quantity buffer).

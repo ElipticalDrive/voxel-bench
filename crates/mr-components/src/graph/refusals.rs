@@ -260,8 +260,10 @@ mod tests {
             // through a culling, tracing its culled set (2026-11-28): 4 -> 3. Splats through a
             // culling, splatting its culled set (2026-11-28): -1, CPU quadtree -> splat from
             // kind: +1, 3. GPU splats of CPU discovery's face set, a culling over CPU
-            // discovery's set drawn on the GPU (2026-11-28): 3 -> 1.
-            (Why::Component, 1),
+            // discovery's set drawn on the GPU (2026-11-28): 3 -> 1. GPU splats of GPU
+            // discovery's face set (points made on the device, the GPU sampler's; 2026-11-28):
+            // 1 -> 0.
+            (Why::Component, 0),
             // CPU discovery's exposure tests in another storage than its rays walk (2026-11-27,
             // on the GPU drawer): 23 -> 6. GPU shadings without a shadow site (no shadow rays,
             // as on the CPU; 2026-11-28): 6 -> 1 (the splat without a storage then refused by

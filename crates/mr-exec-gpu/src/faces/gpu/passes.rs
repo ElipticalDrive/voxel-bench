@@ -17,11 +17,14 @@ impl GpuSampler {
         if let Some((list, _, bind)) = &mut self.replay_faces {
             *bind = self.drawing.bind(core, list, &self.cpos);
         }
+        if let Some(s) = &mut self.splats {
+            s.rebind();
+        }
     }
 
     /// Row merge active (painter order sorts single faces, so it takes precedence).
     pub(super) fn merging(&self) -> bool {
-        self.vis.merge == "rows" && self.order != "painter"
+        self.vis.merge == "rows" && self.order != "painter" && self.splats.is_none()
     }
 
     pub(super) fn levels(&self) -> usize {
@@ -279,6 +282,9 @@ impl GpuSampler {
     /// The draw node: painter order's sort (far to near), then one instanced quad per face of
     /// the list (indirect), shaded in the fragments when forward.
     pub(super) fn draw(&mut self, core: &mut Core, enc: &mut wgpu::CommandEncoder, ticket: mr_gpu::Ticket, req: &FrameRequest) {
+        if self.splats.is_some() {
+            return self.splat(core, enc, ticket, req);
+        }
         self.discover(core, enc, ticket, req);
         if std::mem::replace(&mut self.now.drawn, true) {
             return;
@@ -311,9 +317,13 @@ impl GpuSampler {
 
     /// The shading node: the deferred drawers' pass over the ids or records.
     pub(super) fn shade(&mut self, core: &mut Core, enc: &mut wgpu::CommandEncoder, ticket: mr_gpu::Ticket, req: &FrameRequest) {
-        self.draw(core, enc, ticket, req);
-        let (meshes, lit) = (self.draws_meshes(), req.mode == RenderMode::Lit);
-        self.encode(core, ticket, req, |f, _, _| self.drawing.drawer.encode_shade(&core.gpu, enc, f, meshes, lit));
+        if self.splats.is_some() {
+            self.shade_splats(core, enc, ticket, req);
+        } else {
+            self.draw(core, enc, ticket, req);
+            let (meshes, lit) = (self.draws_meshes(), req.mode == RenderMode::Lit);
+            self.encode(core, ticket, req, |f, _, _| self.drawing.drawer.encode_shade(&core.gpu, enc, f, meshes, lit));
+        }
         if !self.now.redraw {
             self.mark(enc, 3 + 2 * MAX_LEVELS as u32);
         }

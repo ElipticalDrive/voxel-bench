@@ -449,6 +449,44 @@ fn gpu_splats_cpu_discovery() {
     }
 }
 
+/// GPU discovery's face set splatted on the device (the list turned into points there, a
+/// point per block with a face in the set; no read-back), through the set's faces and every
+/// exposed face of the block: scores as splat-gpu over every exposed block, and the two are
+/// one another's frames where the set covers what is seen; also with the shading on a second
+/// GPU (the ids decoded into records there): the one-GPU frames.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_splats_gpu_discovery() {
+    let (ok, log) = launch("gpu-splat-all", "splat-gpu", "");
+    assert!(ok, "{log}");
+    let (all, all_bad) = score("gpu-splat-all");
+    let splat = |through: &str| format!(r#"{{ add = "splat", role = "visibility", component = "splat" }}, {{ node = "splat", input = "points", from = "visibility" }}, {{ node = "splat", knobs = {{ through = "{through}" }} }}, {{ node = "shading", input = "hits", from = "splat" }}, {{ remove = "draw" }}"#);
+    for through in ["set", "exposed"] {
+        let name = format!("gpu-splat-discovery-{through}");
+        let (ok, log) = launch(&name, "discover-gpu", &splat(through));
+        assert!(ok, "{through}: {log}");
+        let (p, bad) = score(&name);
+        println!("through {through}: {p:.1} dB, {bad:.2} % bad (all points {all:.1} dB, {all_bad:.2} %)");
+        assert!(p > all - 1.0 && bad < all_bad + 0.5, "{through}: {p:.1} dB, {bad:.2} % bad; all points {all:.1} dB, {all_bad:.2} %");
+        assert!(images(&name, "unlit")[0] != images(&name, "lit")[0], "{through}: no surface drawn");
+        // Frame by frame splat-gpu's but where discovery's first frame misses a face (a pixel
+        // or so: 1 of 1536 at this size on terrain).
+        for mode in ["unlit", "lit"] {
+            let (a, b) = (images("gpu-splat-all", mode), images(&name, mode));
+            let differ = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+            println!("through {through} {mode}: {differ} of {} frames differ from splat-gpu's", a.len());
+            assert!(a.len() == b.len() && differ * 4 <= a.len(), "{through} {mode}: {differ} of {} frames differ from splat-gpu's", a.len());
+        }
+    }
+    // Through either faces the splats meet the same blocks.
+    for mode in ["unlit", "lit"] {
+        assert!(images("gpu-splat-discovery-set", mode) == images("gpu-splat-discovery-exposed", mode), "{mode}: set and exposed differ");
+    }
+    // The shading on a second GPU (its shadow rays' walk its own there): the same frames.
+    let own = format!(r#"{}, {{ add = "shadow.storage", role = "storage", component = "bricks" }}, {{ node = "shadow.storage", input = "changes", from = "world" }}, {{ add = "shadow.kernel", role = "traversal", component = "refloor" }}, {{ node = "shadow.kernel", input = "storage", from = "shadow.storage" }}, {{ node = "shading", input = "shadow", from = "shadow.kernel" }}"#, splat("set"));
+    check("discover-gpu", &own, &format!(r#"{own}, {{ node = "shading", device = "gpu1" }}, {{ node = "shadow.storage", device = "gpu1" }}, {{ node = "shadow.kernel", device = "gpu1" }}"#), BOTH);
+}
+
 /// CPU discovery's shadow rays ray-queried against discovery's own face set (one unit quad per
 /// discovered face, per chunk): read within the frame beside the pipelined drawer (the set is
 /// discovered for the frame's camera, then drawn the frame after), and beside a drawer within

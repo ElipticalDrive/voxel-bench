@@ -56,24 +56,29 @@ pub(crate) fn info() -> RendererInfo {
         description: "GPU point splatting (compute): one point per exposed block, atomicMin depth + id buffers, ray-box resolve; lit-mode shadow rays walk the composed storage".into(),
         tags: vec!["gpu".into(), "compute".into(), "points".into(), "splat".into(), "modular".into(), "wgpu".into()],
         features: Features::of(&[Feature::Lit, Feature::Volume]),
-        params: REGION.lighting_knobs(vec![
-            ParamSpec::int("max_splat", "Largest splat side (px) one thread draws; larger points take a workgroup each", 1, 64, 16, true).of("visibility", &["splat"]),
-            ParamSpec::choice(
-                "through",
-                "Points from a discovered face set: splatted through the set's faces of their block (set) or every exposed face of it (exposed); a geometry's points are always the exposed",
-                &["set", "exposed"],
-                "set",
-                false,
-            )
-            .of("visibility", &["splat"]),
+        params: REGION.lighting_knobs(splat_knobs().into_iter().chain([
             shadows_param(),
             ParamSpec::int("pool_mb", "Voxel pool limit (MiB)", 64, 6144, 2048, false),
             ParamSpec::int("frames_in_flight", "GPU frames queued", 1, 8, 3, false),
-        ]
-        .into_iter()
+        ])
         .chain(shade_state::params())
         .collect()),
     }
+}
+
+/// The splat node's knobs (also the GPU sampler's, whose set it may splat).
+pub(crate) fn splat_knobs() -> Vec<ParamSpec> {
+    vec![
+        ParamSpec::int("max_splat", "Largest splat side (px) one thread draws; larger points take a workgroup each", 1, 64, 16, true).of("visibility", &["splat"]),
+        ParamSpec::choice(
+            "through",
+            "Points from a discovered face set: splatted through the set's faces of their block (set) or every exposed face of it (exposed); a geometry's points are always the exposed",
+            &["set", "exposed"],
+            "set",
+            false,
+        )
+        .of("visibility", &["splat"]),
+    ]
 }
 
 /// The region's own knobs (the nodes' are read from the graph).

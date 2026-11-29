@@ -60,6 +60,16 @@ impl Graph {
         }
         match (hits.component.as_str(), gpu(hits)) {
             ("columns", g) => Some(if g { &GPU_COLUMNS } else { &CPU_COLUMNS }),
+            // Splats of GPU discovery's face set: the GPU sampler's, which holds the set.
+            ("splat", true)
+                if hits
+                    .inputs
+                    .get("points")
+                    .and_then(|p| self.nodes.get(p))
+                    .is_some_and(|p| p.role == Role::Visibility && p.component == "quadtree" && gpu(p)) =>
+            {
+                Some(&GPU_SAMPLER)
+            }
             ("splat", true) => Some(&GPU_SPLAT),
             ("slices", true) => Some(&GPU_SLICES),
             // Over a heightmap's march: the columns region casts the rays (either device).

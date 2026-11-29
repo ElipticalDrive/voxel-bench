@@ -772,8 +772,11 @@ pub const GPU_SAMPLER: Builds = Builds {
         // The sampler, and a culling over its face set or none (every face of it is in view:
         // passed on whole, the drawer drawing the set itself).
         Build::one(Role::Visibility, &["quadtree", "faces"], impls::GPU_DRAWN).count(1, 2),
+        // Or splats of its face set instead of the drawer (a point per block with a face in
+        // the set, made on the device from the list), shaded by the splats' resolve.
+        Build::one(Role::Visibility, &["splat"], impls::GPU_COMPUTE).count(0, 1),
         Build::picking(Role::Holes, Pick::Every, impls::GPU_COMPUTE).count(0, 1),
-        Build::picking(Role::Draw, Pick::Every, impls::GPU_RASTER),
+        Build::picking(Role::Draw, Pick::Every, impls::GPU_RASTER).count(0, 1),
         // Meshes in the drawer's depth (discovery's rays see voxels only; hole detection's
         // face raster is its own, so only its sky mask sees them: a mesh over the sky is
         // not sky, its tiles discovered again).
@@ -795,6 +798,28 @@ pub const GPU_SAMPLER: Builds = Builds {
             port: "faces",
             components: Pick::Named(&["quadtree"]),
             bound: true,
+        },
+        Only {
+            role: Role::Visibility,
+            of: &["splat"],
+            port: "points",
+            components: Pick::Named(&["quadtree"]),
+            bound: true,
+        },
+        // Hole detection reads the drawer's frame (its face raster is its own).
+        Only {
+            role: Role::Holes,
+            of: &[],
+            port: "covered",
+            components: Pick::Named(DRAWERS),
+            bound: false,
+        },
+        Only {
+            role: Role::Holes,
+            of: &[],
+            port: "sky",
+            components: Pick::Named(DRAWERS),
+            bound: false,
         },
         Only {
             role: Role::Meshes,
@@ -834,6 +859,9 @@ pub const GPU_SAMPLER: Builds = Builds {
 
 /// CPU discovery's components (the sampler's visibility).
 const DISCOVERY: &[&str] = &["quadtree", "cluster"];
+
+/// The face drawers' components.
+const DRAWERS: &[&str] = &["raster", "gbuffer", "visbuffer"];
 
 /// CPU discovery (`discover-cpu`): the sampler over a CPU storage (exposure tests over the one
 /// its rays walk, or another CPU storage), the face set drawn on the GPU, the shading there (any GPU rays, a ray-query

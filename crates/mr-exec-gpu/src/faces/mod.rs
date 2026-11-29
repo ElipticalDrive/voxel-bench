@@ -114,6 +114,9 @@ struct SourceSpec {
     depth_read: bool,
     /// The drawer's timed stages' nodes.
     nodes: DrawNodes,
+    /// Splats draw the source's faces instead of the drawer (the GPU sampler's set as
+    /// points): the hits edge is the splats' ids (their records when drawing only).
+    splat: bool,
 }
 
 /// The mesh capability's variants of a program: `program` for the deferred shading pass of
@@ -360,7 +363,7 @@ fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, o: &
         stages: wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX_FRAGMENT,
         max_lod: 0,
         voxels: false,
-        hits: hits_form(o.draw, draw_only),
+        hits: if src.splat { Some(if draw_only { crate::exec::Form::Records } else { crate::exec::Form::Ids }) } else { hits_form(o.draw, draw_only) },
         shading: o.shading,
         shadows: o.shadows,
         max_steps: o.max_steps,
