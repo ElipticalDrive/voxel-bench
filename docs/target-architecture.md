@@ -1,11 +1,11 @@
 # Target architecture
 
-**Draft, 2026-11-29, under review by the project owner.** This is what the bench is meant to
-be. The code does not follow it yet. [design.md](design.md), [pipelines.md](pipelines.md) and
+**Accepted by the project owner, 2026-11-29.** This is what the bench is meant to be. The code does not follow it yet. [design.md](design.md), [pipelines.md](pipelines.md) and
 [architecture.md](architecture.md) describe earlier requirements and today's code; where they
 disagree with this document, this one is the target.
 
-**How to read it.** Lines marked **◇** are proposals nobody has agreed to. Unmarked lines are
+**How to read it.** Lines marked **◇** are proposals: they stand until the owner overrules
+them, which may happen at any time. Unmarked lines are
 the owner's statements, put into other words; the grouping and headings are editorial.
 
 Contents: [Vision](#vision) · [Values](#values) · [Philosophy](#philosophy) ·
@@ -98,9 +98,10 @@ hostile to other instruction sets or platforms without a technical reason.
 | **Graph** | Nodes and edges: the whole description of a renderer. |
 | **Device** | A slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...). |
 | **API** | The software used to speak to a device (compute, raster, ray queries; scalar, AVX2, AVX-512). |
-| **Kernel** | A domain of separate executive control, such as a coprocessor, pinned to exactly one set of devices. (Not the ray walks that graphs call `kernel` today; one of the two needs another name.) |
+| **Kernel** | A domain of separate executive control, such as a coprocessor, pinned to exactly one set of devices. The node that walks rays through a structure is called `walk`. |
 | **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. The device comes from the node's kernel; the node specifies only the API. |
-| **Gate** | A simulated gap between domains, placed on an edge. |
+| **Gate** | A simulated gap between domains, placed on an edge. A gate and a kernel are separate concepts: a kernel places control, a gate simulates a gap for data; either can exist without the other. |
+| **Role** | A group of components (storage, shading, walk, ...) for people: menus, documents. Roles have no behaviour in the system. |
 | **Frame** | One output set of data. A new one is requested when the previous one finishes, or, under a frame cap, when the previous one has finished and the next cap period begins. |
 | **◇ System** | Everything outside the nodes that drives them: the compiler and what runs its output. |
 
@@ -149,6 +150,10 @@ needed so far.
 - **◇** If a new type cannot be handled by the existing general rules, the missing rule is added
   in general terms, speaking of declared properties and never of that type.
 
+- Every edge type is a set of functions, each over a domain: once per frame, a finite grid, a
+  finite set of items, or open arguments such as a ray. A grid or item function can be stored
+  in a buffer or run inside its reader; an open one can only be called, compiled into its
+  caller. There is no separate kind of "code" edge.
 - **◇** A type has one meaning. If a consumer would have to ask who produced a value, there are
   two types.
 - **◇** A type is stated as what any future producer must provide, never as what today's one
@@ -158,6 +163,11 @@ needed so far.
 - **◇** A query that only makes a structure faster (is this whole cube empty?) is an optional
   function of its type, with a default; the consumer's code is chosen at compile time from what
   its input offers. It is not a type of its own.
+- Screen fields are one generic type with the value type as a parameter; each value type makes
+  a distinct type, and what is written once per type is written once for all of them.
+- A node's state layout is private. A layout crosses an edge only where a type's function is
+  stored, taken from the type's element declaration, or where the type offers an optional
+  function giving a raw layout, which a consumer may use when it is present.
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 - **◇** Delay by a frame, transfer between devices, gating and conversion are written once per
@@ -182,9 +192,11 @@ needed so far.
 - A node knows nothing of what lies outside it.
 - **◇** It knows its inputs only as things it can read or call through their types, never which
   component is on the other end.
-- **◇** Each function's signature states what the system needs to drive it: what one call
-  covers (a pixel, a ray, a chunk), what it calls, what it emits (nothing, one item, many),
-  and what state it reads and writes.
+- Each function states what the system needs to drive and fuse it: its domain (what one call
+  covers); how it reads each input (at its own index, at any index, or by calling); what it
+  writes (its own state, one value at its own index, a scatter with a combine such as unique or
+  nearest-wins, or items emitted); whether it is pure; and its device and API pairs. The list
+  may grow when a technique needs more.
 - **◇** Work that creates work (a tile split into smaller tiles) is returned to the caller,
   which decides whether to call again.
 - Every node runs on the devices of the kernel it is in, and specifies only its API. A
@@ -205,6 +217,12 @@ needed so far.
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.
 - **◇** With fusion all switched off, every valid graph still runs.
+- Hand-written fusions may exist, but outside the architecture: everything runs and works
+  properly without them. As they accumulate they show how to write a better general fuser,
+  which is known, ongoing upkeep.
+- Every component also ships compiled once in a dynamic form, its inputs called indirectly and
+  every output stored. Any valid graph runs from it at once; the optimised build, checked
+  against it, replaces it when ready.
 - Fused and unfused outputs need not be identical bit for bit (a GPU driver, for one, may merge
   a multiply and an add differently once code is merged). No tolerance is fixed: the user
   controls the degree of fusion, and so exactly how things look and work.
@@ -214,6 +232,8 @@ needed so far.
 - Ideal-ness is measured against the results of a reference renderer that is guaranteed
   correct, together with a few judgements of speed, timing and consistency against a model of
   the speed, timing and consistency requested.
+- The reference renderer is a graph like any other, made of CPU scalar reference components,
+  trusted through tests on small worlds with known answers.
 - What is requested is set at run time by what the user asks of the software: "60 fps", say,
   which naturally means perfect consistency, one frame exactly every 16.666... ms.
 - These judgements are made per circumstance. Renderers perform differently in different
@@ -340,32 +360,4 @@ essential (precision, layout, a trade-off), is not redundant.
 
 ## Open questions
 
-Proposed answers (◇) come from a paper test of nine pipeline shapes, kept outside this
-document.
-
-- **Code edges.** An earlier proposal split edges into data and code that is compiled into its
-  caller. It was an invention of the drafting, set aside to be discussed; today's storage and
-  ray-walk edges raise the question. (◇ not needed: every edge type is a set of functions,
-  each over a domain: once per frame, a finite grid, a finite set of items, or open arguments
-  such as a ray. A grid or item function can be stored in a buffer or run inside its reader;
-  an open one can only be called, compiled into its caller.)
-- Are screen fields one type with the value as a parameter, or several types? (◇ one generic,
-  each value type making a distinct type.)
-- Which facts must a node state for general fusion rules to work, and which of today's hand
-  fusions can no general rule reach? (◇ per function: its domain; how it reads each input (at
-  its own index, at any index, by calling); what it writes (its state; one value at its own
-  index, a scatter with a combine such as unique or nearest-wins, or items emitted); that it is
-  pure; its device and API pairs. Unreached hand fusions to be found when fusion is measured.)
-- How does an arbitrary graph run before its build is ready? (◇ every component also ships
-  compiled once in a dynamic form, its inputs called indirectly and every output stored; any
-  valid graph runs from it at once, and the optimised build, checked against it, replaces it.)
-- Is a kernel the same thing as a domain that gates separate? (◇ no: a kernel places control,
-  a gate simulates a gap for data; either can exist without the other.)
-- Is the exact reference renderer a graph like the others? (◇ yes: CPU scalar reference
-  components, trusted through tests on small worlds with known answers.)
-- How does a component declare the memory layouts it reads and writes? (◇ a node's state
-  layout is private; a layout crosses an edge only where a type is stored, from the type's
-  element declaration, or where an optional function offers a raw layout.)
-- Do roles (storage, shading, and so on) have any behaviour, or only group components for
-  people? (◇ only group.)
-- What is today's ray-walking node called once *kernel* means a control domain? (◇ `walk`.)
+None at present. An open question stays open until the owner answers it.
