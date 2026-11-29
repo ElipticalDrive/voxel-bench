@@ -286,15 +286,38 @@ essential (precision, layout, a trade-off), is not redundant.
 
 ## Open questions
 
+Proposed answers (◇) come from a paper test of nine pipeline shapes, kept outside this
+document.
+
 - **Code edges.** An earlier proposal split edges into data and code that is compiled into its
   caller. It was an invention of the drafting, set aside to be discussed; today's storage and
-  ray-walk edges raise the question.
-- Are screen fields one type with the value as a parameter, or several types? (◇ one.)
+  ray-walk edges raise the question. (◇ not needed: every edge type is a set of functions,
+  each over a domain: once per frame, a finite grid, a finite set of items, or open arguments
+  such as a ray. A grid or item function can be stored in a buffer or run inside its reader;
+  an open one can only be called, compiled into its caller.)
+- Are screen fields one type with the value as a parameter, or several types? (◇ one generic,
+  each value type making a distinct type.)
 - Which facts must a node state for general fusion rules to work, and which of today's hand
-  fusions can no general rule reach?
-- How does an arbitrary graph run before its build is ready?
-- Is a kernel the same thing as a domain that gates separate?
-- Is the exact reference renderer a graph like the others?
-- How does a component declare the memory layouts it reads and writes?
+  fusions can no general rule reach? (◇ per function: its domain; how it reads each input (at
+  its own index, at any index, by calling); what it writes (its state; one value at its own
+  index, a scatter with a combine such as unique or nearest-wins, or items emitted); that it is
+  pure; its device and API pairs. Unreached hand fusions to be found when fusion is measured.)
+- How does an arbitrary graph run before its build is ready? (◇ every component also ships
+  compiled once in a dynamic form, its inputs called indirectly and every output stored; any
+  valid graph runs from it at once, and the optimised build, checked against it, replaces it.)
+- Is a kernel the same thing as a domain that gates separate? (◇ no: a kernel places control,
+  a gate simulates a gap for data; either can exist without the other.)
+- Is the exact reference renderer a graph like the others? (◇ yes: CPU scalar reference
+  components, trusted through tests on small worlds with known answers.)
+- How does a component declare the memory layouts it reads and writes? (◇ a node's state
+  layout is private; a layout crosses an edge only where a type is stored, from the type's
+  element declaration, or where an optional function offers a raw layout.)
 - Do roles (storage, shading, and so on) have any behaviour, or only group components for
   people? (◇ only group.)
+- **Work that spans frames** (loading from disk or network, a slow rebuild) fits neither "this
+  frame" nor "previous frame". (◇ a third timing, *latest*: the reader gets the newest finished
+  value, the producer runs under its own kernel.)
+- **Exact equality with fusion off on GPUs.** A driver may fuse a multiply and an add
+  differently once code is merged, changing the last bit. (◇ exact on the CPU; on GPUs exact
+  unless the driver does this, then within a stated tolerance that is checked.)
+- What is today's ray-walking node called once *kernel* means a control domain? (◇ `walk`.)
