@@ -327,7 +327,7 @@ pub const COMPONENTS: &[ComponentInfo] = &[
     ComponentInfo {
         role: Role::Visibility,
         name: "splat",
-        description: "Point splatting in compute (from splat-gpu): each point atomicMin's, over its block's screen rectangle, the depth where each pixel's ray enters the block (points under 2 px also cover the pixels they miss), a second pass writes the winning id, a resolve pass ray-boxes the block. Points over max_splat px on a side are splatted by a workgroup each. Knob: max_splat.",
+        description: "Point splatting in compute (from splat-gpu): each point atomicMin's, over its block's screen rectangle, the depth where each pixel's ray enters the block (points under 2 px also cover the pixels they miss), a second pass writes the winning id, a resolve pass ray-boxes the block. Points over max_splat px on a side are splatted by a workgroup each. Points from a discovered face set go through the set's faces of their block or, `through = \"exposed\"`, every exposed one. Knobs: max_splat, through.",
         impls: &[Impl {
             kind: Kind::Gpu,
             apis: &[Api::Compute],

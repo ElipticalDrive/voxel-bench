@@ -381,7 +381,8 @@ fn gpu_splats_splat_a_culled_set() {
 }
 
 /// GPU splats of CPU discovery's face set (`quadtree`, `cluster`): a point per block with a
-/// discovered face, splatted through those faces. Discovered for the frame's camera, the
+/// discovered face, splatted through those faces (or, `through = "exposed"`, through every
+/// exposed face of the block, as a geometry's points). Discovered for the frame's camera, the
 /// set holds every block a pixel shows, and a splat's depth is where the pixel's ray enters
 /// its block, so the frames are splat-gpu's (all exposed blocks) pixel for pixel where
 /// discovery is complete; scored against the reference, they score as splat-gpu does.
@@ -391,9 +392,11 @@ fn gpu_splats_cpu_discovery() {
     let (ok, log) = launch("splat-all", "splat-gpu", "");
     assert!(ok, "{log}");
     let (all, all_bad) = score("splat-all");
-    for c in ["quadtree", "cluster"] {
-        let splat = format!(r#"{{ node = "visibility", component = "{c}" }}, {{ add = "splat", role = "visibility", component = "splat" }}, {{ node = "splat", input = "points", from = "visibility" }}, {{ node = "shading", input = "hits", from = "splat" }}, {{ remove = "draw" }}"#);
-        let name = format!("splat-discovery-{c}");
+    // Through the set's faces (the default) and through every exposed face of a block.
+    for (c, through) in [("quadtree", "set"), ("cluster", "set"), ("quadtree", "exposed"), ("cluster", "exposed")] {
+        let splat = format!(r#"{{ node = "visibility", component = "{c}" }}, {{ add = "splat", role = "visibility", component = "splat" }}, {{ node = "splat", input = "points", from = "visibility" }}, {{ node = "splat", knobs = {{ through = "{through}" }} }}, {{ node = "shading", input = "hits", from = "splat" }}, {{ remove = "draw" }}"#);
+        let name = if through == "set" { format!("splat-discovery-{c}") } else { format!("splat-discovery-{c}-{through}") };
+        let c = format!("{c} through {through}");
         let (ok, log) = launch(&name, "discover-cpu", &splat);
         assert!(ok, "{c}: {log}");
         let (p, bad) = score(&name);
@@ -401,9 +404,13 @@ fn gpu_splats_cpu_discovery() {
         assert!(p > all - 1.0 && bad < all_bad + 0.5, "{c}: {p:.1} dB, {bad:.2} % bad; all points {all:.1} dB, {all_bad:.2} %");
         assert!(images(&name, "unlit")[0] != images(&name, "lit")[0], "{c}: no surface drawn");
     }
-    // The quadtree's frames are splat-gpu's, pixel for pixel.
+    // The quadtree's frames are splat-gpu's, pixel for pixel, through either faces.
     for mode in ["unlit", "lit"] {
-        assert!(images("splat-all", mode) == images("splat-discovery-quadtree", mode), "quadtree {mode}: the frames differ from splat-gpu's");
+        for name in ["splat-discovery-quadtree", "splat-discovery-quadtree-exposed"] {
+            assert!(images("splat-all", mode) == images(name, mode), "{name} {mode}: the frames differ from splat-gpu's");
+        }
+        let same = images("splat-discovery-cluster", mode) == images("splat-discovery-cluster-exposed", mode);
+        println!("cluster {mode}: set and exposed {}", if same { "pixel-equal" } else { "differ" });
     }
 }
 

@@ -156,7 +156,7 @@ pub const DEFAULTS: &[(Role, &str, &[(&str, Value)])] = &[
             ("strict", B(true)),
         ],
     ),
-    (Role::Visibility, "splat", &[("max_splat", I(16))]),
+    (Role::Visibility, "splat", &[("max_splat", I(16)), ("through", S("set"))]),
 ];
 
 /// The default of knob `knob` of `role` component `component`, where it has one everywhere.

@@ -73,20 +73,38 @@ pub fn rebuild<'a>(
 
 /// The points of a face set (absolute cell, face index in `Face::ALL` order, block), per
 /// chunk: one point per block with a face in the set, its mask the set's faces of that block
-/// (so it is splatted through them only), each chunk's points in position order.
-pub fn of_faces(faces: impl IntoIterator<Item = (IVec3, u32, u16)>) -> HashMap<IVec3, Vec<Point>> {
+/// (so it is splatted through them only) or, with `exposed` (the block's world: chunk by
+/// position, absent = air), every exposed face of the block as [`build`] gives it; each
+/// chunk's points in position order.
+pub fn of_faces<'a>(
+    faces: impl IntoIterator<Item = (IVec3, u32, u16)>,
+    exposed: Option<&dyn Fn(IVec3) -> Option<&'a ChunkData>>,
+) -> HashMap<IVec3, Vec<Point>> {
     let mut blocks: HashMap<IVec3, (u16, u32)> = HashMap::new();
     for (cell, face, block) in faces {
         blocks.entry(cell).or_insert((block, 0)).1 |= 1 << face;
     }
     let mut chunks: HashMap<IVec3, Vec<Point>> = HashMap::new();
-    for (p, (block, mask)) in blocks {
+    for (p, (block, mut mask)) in blocks {
+        if let Some(chunk) = exposed {
+            mask = exposed_mask(p, chunk);
+        }
         chunks.entry(p.div_euclid(IVec3::splat(CHUNK_SIZE))).or_default().push([p.x as u32, p.y as u32, p.z as u32, block as u32 | mask << 16]);
     }
     for pts in chunks.values_mut() {
         pts.sort_unstable_by_key(|p| (p[1] as i32, p[2] as i32, p[0] as i32));
     }
     chunks
+}
+
+/// The faces of block `p` (absolute) whose neighbour is air, as a mask in `Face::ALL` order
+/// (`chunk`: chunk by position, absent = air).
+pub fn exposed_mask<'a>(p: IVec3, chunk: &dyn Fn(IVec3) -> Option<&'a ChunkData>) -> u32 {
+    let air = |q: IVec3| {
+        let size = IVec3::splat(CHUNK_SIZE);
+        chunk(q.div_euclid(size)).is_none_or(|c| c.get(q.rem_euclid(size)).is_air())
+    };
+    Face::ALL.iter().enumerate().filter(|(_, f)| air(p + f.normal())).fold(0, |m, (i, _)| m | 1 << i)
 }
 
 /// The chunks whose points differ between `old` and `new` (each chunk's points as `new` has
@@ -340,17 +358,33 @@ mod tests {
         use glam::IVec3;
         let a = IVec3::new(1, 2, 3);
         let b = IVec3::new(-1, 0, 0);
-        let pts = of_faces([(a, 0, 7), (a, 2, 7), (b, 5, 9)]);
+        let pts = of_faces([(a, 0, 7), (a, 2, 7), (b, 5, 9)], None);
         assert_eq!(pts.len(), 2);
         assert_eq!(pts[&IVec3::ZERO], vec![[1, 2, 3, 7 | 0b101 << 16]]);
         assert_eq!(pts[&IVec3::new(-1, 0, 0)], vec![[u32::MAX, 0, 0, 9 | (1 << 5) << 16]]);
-        let later = of_faces([(a, 0, 7), (a, 2, 7)]);
+        let later = of_faces([(a, 0, 7), (a, 2, 7)], None);
         assert_eq!(changed(&pts, &later), vec![(IVec3::new(-1, 0, 0), vec![])]);
         assert!(changed(&later, &later).is_empty());
     }
 
     use super::*;
     use mr_core::BlockId;
+
+    /// With `exposed`, a point's mask is every exposed face of its block, as [`build`] gives
+    /// it, whichever of them the set holds.
+    #[test]
+    fn points_of_a_face_set_exposed() {
+        let mut c = ChunkData::Uniform(BlockId::AIR);
+        c.set(IVec3::new(3, 4, 5), BlockId(1));
+        c.set(IVec3::new(4, 4, 5), BlockId(1));
+        let pos = IVec3::new(1, 0, 0);
+        let chunk = |q: IVec3| (q == pos).then_some(&c);
+        let built = build(&c, [None; 6], pos);
+        let a = pos * CHUNK_SIZE + IVec3::new(3, 4, 5);
+        let pts = of_faces([(a, 1, 1)], Some(&chunk));
+        assert_eq!(pts[&pos], vec![built[0]]);
+        assert_ne!(of_faces([(a, 1, 1)], None)[&pos], vec![built[0]]);
+    }
 
     /// Two touching blocks: both are points, each with the five faces not facing the other.
     #[test]

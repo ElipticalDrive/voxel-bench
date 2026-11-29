@@ -58,6 +58,14 @@ pub(crate) fn info() -> RendererInfo {
         features: Features::of(&[Feature::Lit, Feature::Volume]),
         params: REGION.lighting_knobs(vec![
             ParamSpec::int("max_splat", "Largest splat side (px) one thread draws; larger points take a workgroup each", 1, 64, 16, true).of("visibility", &["splat"]),
+            ParamSpec::choice(
+                "through",
+                "Points from a discovered face set: splatted through the set's faces of their block (set) or every exposed face of it (exposed); a geometry's points are always the exposed",
+                &["set", "exposed"],
+                "set",
+                false,
+            )
+            .of("visibility", &["splat"]),
             shadows_param(),
             ParamSpec::int("pool_mb", "Voxel pool limit (MiB)", 64, 6144, 2048, false),
             ParamSpec::int("frames_in_flight", "GPU frames queued", 1, 8, 3, false),
@@ -87,11 +95,14 @@ impl Default for Options {
 #[serde(default)]
 struct VisibilityKnobs {
     max_splat: u32,
+    /// The faces a point from a face set is splatted through: the set's (`set`) or every
+    /// exposed one of its block (`exposed`).
+    through: String,
 }
 
 impl Default for VisibilityKnobs {
     fn default() -> Self {
-        Self { max_splat: 16 }
+        Self { max_splat: 16, through: "set".into() }
     }
 }
 
@@ -216,6 +227,8 @@ pub(crate) struct Splat {
     /// the host's time culling.
     culled: Option<Culled>,
     max_splat: u32,
+    /// Discovery's points splatted through every exposed face of their block (knob `through`).
+    exposed: bool,
     /// This frame's world bind group and storages' bind groups.
     world: Option<wgpu::BindGroup>,
     bound: Bound,
@@ -276,8 +289,8 @@ impl Discovered {
     }
 
     /// Discovers the face set for `camera` (a `w` x `h` image); returns the chunks whose
-    /// points changed.
-    fn pass(&mut self, camera: &Camera, w: u32, h: u32) -> Vec<(IVec3, Vec<Point>)> {
+    /// points changed (`world`: the blocks' world, for masks of every exposed face).
+    fn pass(&mut self, camera: &Camera, w: u32, h: u32, world: Option<&mr_gpu::voxels::VoxelWorld>) -> Vec<(IVec3, Vec<Point>)> {
         let start = Instant::now();
         let grid = self.cpu.snapshot();
         let settings = self.knobs.settings(&self.visibility, 8, 8, 0.0, false);
@@ -285,7 +298,11 @@ impl Discovered {
         let out = self.pool.install(|| grid.discover(st, camera, w, h, &settings));
         out.records.apply(&mut self.records);
         let anchor = out.records.anchor;
-        let new = points::of_faces(self.records.iter().map(|&r| discover::unpack_record(r, anchor)));
+        let faces = self.records.iter().map(|&r| discover::unpack_record(r, anchor));
+        let new = match world {
+            Some(world) => points::of_faces(faces, Some(&|c| world.chunk(c))),
+            None => points::of_faces(faces, None),
+        };
         let changed = points::changed(&self.points, &new);
         self.points = new;
         self.counters = vec![("rays".into(), out.rays as f64), ("faces_s".into(), out.state.s.len() as f64), ("faces_found".into(), out.faces_found as f64)];
@@ -432,7 +449,7 @@ impl Splat {
             anyhow::bail!("a gate on the culled points (`{visibility}`.points): the splats take no gate after a culling yet");
         }
         let gate = g.gates_on(visibility, "points").map(|e| PointsGate { chain: GateChain::new(&e.edge(), &e.gates), pending: vec![], sent: HashMap::new(), ms: 0.0 });
-        let splat = Self { pipes, layout0, program, own, deps, draw_only, zbuf, points_buf, big_buf, ids, bind0, points: Points::default(), gate, discovered, count: 0, culled, max_splat: v.max_splat.clamp(1, 64), world: None, bound: Bound(Vec::new()) };
+        let splat = Self { pipes, layout0, program, own, deps, draw_only, zbuf, points_buf, big_buf, ids, bind0, points: Points::default(), gate, discovered, count: 0, culled, max_splat: v.max_splat.clamp(1, 64), exposed: v.through == "exposed", world: None, bound: Bound(Vec::new()) };
         Ok((core, splat, far))
     }
 
@@ -602,7 +619,8 @@ impl Region for Splat {
     /// any, at the frame's time).
     fn compile(&mut self, core: &mut Core, req: &FrameRequest) -> anyhow::Result<()> {
         if let Some(d) = &mut self.discovered {
-            let changed = d.pass(&req.camera, core.width, core.height);
+            let world = self.exposed.then(|| core.geometry_world());
+            let changed = d.pass(&req.camera, core.width, core.height, world);
             match &mut self.gate {
                 Some(g) => g.queue(changed),
                 None => self.points.apply(changed),
