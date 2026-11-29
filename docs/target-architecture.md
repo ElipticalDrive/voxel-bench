@@ -270,7 +270,8 @@ essential (precision, layout, a trade-off), is not redundant.
 - A **gate** can sit on any edge, in one place or several. What crosses is serialized, and
   latency, bandwidth and loss act on the bytes as over a real network; serialization cost is
   part of the simulation. Network emulation goes through the network stack itself, to emulate
-  fully what networking is like. There are no per-type safeguards against what loss does. Renderers
+  fully what networking is like: real sockets, with latency, bandwidth and loss applied by a
+  relay of the bench's own, which needs no administrator rights on any platform. There are no per-type safeguards against what loss does. Renderers
   need not share a server side.
 - A renderer is isolated by a worker process or by a thread. Both remain choices: a process
   survives any crash and costs a copy of the world and frame transfers; a thread shares memory,
@@ -280,9 +281,10 @@ essential (precision, layout, a trade-off), is not redundant.
 
 - Features (lighting models, meshes, levels of detail, transparency, animation, world edits,
   debug views, HDR, post effects and later ones) need not be universal.
-- The set of features is in effect constant. Beyond those already taken on (animated non-voxel
-  instances integrated with the world, lighting, lighting integrated with meshes, transparent
-  meshes and voxels), most likely no more will be added.
+- The set of features is in effect constant: the whole set supported now keeps being
+  supported (the list above, with animated non-voxel instances integrated with the world,
+  lighting integrated with meshes, and transparent meshes and voxels among them), and most
+  likely no more will be added.
 - What a pipeline supports is declared for that graph, including its devices and node
   configuration. It is never asked for what it lacks, and reports name what was left out.
 - An unused feature is not built, bound or branched on.
