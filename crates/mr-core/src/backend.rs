@@ -8,7 +8,7 @@
 //! device), and whether its code can allocate while it runs (if not, emitted items go into room
 //! the system gives and state grows by readback).
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
@@ -35,6 +35,9 @@ pub struct ApiFacts {
     /// itself). Otherwise emitted items go into room the system gives, and a node's state grows
     /// by readback ([`DynNode::grow`]).
     pub allocates: bool,
+    /// Its code can compute a value a function reads at its own index in place, by calling
+    /// the writer's code compiled into the reader, so the value is never stored ([`Plan::inline`]).
+    pub fuses: bool,
 }
 
 /// A device slot an API can run on, on this host.
@@ -158,6 +161,10 @@ pub struct Plan {
     pub writer: HashMap<usize, (usize, usize)>,
     /// Per slot, its port (for its stored form).
     pub ports: Vec<Port>,
+    /// The reads fused: (node, function, input) whose value the reader computes in place by
+    /// calling the writer's function at the reader's own index, compiled in, instead of
+    /// reading it stored. Decided by the system's general rule (see [`crate::Options`]).
+    pub inline: HashSet<(usize, usize, usize)>,
 }
 
 impl Plan {
@@ -171,6 +178,11 @@ impl Plan {
                 _ => None,
             })
             .expect("the writer writes it")
+    }
+    /// Which output of its node `slot` is.
+    pub fn writer_port(&self, slot: usize) -> usize {
+        let (n, _) = self.writer[&slot];
+        self.nodes[n].slots.iter().position(|&s| s == slot).expect("its writer has it")
     }
     /// `node.function`, for messages.
     pub fn name(&self, n: usize, f: usize) -> String {

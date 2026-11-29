@@ -1,6 +1,6 @@
-//! The compiler without fusion: checks a graph against what its parts declare, orders every
-//! node's functions from the facts they state, places them on back ends (an API on one of its
-//! kernel's devices), and runs them with every output stored.
+//! The compiler: checks a graph against what its parts declare, orders every node's functions
+//! from the facts they state, places them on back ends (an API on one of its kernel's devices),
+//! fuses what the general rules allow, and runs the rest with every output stored.
 //!
 //! The order is the general rule: a function runs after the writers of what it reads (the
 //! producers of its inputs; within a node, the functions writing the state it reads). A cycle
@@ -18,6 +18,13 @@
 //! need to grow) are made once at the unit's end, in one wait, and the unit runs again from the
 //! state it started with when one fails. The host waits only at a unit's end and where a value
 //! crosses to it.
+//!
+//! Fusion (on unless [`Options::fuse`] is off; every valid graph runs either way): a function
+//! over the screen reading an input at its own index computes it in place, calling the writer
+//! compiled in, when the writer is a pure function over the screen writing that one value and
+//! reading nothing but at its own index or by calling, both run on the same one back end, and
+//! its API states it can ([`ApiFacts::fuses`]). A fused value is still stored for every other
+//! reader and output; a writer whose every read is fused is not run.
 //!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
@@ -184,10 +191,30 @@ fn fits(lib: &Library, decl: &crate::Component, a: usize) -> bool {
         && (api.facts.native || decl.code(name).is_some())
 }
 
+/// How a graph is compiled.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// Apply the fusion rules (on by default). Off, every function runs with its outputs
+    /// stored: the dynamic form fused builds are checked against.
+    pub fuse: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { fuse: true }
+    }
+}
+
 impl Program {
     /// Checks `graph` and prepares it to run on the devices the library's APIs reach on this
-    /// host. Every problem found is returned, each on the node or edge at fault.
+    /// host, with the default [`Options`]. Every problem found is returned, each on the node or
+    /// edge at fault.
     pub fn compile(graph: &Graph, lib: &Library) -> Result<Program, Vec<Invalid>> {
+        Program::compile_with(graph, lib, Options::default())
+    }
+
+    /// [`Program::compile`] with `options`.
+    pub fn compile_with(graph: &Graph, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
         let devices = Devices::of(lib);
         let mut errors = vec![];
         let device_names = || {
@@ -393,10 +420,11 @@ impl Program {
             return Err(errors);
         }
 
-        let plan = Plan {
+        let mut plan = Plan {
             nodes,
             writer,
             ports,
+            inline: HashSet::new(),
         };
         let states: Vec<NodeState> = plan
             .nodes
@@ -415,7 +443,26 @@ impl Program {
         if !errors.is_empty() {
             return Err(errors);
         }
-        let schedule = order(&plan.nodes, &plan.writer)?;
+        let mut schedule = order(&plan.nodes, &plan.writer)?;
+        if options.fuse {
+            plan.inline = fusions(&plan, &engines, &exec);
+            let needed = needed(&plan, outputs.iter().map(|o| o.1));
+            let fused: HashSet<usize> = plan
+                .inline
+                .iter()
+                .map(|&(n, _, i)| plan.nodes[n].bound[i].expect("a fused read is bound"))
+                .collect();
+            // A writer whose every read was fused is not run (the rule made it pure, writing
+            // that one output).
+            schedule.retain(|&(n, f)| {
+                let decl = &plan.nodes[n].decl.functions[f];
+                let slots: Vec<usize> = (0..plan.nodes[n].slots.len())
+                    .filter(|&p| decl.writes_output(p))
+                    .map(|p| plan.nodes[n].slots[p])
+                    .collect();
+                !(slots.iter().any(|s| fused.contains(s)) && slots.iter().all(|s| !needed.contains(s)))
+            });
+        }
 
         let mut built = HashMap::new();
         for &(n, f) in &schedule {
@@ -539,6 +586,12 @@ impl Program {
             }
         }
         Ok(())
+    }
+
+    /// The functions run each frame, in order, as `node.function` (fused writers are not
+    /// among them unless something reads their output stored).
+    pub fn calls(&self) -> Vec<String> {
+        self.schedule.iter().map(|&(n, f)| self.plan.name(n, f)).collect()
     }
 
     /// How many times the last frame waited for a device (to read a value back, or to check a
@@ -1295,6 +1348,58 @@ fn check_declaration(c: &crate::Component) -> Result<(), String> {
     Ok(())
 }
 
+/// The general fusion rule (module doc): every read (node, function, input) computed in place.
+fn fusions(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>]) -> HashSet<(usize, usize, usize)> {
+    let mut out = HashSet::new();
+    for (n, node) in plan.nodes.iter().enumerate() {
+        let [e] = exec[n][..] else { continue };
+        if !engines[e].facts.fuses {
+            continue;
+        }
+        for (f, decl) in node.decl.functions.iter().enumerate() {
+            if decl.domain != Domain::Screen {
+                continue;
+            }
+            for r in &decl.reads {
+                let Read::Input { input, how: Access::AtOwn } = *r else { continue };
+                let Some(slot) = node.bound[input] else { continue };
+                let (p, g) = plan.writer[&slot];
+                let w = &plan.nodes[p].decl.functions[g];
+                let pointwise = w.reads.iter().all(|r| {
+                    matches!(r, Read::Input { how: Access::AtOwn | Access::Calls, .. })
+                });
+                if exec[p][..] == [e]
+                    && w.domain == Domain::Screen
+                    && w.pure
+                    && pointwise
+                    && w.writes == [Write::Output { port: plan.writer_port(slot), how: Out::One }]
+                {
+                    out.insert((n, f, input));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The slots some reader reads stored (not fused) or that are the system's outputs.
+fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
+    let mut needed: HashSet<usize> = outputs.collect();
+    for (n, node) in plan.nodes.iter().enumerate() {
+        for (f, decl) in node.decl.functions.iter().enumerate() {
+            for (i, slot) in node.bound.iter().enumerate() {
+                if let Some(slot) = slot
+                    && decl.reads_input(i)
+                    && !plan.inline.contains(&(n, f, i))
+                {
+                    needed.insert(*slot);
+                }
+            }
+        }
+    }
+    needed
+}
+
 /// Orders every (node, function) after the writers of what it reads; graph order breaks ties.
 fn order(
     nodes: &[Node],
@@ -1391,6 +1496,7 @@ mod tests {
                     facts: ApiFacts {
                         native: true,
                         allocates: true,
+                        fuses: false,
                     },
                     reaches: || {
                         vec![Reach {
@@ -1407,6 +1513,7 @@ mod tests {
                     facts: ApiFacts {
                         native: false,
                         allocates: false,
+                        fuses: true,
                     },
                     reaches: || {
                         vec![Reach {

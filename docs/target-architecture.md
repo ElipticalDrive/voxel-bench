@@ -224,6 +224,12 @@ needed so far.
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.
 - **◇** With fusion all switched off, every valid graph still runs.
+- **◇** The first rule: a function over the screen reading an input at its own index computes
+  that value in place, calling its writer compiled in, when the writer is pure, over the screen,
+  writes only that one value and reads nothing but at its own index or by calling, both run on
+  the same one back end, and its API states that its code can be compiled together (a fact of
+  the API, like allocating). The value is still stored for any other reader; a writer whose
+  every read is fused is not run.
 - Hand-written fusions may exist, but outside the architecture: everything runs and works
   properly without them. As they accumulate they show how to write a better general fuser,
   which is known, ongoing upkeep.

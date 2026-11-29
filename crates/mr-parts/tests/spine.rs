@@ -4,7 +4,7 @@
 //! storage or walk is tested by adding its directory, with no change here.
 use std::fs;
 
-use mr_core::{Graph, Image, Program, Screen};
+use mr_core::{Graph, Image, Options, Program, Screen};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 160, h: 100 };
@@ -16,7 +16,11 @@ fn graph(name: &str) -> Graph {
 /// Two frames of `g`'s image output (the world arrives on the first, nothing changes on the
 /// second).
 fn frames(g: &Graph) -> Vec<Image> {
-    let mut p = Program::compile(g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
+    frames_with(g, Options::default())
+}
+
+fn frames_with(g: &Graph, options: Options) -> Vec<Image> {
+    let mut p = Program::compile_with(g, &mr_parts::library(), options).unwrap_or_else(|e| panic!("{e:?}"));
     (0..2)
         .map(|_| {
             p.frame(SCREEN)
@@ -281,5 +285,44 @@ fn knobs_change_live() {
         p.set_knob("world", "size", 40.0).unwrap();
         p.frame(SCREEN);
         assert!(p.set_knob("cam", "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
+    }
+}
+
+/// Fusion off and on give the same images (here equal to the reference), and on a back end
+/// whose API fuses, primary rays are computed inside the shading call instead of being stored
+/// and read; on the CPU's native API nothing fuses.
+#[test]
+fn fusion_off_and_on_agree() {
+    let lib = mr_parts::library();
+    let mut all_gpu = graph("spine.graph");
+    all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    all_gpu.nodes.iter_mut().for_each(|n| n.kernel = Some("gpu".into()));
+    let cases = [
+        ("spine.graph", graph("spine.graph"), false),
+        ("spine-gpu.graph", graph("spine-gpu.graph"), true),
+        ("all on the GPU", all_gpu, true),
+    ];
+    for (what, g, fuses) in cases {
+        let off = Options { fuse: false };
+        let (fused, unfused) = match (Program::compile(&g, &lib), Program::compile_with(&g, &lib, off)) {
+            (Ok(a), Ok(b)) => (a.calls(), b.calls()),
+            (Err(e), _) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                eprintln!("SKIPPED {what}: {e:?}");
+                continue;
+            }
+            (a, b) => panic!("{what}: {:?} {:?}", a.err(), b.err()),
+        };
+        eprintln!("{what}: fused {fused:?}, unfused {unfused:?}");
+        assert!(unfused.contains(&"prim.hits".to_string()), "{what}");
+        assert_eq!(!fused.contains(&"prim.hits".to_string()), fuses, "{what}: {fused:?}");
+        assert_eq!(fused.len() + fuses as usize, unfused.len(), "{what}");
+        for (view, reference) in views(&g).iter().zip(views(&graph("spine-reference.graph"))) {
+            let reference = frames(&reference);
+            let (a, b) = (frames(view), frames_with(view, off));
+            for f in 0..2 {
+                assert_eq!(a[f].matching(&b[f]), 1.0, "{what}, frame {f}: fused against unfused");
+                assert_eq!(a[f].matching(&reference[f]), 1.0, "{what}, frame {f}: against the reference");
+            }
+        }
     }
 }

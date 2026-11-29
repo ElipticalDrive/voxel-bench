@@ -163,6 +163,7 @@ pub fn api() -> ApiDecl {
         facts: ApiFacts {
             native: false,
             allocates: false,
+            fuses: true,
         },
         reaches: || {
             vec![Reach {
@@ -174,6 +175,49 @@ pub fn api() -> ApiDecl {
     }
 }
 
+/// The arguments, after the pixel and frame size or the item and count, of a call of function
+/// `f` of node `n` at index `i`: per input it reads at its own index, the stored element bound
+/// as `sys_sK` (K its binding), its zero value if not connected, or, for a fused read, a call
+/// of the writer at the same index, whose own reads are made the same way. Writers called are
+/// pushed to `todo`, to have their code included.
+fn own_reads(
+    plan: &Plan,
+    n: usize,
+    f: usize,
+    todo: &mut Vec<usize>,
+    binds: &mut Vec<Bind>,
+    entry: &mut String,
+) -> String {
+    let node = &plan.nodes[n];
+    let mut args = String::new();
+    for r in &node.decl.functions[f].reads {
+        let Read::Input { input, how: Access::AtOwn } = *r else { continue };
+        let element = element(&node.decl.inputs[input]);
+        let Some(slot) = node.bound[input] else {
+            args += &format!(", {element}()");
+            continue;
+        };
+        if plan.inline.contains(&(n, f, input)) {
+            let (p, g) = plan.writer[&slot];
+            todo.push(p);
+            let inner = own_reads(plan, p, g, todo, binds, entry);
+            args += &format!(", n{p}_{}(px, screen{inner})", plan.nodes[p].decl.functions[g].name);
+            continue;
+        }
+        let b = binds.iter().position(|x| *x == Bind::Input(slot)).unwrap_or_else(|| {
+            binds.push(Bind::Input(slot));
+            *entry += &format!(
+                "@group(0) @binding({}) var<storage, read> sys_s{}: array<{element}>;\n",
+                binds.len() - 1,
+                binds.len() - 1
+            );
+            binds.len() - 1
+        });
+        args += &format!(", sys_s{b}[i]");
+    }
+    args
+}
+
 /// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
 /// compiled in, around a generated entry over its domain. Returns it with its bindings.
 fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invalid> {
@@ -181,7 +225,15 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
     let mut binds = vec![];
     let mut decls: Vec<&str> = vec![];
     let mut code = String::new();
+    let mut entry = String::new();
+    // The arguments of the entry's call: each input read at its own index, bound stored or,
+    // where the read is fused, computed in place by its writer's code (included below).
     let mut todo = vec![n];
+    let mut args = String::new();
+    let decl = &nodes[n].decl.functions[f];
+    if decl.domain != Domain::Once {
+        args = own_reads(plan, n, f, &mut todo, &mut binds, &mut entry);
+    }
     let mut included = HashSet::new();
     // Every (node, output) whose `$emit.PORT` some included code names.
     let mut emit_names: Vec<(usize, usize)> = vec![];
@@ -264,8 +316,6 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
         code.push('\n');
     }
     let node = &nodes[n];
-    let decl = &node.decl.functions[f];
-    let mut entry = String::new();
     let bind = |b: Bind, binds: &mut Vec<Bind>| {
         binds.push(b);
         binds.len() - 1
@@ -310,26 +360,6 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
         return Ok((src, binds));
     }
     let items = matches!(decl.domain, Domain::Items { .. });
-    let mut args = String::new();
-    for (j, r) in decl.reads.iter().enumerate() {
-        if let Read::Input {
-            input,
-            how: Access::AtOwn,
-        } = *r
-        {
-            let element = element(&node.decl.inputs[input]);
-            let Some(slot) = node.bound[input] else {
-                // Not connected: the function gets its element's zero value.
-                args += &format!(", {element}()");
-                continue;
-            };
-            let b = bind(Bind::Input(slot), &mut binds);
-            entry += &format!(
-                "@group(0) @binding({b}) var<storage, read> sys_in{j}: array<{element}>;\n"
-            );
-            args += &format!(", sys_in{j}[i]");
-        }
-    }
     if items {
         // `sys_screen` holds the number of items and the calls per row of workgroups.
         entry += &format!(

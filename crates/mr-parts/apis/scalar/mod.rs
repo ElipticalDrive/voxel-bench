@@ -15,6 +15,8 @@ pub fn api() -> ApiDecl {
         facts: ApiFacts {
             native: true,
             allocates: true,
+            // Its code is each node's own Rust object, called whole: nothing compiles two together.
+            fuses: false,
         },
         reaches: || {
             vec![Reach {

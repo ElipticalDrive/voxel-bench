@@ -3,18 +3,24 @@ mod window;
 
 use std::{fs, path::Path, process::ExitCode};
 
-use mr_core::{Graph, Image, Program, Screen};
+use mr_core::{Graph, Image, Options, Program, Screen};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
   multirenderer run GRAPH [WxH] [OUT_DIR]      make one frame, save each output as OUT_DIR/NAME.ppm
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
-  multirenderer fly GRAPH [WxH] [NODE]         a window showing the outputs live, flying NODE's pose";
+  multirenderer fly GRAPH [WxH] [NODE]         a window showing the outputs live, flying NODE's pose
+  --unfused (anywhere)                         compile with fusion off";
+
+/// Whether `--unfused` was given.
+fn unfused() -> bool {
+    std::env::args().any(|a| a == "--unfused")
+}
 
 fn compile(path: &str) -> Result<(Graph, Program), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-    let program = Program::compile(&graph, &mr_parts::library()).map_err(|errs| {
+    let program = Program::compile_with(&graph, &mr_parts::library(), Options { fuse: !unfused() }).map_err(|errs| {
         format!(
             "{path} is invalid:\n{}",
             errs.iter()
@@ -76,7 +82,7 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--unfused").collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
