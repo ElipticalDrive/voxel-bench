@@ -123,7 +123,18 @@ hostile to other instruction sets or platforms without a technical reason.
 
 A new edge type is defined when there is a **class of data structures an algorithm requires to
 work at all**, and keeping it as that algorithm's own state would break the generic rules.
-Otherwise the structure stays the node's state. The set of types is open.
+Otherwise the structure stays the node's state.
+
+**The types of nodes and edges are never complete.** More techniques will need more of both,
+and scaling is expected to add them. Whatever is listed or built at any time is what has been
+needed so far.
+
+- **◇** Adding a type of node or edge is ordinary work, not a change of architecture: it touches
+  the new type and the components that use it, never the core or unrelated components.
+- **◇** The core and the compiler hold no list of types. What they need to know of a type, it
+  declares.
+- **◇** If a new type cannot be handled by the existing general rules, the missing rule is added
+  in general terms, speaking of declared properties and never of that type.
 
 - **◇** A type has one meaning. If a consumer would have to ask who produced a value, there are
   two types.
@@ -139,7 +150,7 @@ Otherwise the structure stays the node's state. The set of types is open.
 - **◇** Delay by a frame, transfer between devices, gating and conversion are written once per
   type (or once for all types) and work on every edge carrying it.
 
-**◇ First taxonomy,** not yet checked against every technique:
+**◇ A first taxonomy,** incomplete by nature and not yet checked against today's techniques:
 
 | Family | Types | What defines the family |
 |---|---|---|
@@ -267,6 +278,7 @@ essential (precision, layout, a trade-off), is not redundant.
   open until the owner answers it.
 - **◇** Binding tests, run with every change:
   - adding a component of existing types touches only its own files;
+  - adding a new type of node or edge touches only it and the components using it;
   - the build fails if code outside a component names it;
   - with fusion off, sampled valid graphs run and match their fused outputs.
 - **◇** Progress is never counted by cases made to work.
