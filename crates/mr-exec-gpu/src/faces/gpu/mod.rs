@@ -58,6 +58,7 @@ mod region;
 mod report;
 #[cfg(test)]
 mod tests;
+mod traced;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
@@ -222,6 +223,8 @@ pub(crate) struct GpuSampler {
     mesh: mr_gpu::meshes::GpuMeshes,
     /// This frame's state: its discovery settings, what its nodes did so far and its groups.
     now: Frame,
+    /// Ray queries over the face set: what they trace (read back each frame).
+    traced: Option<traced::Traced>,
 }
 
 /// What a frame's nodes share.

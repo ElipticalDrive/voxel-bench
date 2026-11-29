@@ -480,6 +480,29 @@ fn gpu_ray_queries_over_cpu_discovery() {
     }
 }
 
+/// Ray queries over GPU discovery's face set (discover-gpu's shadow rays traced into its set
+/// read back after discovery, as unit quads): unlit, discover-gpu's frames; lit, between no
+/// shadow rays and the walked ones, the set's blocks' exposed faces at least the set's.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_ray_queries_over_gpu_discovery() {
+    let rq = r#"{ node = "shading", input = "shadow", from = { role = "traversal", component = "rayquery" } }, { node = "traversal", input = "geometry", from = "visibility" }"#;
+    // No shadow rays (an unbound shadow site here follows discovery's rays: the walked).
+    let none = r#"{ node = "shading", knobs = { shadows = "none" } }"#;
+    check("discover-gpu", "", rq, &["unlit"]);
+    let exposed = format!(r#"{rq}, {{ node = "traversal", knobs = {{ through = "exposed" }} }}"#);
+    check("discover-gpu", "", &exposed, &["unlit"]);
+    let names = ["walked", "set", "exposed", "none"].map(|n| format!("gpu-rq-{n}"));
+    for (name, edits) in names.iter().zip(["", rq, &exposed, none]) {
+        let (ok, log) = launch(name, "discover-gpu", edits);
+        assert!(ok, "{log}");
+    }
+    let [(w, w_bad), (s, s_bad), (e, e_bad), (n, n_bad)] = names.each_ref().map(|n| score(n));
+    println!("set {s:.1} dB, {s_bad:.2} % bad; exposed {e:.1} dB, {e_bad:.2} %; walked {w:.1} dB, {w_bad:.2} %; none {n:.1} dB, {n_bad:.2} %");
+    assert!(e <= w + 0.5 && s <= e + 0.5, "set {s:.1} dB, exposed {e:.1}, whole world {w:.1}");
+    assert!(s > n + 3.0 && e > n + 3.0 && s_bad < n_bad && e_bad < n_bad, "set {s:.1} dB ({s_bad:.2} %), exposed {e:.1} ({e_bad:.2} %), no better than none's {n:.1} ({n_bad:.2} %)");
+}
+
 /// CPU discovery's face set through a `faces` culling (on the GPU or the CPU) into the GPU
 /// drawer, a frame late as discover-cpu draws it: every face of the set was discovered in
 /// view, so the culling passes it on whole and the frames are discover-cpu's, pixel for pixel.

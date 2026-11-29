@@ -187,6 +187,7 @@ impl GpuSampler {
         let mut out = vec![("chunk_slots".into(), self.slots.len() as f64)];
         out.extend(core.accum.counter(mode));
         out.extend(core.accel_stats().0);
+        out.extend(self.traced.iter().flat_map(|t| t.counters()));
         if self.incremental && self.cover.events {
             // 0 static (skipped), 1 still (rotation / chunk changes), 2 moving, 3 full.
             out.push(("frame_kind".into(), self.last_kind as u32 as f64));

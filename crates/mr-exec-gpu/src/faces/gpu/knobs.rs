@@ -31,6 +31,14 @@ pub(super) fn params() -> Vec<ParamSpec> {
         ParamSpec::choice("still_holes", "Events, rotation-only frames: now = rasterise the old face list first and discover holes (faces that rotation moved onto a pixel centre) in the same frame; late = skip that raster and discover them next frame (cheaper, holes visible for one frame)", &["now", "late"], "now", true).of("holes", &["coverage"]),
         ParamSpec::int("reveal_tiles", "Incremental: largest reveal radius around an edge, in level-0 tiles", 1, 16, 4, true).of("holes", &["coverage"]),
         ParamSpec::bool("audit", "Also cast one ray per pixel and count pixels whose face is missing from S", false, true).of("visibility", &["quadtree"]),
+        ParamSpec::choice(
+            "through",
+            "Ray queries over the discovered face set (read back each frame): they hit the set's faces (set) or every exposed face of the set's blocks (exposed)",
+            &["set", "exposed"],
+            "set",
+            false,
+        )
+        .of("traversal", &["rayquery"]),
         shadows_param(),
         ParamSpec::int("max_steps", "DDA step limit (compiled into the kernels)", 32, 16384, 2048, false).baked(true),
         ParamSpec::bool("depth_prepass", "Lit mode, draw = raster: depth pre-pass so lighting runs once per pixel", true, true),

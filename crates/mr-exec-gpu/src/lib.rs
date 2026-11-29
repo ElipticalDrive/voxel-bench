@@ -453,8 +453,17 @@ impl Core {
     /// clock starts first, so the frame's GPU time holds the builds; a timed stage of the
     /// geometry node). Returns whether group 0's bindings changed.
     fn build_accel(&mut self, enc: &mut wgpu::CommandEncoder, ticket: mr_gpu::Ticket, req: &FrameRequest) -> bool {
-        let Some(a) = &mut self.accel else { return false };
+        if self.accel.is_none() {
+            return false;
+        }
         self.ring.start_clock(&self.gpu, enc, ticket);
+        self.build_accel_within(enc, ticket, req)
+    }
+
+    /// [`Self::build_accel`] within the frame, after the region's passes so far (their clock
+    /// started already): a geometry made by them (GPU discovery's face set).
+    fn build_accel_within(&mut self, enc: &mut wgpu::CommandEncoder, ticket: mr_gpu::Ticket, req: &FrameRequest) -> bool {
+        let Some(a) = &mut self.accel else { return false };
         self.ring.stage(enc, ticket, "geometry", &self.accel_nodes);
         let (block, frac) = req.camera.split_position();
         let view = a.culled().then(|| (req.camera.projection(self.width as f32 / self.height as f32) * req.camera.view_rotation(), frac));

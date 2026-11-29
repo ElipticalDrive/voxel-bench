@@ -39,10 +39,12 @@ none (columns, rasterisation, splatting, plane sweeping, CPU discovery's drawer)
 lights without shadow rays and bounces.
 
 A ray query (`rayquery`) traces the acceleration structures of what its `geometry` input
-gives: a geometry's quads or boxes, a culling's culled set, or CPU discovery's face set (the
+gives: a geometry's quads or boxes, a culling's culled set, or discovery's face set (the
 discovered faces as unit quads, per chunk; knob `through = "set"`, or `"exposed"`: every
 exposed face of the set's blocks). Only what discovery found casts shadows there, so faces
-out of view (often the ones facing the light) do not.
+out of view (often the ones facing the light) do not. GPU discovery's set is read back each
+frame after discovery (the frame's commands so far submitted and waited for: a stall within
+the frame; counters `set_readback_ms`, `set_traced`); a static frame keeps the set.
 
 Each node also has:
 - a **device**: a slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...);

@@ -228,7 +228,7 @@ names (`multirenderer audit --refused` prints the table; the test
 | node outside the declarations | role on the other device kind | 0 (11) | |
 | node outside the declarations | component not built | 1 (19) | GPU discovery's set splatted on the GPU |
 | node outside the declarations | number of nodes of a role | 0 (37) | |
-| node outside the declarations | what a port reads | 1 (10) | ray queries into GPU discovery's set (CPU discovery's set runs: its faces as unit quads, `through = "set"` or `"exposed"`) |
+| node outside the declarations | what a port reads | 0 (10) | |
 | edge without a resource form | device boundary | 6 | a second GPU anywhere but at the split's hit records |
 
 **Edges timed `prev` on the GPU** (2026-11-27). An edge one GPU executor holds between two
@@ -418,6 +418,16 @@ set holds every point a pixel shows, so the frames are the shipped graph's, lit 
 (`tests/unfused.rs`). A culling beside its strategy has no pass of its own (`exec::passes`
 hands each node's role and component; the region reads the set at its own pass), and a
 stage is labelled by the node whose hits are read (`Checked::ids`).
+
+**Done: ray queries over GPU discovery's set** (11 -> 10 refused). `GPU_SAMPLER` takes the
+`quadtree` as a ray query's geometry (as `CPU_SAMPLER` takes CPU discovery's). The face list
+is read back after discovery, within the frame (the commands so far submitted and waited
+for, then a new encoder: the gates' mechanism), its faces traced as unit quads per chunk
+(`Accel::set_faces_through`, shared with CPU discovery); the acceleration structures are
+built after discovery (`Core::build_accel_within`), before the drawer, whose forward shading
+casts the rays. A static frame keeps the set. Cost: a stall per discovering frame; a
+device-side path (the list expanded into a BLAS's vertices on the GPU) would avoid it, at a
+BLAS sized for the list's capacity.
 
 **Done: ray queries through a culling** (23 -> 22 refused). A `faces` culling between the
 geometry and the ray queries (`graph::GPU_RAYQUERY` declares it on either device: it culls on

@@ -196,6 +196,15 @@ impl GpuSampler {
         let pipe_paint = (!drawing.draw_only).then(|| pipeline("painter", true, wgpu::CompareFunction::Always, true));
         let pipe_id = crate::faces::category::face_raster(&core, "face ids", pl_draw, &draw_mod, "fs_id", Some(wgpu::TextureFormat::R32Uint), wgpu::CompareFunction::Greater);
 
+        // Ray queries over the face set (read back; not with the shading on another GPU, whose
+        // acceleration structures are its own).
+        let traced = match g.graph.nodes.iter().find(|(_, n)| n.role == Role::Visibility && n.component == "quadtree") {
+            Some((id, _)) if core.accel.as_ref().is_some_and(|a| a.of_set()) => {
+                anyhow::ensure!(!drawing.draw_only, "ray queries over GPU discovery's set with the shading on another GPU: not built");
+                Some(super::traced::Traced::of(g, id))
+            }
+            _ => None,
+        };
         let list_cap = vis.max_faces.clamp(1 << 16, 1 << 24);
         let table_cap = (list_cap * 2).next_power_of_two();
         let none = wgpu::BufferUsages::empty();
@@ -324,6 +333,7 @@ impl GpuSampler {
             drawing,
             mesh,
             now: Frame::default(),
+            traced,
         };
         Ok((core, s, far))
     }

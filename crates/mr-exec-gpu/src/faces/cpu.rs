@@ -288,17 +288,7 @@ impl RtSet {
             (self.mirror.clone(), self.anchor)
         };
         let faces = records.into_iter().map(|r| mr_components::visibility::discover::unpack_record(r, anchor));
-        if !self.exposed {
-            a.set_faces(faces);
-            return;
-        }
-        // A block's every exposed face (its point's mask: `points::of_faces`).
-        let world = &core.world;
-        let points = mr_components::geometry::points::of_faces(faces, Some(&|c| world.chunk(c)));
-        a.set_faces(points.into_values().flatten().flat_map(|p| {
-            let cell = IVec3::new(p[0] as i32, p[1] as i32, p[2] as i32);
-            (0..6u32).filter(move |f| p[3] >> (16 + f) & 1 != 0).map(move |f| (cell, f, p[3] as u16))
-        }));
+        a.set_faces_through(faces, self.exposed, &core.world);
     }
 }
 

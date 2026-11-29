@@ -270,8 +270,8 @@ mod tests {
             // The splats over any drawn geometry as its exposed blocks, their shadow rays
             // walked or ray-queried (2026-11-28): 7 -> 3. The GPU rasteriser's meshes lit
             // through ray queries (2026-11-28): 3 -> 2. Ray queries over CPU discovery's face
-            // set (2026-11-28): 2 -> 1.
-            (Why::Port, 1),
+            // set (2026-11-28): 2 -> 1. Over GPU discovery's (read back, 2026-11-28): 1 -> 0.
+            (Why::Port, 0),
             // The world's changes timed per copy of the world on the GPU executor (2026-11-27:
             // the geometry its own copy, the CPU storages theirs): 12 -> 6. A geometry's or
             // meshes' value read a frame late = its copy of the world held (2026-11-28), a

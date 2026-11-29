@@ -420,7 +420,7 @@ const RT: Only = Only {
     components: RT_GEOMETRY,
     bound: false,
 };
-/// Or the face set discovery found (on the CPU: its faces as unit quads, per chunk).
+/// Or the face set discovery found (on the CPU or the GPU: its faces as unit quads, per chunk).
 const RT_OR_SET: Only = Only {
     components: Pick::Any(&[RT_GEOMETRY, Pick::Named(&["quadtree", "cluster"])]),
     ..RT
@@ -798,7 +798,7 @@ pub const GPU_SAMPLER: Builds = Builds {
             bound: true,
         },
         SHADOW_ANY,
-        RT,
+        RT_OR_SET,
     ],
     // Hole detection closes a cycle through the drawer, which draws twice a frame, and reads
     // the last frame's sky mask.

@@ -52,7 +52,8 @@ impl GpuSampler {
             return;
         }
         self.now.bound = Some(Bound(core.storages.prepare(&core.gpu, &core.world).0.clone()));
-        if core.build_accel(enc, ticket, req) {
+        // Ray queries over the face set: built after discovery (`trace_set`).
+        if self.traced.is_none() && core.build_accel(enc, ticket, req) {
             self.bind_faces(core);
         }
     }
@@ -282,6 +283,7 @@ impl GpuSampler {
         if std::mem::replace(&mut self.now.drawn, true) {
             return;
         }
+        self.trace_set(core, enc, ticket, req);
         if !self.now.redraw && self.order == "painter" {
             // Sort the list back to front (timed with the raster).
             let (world_bg, storage_bg, bind_disc) = self.groups();

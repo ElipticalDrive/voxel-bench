@@ -366,6 +366,20 @@ impl Accel {
         *old = new;
     }
 
+    /// The face set traced from now on, its faces or (`exposed`) every exposed face of their
+    /// blocks in `world` (a block's point's mask: `points::of_faces`).
+    pub fn set_faces_through(&mut self, faces: impl IntoIterator<Item = (IVec3, u32, u16)>, exposed: bool, world: &VoxelWorld) {
+        if !exposed {
+            self.set_faces(faces);
+            return;
+        }
+        let points = mr_components::geometry::points::of_faces(faces, Some(&|c| world.chunk(c)));
+        self.set_faces(points.into_values().flatten().flat_map(|p| {
+            let cell = IVec3::new(p[0] as i32, p[1] as i32, p[2] as i32);
+            (0..6u32).filter(move |f| p[3] >> (16 + f) & 1 != 0).map(move |f| (cell, f, p[3] as u16))
+        }));
+    }
+
     /// Builds this frame's structures into `enc`: dirty chunks' BLASes (through the gates
     /// at `now`, if any), then the TLAS with the instances relative to `cam_block`; through a
     /// culling (`view`: the camera's view-projection and its offset in its block) only the
