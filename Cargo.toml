@@ -8,7 +8,7 @@ license.workspace = true
 workspace = true
 
 [workspace]
-members = ["crates/mr-core", "crates/mr-parts"]
+members = ["crates/mr-core", "crates/mr-parts", "crates/mr-yardsticks"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,11 +21,13 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.dependencies]
 mr-core = { path = "crates/mr-core" }
 mr-parts = { path = "crates/mr-parts" }
+mr-yardsticks = { path = "crates/mr-yardsticks" }
 pollster = "1"
 wgpu = "30"
 
 [dependencies]
 mr-core.workspace = true
 mr-parts.workspace = true
+mr-yardsticks.workspace = true
 softbuffer = "0.4"
 winit = "0.30"

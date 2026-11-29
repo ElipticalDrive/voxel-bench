@@ -1,7 +1,7 @@
 //! The bench's command line.
 mod window;
 
-use std::{fs, path::Path, process::ExitCode};
+use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use mr_core::{Graph, Image, Options, Program, Screen};
 
@@ -10,11 +10,48 @@ const USAGE: &str = "usage:
   multirenderer run GRAPH [WxH] [OUT_DIR]      make one frame, save each output as OUT_DIR/NAME.ppm
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
   multirenderer fly GRAPH [WxH] [NODE]         a window showing the outputs live, flying NODE's pose
+  multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best
+  multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
+                                               the same for the spine written by hand, as an image
+                                               (gpu-compute: nothing read back, one wait for all)
+  NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size)
   --unfused (anywhere)                         compile with fusion off";
 
 /// Whether `--unfused` was given.
 fn unfused() -> bool {
     std::env::args().any(|a| a == "--unfused")
+}
+
+/// The `NODE.KNOB=VALUE` arguments.
+fn knobs() -> Result<Vec<(String, String, f64)>, String> {
+    std::env::args()
+        .skip(1)
+        .filter(|a| a.contains('='))
+        .map(|a| {
+            let (k, v) = a.split_once('=').unwrap();
+            let (node, knob) = k.split_once('.').ok_or(format!("`{a}` is not NODE.KNOB=VALUE"))?;
+            let v = v.parse().map_err(|_| format!("bad value in `{a}`"))?;
+            Ok((node.to_string(), knob.to_string(), v))
+        })
+        .collect()
+}
+
+/// Times `frame` after three unmeasured calls and prints the median and best per frame.
+fn time(what: &str, frames: usize, mut frame: impl FnMut()) {
+    (0..3).for_each(|_| frame());
+    let mut ms: Vec<f64> = (0..frames.max(1))
+        .map(|_| {
+            let t = Instant::now();
+            frame();
+            t.elapsed().as_secs_f64() * 1e3
+        })
+        .collect();
+    ms.sort_by(f64::total_cmp);
+    println!("{what}: median {:.3} ms, best {:.3} ms over {} frames", ms[ms.len() / 2], ms[0], ms.len());
+}
+
+fn frames(arg: Option<&String>) -> Result<usize, String> {
+    arg.map_or(Ok(100), |f| f.parse().map_err(|_| format!("bad frame count `{f}`")))
 }
 
 fn compile(path: &str) -> Result<(Graph, Program), String> {
@@ -29,6 +66,10 @@ fn compile(path: &str) -> Result<(Graph, Program), String> {
                 .join("\n")
         )
     })?;
+    let mut program = program;
+    for (node, knob, v) in knobs()? {
+        program.set_knob(&node, &knob, v)?;
+    }
     Ok((graph, program))
 }
 
@@ -76,13 +117,56 @@ fn run(args: &[String]) -> Result<(), String> {
             eprintln!("{}", window::KEYS);
             window::fly(&graph, program, screen(args.get(2))?, args.get(3).map(String::as_str))?;
         }
+        Some("time") if args.len() >= 2 => {
+            let s = screen(args.get(2))?;
+            let (_, mut program) = compile(&args[1])?;
+            let mut waits = 0;
+            time(&args[1], frames(args.get(3))?, || {
+                program.frame(s);
+                waits = program.waits();
+            });
+            println!("  {waits} device waits per frame; calls: {}", program.calls().join(" "));
+        }
+        Some("yardstick") if args.len() >= 2 => {
+            use mr_yardsticks::{GpuSpine, Grid, Pose, cpu_frame, image};
+            let (s, n) = (screen(args.get(2))?, frames(args.get(3))?);
+            let mut size = 32;
+            for (node, knob, v) in knobs()? {
+                match (node.as_str(), knob.as_str()) {
+                    ("world", "size") => size = v as i32,
+                    _ => return Err(format!("the yardstick has no knob `{node}.{knob}`")),
+                }
+            }
+            let (grid, mut colours) = (Grid::world(size), vec![]);
+            match args[1].as_str() {
+                "cpu" => time("yardstick cpu", n, || {
+                    cpu_frame(&grid, Pose::default(), s, 1000.0, &mut colours);
+                    image(s, &colours);
+                }),
+                "gpu" => {
+                    let g = GpuSpine::new(&grid, Pose::default(), s, 1000.0)?;
+                    time("yardstick gpu", n, || {
+                        g.frame(&mut colours);
+                        image(s, &colours);
+                    });
+                }
+                "gpu-compute" => {
+                    let g = GpuSpine::new(&grid, Pose::default(), s, 1000.0)?;
+                    g.compute_only(3);
+                    let t = Instant::now();
+                    g.compute_only(n);
+                    println!("yardstick gpu-compute: mean {:.3} ms over {n} frames", t.elapsed().as_secs_f64() * 1e3 / n as f64);
+                }
+                other => return Err(format!("no yardstick `{other}`")),
+            }
+        }
         _ => return Err(USAGE.into()),
     }
     Ok(())
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--unfused").collect();
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--unfused" && !a.contains('=')).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

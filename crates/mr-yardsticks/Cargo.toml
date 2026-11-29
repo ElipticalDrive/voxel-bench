@@ -1,0 +1,16 @@
+[package]
+name = "mr-yardsticks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mr-core.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+mr-parts.workspace = true

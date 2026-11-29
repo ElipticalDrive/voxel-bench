@@ -827,11 +827,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-yardsticks"
+version = "0.1.0"
+dependencies = [
+ "mr-core",
+ "mr-parts",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "multirenderer"
 version = "0.1.0"
 dependencies = [
  "mr-core",
  "mr-parts",
+ "mr-yardsticks",
  "softbuffer",
  "winit",
 ]
