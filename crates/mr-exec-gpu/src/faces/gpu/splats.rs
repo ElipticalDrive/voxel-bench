@@ -90,7 +90,7 @@ impl Splats {
         let pl = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("splat"), bind_group_layouts: &core.storages.layouts(&[Some(&layout0), Some(core.world.layout())]), immediate_size: 0 });
         let pipes = splat::ENTRIES.map(|e| compute(&pl, &module, if draw_only && e == "shade" { "decode" } else { e }));
         let points = core.gpu.storage("set points", list_cap as u64 * 16, wgpu::BufferUsages::STORAGE, || "`max_faces` (the face lists' capacity)".into());
-        let args = dev.create_buffer(&wgpu::BufferDescriptor { label: Some("splat args"), size: 16, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT, mapped_at_creation: false });
+        let args = core.gpu.storage("splat args", 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT, || "a fixed size (16 bytes)".into());
         let big = core.gpu.storage("big points", 4 + list_cap as u64 * 4, wgpu::BufferUsages::STORAGE, || "`max_faces` (the face lists' capacity)".into());
         Ok(Self {
             node: vec![node.to_string()],
