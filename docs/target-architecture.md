@@ -183,8 +183,10 @@ needed so far.
 - **◇** Work that creates work (a tile split into smaller tiles) is returned to the caller,
   which decides whether to call again.
 - Every node runs on the devices of the kernel it is in, and specifies only its API. A
-  component has an implementation for each device and API pairing it supports. (Splitting one
-  node's work over several devices is a possible later extension.)
+  component has an implementation for each device and API pairing it supports.
+- In a kernel of several devices, a node runs on any single one of them or is split across
+  several (screen tiles, ray batches, as designed before). Kernels of several devices may come
+  later than the rest.
 - **◇** A component declares itself entirely in data and its own code: adding one that uses
   existing types touches no other file. No other part of the program names a component.
 
@@ -204,6 +206,9 @@ needed so far.
 - Results are not graded pass or fail. They get a percentage scale of ideal-ness; everything in
   that range is valid, some further from ideal than others. The same scale admits algorithms
   that produce slight artifacts on purpose for gains elsewhere.
+- Ideal-ness is measured against the results of a reference renderer that is guaranteed
+  correct, together with a few judgements of speed, timing and consistency against a model of
+  the speed, timing and consistency requested.
 - An output read by a part that is fused and by one that is not stays fused where it is fused
   and is also written to a buffer for the other reader.
 - Existing compilers (`rustc`, the GPU driver) are used, and no compiler or JIT of our own is
@@ -211,7 +216,7 @@ needed so far.
 - **◇** To start, node functions are written in Rust and WGSL and our machinery generates the
   control around them, looking inside functions only when a measured gap demands it.
 - Builds are made for the user's machine and cached. **◇** A new build's ideal-ness is measured
-  against a trusted one and shown before it replaces it.
+  and shown before it replaces the old one.
 
 ### Kernels
 
@@ -339,8 +344,6 @@ document.
   element declaration, or where an optional function offers a raw layout.)
 - Do roles (storage, shading, and so on) have any behaviour, or only group components for
   people? (◇ only group.)
-- A kernel is pinned to one *set* of devices: is a set of more than one device (several GPUs
-  as one kernel) meant, and if so, how does a node in it run on all of them?
-- Against what is ideal-ness measured: the exact reference renderer's image, or also the same
-  graph unfused? (◇ the reference; unfused as a second number showing what fusion cost.)
+- Who states the requested speed, timing and consistency that ideal-ness is judged against,
+  and where? (◇ per graph, with defaults the user sets; edited on the graph like a knob.)
 - What is today's ray-walking node called once *kernel* means a control domain? (◇ `walk`.)
