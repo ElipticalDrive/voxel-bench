@@ -3,10 +3,16 @@
 //!
 //! ```text
 //! # comment
+//! kernel gpu = gpu
 //! node cam = some_camera x=1 y=2.5
+//! node prim = primary in gpu
 //! edge cam.camera -> prim.camera
 //! output image = shade.colour
 //! ```
+//!
+//! A kernel is a domain of separate control pinned to a set of devices: `kernel NAME = KIND`,
+//! the kinds being `cpu` and `gpu` (the host's). A node without `in KERNEL` is in the kernel
+//! `cpu`, which every graph has.
 //!
 //! Every edge carries its value within the frame; other timings come with the step that needs
 //! them.
@@ -16,6 +22,8 @@ pub struct NodeSpec {
     pub id: String,
     pub component: String,
     pub knobs: Vec<(String, f64)>,
+    /// The kernel driving it (`None`: `cpu`).
+    pub kernel: Option<String>,
 }
 
 /// One end of an edge: a node's port by name.
@@ -39,6 +47,8 @@ pub struct EdgeSpec {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Graph {
+    /// Kernels by name, with their kind.
+    pub kernels: Vec<(String, String)>,
     pub nodes: Vec<NodeSpec>,
     pub edges: Vec<EdgeSpec>,
     /// Named outputs of the system and the output ports they show.
@@ -66,7 +76,12 @@ impl Graph {
             }
             let words: Vec<&str> = l.split_whitespace().collect();
             match words.as_slice() {
-                ["node", id, "=", component, knobs @ ..] => {
+                ["kernel", name, "=", kind] => g.kernels.push((name.to_string(), kind.to_string())),
+                ["node", id, "=", component, rest @ ..] => {
+                    let (kernel, knobs) = match rest {
+                        ["in", k, knobs @ ..] => (Some(k.to_string()), knobs),
+                        _ => (None, rest),
+                    };
                     let mut ks = vec![];
                     for k in knobs {
                         let (n, v) = k
@@ -81,6 +96,7 @@ impl Graph {
                         id: id.to_string(),
                         component: component.to_string(),
                         knobs: ks,
+                        kernel,
                     });
                 }
                 ["edge", from, "->", to] => g.edges.push(EdgeSpec {
@@ -90,7 +106,7 @@ impl Graph {
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `node ID = COMPONENT [knob=value]...`, `edge A.out -> B.in` or `output NAME = A.out`"
+                        "line {line}: expected `kernel NAME = KIND`, `node ID = COMPONENT [in KERNEL] [knob=value]...`, `edge A.out -> B.in` or `output NAME = A.out`"
                     ));
                 }
             }

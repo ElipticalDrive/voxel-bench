@@ -1,9 +1,10 @@
 //! A ray query: asked along a ray, answers with the first hit.
 use std::sync::Arc;
 
-use mr_core::Ray;
+use mr_core::{GpuElement, Port, Ray};
 
-/// Where a ray first meets the world.
+/// Where a ray first meets the world. A hit's material is never 0 (empty): stored, a `Hit`
+/// with material 0 means nothing was hit ([`Hit::MISS`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     /// Distance along the ray, in units of its direction.
@@ -13,6 +14,40 @@ pub struct Hit {
     /// The outward normal of the face entered (all zero if the ray starts inside the cell).
     pub normal: [i8; 3],
     pub material: u16,
+}
+
+impl Hit {
+    pub const MISS: Hit = Hit { t: 0.0, cell: [0; 3], normal: [0; 3], material: 0 };
+}
+
+/// What WGSL code sees of a hit, and what a provider of `cast` defines:
+const WGSL: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32 }
+// A ray query provides: fn $self.cast(ray: Ray, tmax: f32) -> Hit (material 0: nothing hit)
+";
+
+impl GpuElement for Hit {
+    const WGSL_TYPE: &'static str = "Hit";
+    const WGSL_DECLS: &'static str = WGSL;
+    const WORDS: usize = 8;
+    fn write(&self, out: &mut Vec<u32>) {
+        out.push(self.t.to_bits());
+        out.extend(self.cell.map(|c| c as u32));
+        out.extend(self.normal.map(|n| n as i32 as u32));
+        out.push(self.material as u32);
+    }
+    fn read(w: &[u32]) -> Self {
+        Hit {
+            t: f32::from_bits(w[0]),
+            cell: [w[1] as i32, w[2] as i32, w[3] as i32],
+            normal: [w[4] as i32 as i8, w[5] as i32 as i8, w[6] as i32 as i8],
+            material: w[7] as u16,
+        }
+    }
+}
+
+/// A port carrying a ray query.
+pub fn port(name: &'static str) -> Port {
+    Port::of::<Value>(name).wgsl(WGSL)
 }
 
 pub trait RayQuery {

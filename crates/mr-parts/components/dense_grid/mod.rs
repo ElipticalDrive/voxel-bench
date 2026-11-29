@@ -5,7 +5,7 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume},
     world_changes::{self, Change},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Port, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 #[derive(Clone, Default)]
 struct Grid {
@@ -64,7 +64,26 @@ impl VoxelVolume for Grid {
     }
 }
 
-struct Node(Arc<Grid>);
+/// The volume's functions in WGSL. Bindings: min and size; one material per cell (as `u32`).
+const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read> $self.box: array<i32, 6>;
+@group(0) @binding($bind.1) var<storage, read> $self.cells: array<u32>;
+fn $self.bounds_min() -> vec3<i32> {
+    return vec3<i32>($self.box[0], $self.box[1], $self.box[2]);
+}
+fn $self.bounds_max() -> vec3<i32> {
+    return $self.bounds_min() + vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
+}
+fn $self.material(cell: vec3<i32>) -> u32 {
+    let size = vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
+    let l = cell - $self.bounds_min();
+    if (any(l < vec3<i32>(0)) || any(l >= size)) { return 0u; }
+    return $self.cells[(l.z * size.y + l.y) * size.x + l.x];
+}
+";
+
+/// The grid and a count of the updates that changed it.
+struct Node(Arc<Grid>, u64);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -72,6 +91,7 @@ impl DynNode for Node {
             0 => {
                 let changes: &world_changes::Value = io.input(0);
                 if !changes.is_empty() {
+                    self.1 += 1;
                     let grid = Arc::make_mut(&mut self.0);
                     // Grow once to hold the whole batch, not once per new extreme.
                     let solid = changes.iter().filter(|c| c.material != 0).map(|c| c.cell);
@@ -89,13 +109,21 @@ impl DynNode for Node {
             _ => io.put::<voxel_volume::Value>(0, self.0.clone()),
         }
     }
+    fn gpu_version(&self) -> u64 {
+        self.1
+    }
+    fn gpu_words(&self) -> Vec<Vec<u32>> {
+        let g = &self.0;
+        let header = g.min.iter().chain(&g.size).map(|&v| v as u32).collect();
+        vec![header, g.cells.iter().map(|&m| m as u32).collect()]
+    }
 }
 
 pub fn component() -> Component {
     Component {
         doc: "A dense box of cells, grown to hold every non-empty change.",
-        inputs: vec![Port::of::<world_changes::Value>("changes")],
-        outputs: vec![Port::of::<voxel_volume::Value>("volume")],
+        inputs: vec![world_changes::port("changes")],
+        outputs: vec![voxel_volume::port("volume")],
         knobs: vec![],
         functions: vec![
             FnDecl {
@@ -112,9 +140,10 @@ pub fn component() -> Component {
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
-                apis: vec!["scalar"],
+                apis: vec!["scalar", "wgsl"],
             },
         ],
-        new: |_| Box::new(Node(Arc::default())),
+        new: |_| Box::new(Node(Arc::default(), 0)),
+        wgsl: Some(WGSL),
     }
 }

@@ -6,7 +6,7 @@ use crate::edges::{
     ray_query::{self, Hit, RayQuery},
     voxel_volume,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Port, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// Where a ray enters the box `[lo, hi)` within `[0, tmax]`: `(t_in, t_out, axis entered)`,
 /// the axis `None` when it starts inside.
@@ -35,6 +35,9 @@ struct Walk(voxel_volume::Value);
 impl RayQuery for Walk {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
         let (lo, hi) = self.0.bounds();
+        if (0..3).any(|a| hi[a] <= lo[a]) {
+            return None;
+        }
         let (lof, hif) = (lo.map(|v| v as f32), hi.map(|v| v as f32));
         let (mut t, t_out, axis) = enter(ray, lof, hif, tmax)?;
         let (o, d) = (ray.origin, ray.dir);
@@ -73,6 +76,69 @@ impl RayQuery for Walk {
     }
 }
 
+/// The same walk in WGSL.
+const WGSL: &str = "
+fn $self.cast(ray: Ray, tmax: f32) -> Hit {
+    var miss: Hit;
+    let lo = $volume.bounds_min();
+    let hi = $volume.bounds_max();
+    if (any(hi <= lo)) { return miss; }
+    let lof = vec3<f32>(lo);
+    let hif = vec3<f32>(hi);
+    let o = ray.origin;
+    let d = ray.dir;
+    var t0 = 0.0;
+    var t1 = tmax;
+    var axis = -1;
+    for (var a = 0; a < 3; a++) {
+        if (d[a] == 0.0) {
+            if (o[a] < lof[a] || o[a] >= hif[a]) { return miss; }
+            continue;
+        }
+        let ta = (lof[a] - o[a]) / d[a];
+        let tb = (hif[a] - o[a]) / d[a];
+        let near = select(tb, ta, ta < tb);
+        let far = select(ta, tb, ta < tb);
+        if (near > t0) { t0 = near; axis = a; }
+        t1 = min(t1, far);
+    }
+    if (!(t0 <= t1)) { return miss; }
+    var t = t0;
+    let step = select(vec3<i32>(-1), vec3<i32>(1), d > vec3<f32>(0.0));
+    var cell: vec3<i32>;
+    var normal = vec3<i32>(0);
+    for (var a = 0; a < 3; a++) {
+        if (axis == a) {
+            cell[a] = select(hi[a] - 1, lo[a], step[a] > 0);
+            normal[a] = -step[a];
+        } else {
+            cell[a] = clamp(i32(floor(o[a] + d[a] * t)), lo[a], hi[a] - 1);
+        }
+    }
+    let limit = (hi.x - lo.x) + (hi.y - lo.y) + (hi.z - lo.z) + 1;
+    for (var i = 0; i < limit; i++) {
+        let m = $volume.material(cell);
+        if (m != 0u) {
+            return Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, m);
+        }
+        var best = -1;
+        var bt = 0.0;
+        for (var a = 0; a < 3; a++) {
+            if (d[a] != 0.0) {
+                let n = (f32(cell[a] + select(0, 1, step[a] > 0)) - o[a]) / d[a];
+                if (best < 0 || n < bt) { best = a; bt = n; }
+            }
+        }
+        t = bt;
+        cell[best] += step[best];
+        if (t > t1 || cell[best] < lo[best] || cell[best] >= hi[best]) { return miss; }
+        normal = vec3<i32>(0);
+        normal[best] = -step[best];
+    }
+    return miss;
+}
+";
+
 struct Node;
 
 impl DynNode for Node {
@@ -85,8 +151,8 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Steps cell by cell through the volume's bounds to the first non-empty cell.",
-        inputs: vec![Port::of::<voxel_volume::Value>("volume")],
-        outputs: vec![Port::of::<ray_query::Value>("query")],
+        inputs: vec![voxel_volume::port("volume")],
+        outputs: vec![ray_query::port("query")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "cast",
@@ -94,8 +160,9 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
         }],
         new: |_| Box::new(Node),
+        wgsl: Some(WGSL),
     }
 }

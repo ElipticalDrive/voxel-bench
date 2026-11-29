@@ -59,3 +59,15 @@ impl Screen {
         self.w as usize * self.h as usize
     }
 }
+
+impl crate::GpuElement for Rgb {
+    const WGSL_TYPE: &'static str = "Rgb";
+    const WGSL_DECLS: &'static str = "struct Rgb { r: f32, g: f32, b: f32 }\n";
+    const WORDS: usize = 3;
+    fn write(&self, out: &mut Vec<u32>) {
+        out.extend(self.map(f32::to_bits));
+    }
+    fn read(w: &[u32]) -> Self {
+        [0, 1, 2].map(|i| f32::from_bits(w[i]))
+    }
+}

@@ -1,0 +1,15 @@
+# The spine with its walk, primary rays and shading on the GPU; the camera, world and storage
+# on the CPU. The storage's open function is compiled into the GPU caller with its state.
+kernel gpu = gpu
+node cam = pinhole_camera
+node world = test_world
+node store = dense_grid
+node walk = dda in gpu
+node prim = primary in gpu
+node shade = face_shade in gpu
+edge world.changes -> store.changes
+edge store.volume -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+output image = shade.colour

@@ -6,7 +6,7 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume},
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Port, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 #[derive(Clone, Default)]
 struct Cells {
@@ -57,8 +57,8 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "A hash map of the non-empty cells.",
-        inputs: vec![Port::of::<world_changes::Value>("changes")],
-        outputs: vec![Port::of::<voxel_volume::Value>("volume")],
+        inputs: vec![world_changes::port("changes")],
+        outputs: vec![voxel_volume::port("volume")],
         knobs: vec![],
         functions: vec![
             FnDecl {
@@ -79,5 +79,6 @@ pub fn component() -> Component {
             },
         ],
         new: |_| Box::new(Node(Arc::default())),
+        wgsl: None,
     }
 }

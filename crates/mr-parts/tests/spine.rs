@@ -82,3 +82,50 @@ fn every_storage_and_walk_that_fits_matches_reference() {
         assert!(fitted >= 1, "nothing fits {node}");
     }
 }
+
+/// Every placement of the spine's nodes on the CPU and the GPU: each valid one matches the
+/// reference; an invalid one may only lack code for its device, carry a type with no stored
+/// form across devices, or ask for what the GPU does not run yet. Skipped, saying so, where no GPU can be opened.
+#[test]
+fn every_placement_matches_reference() {
+    if let Err(e) = mr_core::gpu::Gpu::get() {
+        eprintln!("SKIPPED: no GPU ({e})");
+        return;
+    }
+    let lib = mr_parts::library();
+    let mut spine = graph("spine.graph");
+    spine.kernels.push(("gpu".into(), "gpu".into()));
+    let n = spine.nodes.len();
+    let (mut valid, mut lacking) = (0, 0);
+    for mask in 0..1u32 << n {
+        let mut g = spine.clone();
+        for (i, node) in g.nodes.iter_mut().enumerate() {
+            node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
+        }
+        let on_gpu: Vec<&str> = g
+            .nodes
+            .iter()
+            .filter(|n| n.kernel.is_some())
+            .map(|n| n.id.as_str())
+            .collect();
+        match Program::compile(&g, &lib) {
+            Ok(_) => {
+                valid += 1;
+                assert_matches(&g, &format!("on the GPU: {on_gpu:?}"));
+            }
+            Err(errs) => {
+                lacking += 1;
+                for e in errs {
+                    assert!(
+                        e.reason.contains("has no `wgsl` code")
+                            || e.reason.contains("has no stored form to cross")
+                            || e.reason.starts_with("not yet on the GPU"),
+                        "on the GPU: {on_gpu:?}: {e}"
+                    );
+                }
+            }
+        }
+    }
+    eprintln!("{valid} placements valid and matching, {lacking} lacking code or a stored form");
+    assert!(valid >= 2);
+}

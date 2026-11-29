@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::edges::camera::{self, Camera};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Port, Ray, Screen, Vec3, Write, math};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Ray, Screen, Vec3, Write, math};
 
 struct Pinhole {
     eye: Vec3,
@@ -24,11 +24,33 @@ impl Camera for Pinhole {
     }
 }
 
-struct Node(camera::Value);
+/// The same, in WGSL; its one binding holds eye, forward, right, up and tan(fov / 2).
+const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read> $self.p: array<f32, 13>;
+fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
+    let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
+    let forward = vec3<f32>($self.p[3], $self.p[4], $self.p[5]);
+    let right = vec3<f32>($self.p[6], $self.p[7], $self.p[8]);
+    let up = vec3<f32>($self.p[9], $self.p[10], $self.p[11]);
+    let half = $self.p[12];
+    let aspect = f32(screen.x) / f32(screen.y);
+    let u = ((f32(px.x) + 0.5) / f32(screen.x) * 2.0 - 1.0) * half * aspect;
+    let v = (1.0 - (f32(px.y) + 0.5) / f32(screen.y) * 2.0) * half;
+    let dir = forward + (right * u + up * v);
+    return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
+}
+";
+
+struct Node(Arc<Pinhole>);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        io.put(0, self.0.clone());
+        io.put::<camera::Value>(0, self.0.clone());
+    }
+    fn gpu_words(&self) -> Vec<Vec<u32>> {
+        let p = &self.0;
+        let floats = [p.eye, p.forward, p.right, p.up].concat();
+        vec![floats.iter().chain([&p.half]).map(|f| f.to_bits()).collect()]
     }
 }
 
@@ -47,7 +69,7 @@ pub fn component() -> Component {
     Component {
         doc: "A pinhole camera looking from (x, y, z) at (tx, ty, tz); y is up.",
         inputs: vec![],
-        outputs: vec![Port::of::<camera::Value>("camera")],
+        outputs: vec![camera::port("camera")],
         knobs: vec![
             knob("x", -10.0, "eye x"),
             knob("y", 20.0, "eye y"),
@@ -63,8 +85,9 @@ pub fn component() -> Component {
             reads: vec![],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
         }],
         new,
+        wgsl: Some(WGSL),
     }
 }

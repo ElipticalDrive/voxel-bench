@@ -1,7 +1,7 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
-use mr_core::{Ray, Screen};
+use mr_core::{Port, Ray, Screen};
 
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left).
@@ -10,6 +10,12 @@ pub trait Camera {
 
 /// What a camera edge carries.
 pub type Value = Arc<dyn Camera + Send + Sync>;
+
+/// A port carrying a camera. In WGSL a camera provides
+/// `fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray`.
+pub fn port(name: &'static str) -> Port {
+    Port::of::<Value>(name).wgsl("// A camera provides: fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n")
+}
 
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]

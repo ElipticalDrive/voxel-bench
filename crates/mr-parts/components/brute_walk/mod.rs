@@ -6,7 +6,7 @@ use crate::edges::{
     ray_query::{self, Hit, RayQuery},
     voxel_volume,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Port, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 struct Cells(Vec<([i32; 3], u16)>);
 
@@ -66,8 +66,8 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: the nearest of every non-empty cell's box along the ray.",
-        inputs: vec![Port::of::<voxel_volume::Value>("volume")],
-        outputs: vec![Port::of::<ray_query::Value>("query")],
+        inputs: vec![voxel_volume::port("volume")],
+        outputs: vec![ray_query::port("query")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "cast",
@@ -78,5 +78,6 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |_| Box::new(Node),
+        wgsl: None,
     }
 }

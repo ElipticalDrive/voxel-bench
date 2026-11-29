@@ -21,6 +21,8 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.dependencies]
 mr-core = { path = "crates/mr-core" }
 mr-parts = { path = "crates/mr-parts" }
+pollster = "1"
+wgpu = "30"
 
 [dependencies]
 mr-core.workspace = true

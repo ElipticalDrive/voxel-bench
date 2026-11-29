@@ -1,17 +1,25 @@
-//! The compiler without fusion, on the CPU: checks a graph against what its parts declare,
-//! orders every node's functions from the facts they state, and runs them in the dynamic form
-//! with every output stored.
+//! The compiler without fusion: checks a graph against what its parts declare, orders every
+//! node's functions from the facts they state, places them on their kernels' devices, and runs
+//! them with every output stored.
 //!
 //! The order is the general rule: a function runs after the writers of what it reads (the
 //! producers of its inputs; within a node, the functions writing the state it reads). A cycle
 //! of such dependencies, which no timing breaks yet, makes the graph invalid.
-use std::collections::HashMap;
+//!
+//! Placement: a node's functions run on its kernel's device, in the API that device runs
+//! (`scalar` Rust on the CPU, `wgsl` on the GPU). An open function runs where its caller does,
+//! compiled into it, so its provider needs code for the caller's API; its state reaches the
+//! caller's device through the node's own words ([`crate::DynNode::gpu_words`]). A stored value
+//! read on another device than it was written on crosses through its type's stored form.
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::{
     Component, DynNode, Io, Knobs, Library, Screen, Value,
+    gpu::{self, Gpu, Pipeline},
     graph::{End, Graph},
     image::Image,
-    model::{Domain, Read, Write},
+    model::{Access, Domain, Out, Read, Write},
 };
 
 /// Why a graph cannot run, attached to the node or edge at fault.
@@ -27,9 +35,33 @@ impl std::fmt::Display for Invalid {
     }
 }
 
+/// The devices a kernel can be pinned to, and the API each runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Device {
+    Cpu,
+    Gpu,
+}
+
+impl Device {
+    fn api(self) -> &'static str {
+        match self {
+            Device::Cpu => "scalar",
+            Device::Gpu => "wgsl",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Device::Cpu => "the CPU",
+            Device::Gpu => "the GPU",
+        }
+    }
+}
+
 struct Node {
     id: String,
     decl: Component,
+    knobs: Knobs,
+    device: Device,
     dynamic: Box<dyn DynNode>,
     /// Per input, the slot of the output bound to it.
     bound: Vec<usize>,
@@ -40,14 +72,51 @@ struct Node {
 /// Shows a value as an image.
 type Show = fn(&Value) -> Image;
 
-/// A graph ready to run: nodes made, functions ordered, a slot for every output.
+/// What a slot holds this frame: the value on the CPU, its stored form on the GPU, or both.
+#[derive(Default)]
+struct Slot {
+    cpu: Option<Value>,
+    gpu: Option<wgpu::Buffer>,
+}
+
+/// What one binding of a GPU function is bound to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bind {
+    Screen,
+    /// A node's `$bind.K`.
+    State(usize, usize),
+    Input(usize),
+    Output(usize),
+}
+
+struct GpuFn {
+    pipeline: Pipeline,
+    binds: Vec<Bind>,
+}
+
+/// A node's bindings on the GPU and the version of its words they hold.
+#[derive(Default)]
+struct GpuState {
+    version: Option<u64>,
+    buffers: Vec<wgpu::Buffer>,
+}
+
+/// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
 pub struct Program {
     nodes: Vec<Node>,
     /// (node, function) in the order they run each frame.
     schedule: Vec<(usize, usize)>,
-    slots: Vec<Option<Value>>,
+    /// Open functions whose callable value someone on the CPU reads; the others are only
+    /// compiled into GPU callers.
+    host_open: HashSet<(usize, usize)>,
+    slots: Vec<Slot>,
+    /// Per slot, its port (for its stored form).
+    ports: Vec<crate::Port>,
     /// The system's outputs: name, slot, how to show it.
     outputs: Vec<(String, usize, Show)>,
+    gpu: Option<Arc<Gpu>>,
+    gpu_fns: HashMap<(usize, usize), GpuFn>,
+    gpu_states: Vec<GpuState>,
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
@@ -62,6 +131,23 @@ impl Program {
     /// or edge at fault.
     pub fn compile(graph: &Graph, lib: &Library) -> Result<Program, Vec<Invalid>> {
         let mut errors = vec![];
+        let mut kernels = HashMap::from([("cpu".to_string(), Device::Cpu)]);
+        for (name, kind) in &graph.kernels {
+            let device = match kind.as_str() {
+                "cpu" => Device::Cpu,
+                "gpu" => Device::Gpu,
+                _ => {
+                    errors.push(invalid(
+                        name,
+                        format!("no kind of kernel `{kind}` (there are: cpu, gpu)"),
+                    ));
+                    continue;
+                }
+            };
+            if kernels.insert(name.clone(), device).is_some() {
+                errors.push(invalid(name, "a second kernel with this name"));
+            }
+        }
         let mut nodes: Vec<Node> = vec![];
         let mut slot_count = 0;
         for spec in &graph.nodes {
@@ -86,6 +172,11 @@ impl Program {
                 ));
                 continue;
             }
+            let kernel = spec.kernel.as_deref().unwrap_or("cpu");
+            let Some(&device) = kernels.get(kernel) else {
+                errors.push(invalid(&spec.id, format!("no kernel `{kernel}`")));
+                continue;
+            };
             let mut knobs = Knobs {
                 values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(),
             };
@@ -105,6 +196,8 @@ impl Program {
             nodes.push(Node {
                 id: spec.id.clone(),
                 decl,
+                knobs,
+                device,
                 dynamic,
                 bound,
                 slots,
@@ -154,6 +247,11 @@ impl Program {
                 }
             }
         }
+        let ports: Vec<crate::Port> = nodes
+            .iter()
+            .flat_map(|n| n.decl.outputs.iter().cloned())
+            .collect();
+        let writer = writers(&nodes);
 
         let mut outputs = vec![];
         for (name, e) in &graph.outputs {
@@ -164,6 +262,16 @@ impl Program {
                         Some(o) => outputs.push((name.clone(), nodes[n].slots[p], o.image)),
                         None => errors.push(invalid(e, format!("mismatched types: output `{name}` is an image, and nothing shows {} as one", port.ty_name))),
                     }
+                    if nodes[n].device != Device::Cpu && port.stored.is_none() {
+                        errors.push(invalid(
+                            e,
+                            format!(
+                                "output `{name}` is on {} and {} has no stored form to bring it back",
+                                nodes[n].device.name(),
+                                port.ty_name
+                            ),
+                        ));
+                    }
                 }
                 Err(err) => errors.push(err),
             }
@@ -172,12 +280,53 @@ impl Program {
             return Err(errors);
         }
 
-        let schedule = order(&nodes)?;
+        let host_open = place(&nodes, &writer, &mut errors);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let schedule = order(&nodes, &writer)?;
+
+        let mut gpu_fns = HashMap::new();
+        let gpu = if nodes.iter().any(|n| n.device == Device::Gpu) {
+            let gpu = Gpu::get().map_err(|e| vec![invalid("gpu", e)])?;
+            for &(n, f) in &schedule {
+                let node = &nodes[n];
+                if node.device == Device::Gpu && node.decl.functions[f].domain != Domain::Open {
+                    match shader(&nodes, &writer, &ports, n, f) {
+                        Ok((src, binds)) => {
+                            let writable: Vec<bool> =
+                                binds.iter().map(|b| matches!(b, Bind::Output(_))).collect();
+                            match gpu.pipeline(&src, &writable) {
+                                Ok(pipeline) => {
+                                    gpu_fns.insert((n, f), GpuFn { pipeline, binds });
+                                }
+                                Err(e) => errors.push(invalid(
+                                    format!("{}.{}", node.id, node.decl.functions[f].name),
+                                    format!("its WGSL does not build: {e}\n{src}"),
+                                )),
+                            }
+                        }
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            Some(gpu)
+        } else {
+            None
+        };
+        if !errors.is_empty() {
+            return Err(errors);
+        }
         Ok(Program {
+            gpu_states: (0..nodes.len()).map(|_| GpuState::default()).collect(),
             nodes,
             schedule,
-            slots: (0..slot_count).map(|_| None).collect(),
+            host_open,
+            slots: (0..slot_count).map(|_| Slot::default()).collect(),
+            ports,
             outputs,
+            gpu,
+            gpu_fns,
         })
     }
 
@@ -185,40 +334,136 @@ impl Program {
     pub fn frame(&mut self, screen: Screen) -> Vec<(String, Image)> {
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
-        self.slots.iter_mut().for_each(|s| *s = None);
-        for &(n, f) in &self.schedule {
-            let node = &mut self.nodes[n];
-            let mut io = Io {
-                inputs: node.bound.iter().map(|&s| self.slots[s].as_ref()).collect(),
-                outputs: (0..node.slots.len()).map(|_| None).collect(),
-                screen,
-            };
-            node.dynamic.call(f, &mut io);
-            for (p, v) in io.outputs.into_iter().enumerate() {
-                if let Some(v) = v {
-                    assert!(
-                        node.decl.functions[f].writes_output(p),
-                        "{} wrote output {p}, which `{}` does not declare",
-                        node.id,
-                        node.decl.functions[f].name
-                    );
-                    self.slots[node.slots[p]] = Some(v);
+        self.slots.iter_mut().for_each(|s| *s = Slot::default());
+        for i in 0..self.schedule.len() {
+            let (n, f) = self.schedule[i];
+            let decl = &self.nodes[n].decl.functions[f];
+            if decl.domain == Domain::Open {
+                if self.host_open.contains(&(n, f)) {
+                    self.host_call(n, f, screen);
                 }
+            } else if self.nodes[n].device == Device::Cpu {
+                for r in decl.reads.clone() {
+                    if let Read::Input { input, how } = r
+                        && how != Access::Calls
+                    {
+                        self.bring_to_cpu(self.nodes[n].bound[input], screen);
+                    }
+                }
+                self.host_call(n, f, screen);
+            } else {
+                self.gpu_call(n, f, screen);
             }
         }
-        self.outputs
-            .iter()
+        let outputs: Vec<(String, usize, Show)> = self.outputs.clone();
+        outputs
+            .into_iter()
             .map(|(name, slot, show)| {
-                (
-                    name.clone(),
-                    show(
-                        self.slots[*slot]
-                            .as_ref()
-                            .expect("an output was not produced"),
-                    ),
-                )
+                self.bring_to_cpu(slot, screen);
+                let value = self.slots[slot]
+                    .cpu
+                    .as_ref()
+                    .expect("an output was not produced");
+                (name, show(value))
             })
             .collect()
+    }
+
+    fn host_call(&mut self, n: usize, f: usize, screen: Screen) {
+        let node = &mut self.nodes[n];
+        let mut io = Io {
+            inputs: node
+                .bound
+                .iter()
+                .map(|&s| self.slots[s].cpu.as_ref())
+                .collect(),
+            outputs: (0..node.slots.len()).map(|_| None).collect(),
+            screen,
+        };
+        node.dynamic.call(f, &mut io);
+        for (p, v) in io.outputs.into_iter().enumerate() {
+            if let Some(v) = v {
+                assert!(
+                    node.decl.functions[f].writes_output(p),
+                    "{} wrote output {p}, which `{}` does not declare",
+                    node.id,
+                    node.decl.functions[f].name
+                );
+                self.slots[node.slots[p]].cpu = Some(v);
+            }
+        }
+    }
+
+    /// Brings the value in `slot` to the CPU if it is only on the GPU.
+    fn bring_to_cpu(&mut self, slot: usize, screen: Screen) {
+        if self.slots[slot].cpu.is_some() {
+            return;
+        }
+        let stored = self.ports[slot]
+            .stored
+            .expect("placement checked crossings");
+        let buf = self.slots[slot]
+            .gpu
+            .as_ref()
+            .expect("a value was not produced");
+        let words = self
+            .gpu
+            .as_ref()
+            .unwrap()
+            .download(buf, screen.pixels() * stored.words);
+        self.slots[slot].cpu = Some((stored.download)(&words, screen));
+    }
+
+    fn gpu_call(&mut self, n: usize, f: usize, screen: Screen) {
+        let gpu = self.gpu.clone().expect("a GPU node without a GPU");
+        let binds = self.gpu_fns[&(n, f)].binds.clone();
+        let mut out = None;
+        let mut owned = vec![];
+        for b in &binds {
+            owned.push(match *b {
+                Bind::Screen => gpu.upload(&[screen.w, screen.h]),
+                Bind::State(m, k) => {
+                    let version = self.nodes[m].dynamic.gpu_version();
+                    let state = &mut self.gpu_states[m];
+                    if state.version != Some(version) {
+                        state.buffers = self.nodes[m]
+                            .dynamic
+                            .gpu_words()
+                            .iter()
+                            .map(|w| gpu.upload(w))
+                            .collect();
+                        state.version = Some(version);
+                    }
+                    state.buffers.get(k).cloned().unwrap_or_else(|| {
+                        panic!("{} gives no words for its `$bind.{k}`", self.nodes[m].id)
+                    })
+                }
+                Bind::Input(slot) => {
+                    if self.slots[slot].gpu.is_none() {
+                        let stored = self.ports[slot]
+                            .stored
+                            .expect("placement checked crossings");
+                        let value = self.slots[slot]
+                            .cpu
+                            .as_ref()
+                            .expect("a value was not produced");
+                        self.slots[slot].gpu = Some(gpu.upload(&(stored.upload)(value)));
+                    }
+                    self.slots[slot].gpu.clone().unwrap()
+                }
+                Bind::Output(slot) => {
+                    let words = self.ports[slot].stored.expect("checked").words;
+                    let buf = gpu.output(screen.pixels() * words);
+                    out = Some((slot, buf.clone()));
+                    buf
+                }
+            });
+        }
+        let refs: Vec<&wgpu::Buffer> = owned.iter().collect();
+        gpu.dispatch(&self.gpu_fns[&(n, f)].pipeline, &refs, screen);
+        if let Some((slot, buf)) = out {
+            self.slots[slot].gpu = Some(buf);
+        }
     }
 }
 
@@ -246,6 +491,240 @@ fn find(nodes: &[Node], e: &End, outputs: bool) -> Result<(usize, usize), Invali
         )
     })?;
     Ok((n, p))
+}
+
+/// Per slot, the (node, function) writing it.
+fn writers(nodes: &[Node]) -> HashMap<usize, (usize, usize)> {
+    nodes
+        .iter()
+        .enumerate()
+        .flat_map(|(n, node)| {
+            node.slots.iter().enumerate().map(move |(p, &s)| {
+                let f = node.decl.functions.iter().position(|f| f.writes_output(p));
+                (s, (n, f.expect("checked: one writer per output")))
+            })
+        })
+        .collect()
+}
+
+/// How function `f` of `node` writes output `port`.
+fn out_kind(node: &Node, f: usize, port: usize) -> Out {
+    node.decl.functions[f]
+        .writes
+        .iter()
+        .find_map(|w| match w {
+            Write::Output { port: p, how } if *p == port => Some(*how),
+            _ => None,
+        })
+        .expect("the writer writes it")
+}
+
+/// Checks that every function has code for the device it runs on and that every value read on
+/// another device can cross; returns the open functions whose callable value the CPU reads.
+fn place(
+    nodes: &[Node],
+    writer: &HashMap<usize, (usize, usize)>,
+    errors: &mut Vec<Invalid>,
+) -> HashSet<(usize, usize)> {
+    let name = |n: usize, f: usize| format!("{}.{}", nodes[n].id, nodes[n].decl.functions[f].name);
+    let mut host_open = HashSet::new();
+    // (node, function, device it runs on) still to visit: every non-open function, then the
+    // open functions they call, on their callers' devices.
+    let mut todo: Vec<(usize, usize, Device)> = vec![];
+    for (n, node) in nodes.iter().enumerate() {
+        for (f, decl) in node.decl.functions.iter().enumerate() {
+            if decl.domain != Domain::Open {
+                todo.push((n, f, node.device));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    while let Some((n, f, device)) = todo.pop() {
+        if !seen.insert((n, f, device)) {
+            continue;
+        }
+        let node = &nodes[n];
+        let decl = &node.decl.functions[f];
+        let api = device.api();
+        if !decl.apis.contains(&api) || (device == Device::Gpu && node.decl.wgsl.is_none()) {
+            errors.push(invalid(
+                name(n, f),
+                format!("runs on {} and has no `{api}` code", device.name()),
+            ));
+            continue;
+        }
+        if device == Device::Cpu && decl.domain == Domain::Open {
+            host_open.insert((n, f));
+        }
+        if device == Device::Gpu && decl.domain != Domain::Open {
+            let one_output = decl.writes.len() == 1
+                && matches!(decl.writes[0], Write::Output { how: Out::One, .. });
+            if decl.domain != Domain::Screen || !one_output || decl.reads_state() {
+                errors.push(invalid(
+                    name(n, f),
+                    "not yet on the GPU: only screen functions writing one value per pixel and reading no state",
+                ));
+                continue;
+            }
+            let Write::Output { port, .. } = decl.writes[0] else {
+                unreachable!()
+            };
+            if node.decl.outputs[port].stored.is_none() {
+                errors.push(invalid(
+                    name(n, f),
+                    format!(
+                        "its output {} has no stored form on the GPU",
+                        node.decl.outputs[port].ty_name
+                    ),
+                ));
+            }
+        }
+        for r in &decl.reads {
+            let Read::Input { input, how } = *r else {
+                continue;
+            };
+            let slot = node.bound[input];
+            let (p, g) = writer[&slot];
+            let port = nodes[p].slots.iter().position(|&s| s == slot).unwrap();
+            let callable = out_kind(&nodes[p], g, port) == Out::Callable;
+            let at = format!("{}.{}", node.id, node.decl.inputs[input].name);
+            match (how, callable) {
+                (Access::Calls, true) => todo.push((p, g, device)),
+                (Access::Calls, false) => errors.push(invalid(
+                    at,
+                    "is called, and what is bound to it is stored, not open",
+                )),
+                (_, true) => errors.push(invalid(
+                    at,
+                    "is read as stored, and what is bound to it is open",
+                )),
+                (_, false) => {
+                    let stored = node.decl.inputs[input].stored.is_some();
+                    if device == Device::Gpu && how != Access::AtOwn {
+                        errors.push(invalid(at, "not yet on the GPU: reading an input other than at the call's own index"));
+                    } else if (device == Device::Gpu || nodes[p].device != device) && !stored {
+                        errors.push(invalid(
+                            at,
+                            format!(
+                                "{} is written on {}, read on {}, and has no stored form to cross",
+                                node.decl.inputs[input].ty_name,
+                                nodes[p].device.name(),
+                                device.name()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    host_open
+}
+
+/// The WGSL of GPU function `f` of node `n`: its node's code and every open function it calls,
+/// compiled in, around a generated entry over the screen. Returns it with its bindings.
+fn shader(
+    nodes: &[Node],
+    writer: &HashMap<usize, (usize, usize)>,
+    ports: &[crate::Port],
+    n: usize,
+    f: usize,
+) -> Result<(String, Vec<Bind>), Invalid> {
+    let mut binds = vec![];
+    let mut decls: Vec<&str> = vec![];
+    let mut code = String::new();
+    let mut todo = vec![n];
+    let mut included = HashSet::new();
+    while let Some(m) = todo.pop() {
+        if !included.insert(m) {
+            continue;
+        }
+        let node = &nodes[m];
+        for p in node.decl.inputs.iter().chain(&node.decl.outputs) {
+            if !decls.contains(&p.wgsl) {
+                decls.push(p.wgsl);
+            }
+        }
+        let src = node.decl.wgsl.expect("placement checked");
+        let text = gpu::rewrite(src, |head, name| match head {
+            "self" => Ok(format!("n{m}_{name}")),
+            "bind" => {
+                let k: usize = name
+                    .parse()
+                    .map_err(|_| format!("`$bind.{name}` is not a number"))?;
+                let b = Bind::State(m, k);
+                let i = binds.iter().position(|x| *x == b).unwrap_or_else(|| {
+                    binds.push(b);
+                    binds.len() - 1
+                });
+                Ok(i.to_string())
+            }
+            "knob" => node
+                .knobs
+                .values
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| format!("({v:?})"))
+                .ok_or(format!("no knob `{name}`")),
+            port => {
+                let i = node
+                    .decl
+                    .inputs
+                    .iter()
+                    .position(|p| p.name == port)
+                    .ok_or(format!("`${port}` is no input"))?;
+                let (p, _) = writer[&node.bound[i]];
+                todo.push(p);
+                Ok(format!("n{p}_{name}"))
+            }
+        })
+        .map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        code.push_str(&text);
+        code.push('\n');
+    }
+    let node = &nodes[n];
+    let decl = &node.decl.functions[f];
+    let mut entry = String::new();
+    let bind = |b: Bind, binds: &mut Vec<Bind>| {
+        binds.push(b);
+        binds.len() - 1
+    };
+    let s = bind(Bind::Screen, &mut binds);
+    entry += &format!("@group(0) @binding({s}) var<storage, read> sys_screen: vec2<u32>;\n");
+    let mut args = String::new();
+    for (j, r) in decl.reads.iter().enumerate() {
+        if let Read::Input {
+            input,
+            how: Access::AtOwn,
+        } = *r
+        {
+            let slot = node.bound[input];
+            let element = ports[slot].stored.expect("placement checked").element;
+            let b = bind(Bind::Input(slot), &mut binds);
+            entry += &format!(
+                "@group(0) @binding({b}) var<storage, read> sys_in{j}: array<{element}>;\n"
+            );
+            args += &format!(", sys_in{j}[i]");
+        }
+    }
+    let Write::Output { port, .. } = decl.writes[0] else {
+        unreachable!("placement checked")
+    };
+    let slot = node.slots[port];
+    let element = ports[slot].stored.expect("placement checked").element;
+    let o = bind(Bind::Output(slot), &mut binds);
+    entry += &format!(
+        "@group(0) @binding({o}) var<storage, read_write> sys_out: array<{element}>;\n\
+         @compute @workgroup_size(8, 8)\n\
+         fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
+         \x20   let screen = sys_screen;\n\
+         \x20   if (g.x >= screen.x || g.y >= screen.y) {{ return; }}\n\
+         \x20   let i = g.y * screen.x + g.x;\n\
+         \x20   sys_out[i] = n{n}_{}(g.xy, screen{args});\n\
+         }}\n",
+        decl.name
+    );
+    let src = format!("{}{}\n{code}\n{entry}", gpu::PRELUDE, decls.concat());
+    Ok((src, binds))
 }
 
 /// What a component must say of itself for the system to drive it.
@@ -293,7 +772,10 @@ fn check_declaration(c: &Component) -> Result<(), String> {
 }
 
 /// Orders every (node, function) after the writers of what it reads; graph order breaks ties.
-fn order(nodes: &[Node]) -> Result<Vec<(usize, usize)>, Vec<Invalid>> {
+fn order(
+    nodes: &[Node],
+    writer_of_slot: &HashMap<usize, (usize, usize)>,
+) -> Result<Vec<(usize, usize)>, Vec<Invalid>> {
     let mut ids = vec![];
     let mut index = HashMap::new();
     for (n, node) in nodes.iter().enumerate() {
@@ -302,25 +784,6 @@ fn order(nodes: &[Node]) -> Result<Vec<(usize, usize)>, Vec<Invalid>> {
             ids.push((n, f));
         }
     }
-    let writer_of_slot: HashMap<usize, (usize, usize)> = nodes
-        .iter()
-        .enumerate()
-        .flat_map(|(n, node)| {
-            node.slots.iter().enumerate().map(move |(p, &s)| {
-                (
-                    s,
-                    (
-                        n,
-                        node.decl
-                            .functions
-                            .iter()
-                            .position(|f| f.writes_output(p))
-                            .unwrap(),
-                    ),
-                )
-            })
-        })
-        .collect();
     let mut after: Vec<Vec<usize>> = vec![vec![]; ids.len()];
     for (n, node) in nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
@@ -421,6 +884,7 @@ mod tests {
                 apis: vec!["scalar"],
             }],
             new: |_| Box::new(Num(0)),
+            wgsl: None,
         }
     }
 

@@ -260,6 +260,10 @@ coprocessor.
   simply refuse something ("you can't do that here").
 - **◇** A graph says which kernel drives which nodes, the compiler places control accordingly,
   and no node knows which kernel drives it.
+- **◇** An open function runs where its caller runs, compiled into it, whatever kernel its node
+  is in: its component needs code for the caller's API, and the state it reads reaches the
+  caller's device in a form the component itself gives (its layout stays private). Stored
+  values cross devices through their type's stored form.
 
 ## Speed
 

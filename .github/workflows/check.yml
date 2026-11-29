@@ -1,6 +1,7 @@
 # scripts/check.py on every push: builds, clippy and tests (the binding tests among them)
 # without warnings, and the Windows cross-checks. The toolchain is the one
-# `rust-toolchain.toml` pins (rustup installs it, with its components and targets).
+# `rust-toolchain.toml` pins (rustup installs it, with its components and targets). Mesa's
+# software Vulkan driver (lavapipe) stands in for a GPU, so the GPU placements are tested.
 name: check
 on:
   push:
@@ -10,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
       - run: python3 scripts/check.py all

@@ -10,13 +10,18 @@ pub type Value = Box<dyn Any + Send + Sync>;
 
 /// An input or output of a component. Two ports match when they carry the same Rust type; each
 /// edge type defines the carried type of its values (an `Arc` of a trait object for a type of
-/// open functions, a stored form for a grid or a set of items).
+/// open functions, a stored form for a grid or a set of items). Edge types give constructors
+/// that also say what WGSL code needs of the type ([`Port::wgsl`], [`Port::stored`]).
 #[derive(Clone, Debug)]
 pub struct Port {
     pub name: &'static str,
     pub ty: TypeId,
     /// The carried type's name, for diagnostics.
     pub ty_name: &'static str,
+    /// WGSL declarations (structs) code using values of this type needs.
+    pub wgsl: &'static str,
+    /// The type's stored form on a GPU, if it has one: how values cross between devices.
+    pub stored: Option<Stored>,
 }
 
 impl Port {
@@ -25,8 +30,42 @@ impl Port {
             name,
             ty: TypeId::of::<T>(),
             ty_name: std::any::type_name::<T>(),
+            wgsl: "",
+            stored: None,
         }
     }
+    pub fn wgsl(mut self, decls: &'static str) -> Port {
+        self.wgsl = decls;
+        self
+    }
+    pub fn stored(mut self, stored: Stored) -> Port {
+        self.wgsl = stored.decls;
+        self.stored = Some(stored);
+        self
+    }
+}
+
+/// A value type with a fixed layout on a GPU: a WGSL type of `WORDS` 32-bit words.
+pub trait GpuElement: Sized + Send + Sync + 'static {
+    /// Its WGSL type's name.
+    const WGSL_TYPE: &'static str;
+    /// The WGSL declarations its type needs (empty for a built-in type).
+    const WGSL_DECLS: &'static str;
+    const WORDS: usize;
+    fn write(&self, out: &mut Vec<u32>);
+    fn read(words: &[u32]) -> Self;
+}
+
+/// How values of a stored type cross between devices: an array of one WGSL element per index,
+/// written once per type (a generic type writes it once for all its parameters).
+#[derive(Clone, Copy, Debug)]
+pub struct Stored {
+    /// The element's WGSL type.
+    pub element: &'static str,
+    pub decls: &'static str,
+    pub words: usize,
+    pub upload: fn(&Value) -> Vec<u32>,
+    pub download: fn(&[u32], Screen) -> Value,
 }
 
 /// A knob of a component: a number set in the graph, with its default.
@@ -144,6 +183,9 @@ pub struct Component {
     pub functions: Vec<FnDecl>,
     /// Makes a node in the dynamic form.
     pub new: fn(&Knobs) -> Box<dyn DynNode>,
+    /// The WGSL code of the functions whose `apis` hold `"wgsl"`, in the form
+    /// [`crate::gpu`] describes.
+    pub wgsl: Option<&'static str>,
 }
 
 /// A node in the dynamic form: its inputs read through the system and every output stored. It
@@ -151,6 +193,15 @@ pub struct Component {
 /// [`Component::functions`], when and as often as it decides.
 pub trait DynNode: Send {
     fn call(&mut self, function: usize, io: &mut Io);
+    /// For the node's WGSL code: a number that changes whenever [`DynNode::gpu_words`] would.
+    fn gpu_version(&self) -> u64 {
+        0
+    }
+    /// For the node's WGSL code: the contents of its bindings `$bind.0`, `$bind.1`, ..., from
+    /// the node's state where it lives (its layout is the component's own business).
+    fn gpu_words(&self) -> Vec<Vec<u32>> {
+        vec![]
+    }
 }
 
 /// What a call sees: the values bound to its inputs, places for its outputs, the frame size.

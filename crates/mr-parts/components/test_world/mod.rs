@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::edges::world_changes::{self, Change};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Port, Read, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
 struct Node {
     size: i32,
@@ -55,7 +55,7 @@ pub fn component() -> Component {
     Component {
         doc: "A floor of size x size cells, three pillars, a ball and an overhang; materials 1-5.",
         inputs: vec![],
-        outputs: vec![Port::of::<world_changes::Value>("changes")],
+        outputs: vec![world_changes::port("changes")],
         knobs: vec![KnobDecl { name: "size", default: 32.0, doc: "edge of the floor, cells (at least 10)" }],
         functions: vec![FnDecl {
             name: "changes",
@@ -66,5 +66,6 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k: &Knobs| Box::new(Node { size: (k.get("size") as i32).max(10), sent: false }),
+        wgsl: None,
     }
 }
