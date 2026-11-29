@@ -26,12 +26,14 @@ impl Graph {
         let gpu = |n: &Node| dev(n) == Kind::Gpu;
         if hits.role == Role::Draw {
             let src = self.nodes.get(hits.inputs.get("faces")?)?;
+            // The CPU rasteriser's frame shaded on a GPU.
+            let cpu_raster = if gpu(shading) { &CPU_DRAWN } else { &CPU_RASTER };
             return match (src.role, src.component.as_str()) {
                 (Role::Visibility, "quadtree" | "cluster") if gpu(hits) => {
                     Some(if gpu(src) { &GPU_SAMPLER } else { &CPU_SAMPLER })
                 }
                 // CPU discovery drawn by the CPU rasteriser.
-                (Role::Visibility, "quadtree" | "cluster") if !gpu(src) => Some(&CPU_RASTER),
+                (Role::Visibility, "quadtree" | "cluster") if !gpu(src) => Some(cpu_raster),
                 // A culling over discovery's set (which it passes on whole): GPU discovery's,
                 // or CPU discovery's drawn on the GPU.
                 (Role::Visibility, "faces")
@@ -46,10 +48,10 @@ impl Graph {
                     }
                 }
                 (Role::Visibility, "faces") => {
-                    Some(if gpu(hits) { &GPU_MESHING } else { &CPU_RASTER })
+                    Some(if gpu(hits) { &GPU_MESHING } else { cpu_raster })
                 }
                 // A drawer reading the geometry's faces unculled.
-                (Role::Geometry, _) => Some(if gpu(hits) { &GPU_MESHING } else { &CPU_RASTER }),
+                (Role::Geometry, _) => Some(if gpu(hits) { &GPU_MESHING } else { cpu_raster }),
                 _ => None,
             };
         }

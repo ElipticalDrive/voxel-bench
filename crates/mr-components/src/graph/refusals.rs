@@ -232,11 +232,13 @@ mod tests {
             // discover-cpu with its drawer moved to the CPU, and CPU graphs whose drawer moved
             // to a GPU: the other executor's shape (cross-device graphs).
             // A CPU graph with a node placed on a GPU runs on the GPU executor (2026-11-28):
-            // 9 -> 8.
-            (Why::OtherExecutor, 8),
+            // 9 -> 8. The CPU rasteriser's frame shaded on a GPU (region `CPU_DRAWN`,
+            // 2026-11-29): 8 -> 2 (left: a GPU culling feeding the CPU drawer).
+            (Why::OtherExecutor, 2),
             // Meshes (`composite`) in the ray-query caster (2026-11-28): 5 -> 3; meshes in
-            // GPU discovery's drawer (2026-11-28): 3 -> 1.
-            (Why::Role, 1),
+            // GPU discovery's drawer (2026-11-28): 3 -> 1. raster-gpu with its drawer moved to
+            // the CPU reaches `CPU_DRAWN`, which draws no meshes (2026-11-29): 1 -> 2.
+            (Why::Role, 2),
             // The GPU rasteriser's culling placed on the CPU (2026-11-28): 11 -> 10. The shading
             // on the CPU over a GPU drawer's, splats' or CPU discovery drawer's hit records
             // read back (2026-11-28): 10 -> 1. The splat region builds a CPU culling

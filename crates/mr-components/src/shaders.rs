@@ -297,6 +297,9 @@ impl Walks {
 
     /// Kernel `k` and what it walks or traces, for logs (`refloor over bricks`).
     pub fn label(&self, k: usize) -> String {
+        if k == Self::NO_RAYS {
+            return "none".into();
+        }
         let ki = &self.kernels[k];
         let over = ki.storage.map_or_else(
             || {

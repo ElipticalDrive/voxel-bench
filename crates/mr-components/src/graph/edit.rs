@@ -912,7 +912,7 @@ mod tests {
     /// (`Builds::declared`): exactly what the shading node of the region's file may be.
     #[test]
     fn declared_shadings_are_the_choices() {
-        assert_eq!(SHIPPED.len(), REGIONS.len());
+        assert_eq!(SHIPPED.len() + UNSHIPPED.len(), REGIONS.len());
         for (name, _) in SHIPPED {
             let g = shipped(name).unwrap();
             let b = g.region().unwrap();
@@ -1053,14 +1053,27 @@ mod tests {
         });
     }
 
-    /// Every region has one shipped file, whose graph it builds; the files' keys are pinned
-    /// (the files are the source: a changed key is a changed default); the directory holds no
-    /// file the binary lacks.
+    /// The regions with no shipped file of their own: a graph cut across devices, reached by
+    /// an edit of a file (`CpuDrawn`: raster-cpu with its shading moved to a GPU).
+    const UNSHIPPED: &[(crate::graph::RegionId, &str, &str)] =
+        &[(crate::graph::RegionId::CpuDrawn, "raster-cpu", r#"{ node = "shading", device = "gpu" }"#)];
+
+    /// Every region but the [`UNSHIPPED`] ones has one shipped file, whose graph it builds;
+    /// those are reached by their edit of a file; the files' keys are pinned (the files are
+    /// the source: a changed key is a changed default); the directory holds no file the
+    /// binary lacks.
     #[test]
     fn shipped_files_are_the_regions() {
-        assert_eq!(SHIPPED.len(), REGIONS.len());
+        assert_eq!(SHIPPED.len() + UNSHIPPED.len(), REGIONS.len());
+        for (id, name, edit) in UNSHIPPED {
+            let t: toml::Table = toml::from_str(&format!("e = {edit}")).unwrap();
+            let change: Change = t["e"].clone().try_into().unwrap();
+            let g = shipped(name).unwrap().with_edits(&[change]).unwrap();
+            assert_eq!(g.region().map(|r| r.id), Some(*id), "{name} [{edit}]");
+            g.accept().unwrap_or_else(|e| panic!("{name} [{edit}]: {e}"));
+        }
         let mut keys = vec![];
-        for b in REGIONS {
+        for b in REGIONS.iter().filter(|b| !UNSHIPPED.iter().any(|(id, ..)| *id == b.id)) {
             let mut of = SHIPPED
                 .iter()
                 .filter(|(n, _)| shipped(n).unwrap().region().map(|r| r.id) == Some(b.id));

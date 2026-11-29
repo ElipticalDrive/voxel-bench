@@ -406,7 +406,7 @@ pub(crate) fn far_passes<R>(g: &graph::Checked, slot: usize, node: impl Fn(Role,
 /// One GPU slot's executor: its core, a region and its nodes' passes in frame order (static
 /// dispatch over the region).
 pub(crate) struct Executor<R> {
-    core: Core,
+    pub(crate) core: Core,
     region: R,
     passes: Vec<Pass<R>>,
     /// The gates on edges between its passes.
@@ -530,7 +530,7 @@ impl<R: Region> Executor<R> {
 
     /// The frame's commands on this GPU, before their submission: its ticket on the ring
     /// (frames completing to `sink`), its passes and its stats.
-    fn encode(&mut self, req: &FrameRequest, sink: &mut dyn FrameSink) -> anyhow::Result<(wgpu::CommandEncoder, Ticket, FrameStats)> {
+    pub(crate) fn encode(&mut self, req: &FrameRequest, sink: &mut dyn FrameSink) -> anyhow::Result<(wgpu::CommandEncoder, Ticket, FrameStats)> {
         self.take_late()?;
         let (core, region) = (&mut self.core, &mut self.region);
         region.compile(core, req)?;
@@ -605,7 +605,7 @@ impl<R: Region> Executor<R> {
     }
 
     /// Submits the frame as this GPU's image and completes finished frames.
-    fn submit(&mut self, enc: wgpu::CommandEncoder, ticket: Ticket, req: &FrameRequest, stats: FrameStats, sink: &mut dyn FrameSink) -> anyhow::Result<()> {
+    pub(crate) fn submit(&mut self, enc: wgpu::CommandEncoder, ticket: Ticket, req: &FrameRequest, stats: FrameStats, sink: &mut dyn FrameSink) -> anyhow::Result<()> {
         let core = &mut self.core;
         core.ring.submit(&core.gpu, enc, ticket, &core.output, req.frame_id, req.readback, stats);
         self.region.submitted(core);
@@ -613,7 +613,7 @@ impl<R: Region> Executor<R> {
     }
 
     /// Knob `name` set where it is one of the region's or the core's (`None`: of neither).
-    fn offer(&mut self, name: &str, value: &ParamValue) -> Option<anyhow::Result<()>> {
+    pub(crate) fn offer(&mut self, name: &str, value: &ParamValue) -> Option<anyhow::Result<()>> {
         // The post's view: the core's, then the region's (which recompiles its writer).
         match name {
             "view" => {
@@ -641,7 +641,7 @@ impl<R: Region> Executor<R> {
 
     /// Node `s` replaced, where it is one of the region's (it rebuilds its pipelines lazily,
     /// like a knob's).
-    fn replace(&mut self, s: &graph::Switch) -> Option<anyhow::Result<()>> {
+    pub(crate) fn replace(&mut self, s: &graph::Switch) -> Option<anyhow::Result<()>> {
         let r = self.region.switch(&mut self.core, s);
         self.core.gpu.save_cache();
         r
@@ -649,7 +649,7 @@ impl<R: Region> Executor<R> {
 }
 
 /// Every node of `switches` replaced by the first of `replace` that has it.
-fn switched(switches: &[graph::Switch], mut replace: impl FnMut(&graph::Switch) -> Option<anyhow::Result<()>>) -> anyhow::Result<()> {
+pub(crate) fn switched(switches: &[graph::Switch], mut replace: impl FnMut(&graph::Switch) -> Option<anyhow::Result<()>>) -> anyhow::Result<()> {
     for s in switches {
         replace(s).unwrap_or_else(|| anyhow::bail!("{} node `{}` cannot change while running", s.role.name(), s.node))?;
     }

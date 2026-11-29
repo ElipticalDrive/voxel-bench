@@ -37,6 +37,7 @@ use mr_gpu::{FrameRing, Gpu, GpuNeeds, wgpu};
 mod accel;
 mod columns;
 mod cross;
+mod drawn;
 mod exec;
 mod faces;
 mod raycast;
@@ -102,6 +103,7 @@ pub fn info(region: RegionId) -> RendererInfo {
         RegionId::GpuSplat => splat::info(),
         RegionId::GpuSlices => slices::info(),
         RegionId::GpuColumns => columns::info(),
+        RegionId::CpuDrawn => drawn::info(),
         other => panic!("{other:?} is not a region of the GPU executor"),
     }
 }
@@ -173,6 +175,10 @@ fn create_with(p: InitParams, devices: &Devices, waker: Waker, cpu_world: Option
 
 /// The region's renderer for `g`.
 fn create_region(p: InitParams, devices: &Devices, waker: Waker, cpu_world: Option<fn() -> CpuWorld>, g: &graph::Checked) -> anyhow::Result<Box<dyn Renderer>> {
+    // The CPU rasteriser's frame shaded here.
+    if g.region.is_some_and(|r| r.id == RegionId::CpuDrawn) {
+        return drawn::create(&p, devices, waker, g);
+    }
     if g.find(Role::Draw).is_some() {
         return faces::create(&p, devices, waker, g, cpu_world);
     }

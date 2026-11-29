@@ -49,7 +49,7 @@ compare = {{ every = 1 }}
     (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned() + &String::from_utf8_lossy(&o.stdout))
 }
 
-/// The frames a run saved, per pass mode (by file name, in frame order).
+/// The frames a run's renderer saved, per pass mode (by file name, in frame order).
 fn images(name: &str, mode: &str) -> Vec<Vec<u8>> {
     fn all(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -63,7 +63,8 @@ fn images(name: &str, mode: &str) -> Vec<Vec<u8>> {
     }
     let mut paths = vec![];
     all(&dir().join(name).join("out"), &mut paths);
-    paths.retain(|p| p.to_string_lossy().contains(&format!("-{mode}/")));
+    // The renderer's own (the references differ by executor: the GPU's adds a pick-like one).
+    paths.retain(|p| p.to_string_lossy().contains(&format!("-{mode}/")) && !p.to_string_lossy().contains("cpu-reference"));
     paths.sort();
     paths.iter().map(|p| std::fs::read(p).unwrap()).collect()
 }
@@ -92,8 +93,9 @@ fn check(graph: &str, plain_edits: &str, edits: &str, same: &[&str]) {
             assert!(p != u, "{graph} [{edits}] {mode}: the frames are the plain graph's");
         }
     }
-    // The frames show surfaces (lit and unlit tell them apart; the sky alone would not).
-    assert!(images(&name, "unlit")[0] != images(&name, "lit")[0], "{graph} [{edits}]: unlit and lit frames are the same (no surface drawn?)");
+    // The frames show surfaces (lit and unlit tell them apart; the sky alone would not). The
+    // last: a graph drawing a frame late shows the sky first.
+    assert!(images(&name, "unlit").last() != images(&name, "lit").last(), "{graph} [{edits}]: unlit and lit frames are the same (no surface drawn?)");
 }
 
 const BOTH: &[&str] = &["unlit", "lit"];
@@ -345,6 +347,29 @@ fn gpu_records_shaded_on_the_cpu() {
         assert!(images(&name, "unlit") == images(&unshadowed, "unlit"), "{graph} {how}: unlit frames depend on shadows");
         assert!(images(&name, "lit") != images(&unshadowed, "lit"), "{graph} {how}: lit frames show no shadows");
     }
+}
+
+/// The CPU rasteriser's frame shaded on a GPU (a graph cut at the shading's hits, the other
+/// way: the CPU draws hit records, uploaded each frame to the shading's edge on the GPU, whose
+/// deferred pass shades them): raster-cpu with its shading and shadow site moved to the GPU,
+/// over meshed faces and over CPU discovery a frame late, and with no shadow site; path
+/// tracing over the records runs. The GPU shades what the CPU's deferred pass shades, so the
+/// frames are the all-CPU graph's, pixel for pixel.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_shading_of_cpu_records() {
+    let on_gpu = r#"{ node = "shading", device = "gpu" }, { node = "storage", device = "gpu" }, { node = "kernel", device = "gpu" }"#;
+    check("raster-cpu", DEFERRED, &format!("{DEFERRED}, {on_gpu}"), BOTH);
+    // CPU discovery drawn a frame late (its rays walk a CPU storage of their own).
+    let found = r#"{ add = "disc", role = "visibility", component = "quadtree" }, { node = "disc", input = "exposure", from = { role = "storage", component = "bricks" } }, { node = "storage-2", input = "changes", from = "world" }, { add = "k2", role = "traversal", component = "refloor" }, { node = "k2", input = "storage", from = "storage-2" }, { node = "disc", input = "rays", from = "k2" }, { node = "draw", input = "faces", from = "disc" }, { node = "draw", input = "faces", when = "prev" }, { remove = "visibility" }, { remove = "geometry" }"#;
+    check("raster-cpu", &format!("{found}, {DEFERRED}"), &format!("{found}, {DEFERRED}, {on_gpu}"), BOTH);
+    // No shadow site: unlit frames the same, lit ones without shadows.
+    let unshadowed = r#"{ node = "shading", unbind = "shadow" }, { remove = "kernel" }, { remove = "storage" }"#;
+    check("raster-cpu", DEFERRED, &format!(r#"{DEFERRED}, {unshadowed}, {{ node = "shading", device = "gpu" }}"#), &["unlit"]);
+    // Path tracing over the CPU's records: it runs and draws.
+    let (ok, log) = launch("drawn-raster-cpu-pathtrace", "raster-cpu", &format!(r#"{on_gpu}, {{ node = "shading", component = "pathtrace" }}, {{ node = "shading", input = "bounce", from = "kernel" }}"#));
+    assert!(ok, "pathtrace: {log}");
+    assert!(images("drawn-raster-cpu-pathtrace", "unlit")[0] != images("drawn-raster-cpu-pathtrace", "lit")[0], "pathtrace: no surface drawn");
 }
 
 /// GPU ray queries through a culling: they trace its culled set (the chunks in view, the face

@@ -99,9 +99,16 @@ struct Meshes {
 pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, near: &Core, spec: &CoreSpec) -> anyhow::Result<Option<Far>> {
     let Some(slot) = far_slot(g) else { return Ok(None) };
     anyhow::ensure!(near.edges.hits().is_some_and(|h| h.holds_records()), "the shading on gpu{slot} shades the hit records written on another GPU: placement = deferred (rays), draw = gbuffer or visbuffer (faces), or splats");
+    on(p, devices, waker, g, slot, spec).map(Some)
+}
+
+/// The executor of graph `g`'s shading on GPU `slot`, over hit records written to its edge
+/// (by another GPU's transfer, or uploaded from the host: [`crate::drawn`]).
+pub(crate) fn on(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, slot: usize, spec: &CoreSpec) -> anyhow::Result<Far> {
     let mut walks = Walks::of(g);
     let site = |port| g.site(Role::Shading, port);
-    let shadow = walks.site(g, site("shadow").ok_or_else(|| anyhow::anyhow!("the shading's shadow rays are not bound"))?, STORAGE_GROUPS, false);
+    // No shadow site: no shadow rays.
+    let shadow = site("shadow").map_or(Walks::NO_RAYS, |s| walks.site(g, s, STORAGE_GROUPS, false));
     let bounce = site("bounce").map_or(shadow, |s| walks.site(g, s, STORAGE_GROUPS, false));
     // The meshes are lit through their own rays where this GPU walks them, else through the
     // shading's shadow rays (the same world, walked on this GPU's copy).
@@ -162,7 +169,7 @@ pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph:
         bounce,
     };
     // The hits' gates are the transfer's.
-    Ok(Some(Executor::new(core, region, passes, true)))
+    Ok(Executor::new(core, region, passes, true))
 }
 
 impl Shade {

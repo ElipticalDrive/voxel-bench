@@ -56,6 +56,32 @@ pub fn record_shader(p: &InitParams, g: &graph::Checked) -> anyhow::Result<Box<d
     raycast::host_shader(p, g)
 }
 
+/// The CPU rasteriser's side of a graph cut at the shading's hits, the shading on a GPU: every
+/// CPU pass up to the drawer, its last the frame's hit records (one per pixel, the GPU's layout,
+/// top row first). The GPU executor runs it as the host side of the graph and uploads the
+/// records to the shading's edge.
+pub trait RecordSource: Send {
+    fn update(&mut self, updates: Vec<WorldUpdate>) -> anyhow::Result<()>;
+    /// Runs the frame: its stats, the camera the records were made with, the records.
+    fn records(&mut self, req: &FrameRequest) -> anyhow::Result<(FrameStats, Camera, &[Record])>;
+    /// A knob of one of its nodes (or the pool's `threads`); an error if none takes it.
+    fn set_param(&mut self, name: &str, value: &ParamValue) -> anyhow::Result<()>;
+    /// A live edit of its nodes.
+    fn edit(&mut self, edits: &str) -> anyhow::Result<()>;
+    fn resize(&mut self, width: u32, height: u32) -> anyhow::Result<()>;
+    fn memory(&self) -> u64;
+}
+
+/// The CPU rasteriser's side of graph `g`, whose shading runs on a GPU (see [`RecordSource`]).
+pub fn record_source(p: &InitParams, g: &graph::Checked) -> anyhow::Result<Box<dyn RecordSource>> {
+    raster::record_source(p, g)
+}
+
+/// The CPU rasteriser's knobs (a region running its nodes on another executor offers them).
+pub fn raster_params() -> Vec<ParamSpec> {
+    raster::info().params
+}
+
 /// What a pipeline compiled for one graph bakes in: a generated crate
 /// implements this with the graph's values, so they are constants the compiler folds (no
 /// per-ray `match`, one packet width, no ISA dispatch: the whole crate is compiled for this

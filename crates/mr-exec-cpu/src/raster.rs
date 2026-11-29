@@ -33,6 +33,7 @@ use mr_core::*;
 use mr_components::geometry::{Knobs, MeshFn};
 use mr_components::graph::{Checked, Role};
 use mr_components::visibility::discover::{self, grid};
+use mr_components::visibility::record::Record;
 use mr_mesh::{FACE_AXES, Mesh, Quad};
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -712,15 +713,27 @@ impl<P: Pixel> Node for Shading<P> {
 pub(crate) fn executor<S: Spec, P: Pixel>(p: &InitParams, g: &Checked) -> anyhow::Result<Box<dyn Renderer>> {
     let opts: Options = p.options()?;
     let shading: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
-    let deferred = exec::deferred(g, &shading.placement)?;
+    let passes = passes::<S, P>(p, g, false)?;
+    let world = crate::world::<P>(p, g, shading.shadows)?;
+    Ok(Box::new(exec::Executor::<P>::new(p, opts.threads, world, passes)?.baked(S::KNOBS, S::NATIVE)))
+}
+
+/// The passes of graph `g`; `cut`: the graph cut at the shading's hits (the shading and its
+/// storages on a GPU), its last pass the hit records ([`ToRecords`]) in the shading's place.
+fn passes<S: Spec, P: Pixel>(p: &InitParams, g: &Checked, cut: bool) -> anyhow::Result<Vec<Pass>> {
+    let shading: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
+    let deferred = cut || exec::deferred(g, &shading.placement)?;
     let schedule = g.schedule().map_err(|e| anyhow::anyhow!(e))?;
-    // The shading's shadow rays' storage and kernel (none bound: no shadow rays).
-    let site = g.site(Role::Shading, "shadow");
+    // The shading's shadow rays' storage and kernel (none bound: no shadow rays; cut: the
+    // GPU's).
+    let site = g.site(Role::Shading, "shadow").filter(|_| !cut);
     let mut walked = site.map(|site| crate::raycast::walked::<S>(p, g, site)).transpose()?;
     let occluded = walked.as_ref().map_or(never as Occluded, |w| w.occluded);
     let (mut passes, mut index): (Vec<Pass>, HashMap<String, usize>) = (vec![], HashMap::new());
     let storage_first = |p: &&mr_components::graph::Pass| g.node(&p.node).role == Role::Storage;
-    for pass in schedule.passes().filter(storage_first).chain(schedule.passes().filter(|p| !storage_first(p))) {
+    // Cut: the GPU's nodes left out, the shading's place taken by the records.
+    let on_cpu = |p: &&mr_components::graph::Pass| p.device == mr_components::graph::Device::Cpu || p.node == g.shading();
+    for pass in schedule.passes().filter(storage_first).chain(schedule.passes().filter(|p| !storage_first(p))).filter(on_cpu) {
         let id = pass.node.as_str();
         let mut ins = vec![];
         exec::reads(g, id, &index, &mut ins);
@@ -767,6 +780,7 @@ pub(crate) fn executor<S: Spec, P: Pixel>(p: &InitParams, g: &Checked) -> anyhow
                 });
                 Box::new(Draw::<P> { fused: !deferred, occluded, tile_width: k.tile_width, band_height: k.band_height, depth: vec![], nodes, transform, none: Box::new(()), px: std::marker::PhantomData })
             }
+            Role::Shading if cut => Box::new(ToRecords { nodes: vec![id.to_string()] }),
             // Fused into the draw pass.
             Role::Shading if !deferred => continue,
             Role::Shading => Box::new(Shading::<P> { occluded, none: Box::new(()), nodes: vec![id.to_string()], px: std::marker::PhantomData }),
@@ -777,8 +791,75 @@ pub(crate) fn executor<S: Spec, P: Pixel>(p: &InitParams, g: &Checked) -> anyhow
     }
     exec::late_edges(g, p.width, p.height, &mut passes, &mut index)?;
     exec::gate_edges(g, p.width, p.height, &mut passes, &mut index)?;
-    let world = crate::world::<P>(p, g, shading.shadows)?;
-    Ok(Box::new(exec::Executor::<P>::new(p, opts.threads, world, passes)?.baked(S::KNOBS, S::NATIVE)))
+    Ok(passes)
+}
+
+/// In a graph cut at the shading's hits, the shading's place: the frame's quad ids as hit
+/// records (the GPU's layout), which cross to the GPU shading them.
+struct ToRecords {
+    nodes: Vec<String>,
+}
+
+impl Node for ToRecords {
+    fn output(&mut self, w: u32, h: u32) -> Res {
+        Box::new(vec![Record::SKY; (w * h) as usize])
+    }
+    fn run(&mut self, cx: &Cx, ins: &[&Res], out: &mut Res, report: &mut Report) {
+        let start = Instant::now();
+        let r = ins[0].downcast_ref::<Ids>().expect("quad ids");
+        let none: Res = Box::new(());
+        let quads = Quads::new(&r.visible, (&none, never), cx);
+        let w = cx.width as usize;
+        let out = out.downcast_mut::<Vec<Record>>().expect("hit records");
+        out.par_chunks_mut(w).zip(r.ids.par_chunks(w)).enumerate().for_each(|(y, (row, ids))| {
+            for (x, (rec, &id)) in row.iter_mut().zip(ids).enumerate() {
+                *rec = quads.record(id, x as u32, y as u32);
+            }
+        });
+        report.stages.push(StageTime::cpu("records", &self.nodes, start.elapsed().as_secs_f32() * 1e3));
+    }
+    fn resize(&mut self, out: &mut Res, w: u32, h: u32) {
+        *out = self.output(w, h);
+    }
+    fn memory(&self, out: &Res) -> u64 {
+        out.downcast_ref::<Vec<Record>>().map_or(0, |r| std::mem::size_of_val(&r[..]) as u64)
+    }
+}
+
+/// The CPU rasteriser's side of graph `g` cut at the shading's hits (see
+/// [`crate::RecordSource`]).
+pub(crate) fn record_source(p: &InitParams, g: &Checked) -> anyhow::Result<Box<dyn crate::RecordSource>> {
+    let opts: Options = p.options()?;
+    let shading: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
+    let passes = passes::<crate::Generic, [u8; 4]>(p, g, true)?;
+    let mut world = World::new(p);
+    world.shadows = shading.shadows;
+    Ok(Box::new(Source(exec::Executor::<[u8; 4]>::of(p, g, opts.threads, world, passes)?)))
+}
+
+struct Source(exec::Executor<[u8; 4]>);
+
+impl crate::RecordSource for Source {
+    fn update(&mut self, updates: Vec<WorldUpdate>) -> anyhow::Result<()> {
+        self.0.update(updates)
+    }
+    fn records(&mut self, req: &FrameRequest) -> anyhow::Result<(FrameStats, Camera, &[Record])> {
+        let (stats, shown) = self.0.frame(req)?;
+        let records = self.0.output::<Vec<Record>>().expect("hit records");
+        Ok((stats, shown.unwrap_or(req.camera), records))
+    }
+    fn set_param(&mut self, name: &str, value: &ParamValue) -> anyhow::Result<()> {
+        self.0.set_param(name, value)
+    }
+    fn edit(&mut self, edits: &str) -> anyhow::Result<()> {
+        self.0.edit(edits)
+    }
+    fn resize(&mut self, w: u32, h: u32) -> anyhow::Result<()> {
+        self.0.resize(w, h)
+    }
+    fn memory(&self) -> u64 {
+        self.0.memory().cpu_bytes
+    }
 }
 
 /// Whether node `id` is CPU discovery (its faces a face set, not a culled set).
@@ -878,18 +959,46 @@ impl<'a> Quads<'a> {
         Quads { visible, bases, world: cx.world, storage, occluded, cam, cam_block: cam.split_position().0, w: cx.width, h: cx.height, mode: cx.req.mode }
     }
 
+    /// Quad `id`'s hit on pixel (`x`, `y`): the quad, the cell of the block hit (a merged
+    /// quad's own cell is its first block's), the distance along the pixel's unit ray and the
+    /// point.
     #[inline]
-    fn shade<P: Pixel>(&self, id: u32, x: u32, y: u32) -> P {
+    fn hit(&self, id: u32, x: u32, y: u32) -> (Quad, IVec3, f64, DVec3) {
         let k = self.bases.partition_point(|&b| b <= id) - 1;
         let (pos, m, base) = &self.visible[k];
         let (pos, base) = (*pos, *base);
         let q = Quad::decode(m.quads[(id - base) as usize]);
         let (a, ua, va) = FACE_AXES[q.face as usize];
         let positive = (q.face as usize).is_multiple_of(2);
-        let plane = (pos * 32 + q.pos)[a] as f64 + positive as i32 as f64;
+        let mut cell = pos * 32 + q.pos;
+        let plane = cell[a] as f64 + positive as i32 as f64;
         let d = self.cam.ray_dir(x, y, self.w, self.h).as_dvec3();
         let o = self.cam.position;
-        let hit = if d[a].abs() > 1e-12 { o + d * ((plane - o[a]) / d[a]) } else { o };
+        let t = if d[a].abs() > 1e-12 { (plane - o[a]) / d[a] } else { 0.0 };
+        let hit = o + d * t;
+        // Inside the quad's extent (a point on its edge counts with the quad's blocks).
+        for (k, n) in [(ua, q.w), (va, q.h)] {
+            cell[k] = (hit[k].floor() as i32).clamp(cell[k], cell[k] + n as i32 - 1);
+        }
+        (q, cell, t, hit)
+    }
+
+    /// The hit record of quad `id` on pixel (`x`, `y`), as the GPU's (`t` along the unit ray
+    /// from the camera, the cell relative to the camera's block).
+    #[inline]
+    fn record(&self, id: u32, x: u32, y: u32) -> Record {
+        if id == 0 {
+            return Record::SKY;
+        }
+        let (q, cell, t, _) = self.hit(id, x, y);
+        Record::hit(t as f32, q.block.0, q.face, cell - self.cam_block)
+    }
+
+    #[inline]
+    fn shade<P: Pixel>(&self, id: u32, x: u32, y: u32) -> P {
+        let (q, _, _, hit) = self.hit(id, x, y);
+        let (a, ua, va) = FACE_AXES[q.face as usize];
+        let positive = (q.face as usize).is_multiple_of(2);
         let mut local = Vec3::ZERO;
         local[a] = positive as i32 as f32;
         local[ua] = (hit[ua] - hit[ua].floor()) as f32;

@@ -380,14 +380,19 @@ pub(crate) struct Executor<P> {
 }
 
 impl<P: Pixel> Executor<P> {
-    pub fn new(p: &InitParams, threads: usize, world: World, mut passes: Vec<Pass>) -> anyhow::Result<Self> {
+    pub fn new(p: &InitParams, threads: usize, world: World, passes: Vec<Pass>) -> anyhow::Result<Self> {
+        Self::of(p, &mr_components::graph::of_init("cpu", p)?, threads, world, passes)
+    }
+
+    /// The executor of graph `g`'s `passes` (or of a part of a graph the GPU executor runs:
+    /// its host side).
+    pub fn of(p: &InitParams, g: &Checked, threads: usize, world: World, mut passes: Vec<Pass>) -> anyhow::Result<Self> {
         anyhow::ensure!(passes.iter().enumerate().all(|(i, s)| s.ins.iter().all(|&j| j != i && j < passes.len())), "a pass reads itself or no pass");
         let outs: Vec<Res> = passes.iter_mut().map(|s| s.node.output(p.width, p.height)).collect();
         let image = outs.iter().rposition(|o| o.is::<Vec<P>>()).unwrap_or(outs.len().saturating_sub(1));
-        let g = mr_components::graph::of_init("cpu", p)?;
         let o: ViewOptions = p.options()?;
-        let (view, view_max) = mr_components::post::view_chosen(&g, &o.view, o.view_max);
-        let mut e = Self { graph: g.graph, pool: Pool::new(p.devices.cpu_threads(threads))?, world, width: p.width, height: p.height, passes, outs, image, baked: &[], native: false, view: String::new(), view_max, values: vec![], last_cameras: vec![], arriving: vec![], held: vec![], _px: std::marker::PhantomData };
+        let (view, view_max) = mr_components::post::view_chosen(g, &o.view, o.view_max);
+        let mut e = Self { graph: g.graph.clone(), pool: Pool::new(p.devices.cpu_threads(threads))?, world, width: p.width, height: p.height, passes, outs, image, baked: &[], native: false, view: String::new(), view_max, values: vec![], last_cameras: vec![], arriving: vec![], held: vec![], _px: std::marker::PhantomData };
         e.set_view(&view)?;
         Ok(e)
     }
@@ -428,24 +433,9 @@ impl<P: Pixel> Executor<P> {
         Self { baked, native, ..self }
     }
 
-    fn image(&self) -> &[P] {
-        self.outs.get(self.image).and_then(|o| o.downcast_ref::<Vec<P>>()).map_or(&[], |v| v.as_slice())
-    }
-}
-
-impl<P: Pixel> Renderer for Executor<P> {
-    fn update(&mut self, updates: Vec<WorldUpdate>) -> anyhow::Result<()> {
-        let rest = self.world.apply(updates);
-        for (s, out) in self.passes.iter_mut().zip(&mut self.outs).filter(|(s, _)| !s.late) {
-            s.node.update(out, &rest)?;
-        }
-        if self.passes.iter().any(|s| s.late) {
-            self.arriving.extend(rest);
-        }
-        Ok(())
-    }
-
-    fn render(&mut self, req: &FrameRequest, sink: &mut dyn FrameSink) -> anyhow::Result<()> {
+    /// Runs every pass for `req`: the frame's stats and the camera the last pass's output
+    /// was made with when not this frame's.
+    pub fn frame(&mut self, req: &FrameRequest) -> anyhow::Result<(FrameStats, Option<Camera>)> {
         // The changes that arrived for the last frame reach the passes reading them late.
         if !self.held.is_empty() || !self.arriving.is_empty() {
             let held = std::mem::replace(&mut self.held, std::mem::take(&mut self.arriving));
@@ -481,6 +471,7 @@ impl<P: Pixel> Renderer for Executor<P> {
             }
             cameras
         });
+        let shown = cameras.last().copied().flatten();
         if passes_read_late(&self.passes) {
             self.last_cameras = cameras.into_iter().map(|c| c.unwrap_or(req.camera)).collect();
         }
@@ -492,9 +483,37 @@ impl<P: Pixel> Renderer for Executor<P> {
             report.counters.push(("compiled_native".into(), 1.0));
         }
         let stats = FrameStats { cpu_ms: start.elapsed().as_secs_f32() * 1e3, gpu_ms: None, counters: report.counters, legend: report.legend, stages: report.stages, gates: report.gates };
+        Ok((stats, shown))
+    }
+
+    /// The last output of type `T` (a hold pass may run after the pass making it).
+    pub fn output<T: 'static>(&self) -> Option<&T> {
+        self.outs.iter().rev().find_map(|o| o.downcast_ref::<T>())
+    }
+
+    fn image(&self) -> &[P] {
+        self.outs.get(self.image).and_then(|o| o.downcast_ref::<Vec<P>>()).map_or(&[], |v| v.as_slice())
+    }
+}
+
+impl<P: Pixel> Renderer for Executor<P> {
+    fn update(&mut self, updates: Vec<WorldUpdate>) -> anyhow::Result<()> {
+        let rest = self.world.apply(updates);
+        for (s, out) in self.passes.iter_mut().zip(&mut self.outs).filter(|(s, _)| !s.late) {
+            s.node.update(out, &rest)?;
+        }
+        if self.passes.iter().any(|s| s.late) {
+            self.arriving.extend(rest);
+        }
+        Ok(())
+    }
+
+    fn render(&mut self, req: &FrameRequest, sink: &mut dyn FrameSink) -> anyhow::Result<()> {
+        let (stats, _) = self.frame(req)?;
         sink.complete(CompletedFrame { frame_id: req.frame_id, stats, pixels: Some(bytemuck::cast_slice(self.image())) });
         Ok(())
     }
+
 
     fn edit(&mut self, edits: &str) -> anyhow::Result<()> {
         let (g, switches) = mr_components::graph::live(&self.graph, edits)?;

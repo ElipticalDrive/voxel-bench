@@ -185,6 +185,7 @@ pub enum RegionId {
     GpuSplat,
     GpuSlices,
     GpuColumns,
+    CpuDrawn,
 }
 
 /// What a region of an executor builds: its nodes, the inputs that must be one node, what it
@@ -371,6 +372,7 @@ pub const REGIONS: &[&Builds] = &[
     &GPU_COLUMNS,
     &CPU_COLUMNS,
     &CPU_RASTER,
+    &CPU_DRAWN,
 ];
 
 /// The stages one API choice sets, and hit records shaded now or a frame late on a second GPU.
@@ -519,6 +521,55 @@ pub const CPU_RASTER: Builds = Builds {
     live: &[Live::of(Role::Geometry)],
     late: true,
     ..Builds::plain(RegionId::CpuRaster)
+};
+
+/// The CPU rasteriser's frame shaded on a GPU (a graph cut at the shading's hits): the CPU
+/// executor's rasterisation nodes (`CPU_RASTER`'s but the shading) write the hit records, which
+/// cross to the GPU (or a second one) whose deferred pass shades them, its shadow and bounce
+/// rays walking storages kept there.
+pub const CPU_DRAWN: Builds = Builds {
+    nodes: &[
+        // The GPU's shading first: the region is the GPU executor's.
+        Build::picking(Role::Shading, Pick::Every, impls::GPU_COMPUTE),
+        Build::picking(Role::Geometry, DRAWN, impls::CPU_SCALAR).count(0, 1),
+        Build::one(Role::Visibility, &["faces", "quadtree", "cluster"], impls::CPU_SCALAR).count(0, 2),
+        Build::picking(Role::Draw, Pick::Every, impls::CPU_SCALAR),
+        // Discovery's storages (its rays', its exposure tests') or a face source's lookup.
+        Build::picking(Role::Storage, LOOKUPS, impls::CPU_SCALAR).count(0, 2),
+        Build::one(Role::Traversal, &["refloor", "incremental"], impls::CPU_SCALAR).count(0, 1),
+        // The shading's storages and walks on its GPU, or none (no shadow rays).
+        Build::providing(Role::Storage, Cap::Voxels, impls::GPU_COMPUTE).count(0, 2),
+        Build::picking(Role::Traversal, WALKS, impls::GPU_COMPUTE).count(0, 2),
+    ],
+    same: &[],
+    only: &[
+        Only {
+            role: Role::Visibility,
+            of: &["quadtree", "cluster"],
+            port: "exposure",
+            components: Pick::Providing(Cap::Voxels),
+            bound: true,
+        },
+        Only {
+            role: Role::Visibility,
+            of: &["quadtree", "cluster"],
+            port: "rays",
+            components: Pick::Named(&["refloor", "incremental"]),
+            bound: true,
+        },
+        SHADOW_WALKED,
+        Only {
+            role: Role::Visibility,
+            of: &[],
+            port: "storage",
+            components: LOOKUPS,
+            bound: false,
+        },
+    ],
+    // Discovery a frame ahead of the drawer, or within its frame (the CPU executor's edge).
+    free: &[(Role::Draw, "faces", &[When::Now, When::Prev])],
+    split: true,
+    ..Builds::plain(RegionId::CpuDrawn)
 };
 
 /// `columns-cpu`: the heightmap, its own ray march (the shadow rays), the column march and the
