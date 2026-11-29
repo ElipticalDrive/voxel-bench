@@ -229,8 +229,8 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
 
 /// The whole spine in a kernel on `gpu`, with every storage that fits: its calls run as one
 /// unit driven from the device, so a frame where nothing outgrows its room waits for the device
-/// once to check the unit's end and once to read the image back (growing costs waits of its
-/// own); the images match the reference. Skipped where `gpu` cannot be opened.
+/// once, checking the unit's end and reading the image back together (growing costs waits of
+/// its own); the images match the reference. Skipped where `gpu` cannot be opened.
 #[test]
 fn a_kernel_on_one_device_drives_itself() {
     let lib = mr_parts::library();
@@ -252,7 +252,7 @@ fn a_kernel_on_one_device_drives_itself() {
         tried += 1;
         let waits: Vec<usize> = (0..3).map(|_| (p.frame(SCREEN), p.waits()).1).collect();
         eprintln!("store {c}: waits per frame {waits:?}");
-        assert!(waits[1..].iter().all(|&w| w == 2), "store {c}: waits per frame {waits:?}");
+        assert!(waits[1..].iter().all(|&w| w == 1), "store {c}: waits per frame {waits:?}");
         assert_matches(&g, &format!("store {c}, all in one kernel on the GPU"));
     }
     assert!(tried >= 2, "{tried} storages fit");

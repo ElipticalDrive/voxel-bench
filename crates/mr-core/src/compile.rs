@@ -29,6 +29,7 @@
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::{
     DynNode, Io, Knobs, Library, Screen, Value,
@@ -127,6 +128,8 @@ struct StateCopy {
     version: Option<u64>,
     /// Each binding's buffer and length in words.
     buffers: Vec<(Buf, usize)>,
+    /// Buffers kept for a unit's next start copies (see [`Program::unit`]), with their length.
+    spare: Vec<(Buf, usize)>,
 }
 
 /// Where a node's state lives. With an owner (a back end holding words where its
@@ -153,6 +156,14 @@ pub struct Program {
     /// the others are only compiled into callers.
     native_open: HashMap<(usize, usize), usize>,
     slots: Vec<Slot>,
+    /// Last frame's slots: memory a value of the same size may take again this frame when
+    /// nothing else holds it (buffers, Rust values).
+    last: Vec<Slot>,
+    /// Per slot, the words it was last read back into on the host (memory kept).
+    scratch: Vec<Vec<u32>>,
+    /// Slots whose value the host reads (outputs, inputs of native calls): a unit writing one
+    /// reads it back in the wait that checks the unit's end.
+    host_reads: HashSet<usize>,
     /// The system's outputs: name, slot, how to show it.
     outputs: Vec<(String, usize, Show)>,
     built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
@@ -481,6 +492,19 @@ impl Program {
         if !errors.is_empty() {
             return Err(errors);
         }
+        let mut host_reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
+        for &(n, f) in schedule.iter().chain(native_open.keys()) {
+            if exec[n].len() > 1 || exec[n].iter().any(|&e| engines[e].facts.native) {
+                for r in &plan.nodes[n].decl.functions[f].reads {
+                    if let Read::Input { input, how } = *r
+                        && how != Access::Calls
+                        && let Some(slot) = plan.nodes[n].bound[input]
+                    {
+                        host_reads.insert(slot);
+                    }
+                }
+            }
+        }
         Ok(Program {
             plan,
             dynamic,
@@ -489,6 +513,9 @@ impl Program {
             schedule,
             native_open,
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
+            last: (0..slot_count).map(|_| Slot::default()).collect(),
+            scratch: vec![vec![]; slot_count],
+            host_reads,
             outputs,
             built,
             states,
@@ -501,7 +528,9 @@ impl Program {
     pub fn frame(&mut self, screen: Screen) -> Vec<(String, Image)> {
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
-        self.slots.iter_mut().for_each(|s| *s = Slot::default());
+        for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
+            *l = std::mem::take(s);
+        }
         self.waits = 0;
         let all = [0, screen.h];
         let mut i = 0;
@@ -509,15 +538,18 @@ impl Program {
             let (n, f) = self.schedule[i];
             i += 1;
             if let Some(e) = self.unit_engine(n, f) {
-                let start = i - 1;
+                // An open function no native caller reads does nothing here (it is compiled
+                // into its callers), so it does not end the unit.
+                let mut calls = vec![(n, f)];
                 while i < self.schedule.len() {
                     let (m, g) = self.schedule[i];
-                    if self.unit_engine(m, g) != Some(e) {
+                    if self.unit_engine(m, g) == Some(e) {
+                        calls.push((m, g));
+                    } else if !self.compiled_in(m, g) {
                         break;
                     }
                     i += 1;
                 }
-                let calls = self.schedule[start..i].to_vec();
                 self.unit(e, &calls, screen, all);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 if let Some(&caller) = self.native_open.get(&(n, f)) {
@@ -600,6 +632,11 @@ impl Program {
         self.waits
     }
 
+    /// Whether function `f` of node `n` is an open function only compiled into its callers.
+    fn compiled_in(&self, n: usize, f: usize) -> bool {
+        self.plan.nodes[n].decl.functions[f].domain == Domain::Open && !self.native_open.contains_key(&(n, f))
+    }
+
     /// The engine function `f` of node `n` runs on as part of a unit: one engine holding words
     /// (not split, not an open function).
     fn unit_engine(&self, n: usize, f: usize) -> Option<usize> {
@@ -660,7 +697,8 @@ impl Program {
         }
         for (j, &slot) in outs.iter().enumerate() {
             let stored = self.plan.ports[slot].stored.expect("checked");
-            self.slots[slot].native = Some((stored.download)(&joined[j], screen));
+            let reuse = self.last[slot].native.take();
+            self.slots[slot].native = Some((stored.download)(&joined[j], screen, reuse));
         }
     }
 
@@ -725,8 +763,31 @@ impl Program {
             .first()
             .cloned()
             .expect("a value was not produced");
-        let words = self.download(e, &buf, count * stored.words);
-        self.slots[slot].native = Some((stored.download)(&words, screen));
+        let mut words = std::mem::take(&mut self.scratch[slot]);
+        self.waits += 1;
+        self.engines[e]
+            .backend
+            .read(&[(&buf, count * stored.words)], std::slice::from_mut(&mut words));
+        self.host_value(slot, words, screen);
+    }
+
+    /// Sets the Rust value of `slot` from its stored form, read back into `words` (memory kept
+    /// for the next read), in last frame's value's memory if nothing else holds it.
+    fn host_value(&mut self, slot: usize, words: Vec<u32>, screen: Screen) {
+        let stored = self.plan.ports[slot].stored.expect("read back through its stored form");
+        let reuse = self.last[slot].native.take();
+        self.slots[slot].native = Some((stored.download)(&words, screen, reuse));
+        self.scratch[slot] = words;
+    }
+
+    /// Last frame's buffer of `slot` on engine `e` if it held `count` elements and nothing else
+    /// holds it.
+    fn spare(&mut self, slot: usize, e: usize, count: usize) -> Option<Buf> {
+        let held = &mut self.last[slot].held;
+        let k = held
+            .iter()
+            .position(|h| h.0 == e && h.2 == count && Arc::strong_count(&h.1) == 1)?;
+        Some(held.swap_remove(k).1)
     }
 
     /// Puts the value in `slot` on engine `e` if it is not there; returns its number of
@@ -788,10 +849,17 @@ impl Program {
                 .map(|&n| {
                     self.state_on(e, n);
                     let backend = &self.engines[e].backend;
-                    self.states[n].copies[&e]
-                        .buffers
+                    let copy = self.states[n].copies.get_mut(&e).expect("made current");
+                    copy.buffers
                         .iter()
-                        .map(|(b, w)| (backend.copy(b, *w), *w))
+                        .map(|(b, w)| {
+                            let k = copy
+                                .spare
+                                .iter()
+                                .position(|s| s.1 == *w && Arc::strong_count(&s.0) == 1);
+                            let into = k.map(|k| copy.spare.swap_remove(k).0);
+                            (backend.copy(b, *w, into), *w)
+                        })
                         .collect()
                 })
                 .collect();
@@ -801,7 +869,7 @@ impl Program {
                 self.words_call(n, f, e, screen, rows, &mut counted, &mut emissions);
             }
             // The checks, in one wait: each emission's count and the bindings each state's
-            // growth decides on.
+            // growth decides on; with them, the values written here that the host reads.
             let mut reads: Vec<(Buf, usize)> = emissions.iter().map(|(_, c)| (c.clone(), 1)).collect();
             let mut decides: Vec<(usize, usize)> = vec![];
             for &n in &writers {
@@ -811,13 +879,30 @@ impl Program {
                     decides.push((n, k));
                 }
             }
-            let mut got = if reads.is_empty() {
-                vec![]
-            } else {
+            let checks = reads.len();
+            let mut hosts: Vec<usize> = vec![];
+            for &(n, f) in calls {
+                let decl = &self.plan.nodes[n].decl.functions[f];
+                for (p, &slot) in self.plan.nodes[n].slots.iter().enumerate() {
+                    if decl.writes_output(p)
+                        && self.host_reads.contains(&slot)
+                        && !counted.contains_key(&slot)
+                        && let Some(stored) = self.plan.ports[slot].stored
+                        && let Some(h) = self.slots[slot].held.iter().find(|h| h.0 == e)
+                    {
+                        reads.push((h.1.clone(), h.2 * stored.words));
+                        hosts.push(slot);
+                    }
+                }
+            }
+            let mut got: Vec<Vec<u32>> = (0..checks).map(|_| vec![]).collect();
+            got.extend(hosts.iter().map(|&s| std::mem::take(&mut self.scratch[s])));
+            if !reads.is_empty() {
                 self.waits += 1;
                 let refs: Vec<(&Buf, usize)> = reads.iter().map(|(b, w)| (b, *w)).collect();
-                self.engines[e].backend.download_many(&refs)
-            };
+                self.engines[e].backend.read(&refs, &mut got);
+            }
+            let host_words = got.split_off(checks);
             let mut again = false;
             let mut emitted = vec![0; emissions.len()];
             for (j, (slot, _)) in emissions.iter().enumerate() {
@@ -858,11 +943,21 @@ impl Program {
                     let n = emitted[c.emission];
                     self.slots[slot].held.iter_mut().filter(|h| h.0 == e).for_each(|h| h.2 = n);
                 }
+                for (slot, words) in hosts.into_iter().zip(host_words) {
+                    self.host_value(slot, words, screen);
+                }
+                for (&n, start) in writers.iter().zip(start) {
+                    self.states[n].copies.get_mut(&e).unwrap().spare = start;
+                }
                 return;
+            }
+            for (slot, words) in hosts.into_iter().zip(host_words) {
+                self.scratch[slot] = words;
             }
             for (&n, start) in writers.iter().zip(start) {
                 if !grown.contains(&n) {
-                    self.states[n].copies.get_mut(&e).unwrap().buffers = start;
+                    let copy = self.states[n].copies.get_mut(&e).unwrap();
+                    copy.spare = std::mem::replace(&mut copy.buffers, start);
                 }
             }
         }
@@ -935,7 +1030,10 @@ impl Program {
                 }
                 Bind::Output(slot) => {
                     let words = self.plan.ports[slot].stored.expect("checked").words;
-                    let buf = self.engines[e].backend.alloc(count * words);
+                    let buf = match self.spare(slot, e, count) {
+                        Some(buf) => buf,
+                        None => self.engines[e].backend.alloc(count * words),
+                    };
                     out = Some((slot, buf.clone()));
                     Some(buf)
                 }

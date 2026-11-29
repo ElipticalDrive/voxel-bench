@@ -95,7 +95,10 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// For a value type of the core (shared by everything): the name under which every API
     /// part holding words declares it itself.
     const SHARED: Option<&'static str> = None;
+    /// Called once per element: mark it `#[inline]` in an impl of another crate than its
+    /// callers', or every element costs a call (Rust inlines across crates only so).
     fn write(&self, out: &mut Vec<u32>);
+    /// As [`Element::write`]: `#[inline]`.
     fn read(words: &[u32]) -> Self;
 }
 
@@ -110,7 +113,9 @@ pub struct Stored {
     /// For a value type of the core: its name, declared by every API part holding words.
     pub shared: Option<&'static str>,
     pub upload: fn(&Value) -> Vec<u32>,
-    pub download: fn(&[u32], Screen) -> Value,
+    /// The value from its stored form; `reuse`, when given, is an earlier value of the same
+    /// port that nothing else holds, whose memory it may fill instead of allocating.
+    pub download: fn(words: &[u32], screen: Screen, reuse: Option<Value>) -> Value,
 }
 
 impl Stored {

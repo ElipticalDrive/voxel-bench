@@ -36,7 +36,7 @@ mod gpu;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpu::{Gpu, Groups, Pipeline};
+use gpu::{Gpu, Groups, Held, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Domain, Invalid, Out, Plan,
     Port, Reach, Read, Write,
@@ -62,8 +62,12 @@ fn element(p: &Port) -> &'static str {
 
 struct Wgsl(Arc<Gpu>);
 
-fn buffer(b: &Buf) -> &wgpu::Buffer {
+fn held(b: &Buf) -> &Held {
     b.downcast_ref().expect("a buffer of this back end")
+}
+
+fn buffer(b: &Buf) -> &wgpu::Buffer {
+    &held(b).buf
 }
 
 impl Backend for Wgsl {
@@ -141,20 +145,19 @@ impl Backend for Wgsl {
     }
 
     fn upload(&self, words: &[u32]) -> Buf {
-        Arc::new(self.0.upload(words))
+        Arc::new(Held::new(self.0.upload(words)))
     }
     fn alloc(&self, words: usize) -> Buf {
-        Arc::new(self.0.output(words))
+        Arc::new(Held::new(self.0.output(words)))
     }
-    fn copy(&self, buf: &Buf, words: usize) -> Buf {
-        Arc::new(self.0.copy(buffer(buf), words))
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        let to = into.unwrap_or_else(|| self.alloc(words));
+        self.0.copy(buffer(buf), buffer(&to), words);
+        to
     }
-    fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
-        self.0.download(buffer(buf), words)
-    }
-    fn download_many(&self, bufs: &[(&Buf, usize)]) -> Vec<Vec<u32>> {
-        let bufs: Vec<(&wgpu::Buffer, usize)> = bufs.iter().map(|(b, w)| (buffer(b), *w)).collect();
-        self.0.download_many(&bufs)
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        let bufs: Vec<(&Held, usize)> = bufs.iter().map(|(b, w)| (held(b), *w)).collect();
+        self.0.read(&bufs, into)
     }
 }
 

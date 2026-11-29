@@ -66,9 +66,11 @@ impl crate::Element for Rgb {
     const WORDS: usize = 3;
     const TYPES: &'static [crate::ApiType] = &[];
     const SHARED: Option<&'static str> = Some("Rgb");
+    #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.extend(self.map(f32::to_bits));
     }
+    #[inline]
     fn read(w: &[u32]) -> Self {
         [0, 1, 2].map(|i| f32::from_bits(w[i]))
     }

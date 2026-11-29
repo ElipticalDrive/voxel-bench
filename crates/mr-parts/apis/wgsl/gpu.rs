@@ -1,6 +1,6 @@
 //! The GPU's machinery: a device the host opens once per process, compute pipelines built
 //! from WGSL, dispatches, and transfers.
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// An opened GPU: one per process, shared by every program placed on it.
 pub struct Gpu {
@@ -109,57 +109,49 @@ impl Gpu {
         })
     }
 
-    /// A new buffer holding the first `words` words of `buf` (after the work writing it).
-    pub fn copy(&self, buf: &wgpu::Buffer, words: usize) -> wgpu::Buffer {
-        let to = self.output(words);
+    /// Copies the first `words` words of `from` into `to` (after the work writing `from`).
+    pub fn copy(&self, from: &wgpu::Buffer, to: &wgpu::Buffer, words: usize) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(buf, 0, &to, 0, 4 * words.max(1) as u64);
+        enc.copy_buffer_to_buffer(from, 0, to, 0, 4 * words.max(1) as u64);
         self.queue.submit([enc.finish()]);
-        to
     }
 
-    /// The first `words` words of `buf`, waiting for the work writing it.
-    pub fn download(&self, buf: &wgpu::Buffer, words: usize) -> Vec<u32> {
-        self.download_many(&[(buf, words)]).pop().unwrap()
-    }
-
-    /// The first words of each buffer, as [`Gpu::download`] gives them, in one wait.
-    pub fn download_many(&self, bufs: &[(&wgpu::Buffer, usize)]) -> Vec<Vec<u32>> {
+    /// Replaces each `into[i]` by the first words of `bufs[i]` (keeping its memory), waiting
+    /// for the work writing them, in one wait.
+    pub fn read(&self, bufs: &[(&Held, usize)], into: &mut [Vec<u32>]) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let staging: Vec<wgpu::Buffer> = bufs
-            .iter()
-            .map(|&(buf, words)| {
-                let size = 4 * words.max(1) as u64;
-                let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let mut staging: Vec<std::sync::MutexGuard<Option<wgpu::Buffer>>> = vec![];
+        for &(held, words) in bufs {
+            let mut s = held.staging.lock().expect("staging lock");
+            let size = held.buf.size();
+            let s_buf = s.get_or_insert_with(|| {
+                self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
                     size,
                     usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
-                });
-                enc.copy_buffer_to_buffer(buf, 0, &staging, 0, size);
-                staging
-            })
-            .collect();
+                })
+            });
+            enc.copy_buffer_to_buffer(&held.buf, 0, s_buf, 0, 4 * words.max(1) as u64);
+            staging.push(s);
+        }
         self.queue.submit([enc.finish()]);
-        for s in &staging {
-            s.map_async(wgpu::MapMode::Read, .., |r| r.expect("mapping a download"));
+        for (s, &(_, words)) in staging.iter().zip(bufs) {
+            let range = 0..4 * words.max(1) as u64;
+            s.as_ref().unwrap().map_async(wgpu::MapMode::Read, range, |r| r.expect("mapping a download"));
         }
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("waiting for the GPU");
-        staging
-            .iter()
-            .zip(bufs)
-            .map(|(s, &(_, words))| {
-                let view = s.get_mapped_range(..).expect("mapped download");
-                view.as_chunks::<4>()
-                    .0
-                    .iter()
-                    .take(words)
-                    .map(|c| u32::from_le_bytes(*c))
-                    .collect()
-            })
-            .collect()
+        for ((s, &(_, words)), out) in staging.iter().zip(bufs).zip(into) {
+            let s = s.as_ref().unwrap();
+            {
+                let view = s.get_mapped_range(0..4 * words.max(1) as u64).expect("mapped download");
+                out.clear();
+                out.extend(view.as_chunks::<4>().0.iter().take(words).map(|c| u32::from_le_bytes(*c)));
+            }
+            s.unmap();
+        }
     }
 
     /// A compute pipeline from `src`, entry `main`, with bindings `0..writable.len()` (storage
@@ -253,6 +245,19 @@ impl Gpu {
             }
         }
         self.queue.submit([enc.finish()]);
+    }
+}
+
+/// A storage buffer and, once it has been read back, the buffer it is read through (kept, so
+/// reading it again allocates nothing).
+pub struct Held {
+    pub buf: wgpu::Buffer,
+    staging: Mutex<Option<wgpu::Buffer>>,
+}
+
+impl Held {
+    pub fn new(buf: wgpu::Buffer) -> Held {
+        Held { buf, staging: Mutex::new(None) }
     }
 }
 

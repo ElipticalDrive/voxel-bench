@@ -127,19 +127,26 @@ pub trait Backend: Send + Sync {
         let _ = words;
         unreachable!("only a back end of an API that is not native holds words")
     }
-    /// A new buffer holding the first `words` words of `buf`, after the work writing it.
-    fn copy(&self, buf: &Buf, words: usize) -> Buf {
-        let _ = (buf, words);
+    /// A buffer holding the first `words` words of `buf`, after the work writing it: `into`
+    /// when given (a buffer of this back end of at least `words` words that nothing else
+    /// uses), else a new one.
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        let _ = (buf, words, into);
         unreachable!("only a back end of an API that is not native holds words")
     }
-    /// The first `words` words of `buf`, after the work writing it (a wait for the device).
+    /// Replaces each `into[i]` by the first `bufs[i].1` words of `bufs[i].0`, after the work
+    /// writing them, in one wait for the device; `into`'s memory is kept, so reading into the
+    /// same vectors again allocates nothing.
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        let _ = (bufs, into);
+        unreachable!("only a back end of an API that is not native holds words")
+    }
+    /// The first `words` words of `buf`, as [`Backend::read`] gives them, in new memory.
     fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
-        let _ = (buf, words);
-        unreachable!("only a back end of an API that is not native holds words")
-    }
-    /// The first words of each buffer, as [`Backend::download`] gives them, in one wait.
-    fn download_many(&self, bufs: &[(&Buf, usize)]) -> Vec<Vec<u32>> {
-        bufs.iter().map(|(b, w)| self.download(b, *w)).collect()
+        let mut out = [vec![]];
+        self.read(&[(buf, words)], &mut out);
+        let [out] = out;
+        out
     }
 }
 

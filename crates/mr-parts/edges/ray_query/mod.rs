@@ -28,12 +28,14 @@ const WGSL: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny:
 impl Element for Hit {
     const WORDS: usize = 8;
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Hit", decls: WGSL }];
+    #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.push(self.t.to_bits());
         out.extend(self.cell.map(|c| c as u32));
         out.extend(self.normal.map(|n| n as i32 as u32));
         out.push(self.material as u32);
     }
+    #[inline]
     fn read(w: &[u32]) -> Self {
         Hit {
             t: f32::from_bits(w[0]),

@@ -28,7 +28,7 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
     changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
 }
 
-fn download(words: &[u32], _: Screen) -> mr_core::Value {
+fn download(words: &[u32], _: Screen, _: Option<mr_core::Value>) -> mr_core::Value {
     let changes = words
         .as_chunks::<4>()
         .0

@@ -53,9 +53,17 @@ fn upload<T: Element>(v: &mr_core::Value) -> Vec<u32> {
     out
 }
 
-fn download<T: Element>(words: &[u32], screen: Screen) -> mr_core::Value {
-    let values = words.chunks_exact(T::WORDS).map(T::read).collect();
-    Box::new(Arc::new(Field { screen, values }) as Value<T>)
+fn download<T: Element>(words: &[u32], screen: Screen, reuse: Option<mr_core::Value>) -> mr_core::Value {
+    let values = words.chunks_exact(T::WORDS).map(T::read);
+    if let Some(mut old) = reuse
+        && let Some(f) = old.downcast_mut::<Value<T>>().and_then(Arc::get_mut)
+    {
+        f.screen = screen;
+        f.values.clear();
+        f.values.extend(values);
+        return old;
+    }
+    Box::new(Arc::new(Field { screen, values: values.collect() }) as Value<T>)
 }
 
 fn to_image(f: &Value<Rgb>) -> Image {
