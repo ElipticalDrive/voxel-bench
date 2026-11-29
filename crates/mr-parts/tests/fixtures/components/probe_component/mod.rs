@@ -1,4 +1,29 @@
 //! A component the binding tests add to a copy of the tree; it uses the probe edge type.
-pub fn produce() -> crate::edges::probe_edge::ProbeValue {
-    crate::edges::probe_edge::ProbeValue(7)
+use crate::edges::probe_edge::ProbeValue;
+use mr_core::{Component, DynNode, FnDecl, Io, Out, Port, Write};
+
+struct Probe;
+
+impl DynNode for Probe {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, ProbeValue(7));
+    }
+}
+
+pub fn component() -> Component {
+    Component {
+        doc: "Produces the probe value.",
+        inputs: vec![],
+        outputs: vec![Port::of::<ProbeValue>("value")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "produce",
+            domain: mr_core::Domain::Once,
+            reads: vec![],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: vec!["scalar"],
+        }],
+        new: |_| Box::new(Probe),
+    }
 }

@@ -15,7 +15,9 @@ use std::{
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const PARTS: &str = "crates/mr-parts";
 /// Not code of the tree: build output, local notes, editor state, run data.
-const SKIP: &[&str] = &[".git", "target", "notes", ".agent", ".claude", ".idea", "runs", "plans"];
+const SKIP: &[&str] = &[
+    ".git", "target", "notes", ".agent", ".claude", ".idea", "runs", "plans",
+];
 const CODE: &[&str] = &["rs", "wgsl", "py", "yml", "yaml"];
 
 fn root() -> PathBuf {
@@ -26,7 +28,9 @@ fn root() -> PathBuf {
 fn parts(root: &Path) -> Vec<(&'static str, String, PathBuf)> {
     let mut out = vec![];
     for kind in ["components", "edges"] {
-        let Ok(entries) = fs::read_dir(root.join(PARTS).join(kind)) else { continue };
+        let Ok(entries) = fs::read_dir(root.join(PARTS).join(kind)) else {
+            continue;
+        };
         for e in entries.flatten() {
             if e.path().join("mod.rs").is_file() {
                 out.push((kind, e.file_name().into_string().unwrap(), e.path()));
@@ -52,7 +56,10 @@ fn files(dir: &Path, top: bool, out: &mut Vec<PathBuf>) {
 
 /// Code with `//` comments removed (line and doc comments; enough for the tree's languages).
 fn uncommented(text: &str) -> String {
-    text.lines().map(|l| l.split("//").next().unwrap()).collect::<Vec<_>>().join("\n")
+    text.lines()
+        .map(|l| l.split("//").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn names(code: &str, name: &str) -> bool {
@@ -63,7 +70,9 @@ fn names(code: &str, name: &str) -> bool {
         if before.is_some_and(ident) || after.starts_with(ident) {
             return false;
         }
-        before == Some('"') && after.starts_with('"') || code[..i].ends_with("::") || after.starts_with("::")
+        before == Some('"') && after.starts_with('"')
+            || code[..i].ends_with("::")
+            || after.starts_with("::")
     })
 }
 
@@ -78,7 +87,10 @@ fn violations(root: &Path) -> Vec<String> {
         for (kind, name, dir) in &parts {
             let user = *kind == "edges" && file.starts_with(root.join(PARTS).join("components"));
             if !file.starts_with(dir) && !user && names(&code, name) {
-                out.push(format!("{} names {kind}/{name}", file.strip_prefix(root).unwrap().display()));
+                out.push(format!(
+                    "{} names {kind}/{name}",
+                    file.strip_prefix(root).unwrap().display()
+                ));
             }
         }
     }
@@ -119,7 +131,10 @@ fn adding_parts_touches_only_their_files() {
     let tree = tree_copy("add");
     let fixtures = root().join(PARTS).join("tests/fixtures");
     copy(&fixtures, &tree.join(PARTS), false);
-    let added = parts(&tree).into_iter().filter(|(k, n, _)| fixtures.join(k).join(n).is_dir()).collect::<Vec<_>>();
+    let added = parts(&tree)
+        .into_iter()
+        .filter(|(k, n, _)| fixtures.join(k).join(n).is_dir())
+        .collect::<Vec<_>>();
     assert!(added.iter().any(|p| p.0 == "components") && added.iter().any(|p| p.0 == "edges"));
 
     let out = Command::new(env!("CARGO"))
@@ -130,10 +145,24 @@ fn adding_parts_touches_only_their_files() {
         .output()
         .unwrap();
     let listed = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "the copy did not build:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "the copy did not build:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     for (kind, name, _) in &added {
-        let line = format!("{} {name}", if *kind == "edges" { "EdgeType" } else { "Component" });
-        assert!(listed.lines().any(|l| l == line), "`{line}` not listed:\n{listed}");
+        let line = format!(
+            "{} {name}",
+            if *kind == "edges" {
+                "EdgeType"
+            } else {
+                "Component"
+            }
+        );
+        assert!(
+            listed.lines().any(|l| l == line),
+            "`{line}` not listed:\n{listed}"
+        );
     }
     let v = violations(&tree);
     assert!(v.is_empty(), "{}", v.join("\n"));
@@ -144,12 +173,23 @@ fn naming_a_part_outside_it_is_caught() {
     let tree = tree_copy("leak");
     let fixtures = root().join(PARTS).join("tests/fixtures");
     copy(&fixtures, &tree.join(PARTS), false);
-    let added = parts(&tree).into_iter().filter(|(k, n, _)| fixtures.join(k).join(n).is_dir()).collect::<Vec<_>>();
+    let added = parts(&tree)
+        .into_iter()
+        .filter(|(k, n, _)| fixtures.join(k).join(n).is_dir())
+        .collect::<Vec<_>>();
     // Each fixture part named from the core, once by path and once by string; in a comment,
     // which is allowed, too.
     for (i, (kind, name, _)) in added.iter().enumerate() {
-        fs::write(tree.join(format!("crates/mr-core/src/leak{i}.rs")), format!("// {name}\nuse crate::{kind}::{name};\n")).unwrap();
-        fs::write(tree.join(format!("src/leak{i}.rs")), format!("const N: &str = \"{name}\";\n")).unwrap();
+        fs::write(
+            tree.join(format!("crates/mr-core/src/leak{i}.rs")),
+            format!("// {name}\nuse crate::{kind}::{name};\n"),
+        )
+        .unwrap();
+        fs::write(
+            tree.join(format!("src/leak{i}.rs")),
+            format!("const N: &str = \"{name}\";\n"),
+        )
+        .unwrap();
     }
     let v = violations(&tree);
     assert_eq!(v.len(), 2 * added.len(), "{}", v.join("\n"));

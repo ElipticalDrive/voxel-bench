@@ -1,0 +1,13 @@
+# The spine: a camera and a world, one voxel storage, a walk, primary rays, shading.
+node cam = pinhole_camera
+node world = test_world
+node store = dense_grid
+node walk = dda
+node prim = primary
+node shade = face_shade
+edge world.changes -> store.changes
+edge store.volume -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+output image = shade.colour
