@@ -29,6 +29,7 @@ use glam::{IVec3, Vec3};
 use mr_core::{Camera, Face};
 use rayon::prelude::*;
 
+pub mod cover;
 pub mod grid;
 
 use grid::World;
@@ -66,6 +67,9 @@ const NO_SLOT: u32 = u32::MAX;
 
 /// The discovered face set S by face key.
 pub type FaceSet = HashMap<u64, Known, BuildHasherDefault<KeyHasher>>;
+
+/// Face keys inside the view (hole detection: kept `keep_unseen` passes unconfirmed).
+pub type InView = std::collections::HashSet<u64, BuildHasherDefault<KeyHasher>>;
 
 pub(crate) const MISS: u64 = u64::MAX;
 const COORD_BITS: u32 = 20;
@@ -129,6 +133,9 @@ pub struct Settings {
     /// Cluster discovery: also each record's tag (how its face was found, its cluster) for
     /// the post's views; off, none is computed.
     pub tags: bool,
+    /// Hole detection (a `coverage` node at the sampler's `where`): look only where the
+    /// faces drawn last pass leave holes ([`cover`]); `None`: every tile, every pass.
+    pub cover: Option<cover::CoverKnobs>,
 }
 
 /// The discovery node's knobs (quadtree's and cluster's), read from the graph by every
@@ -193,6 +200,7 @@ impl Knobs {
             sky_sparse: self.sky == "sparse",
             occluders: self.occluders,
             tags,
+            cover: None,
         }
     }
 }
@@ -249,6 +257,14 @@ pub struct State {
     /// (face key, kind, cluster id) for the diagnostic views.
     pub cover: Vec<u8>,
     pub kinds: Vec<(u64, u8, u32)>,
+    /// Hole detection: the last pass's sky mask and camera, the faces inside the view and how
+    /// long they stay unconfirmed (0: no hole detection).
+    pub(crate) sky: Vec<u8>,
+    pub(crate) sky_cam: Option<Camera>,
+    /// The sampler's sky verdict per pixel this pass (hole detection only).
+    pub(crate) pass_sky: Vec<u8>,
+    pub(crate) in_view: InView,
+    pub(crate) keep_unseen: u32,
 }
 
 /// What a pass changed in the drawn records (the face set S validated against the world).
@@ -313,6 +329,7 @@ pub(crate) fn record(rel: IVec3, face: u32, block: u16) -> Option<[u32; 2]> {
 pub struct Rays {
     pub cb: IVec3,
     pub o: Vec3,
+    margin: f32,
     f: Vec3,
     r: Vec3,
     u: Vec3,
@@ -347,6 +364,7 @@ impl Rays {
         Self {
             cb,
             o,
+            margin,
             f: cam.forward(),
             r: cam.right(),
             u: cam.up(),
@@ -401,10 +419,31 @@ pub fn discover<G: World>(
     h: u32,
     set: &Settings,
 ) -> Output {
-    if set.cluster {
-        return crate::visibility::cluster::cpu::discover(st, grid, cam, w, h, set);
+    let mut st = st;
+    // Hole detection: the faces drawn last pass at this camera say where to look (the
+    // quadtree's `where`; cluster discovery has none).
+    let cover = set.cover.as_ref().filter(|_| !set.cluster).map(|k| {
+        let rays = Rays::new(cam, w, h, set.margin);
+        cover::pass(&mut st, &rays, cam, w, h, k)
+    });
+    if cover.is_none() {
+        st.in_view.clear();
+        st.keep_unseen = 0;
     }
-    crate::visibility::quadtree::cpu::quadtree(st, grid, cam, w, h, set)
+    let mut out = if set.cluster {
+        crate::visibility::cluster::cpu::discover(st, grid, cam, w, h, set)
+    } else {
+        crate::visibility::quadtree::cpu::quadtree(st, grid, cam, w, h, set, cover.as_ref())
+    };
+    if let Some(c) = cover {
+        let rays = Rays::new(cam, w, h, set.margin);
+        c.keep_sky(&mut out.state, &rays, cam, w, h);
+        out.extra.push(("cover_ms".into(), c.ms as f64));
+        out.extra.push(("tiles_needed".into(), c.tiles_needed() as f64));
+        out.extra.push(("tiles_needed_pct".into(), 100.0 * c.tiles_needed() as f64 / c.tiles().max(1) as f64));
+        out.ms += c.ms;
+    }
+    out
 }
 
 /// Merges this pass's faces into the temporal set S (expiring faces not confirmed for
@@ -436,8 +475,10 @@ pub fn finalize<G: World>(
     }
     let keep = keep_frames.max(1);
     let keys = &mut st.keys;
-    st.s.retain(|_, e| {
-        let kept = frame.wrapping_sub(e.frame) < keep;
+    let (in_view, keep_unseen) = (&st.in_view, st.keep_unseen);
+    st.s.retain(|k, e| {
+        let age = frame.wrapping_sub(e.frame);
+        let kept = age < keep || age < keep_unseen && in_view.contains(k);
         if !kept && e.slot != NO_SLOT {
             keys[e.slot as usize] = MISS;
         }

@@ -70,7 +70,7 @@ pub(crate) fn info() -> RendererInfo {
 }
 
 fn params() -> Vec<ParamSpec> {
-    mr_components::visibility::discover::params().into_iter().chain([
+    mr_components::visibility::discover::params().into_iter().chain(mr_components::visibility::discover::cover::params()).chain([
         view_knob(),
         ParamSpec::int("sky_tile", "All-miss tiles at most this size (px) are accepted as sky", 1, 256, 8, true),
         ParamSpec::int("keep_frames", "Discovery passes a face stays in S without being re-confirmed", 1, 1000, 8, true),
@@ -156,6 +156,7 @@ impl Default for Options {
 
 /// The visibility node's knobs (quadtree's and cluster's).
 use mr_components::visibility::discover::Knobs as VisibilityKnobs;
+use mr_components::visibility::discover::cover::CoverKnobs;
 
 /// The shading node's knobs.
 #[derive(Deserialize)]
@@ -184,6 +185,10 @@ pub(crate) struct CpuSampler {
     /// The visibility component (`quadtree` or `cluster`) and its node's knobs.
     visibility: String,
     vis: VisibilityKnobs,
+    /// Hole detection's knobs (a `coverage` node at discovery's `where`), and whether the
+    /// world changed since the last pass was launched.
+    cover: Option<CoverKnobs>,
+    world_changed: bool,
     pool: Arc<rayon::ThreadPool>,
     state: Option<State>,
     pending: Option<Receiver<Output>>,
@@ -339,6 +344,7 @@ impl CpuSampler {
         let vis_id = g.find(Role::Visibility).ok_or_else(|| anyhow::anyhow!("no visibility node"))?;
         let visibility = g.node(vis_id).component.clone();
         let vis: VisibilityKnobs = g.knobs(vis_id).map_err(anyhow::Error::msg)?;
+        let cover = g.find(Role::Holes).map(|h| g.knobs::<CoverKnobs>(h)).transpose().map_err(anyhow::Error::msg)?;
         let draw = crate::faces::drawn_as(&g.graph, &g.node(g.find(Role::Draw).ok_or_else(|| anyhow::anyhow!("no draw node"))?).component).to_string();
         let shading = g.node(g.shading()).component.clone();
         let k: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
@@ -399,6 +405,8 @@ impl CpuSampler {
             opts,
             visibility,
             vis,
+            cover,
+            world_changed: false,
             pool,
             state: Some(State::default()),
             pending: None,
@@ -513,12 +521,14 @@ impl CpuSampler {
     /// Discovery's settings (`tags`: for the post's view).
     fn settings(&self, tags: bool) -> Settings {
         let o = &self.opts;
-        self.vis.settings(&self.visibility, o.sky_tile.unwrap_or(8), o.keep_frames, o.margin, tags)
+        let mut s = self.vis.settings(&self.visibility, o.sky_tile.unwrap_or(8), o.keep_frames, o.margin, tags);
+        s.cover = self.cover.clone().map(|k| CoverKnobs { world_changed: self.world_changed, ..k });
+        s
     }
 
     /// Its own knobs; `None` if `name` is not one.
     fn set_knob(&mut self, name: &str, value: &ParamValue) -> Option<anyhow::Result<()>> {
-        if self.vis.set(name, value).is_some() {
+        if self.vis.set(name, value).is_some() || self.cover.as_mut().and_then(|c| c.set(name, value)).is_some() {
             return Some(Ok(()));
         }
         let int = |d: i64| value.as_i64().unwrap_or(d) as u32;
@@ -607,6 +617,7 @@ impl CpuSampler {
 impl exec::State for CpuSampler {
     fn updating(&mut self, updates: &[WorldUpdate]) {
         self.cpu.apply(updates);
+        self.world_changed |= !updates.is_empty();
     }
 
     fn updated(&mut self, _: &Core, _: &[IVec3]) -> anyhow::Result<()> {
@@ -655,6 +666,7 @@ impl Region for CpuSampler {
         let grid = self.cpu.snapshot();
         let viewed = core.view.as_ref().is_some_and(|v| self.quantities().contains(&v.quantity));
         let settings = self.settings(viewed);
+        self.world_changed = false;
         let c = req.camera;
 
         // 1. The face set for this frame: from the job launched last frame, or (first

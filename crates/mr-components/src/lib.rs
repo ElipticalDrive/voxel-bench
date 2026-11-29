@@ -397,7 +397,7 @@ pub const COMPONENTS: &[ComponentInfo] = &[
     ComponentInfo {
         role: Role::Holes,
         name: "coverage",
-        description: "Incremental discovery (was `incremental = true`): the drawer first draws last frame's faces at this camera; the sampler then looks only at tiles with uncovered pixels (not known sky), occlusion edges the camera's translation can reveal, edited blocks or changed chunks, and a round-robin refresh; faces covering a pixel count as seen. In the graph a loop: the drawer's faces iterate twice. Knobs: keep_unseen, refresh, parallax_px, reveal_tiles, events, still_holes.",
+        description: "Incremental discovery (was `incremental = true`): the drawer first draws last frame's faces at this camera; the sampler then looks only at tiles with uncovered pixels (not known sky), occlusion edges the camera's translation can reveal, edited blocks or changed chunks, and a round-robin refresh; faces covering a pixel count as seen. In the graph a loop: the drawer's faces iterate twice (beside CPU discovery, whose faces are drawn a frame late, the frame's drawing; last frame's faces rasterised on the host at the camera discovery uses). Knobs: keep_unseen, refresh, parallax_px, reveal_tiles; GPU discovery: events, still_holes.",
         impls: &[Impl {
             kind: Kind::Gpu,
             apis: &[Api::Compute],

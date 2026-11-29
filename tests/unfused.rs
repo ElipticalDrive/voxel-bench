@@ -950,3 +950,68 @@ fn gpu_raster_meshes_split_over_two_gpus() {
         }
     }
 }
+
+/// Hole detection (`coverage`) at CPU discovery's `where`: the faces drawn last pass are
+/// rasterised at discovery's camera and discovery looks only where they leave holes, an
+/// occlusion edge can open, or a refresh turn falls. Orbiting (the camera translates every
+/// frame), it scores as discover-cpu does (measured 2026-11-28 at 320x200: 52.5 vs 52.9 dB
+/// unlit, half the tiles, 0.33 vs 0.45 rays a pixel); still, only the refresh's share of
+/// tiles is discovered once the set is complete, as many pixels right.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_coverage_beside_cpu_discovery() {
+    const COVER: &str = r#"{ add = "holes", role = "holes", component = "coverage" }, { node = "holes", input = "covered", from = "draw" }, { node = "holes", input = "sky", from = "draw" }, { node = "holes", input = "changes", from = "world" }, { node = "visibility", input = "where", from = "holes" }, { node = "holes", knobs = { keep_unseen = 2 } }"#;
+    // (Faces in view kept 2 passes unconfirmed: the image stands on the seen faces.)
+    let run = |name: &str, camera: &str, edits: &str| -> serde_json::Value {
+        let d = dir().join(name);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let plan = format!(
+            r#"[scene]
+generator = {{ type = "terrain", seed = 3 }}
+camera = {camera}
+[run]
+frames = 16
+warmup = 0
+resolution = [160, 96]
+modes = ["unlit"]
+view_radius = 2
+[[renderer]]
+graph = "discover-cpu"
+edits = [{edits}]
+[output]
+dir = {:?}
+compare = {{ every = 1 }}
+"#,
+            d.join("out").to_str().unwrap()
+        );
+        std::fs::write(d.join("plan.toml"), plan).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_multirenderer")).arg("run").arg(d.join("plan.toml")).env("RUST_LOG", "warn").output().unwrap();
+        assert!(o.status.success(), "{name}: {}", String::from_utf8_lossy(&o.stderr));
+        fn find(dir: &Path) -> Option<PathBuf> {
+            std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find_map(|p| if p.is_dir() { find(&p) } else { (p.file_name()? == "report.json").then_some(p) })
+        }
+        let passes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(find(&d.join("out")).unwrap()).unwrap()).unwrap();
+        passes.as_array().unwrap().iter().find(|r| !r["label"].as_str().unwrap_or("").ends_with("(ref)")).unwrap().clone()
+    };
+    let counter = |r: &serde_json::Value, name: &str| -> Vec<f64> {
+        r["per_frame"].as_array().unwrap().iter().map(|f| f["counters"].as_array().unwrap().iter().find(|c| c[0] == name).map_or(f64::NAN, |c| c[1].as_f64().unwrap())).collect()
+    };
+    let psnr = |r: &serde_json::Value| r["quality"]["psnr"]["p50"].as_f64().unwrap();
+    let bad = |r: &serde_json::Value| r["quality"]["bad_pct"]["p50"].as_f64().unwrap();
+    const ORBIT: &str = r#"{ type = "orbit", center = [0, 30, 0], radius = 40, height = 20, period = 600 }"#;
+    let (plain, cover) = (run("cover-plain", ORBIT, ""), run("cover-orbit", ORBIT, COVER));
+    let needed = counter(&cover, "tiles_needed_pct");
+    println!("orbit: {:.1} dB (plain {:.1}), tiles needed {needed:?}", psnr(&cover), psnr(&plain));
+    assert!(psnr(&cover) > psnr(&plain) - 1.5, "orbit: {:.1} dB, discover-cpu {:.1}", psnr(&cover), psnr(&plain));
+    // Every tile while the world loads (its changes), then about half.
+    assert!(needed[0] == 100.0 && needed[3..].iter().all(|&p| p < 80.0), "orbit: tiles needed {needed:?}");
+    const STILL: &str = r#"{ type = "static", pitch_deg = -10 }"#;
+    let (plain, still) = (run("cover-still-plain", STILL, ""), run("cover-still", STILL, COVER));
+    let needed = counter(&still, "tiles_needed_pct");
+    println!("still: {:.1} dB (plain {:.1}), tiles needed {needed:?}", psnr(&still), psnr(&plain));
+    // A pixel or two at the sky's edge that discover-cpu's jittered passes find in a few
+    // frames waits for the tile's refresh turn (measured: 42.2 vs 45.6 dB, both 0.04 % bad).
+    assert!(bad(&still) < bad(&plain) + 0.1, "still: {:.2} % bad, discover-cpu {:.2} %", bad(&still), bad(&plain));
+    assert!(needed[4..].iter().all(|&p| p < 12.0), "still: tiles needed {needed:?}");
+}
