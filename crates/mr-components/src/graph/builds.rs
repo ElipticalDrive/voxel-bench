@@ -536,6 +536,8 @@ pub const CPU_DRAWN: Builds = Builds {
         Build::picking(Role::Shading, Pick::Every, impls::GPU_COMPUTE),
         Build::picking(Role::Geometry, DRAWN, impls::CPU_SCALAR).count(0, 1),
         Build::one(Role::Visibility, &["faces", "quadtree", "cluster"], impls::CPU_SCALAR).count(0, 2),
+        // The culling placed on a GPU: culled on the host either way (as `CPU_RASTER`'s).
+        Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 2),
         Build::picking(Role::Draw, Pick::Every, impls::CPU_SCALAR),
         // Discovery's storages (its rays', its exposure tests') or a face source's lookup.
         Build::picking(Role::Storage, LOOKUPS, impls::CPU_SCALAR).count(0, 2),
@@ -543,6 +545,9 @@ pub const CPU_DRAWN: Builds = Builds {
         // The shading's storages and walks on its GPU, or none (no shadow rays).
         Build::providing(Role::Storage, Cap::Voxels, impls::GPU_COMPUTE).count(0, 2),
         Build::picking(Role::Traversal, WALKS, impls::GPU_COMPUTE).count(0, 2),
+        // Meshes in the drawer's depth on the shading's GPU: their records rasterised there
+        // and kept where nearer than the CPU's.
+        Build::providing(Role::Meshes, Cap::FaceDepth, impls::GPU_RASTER).count(0, 1),
     ],
     same: &[],
     only: &[
@@ -559,6 +564,14 @@ pub const CPU_DRAWN: Builds = Builds {
             port: "rays",
             components: Pick::Named(&["refloor", "incremental"]),
             bound: true,
+        },
+        // The meshes lit through a walk on the shading's GPU (or the shading's shadow rays).
+        Only {
+            role: Role::Meshes,
+            of: &[],
+            port: "shadow",
+            components: WALKS,
+            bound: false,
         },
         SHADOW_WALKED,
         Only {
