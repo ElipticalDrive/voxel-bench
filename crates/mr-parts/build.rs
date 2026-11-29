@@ -1,7 +1,8 @@
-//! Finds the library's parts: every directory under `components/` and `edges/` with a `mod.rs`
-//! is one, named by its directory. Adding a part is adding its directory; no other file lists
-//! it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; an edge type's has
-//! `pub fn observers() -> Vec<mr_core::Observer>` (often empty).
+//! Finds the library's parts: every directory under `components/`, `edges/` and `apis/` with a
+//! `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
+//! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; an edge
+//! type's has `pub fn observers() -> Vec<mr_core::Observer>` (often empty); an API's has
+//! `pub fn api() -> mr_core::ApiDecl`.
 use std::{env, fmt::Write as _, fs, path::Path};
 
 fn main() {
@@ -11,7 +12,8 @@ fn main() {
     let mut list = String::new();
     let mut components = String::new();
     let mut observers = String::new();
-    for (dir, kind) in [("edges", "EdgeType"), ("components", "Component")] {
+    let mut apis = String::new();
+    for (dir, kind) in [("edges", "EdgeType"), ("components", "Component"), ("apis", "Api")] {
         writeln!(code, "pub mod {dir} {{").unwrap();
         for root in &roots {
             let base = root.join(dir);
@@ -54,6 +56,8 @@ fn main() {
                 .unwrap();
                 if dir == "components" {
                     writeln!(components, "            ({name:?}, components::{name}::component as fn() -> mr_core::Component),").unwrap();
+                } else if dir == "apis" {
+                    writeln!(apis, "            ({name:?}, apis::{name}::api()),").unwrap();
                 } else {
                     writeln!(
                         observers,
@@ -65,10 +69,10 @@ fn main() {
         }
         writeln!(code, "}}").unwrap();
     }
-    writeln!(code, "/// Every part found, edge types first, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
+    writeln!(code, "/// Every part found, edge types, then components, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
         code,
-        "/// The library the system uses: every component and what every edge type offers.\npub fn library() -> mr_core::Library {{\n    let mut observers = vec![];\n{observers}    mr_core::Library {{\n        components: vec![\n{components}        ],\n        observers,\n    }}\n}}"
+        "/// The library the system uses: every component and API, and what every edge type offers.\npub fn library() -> mr_core::Library {{\n    let mut observers = vec![];\n{observers}    mr_core::Library {{\n        components: vec![\n{components}        ],\n        observers,\n        apis: vec![\n{apis}        ],\n    }}\n}}"
     )
     .unwrap();
     fs::write(

@@ -268,6 +268,11 @@ coprocessor.
 - Rules may say which features of the graph a kind of kernel offers; a GPU kernel, for one, may
   simply refuse something ("you can't do that here"). **◇** What a kernel offers follows from
   the APIs its devices support, not from naming a kind of device.
+- **◇** An API is a part of the library, like a component or an edge type: it states its facts
+  (whether values are its own language's values or words in the device's buffers; whether its
+  code can allocate while it runs), the device slots it reaches on the host, and how to open a
+  back end on one. The core names no API and no device; adding an API touches only its own
+  files. Value types of the core itself are declared by every API that needs them.
 - **◇** A graph says which kernel drives which nodes, the compiler places control accordingly,
   and no node knows which kernel drives it.
 - **◇** An open function runs where its caller runs, compiled into it, whatever kernel its node

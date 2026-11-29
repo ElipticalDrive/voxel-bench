@@ -78,6 +78,6 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |_| Box::new(Node),
-        wgsl: None,
+        code: vec![],
     }
 }

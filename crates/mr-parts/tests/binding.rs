@@ -1,6 +1,7 @@
 //! The binding tests of `docs/target-architecture.md` ("Keeping to this document") that the
 //! skeleton can already state:
-//! - code outside a part's directory never names it (an edge type may be named by components);
+//! - code outside a part's directory never names it (an edge type may be named by components,
+//!   an API by components and edge types, which state their code per API);
 //! - adding a component, or a new edge type with a component using it, is adding their
 //!   directories: a copy of the tree with only those added builds and lists them.
 //!
@@ -18,7 +19,8 @@ const PARTS: &str = "crates/mr-parts";
 const SKIP: &[&str] = &[
     ".git", "target", "notes", ".agent", ".claude", ".idea", "runs", "plans",
 ];
-const CODE: &[&str] = &["rs", "wgsl", "py", "yml", "yaml"];
+/// Not code: documentation, graphs (which may name components), lock files, licences, images.
+const NOT_CODE: &[&str] = &["md", "graph", "lock", "ppm", "png", "txt"];
 
 fn root() -> PathBuf {
     fs::canonicalize(ROOT).unwrap()
@@ -27,7 +29,7 @@ fn root() -> PathBuf {
 /// The parts under `root`: (kind directory, name, part directory).
 fn parts(root: &Path) -> Vec<(&'static str, String, PathBuf)> {
     let mut out = vec![];
-    for kind in ["components", "edges"] {
+    for kind in ["components", "edges", "apis"] {
         let Ok(entries) = fs::read_dir(root.join(PARTS).join(kind)) else {
             continue;
         };
@@ -48,7 +50,9 @@ fn files(dir: &Path, top: bool, out: &mut Vec<PathBuf>) {
         }
         if path.is_dir() {
             files(&path, false, out);
-        } else if name == "Cargo.toml" || CODE.iter().any(|x| name.ends_with(&format!(".{x}"))) {
+        } else if !name.starts_with("LICENSE")
+            && !NOT_CODE.iter().any(|x| name.ends_with(&format!(".{x}")))
+        {
             out.push(path);
         }
     }
@@ -85,7 +89,12 @@ fn violations(root: &Path) -> Vec<String> {
     for file in &all {
         let code = uncommented(&fs::read_to_string(file).unwrap_or_default());
         for (kind, name, dir) in &parts {
-            let user = *kind == "edges" && file.starts_with(root.join(PARTS).join("components"));
+            let under = |k: &str| file.starts_with(root.join(PARTS).join(k));
+            let user = match *kind {
+                "edges" => under("components"),
+                "apis" => under("components") || under("edges"),
+                _ => false,
+            };
             if !file.starts_with(dir) && !user && names(&code, name) {
                 out.push(format!(
                     "{} names {kind}/{name}",
@@ -151,14 +160,11 @@ fn adding_parts_touches_only_their_files() {
         String::from_utf8_lossy(&out.stderr)
     );
     for (kind, name, _) in &added {
-        let line = format!(
-            "{} {name}",
-            if *kind == "edges" {
-                "EdgeType"
-            } else {
-                "Component"
-            }
-        );
+        let line = match *kind {
+            "edges" => format!("EdgeType {name}"),
+            "apis" => format!("Api {name}"),
+            _ => format!("Component {name}"),
+        };
         assert!(
             listed.lines().any(|l| l == line),
             "`{line}` not listed:\n{listed}"

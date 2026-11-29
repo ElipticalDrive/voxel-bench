@@ -11,16 +11,18 @@ pub type Value = Box<dyn Any + Send + Sync>;
 /// An input or output of a component. Two ports match when they carry the same Rust type; each
 /// edge type defines the carried type of its values (an `Arc` of a trait object for a type of
 /// open functions, a stored form for a grid or a set of items). Edge types give constructors
-/// that also say what WGSL code needs of the type ([`Port::wgsl`], [`Port::stored`]).
+/// that also say what code of each API needs of the type ([`Port::code`], [`Port::stored`]).
 #[derive(Clone, Debug)]
 pub struct Port {
     pub name: &'static str,
     pub ty: TypeId,
     /// The carried type's name, for diagnostics.
     pub ty_name: &'static str,
-    /// WGSL declarations (structs) code using values of this type needs.
-    pub wgsl: &'static str,
-    /// The type's stored form on a GPU, if it has one: how values cross between devices.
+    /// Per API, the declarations code using values of this type needs (and, for a type of
+    /// open functions, the signatures a provider defines, as a comment).
+    pub code: Vec<(&'static str, &'static str)>,
+    /// The type's stored form, if it has one: values as words, how they cross between
+    /// devices and how code of an API that holds words sees them.
     pub stored: Option<Stored>,
     /// For an input: whether the node needs it connected.
     pub need: Need,
@@ -44,7 +46,7 @@ impl Port {
             name,
             ty: TypeId::of::<T>(),
             ty_name: std::any::type_name::<T>(),
-            wgsl: "",
+            code: vec![],
             stored: None,
             need: Need::Always,
         }
@@ -59,38 +61,68 @@ impl Port {
         self.need = Need::OneOf(group);
         self
     }
-    pub fn wgsl(mut self, decls: &'static str) -> Port {
-        self.wgsl = decls;
+    /// What code of `api` needs of the type.
+    pub fn code(mut self, api: &'static str, decls: &'static str) -> Port {
+        self.code.push((api, decls));
         self
     }
     pub fn stored(mut self, stored: Stored) -> Port {
-        self.wgsl = stored.decls;
         self.stored = Some(stored);
         self
     }
+    /// Every declaration code of `api` using this port needs.
+    pub fn decls(&self, api: &'static str) -> Vec<&'static str> {
+        let stored = self.stored.iter().filter_map(|s| s.element(api)).map(|t| t.decls);
+        let code = self.code.iter().filter(|(a, _)| *a == api).map(|(_, d)| *d);
+        stored.chain(code).collect()
+    }
 }
 
-/// A value type with a fixed layout on a GPU: a WGSL type of `WORDS` 32-bit words.
-pub trait GpuElement: Sized + Send + Sync + 'static {
-    /// Its WGSL type's name.
-    const WGSL_TYPE: &'static str;
-    /// The WGSL declarations its type needs (empty for a built-in type).
-    const WGSL_DECLS: &'static str;
+/// How code of one API sees an element of a stored form: its type's name there and the
+/// declarations it needs (empty for a built-in type).
+#[derive(Clone, Copy, Debug)]
+pub struct ApiType {
+    pub api: &'static str,
+    pub name: &'static str,
+    pub decls: &'static str,
+}
+
+/// A value type with a fixed layout of `WORDS` 32-bit words, and how code of each API that
+/// holds words names it.
+pub trait Element: Sized + Send + Sync + 'static {
     const WORDS: usize;
+    const TYPES: &'static [ApiType];
+    /// For a value type of the core (shared by everything): the name under which every API
+    /// part holding words declares it itself.
+    const SHARED: Option<&'static str> = None;
     fn write(&self, out: &mut Vec<u32>);
     fn read(words: &[u32]) -> Self;
 }
 
-/// How values of a stored type cross between devices: an array of one WGSL element per index,
-/// written once per type (a generic type writes it once for all its parameters).
+/// A stored type: values as an array of one element of `words` words per index, written once
+/// per type (a generic type writes it once for all its parameters). Values cross between
+/// devices in this form.
 #[derive(Clone, Copy, Debug)]
 pub struct Stored {
-    /// The element's WGSL type.
-    pub element: &'static str,
-    pub decls: &'static str,
     pub words: usize,
+    /// The element's type in code of each API that holds words.
+    pub types: &'static [ApiType],
+    /// For a value type of the core: its name, declared by every API part holding words.
+    pub shared: Option<&'static str>,
     pub upload: fn(&Value) -> Vec<u32>,
     pub download: fn(&[u32], Screen) -> Value,
+}
+
+impl Stored {
+    /// How code of `api` sees an element.
+    pub fn element(&self, api: &'static str) -> Option<ApiType> {
+        let shared = self.shared.map(|name| ApiType {
+            api,
+            name,
+            decls: "",
+        });
+        self.types.iter().find(|t| t.api == api).copied().or(shared)
+    }
 }
 
 /// A knob of a component: a number set in the graph, with its default.
@@ -175,7 +207,7 @@ pub struct FnDecl {
     pub writes: Vec<Write>,
     /// No effect beyond what `writes` declares.
     pub pure: bool,
-    /// The APIs it has code for (on the devices of its kernel).
+    /// The APIs it has code for.
     pub apis: Vec<&'static str>,
 }
 
@@ -206,11 +238,17 @@ pub struct Component {
     pub outputs: Vec<Port>,
     pub knobs: Vec<KnobDecl>,
     pub functions: Vec<FnDecl>,
-    /// Makes a node in the dynamic form.
+    /// Makes a node in the dynamic form: its state, and its code for a native API.
     pub new: fn(&Knobs) -> Box<dyn DynNode>,
-    /// The WGSL code of the functions whose `apis` hold `"wgsl"`, in the form
-    /// [`crate::gpu`] describes.
-    pub wgsl: Option<&'static str>,
+    /// Per API whose code is text, the code of the functions whose `apis` name it, in the form
+    /// that API's part describes.
+    pub code: Vec<(&'static str, &'static str)>,
+}
+
+impl Component {
+    pub fn code(&self, api: &str) -> Option<&'static str> {
+        self.code.iter().find(|(a, _)| *a == api).map(|(_, c)| *c)
+    }
 }
 
 /// A node in the dynamic form: its inputs read through the system and every output stored. It
@@ -218,21 +256,23 @@ pub struct Component {
 /// [`Component::functions`], when and as often as it decides.
 pub trait DynNode: Send {
     fn call(&mut self, function: usize, io: &mut Io);
-    /// For the node's WGSL code: a number that changes whenever [`DynNode::gpu_words`] would.
-    fn gpu_version(&self) -> u64 {
+    /// For the node's code in an API holding words: a number that changes whenever
+    /// [`DynNode::words`] would.
+    fn words_version(&self) -> u64 {
         0
     }
-    /// For the node's WGSL code: the contents of its bindings `$bind.0`, `$bind.1`, ..., from
-    /// the node's state where it lives (its layout is the component's own business).
-    fn gpu_words(&self) -> Vec<Vec<u32>> {
+    /// For the node's code in an API holding words: the contents of its bindings, from the
+    /// node's state where it lives (its layout is the component's own business).
+    fn words(&self) -> Vec<Vec<u32>> {
         vec![]
     }
-    /// For a node whose state lives on the GPU (its functions writing state run there): called
-    /// after each such call, with `read(K)` reading back its binding `$bind.K` (a wait for the
-    /// GPU). If its code asked for more room than its bindings have (in words of its own, read
-    /// here), it returns the new contents of every binding, the old contents moved across; the
-    /// system then replaces them and runs the call again. `None`: nothing to grow.
-    fn gpu_grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+    /// For a node whose state lives in an API that cannot allocate while it runs (its
+    /// functions writing state run there): called after each such call, with `read(K)` reading
+    /// back its binding `K` (a wait for the device). If its code asked for more room than its
+    /// bindings have (in words of its own, read here), it returns the new contents of every
+    /// binding, the old contents moved across; the system then replaces them and runs the call
+    /// again. `None`: nothing to grow.
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
         let _ = read;
         None
     }
@@ -289,10 +329,12 @@ macro_rules! observer {
 /// Gives a component's declaration.
 pub type MakeComponent = fn() -> Component;
 
-/// The parts the system may use: components by name and the observers edge types offer.
+/// The parts the system may use: components and APIs by name, and the observers edge types
+/// offer.
 pub struct Library {
     pub components: Vec<(&'static str, MakeComponent)>,
     pub observers: Vec<Observer>,
+    pub apis: Vec<(&'static str, crate::ApiDecl)>,
 }
 
 impl Library {

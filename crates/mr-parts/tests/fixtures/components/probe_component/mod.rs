@@ -25,6 +25,6 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |_| Box::new(Probe),
-        wgsl: None,
+        code: vec![],
     }
 }

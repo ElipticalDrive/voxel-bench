@@ -66,7 +66,7 @@ impl VoxelVolume for Grid {
 
 /// The volume's functions and the update in WGSL. Bindings: min and size; one material per
 /// cell (as `u32`); the box the update needs beyond the grid's (min, max; empty when nothing
-/// fell outside), which [`Node::gpu_grow`] reads.
+/// fell outside), which [`Node::grow`] reads.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 6>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.cells: array<u32>;
@@ -129,16 +129,16 @@ impl DynNode for Node {
             _ => io.put::<voxel_volume::Value>(0, self.0.clone()),
         }
     }
-    fn gpu_version(&self) -> u64 {
+    fn words_version(&self) -> u64 {
         self.1
     }
-    fn gpu_words(&self) -> Vec<Vec<u32>> {
+    fn words(&self) -> Vec<Vec<u32>> {
         let g = &self.0;
         let header = g.min.iter().chain(&g.size).map(|&v| v as u32).collect();
         let nothing = [i32::MAX; 3].into_iter().chain([i32::MIN; 3]).map(|v| v as u32).collect();
         vec![header, g.cells.iter().map(|&m| m as u32).collect(), nothing]
     }
-    fn gpu_grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
         let need: Vec<i32> = read(2).into_iter().map(|w| w as i32).collect();
         if (0..3).any(|a| need[a] >= need[a + 3]) {
             return None;
@@ -150,7 +150,7 @@ impl DynNode for Node {
         grid.reach([need[3] - 1, need[4] - 1, need[5] - 1]);
         self.0 = Arc::new(grid);
         self.1 += 1;
-        Some(self.gpu_words())
+        Some(self.words())
     }
 }
 
@@ -179,6 +179,6 @@ pub fn component() -> Component {
             },
         ],
         new: |_| Box::new(Node(Arc::default(), 0)),
-        wgsl: Some(WGSL),
+        code: vec![("wgsl", WGSL)],
     }
 }

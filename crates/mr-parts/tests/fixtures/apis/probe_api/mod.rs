@@ -1,0 +1,19 @@
+//! A fixture API: added to a copy of the tree by the binding test, to show that adding an API
+//! touches only its own directory.
+use mr_core::{ApiDecl, ApiFacts, Backend, DynNode, Io, Reach};
+
+struct Probe;
+
+impl Backend for Probe {
+    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+        node.call(f, io);
+    }
+}
+
+pub fn api() -> ApiDecl {
+    ApiDecl {
+        facts: ApiFacts { native: true, allocates: true },
+        reaches: || vec![Reach { device: "probe_device", host: false }],
+        open: |_| Ok(Box::new(Probe)),
+    }
+}

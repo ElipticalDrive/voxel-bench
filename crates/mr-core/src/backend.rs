@@ -1,0 +1,165 @@
+//! Back ends: an API on a device. The core names no API and no device: an API is a part of
+//! the library (`apis/<name>/`) that states its facts, the device slots of this host it can
+//! run on, and opens a back end on one of them; the system drives every back end through the
+//! one interface here.
+//!
+//! Every rule the system applies is stated over an API's facts ([`ApiFacts`]), never over a
+//! kind of device: where values live (Rust values in the process, or words in buffers of the
+//! device), and whether its code can allocate while it runs (if not, emitted items go into room
+//! the system gives and state grows by readback).
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::{
+    Component, DynNode, Io, Knobs, Port, Screen,
+    model::{Out, Write},
+};
+
+/// A buffer of words on a back end's device; only that back end looks inside.
+pub type Buf = Arc<dyn Any + Send + Sync>;
+
+/// A function as a back end built it; only that back end looks inside.
+pub type Built = Box<dyn Any + Send + Sync>;
+
+/// What the system needs to know of an API to drive it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApiFacts {
+    /// Its code is the component's own Rust object ([`DynNode`]), reading and writing Rust
+    /// values in the process; open functions are values of trait objects called at run time.
+    /// Otherwise its code is text the component gives ([`Component::code`]), values are words
+    /// in buffers of the device (through their type's stored form), and open functions are
+    /// compiled into their callers by the back end.
+    pub native: bool,
+    /// Its code can allocate while it runs (an emitting call writes all it emits; state grows
+    /// itself). Otherwise emitted items go into room the system gives, and a node's state grows
+    /// by readback ([`DynNode::grow`]).
+    pub allocates: bool,
+}
+
+/// A device slot an API can run on, on this host.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    pub device: &'static str,
+    /// The device the system itself runs on: the one a graph's default kernel lives on.
+    pub host: bool,
+}
+
+/// An API as its part declares it. Its name is its directory's, given by the library.
+pub struct ApiDecl {
+    pub facts: ApiFacts,
+    /// The device slots of this host it can run on (without opening anything).
+    pub reaches: fn() -> Vec<Reach>,
+    /// Opens a back end on the device slot named.
+    pub open: fn(device: &str) -> Result<Box<dyn Backend>, String>,
+}
+
+/// What one run of a function covers, for a back end that runs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Calls {
+    Pixels(Screen),
+    Items(usize),
+    Once,
+}
+
+/// What one binding of a built function is bound to; the system binds each, except
+/// [`Bind::System`], which the back end fills itself (the frame size or the number of items).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bind {
+    System,
+    /// Node `.0`'s binding `.1` of its state's words ([`DynNode::words`]).
+    State(usize, usize),
+    /// The value in a slot, read.
+    Input(usize),
+    /// One element per call, written into a slot.
+    Output(usize),
+    /// The items an emitting function writes into a slot (room the system gives), and their
+    /// counter (one word).
+    Emit(usize),
+    Count(usize),
+}
+
+/// A back end: one API opened on one device. Methods on words are used only for an API that
+/// is not native, [`Backend::call`] only for one that is.
+pub trait Backend: Send + Sync {
+    /// Whether it runs function `f` of node `n` as placed: a refusal is a feature its kernel
+    /// does not offer (or not yet), said in the reason.
+    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+        let _ = (plan, n, f);
+        Ok(())
+    }
+    /// Builds function `f` of node `n` (not an open function), with the open functions it
+    /// calls compiled in; returns it with what its bindings are bound to.
+    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), crate::Invalid> {
+        let _ = (plan, n, f);
+        unreachable!("only a back end of an API that is not native builds")
+    }
+    /// Calls function `f` of `node`, for a native API.
+    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+        let _ = (node, f, io);
+        unreachable!("only a back end of a native API calls the node")
+    }
+    /// Runs a built function with its bindings in order (`None` for [`Bind::System`]).
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls) {
+        let _ = (built, binds, calls);
+        unreachable!("only a back end of an API that is not native runs built code")
+    }
+    /// A buffer holding `words` (zero words allowed).
+    fn upload(&self, words: &[u32]) -> Buf {
+        let _ = words;
+        unreachable!("only a back end of an API that is not native holds words")
+    }
+    /// A buffer of `words` words for a function to write.
+    fn alloc(&self, words: usize) -> Buf {
+        let _ = words;
+        unreachable!("only a back end of an API that is not native holds words")
+    }
+    /// A new buffer holding the first `words` words of `buf`, after the work writing it.
+    fn copy(&self, buf: &Buf, words: usize) -> Buf {
+        let _ = (buf, words);
+        unreachable!("only a back end of an API that is not native holds words")
+    }
+    /// The first `words` words of `buf`, after the work writing it (a wait for the device).
+    fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
+        let _ = (buf, words);
+        unreachable!("only a back end of an API that is not native holds words")
+    }
+}
+
+/// A node as the compiler has placed it, for back ends building its code.
+pub struct PlanNode {
+    pub id: String,
+    pub decl: Component,
+    pub knobs: Knobs,
+    /// Per input, the slot of the output bound to it, if any.
+    pub bound: Vec<Option<usize>>,
+    /// Per output, its slot.
+    pub slots: Vec<usize>,
+}
+
+/// The graph as compiled: nodes, the writer of every slot and every slot's port.
+pub struct Plan {
+    pub nodes: Vec<PlanNode>,
+    /// Per slot, the (node, function) writing it.
+    pub writer: HashMap<usize, (usize, usize)>,
+    /// Per slot, its port (for its stored form).
+    pub ports: Vec<Port>,
+}
+
+impl Plan {
+    /// How function `f` of node `n` writes its output `port`.
+    pub fn out_kind(&self, n: usize, f: usize, port: usize) -> Out {
+        self.nodes[n].decl.functions[f]
+            .writes
+            .iter()
+            .find_map(|w| match w {
+                Write::Output { port: p, how } if *p == port => Some(*how),
+                _ => None,
+            })
+            .expect("the writer writes it")
+    }
+    /// `node.function`, for messages.
+    pub fn name(&self, n: usize, f: usize) -> String {
+        format!("{}.{}", self.nodes[n].id, self.nodes[n].decl.functions[f].name)
+    }
+}

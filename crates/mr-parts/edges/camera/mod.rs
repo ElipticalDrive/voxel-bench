@@ -14,7 +14,7 @@ pub type Value = Arc<dyn Camera + Send + Sync>;
 /// A port carrying a camera. In WGSL a camera provides
 /// `fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray`.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).wgsl("// A camera provides: fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n")
+    Port::of::<Value>(name).code("wgsl", "// A camera provides: fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n")
 }
 
 pub fn observers() -> Vec<mr_core::Observer> {

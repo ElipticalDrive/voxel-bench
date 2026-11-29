@@ -83,18 +83,21 @@ fn every_storage_and_walk_that_fits_matches_reference() {
     }
 }
 
-/// Every placement of the spine's nodes on the CPU and the GPU, with every storage that fits:
-/// each valid one matches the reference; an invalid one may only lack code for its device, carry a type with no stored
-/// form across devices, or ask for what the GPU does not run yet. Skipped, saying so, where no GPU can be opened.
+/// Every placement of the spine's nodes in the default kernel and a kernel on the device
+/// `gpu`, with every storage that fits: each valid one matches the reference; an invalid one
+/// may only lack code for its back end, carry a type with no stored form across back ends, or
+/// ask for what a back end does not run yet. Skipped, saying so, where that device cannot be
+/// opened.
 #[test]
 fn every_placement_matches_reference() {
-    if let Err(e) = mr_core::gpu::Gpu::get() {
-        eprintln!("SKIPPED: no GPU ({e})");
+    let lib = mr_parts::library();
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib) {
+        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+        eprintln!("SKIPPED: {e:?}");
         return;
     }
-    let lib = mr_parts::library();
     let mut spine = graph("spine.graph");
-    spine.kernels.push(("gpu".into(), "gpu".into()));
+    spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
     let n = spine.nodes.len();
     let (mut valid, mut lacking) = (0, 0);
     let storages: Vec<Graph> = lib
@@ -129,7 +132,7 @@ fn every_placement_matches_reference() {
                     assert!(
                         e.reason.contains("has no `wgsl` code")
                             || e.reason.contains("has no stored form to cross")
-                            || e.reason.starts_with("not yet on the GPU"),
+                            || e.reason.starts_with("not yet"),
                         "on the GPU: {on_gpu:?}: {e}"
                     );
                 }
@@ -138,4 +141,27 @@ fn every_placement_matches_reference() {
     }
     eprintln!("{valid} placements valid and matching, {lacking} lacking code or a stored form");
     assert!(valid >= 2);
+}
+
+/// A node may choose its API; one no device of its kernel supports is refused for that alone.
+/// Every API the library has is tried on the walk, in the default kernel.
+#[test]
+fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
+    let lib = mr_parts::library();
+    let spine = graph("spine.graph");
+    for (api, _) in &lib.apis {
+        let mut g = spine.clone();
+        g.nodes.iter_mut().find(|n| n.id == "walk").unwrap().api = Some(api.to_string());
+        match Program::compile(&g, &lib) {
+            Ok(_) => assert_matches(&g, &format!("walk in {api}")),
+            Err(e) => {
+                assert_eq!(e.len(), 1, "{e:?}");
+                assert_eq!(e[0].at, "walk");
+                assert!(
+                    e[0].reason.starts_with(&format!("no device of its kernel supports API `{api}`")),
+                    "{e:?}"
+                );
+            }
+        }
+    }
 }

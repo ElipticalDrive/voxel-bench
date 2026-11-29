@@ -3,7 +3,7 @@
 //! written here is written once for all of them.
 use std::sync::Arc;
 
-use mr_core::{GpuElement, Image, Port, Rgb, Screen, Stored, observer};
+use mr_core::{Element, Image, Port, Rgb, Screen, Stored, observer};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field<T> {
@@ -28,25 +28,25 @@ impl<T> Field<T> {
 /// What a field edge of value type `T` carries.
 pub type Value<T> = Arc<Field<T>>;
 
-/// A port carrying fields of `T`; on a GPU, an array of `T`'s element, row by row.
-pub fn port<T: GpuElement>(name: &'static str) -> Port {
+/// A port carrying fields of `T`; stored, an array of `T`'s element, row by row.
+pub fn port<T: Element>(name: &'static str) -> Port {
     Port::of::<Value<T>>(name).stored(Stored {
-        element: T::WGSL_TYPE,
-        decls: T::WGSL_DECLS,
         words: T::WORDS,
+        types: T::TYPES,
+        shared: T::SHARED,
         upload: upload::<T>,
         download: download::<T>,
     })
 }
 
-fn upload<T: GpuElement>(v: &mr_core::Value) -> Vec<u32> {
+fn upload<T: Element>(v: &mr_core::Value) -> Vec<u32> {
     let f = v.downcast_ref::<Value<T>>().expect("a field of its type");
     let mut out = Vec::with_capacity(f.values.len() * T::WORDS);
     f.values.iter().for_each(|e| e.write(&mut out));
     out
 }
 
-fn download<T: GpuElement>(words: &[u32], screen: Screen) -> mr_core::Value {
+fn download<T: Element>(words: &[u32], screen: Screen) -> mr_core::Value {
     let values = words.chunks_exact(T::WORDS).map(T::read).collect();
     Box::new(Arc::new(Field { screen, values }) as Value<T>)
 }

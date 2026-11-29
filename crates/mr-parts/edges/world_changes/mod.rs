@@ -3,7 +3,7 @@
 //! in one frame's set, so the items may be applied in any order, or all at once.
 use std::sync::Arc;
 
-use mr_core::{Port, Screen, Stored};
+use mr_core::{ApiType, Port, Screen, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -17,9 +17,10 @@ pub type Value = Arc<Vec<Change>>;
 /// What WGSL code sees of a change.
 const WGSL: &str = "struct Change { cx: i32, cy: i32, cz: i32, material: u32 }\n";
 
-/// A port carrying world changes; on a GPU, one `Change` per item.
+/// A port carrying world changes; stored, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).stored(Stored { element: "Change", decls: WGSL, words: 4, upload, download })
+    const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
+    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

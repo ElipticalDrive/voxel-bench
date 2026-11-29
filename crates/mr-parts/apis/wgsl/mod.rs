@@ -1,0 +1,347 @@
+//! WGSL compute through wgpu, on a GPU (or anything wgpu opens). Values are words in storage
+//! buffers; a component's code is WGSL text ([`mr_core::Component::code`]); open functions are
+//! compiled into their callers; code cannot allocate while it runs.
+//!
+//! A component's WGSL is written with these names, which are rewritten per node:
+//!
+//! - `$self.NAME`: every top-level name it defines (functions, bindings), so two nodes of one
+//!   component never collide;
+//! - `$PORT.NAME`: the open function `NAME` of whatever is bound to its input `PORT`, compiled
+//!   in (an open function is always compiled into its caller);
+//! - `$bind.K`: the binding number of its `K`-th binding, declared
+//!   `@group(0) @binding($bind.K) var<storage, read_write> $self.NAME: TYPE;`, whose words the
+//!   node gives ([`mr_core::DynNode::words`]) from its state, wherever that lives (always
+//!   `read_write`: every shader compiling in some of the node's code gets all of it, its
+//!   state-writing functions too);
+//! - `$knob.NAME`: the knob's value, as a float literal;
+//! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
+//!   unconnected input's functions is an error, so only optional or alternative inputs need it).
+//! - `$emit.PORT(item)`: emits one item into its output `PORT` (a set of items with a stored
+//!   form), from a function that declares it emits there; items land in any order, and
+//!   emitting more than the room given runs the call again with more room, from the node's
+//!   state as it was before the call.
+//!
+//! A screen function `NAME` is `fn $self.NAME(px: vec2<u32>, screen: vec2<u32>, ...) -> E`:
+//! after the pixel and the frame size, one argument per input it reads at its own index (in
+//! the order of its reads), each the element of that input's stored form (its zero value when
+//! the input is not connected); `E` is its output's element. An items function `NAME` is
+//! `fn $self.NAME(i: u32, count: u32, ...)`: the item's index and the number of items, then one
+//! argument per input it reads at its own index (the item's element); it writes the node's
+//! state and emits items. A once function `NAME` is `fn $self.NAME()`, run by one invocation;
+//! it reads no stored input, writes state and emits. An open function has the name and
+//! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
+//! the types its nodes' ports carry.
+mod gpu;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use gpu::{Gpu, Pipeline};
+use mr_core::{
+    Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Domain, Invalid, Out, Plan,
+    Port, Reach, Read, Write,
+};
+
+/// This API's name, as components name it.
+const API: &str = "wgsl";
+
+/// What every shader may use: the core's shared values.
+const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Rgb { r: f32, g: f32, b: f32 }\n";
+
+fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
+    Invalid {
+        at: at.to_string(),
+        reason: reason.to_string(),
+    }
+}
+
+/// The WGSL type of a port's stored element (placement checked it has one).
+fn element(p: &Port) -> &'static str {
+    p.stored.and_then(|s| s.element(API)).expect("placement checked").name
+}
+
+struct Wgsl(Arc<Gpu>);
+
+fn buffer(b: &Buf) -> &wgpu::Buffer {
+    b.downcast_ref().expect("a buffer of this back end")
+}
+
+impl Backend for Wgsl {
+    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+        let decl = &plan.nodes[n].decl.functions[f];
+        let one_output =
+            decl.writes.len() == 1 && matches!(decl.writes[0], Write::Output { how: Out::One, .. });
+        let screen = decl.domain == Domain::Screen && one_output && !decl.reads_state();
+        let state_or_emit = decl
+            .writes
+            .iter()
+            .all(|w| matches!(w, Write::State | Write::Output { how: Out::Emit, .. }));
+        let items = matches!(decl.domain, Domain::Items { .. }) && state_or_emit;
+        let reads_stored = decl
+            .reads
+            .iter()
+            .any(|r| matches!(r, Read::Input { how, .. } if *how != Access::Calls));
+        let once = decl.domain == Domain::Once && state_or_emit && !reads_stored;
+        if !screen && !items && !once {
+            return Err("not yet in wgsl: only screen functions writing one value per pixel and reading no state, items functions writing state and emitting items, and once functions doing so with no stored input".into());
+        }
+        let gathers = decl.reads.iter().any(|r| {
+            matches!(r, Read::Input { input, how: Access::AtAny } if plan.nodes[n].bound[*input].is_some())
+        });
+        if gathers {
+            return Err("not yet in wgsl: reading an input other than at the call's own index".into());
+        }
+        Ok(())
+    }
+
+    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
+        let (src, binds) = shader(plan, n, f)?;
+        let writable: Vec<bool> = binds
+            .iter()
+            .map(|b| matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_)))
+            .collect();
+        let pipeline = self.0.pipeline(&src, &writable).map_err(|e| {
+            invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
+        })?;
+        Ok((Box::new(pipeline), binds))
+    }
+
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls) {
+        let pipeline: &Pipeline = built.downcast_ref().expect("built by this back end");
+        let (groups, sys) = match calls {
+            Calls::Items(count) => {
+                // Workgroups of 64 in rows of at most 65535 groups; the system words hold the
+                // number of items and the calls per row.
+                let gx = count.div_ceil(64).min(65535) as u32;
+                let gy = count.div_ceil(64 * gx as usize) as u32;
+                ([gx, gy], [count as u32, gx * 64])
+            }
+            Calls::Once => ([1, 1], [1, 1]),
+            Calls::Pixels(s) => ([s.w.div_ceil(8), s.h.div_ceil(8)], [s.w, s.h]),
+        };
+        let sys = self.0.upload(&sys);
+        let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
+        self.0.dispatch(pipeline, &refs, groups);
+    }
+
+    fn upload(&self, words: &[u32]) -> Buf {
+        Arc::new(self.0.upload(words))
+    }
+    fn alloc(&self, words: usize) -> Buf {
+        Arc::new(self.0.output(words))
+    }
+    fn copy(&self, buf: &Buf, words: usize) -> Buf {
+        Arc::new(self.0.copy(buffer(buf), words))
+    }
+    fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
+        self.0.download(buffer(buf), words)
+    }
+}
+
+pub fn api() -> ApiDecl {
+    ApiDecl {
+        facts: ApiFacts {
+            native: false,
+            allocates: false,
+        },
+        reaches: || {
+            vec![Reach {
+                device: "gpu",
+                host: false,
+            }]
+        },
+        open: |_| Ok(Box::new(Wgsl(Gpu::get()?))),
+    }
+}
+
+/// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
+/// compiled in, around a generated entry over its domain. Returns it with its bindings.
+fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invalid> {
+    let (nodes, writer, ports) = (&plan.nodes, &plan.writer, &plan.ports);
+    let mut binds = vec![];
+    let mut decls: Vec<&str> = vec![];
+    let mut code = String::new();
+    let mut todo = vec![n];
+    let mut included = HashSet::new();
+    // Every (node, output) whose `$emit.PORT` some included code names.
+    let mut emit_names: Vec<(usize, usize)> = vec![];
+    while let Some(m) = todo.pop() {
+        if !included.insert(m) {
+            continue;
+        }
+        let node = &nodes[m];
+        for p in node.decl.inputs.iter().chain(&node.decl.outputs) {
+            for d in p.decls(API) {
+                if !decls.contains(&d) {
+                    decls.push(d);
+                }
+            }
+        }
+        let src = node.decl.code(API).expect("placement checked");
+        let text = gpu::rewrite(src, |head, name| match head {
+            "self" => Ok(format!("n{m}_{name}")),
+            "bind" => {
+                let k: usize = name
+                    .parse()
+                    .map_err(|_| format!("`$bind.{name}` is not a number"))?;
+                let b = Bind::State(m, k);
+                let i = binds.iter().position(|x| *x == b).unwrap_or_else(|| {
+                    binds.push(b);
+                    binds.len() - 1
+                });
+                Ok(i.to_string())
+            }
+            "knob" => node
+                .knobs
+                .values
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| format!("({v:?})"))
+                .ok_or(format!("no knob `{name}`")),
+            "bound" => {
+                let i = node
+                    .decl
+                    .inputs
+                    .iter()
+                    .position(|p| p.name == name)
+                    .ok_or(format!("`$bound.{name}`: no input `{name}`"))?;
+                Ok(node.bound[i].is_some().to_string())
+            }
+            "emit" => {
+                let p = node
+                    .decl
+                    .outputs
+                    .iter()
+                    .position(|p| p.name == name)
+                    .ok_or(format!("`$emit.{name}`: no output `{name}`"))?;
+                if node.decl.outputs[p].stored.and_then(|s| s.element(API)).is_none() {
+                    return Err(format!(
+                        "`$emit.{name}`: its type has no stored form on the GPU"
+                    ));
+                }
+                if !emit_names.contains(&(m, p)) {
+                    emit_names.push((m, p));
+                }
+                Ok(format!("n{m}_emit_{p}"))
+            }
+            port => {
+                let i = node
+                    .decl
+                    .inputs
+                    .iter()
+                    .position(|p| p.name == port)
+                    .ok_or(format!("`${port}` is no input"))?;
+                let slot = node.bound[i].ok_or(format!(
+                    "calls `${port}.{name}`, and input `{port}` is not connected (test `$bound.{port}`)"
+                ))?;
+                let (p, _) = writer[&slot];
+                todo.push(p);
+                Ok(format!("n{p}_{name}"))
+            }
+        })
+        .map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        code.push_str(&text);
+        code.push('\n');
+    }
+    let node = &nodes[n];
+    let decl = &node.decl.functions[f];
+    let mut entry = String::new();
+    let bind = |b: Bind, binds: &mut Vec<Bind>| {
+        binds.push(b);
+        binds.len() - 1
+    };
+    let s = bind(Bind::System, &mut binds);
+    entry += &format!("@group(0) @binding({s}) var<storage, read> sys_screen: vec2<u32>;\n");
+    // What this function emits goes to a buffer of the room it is given, with a counter; the
+    // emitters other code in the shader names (functions not run here) discard.
+    for w in &decl.writes {
+        if let Write::Output {
+            port,
+            how: Out::Emit,
+        } = *w
+        {
+            let slot = node.slots[port];
+            let element = element(&ports[slot]);
+            let b = bind(Bind::Emit(slot), &mut binds);
+            let c = bind(Bind::Count(slot), &mut binds);
+            entry += &format!(
+                "@group(0) @binding({b}) var<storage, read_write> sys_emit{port}: array<{element}>;\n\
+                 @group(0) @binding({c}) var<storage, read_write> sys_count{port}: atomic<u32>;\n\
+                 fn n{n}_emit_{port}(e: {element}) {{\n\
+                 \x20   let k = atomicAdd(&sys_count{port}, 1u);\n\
+                 \x20   if (k < arrayLength(&sys_emit{port})) {{ sys_emit{port}[k] = e; }}\n\
+                 }}\n"
+            );
+        }
+    }
+    for &(m, p) in &emit_names {
+        let emitted_here = m == n && decl.writes.contains(&Write::Output { port: p, how: Out::Emit });
+        if !emitted_here {
+            let element = element(&nodes[m].decl.outputs[p]);
+            entry += &format!("fn n{m}_emit_{p}(e: {element}) {{}}\n");
+        }
+    }
+    if decl.domain == Domain::Once {
+        entry += &format!(
+            "@compute @workgroup_size(1)\nfn main() {{\n    n{n}_{}();\n}}\n",
+            decl.name
+        );
+        let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+        return Ok((src, binds));
+    }
+    let items = matches!(decl.domain, Domain::Items { .. });
+    let mut args = String::new();
+    for (j, r) in decl.reads.iter().enumerate() {
+        if let Read::Input {
+            input,
+            how: Access::AtOwn,
+        } = *r
+        {
+            let element = element(&node.decl.inputs[input]);
+            let Some(slot) = node.bound[input] else {
+                // Not connected: the function gets its element's zero value.
+                args += &format!(", {element}()");
+                continue;
+            };
+            let b = bind(Bind::Input(slot), &mut binds);
+            entry += &format!(
+                "@group(0) @binding({b}) var<storage, read> sys_in{j}: array<{element}>;\n"
+            );
+            args += &format!(", sys_in{j}[i]");
+        }
+    }
+    if items {
+        // `sys_screen` holds the number of items and the calls per row of workgroups.
+        entry += &format!(
+            "@compute @workgroup_size(64)\n\
+             fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
+             \x20   let count = sys_screen.x;\n\
+             \x20   let i = g.y * sys_screen.y + g.x;\n\
+             \x20   if (i >= count) {{ return; }}\n\
+             \x20   n{n}_{}(i, count{args});\n\
+             }}\n",
+            decl.name
+        );
+        let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+        return Ok((src, binds));
+    }
+    let Write::Output { port, .. } = decl.writes[0] else {
+        unreachable!("placement checked")
+    };
+    let slot = node.slots[port];
+    let element = element(&ports[slot]);
+    let o = bind(Bind::Output(slot), &mut binds);
+    entry += &format!(
+        "@group(0) @binding({o}) var<storage, read_write> sys_out: array<{element}>;\n\
+         @compute @workgroup_size(8, 8)\n\
+         fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
+         \x20   let screen = sys_screen;\n\
+         \x20   if (g.x >= screen.x || g.y >= screen.y) {{ return; }}\n\
+         \x20   let i = g.y * screen.x + g.x;\n\
+         \x20   sys_out[i] = n{n}_{}(g.xy, screen{args});\n\
+         }}\n",
+        decl.name
+    );
+    let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+    Ok((src, binds))
+}

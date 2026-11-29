@@ -1,20 +1,21 @@
 //! The core: what every part of the bench shares, and the system that drives the parts. It
 //! names no component and no edge type; what it needs to know of one, the part declares.
 
+pub mod backend;
 pub mod compile;
-pub mod gpu;
 pub mod graph;
 pub mod image;
 pub mod math;
 pub mod model;
 
+pub use backend::{ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode, Reach};
 pub use compile::{Invalid, Program};
 pub use graph::Graph;
 pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};
 pub use model::{
-    Access, Component, Domain, DynNode, FnDecl, GpuElement, Io, KnobDecl, Knobs, Library, Need,
-    Observer, Out, Port, Read, Stored, Value, Write,
+    Access, ApiType, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Knobs, Library,
+    Need, Observer, Out, Port, Read, Stored, Value, Write,
 };
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only
@@ -25,6 +26,8 @@ pub enum PartKind {
     Component,
     /// The contract of what an edge carries.
     EdgeType,
+    /// A way of speaking to devices, and its back ends.
+    Api,
 }
 
 /// One part found in the library: its directory name is its name.

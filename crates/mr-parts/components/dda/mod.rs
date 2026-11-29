@@ -163,6 +163,6 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |_| Box::new(Node),
-        wgsl: Some(WGSL),
+        code: vec![("wgsl", WGSL)],
     }
 }

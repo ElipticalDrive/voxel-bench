@@ -1,47 +1,11 @@
 //! The GPU's machinery: a device the host opens once per process, compute pipelines built
-//! from WGSL the compiler assembles, dispatches over the screen, and transfers.
-//!
-//! A component's WGSL ([`crate::Component::wgsl`]) is written with these names, which the
-//! compiler rewrites per node:
-//!
-//! - `$self.NAME`: every top-level name it defines (functions, bindings), so two nodes of one
-//!   component never collide;
-//! - `$PORT.NAME`: the open function `NAME` of whatever is bound to its input `PORT`, compiled
-//!   in (an open function is always compiled into its caller);
-//! - `$bind.K`: the binding number of its `K`-th binding, declared
-//!   `@group(0) @binding($bind.K) var<storage, read_write> $self.NAME: TYPE;`, whose words the
-//!   node gives ([`crate::DynNode::gpu_words`]) from its state, wherever that lives (always
-//!   `read_write`: every shader compiling in some of the node's code gets all of it, its
-//!   state-writing functions too);
-//! - `$knob.NAME`: the knob's value, as a float literal;
-//! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
-//!   unconnected input's functions is an error, so only optional or alternative inputs need it).
-//! - `$emit.PORT(item)`: emits one item into its output `PORT` (a set of items with a stored
-//!   form), from a function that declares it emits there; items land in any order, and
-//!   emitting more than the room given runs the call again with more room, from the node's
-//!   state as it was before the call.
-//!
-//! A screen function `NAME` is `fn $self.NAME(px: vec2<u32>, screen: vec2<u32>, ...) -> E`:
-//! after the pixel and the frame size, one argument per input it reads at its own index (in
-//! the order of its reads), each the element of that input's stored form (its zero value when
-//! the input is not connected); `E` is its output's
-//! element. An items function `NAME` is `fn $self.NAME(i: u32, count: u32, ...)`: the item's
-//! index and the number of items, then one argument per input it reads at its own index (the
-//! item's element); it writes the node's state and emits items. A once function `NAME` is
-//! `fn $self.NAME()`, run by one invocation; it reads no stored input, writes state and emits. An open function has the name and
-//! signature its edge type states. Every shader
-//! starts with [`PRELUDE`] and the declarations of the types its nodes' ports carry.
+//! from WGSL, dispatches, and transfers.
 use std::sync::{Arc, OnceLock};
-
-/// What every shader may use: the core's shared values.
-pub const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\n";
 
 /// An opened GPU: one per process, shared by every program placed on it.
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
-    /// The adapter's name, for messages.
-    pub name: String,
 }
 
 impl Gpu {
@@ -90,15 +54,11 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu {
-            device,
-            queue,
-            name,
-        })
+        Ok(Gpu { device, queue })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
-    pub(crate) fn upload(&self, words: &[u32]) -> wgpu::Buffer {
+    pub fn upload(&self, words: &[u32]) -> wgpu::Buffer {
         let buf = self.output(words.len());
         if !words.is_empty() {
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -108,7 +68,7 @@ impl Gpu {
     }
 
     /// A storage buffer of `words` words for a function to write.
-    pub(crate) fn output(&self, words: usize) -> wgpu::Buffer {
+    pub fn output(&self, words: usize) -> wgpu::Buffer {
         self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: 4 * words.max(1) as u64,
@@ -120,7 +80,7 @@ impl Gpu {
     }
 
     /// A new buffer holding the first `words` words of `buf` (after the work writing it).
-    pub(crate) fn copy(&self, buf: &wgpu::Buffer, words: usize) -> wgpu::Buffer {
+    pub fn copy(&self, buf: &wgpu::Buffer, words: usize) -> wgpu::Buffer {
         let to = self.output(words);
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(buf, 0, &to, 0, 4 * words.max(1) as u64);
@@ -129,7 +89,7 @@ impl Gpu {
     }
 
     /// The first `words` words of `buf`, waiting for the work writing it.
-    pub(crate) fn download(&self, buf: &wgpu::Buffer, words: usize) -> Vec<u32> {
+    pub fn download(&self, buf: &wgpu::Buffer, words: usize) -> Vec<u32> {
         let size = 4 * words.max(1) as u64;
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -155,7 +115,7 @@ impl Gpu {
 
     /// A compute pipeline from `src`, entry `main`, with bindings `0..writable.len()` (storage
     /// buffers, read-write where `writable`). Validation errors are returned, not raised.
-    pub(crate) fn pipeline(&self, src: &str, writable: &[bool]) -> Result<Pipeline, String> {
+    pub fn pipeline(&self, src: &str, writable: &[bool]) -> Result<Pipeline, String> {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = self
             .device
@@ -207,7 +167,7 @@ impl Gpu {
     }
 
     /// Runs `p` over `groups` workgroups with `buffers` bound in order.
-    pub(crate) fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], groups: [u32; 2]) {
+    pub fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], groups: [u32; 2]) {
         let entries: Vec<_> = buffers
             .iter()
             .enumerate()
@@ -232,13 +192,13 @@ impl Gpu {
     }
 }
 
-pub(crate) struct Pipeline {
+pub struct Pipeline {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
 }
 
 /// Rewrites every `$HEAD.NAME` in `src` to `resolve(HEAD, NAME)`.
-pub(crate) fn rewrite(
+pub fn rewrite(
     src: &str,
     mut resolve: impl FnMut(&str, &str) -> Result<String, String>,
 ) -> Result<String, String> {

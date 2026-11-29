@@ -60,10 +60,12 @@ impl Screen {
     }
 }
 
-impl crate::GpuElement for Rgb {
-    const WGSL_TYPE: &'static str = "Rgb";
-    const WGSL_DECLS: &'static str = "struct Rgb { r: f32, g: f32, b: f32 }\n";
+/// A value the core shares with every API: each API part holding words declares `Rgb` (three
+/// floats) itself.
+impl crate::Element for Rgb {
     const WORDS: usize = 3;
+    const TYPES: &'static [crate::ApiType] = &[];
+    const SHARED: Option<&'static str> = Some("Rgb");
     fn write(&self, out: &mut Vec<u32>) {
         out.extend(self.map(f32::to_bits));
     }

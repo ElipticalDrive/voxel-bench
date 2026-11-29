@@ -47,7 +47,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         io.put::<camera::Value>(0, self.0.clone());
     }
-    fn gpu_words(&self) -> Vec<Vec<u32>> {
+    fn words(&self) -> Vec<Vec<u32>> {
         let p = &self.0;
         let floats = [p.eye, p.forward, p.right, p.up].concat();
         vec![floats.iter().chain([&p.half]).map(|f| f.to_bits()).collect()]
@@ -88,6 +88,6 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new,
-        wgsl: Some(WGSL),
+        code: vec![("wgsl", WGSL)],
     }
 }

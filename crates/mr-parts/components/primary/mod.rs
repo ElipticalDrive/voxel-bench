@@ -47,6 +47,6 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
-        wgsl: Some(WGSL),
+        code: vec![("wgsl", WGSL)],
     }
 }

@@ -3,16 +3,20 @@
 //!
 //! ```text
 //! # comment
-//! kernel gpu = gpu
+//! kernel k = dev
+//! kernel both = dev,dev1
 //! node cam = some_camera x=1 y=2.5
-//! node prim = primary in gpu
+//! node prim = primary in k
+//! node walk = some_walk in both api some_api on dev1
 //! edge cam.camera -> prim.camera
 //! output image = shade.colour
 //! ```
 //!
-//! A kernel is a domain of separate control pinned to a set of devices: `kernel NAME = KIND`,
-//! the kinds being `cpu` and `gpu` (the host's). A node without `in KERNEL` is in the kernel
-//! `cpu`, which every graph has.
+//! A kernel is a domain of separate control living on one or more devices, named by the slots
+//! of the run's device configuration: `kernel NAME = DEVICE[,DEVICE...]`. A node without
+//! `in KERNEL` is in the default kernel, which lives on the host's device. Inside its kernel a
+//! node may state its API (`api NAME`) and, when the kernel has several devices, the device it
+//! runs on (`on DEVICE`); each defaults only where there is one choice.
 //!
 //! Every edge carries its value within the frame; other timings come with the step that needs
 //! them.
@@ -22,8 +26,12 @@ pub struct NodeSpec {
     pub id: String,
     pub component: String,
     pub knobs: Vec<(String, f64)>,
-    /// The kernel driving it (`None`: `cpu`).
+    /// The kernel driving it (`None`: the default kernel).
     pub kernel: Option<String>,
+    /// The API it runs in (`None`: the only one that fits).
+    pub api: Option<String>,
+    /// Its device, among its kernel's (`None`: the kernel's only one).
+    pub device: Option<String>,
 }
 
 /// One end of an edge: a node's port by name.
@@ -47,8 +55,8 @@ pub struct EdgeSpec {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Graph {
-    /// Kernels by name, with their kind.
-    pub kernels: Vec<(String, String)>,
+    /// Kernels by name, with their devices.
+    pub kernels: Vec<(String, Vec<String>)>,
     pub nodes: Vec<NodeSpec>,
     pub edges: Vec<EdgeSpec>,
     /// Named outputs of the system and the output ports they show.
@@ -76,12 +84,24 @@ impl Graph {
             }
             let words: Vec<&str> = l.split_whitespace().collect();
             match words.as_slice() {
-                ["kernel", name, "=", kind] => g.kernels.push((name.to_string(), kind.to_string())),
+                ["kernel", name, "=", devices] => g.kernels.push((
+                    name.to_string(),
+                    devices.split(',').map(str::to_string).collect(),
+                )),
                 ["node", id, "=", component, rest @ ..] => {
-                    let (kernel, knobs) = match rest {
-                        ["in", k, knobs @ ..] => (Some(k.to_string()), knobs),
-                        _ => (None, rest),
-                    };
+                    let (mut kernel, mut api, mut device) = (None, None, None);
+                    let mut knobs = rest;
+                    while let [word @ ("in" | "api" | "on"), value, more @ ..] = knobs {
+                        let place = match *word {
+                            "in" => &mut kernel,
+                            "api" => &mut api,
+                            _ => &mut device,
+                        };
+                        if place.replace(value.to_string()).is_some() {
+                            return Err(format!("line {line}: `{word}` given twice"));
+                        }
+                        knobs = more;
+                    }
                     let mut ks = vec![];
                     for k in knobs {
                         let (n, v) = k
@@ -97,6 +117,8 @@ impl Graph {
                         component: component.to_string(),
                         knobs: ks,
                         kernel,
+                        api,
+                        device,
                     });
                 }
                 ["edge", from, "->", to] => g.edges.push(EdgeSpec {
@@ -106,7 +128,7 @@ impl Graph {
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `kernel NAME = KIND`, `node ID = COMPONENT [in KERNEL] [knob=value]...`, `edge A.out -> B.in` or `output NAME = A.out`"
+                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in` or `output NAME = A.out`"
                     ));
                 }
             }

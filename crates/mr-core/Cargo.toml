@@ -6,7 +6,3 @@ license.workspace = true
 
 [lints]
 workspace = true
-
-[dependencies]
-pollster.workspace = true
-wgpu.workspace = true

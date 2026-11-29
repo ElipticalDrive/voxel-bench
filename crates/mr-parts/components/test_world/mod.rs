@@ -91,7 +91,7 @@ impl DynNode for Node {
         self.sent = true;
         io.put::<world_changes::Value>(0, Arc::new(changes));
     }
-    fn gpu_words(&self) -> Vec<Vec<u32>> {
+    fn words(&self) -> Vec<Vec<u32>> {
         vec![vec![self.sent as u32]]
     }
 }
@@ -111,6 +111,6 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k: &Knobs| Box::new(Node { size: (k.get("size") as i32).max(10), sent: false }),
-        wgsl: Some(WGSL),
+        code: vec![("wgsl", WGSL)],
     }
 }

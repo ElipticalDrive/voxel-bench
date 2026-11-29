@@ -1,7 +1,7 @@
 //! A ray query: asked along a ray, answers with the first hit.
 use std::sync::Arc;
 
-use mr_core::{GpuElement, Port, Ray};
+use mr_core::{ApiType, Element, Port, Ray};
 
 /// Where a ray first meets the world. A hit's material is never 0 (empty): stored, a `Hit`
 /// with material 0 means nothing was hit ([`Hit::MISS`]).
@@ -25,10 +25,9 @@ const WGSL: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny:
 // A ray query provides: fn $self.cast(ray: Ray, tmax: f32) -> Hit (material 0: nothing hit)
 ";
 
-impl GpuElement for Hit {
-    const WGSL_TYPE: &'static str = "Hit";
-    const WGSL_DECLS: &'static str = WGSL;
+impl Element for Hit {
     const WORDS: usize = 8;
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Hit", decls: WGSL }];
     fn write(&self, out: &mut Vec<u32>) {
         out.push(self.t.to_bits());
         out.extend(self.cell.map(|c| c as u32));
@@ -47,7 +46,7 @@ impl GpuElement for Hit {
 
 /// A port carrying a ray query.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).wgsl(WGSL)
+    Port::of::<Value>(name).code("wgsl", WGSL)
 }
 
 pub trait RayQuery {

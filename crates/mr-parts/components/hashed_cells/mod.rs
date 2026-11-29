@@ -51,7 +51,7 @@ fn table(cells: &[([i32; 3], u16)], min: [i32; 3], max: [i32; 3], more: usize) -
 }
 
 /// The table in WGSL. Bindings: the bounds (min, max), the number of claimed slots and the
-/// number of cells that found no room (which [`Node::gpu_grow`] reads); per slot its state (0
+/// number of cells that found no room (which [`Node::grow`] reads); per slot its state (0
 /// free, 1 being claimed, 2 holding a cell); per slot the cell and its material (0 = emptied).
 /// A slot claimed during this call never holds the caller's cell (a frame's changes are a
 /// set), so probing skips slots in state 1 without waiting for them.
@@ -164,17 +164,17 @@ impl DynNode for Node {
             _ => io.put::<voxel_volume::Value>(0, self.0.clone()),
         }
     }
-    fn gpu_version(&self) -> u64 {
+    fn words_version(&self) -> u64 {
         self.1
     }
-    fn gpu_words(&self) -> Vec<Vec<u32>> {
+    fn words(&self) -> Vec<Vec<u32>> {
         let c = &self.0;
         let cells: Vec<_> = c.map.iter().map(|(&k, &v)| (k, v)).collect();
         // An empty map's bounds: an empty box that any cell widens.
         let (min, max) = if cells.is_empty() { ([i32::MAX; 3], [i32::MIN; 3]) } else { (c.min, c.max) };
         table(&cells, min, max, 0)
     }
-    fn gpu_grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
         let head: Vec<i32> = read(0).into_iter().map(|w| w as i32).collect();
         if head[7] == 0 {
             return None;
@@ -216,6 +216,6 @@ pub fn component() -> Component {
             },
         ],
         new: |_| Box::new(Node(Arc::default(), 0)),
-        wgsl: Some(WGSL),
+        code: vec![("wgsl", WGSL)],
     }
 }
