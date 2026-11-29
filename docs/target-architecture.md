@@ -270,8 +270,10 @@ essential (precision, layout, a trade-off), is not redundant.
 - A **gate** can sit on any edge, in one place or several. What crosses is serialized, and
   latency, bandwidth and loss act on the bytes as over a real network; serialization cost is
   part of the simulation. Network emulation goes through the network stack itself, to emulate
-  fully what networking is like: real sockets, with latency, bandwidth and loss applied by a
-  relay of the bench's own, which needs no administrator rights on any platform. There are no per-type safeguards against what loss does. Renderers
+  fully what networking is like: a local server and a local client actually run on the
+  machine and talk over real connections, on any platform, not one operating system's stack in
+  particular. **◇** Latency, bandwidth and loss are applied by a relay of the bench's own
+  between them, which needs no administrator rights. There are no per-type safeguards against what loss does. Renderers
   need not share a server side.
 - A renderer is isolated by a worker process or by a thread. Both remain choices: a process
   survives any crash and costs a copy of the world and frame transfers; a thread shares memory,
