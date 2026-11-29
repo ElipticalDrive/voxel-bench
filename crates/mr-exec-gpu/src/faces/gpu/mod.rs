@@ -57,9 +57,12 @@ mod passes;
 mod region;
 mod report;
 mod splats;
+mod set;
 #[cfg(test)]
 mod tests;
 mod traced;
+
+pub(crate) use set::ReadSet;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU8;

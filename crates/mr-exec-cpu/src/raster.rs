@@ -467,15 +467,8 @@ impl Node for Discover {
         let settings = self.knobs.settings(&self.visibility, SKY_TILE, KEEP_FRAMES, 0.0, false);
         let o = grid.discover(self.state.take().unwrap_or_default(), &cx.req.camera, cx.width, cx.height, &settings);
         o.records.apply(&mut self.records);
-        // The records as each chunk's unit quads, grouped per face.
-        let mut faces: HashMap<IVec3, [Vec<[u32; 2]>; 6]> = HashMap::new();
-        for &r in &self.records {
-            let (cell, face, block) = discover::unpack_record(r, o.records.anchor);
-            let (chunk, l) = (cell.div_euclid(IVec3::splat(32)), cell.rem_euclid(IVec3::splat(32)));
-            faces.entry(chunk).or_default()[face as usize].push([l.x as u32 | (l.y as u32) << 5 | (l.z as u32) << 10 | face << 25, block as u32]);
-        }
-        let m = out.downcast_mut::<Meshes>().expect("meshes");
-        m.meshes = faces.into_iter().map(|(p, f)| (p, Arc::new(Mesh { counts: f.each_ref().map(|v| v.len() as u32), quads: f.concat() }))).collect();
+        let anchor = o.records.anchor;
+        out.downcast_mut::<Meshes>().expect("meshes").meshes = unit_quads(self.records.iter().map(|&r| discover::unpack_record(r, anchor)));
         let faces_s = o.state.s.len();
         self.state = Some(o.state);
         let t = start.elapsed().as_secs_f64() * 1e3;
@@ -496,6 +489,68 @@ impl Node for Discover {
     fn memory(&self, out: &Res) -> u64 {
         let quads: usize = meshes(out).meshes.values().map(|m| m.quads.len()).sum();
         self.cpu.memory() + self.state.as_ref().map_or(0, |s| s.s.len() as u64 * 16) + (self.records.len() + quads) as u64 * 8
+    }
+    fn gate(&self, chain: mr_core::gate::GateChain, late: bool, w: u32, h: u32) -> Option<Box<dyn Node>> {
+        Some(exec::GatePass::<Meshes>::boxed(chain, late, w, h))
+    }
+}
+
+/// A face set as each chunk's unit quads, grouped per face (faces as (absolute cell, face,
+/// block)).
+fn unit_quads(faces: impl Iterator<Item = (IVec3, u32, u16)>) -> HashMap<IVec3, Arc<Mesh>> {
+    let mut by_chunk: HashMap<IVec3, [Vec<[u32; 2]>; 6]> = HashMap::new();
+    for (cell, face, block) in faces {
+        let (chunk, l) = (cell.div_euclid(IVec3::splat(32)), cell.rem_euclid(IVec3::splat(32)));
+        by_chunk.entry(chunk).or_default()[face as usize].push([l.x as u32 | (l.y as u32) << 5 | (l.z as u32) << 10 | face << 25, block as u32]);
+    }
+    by_chunk.into_iter().map(|(p, f)| (p, Arc::new(Mesh { counts: f.each_ref().map(|v| v.len() as u32), quads: f.concat() }))).collect()
+}
+
+/// Discovery on another device (GPU discovery, its set read back each frame: a
+/// [`crate::FaceSource`]): the frame's set as each chunk's unit quads, as CPU discovery's.
+struct Discovered {
+    source: Box<dyn crate::FaceSource>,
+    faces: usize,
+    nodes: Vec<String>,
+}
+
+impl Node for Discovered {
+    fn viewed(&self) -> bool {
+        false
+    }
+    fn output(&mut self, _: u32, _: u32) -> Res {
+        Box::new(Meshes { chunks: Chunks::default(), meshes: HashMap::new() })
+    }
+    fn update(&mut self, _: &mut Res, updates: &[WorldUpdate]) -> anyhow::Result<()> {
+        self.source.update(updates.to_vec())
+    }
+    fn run(&mut self, cx: &Cx, _: &[&Res], out: &mut Res, report: &mut Report) {
+        let start = Instant::now();
+        match self.source.faces(cx.req) {
+            Ok(faces) => {
+                self.faces = faces.len();
+                out.downcast_mut::<Meshes>().expect("meshes").meshes = unit_quads(faces.iter().copied());
+            }
+            Err(e) => tracing::warn!("discovery on another device: {e:#}"),
+        }
+        let t = start.elapsed().as_secs_f64() * 1e3;
+        report.stages.push(StageTime::cpu("discover", &self.nodes, t as f32));
+        let (counters, stages) = self.source.report();
+        report.counters.extend(counters);
+        report.counters.extend([("faces_drawn".into(), self.faces as f64), ("discovery_ms".into(), t)]);
+        report.stages.extend(stages);
+    }
+    fn set_param(&mut self, _: &mut Res, name: &str, value: &ParamValue) -> Option<anyhow::Result<()>> {
+        self.source.set_param(name, value)
+    }
+    fn resize(&mut self, _: &mut Res, w: u32, h: u32) {
+        if let Err(e) = self.source.resize(w, h) {
+            tracing::warn!("discovery on another device: {e:#}");
+        }
+    }
+    fn memory(&self, out: &Res) -> u64 {
+        let quads: usize = meshes(out).meshes.values().map(|m| m.quads.len()).sum();
+        self.source.memory() + quads as u64 * 8
     }
     fn gate(&self, chain: mr_core::gate::GateChain, late: bool, w: u32, h: u32) -> Option<Box<dyn Node>> {
         Some(exec::GatePass::<Meshes>::boxed(chain, late, w, h))
@@ -713,14 +768,15 @@ impl<P: Pixel> Node for Shading<P> {
 pub(crate) fn executor<S: Spec, P: Pixel>(p: &InitParams, g: &Checked) -> anyhow::Result<Box<dyn Renderer>> {
     let opts: Options = p.options()?;
     let shading: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
-    let passes = passes::<S, P>(p, g, false)?;
+    let passes = passes::<S, P>(p, g, false, None)?;
     let world = crate::world::<P>(p, g, shading.shadows)?;
     Ok(Box::new(exec::Executor::<P>::new(p, opts.threads, world, passes)?.baked(S::KNOBS, S::NATIVE)))
 }
 
 /// The passes of graph `g`; `cut`: the graph cut at the shading's hits (the shading and its
-/// storages on a GPU), its last pass the hit records ([`ToRecords`]) in the shading's place.
-fn passes<S: Spec, P: Pixel>(p: &InitParams, g: &Checked, cut: bool) -> anyhow::Result<Vec<Pass>> {
+/// storages on a GPU), its last pass the hit records ([`ToRecords`]) in the shading's place;
+/// `found`: GPU discovery's set, read back (cut only).
+fn passes<S: Spec, P: Pixel>(p: &InitParams, g: &Checked, cut: bool, mut found: Option<Box<dyn crate::FaceSource>>) -> anyhow::Result<Vec<Pass>> {
     let shading: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
     let deferred = cut || exec::deferred(g, &shading.placement)?;
     let schedule = g.schedule().map_err(|e| anyhow::anyhow!(e))?;
@@ -736,7 +792,8 @@ fn passes<S: Spec, P: Pixel>(p: &InitParams, g: &Checked, cut: bool) -> anyhow::
     // node is this executor's (a culling placed on a GPU culls here, as the GPU rasteriser's
     // culls on its host).
     let culling = |id: &str| g.node(id).role == Role::Visibility && g.node(id).component == "faces";
-    let on_cpu = |p: &&mr_components::graph::Pass| !cut || p.device == mr_components::graph::Device::Cpu || p.node == g.shading() || culling(&p.node);
+    let gpu_discovery = |id: &str| discovers(g, id) && g.devices[id] != mr_components::graph::Device::Cpu;
+    let on_cpu = |p: &&mr_components::graph::Pass| !cut || p.device == mr_components::graph::Device::Cpu || p.node == g.shading() || culling(&p.node) || gpu_discovery(&p.node);
     for pass in schedule.passes().filter(storage_first).chain(schedule.passes().filter(|p| !storage_first(p))).filter(on_cpu) {
         let id = pass.node.as_str();
         let mut ins = vec![];
@@ -749,6 +806,11 @@ fn passes<S: Spec, P: Pixel>(p: &InitParams, g: &Checked, cut: bool) -> anyhow::
                 let mesh = mesh_fn(&g.node(id).component);
                 let k: GeometryKnobs = g.knobs(id).map_err(anyhow::Error::msg)?;
                 Box::new(Geometry { dirty: HashSet::new(), mesh, knobs: Knobs { cull: k.cull, ..Default::default() }, nodes: vec![id.to_string()] })
+            }
+            // GPU discovery: its set read back.
+            Role::Visibility if gpu_discovery(id) => {
+                let source = found.take().ok_or_else(|| anyhow::anyhow!("`{id}`: GPU discovery's set is read back only for a GPU executor"))?;
+                Box::new(Discovered { source, faces: 0, nodes: vec![id.to_string()] })
             }
             // Discovery: its rays walk (refloor or incremental) its own copy of the world in their storage,
             // its exposure tests read the exposure port's (one copy when the same component).
@@ -832,10 +894,10 @@ impl Node for ToRecords {
 
 /// The CPU rasteriser's side of graph `g` cut at the shading's hits (see
 /// [`crate::RecordSource`]).
-pub(crate) fn record_source(p: &InitParams, g: &Checked) -> anyhow::Result<Box<dyn crate::RecordSource>> {
+pub(crate) fn record_source(p: &InitParams, g: &Checked, found: Option<Box<dyn crate::FaceSource>>) -> anyhow::Result<Box<dyn crate::RecordSource>> {
     let opts: Options = p.options()?;
     let shading: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
-    let passes = passes::<crate::Generic, [u8; 4]>(p, g, true)?;
+    let passes = passes::<crate::Generic, [u8; 4]>(p, g, true, found)?;
     let mut world = World::new(p);
     world.shadows = shading.shadows;
     Ok(Box::new(Source(exec::Executor::<[u8; 4]>::of(p, g, opts.threads, world, passes)?)))

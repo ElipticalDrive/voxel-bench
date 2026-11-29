@@ -291,6 +291,23 @@ impl Records {
     }
 }
 
+impl Records {
+    /// Every face of a face set made elsewhere (GPU discovery's, read back) as records relative
+    /// to `anchor`, each written (faces out of the records' range of it are dropped).
+    pub fn of_faces(faces: impl IntoIterator<Item = (IVec3, u32, u16)>, anchor: IVec3) -> Self {
+        let recs: Vec<[u32; 2]> = faces.into_iter().filter_map(|(cell, face, block)| record(cell - anchor, face, block)).collect();
+        Records { count: recs.len() as u32, writes: recs.into_iter().enumerate().map(|(i, r)| (i as u32, r)).collect(), anchor, tags: Vec::new() }
+    }
+}
+
+impl Output {
+    /// A pass's output whose faces were found elsewhere (`records`, in `ms`): no state, rays or
+    /// phases of its own.
+    pub fn found_elsewhere(records: Records, ms: f32) -> Self {
+        Output { state: State::default(), faces_found: records.count as u64, records, rays: 0, tiles_accepted: 0, phase_ms: [0.0; 3], quad_ms: [0.0; 3], ms, extra: Vec::new() }
+    }
+}
+
 pub struct Output {
     pub state: State,
     /// The drawn records' changes.

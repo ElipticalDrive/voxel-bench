@@ -20,13 +20,24 @@ pub(super) struct Traced {
     /// Read a frame late: the set read back the frame before.
     late: bool,
     held: Option<Vec<(IVec3, u32, u16)>>,
+    read: ReadBack,
+    /// The last read-back's time (submission, wait and decoding) and faces.
+    pub ms: f32,
+    pub faces: usize,
+}
+
+/// The face list's read-back: its buffer and how much of the list it copies first.
+pub(crate) struct ReadBack {
     /// The read-back buffer (the list's count, then its entries).
     staging: Option<wgpu::Buffer>,
     /// Entries copied on the first try (the list's last length and some).
     guess: u64,
-    /// The last read-back's time (submission, wait and decoding) and faces.
-    pub ms: f32,
-    pub faces: usize,
+}
+
+impl Default for ReadBack {
+    fn default() -> Self {
+        Self { staging: None, guess: 1 << 16 }
+    }
 }
 
 /// The read-back's header: the list's count (padded to the entries' alignment).
@@ -39,8 +50,7 @@ impl Traced {
             exposed: reader.and_then(|n| n.knobs.get("through")).and_then(|v| v.as_str()) == Some("exposed"),
             late: reader.is_some_and(|n| n.when("geometry") == mr_components::graph::When::Prev),
             held: None,
-            staging: None,
-            guess: 1 << 16,
+            read: ReadBack::default(),
             ms: 0.0,
             faces: 0,
         }
@@ -60,8 +70,10 @@ impl GpuSampler {
         }
         if !self.now.redraw {
             let start = std::time::Instant::now();
-            let faces = self.read_set(core, enc);
+            let mut read = std::mem::take(&mut self.traced.as_mut().expect("checked").read);
+            let faces = self.read_list(core, enc, &mut read);
             let t = self.traced.as_mut().expect("checked");
+            t.read = read;
             t.faces = faces.len();
             let faces = if t.late { t.held.replace(faces).unwrap_or_default() } else { faces };
             if let Some(a) = &mut core.accel {
@@ -76,11 +88,10 @@ impl GpuSampler {
 
     /// This frame's list read back (the commands so far submitted, waited for): its faces as
     /// (absolute cell, face, block).
-    fn read_set(&mut self, core: &Core, enc: &mut wgpu::CommandEncoder) -> Vec<(IVec3, u32, u16)> {
+    pub(crate) fn read_list(&self, core: &Core, enc: &mut wgpu::CommandEncoder, t: &mut ReadBack) -> Vec<(IVec3, u32, u16)> {
         let gpu = &core.gpu;
         let parity = self.now.parity;
         let cap = self.list_cap as u64;
-        let t = self.traced.as_mut().expect("checked");
         let mut copied = t.guess.min(cap);
         let mut first = true;
         let (count, words) = loop {

@@ -72,9 +72,24 @@ pub trait RecordSource: Send {
     fn memory(&self) -> u64;
 }
 
-/// The CPU rasteriser's side of graph `g`, whose shading runs on a GPU (see [`RecordSource`]).
-pub fn record_source(p: &InitParams, g: &graph::Checked) -> anyhow::Result<Box<dyn RecordSource>> {
-    raster::record_source(p, g)
+/// The CPU rasteriser's side of graph `g`, whose shading runs on a GPU (see [`RecordSource`]);
+/// `found`: its GPU discovery's set, read back each frame.
+pub fn record_source(p: &InitParams, g: &graph::Checked, found: Option<Box<dyn FaceSource>>) -> anyhow::Result<Box<dyn RecordSource>> {
+    raster::record_source(p, g, found)
+}
+
+/// A face set made on another device for the CPU rasteriser (GPU discovery's, read back each
+/// frame), drawn as CPU discovery's.
+pub trait FaceSource: Send {
+    /// The faces found for `req`'s camera, as (absolute cell, face, block).
+    fn faces(&mut self, req: &FrameRequest) -> anyhow::Result<&[(glam::IVec3, u32, u16)]>;
+    /// Its counters and stages (its device's).
+    fn report(&self) -> (Vec<(String, f64)>, Vec<StageTime>);
+    fn update(&mut self, updates: Vec<WorldUpdate>) -> anyhow::Result<()>;
+    /// One of its knobs; `None` if `name` is not one.
+    fn set_param(&mut self, name: &str, value: &ParamValue) -> Option<anyhow::Result<()>>;
+    fn resize(&mut self, width: u32, height: u32) -> anyhow::Result<()>;
+    fn memory(&self) -> u64;
 }
 
 /// The CPU rasteriser's knobs (a region running its nodes on another executor offers them).

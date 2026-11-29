@@ -222,14 +222,14 @@ names (`multirenderer audit --refused` prints the table; the test
 
 | gap | reason | graphs (2026-11-28) | what is missing |
 |---|---|---|---|
-| no region of that shape | no region has the shape | 1 (33 before the unfused passes) | GPU discovery drawn by the CPU rasteriser |
+| no region of that shape | no region has the shape | 0 (33 before the unfused passes) | |
 | no region of that shape | the shape is the other executor's | 0 (8) | |
 | node outside the declarations | role not built | 0 (5) | |
 | node outside the declarations | role on the other device kind | 0 (11) | |
 | node outside the declarations | component not built | 0 (19) | |
 | node outside the declarations | number of nodes of a role | 0 (37) | |
 | node outside the declarations | what a port reads | 0 (10) | |
-| edge without a resource form | device boundary | 2 (6) | GPU discovery's face set on another GPU than its drawer (a face set crossing GPUs) |
+| edge without a resource form | device boundary | 0 (6) | |
 
 Two edits away (`audit --refused --depth 2`: every edit step from a valid graph, each graph
 once by canonical form), 711 of 8559 valid graphs are refused (2026-11-28, with the five
@@ -343,8 +343,15 @@ drawer's hits with any drawer: a forward one whose shading is on another GPU dra
 GPU's copy; a visbuffer's mesh ids are not: refused by name); a node made on the host and
 uploaded to the drawer's GPU (the GPU rasteriser's culling, the meshes) counts as on the
 drawer's GPU wherever it is placed (`accept::gpu_placed`), so a culling on the second GPU
-leaves the graph on one. Left (5 refused): gates and layered records beside the CPU cuts; GPU
-discovery's face set read back into the CPU rasteriser or crossing to a drawer on another GPU.
+leaves the graph on one. Done (2026-11-28): GPU discovery's face set leaving its region, read
+back each frame (`faces/gpu/set.rs` `ReadSet`: discovery and what only it reads run as a
+pipeline of their own on their GPU, its list read back after its passes, the read-back of ray
+queries over the set): drawn on another GPU than discovery's by the CPU sampler's drawing, as
+CPU discovery's records (every record written each frame; pipelined a frame late, the next
+frame's set found now), or by the CPU rasteriser as unit quads (`mr_exec_cpu::FaceSource`), its
+frame shaded on the GPU (`CPU_DRAWN`). Discovery and the nodes only it reads count as on the
+host for the split (`accept::read_back_discovery`). Left: gates and layered records beside the
+CPU cuts; hole detection beside a set read back (refused by name at creation).
 
 **Done: `prev` on any CPU edge.** The CPU executor's regions declare `Builds::late`: any edge
 that is not fused data may be timed `prev`. A hold pass on the edge keeps a copy of last

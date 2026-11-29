@@ -179,8 +179,14 @@ const STORAGE_GROUPS: &[u32] = &[2, 4];
 
 pub(crate) struct CpuSampler {
     /// The CPU world discovery rays walk and its exposure tests read (the storages
-    /// monomorphised).
-    cpu: grid::CpuWorld,
+    /// monomorphised); none for GPU discovery.
+    cpu: Option<grid::CpuWorld>,
+    /// Or GPU discovery on another GPU, its set read back each frame, and (pipelined) the set
+    /// it found for the next frame's camera.
+    read: Option<super::gpu::ReadSet>,
+    ahead: Option<Vec<(IVec3, u32, u16)>>,
+    /// GPU discovery's stages (its GPU's, a few frames late).
+    read_stages: Vec<StageTime>,
     opts: Options,
     /// The visibility component (`quadtree` or `cluster`) and its node's knobs.
     visibility: String,
@@ -336,14 +342,11 @@ impl CpuSampler {
     /// `world`: the CPU world of a pipeline compiled for one storage (else the `storage` knob's).
     fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &Checked, world: Option<fn() -> grid::CpuWorld>) -> anyhow::Result<(Core, Self, Option<crate::remote::Far>)> {
         let mut opts: Options = p.options()?;
-        let site = g.site(Role::Visibility, "rays").ok_or_else(|| anyhow::anyhow!("discovery rays are not bound"))?;
-        let storage = g.node(site.storage).component.clone();
-        let walk = grid::Walk::of(&g.node(site.kernel).component, &g.node(site.kernel).knobs)?;
-        let exposure = g.input(Role::Visibility, "exposure").ok_or_else(|| anyhow::anyhow!("exposure is not bound"))?;
-        let exposure = g.node(exposure).component.clone();
-        let vis_id = g.find(Role::Visibility).ok_or_else(|| anyhow::anyhow!("no visibility node"))?;
+        // GPU discovery on another GPU: its set read back (its knobs its own pipeline's).
+        let gpu_discovery = mr_components::graph::read_back_discovery(g).into_iter().find(|id| g.node(id).role == Role::Visibility);
+        let vis_id = gpu_discovery.as_deref().or_else(|| g.find(Role::Visibility)).ok_or_else(|| anyhow::anyhow!("no visibility node"))?;
         let visibility = g.node(vis_id).component.clone();
-        let vis: VisibilityKnobs = g.knobs(vis_id).map_err(anyhow::Error::msg)?;
+        let vis: VisibilityKnobs = if gpu_discovery.is_some() { VisibilityKnobs::default() } else { g.knobs(vis_id).map_err(anyhow::Error::msg)? };
         let cover = g.find(Role::Holes).map(|h| g.knobs::<CoverKnobs>(h)).transpose().map_err(anyhow::Error::msg)?;
         let draw = crate::faces::drawn_as(&g.graph, &g.node(g.find(Role::Draw).ok_or_else(|| anyhow::anyhow!("no draw node"))?).component).to_string();
         let shading = g.node(g.shading()).component.clone();
@@ -360,6 +363,22 @@ impl CpuSampler {
         let bounce = g.site(Role::Shading, "bounce").map_or(shadow, |s| walks.site(g, s, STORAGE_GROUPS, false));
         walks.set_max_steps(opts.max_steps);
         let o = CoreOpts { shading: &shading, draw: &draw, shadows: k.shadows, max_steps: opts.max_steps, pool_mb: opts.pool_mb, frames_in_flight: opts.frames_in_flight };
+        let read = gpu_discovery.as_deref().map(|id| super::gpu::ReadSet::new(p, devices, waker.clone(), g, id)).transpose()?;
+        let cpu = match read {
+            Some(_) => None,
+            None => {
+                let site = g.site(Role::Visibility, "rays").ok_or_else(|| anyhow::anyhow!("discovery rays are not bound"))?;
+                let walk = grid::Walk::of(&g.node(site.kernel).component, &g.node(site.kernel).knobs)?;
+                let world = match world {
+                    Some(world) => world(),
+                    None => {
+                        let exposure = g.input(Role::Visibility, "exposure").ok_or_else(|| anyhow::anyhow!("exposure is not bound"))?;
+                        grid::CpuWorld::paired(&g.node(site.storage).component, &g.node(exposure).component)?
+                    }
+                };
+                Some(world.walking(walk))
+            }
+        };
         let (mut core, drawing, far) = super::new(p, devices, waker, g, &o, opts.depth_prepass, SourceSpec {
             wgsl: include_str!("records.wgsl").into(),
             walks,
@@ -397,11 +416,10 @@ impl CpuSampler {
             }
         });
         let s = Self {
-            cpu: match world {
-                Some(world) => world(),
-                None => grid::CpuWorld::paired(&storage, &exposure)?,
-            }
-            .walking(walk),
+            cpu,
+            read,
+            ahead: None,
+            read_stages: Vec::new(),
             opts,
             visibility,
             vis,
@@ -419,7 +437,7 @@ impl CpuSampler {
             tags_valid: false,
             views: None,
             bind0: None,
-            vis_nodes: g.ids(&[Role::Visibility]),
+            vis_nodes: vec![vis_id.to_string()],
             drawing,
             gate,
             rt,
@@ -614,10 +632,74 @@ impl CpuSampler {
     }
 }
 
+impl CpuSampler {
+    /// The frame's camera and world for drawing the set (records relative to `anchor`, `n`
+    /// drawn), and its counters.
+    fn begin_frame(&mut self, core: &mut Core, req: &FrameRequest, anchor: IVec3, n: u32, counters: Vec<(String, f64)>, discovery_ms: f32) {
+        let c = req.camera;
+        self.drawing.write_frame(core, &c, req.mode, anchor);
+        let world = core.world.prepare(&core.gpu, &c).clone();
+        core.accum.begin(&core.gpu, &c, req.mode);
+        self.frame = Frame { n, world: Some(world), out: Some(core.output.create_view(&Default::default())), counters, discovery_ms, ..Frame::default() };
+    }
+
+    /// GPU discovery's set for this frame (read back now for this camera, or pipelined: the
+    /// one read back last frame for the camera predicted, none before the first frame, as a
+    /// GPU edge a frame late; the next frame's read back now), its
+    /// upload as CPU discovery's records (every record written: the set arrives whole), then
+    /// the frame's camera and world.
+    fn setup_read_back(&mut self, core: &mut Core, req: &FrameRequest) {
+        let start = Instant::now();
+        let c = req.camera;
+        let next_cam = match (&self.prev_cam, self.opts.predict) {
+            (Some(prev), true) => extrapolate(prev, &c),
+            _ => c,
+        };
+        self.prev_cam = Some(c);
+        let r = self.read.as_mut().expect("read back");
+        let mut found = |camera: Camera| match r.discover(&FrameRequest { camera, ..req.clone() }) {
+            Ok(f) => f.to_vec(),
+            Err(e) => {
+                tracing::warn!("GPU discovery: {e:#}");
+                Vec::new()
+            }
+        };
+        let faces = if self.opts.pipelined {
+            let now = self.ahead.take().unwrap_or_default();
+            self.ahead = Some(found(next_cam));
+            now
+        } else {
+            found(c)
+        };
+        let ms = start.elapsed().as_secs_f32() * 1e3;
+        let records = Records::of_faces(faces, c.split_position().0);
+        if let Some(rt) = &mut self.rt {
+            rt.apply(&records);
+            rt.trace(core, !rt.now);
+        }
+        self.mirror.clear();
+        self.receive(&records);
+        let (anchor, n) = match self.cross(req, records.anchor, &[]) {
+            Some((anchor, tags)) => (anchor, self.upload(core, &tags)),
+            None => (records.anchor, self.upload(core, &[])),
+        };
+        let (mut counters, stages) = self.read.as_ref().expect("read back").report();
+        counters.extend([("faces_drawn".into(), n as f64), ("faces_uploaded".into(), self.uploaded as f64), ("discovery_ms".into(), ms as f64)]);
+        self.read_stages = stages;
+        self.begin_frame(core, req, anchor, n, counters, ms);
+    }
+}
+
 impl exec::State for CpuSampler {
     fn updating(&mut self, updates: &[WorldUpdate]) {
-        self.cpu.apply(updates);
+        if let Some(cpu) = &mut self.cpu {
+            cpu.apply(updates);
+        }
         self.world_changed |= !updates.is_empty();
+        if let Some(r) = &mut self.read
+            && let Err(e) = r.update(updates.to_vec()) {
+            tracing::warn!("GPU discovery's world changes: {e:#}");
+        }
     }
 
     fn updated(&mut self, _: &Core, _: &[IVec3]) -> anyhow::Result<()> {
@@ -625,7 +707,14 @@ impl exec::State for CpuSampler {
     }
 
     fn set_param(&mut self, core: &mut Core, name: &str, value: &ParamValue) -> Option<anyhow::Result<()>> {
-        self.set_knob(name, value).or_else(|| self.drawing.set_param(core, name, value))
+        // GPU discovery's knobs are its own pipeline's (the frame's shared ones reach both).
+        let read = self.read.as_mut().and_then(|r| r.offer(name, value));
+        let own = self.set_knob(name, value).or_else(|| self.drawing.set_param(core, name, value));
+        match (own, read) {
+            (Some(Err(e)), _) => Some(Err(e)),
+            (Some(Ok(())), _) => Some(Ok(())),
+            (None, r) => r,
+        }
     }
 
     /// The sampler's algorithm is read every frame; the drawer is the drawing's.
@@ -643,12 +732,19 @@ impl exec::State for CpuSampler {
         self.drawing.resize(core);
         self.cancel_pending();
         self.bind0 = None;
+        self.ahead = None;
+        if let Some(r) = &mut self.read
+            && let Err(e) = r.resize(core.width, core.height) {
+            tracing::warn!("GPU discovery's resize: {e:#}");
+        }
     }
 
     fn memory(&self, core: &Core) -> (u64, u64) {
         // S (key + entry), the state's records and keys, the mirror.
         let s = self.state.as_ref().map_or(0, |s| s.s.len() as u64 * 16) + self.mirror.len() as u64 * 24 + self.gate.as_ref().map_or(0, |g| g.sent.len() as u64 * 8);
-        (self.cpu.memory() + s + (core.width as u64 + 1) * (core.height as u64 + 1) * 36, self.rec_buf.size() + self.drawing.memory_bytes(core))
+        let read = self.read.as_ref().map(|r| r.memory());
+        let cpu = self.cpu.as_ref().map_or(0, |c| c.memory() + (core.width as u64 + 1) * (core.height as u64 + 1) * 36);
+        (cpu + s + read.as_ref().map_or(0, |m| m.cpu_bytes), self.rec_buf.size() + self.drawing.memory_bytes(core) + read.map_or(0, |m| m.gpu_bytes))
     }
 }
 
@@ -661,9 +757,12 @@ impl Region for CpuSampler {
     /// discovered now), its upload (the faces' transfer), the audit and the next frame's job;
     /// then the frame's camera and world.
     fn setup(&mut self, core: &mut Core, req: &FrameRequest) {
+        if self.read.is_some() {
+            return self.setup_read_back(core, req);
+        }
         let start = Instant::now();
         let (w, h) = (core.width, core.height);
-        let grid = self.cpu.snapshot();
+        let grid = self.cpu.as_mut().expect("CPU discovery's world").snapshot();
         let viewed = core.view.as_ref().is_some_and(|v| self.quantities().contains(&v.quantity));
         let settings = self.settings(viewed);
         self.world_changed = false;
@@ -741,9 +840,6 @@ impl Region for CpuSampler {
         }
 
         // 5. The frame's camera and world for drawing S.
-        self.drawing.write_frame(core, &c, req.mode, anchor);
-        let world = core.world.prepare(&core.gpu, &c).clone();
-        core.accum.begin(&core.gpu, &c, req.mode);
         let pixels = (w as f64) * (h as f64);
         let mut counters = vec![
             ("rays".into(), out.rays as f64),
@@ -771,7 +867,7 @@ impl Region for CpuSampler {
             counters.push(("audit_ms".into(), ms));
         }
         counters.extend(out.extra);
-        self.frame = Frame { n, world: Some(world), out: Some(core.output.create_view(&Default::default())), counters, discovery_ms: out.ms, ..Frame::default() };
+        self.begin_frame(core, req, anchor, n, counters, out.ms);
     }
 
     fn stats(&self, core: &Core, req: &FrameRequest) -> (Vec<(String, f64)>, Option<Legend>, Vec<StageTime>) {
@@ -779,7 +875,7 @@ impl Region for CpuSampler {
         let (accel, accel_stages) = core.accel_stats();
         let counters = f.counters.iter().cloned().chain(core.accum.counter(req.mode)).chain(core.storages.counters()).chain(accel).collect();
         let gate = self.gate.as_ref().map(|g| StageTime::cpu("gate", &g.chain.nodes.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), g.ms));
-        let stages = [StageTime::cpu("discover", &self.vis_nodes, f.discovery_ms)].into_iter().chain(gate).chain(accel_stages).collect();
+        let stages = [StageTime::cpu("discover", &self.vis_nodes, f.discovery_ms)].into_iter().chain(gate).chain(accel_stages).chain(self.read_stages.iter().cloned()).collect();
         (counters, None, stages)
     }
 

@@ -85,7 +85,12 @@ pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph:
     };
     let o: Options = p.options()?;
     let k: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
-    let source = mr_exec_cpu::record_source(p, g)?;
+    // GPU discovery: its set read back each frame for the CPU drawer.
+    let found = match graph::read_back_discovery(g).into_iter().find(|id| g.node(id).role == Role::Visibility) {
+        Some(id) => Some(Box::new(crate::faces::gpu::ReadSet::new(p, devices, waker.clone(), g, &id)?) as Box<dyn mr_exec_cpu::FaceSource>),
+        None => None,
+    };
+    let source = mr_exec_cpu::record_source(p, g, found)?;
     let shading = g.node(g.shading()).component.clone();
     let walks = Walks::of(g);
     let spec = CoreSpec {

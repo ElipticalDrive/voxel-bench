@@ -46,6 +46,10 @@ pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph:
     if g.node(faces).component == "faces" || g.node(faces).role == Role::Geometry {
         return mesh::create(p, devices, waker, g);
     }
+    // GPU discovery on another GPU than its drawer: its set read back, drawn as CPU discovery's.
+    if g.region.is_some_and(|r| r.id == graph::RegionId::CpuSampler) {
+        return cpu::create(p, devices, waker, g, cpu_world);
+    }
     let vis = g.find(Role::Visibility).ok_or_else(|| anyhow::anyhow!("no visibility node"))?;
     match g.devices[vis] {
         Device::Cpu => cpu::create(p, devices, waker, g, cpu_world),
