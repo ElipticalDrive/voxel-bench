@@ -854,6 +854,10 @@ pub const CPU_SAMPLER: Builds = Builds {
         // view: passed on whole, the drawer drawing the set itself).
         Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 1),
         Build::one(Role::Visibility, &["faces"], impls::CPU_SCALAR).count(0, 1),
+        // Hole detection at discovery's `where`: the faces drawn last pass at discovery's
+        // camera rasterised on the host (`visibility::discover::cover`, as the culling
+        // placed on a GPU culls there).
+        Build::one(Role::Holes, &["coverage"], impls::GPU_COMPUTE).count(0, 1),
         Build::picking(Role::Draw, Pick::Every, impls::GPU_RASTER),
         Build::providing(Role::Storage, Cap::Voxels, impls::GPU_DRAWN).count(0, 2),
         // The shading's walks or ray queries, or none (no shadow rays: `shadow` unbound).
@@ -889,8 +893,9 @@ pub const CPU_SAMPLER: Builds = Builds {
         SHADOW_ANY,
         RT_OR_SET,
     ],
-    // Discovery a frame ahead of the drawer, or within its frame.
-    free: &[(Role::Draw, "faces", &[When::Now, When::Prev]), HITS_LATE[0]],
+    // Discovery a frame ahead of the drawer, or within its frame; hole detection reads the
+    // sky of the frame's image or of the last one (both the last pass's mask).
+    free: &[(Role::Draw, "faces", &[When::Now, When::Prev]), (Role::Holes, "sky", &[When::Now, When::Prev]), HITS_LATE[0]],
     timing_knobs: &[("pipelined", Role::Draw, "faces", When::Prev, When::Now)],
     live: &[Live::of(Role::Visibility), Live::of(Role::Draw)],
     split: true,

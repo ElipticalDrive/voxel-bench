@@ -224,7 +224,7 @@ names (`multirenderer audit --refused` prints the table; the test
 |---|---|---|---|
 | no region of that shape | no region has the shape | 1 (33 before the unfused passes) | GPU discovery drawn by the CPU rasteriser |
 | no region of that shape | the shape is the other executor's | 0 (8) | |
-| node outside the declarations | role not built | 1 (5) | holes (GPU) beside CPU discovery (CPU discovery takes no `where` tiles) |
+| node outside the declarations | role not built | 0 (5) | |
 | node outside the declarations | role on the other device kind | 0 (11) | |
 | node outside the declarations | component not built | 1 (19) | GPU discovery's set splatted on the GPU |
 | node outside the declarations | number of nodes of a role | 0 (37) | |

@@ -9,6 +9,7 @@ use mr_core::{Camera, Face};
 use rayon::prelude::*;
 
 use crate::visibility::discover::grid::{World, ffloor};
+use crate::visibility::discover::cover::Cover;
 use crate::visibility::discover::{
     MISS, Output, Rays, Sample, Settings, State, Verdict, cast, face_key, finalize, unpack_key,
 };
@@ -20,6 +21,7 @@ pub(crate) fn quadtree<G: World>(
     w: u32,
     h: u32,
     set: &Settings,
+    cover: Option<&Cover>,
 ) -> Output {
     let start = Instant::now();
     let rays = Rays::new(cam, w, h, set.margin);
@@ -57,16 +59,20 @@ pub(crate) fn quadtree<G: World>(
         for x in (0..w + ox).step_by(t as usize) {
             let (x0, y0) = (x.saturating_sub(ox), y.saturating_sub(oy));
             let (x1, y1) = ((x + t - ox).min(w), (y + t - oy).min(h));
-            if x1 > x0 && y1 > y0 {
+            // Hole detection: only the tiles where the drawn faces leave something to find.
+            if x1 > x0 && y1 > y0 && cover.is_none_or(|c| c.needs(x0, y0, x1, y1)) {
                 tiles.push([x0, y0, x1, y1]);
             }
         }
     }
     let mut rays_cast = 0u64;
     let mut accepted = 0u64;
-    let mut found: Vec<u64> = vec![];
+    // Faces the drawn set shows at this camera count as found (hole detection).
+    let mut found: Vec<u64> = cover.map_or_else(Vec::new, |c| c.seen.clone());
     let mut need: Vec<u32> = vec![];
     let mut level_size = t;
+    // Hole detection: the tiles accepted as sky (with the samples, this pass's sky verdict).
+    let mut sky_tiles: Vec<[u32; 4]> = vec![];
     let (mut gather_ms, mut trace_ms, mut classify_ms) = (0f32, 0f32, 0f32);
     while !tiles.is_empty() {
         // 1. Trace the corners not traced yet this frame.
@@ -134,11 +140,11 @@ pub(crate) fn quadtree<G: World>(
         trace_ms += (tc - tt).as_secs_f32() * 1e3;
         // 2. Classify tiles.
         let samples = &st.samples;
-        let (faces, kids, acc) = tiles
+        let (faces, kids, acc, skies) = tiles
             .par_iter()
             .fold(
-                || (Vec::new(), Vec::new(), 0u64),
-                |(mut faces, mut kids, mut acc), tl| {
+                || (Vec::new(), Vec::new(), 0u64, Vec::new()),
+                |(mut faces, mut kids, mut acc, mut skies), tl| {
                     let c = [
                         (tl[0], tl[1]),
                         (tl[2], tl[1]),
@@ -151,6 +157,9 @@ pub(crate) fn quadtree<G: World>(
                         Verdict::Done
                     } else if c.iter().all(|s| s.key == MISS) {
                         if ew.max(eh) <= set.sky_tile {
+                            if cover.is_some() {
+                                skies.push(*tl);
+                            }
                             Verdict::Done
                         } else {
                             Verdict::Split
@@ -192,25 +201,49 @@ pub(crate) fn quadtree<G: World>(
                             }
                         }
                     }
-                    (faces, kids, acc)
+                    (faces, kids, acc, skies)
                 },
             )
             .reduce(
-                || (Vec::new(), Vec::new(), 0u64),
+                || (Vec::new(), Vec::new(), 0u64, Vec::new()),
                 |mut a, mut b| {
                     a.0.append(&mut b.0);
                     a.1.append(&mut b.1);
-                    (a.0, a.1, a.2 + b.2)
+                    a.3.append(&mut b.3);
+                    (a.0, a.1, a.2 + b.2, a.3)
                 },
             );
         found.extend(faces);
+        sky_tiles.extend(skies);
         accepted += acc;
         tiles = kids;
+        if let Some(c) = cover {
+            tiles.retain(|t| c.needs(t[0], t[1], t[2], t[3]));
+        }
         classify_ms += tc.elapsed().as_secs_f32() * 1e3;
     }
 
+    // This pass's sky per pixel (hole detection): inside a tile accepted as sky, or a missed
+    // sample; a pixel inside a tile accepted on a face is not, even if no face covers it.
+    if cover.is_some() {
+        let mut sky = vec![0u8; (w * h) as usize];
+        for tl in sky_tiles {
+            for y in tl[1]..=tl[3].min(h - 1) {
+                sky[(y * w + tl[0]) as usize..=(y * w + tl[2].min(w - 1)) as usize].fill(1);
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * lw + x) as usize;
+                if st.stamp[i] == generation {
+                    sky[(y * w + x) as usize] = (st.samples[i].key == MISS) as u8;
+                }
+            }
+        }
+        st.pass_sky = sky;
+    }
     let t_quad = start.elapsed().as_secs_f32() * 1e3;
-    let faces_found = found.len() as u64;
+    let faces_found = (found.len() - cover.map_or(0, |c| c.seen.len())) as u64;
     let records = finalize(&mut st, found, grid, rays.cb, set.keep_frames, None);
     Output {
         state: st,
@@ -435,6 +468,7 @@ mod tests {
             sky_sparse: false,
             occluders,
             tags: false,
+            cover: None,
         }
     }
 

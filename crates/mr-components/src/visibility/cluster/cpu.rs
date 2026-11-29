@@ -443,6 +443,7 @@ mod tests {
             sky_sparse: false,
             occluders: 0,
             tags: false,
+            cover: None,
         }
     }
 
