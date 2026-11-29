@@ -329,13 +329,13 @@ mod tests {
         }
     }
 
-    /// Two edits away (each step from a valid graph): the refused total only falls (711 of
+    /// Two edits away (each step from a valid graph): the refused total only falls (473 of
     /// 8559 valid graphs on 2026-11-28; `multirenderer audit --refused --depth 2` per reason).
     #[test]
     fn valid_graphs_two_edits_away_refused_only_go_down() {
         let all = valid_within(2);
         let refused = all.iter().filter(|(_, v)| v.is_err()).count();
         assert!(all.len() >= 8559, "{} valid graphs two edits away (fewer edits made?)", all.len());
-        assert!(refused <= 711, "{refused} of {} valid graphs two edits away refused, at most 711", all.len());
+        assert!(refused <= 473, "{refused} of {} valid graphs two edits away refused, at most 473", all.len());
     }
 }

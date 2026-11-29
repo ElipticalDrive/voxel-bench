@@ -178,7 +178,7 @@ both by design (below). What still differs from the target:
 
 | Target | Today |
 |---|---|
-| Fusion is attempted, not pre-judged (required: every graph meeting the validity rules executes) | `Graph::accept` is the validity rules plus the executors' declarations (`graph::Builds`), and the declarations' regions now take every valid graph one edit from the shipped files (unfused passes with edge resources where no region fuses the nodes; `tests/valid.rs` runs each of them a few frames). Two edits away, 711 of the 8559 valid graphs are still refused (2026-11-28; `multirenderer audit --refused --depth 2`, below), and fusion is not yet an attempt whose failure is reported: a graph outside every declaration is refused at creation instead of run as single passes. The presets named by technique and device (`raycast-gpu`, `raster-cpu`, ...) are the regions' names: derived from the graph, offered as starting points, never chosen. |
+| Fusion is attempted, not pre-judged (required: every graph meeting the validity rules executes) | `Graph::accept` is the validity rules plus the executors' declarations (`graph::Builds`), and the declarations' regions now take every valid graph one edit from the shipped files (unfused passes with edge resources where no region fuses the nodes; `tests/valid.rs` runs each of them a few frames). Two edits away, 473 of the 8559 valid graphs are still refused (2026-11-28; `multirenderer audit --refused --depth 2`, below), and fusion is not yet an attempt whose failure is reported: a graph outside every declaration is refused at creation instead of run as single passes. The presets named by technique and device (`raycast-gpu`, `raster-cpu`, ...) are the regions' names: derived from the graph, offered as starting points, never chosen. |
 | Diagnostics on the node or edge at fault | A graph that does not run is a draft; the nodes its reason names, and the node a failure or refused knob is about, are marked red on the canvas and in the pipeline rows, the reason on hover (`docs/gui.md`). An edge at fault is not marked, a reason naming no node stays the lane's, draft steps are not in the undo stack, and nothing suggests a fix (the graph editing work). |
 
 Decided for the GPU rows (2026-11-23):
@@ -232,11 +232,11 @@ names (`multirenderer audit --refused` prints the table; the test
 | edge without a resource form | device boundary | 0 (6) | |
 
 Two edits away (`audit --refused --depth 2`: every edit step from a valid graph, each graph
-once by canonical form), 711 of 8559 valid graphs are refused (2026-11-28, with the five
-above still open): device boundary 166, edge timing 157, number of nodes of a role 99,
-component 93, role 63, no region 48, role on the other device kind 27, the other executor's
-shape 22, what a port reads 18, two ports read as one node 16, other 2 (a visbuffer's mesh
-ids drawn on another GPU).
+once by canonical form), 473 of 8559 valid graphs are refused (2026-11-28, 711 before the
+last five one-edit refusals closed): edge timing 160, number of nodes of a role 102, device
+boundary 68, component 47, role on the other device kind 26, what a port reads 24, the other
+executor's shape 22, two ports read as one node 16, role 6, other 2 (a visbuffer's mesh ids
+drawn on another GPU).
 `tests/valid.rs` runs the valid graphs `accept` takes (one edit away by default; knobs
 `MR_VALID_DEPTH`, `MR_VALID_EVERY`): the CPU executor's in `cargo test`, the GPU executor's
 with `--ignored`.
