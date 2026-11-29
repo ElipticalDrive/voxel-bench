@@ -106,7 +106,13 @@ hostile to other instruction sets or platforms without a technical reason.
 - Any output of a type may be bound to any input accepting that type. The user adds nodes and
   wires them freely; nothing is dropped, rewritten or filled in behind their back.
 - Edges may run in both directions and form cycles. Each says when its value arrives: in this
-  frame (possibly iterated) or from the previous frame.
+  frame (possibly iterated), from the previous frame, or asynchronously.
+- An **asynchronous** edge is one whose arrival cannot be known at compile time relative to
+  frames (loading from disk or the network, a slow rebuild). Only certain nodes can take one in,
+  storage nodes among them.
+- **◇** Taking an asynchronous edge is a property a node's input declares; binding one to an
+  input that does not declare it is a type mismatch. The producer runs under control of its own,
+  so the frame never waits for it.
 - Every place rays are cast (primary, discovery, shadow, bounce, mesh shadows, later others)
   chooses its own method and data structure, independently or shared.
 - Alternative mechanisms for one job are components that fit the same node.
@@ -189,8 +195,12 @@ needed so far.
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.
 - **◇** Fusion only adds speed. With it all switched off, every valid graph still runs and
-  gives the same outputs (exactly, on the same device and arithmetic). A fused program that
-  differs is a compiler bug.
+  gives the same outputs. A fused program that differs is a compiler bug.
+- Fused and unfused outputs need not be identical bit for bit (a GPU driver, for one, may merge
+  a multiply and an add differently once code is merged). **◇** They are compared within a
+  stated tolerance.
+- An output read by a part that is fused and by one that is not stays fused where it is fused
+  and is also written to a buffer for the other reader.
 - Existing compilers (`rustc`, the GPU driver) are used, and no compiler or JIT of our own is
   written, **except** where performance or another rule here makes it necessary.
 - **◇** To start, node functions are written in Rust and WGSL and our machinery generates the
@@ -280,7 +290,8 @@ essential (precision, layout, a trade-off), is not redundant.
   - adding a component of existing types touches only its own files;
   - adding a new type of node or edge touches only it and the components using it;
   - the build fails if code outside a component names it;
-  - with fusion off, sampled valid graphs run and match their fused outputs.
+  - with fusion off, sampled valid graphs run and match their fused outputs within the
+    tolerance.
 - **◇** Progress is never counted by cases made to work.
 - **◇** This document states the target only. Plans, progress and measurements live elsewhere.
 
@@ -314,10 +325,8 @@ document.
   element declaration, or where an optional function offers a raw layout.)
 - Do roles (storage, shading, and so on) have any behaviour, or only group components for
   people? (◇ only group.)
-- **Work that spans frames** (loading from disk or network, a slow rebuild) fits neither "this
-  frame" nor "previous frame". (◇ a third timing, *latest*: the reader gets the newest finished
-  value, the producer runs under its own kernel.)
-- **Exact equality with fusion off on GPUs.** A driver may fuse a multiply and an add
-  differently once code is merged, changing the last bit. (◇ exact on the CPU; on GPUs exact
-  unless the driver does this, then within a stated tolerance that is checked.)
+- What does a node taking an asynchronous edge see: the newest finished value at the start of
+  its call, a list of arrivals since its last call, or either by declaration? (◇ arrivals as
+  items since the last call, so a storage applies each load once.)
+- How is the fused-versus-unfused tolerance stated: per type, per graph, or one number?
 - What is today's ray-walking node called once *kernel* means a control domain? (◇ `walk`.)
