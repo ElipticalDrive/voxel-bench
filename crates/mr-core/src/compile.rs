@@ -130,8 +130,8 @@ struct NodeState {
 pub struct Program {
     plan: Plan,
     dynamic: Vec<Box<dyn DynNode>>,
-    /// Per node, the engine its functions run on.
-    exec: Vec<usize>,
+    /// Per node, the engines its functions run on: one, or several sharing its calls (split).
+    exec: Vec<Vec<usize>>,
     engines: Vec<Engine>,
     /// (node, function) in the order they run each frame.
     schedule: Vec<(usize, usize)>,
@@ -141,7 +141,7 @@ pub struct Program {
     slots: Vec<Slot>,
     /// The system's outputs: name, slot, how to show it.
     outputs: Vec<(String, usize, Show)>,
-    built: HashMap<(usize, usize), (Built, Vec<Bind>)>,
+    built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
     states: Vec<NodeState>,
     /// Per slot written by emission in an API that cannot allocate while it runs, the room its
     /// buffer is given (in items): what the last call emitted, grown by readback when a call
@@ -236,38 +236,47 @@ impl Program {
                 ));
                 continue;
             };
-            let (device, api) = match choose(lib, &devices, kernel, spec, &decl) {
+            let chosen = match choose(lib, &devices, kernel, spec, &decl) {
                 Ok(c) => c,
                 Err(e) => {
                     errors.push(invalid(&spec.id, e));
                     continue;
                 }
             };
-            let (device, (api_name, api)) = (devices.slots[device].name, &lib.apis[api]);
-            let e = match engines
-                .iter()
-                .position(|e| e.device == device && e.api == *api_name)
+            if chosen.len() > 1
+                && let Err(e) = splits(&decl)
             {
-                Some(e) => e,
-                None => match (api.open)(device) {
-                    Ok(backend) => {
-                        engines.push(Engine {
-                            device,
-                            api: api_name,
-                            facts: api.facts,
-                            backend,
-                        });
-                        engines.len() - 1
-                    }
-                    Err(err) => {
-                        errors.push(invalid(
+                errors.push(invalid(&spec.id, e));
+                continue;
+            }
+            let mut parts = vec![];
+            for (device, api) in chosen {
+                let (device, (api_name, api)) = (devices.slots[device].name, &lib.apis[api]);
+                match engines
+                    .iter()
+                    .position(|e| e.device == device && e.api == *api_name)
+                {
+                    Some(e) => parts.push(e),
+                    None => match (api.open)(device) {
+                        Ok(backend) => {
+                            engines.push(Engine {
+                                device,
+                                api: api_name,
+                                facts: api.facts,
+                                backend,
+                            });
+                            parts.push(engines.len() - 1);
+                        }
+                        Err(err) => errors.push(invalid(
                             device,
                             format!("cannot be opened for `{api_name}`: {err}"),
-                        ));
-                        continue;
-                    }
-                },
-            };
+                        )),
+                    },
+                }
+            }
+            if !errors.is_empty() {
+                continue;
+            }
             let mut knobs = Knobs {
                 values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(),
             };
@@ -281,7 +290,7 @@ impl Program {
                 }
             }
             dynamic.push((decl.new)(&knobs));
-            exec.push(e);
+            exec.push(parts);
             let slots = (slot_count..slot_count + decl.outputs.len()).collect();
             slot_count += decl.outputs.len();
             let bound = vec![None; decl.inputs.len()];
@@ -345,16 +354,18 @@ impl Program {
                         Some(o) => outputs.push((name.clone(), nodes[n].slots[p], o.image)),
                         None => errors.push(invalid(e, format!("mismatched types: output `{name}` is an image, and nothing shows {} as one", port.ty_name))),
                     }
-                    let engine = &engines[exec[n]];
-                    if !engine.facts.native && port.stored.is_none() {
-                        errors.push(invalid(
-                            e,
-                            format!(
-                                "output `{name}` is in {} and {} has no stored form to bring it back",
-                                engine.on(),
-                                port.ty_name
-                            ),
-                        ));
+                    for &x in &exec[n] {
+                        let engine = &engines[x];
+                        if !engine.facts.native && port.stored.is_none() {
+                            errors.push(invalid(
+                                e,
+                                format!(
+                                    "output `{name}` is in {} and {} has no stored form to bring it back",
+                                    engine.on(),
+                                    port.ty_name
+                                ),
+                            ));
+                        }
                     }
                 }
                 Err(err) => errors.push(err),
@@ -374,9 +385,10 @@ impl Program {
             .iter()
             .enumerate()
             .map(|(n, node)| NodeState {
-                owner: (!engines[exec[n]].facts.native
+                // A node writing state is never split: its one engine.
+                owner: (!engines[exec[n][0]].facts.native
                     && node.decl.functions.iter().any(|f| f.writes_state()))
-                .then_some(exec[n]),
+                .then_some(exec[n][0]),
                 copies: HashMap::new(),
                 stale: false,
             })
@@ -389,13 +401,15 @@ impl Program {
 
         let mut built = HashMap::new();
         for &(n, f) in &schedule {
-            let engine = &engines[exec[n]];
-            if !engine.facts.native && plan.nodes[n].decl.functions[f].domain != Domain::Open {
-                match engine.backend.build(&plan, n, f) {
-                    Ok(b) => {
-                        built.insert((n, f), b);
+            for &e in &exec[n] {
+                let engine = &engines[e];
+                if !engine.facts.native && plan.nodes[n].decl.functions[f].domain != Domain::Open {
+                    match engine.backend.build(&plan, n, f) {
+                        Ok(b) => {
+                            built.insert((n, f, e), b);
+                        }
+                        Err(e) => errors.push(e),
                     }
-                    Err(e) => errors.push(e),
                 }
             }
         }
@@ -422,27 +436,18 @@ impl Program {
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
         self.slots.iter_mut().for_each(|s| *s = Slot::default());
+        let all = [0, screen.h];
         for i in 0..self.schedule.len() {
             let (n, f) = self.schedule[i];
-            let decl = &self.plan.nodes[n].decl.functions[f];
-            let e = self.exec[n];
-            if decl.domain == Domain::Open {
+            if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 if let Some(&caller) = self.native_open.get(&(n, f)) {
                     self.take_back(n);
-                    self.native_call(n, f, caller, screen);
+                    self.native_call(n, f, caller, screen, all);
                 }
-            } else if self.engines[e].facts.native {
-                for r in decl.reads.clone() {
-                    if let Read::Input { input, how } = r
-                        && how != Access::Calls
-                        && let Some(slot) = self.plan.nodes[n].bound[input]
-                    {
-                        self.bring_native(slot, screen);
-                    }
-                }
-                self.native_call(n, f, e, screen);
+            } else if let [e] = self.exec[n][..] {
+                self.run_on(n, f, e, screen, all);
             } else {
-                self.words_call(n, f, e, screen);
+                self.split_call(n, f, screen);
             }
         }
         let outputs: Vec<(String, usize, Show)> = self.outputs.clone();
@@ -459,8 +464,56 @@ impl Program {
             .collect()
     }
 
+    /// Runs function `f` of node `n` (not an open function) on engine `e`, over `rows` if it
+    /// is a screen function.
+    fn run_on(&mut self, n: usize, f: usize, e: usize, screen: Screen, rows: [u32; 2]) {
+        if !self.engines[e].facts.native {
+            return self.words_call(n, f, e, screen, rows);
+        }
+        for r in self.plan.nodes[n].decl.functions[f].reads.clone() {
+            if let Read::Input { input, how } = r
+                && how != Access::Calls
+                && let Some(slot) = self.plan.nodes[n].bound[input]
+            {
+                self.bring_native(slot, screen);
+            }
+        }
+        self.native_call(n, f, e, screen, rows);
+    }
+
+    /// Runs screen function `f` of node `n`, split across its engines: each runs an equal
+    /// share of the rows, and the shares are joined through each output's stored form (one
+    /// value per pixel, row by row) into the whole frame's value.
+    fn split_call(&mut self, n: usize, f: usize, screen: Screen) {
+        let parts = self.exec[n].clone();
+        let outs: Vec<usize> = (0..self.plan.nodes[n].slots.len())
+            .filter(|&p| self.plan.nodes[n].decl.functions[f].writes_output(p))
+            .map(|p| self.plan.nodes[n].slots[p])
+            .collect();
+        let mut joined: Vec<Vec<u32>> = vec![vec![]; outs.len()];
+        for (k, &e) in parts.iter().enumerate() {
+            let share = |k: usize| (screen.h as usize * k / parts.len()) as u32;
+            self.run_on(n, f, e, screen, [share(k), share(k + 1)]);
+            for (j, &slot) in outs.iter().enumerate() {
+                let stored = self.plan.ports[slot].stored.expect("checked: split outputs are stored");
+                let s = std::mem::take(&mut self.slots[slot]);
+                joined[j].extend(match (s.native, s.held.first()) {
+                    (Some(v), _) => (stored.upload)(&v),
+                    (None, Some((o, buf, count))) => {
+                        self.engines[*o].backend.download(buf, count * stored.words)
+                    }
+                    (None, None) => panic!("a share was not produced"),
+                });
+            }
+        }
+        for (j, &slot) in outs.iter().enumerate() {
+            let stored = self.plan.ports[slot].stored.expect("checked");
+            self.slots[slot].native = Some((stored.download)(&joined[j], screen));
+        }
+    }
+
     /// Calls function `f` of node `n` through native engine `e`.
-    fn native_call(&mut self, n: usize, f: usize, e: usize, screen: Screen) {
+    fn native_call(&mut self, n: usize, f: usize, e: usize, screen: Screen, rows: [u32; 2]) {
         let node = &self.plan.nodes[n];
         let mut io = Io {
             inputs: node
@@ -470,6 +523,7 @@ impl Program {
                 .collect(),
             outputs: (0..node.slots.len()).map(|_| None).collect(),
             screen,
+            rows,
         };
         self.engines[e]
             .backend
@@ -569,8 +623,8 @@ impl Program {
     }
 
     /// Runs function `f` of node `n`, built for engine `e`, which holds words.
-    fn words_call(&mut self, n: usize, f: usize, e: usize, screen: Screen) {
-        let binds = self.built[&(n, f)].1.clone();
+    fn words_call(&mut self, n: usize, f: usize, e: usize, screen: Screen, rows: [u32; 2]) {
+        let binds = self.built[&(n, f, e)].1.clone();
         let decl = &self.plan.nodes[n].decl.functions[f];
         let (writes_state, domain) = (decl.writes_state(), decl.domain);
         let calls = match domain {
@@ -579,12 +633,12 @@ impl Program {
                 Calls::Items(self.put_on(e, slot))
             }
             Domain::Once => Calls::Once,
-            _ => Calls::Pixels(screen),
+            _ => Calls::Pixels(screen, rows),
         };
         let count = match calls {
             Calls::Items(c) => c,
             Calls::Once => 1,
-            Calls::Pixels(s) => s.pixels(),
+            Calls::Pixels(s, [a, b]) => s.w as usize * (b - a) as usize,
         };
         let emits = binds.iter().any(|b| matches!(b, Bind::Emit(_)));
         if count == 0 {
@@ -658,7 +712,7 @@ impl Program {
             }
             let refs: Vec<Option<&Buf>> = owned.iter().map(Option::as_ref).collect();
             let backend = &self.engines[e].backend;
-            backend.run(&self.built[&(n, f)].0, &refs, calls);
+            backend.run(&self.built[&(n, f, e)].0, &refs, calls);
             if let Some((slot, buf)) = out {
                 self.slots[slot].held = vec![(e, buf, count)];
             }
@@ -700,25 +754,43 @@ impl Program {
     }
 }
 
-/// The device and API (indices) node `spec` runs on in a kernel of `kernel`'s devices: as it
-/// states them, each defaulting only where one choice exists.
+/// The devices and APIs (indices) node `spec` runs on in a kernel of `kernel`'s devices: as it
+/// states them, each defaulting only where one choice exists; one pair per device it names
+/// (several split it), or one among all of its kernel's.
 fn choose(
     lib: &Library,
     devices: &Devices,
     kernel: &[usize],
     spec: &crate::graph::NodeSpec,
     decl: &crate::Component,
-) -> Result<(usize, usize), String> {
+) -> Result<Vec<(usize, usize)>, String> {
     if kernel.is_empty() {
         return Err("its kernel has no device (no API of the library reaches the host)".into());
     }
-    let ds: Vec<usize> = match &spec.device {
-        Some(d) => match kernel.iter().find(|&&i| devices.slots[i].name == d) {
-            Some(&i) => vec![i],
-            None => return Err(format!("device `{d}` is not one of its kernel's")),
-        },
-        None => kernel.to_vec(),
-    };
+    if spec.on.is_empty() {
+        return choose_among(lib, devices, kernel.to_vec(), spec, decl).map(|c| vec![c]);
+    }
+    let mut chosen = vec![];
+    for d in &spec.on {
+        let Some(&i) = kernel.iter().find(|&&i| devices.slots[i].name == d) else {
+            return Err(format!("device `{d}` is not one of its kernel's"));
+        };
+        if chosen.iter().any(|&(c, _)| c == i) {
+            return Err(format!("device `{d}` given twice"));
+        }
+        chosen.push(choose_among(lib, devices, vec![i], spec, decl)?);
+    }
+    Ok(chosen)
+}
+
+/// The device and API (indices) among devices `ds` for node `spec`.
+fn choose_among(
+    lib: &Library,
+    devices: &Devices,
+    ds: Vec<usize>,
+    spec: &crate::graph::NodeSpec,
+    decl: &crate::Component,
+) -> Result<(usize, usize), String> {
     let described = |ds: &[usize]| {
         ds.iter()
             .map(|&d| {
@@ -737,7 +809,7 @@ fn choose(
         }
     }
     if let (Some(api), true) = (&spec.api, pairs.is_empty()) {
-        let which = if spec.device.is_some() {
+        let which = if !spec.on.is_empty() {
             "its device"
         } else {
             "no device of its kernel"
@@ -848,7 +920,7 @@ fn writers(nodes: &[Node]) -> HashMap<usize, (usize, usize)> {
 fn place(
     plan: &Plan,
     engines: &[Engine],
-    exec: &[usize],
+    exec: &[Vec<usize>],
     states: &[NodeState],
     dynamic: &[Box<dyn DynNode>],
     errors: &mut Vec<Invalid>,
@@ -861,7 +933,7 @@ fn place(
     for (n, node) in nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             if decl.domain != Domain::Open {
-                todo.push((n, f, exec[n]));
+                todo.extend(exec[n].iter().map(|&e| (n, f, e)));
             }
         }
     }
@@ -959,12 +1031,12 @@ fn place(
                 (_, false) => {
                     // Rust values pass between native engines as they are; anything else
                     // crosses as words, which code holding words also needs a type for.
-                    let from = &engines[exec[p]];
+                    let from = &engines[exec[p][0]];
                     let stored = node.decl.inputs[input].stored;
                     let ok = if !native {
                         stored.and_then(|s| s.element(api)).is_some()
                     } else {
-                        from.facts.native || stored.is_some()
+                        exec[p].iter().all(|&x| engines[x].facts.native) || stored.is_some()
                     };
                     if !ok {
                         errors.push(invalid(
@@ -982,6 +1054,34 @@ fn place(
         }
     }
     native_open
+}
+
+/// Whether a node of component `c` can be split across devices: every function it runs is
+/// per pixel (each call's result depends on its own pixel only, so shares of the rows can run
+/// anywhere) and writes no state, and each output can be joined through its stored form.
+fn splits(c: &crate::Component) -> Result<(), String> {
+    for f in &c.functions {
+        let per_pixel = f.domain == Domain::Screen
+            && !f.writes_state()
+            && f.writes.iter().all(|w| matches!(w, Write::Output { how: Out::One, .. }));
+        if f.domain != Domain::Open && !per_pixel {
+            return Err(format!(
+                "is split across devices, and `{}` is not a screen function writing one value per pixel and no state",
+                f.name
+            ));
+        }
+        for w in &f.writes {
+            if let Write::Output { port, how: Out::One } = *w
+                && c.outputs[port].stored.is_none()
+            {
+                return Err(format!(
+                    "is split across devices, and its output {} has no stored form to join the shares",
+                    c.outputs[port].ty_name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What a component must say of itself for the system to drive it.
@@ -1336,6 +1436,15 @@ mod tests {
         assert_eq!(
             reasons(&format!("{both} on dev\n")),
             ["a.f: runs on `dev` and has no `text` code"]
+        );
+        // Splitting across devices: only per-pixel work without state splits.
+        assert_eq!(
+            reasons(&format!("{both} on host,dev\n")),
+            ["a: is split across devices, and `f` is not a screen function writing one value per pixel and no state"]
+        );
+        assert_eq!(
+            reasons(&format!("{both} on host,host\n")),
+            ["a: device `host` given twice"]
         );
         assert_eq!(
             reasons("kernel k = elsewhere\n"),

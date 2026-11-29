@@ -64,7 +64,7 @@ struct Node;
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let hits: &field::Value<Hit> = io.input(0);
-        let out = Field { screen: hits.screen, values: hits.values.iter().map(shade).collect() };
+        let out = Field { screen: hits.screen, values: hits.rows(io.rows).iter().map(shade).collect() };
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }

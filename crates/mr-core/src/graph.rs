@@ -16,7 +16,8 @@
 //! of the run's device configuration: `kernel NAME = DEVICE[,DEVICE...]`. A node without
 //! `in KERNEL` is in the default kernel, which lives on the host's device. Inside its kernel a
 //! node may state its API (`api NAME`) and, when the kernel has several devices, the device it
-//! runs on (`on DEVICE`); each defaults only where there is one choice.
+//! runs on (`on DEVICE`); each defaults only where there is one choice. A node given several
+//! devices (`on DEVICE,DEVICE`) is split across them, each running a share of its calls.
 //!
 //! Every edge carries its value within the frame; other timings come with the step that needs
 //! them.
@@ -30,8 +31,8 @@ pub struct NodeSpec {
     pub kernel: Option<String>,
     /// The API it runs in (`None`: the only one that fits).
     pub api: Option<String>,
-    /// Its device, among its kernel's (`None`: the kernel's only one).
-    pub device: Option<String>,
+    /// Its devices, among its kernel's (empty: the kernel's only one); several split it.
+    pub on: Vec<String>,
 }
 
 /// One end of an edge: a node's port by name.
@@ -118,7 +119,9 @@ impl Graph {
                         knobs: ks,
                         kernel,
                         api,
-                        device,
+                        on: device
+                            .map(|d| d.split(',').map(str::to_string).collect())
+                            .unwrap_or_default(),
                     });
                 }
                 ["edge", from, "->", to] => g.edges.push(EdgeSpec {

@@ -206,6 +206,11 @@ needed so far.
 - In a kernel of several devices, a node runs on any single one of them, chosen by the node, or
   is split across several (screen tiles, ray batches, as designed before). Kernels of several devices may come
   later than the rest.
+- **◇** A split node runs a share of its calls on each of its devices: a screen function covers
+  the rows the system gives it (all of the frame's unless split) and writes one value per pixel
+  of them; the system joins the shares through each output's stored form. Only work whose
+  every call depends on its own index alone and writes no state splits; open functions run
+  where their callers run, so a node of only those splits trivially.
 - **◇** A component declares itself entirely in data and its own code: adding one that uses
   existing types touches no other file. No other part of the program names a component.
 

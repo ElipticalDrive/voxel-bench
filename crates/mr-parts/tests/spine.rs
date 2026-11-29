@@ -143,6 +143,63 @@ fn every_placement_matches_reference() {
     assert!(valid >= 2);
 }
 
+/// Nodes split across both devices of a kernel of two (each device running a share of the
+/// rows), every other node on one of them, with every storage that fits: each valid graph
+/// matches the reference; an invalid one may only be split where its work is not per pixel,
+/// lack code or a stored form, or ask for what is not run yet. Skipped where `gpu` cannot be
+/// opened.
+#[test]
+fn nodes_split_across_devices_match_reference() {
+    let lib = mr_parts::library();
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib) {
+        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+        eprintln!("SKIPPED: {e:?}");
+        return;
+    }
+    let mut spine = graph("spine.graph");
+    spine.kernels.push(("both".into(), vec!["cpu".into(), "gpu".into()]));
+    let n = spine.nodes.len();
+    let (mut valid, mut refused) = (0, 0);
+    for (c, _) in &lib.components {
+        let mut g = spine.clone();
+        g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+        if Program::compile(&g, &lib).is_err() {
+            continue;
+        }
+        for (split, rest) in (0..1u32 << n).flat_map(|m| [(m, "cpu"), (m, "gpu")]) {
+            let mut g = g.clone();
+            for (i, node) in g.nodes.iter_mut().enumerate() {
+                node.kernel = Some("both".into());
+                node.on = match split >> i & 1 {
+                    1 => vec!["cpu".into(), "gpu".into()],
+                    _ => vec![rest.into()],
+                };
+            }
+            let what: Vec<String> = g.nodes.iter().map(|n| format!("{} on {:?}", n.id, n.on)).collect();
+            match Program::compile(&g, &lib) {
+                Ok(_) => {
+                    valid += 1;
+                    assert_matches(&g, &format!("{c} as store: {what:?}"));
+                }
+                Err(errs) => {
+                    refused += 1;
+                    for e in errs {
+                        assert!(
+                            e.reason.starts_with("is split across devices, and")
+                                || e.reason.contains("has no `wgsl` code")
+                                || e.reason.contains("has no stored form")
+                                || e.reason.starts_with("not yet"),
+                            "{c} as store: {what:?}: {e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{valid} split placements valid and matching, {refused} refused");
+    assert!(valid >= 4);
+}
+
 /// A node may choose its API; one no device of its kernel supports is refused for that alone.
 /// Every API the library has is tried on the walk, in the default kernel.
 #[test]

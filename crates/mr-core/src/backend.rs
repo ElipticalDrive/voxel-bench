@@ -57,7 +57,9 @@ pub struct ApiDecl {
 /// What one run of a function covers, for a back end that runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Calls {
-    Pixels(Screen),
+    /// The pixels of rows `.1[0]...1[1]` of a frame of size `.0` (all its rows unless the node
+    /// is split across devices); the output holds one value per pixel of those rows.
+    Pixels(Screen, [u32; 2]),
     Items(usize),
     Once,
 }

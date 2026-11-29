@@ -114,10 +114,11 @@ impl Backend for Wgsl {
                 // number of items and the calls per row.
                 let gx = count.div_ceil(64).min(65535) as u32;
                 let gy = count.div_ceil(64 * gx as usize) as u32;
-                ([gx, gy], [count as u32, gx * 64])
+                ([gx, gy], [count as u32, gx * 64, 0, 0])
             }
-            Calls::Once => ([1, 1], [1, 1]),
-            Calls::Pixels(s) => ([s.w.div_ceil(8), s.h.div_ceil(8)], [s.w, s.h]),
+            Calls::Once => ([1, 1], [1, 1, 0, 0]),
+            // The frame's size and the rows covered.
+            Calls::Pixels(s, [a, b]) => ([s.w.div_ceil(8), (b - a).div_ceil(8)], [s.w, s.h, a, b]),
         };
         let sys = self.0.upload(&sys);
         let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
@@ -251,7 +252,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
         binds.len() - 1
     };
     let s = bind(Bind::System, &mut binds);
-    entry += &format!("@group(0) @binding({s}) var<storage, read> sys_screen: vec2<u32>;\n");
+    entry += &format!("@group(0) @binding({s}) var<storage, read> sys_screen: vec4<u32>;\n");
     // What this function emits goes to a buffer of the room it is given, with a counter; the
     // emitters other code in the shader names (functions not run here) discard.
     for w in &decl.writes {
@@ -335,10 +336,11 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
         "@group(0) @binding({o}) var<storage, read_write> sys_out: array<{element}>;\n\
          @compute @workgroup_size(8, 8)\n\
          fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
-         \x20   let screen = sys_screen;\n\
-         \x20   if (g.x >= screen.x || g.y >= screen.y) {{ return; }}\n\
-         \x20   let i = g.y * screen.x + g.x;\n\
-         \x20   sys_out[i] = n{n}_{}(g.xy, screen{args});\n\
+         \x20   let screen = sys_screen.xy;\n\
+         \x20   let px = vec2<u32>(g.x, g.y + sys_screen.z);\n\
+         \x20   if (px.x >= screen.x || px.y >= sys_screen.w) {{ return; }}\n\
+         \x20   let i = px.y * screen.x + px.x;\n\
+         \x20   sys_out[g.y * screen.x + g.x] = n{n}_{}(px, screen{args});\n\
          }}\n",
         decl.name
     );

@@ -13,15 +13,22 @@ pub struct Field<T> {
 }
 
 impl<T> Field<T> {
-    /// Fills a field by calling `f` for every pixel.
-    pub fn from_fn(screen: Screen, mut f: impl FnMut([u32; 2]) -> T) -> Field<T> {
-        let mut values = Vec::with_capacity(screen.pixels());
-        for y in 0..screen.h {
+    /// What a screen function writes over `rows` (first, one past the last; see `Io::rows`):
+    /// `f` called for every pixel of those rows. Its values are those rows' only; the system
+    /// joins the shares of a split node into the whole frame.
+    pub fn from_fn(screen: Screen, rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> T) -> Field<T> {
+        let mut values = Vec::with_capacity(screen.w as usize * (rows[1] - rows[0]) as usize);
+        for y in rows[0]..rows[1] {
             for x in 0..screen.w {
                 values.push(f([x, y]));
             }
         }
         Field { screen, values }
+    }
+    /// The values of `rows` of a whole frame's field.
+    pub fn rows(&self, rows: [u32; 2]) -> &[T] {
+        let w = self.screen.w as usize;
+        &self.values[rows[0] as usize * w..rows[1] as usize * w]
     }
 }
 

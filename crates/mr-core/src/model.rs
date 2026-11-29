@@ -290,11 +290,17 @@ pub trait DynNode: Send {
     }
 }
 
-/// What a call sees: the values bound to its inputs, places for its outputs, the frame size.
+/// What a call sees: the values bound to its inputs, places for its outputs, the frame size
+/// and, for a screen function, the rows it covers.
 pub struct Io<'a> {
     pub(crate) inputs: Vec<Option<&'a Value>>,
     pub(crate) outputs: Vec<Option<Value>>,
     pub screen: Screen,
+    /// The rows a screen function covers, first and one past the last: all of the frame's
+    /// unless its node is split across devices. It writes one value per pixel of these rows,
+    /// row by row, and the system joins the shares through the output's stored form. Inputs
+    /// read at its own index hold the whole frame.
+    pub rows: [u32; 2],
 }
 
 impl Io<'_> {

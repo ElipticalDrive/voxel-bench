@@ -27,7 +27,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let query: &ray_query::Value = io.input(1);
-        let out = Field::from_fn(io.screen, |px| hit(&**cam, &**query, px, io.screen, self.tmax));
+        let out = Field::from_fn(io.screen, io.rows, |px| hit(&**cam, &**query, px, io.screen, self.tmax));
         io.put::<field::Value<Hit>>(0, Arc::new(out));
     }
 }
