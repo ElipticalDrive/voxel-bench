@@ -122,6 +122,8 @@ struct StateCopy {
 struct NodeState {
     owner: Option<usize>,
     copies: HashMap<usize, StateCopy>,
+    /// With an owner: the owner's copy changed since the node last took its words back.
+    stale: bool,
 }
 
 /// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
@@ -376,9 +378,10 @@ impl Program {
                     && node.decl.functions.iter().any(|f| f.writes_state()))
                 .then_some(exec[n]),
                 copies: HashMap::new(),
+                stale: false,
             })
             .collect();
-        let native_open = place(&plan, &engines, &exec, &states, &mut errors);
+        let native_open = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -425,6 +428,7 @@ impl Program {
             let e = self.exec[n];
             if decl.domain == Domain::Open {
                 if let Some(&caller) = self.native_open.get(&(n, f)) {
+                    self.take_back(n);
                     self.native_call(n, f, caller, screen);
                 }
             } else if self.engines[e].facts.native {
@@ -481,6 +485,26 @@ impl Program {
                 self.slots[node.slots[p]].native = Some(v);
             }
         }
+    }
+
+    /// Gives node `n` back its state from its owner's words if they changed since (a wait for
+    /// the device), so a native call of its open functions sees what the owner wrote.
+    fn take_back(&mut self, n: usize) {
+        let state = &mut self.states[n];
+        let Some(owner) = state.owner else {
+            return;
+        };
+        if !state.stale {
+            return;
+        }
+        state.stale = false;
+        let backend = &self.engines[owner].backend;
+        let words = state.copies[&owner]
+            .buffers
+            .iter()
+            .map(|(buf, w)| backend.download(buf, *w))
+            .collect();
+        self.dynamic[n].take_words(words);
     }
 
     /// Makes the Rust value of `slot` from its stored form if only that is there.
@@ -659,6 +683,7 @@ impl Program {
             if !writes_state {
                 return;
             }
+            self.states[n].stale = true;
             let copy = &self.states[n].copies[&e];
             let mut read = |k: usize| {
                 let (buf, words) = &copy.buffers[k];
@@ -825,6 +850,7 @@ fn place(
     engines: &[Engine],
     exec: &[usize],
     states: &[NodeState],
+    dynamic: &[Box<dyn DynNode>],
     errors: &mut Vec<Invalid>,
 ) -> HashMap<(usize, usize), usize> {
     let nodes = &plan.nodes;
@@ -859,17 +885,26 @@ fn place(
             if native {
                 native_open.insert((n, f), e);
             }
+            // Called elsewhere than where its state lives: a native caller gets the state
+            // back as words when the node can take them.
             if let Some(owner) = states[n].owner
                 && owner != e
+                && !(native && dynamic[n].takes_words())
             {
-                errors.push(invalid(
-                    plan.name(n, f),
+                let reason = if native {
+                    format!(
+                        "called in {}, its node's state lives in {}, and the node cannot take its words back",
+                        engine.on(),
+                        engines[owner].on()
+                    )
+                } else {
                     format!(
                         "not yet: called in {}, and its node's state lives in {}",
                         engine.on(),
                         engines[owner].on()
-                    ),
-                ));
+                    )
+                };
+                errors.push(invalid(plan.name(n, f), reason));
                 continue;
             }
         } else if !native {

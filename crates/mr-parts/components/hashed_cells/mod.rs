@@ -180,15 +180,28 @@ impl DynNode for Node {
             return None;
         }
         // The cells as the GPU has them, in a table with room for those that found none.
-        let state = read(1);
-        let words = read(2);
-        let cells: Vec<_> = (0..state.len())
-            .filter(|&s| state[s] == 2 && words[4 * s + 3] != 0)
-            .map(|s| ([0, 1, 2].map(|a| words[4 * s + a] as i32), words[4 * s + 3] as u16))
-            .collect();
+        let cells = held(&read(1), &read(2));
         self.1 += 1;
         Some(table(&cells, [head[0], head[1], head[2]], [head[3], head[4], head[5]], head[7] as usize))
     }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        let head: Vec<i32> = words[0].iter().map(|&w| w as i32).collect();
+        let map: HashMap<_, _> = held(&words[1], &words[2]).into_iter().collect();
+        let (min, max) = ([head[0], head[1], head[2]], [head[3], head[4], head[5]]);
+        self.0 = Arc::new(Cells { map, min, max });
+        self.1 += 1;
+    }
+}
+
+/// The non-empty cells a table holds, from its slot states and slots.
+fn held(state: &[u32], words: &[u32]) -> Vec<([i32; 3], u16)> {
+    (0..state.len())
+        .filter(|&s| state[s] == 2 && words[4 * s + 3] != 0)
+        .map(|s| ([0, 1, 2].map(|a| words[4 * s + a] as i32), words[4 * s + 3] as u16))
+        .collect()
 }
 
 pub fn component() -> Component {

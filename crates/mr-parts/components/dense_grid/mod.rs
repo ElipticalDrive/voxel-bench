@@ -15,6 +15,16 @@ struct Grid {
 }
 
 impl Grid {
+    /// The grid from its first two bindings (min and size; one material per cell, perhaps
+    /// with room to spare).
+    fn of_words(header: &[u32], cells: Vec<u32>) -> Grid {
+        let h: Vec<i32> = header.iter().map(|&w| w as i32).collect();
+        let (min, size) = ([h[0], h[1], h[2]], [h[3], h[4], h[5]]);
+        let mut cells: Vec<u16> = cells.into_iter().map(|w| w as u16).collect();
+        cells.truncate((size[0] * size[1] * size[2]) as usize);
+        Grid { min, size, cells }
+    }
+
     fn index(&self, c: [i32; 3]) -> Option<usize> {
         let l = [c[0] - self.min[0], c[1] - self.min[1], c[2] - self.min[2]];
         (0..3).all(|a| l[a] >= 0 && l[a] < self.size[a]).then(|| ((l[2] * self.size[1] + l[1]) * self.size[0] + l[0]) as usize)
@@ -144,13 +154,21 @@ impl DynNode for Node {
             return None;
         }
         // The cells as the GPU has them, in a grid grown to hold what the update needed.
-        let mut grid = Grid { min: self.0.min, size: self.0.size, cells: read(1).into_iter().map(|w| w as u16).collect() };
-        grid.cells.truncate((grid.size[0] * grid.size[1] * grid.size[2]) as usize);
+        let mut grid = Grid::of_words(&read(0), read(1));
         grid.reach([need[0], need[1], need[2]]);
         grid.reach([need[3] - 1, need[4] - 1, need[5] - 1]);
         self.0 = Arc::new(grid);
         self.1 += 1;
         Some(self.words())
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        let mut words = words.into_iter();
+        let (header, cells) = (words.next().unwrap(), words.next().unwrap());
+        self.0 = Arc::new(Grid::of_words(&header, cells));
+        self.1 += 1;
     }
 }
 

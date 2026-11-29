@@ -276,6 +276,18 @@ pub trait DynNode: Send {
         let _ = read;
         None
     }
+    /// Whether [`DynNode::take_words`] is implemented: a node whose state lives in an API
+    /// holding words can then have its open functions called natively elsewhere.
+    fn takes_words(&self) -> bool {
+        false
+    }
+    /// Makes the node's state what `words` (the contents of its bindings, as its code in the
+    /// owning API left them) say; the inverse of [`DynNode::words`]. Called before a native
+    /// call of one of its open functions when the owner's copy changed since.
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        let _ = words;
+        unreachable!("take_words called on a node that does not take words")
+    }
 }
 
 /// What a call sees: the values bound to its inputs, places for its outputs, the frame size.
