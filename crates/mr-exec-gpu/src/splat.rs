@@ -18,6 +18,11 @@
 //! (`faces::mesh::directions_in_view`), go to a buffer of ranges (`splat::culled_ranges`)
 //! the passes look their points up in; a point is splatted only through a kept face.
 //!
+//! The points may be CPU discovery's face set instead of a geometry's (visibility `quadtree`
+//! or `cluster` on the CPU, [`Discovered`]): discovered for the frame's camera before its
+//! upload, a point per block with a discovered face, its mask those faces (splatted only
+//! through them), each chunk whose points changed handed on as a geometry's are.
+//!
 //! A gate on the points (the visibility's `points` edge) sits between the geometry's rebuild
 //! and the array the buffer mirrors: each chunk whose points changed crosses as one message
 //! ([`ChunkPoints`]: position and points; one ordered stream per chunk), applied as it
@@ -34,6 +39,7 @@ use mr_components::graph::{self, Role};
 use mr_components::shaders::Walks;
 use mr_components::shading::state::{self as shade_state, ShadeState};
 use mr_components::storage::gpu_data::Bound;
+use mr_components::visibility::discover::{self, grid};
 use mr_components::visibility::splat;
 use mr_core::gate::{GateChain, GateReport, Get, Put, Wire, WireError};
 use mr_core::*;
@@ -202,6 +208,8 @@ pub(crate) struct Splat {
     points: Points,
     /// The gates on the points between the geometry and the GPU, if any.
     gate: Option<PointsGate>,
+    /// CPU discovery as the points' source, if it is (else the geometry).
+    discovered: Option<Discovered>,
     /// Entries in the buffer (points and holes).
     count: u32,
     /// Through a culling: its node, the culled set's ranges, the points in it this frame and
@@ -220,6 +228,72 @@ struct Culled {
     buf: wgpu::Buffer,
     drawn: u32,
     ms: f32,
+}
+
+/// CPU discovery as the points' source: the CPU world its rays walk (its exposure tests in
+/// that storage or another), its state, the face set's records as of the last pass and the
+/// points they made, per chunk (what was handed on).
+struct Discovered {
+    node: String,
+    cpu: grid::CpuWorld,
+    visibility: String,
+    knobs: discover::Knobs,
+    pool: rayon::ThreadPool,
+    state: Option<discover::State>,
+    records: Vec<[u32; 2]>,
+    points: HashMap<IVec3, Vec<Point>>,
+    /// The last pass's counters and time.
+    counters: Vec<(String, f64)>,
+    ms: f32,
+}
+
+impl Discovered {
+    /// The discovery node `node` of `g` (its rays' storage and walk, its exposure tests'
+    /// storage; `world`: the CPU world of a pipeline compiled for one storage).
+    fn new(p: &InitParams, g: &graph::Checked, node: &str, world: Option<fn() -> grid::CpuWorld>) -> anyhow::Result<Self> {
+        let n = g.node(node);
+        // The splats read no rays: the visibility site of that port is discovery's.
+        let site = g.site(Role::Visibility, "rays").ok_or_else(|| anyhow::anyhow!("discovery rays are not bound"))?;
+        let (rays, storage) = (site.kernel, site.storage);
+        let walk = grid::Walk::of(&g.node(rays).component, &g.node(rays).knobs)?;
+        let exposure = n.inputs.get("exposure").ok_or_else(|| anyhow::anyhow!("exposure is not bound"))?;
+        let cpu = match world {
+            Some(world) => world(),
+            None => grid::CpuWorld::paired(&g.node(storage).component, &g.node(exposure).component)?,
+        };
+        Ok(Self {
+            node: node.to_string(),
+            cpu: cpu.walking(walk),
+            visibility: n.component.clone(),
+            knobs: g.knobs(node).map_err(anyhow::Error::msg)?,
+            pool: rayon::ThreadPoolBuilder::new().num_threads(p.devices.cpu_threads(0)).thread_name(|i| format!("discover-{i}")).build()?,
+            state: Some(discover::State::default()),
+            records: Vec::new(),
+            points: HashMap::new(),
+            counters: Vec::new(),
+            ms: 0.0,
+        })
+    }
+
+    /// Discovers the face set for `camera` (a `w` x `h` image); returns the chunks whose
+    /// points changed.
+    fn pass(&mut self, camera: &Camera, w: u32, h: u32) -> Vec<(IVec3, Vec<Point>)> {
+        let start = Instant::now();
+        let grid = self.cpu.snapshot();
+        let settings = self.knobs.settings(&self.visibility, 8, 8, 0.0, false);
+        let st = self.state.take().unwrap_or_default();
+        let out = self.pool.install(|| grid.discover(st, camera, w, h, &settings));
+        out.records.apply(&mut self.records);
+        let anchor = out.records.anchor;
+        let new = points::of_faces(self.records.iter().map(|&r| discover::unpack_record(r, anchor)));
+        let changed = points::changed(&self.points, &new);
+        self.points = new;
+        self.counters = vec![("rays".into(), out.rays as f64), ("faces_s".into(), out.state.s.len() as f64), ("faces_found".into(), out.faces_found as f64)];
+        self.counters.extend(out.extra);
+        self.state = Some(out.state);
+        self.ms = start.elapsed().as_secs_f32() * 1e3;
+        changed
+    }
 }
 
 /// The culled set's ranges (a binding past the points' pages and the view's).
@@ -306,11 +380,14 @@ fn big_buffer(gpu: &Gpu, points_bytes: u64) -> wgpu::Buffer {
 }
 
 impl Splat {
-    fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked) -> anyhow::Result<(Core, Self, Option<crate::remote::Far>)> {
+    fn new(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, cpu_world: Option<fn() -> grid::CpuWorld>) -> anyhow::Result<(Core, Self, Option<crate::remote::Far>)> {
         let opts: Options = p.options()?;
         let visibility = g.graph.nodes.iter().find(|(_, n)| n.role == Role::Visibility && n.component == "splat").map(|(id, _)| id.as_str()).ok_or_else(|| anyhow::anyhow!("no splat node"))?;
         // A culling between the geometry and the splats: they splat its culled set.
-        let culling = g.node(visibility).inputs.get("points").map(String::as_str).filter(|c| g.node(c).role == Role::Visibility).map(str::to_string);
+        let source = g.node(visibility).inputs.get("points").map(String::as_str);
+        let culling = source.filter(|c| g.node(c).role == Role::Visibility && g.node(c).component == "faces").map(str::to_string);
+        // CPU discovery's face set as the points.
+        let discovered = source.filter(|c| g.node(c).role == Role::Visibility && g.node(c).component != "faces").map(|c| Discovered::new(p, g, c, cpu_world)).transpose()?;
         let v: VisibilityKnobs = g.knobs(visibility).map_err(anyhow::Error::msg)?;
         let shading = &g.node(g.shading()).component;
         let k: ShadingKnobs = g.knobs(g.shading()).map_err(anyhow::Error::msg)?;
@@ -355,7 +432,7 @@ impl Splat {
             anyhow::bail!("a gate on the culled points (`{visibility}`.points): the splats take no gate after a culling yet");
         }
         let gate = g.gates_on(visibility, "points").map(|e| PointsGate { chain: GateChain::new(&e.edge(), &e.gates), pending: vec![], sent: HashMap::new(), ms: 0.0 });
-        let splat = Self { pipes, layout0, program, own, deps, draw_only, zbuf, points_buf, big_buf, ids, bind0, points: Points::default(), gate, count: 0, culled, max_splat: v.max_splat.clamp(1, 64), world: None, bound: Bound(Vec::new()) };
+        let splat = Self { pipes, layout0, program, own, deps, draw_only, zbuf, points_buf, big_buf, ids, bind0, points: Points::default(), gate, discovered, count: 0, culled, max_splat: v.max_splat.clamp(1, 64), world: None, bound: Bound(Vec::new()) };
         Ok((core, splat, far))
     }
 
@@ -481,7 +558,17 @@ fn view_origin() -> vec3<f32> {{ return cam.origin; }}
 }
 
 impl State for Splat {
+    fn updating(&mut self, updates: &[WorldUpdate]) {
+        if let Some(d) = &mut self.discovered {
+            d.cpu.apply(updates);
+        }
+    }
+
     fn updated(&mut self, core: &Core, changed: &[IVec3]) -> anyhow::Result<()> {
+        // Discovery's points follow its face set (each frame).
+        if self.discovered.is_some() {
+            return Ok(());
+        }
         let world = core.geometry_world();
         match &mut self.gate {
             Some(g) => g.queue(points::rebuild(changed.iter().copied(), |c| world.chunk(c))),
@@ -514,6 +601,13 @@ impl Region for Splat {
     /// The points' transfer when the world changed them (through the gates on the points, if
     /// any, at the frame's time).
     fn compile(&mut self, core: &mut Core, req: &FrameRequest) -> anyhow::Result<()> {
+        if let Some(d) = &mut self.discovered {
+            let changed = d.pass(&req.camera, core.width, core.height);
+            match &mut self.gate {
+                Some(g) => g.queue(changed),
+                None => self.points.apply(changed),
+            }
+        }
         if let Some(g) = &mut self.gate {
             let arrived = g.pass(req.time);
             self.points.apply(arrived);
@@ -534,10 +628,12 @@ impl Region for Splat {
     fn stats(&self, core: &Core, req: &FrameRequest) -> (Vec<(String, f64)>, Option<Legend>, Vec<StageTime>) {
         let (accel, stages) = core.accel_stats();
         let drawn = self.culled.as_ref().map(|c| ("points_drawn".to_string(), c.drawn as f64));
-        let counters = [("points".into(), self.points.live() as f64), ("point_slots".into(), self.count as f64), ("points_uploaded".into(), self.points.uploaded as f64)].into_iter().chain(drawn).chain(accel).chain(core.accum.counter(req.mode)).collect();
+        let found = self.discovered.iter().flat_map(|d| d.counters.iter().cloned());
+        let counters = [("points".into(), self.points.live() as f64), ("point_slots".into(), self.count as f64), ("points_uploaded".into(), self.points.uploaded as f64)].into_iter().chain(drawn).chain(found).chain(accel).chain(core.accum.counter(req.mode)).collect();
         let gate = self.gate.as_ref().map(|g| StageTime::cpu("gate", &g.chain.nodes.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), g.ms));
         let cull = self.culled.as_ref().map(|c| StageTime::cpu("cull", std::slice::from_ref(&c.node), c.ms));
-        (counters, None, gate.into_iter().chain(cull).chain(stages).collect())
+        let discover = self.discovered.as_ref().map(|d| StageTime::cpu("discover", std::slice::from_ref(&d.node), d.ms));
+        (counters, None, discover.into_iter().chain(gate).chain(cull).chain(stages).collect())
     }
 
     fn gates(&self) -> Vec<GateReport> {
@@ -606,17 +702,17 @@ impl Node<Splat> for Shading {
 /// The splat executor for `g`: the splat passes and the resolve as nodes (the points are
 /// built on the CPU and uploaded before the frame: the geometry node and its transfer); with
 /// the shading on another GPU, that GPU's executor too.
-pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked) -> anyhow::Result<Box<dyn Renderer>> {
+pub(crate) fn create(p: &InitParams, devices: &Devices, waker: Waker, g: &graph::Checked, cpu_world: Option<fn() -> grid::CpuWorld>) -> anyhow::Result<Box<dyn Renderer>> {
     let passes = exec::passes(g, crate::home_slot(g), |role, component| -> Option<Box<dyn Node<Splat>>> {
         match role {
-            // A culling's set is taken at the frame's setup (`Splat::cull`).
-            Role::Visibility if component == "faces" => None,
-            Role::Visibility => Some(Box::new(Visibility)),
+            // A culling's set is taken at the frame's setup (`Splat::cull`), discovery's before
+            // the upload (`Discovered::pass`).
+            Role::Visibility if component == "splat" => Some(Box::new(Visibility)),
             Role::Shading => Some(Box::new(Shading)),
             _ => None,
         }
     })?;
-    exec::run_or_split(p, Splat::new(p, devices, waker, g)?, g, passes)
+    exec::run_or_split(p, Splat::new(p, devices, waker, g, cpu_world)?, g, passes)
 }
 
 #[cfg(test)]

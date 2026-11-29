@@ -380,6 +380,44 @@ fn gpu_splats_splat_a_culled_set() {
     check("splat-gpu", "", &format!("{culled}, {lookup}"), BOTH);
 }
 
+/// GPU splats of CPU discovery's face set (`quadtree`, `cluster`): a point per block with a
+/// discovered face, splatted through those faces. Discovered for the frame's camera, the
+/// set holds every block a pixel shows, and a splat's depth is where the pixel's ray enters
+/// its block, so the frames are splat-gpu's (all exposed blocks) pixel for pixel where
+/// discovery is complete; scored against the reference, they score as splat-gpu does.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_splats_cpu_discovery() {
+    let (ok, log) = launch("splat-all", "splat-gpu", "");
+    assert!(ok, "{log}");
+    let (all, all_bad) = score("splat-all");
+    for c in ["quadtree", "cluster"] {
+        let splat = format!(r#"{{ node = "visibility", component = "{c}" }}, {{ add = "splat", role = "visibility", component = "splat" }}, {{ node = "splat", input = "points", from = "visibility" }}, {{ node = "shading", input = "hits", from = "splat" }}, {{ remove = "draw" }}"#);
+        let name = format!("splat-discovery-{c}");
+        let (ok, log) = launch(&name, "discover-cpu", &splat);
+        assert!(ok, "{c}: {log}");
+        let (p, bad) = score(&name);
+        println!("{c}: {p:.1} dB, {bad:.2} % bad (all points {all:.1} dB, {all_bad:.2} %)");
+        assert!(p > all - 1.0 && bad < all_bad + 0.5, "{c}: {p:.1} dB, {bad:.2} % bad; all points {all:.1} dB, {all_bad:.2} %");
+        assert!(images(&name, "unlit")[0] != images(&name, "lit")[0], "{c}: no surface drawn");
+    }
+    // The quadtree's frames are splat-gpu's, pixel for pixel.
+    for mode in ["unlit", "lit"] {
+        assert!(images("splat-all", mode) == images("splat-discovery-quadtree", mode), "quadtree {mode}: the frames differ from splat-gpu's");
+    }
+}
+
+/// CPU discovery's face set through a `faces` culling (on the GPU or the CPU) into the GPU
+/// drawer, a frame late as discover-cpu draws it: every face of the set was discovered in
+/// view, so the culling passes it on whole and the frames are discover-cpu's, pixel for pixel.
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_culling_over_cpu_discovery() {
+    let cull = r#"{ add = "cull", role = "visibility", component = "faces" }, { node = "cull", input = "faces", from = "visibility" }, { node = "draw", input = "faces", from = "cull" }, { node = "draw", input = "faces", when = "prev" }"#;
+    check("discover-cpu", "", cull, BOTH);
+    check("discover-cpu", "", &format!(r#"{cull}, {{ node = "cull", device = "cpu" }}"#), BOTH);
+}
+
 /// GPU: a culling over another's culled set (both for this frame's camera: the same set).
 #[test]
 #[ignore = "needs a GPU"]

@@ -180,10 +180,11 @@ fn create_region(p: InitParams, devices: &Devices, waker: Waker, cpu_world: Opti
     if g.region.is_some_and(|r| r.id == RegionId::GpuColumns) {
         return columns::create(&p, devices, waker, g);
     }
-    // The strategy's visibility node (a culling beside it has no region of its own).
-    let vis = g.graph.nodes.values().filter(|n| n.role == Role::Visibility).find(|n| n.component != "faces").ok_or_else(|| anyhow::anyhow!("no visibility node"))?;
+    // The strategy's visibility node (a culling or CPU discovery feeding it has no region of
+    // its own).
+    let vis = g.graph.nodes.values().filter(|n| n.role == Role::Visibility).find(|n| !["faces", "quadtree", "cluster"].contains(&n.component.as_str())).ok_or_else(|| anyhow::anyhow!("no visibility node"))?;
     match vis.component.as_str() {
-        "splat" => splat::create(&p, devices, waker, g),
+        "splat" => splat::create(&p, devices, waker, g, cpu_world),
         "slices" => slices::create(&p, devices, waker, g),
         "columns" => columns::create(&p, devices, waker, g),
         _ => raycast::create(&p, devices, waker, g),

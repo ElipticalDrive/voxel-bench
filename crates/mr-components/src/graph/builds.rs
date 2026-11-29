@@ -760,6 +760,9 @@ pub const GPU_SAMPLER: Builds = Builds {
     ..Builds::plain(RegionId::GpuSampler)
 };
 
+/// CPU discovery's components (the sampler's visibility).
+const DISCOVERY: &[&str] = &["quadtree", "cluster"];
+
 /// CPU discovery (`discover-cpu`): the sampler over a CPU storage (exposure tests over the one
 /// its rays walk, or another CPU storage), the face set drawn on the GPU, the shading there (any GPU rays, a ray-query
 /// geometry on the CPU).
@@ -775,6 +778,10 @@ pub const CPU_SAMPLER: Builds = Builds {
             &["quadtree", "cluster"],
             impls::CPU_SCALAR,
         ),
+        // A culling over its face set, on either device (every face of it was discovered in
+        // view: passed on whole, the drawer drawing the set itself).
+        Build::one(Role::Visibility, &["faces"], impls::GPU_RASTER).count(0, 1),
+        Build::one(Role::Visibility, &["faces"], impls::CPU_SCALAR).count(0, 1),
         Build::picking(Role::Draw, Pick::Every, impls::GPU_RASTER),
         Build::providing(Role::Storage, Cap::Voxels, impls::GPU_DRAWN).count(0, 2),
         // The shading's walks or ray queries, or none (no shadow rays: `shadow` unbound).
@@ -790,12 +797,19 @@ pub const CPU_SAMPLER: Builds = Builds {
             role: Role::Draw,
             of: &[],
             port: "faces",
-            components: Pick::Named(&["quadtree", "cluster"]),
+            components: Pick::Named(&["quadtree", "cluster", "faces"]),
             bound: true,
         },
         Only {
             role: Role::Visibility,
-            of: &[],
+            of: &["faces"],
+            port: "faces",
+            components: Pick::Named(DISCOVERY),
+            bound: true,
+        },
+        Only {
+            role: Role::Visibility,
+            of: DISCOVERY,
             port: "exposure",
             components: Pick::Providing(Cap::Voxels),
             bound: true,
@@ -811,9 +825,10 @@ pub const CPU_SAMPLER: Builds = Builds {
     ..Builds::plain(RegionId::CpuSampler)
 };
 
-/// Point splatting (`splat-gpu`): the points (any drawn geometry as its exposed blocks; and a
-/// geometry for ray-queried bounce rays) and a culling of them, the splat passes, the shading (its shadow rays walked
-/// or ray-queried).
+/// Point splatting (`splat-gpu`): the points (any drawn geometry as its exposed blocks, or CPU
+/// discovery's face set as the blocks of its faces; and a geometry for ray-queried bounce
+/// rays) and a culling of them, the splat passes, the shading (its shadow rays walked or
+/// ray-queried).
 pub const GPU_SPLAT: Builds = Builds {
     nodes: &[
         Build::picking(
@@ -821,8 +836,10 @@ pub const GPU_SPLAT: Builds = Builds {
             Pick::Any(&[SPLATTED, RT_GEOMETRY]),
             impls::CPU_SCALAR,
         )
-        .count(1, 2),
+        .count(0, 2),
         Build::one(Role::Visibility, &["splat"], impls::GPU_COMPUTE),
+        // CPU discovery: a point per block with a discovered face, splatted through those faces.
+        Build::one(Role::Visibility, DISCOVERY, impls::CPU_SCALAR).count(0, 1),
         // A culling between the geometry and the splats (on the host either way, as the
         // rasteriser's): they splat its culled set, the points of the chunks in view with an
         // exposed face turned to the camera.
@@ -835,8 +852,10 @@ pub const GPU_SPLAT: Builds = Builds {
         Build::picking(Role::Shading, Pick::Every, impls::GPU_COMPUTE).count(0, 1),
         // Or the shading on the CPU over the splats' records read back (as the meshing's).
         Build::one(Role::Shading, HOST_SHADINGS, impls::CPU_SCALAR).count(0, 1),
-        Build::picking(Role::Storage, Pick::Providing(Cap::Voxels), impls::CPU_SCALAR).count(0, 1),
-        Build::picking(Role::Traversal, WALKS, impls::CPU_SCALAR).count(0, 1),
+        // The CPU shading's storage and walk; discovery's (its rays' storage and walk, its
+        // exposure tests' storage if another).
+        Build::picking(Role::Storage, Pick::Providing(Cap::Voxels), impls::CPU_SCALAR).count(0, 3),
+        Build::picking(Role::Traversal, WALKS, impls::CPU_SCALAR).count(0, 2),
     ],
     same: &[],
     only: &[
@@ -844,7 +863,21 @@ pub const GPU_SPLAT: Builds = Builds {
             role: Role::Visibility,
             of: &["splat"],
             port: "points",
-            components: Pick::Any(&[Pick::Named(&["faces"]), SPLATTED]),
+            components: Pick::Any(&[Pick::Named(&["faces"]), Pick::Named(DISCOVERY), SPLATTED]),
+            bound: true,
+        },
+        Only {
+            role: Role::Visibility,
+            of: DISCOVERY,
+            port: "rays",
+            components: Pick::Named(&["refloor", "incremental"]),
+            bound: true,
+        },
+        Only {
+            role: Role::Visibility,
+            of: DISCOVERY,
+            port: "exposure",
+            components: Pick::Providing(Cap::Voxels),
             bound: true,
         },
         Only {

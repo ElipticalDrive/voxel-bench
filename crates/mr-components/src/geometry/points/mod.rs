@@ -71,6 +71,37 @@ pub fn rebuild<'a>(
         .collect()
 }
 
+/// The points of a face set (absolute cell, face index in `Face::ALL` order, block), per
+/// chunk: one point per block with a face in the set, its mask the set's faces of that block
+/// (so it is splatted through them only), each chunk's points in position order.
+pub fn of_faces(faces: impl IntoIterator<Item = (IVec3, u32, u16)>) -> HashMap<IVec3, Vec<Point>> {
+    let mut blocks: HashMap<IVec3, (u16, u32)> = HashMap::new();
+    for (cell, face, block) in faces {
+        blocks.entry(cell).or_insert((block, 0)).1 |= 1 << face;
+    }
+    let mut chunks: HashMap<IVec3, Vec<Point>> = HashMap::new();
+    for (p, (block, mask)) in blocks {
+        chunks.entry(p.div_euclid(IVec3::splat(CHUNK_SIZE))).or_default().push([p.x as u32, p.y as u32, p.z as u32, block as u32 | mask << 16]);
+    }
+    for pts in chunks.values_mut() {
+        pts.sort_unstable_by_key(|p| (p[1] as i32, p[2] as i32, p[0] as i32));
+    }
+    chunks
+}
+
+/// The chunks whose points differ between `old` and `new` (each chunk's points as `new` has
+/// them; none where it has no chunk), in position order: what [`Points::apply`] takes.
+pub fn changed(old: &HashMap<IVec3, Vec<Point>>, new: &HashMap<IVec3, Vec<Point>>) -> Vec<(IVec3, Vec<Point>)> {
+    let mut v: Vec<(IVec3, Vec<Point>)> = new
+        .iter()
+        .filter(|(c, p)| old.get(c) != Some(p))
+        .map(|(&c, p)| (c, p.clone()))
+        .chain(old.keys().filter(|c| !new.contains_key(c)).map(|&c| (c, vec![])))
+        .collect();
+    v.sort_unstable_by_key(|(c, _)| (c.x, c.y, c.z));
+    v
+}
+
 /// A slot's place in the points' array: `cap` entries from `off`, the first `len` the chunk's
 /// points, the rest [`DEAD`].
 #[derive(Clone, Copy, Debug)]
@@ -301,6 +332,23 @@ impl Points {
 
 #[cfg(test)]
 mod tests {
+    /// A face set's points: one per block, the set's faces as its mask, by chunk (negative
+    /// cells in the chunk below); a chunk gone or changed is listed, an unchanged one not.
+    #[test]
+    fn points_of_a_face_set() {
+        use super::{changed, of_faces};
+        use glam::IVec3;
+        let a = IVec3::new(1, 2, 3);
+        let b = IVec3::new(-1, 0, 0);
+        let pts = of_faces([(a, 0, 7), (a, 2, 7), (b, 5, 9)]);
+        assert_eq!(pts.len(), 2);
+        assert_eq!(pts[&IVec3::ZERO], vec![[1, 2, 3, 7 | 0b101 << 16]]);
+        assert_eq!(pts[&IVec3::new(-1, 0, 0)], vec![[u32::MAX, 0, 0, 9 | (1 << 5) << 16]]);
+        let later = of_faces([(a, 0, 7), (a, 2, 7)]);
+        assert_eq!(changed(&pts, &later), vec![(IVec3::new(-1, 0, 0), vec![])]);
+        assert!(changed(&later, &later).is_empty());
+    }
+
     use super::*;
     use mr_core::BlockId;
 

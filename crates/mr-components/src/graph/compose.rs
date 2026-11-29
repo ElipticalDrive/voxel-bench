@@ -32,16 +32,18 @@ impl Graph {
                 }
                 // CPU discovery drawn by the CPU rasteriser.
                 (Role::Visibility, "quadtree" | "cluster") if !gpu(src) => Some(&CPU_RASTER),
-                // A culling over GPU discovery's set (which it passes on whole).
+                // A culling over discovery's set (which it passes on whole): GPU discovery's,
+                // or CPU discovery's drawn on the GPU.
                 (Role::Visibility, "faces")
                     if gpu(hits)
-                        && src
-                            .inputs
-                            .get("faces")
-                            .and_then(|s| self.nodes.get(s))
-                            .is_some_and(|s| s.role == Role::Visibility && s.component == "quadtree" && gpu(s)) =>
+                        && let Some(s) = src.inputs.get("faces").and_then(|s| self.nodes.get(s))
+                        && s.role == Role::Visibility =>
                 {
-                    Some(&GPU_SAMPLER)
+                    match (s.component.as_str(), gpu(s)) {
+                        ("quadtree", true) => Some(&GPU_SAMPLER),
+                        ("quadtree" | "cluster", false) => Some(&CPU_SAMPLER),
+                        _ => Some(&GPU_MESHING),
+                    }
                 }
                 (Role::Visibility, "faces") => {
                     Some(if gpu(hits) { &GPU_MESHING } else { &CPU_RASTER })
