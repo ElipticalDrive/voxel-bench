@@ -238,8 +238,9 @@ mod tests {
             (Why::OtherExecutor, 0),
             // Meshes (`composite`) in the ray-query caster (2026-11-28): 5 -> 3; meshes in
             // GPU discovery's drawer (2026-11-28): 3 -> 1. raster-gpu with its drawer moved to
-            // the CPU reaches `CPU_DRAWN`, which draws no meshes (2026-11-28): 1 -> 2.
-            (Why::Role, 2),
+            // the CPU reaches `CPU_DRAWN`, which draws no meshes (2026-11-28): 1 -> 2. Meshes in
+            // the CPU drawer's depth on the shading's GPU (2026-11-28): 2 -> 1.
+            (Why::Role, 1),
             // The GPU rasteriser's culling placed on the CPU (2026-11-28): 11 -> 10. The shading
             // on the CPU over a GPU drawer's, splats' or CPU discovery drawer's hit records
             // read back (2026-11-28): 10 -> 1. The splat region builds a CPU culling

@@ -224,7 +224,7 @@ names (`multirenderer audit --refused` prints the table; the test
 |---|---|---|---|
 | no region of that shape | no region has the shape | 1 (33 before the unfused passes) | GPU discovery drawn by the CPU rasteriser |
 | no region of that shape | the shape is the other executor's | 0 (8) | |
-| node outside the declarations | role not built | 2 (5) | holes (GPU) beside CPU discovery; meshes beside the CPU rasteriser shaded on a GPU |
+| node outside the declarations | role not built | 1 (5) | holes (GPU) beside CPU discovery (CPU discovery takes no `where` tiles) |
 | node outside the declarations | role on the other device kind | 0 (11) | |
 | node outside the declarations | component not built | 1 (19) | GPU discovery's set splatted on the GPU |
 | node outside the declarations | number of nodes of a role | 0 (37) | |
@@ -323,8 +323,12 @@ the drawer, its last turning the quad ids into hit records in the GPU's layout; 
 uploaded to the hits edge of the second GPU's shading region, `remote::Shade`, on the
 shading's GPU, any slot; `drawn.rs`). Done (11 refused left, 2026-11-28): a culling placed
 on a GPU (either) feeding the CPU rasteriser, run by the CPU executor as its own culling
-(pixel-equal to raster-cpu). Left: meshes, gates and layered records beside either cut; GPU
-discovery's face set read back into the CPU rasteriser.
+(pixel-equal to raster-cpu). Done (10 refused left, 2026-11-28): meshes (`depth` or
+`composite`) beside the CPU rasteriser shaded on a GPU: their hit records rasterised on the
+shading's GPU for the records' camera (`MeshRecords`) and merged into the uploaded records
+where nearer (`drawn::MeshDepth`), shaded by the far pass's own copy of the meshes; a culling
+placed on a GPU culls on the host there too. Left: gates and layered records beside either
+cut; GPU discovery's face set read back into the CPU rasteriser.
 
 **Done: `prev` on any CPU edge.** The CPU executor's regions declare `Builds::late`: any edge
 that is not fused data may be timed `prev`. A hold pass on the edge keeps a copy of last

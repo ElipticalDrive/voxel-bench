@@ -793,3 +793,36 @@ meshes = [{ shape = "box", position = [0, 26, 0], scale = 2, count = 80, spread 
         }
     }
 }
+
+/// The CPU rasteriser's records shaded on a GPU with meshes (`depth`, and its alias
+/// `composite`) in the drawer's depth: their records rasterised on the shading's GPU and kept
+/// where nearer than the CPU's, the culling on either device. Against the reference it scores
+/// at least as raster-gpu's deferred drawer (`gbuffer`) with the same meshes does, within
+/// `CAST_DB` and `CAST_BAD` points, and the meshes show (the frames differ from the graph's
+/// without them).
+#[test]
+#[ignore = "needs a GPU"]
+fn gpu_shading_of_cpu_records_with_meshes() {
+    const MODES: &str = r#"["unlit+meshes", "lit+meshes"]"#;
+    let (ok, log) = launch_in("drawn-meshes-gbuffer", "raster-gpu", r#"{ node = "draw", component = "gbuffer" }"#, MESH_ROOM, MODES);
+    assert!(ok, "{log}");
+    let (gbuffer, gbuffer_bad) = score("drawn-meshes-gbuffer");
+    let cpu = r#"{ node = "draw", device = "cpu" }"#;
+    let (ok, log) = launch_in("drawn-meshes-none", "raster-gpu", &format!(r#"{{ remove = "meshes" }}, {cpu}"#), MESH_ROOM, MODES);
+    assert!(ok, "{log}");
+    for (how, edits) in [
+        ("depth", cpu.to_string()),
+        ("composite", format!(r#"{cpu}, {{ node = "meshes", component = "composite" }}"#)),
+        ("culled-on-cpu", format!(r#"{cpu}, {{ node = "visibility", device = "cpu" }}"#)),
+    ] {
+        let name = format!("drawn-meshes-{how}");
+        let (ok, log) = launch_in(&name, "raster-gpu", &edits, MESH_ROOM, MODES);
+        assert!(ok, "{how}: {log}");
+        let (p, bad) = score(&name);
+        println!("CPU records + meshes {how}: {p:.1} dB, {bad:.2} % bad (raster-gpu gbuffer {gbuffer:.1} dB, {gbuffer_bad:.2} %)");
+        assert!(p > gbuffer - CAST_DB && bad < gbuffer_bad + CAST_BAD, "{how}: {p:.1} dB, {bad:.2} % bad; gbuffer {gbuffer:.1} dB, {gbuffer_bad:.2} %");
+        for mode in ["unlit+meshes", "lit+meshes"] {
+            assert!(images(&name, mode) != images("drawn-meshes-none", mode), "{how} {mode}: the frames are the graph's without meshes");
+        }
+    }
+}

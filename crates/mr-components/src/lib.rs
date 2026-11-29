@@ -825,7 +825,7 @@ mod tests {
                         }
                         (GpuWalk, Role::Prepass) => prepass::gpu_wgsl(c).is_some(),
                         // Each an alias of the other where the region draws it (the same image).
-                        (GpuWalk | GpuRayQuery | GpuMeshing, Role::Meshes) => ["composite", "depth"].contains(&c),
+                        (GpuWalk | GpuRayQuery | GpuMeshing | CpuDrawn, Role::Meshes) => ["composite", "depth"].contains(&c),
                         // A heightmap as the face source's lookup: a pass of its own on the CPU.
                         (GpuMeshing, Role::Storage) => storage::gpu(c).is_some() || c == "heightmap",
                         (GpuSampler, Role::Storage) => storage::gpu(c).is_some(),
