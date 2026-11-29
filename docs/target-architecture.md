@@ -96,10 +96,10 @@ hostile to other instruction sets or platforms without a technical reason.
 | **Edge** | A binding of one node's output to another's input, with a timing. |
 | **Edge type** | The contract of what an edge carries. |
 | **Graph** | Nodes and edges: the whole description of a renderer. |
-| **Device** | A slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...). |
+| **Device** | A slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...). Devices are generic: a CPU and a GPU are just different devices, told apart only by the APIs each supports. |
 | **API** | The software used to speak to a device (compute, raster, ray queries; scalar, AVX2, AVX-512). |
-| **Kernel** | A domain of separate executive control, such as a coprocessor, pinned to exactly one set of devices. The node that walks rays through a structure is called `walk`. |
-| **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. The device comes from the node's kernel; the node specifies only the API. |
+| **Kernel** | A region of separate executive control, such as a coprocessor, living on one or more specific devices. The node that walks rays through a structure is called `walk`. |
+| **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. The node chooses its API, and, when its kernel has several devices, which of them it runs on. |
 | **Gate** | A simulated gap between domains, placed on an edge. A gate and a kernel are separate concepts: a kernel places control, a gate simulates a gap for data; either can exist without the other. |
 | **Role** | A group of components (storage, shading, walk, ...) for people: menus, documents. Roles have no behaviour in the system. |
 | **Frame** | One output set of data. A new one is requested when the previous one finishes, or, under a frame cap, when the previous one has finished and the next cap period begins. |
@@ -199,10 +199,12 @@ needed so far.
   may grow when a technique needs more.
 - **◇** Work that creates work (a tile split into smaller tiles) is returned to the caller,
   which decides whether to call again.
-- Every node runs on the devices of the kernel it is in, and specifies only its API. A
-  component has an implementation for each device and API pairing it supports.
-- In a kernel of several devices, a node runs on any single one of them or is split across
-  several (screen tiles, ray batches, as designed before). Kernels of several devices may come
+- Every node runs on the devices of the kernel it is in. It chooses its API (how it
+  interfaces with that kernel's hardware) and, when the kernel has several devices, which of
+  them it runs on. A component has an implementation for each API it supports; an API is
+  supported by some devices and not others.
+- In a kernel of several devices, a node runs on any single one of them, chosen by the node, or
+  is split across several (screen tiles, ray batches, as designed before). Kernels of several devices may come
   later than the rest.
 - **◇** A component declares itself entirely in data and its own code: adding one that uses
   existing types touches no other file. No other part of the program names a component.
@@ -252,12 +254,20 @@ needed so far.
 The graph gains the concept of a kernel: a domain of separate executive control, such as a
 coprocessor.
 
-- A kernel is pinned to exactly one set of devices, and every node within it runs on that
-  kernel's devices. Nodes therefore carry no device of their own, only an API.
+- A kernel lives on one or more specific devices, and every node within it runs on that
+  kernel's devices. Nodes carry no device outside their kernel: inside it they choose their
+  API and, when it has several devices, which ones they run on.
+- Devices are generic. CPUs and GPUs are merely different devices: apart from which APIs each
+  supports, the graph treats them all the same, even where that makes unwise things possible.
+- The architecture is implemented the exact same way on every device. There is no separate
+  architecture for CPUs: a CPU differs from a GPU only in the set of APIs through which the
+  graph can use it, and every rule (scheduling, state, growth, emission, crossings, fusion)
+  is stated over devices and APIs, never for one kind of device.
 - Some APIs share resources across APIs (CUDA with Vulkan, for example), so nodes of
   different APIs in one kernel can share data.
 - Rules may say which features of the graph a kind of kernel offers; a GPU kernel, for one, may
-  simply refuse something ("you can't do that here").
+  simply refuse something ("you can't do that here"). **◇** What a kernel offers follows from
+  the APIs its devices support, not from naming a kind of device.
 - **◇** A graph says which kernel drives which nodes, the compiler places control accordingly,
   and no node knows which kernel drives it.
 - **◇** An open function runs where its caller runs, compiled into it, whatever kernel its node
