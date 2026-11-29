@@ -96,8 +96,8 @@ hostile to other instruction sets or platforms without a technical reason.
 | **Graph** | Nodes and edges: the whole description of a renderer. |
 | **Device** | A slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...). |
 | **API** | The software used to speak to a device (compute, raster, ray queries; scalar, AVX2, AVX-512). |
-| **Back end** | A pairing of device and API, nothing more. It is not a structure of execution. |
-| **Kernel** | A domain of separate executive control, such as a coprocessor. (Not the ray walks that graphs call `kernel` today; one of the two needs another name.) |
+| **Kernel** | A domain of separate executive control, such as a coprocessor, pinned to exactly one set of devices. (Not the ray walks that graphs call `kernel` today; one of the two needs another name.) |
+| **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. The device comes from the node's kernel; the node specifies only the API. |
 | **Gate** | A simulated gap between domains, placed on an edge. |
 | **◇ System** | Everything outside the nodes that drives them: the compiler and what runs its output. |
 
@@ -110,6 +110,8 @@ hostile to other instruction sets or platforms without a technical reason.
 - An **asynchronous** edge is one whose arrival cannot be known at compile time relative to
   frames (loading from disk or the network, a slow rebuild). Only certain nodes can take one in,
   storage nodes among them.
+- A node taking an asynchronous edge sees nothing different in the input itself; it is invoked
+  to process that input at a time that cannot be known in advance.
 - **◇** Taking an asynchronous edge is a property a node's input declares; binding one to an
   input that does not declare it is a type mismatch. The producer runs under control of its own,
   so the frame never waits for it.
@@ -180,8 +182,9 @@ needed so far.
   and what state it reads and writes.
 - **◇** Work that creates work (a tile split into smaller tiles) is returned to the caller,
   which decides whether to call again.
-- Every node picks its device and API. A component has an implementation for each pairing it
-  supports. A node runs on one device (splitting one is a possible later extension).
+- Every node runs on the devices of the kernel it is in, and specifies only its API. A
+  component has an implementation for each device and API pairing it supports. (Splitting one
+  node's work over several devices is a possible later extension.)
 - **◇** A component declares itself entirely in data and its own code: adding one that uses
   existing types touches no other file. No other part of the program names a component.
 
@@ -194,25 +197,33 @@ needed so far.
 - No fusion is written for a particular pair of components.
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.
-- **◇** Fusion only adds speed. With it all switched off, every valid graph still runs and
-  gives the same outputs. A fused program that differs is a compiler bug.
+- **◇** With fusion all switched off, every valid graph still runs.
 - Fused and unfused outputs need not be identical bit for bit (a GPU driver, for one, may merge
-  a multiply and an add differently once code is merged). **◇** They are compared within a
-  stated tolerance.
+  a multiply and an add differently once code is merged). No tolerance is fixed: the user
+  controls the degree of fusion, and so exactly how things look and work.
+- Results are not graded pass or fail. They get a percentage scale of ideal-ness; everything in
+  that range is valid, some further from ideal than others. The same scale admits algorithms
+  that produce slight artifacts on purpose for gains elsewhere.
 - An output read by a part that is fused and by one that is not stays fused where it is fused
   and is also written to a buffer for the other reader.
 - Existing compilers (`rustc`, the GPU driver) are used, and no compiler or JIT of our own is
   written, **except** where performance or another rule here makes it necessary.
 - **◇** To start, node functions are written in Rust and WGSL and our machinery generates the
   control around them, looking inside functions only when a measured gap demands it.
-- Builds are made for the user's machine and cached. A build is checked pixel for pixel against
-  a trusted one before it replaces it.
+- Builds are made for the user's machine and cached. **◇** A new build's ideal-ness is measured
+  against a trusted one and shown before it replaces it.
 
 ### Kernels
 
 The graph gains the concept of a kernel: a domain of separate executive control, such as a
 coprocessor.
 
+- A kernel is pinned to exactly one set of devices, and every node within it runs on that
+  kernel's devices. Nodes therefore carry no device of their own, only an API.
+- Some APIs share resources across APIs (CUDA with Vulkan, for example), so nodes of
+  different APIs in one kernel can share data.
+- Rules may say which features of the graph a kind of kernel offers; a GPU kernel, for one, may
+  simply refuse something ("you can't do that here").
 - **◇** A graph says which kernel drives which nodes, the compiler places control accordingly,
   and no node knows which kernel drives it.
 
@@ -229,7 +240,7 @@ coprocessor.
 - **◇** Hand-written equivalents remain the yardstick where they exist. Differences beyond
   measurement noise are logged, explained or not.
 - Quality is subjective, but an objective number is wanted, which also guards against quality
-  regressions.
+  regressions. **◇** It is the ideal-ness scale above.
 - Performance data is gathered in the background and nothing waits for it. Its format accepts
   new measures and new methods without invalidating old data.
 
@@ -241,7 +252,7 @@ essential (precision, layout, a trade-off), is not redundant.
 
 - No component holds an opinion about hardware or opens a device; the host maps device slots to
   hardware.
-- Edges may cross devices; the cost is known and accepted.
+- Edges may cross devices, and so kernels; the cost is known and accepted.
 - A **gate** can sit on any edge, in one place or several. What crosses is serialized, and
   latency, bandwidth and loss act on the bytes as over a real network; serialization cost is
   part of the simulation. There are no per-type safeguards against what loss does. Renderers
@@ -264,20 +275,23 @@ essential (precision, layout, a trade-off), is not redundant.
 - A **valid graph** is one that can compile and run without errors, whether or not it produces
   the intended image. Every valid graph must execute.
 - A node that cannot support a connection makes the graph invalid, with the reason shown.
+- A feature of the graph that a node's kernel does not offer makes the graph invalid.
 - **◇** The only reasons for invalidity: mismatched types, no implementation for a node's
-  device and API, and a cycle with no timing to break it. A component cannot refuse a named
+  kernel devices and API, a feature its kernel does not offer, and a cycle with no timing to
+  break it. A component cannot refuse a named
   partner, a pairing, a position or a count.
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.
 - Never a silent substitute.
 - Not every graph can be verified by enumeration. Graphs are sampled; an exact reference
-  renderer and tests establish correctness.
+  renderer and tests establish correctness, as a degree of ideal-ness rather than pass or
+  fail.
 
 ## The editor
 
 - The graph is the document. Editing is always allowed; diagnostics sit on the node or edge at
   fault, with the reason. A choice that cannot work says why.
-- Knobs, device and API are on the node; changes apply live where they can.
+- Knobs and API are on the node, devices on its kernel; changes apply live where they can.
 - Views show how a pipeline is running, per pixel and per situation.
 - A concise text form of graphs, convertible to and from the canvas, may be added.
 
@@ -290,8 +304,8 @@ essential (precision, layout, a trade-off), is not redundant.
   - adding a component of existing types touches only its own files;
   - adding a new type of node or edge touches only it and the components using it;
   - the build fails if code outside a component names it;
-  - with fusion off, sampled valid graphs run and match their fused outputs within the
-    tolerance.
+  - with fusion off, sampled valid graphs run, and their fused outputs' ideal-ness is
+    measured.
 - **◇** Progress is never counted by cases made to work.
 - **◇** This document states the target only. Plans, progress and measurements live elsewhere.
 
@@ -325,8 +339,8 @@ document.
   element declaration, or where an optional function offers a raw layout.)
 - Do roles (storage, shading, and so on) have any behaviour, or only group components for
   people? (◇ only group.)
-- What does a node taking an asynchronous edge see: the newest finished value at the start of
-  its call, a list of arrivals since its last call, or either by declaration? (◇ arrivals as
-  items since the last call, so a storage applies each load once.)
-- How is the fused-versus-unfused tolerance stated: per type, per graph, or one number?
+- A kernel is pinned to one *set* of devices: is a set of more than one device (several GPUs
+  as one kernel) meant, and if so, how does a node in it run on all of them?
+- Against what is ideal-ness measured: the exact reference renderer's image, or also the same
+  graph unfused? (◇ the reference; unfused as a second number showing what fusion cost.)
 - What is today's ray-walking node called once *kernel* means a control domain? (◇ `walk`.)
