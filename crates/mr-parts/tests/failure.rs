@@ -1,15 +1,35 @@
-//! Failure is defined: a crash injected into any node of a graph, on the CPU and on the GPU,
-//! fails that frame naming the node; the program lives on, giving the same
-//! failure for every later frame, and the graph compiled again runs. Names no component: the
-//! node crashed is each of a graph's in turn, its component wrapped.
+//! Failure is defined: every kind of failure, injected, is shown and leaves the program (or
+//! its caller) running. A crash injected into any node of a graph, on the CPU and on the GPU,
+//! fails that frame naming the node; the program lives on, giving the same failure for every
+//! later frame, and the graph compiled again runs. Code that does not build is refused at
+//! compilation, or, built in the background for the fused form, shown while the dynamic form
+//! runs on. Through a wrapped API: a fused build that fails or panics, a crash in the
+//! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
+//! change whose code does not build (refused) or that crashes (the program failed). Names no
+//! component and no API: each node's component and each API of the library is wrapped in turn.
 use std::fs;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
-use mr_core::{Component, DynNode, Graph, Io, Options, Program, Screen};
+use mr_core::{
+    ApiDecl, Backend, Bind, Buf, Built, Calls, Component, DynNode, Graph, Group, Invalid, Io, Options,
+    Plan, Program, Screen,
+};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 64, h: 48 };
+const GRAPH_NAMES: [&str; 2] = ["spine.graph", "spine-all-gpu.graph"];
+
+/// The tests share the injection's state: one at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn graph(name: &str) -> Graph {
+    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
+}
 
 /// The component of the node a crash is injected into.
 static WRAPPED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
@@ -87,8 +107,9 @@ fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Program> {
 
 #[test]
 fn a_crash_in_any_node_leaves_the_program_running() {
-    for name in ["spine.graph", "spine-all-gpu.graph"] {
-        let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+    let _serial = serial();
+    for name in GRAPH_NAMES {
+        let g = graph(name);
         let mut crashed = 0;
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
@@ -122,5 +143,296 @@ fn a_crash_in_any_node_leaves_the_program_running() {
             }
         }
         assert!(crashed > 0, "{name}: no node was called into");
+    }
+}
+
+/// The component whose code is broken, which of its code texts, and the broken text.
+static BROKEN: Mutex<Option<(mr_core::model::MakeComponent, usize, &'static str)>> = Mutex::new(None);
+
+fn broken() -> Component {
+    let (make, i, text) = BROKEN.lock().unwrap().expect("a component to break");
+    let mut c = make();
+    c.code[i].1 = text;
+    c
+}
+
+/// Each node's code for each API, broken in turn (its text prefixed so it names nothing that
+/// exists and does not parse): refused at compilation where the dynamic form builds it, else
+/// the fused form's build fails and is shown while the dynamic form runs on, its frames those
+/// of the unbroken graph.
+#[test]
+fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
+    let _serial = serial();
+    let (mut refused, mut ran_on) = (0, 0);
+    let mut skipped = false;
+    for name in GRAPH_NAMES {
+        let g = graph(name);
+        let Ok(mut clean) = Program::compile(&g, &mr_parts::library()) else {
+            skipped = true;
+            continue;
+        };
+        clean.finish_builds();
+        let expected: Vec<_> = (0..3).map(|_| clean.frame(SCREEN).unwrap()).collect();
+        for (n, node) in g.nodes.iter().enumerate() {
+            let mut lib = mr_parts::library();
+            let make = lib.components.iter().find(|(c, _)| *c == node.component).unwrap().1;
+            for i in 0..make().code.len() {
+                let text: &'static str = format!("broken_{}", make().code[i].1).leak();
+                *BROKEN.lock().unwrap() = Some((make, i, text));
+                lib.components.retain(|(c, _)| *c != "broken");
+                lib.components.push(("broken", broken));
+                let mut with = g.clone();
+                with.nodes[n].component = "broken".into();
+                let api = make().code[i].0;
+                let mut p = match Program::compile(&with, &lib) {
+                    Err(e) => {
+                        println!("{name}, {} {api} code broken: refused: {}", node.id, e[0].at);
+                        assert!(e.iter().all(|e| !e.reason.contains("panicked")), "{e:?}");
+                        refused += 1;
+                        continue;
+                    }
+                    Ok(p) => p,
+                };
+                let first = p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {} {api}: {f}", node.id));
+                p.finish_builds();
+                let rest: Vec<_> = (0..2)
+                    .map(|_| p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {} {api}: {f}", node.id)))
+                    .collect();
+                assert_eq!([first].into_iter().chain(rest).collect::<Vec<_>>(), expected, "{name}, {} {api}", node.id);
+                if let Some(f) = p.build_failures().first() {
+                    println!("{name}, {} {api} code broken: fused build failed: {}", node.id, f.to_string().lines().next().unwrap_or(""));
+                    ran_on += 1;
+                }
+            }
+        }
+    }
+    assert!(ran_on > 0, "no fused build failed");
+    assert!(skipped || refused > 0, "no broken code was refused");
+}
+
+/// What the wrapped API does wrong.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+enum Mode {
+    Nothing,
+    /// A build of a function with fused reads fails.
+    FusedBuildFails,
+    /// A build of a function with fused reads panics.
+    FusedBuildPanics,
+    /// Every build fails.
+    BuildFails,
+    /// Every build panics.
+    BuildPanics,
+    /// Asking whether it offers a function panics (in the compiler).
+    OffersPanics,
+    /// Every buffer asked for is beyond any device's size limit.
+    BeyondSize,
+    /// Every run over pixels or items covers more than a device dispatches.
+    BeyondDispatch,
+}
+
+static MODE: AtomicU8 = AtomicU8::new(Mode::Nothing as u8);
+/// The wrapped API's own opening.
+static INNER: Mutex<Option<Open>> = Mutex::new(None);
+
+type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
+
+fn mode() -> Mode {
+    const ALL: [Mode; 8] = [
+        Mode::Nothing,
+        Mode::FusedBuildFails,
+        Mode::FusedBuildPanics,
+        Mode::BuildFails,
+        Mode::BuildPanics,
+        Mode::OffersPanics,
+        Mode::BeyondSize,
+        Mode::BeyondDispatch,
+    ];
+    ALL[MODE.load(Ordering::SeqCst) as usize]
+}
+
+fn set_mode(m: Mode) {
+    MODE.store(m as u8, Ordering::SeqCst);
+}
+
+/// More words than any device holds in one buffer (2^62 bytes); asking allocates nothing.
+const HUGE: usize = 1 << 60;
+
+/// A back end passing everything through to the wrapped API's, going wrong as [`MODE`] says.
+struct Injecting(Box<dyn Backend>);
+
+impl Backend for Injecting {
+    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+        if mode() == Mode::OffersPanics {
+            panic!("injected crash in the compiler");
+        }
+        self.0.offers(plan, n, f)
+    }
+    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
+        self.0.can_fuse(plan, reader, writer)
+    }
+    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
+        let fused = plan.inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
+        match mode() {
+            Mode::BuildFails | Mode::FusedBuildFails if fused || mode() == Mode::BuildFails => {
+                Err(Invalid { at: plan.name(n, f), reason: "injected build failure".into() })
+            }
+            Mode::BuildPanics | Mode::FusedBuildPanics if fused || mode() == Mode::BuildPanics => {
+                panic!("injected crash in a build")
+            }
+            _ => self.0.build(plan, n, f),
+        }
+    }
+    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
+        self.0.bakes_knobs(plan, n)
+    }
+    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+        self.0.call(node, f, io)
+    }
+    fn call_built(&self, built: &Built, group: &mut Group) {
+        self.0.call_built(built, group)
+    }
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: Screen) {
+        match (mode(), calls) {
+            (Mode::BeyondDispatch, Calls::Pixels(rows)) => {
+                self.0.run(built, binds, Calls::Pixels(rows), Screen { w: 1 << 24, ..screen })
+            }
+            (Mode::BeyondDispatch, Calls::Items(_)) => self.0.run(built, binds, Calls::Items(1 << 40), screen),
+            _ => self.0.run(built, binds, calls, screen),
+        }
+    }
+    fn upload(&self, words: &[u32]) -> Buf {
+        if mode() == Mode::BeyondSize {
+            return self.0.alloc(HUGE);
+        }
+        self.0.upload(words)
+    }
+    fn alloc(&self, words: usize) -> Buf {
+        self.0.alloc(if mode() == Mode::BeyondSize { HUGE } else { words })
+    }
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        self.0.copy(buf, words, into)
+    }
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        self.0.read(bufs, into)
+    }
+}
+
+fn injecting_open(device: &str) -> Result<Box<dyn Backend>, String> {
+    let open = INNER.lock().unwrap().expect("an API to wrap");
+    Ok(Box::new(Injecting(open(device)?)))
+}
+
+/// The library with API `a` wrapped.
+fn with_api_wrapped(a: usize) -> mr_core::Library {
+    let mut lib = mr_parts::library();
+    let d = &lib.apis[a].1;
+    *INNER.lock().unwrap() = Some(d.open);
+    lib.apis[a].1 = ApiDecl { facts: d.facts, reaches: d.reaches, open: injecting_open };
+    lib
+}
+
+/// Each API of the library wrapped in turn, in each graph: every kind of failure it can
+/// inject is shown, and the program (or the caller of the compiler) lives on.
+#[test]
+fn injected_failures_leave_the_program_running() {
+    let _serial = serial();
+    let mut caught: Vec<Mode> = vec![];
+    for name in GRAPH_NAMES {
+        let g = graph(name);
+        for a in 0..mr_parts::library().apis.len() {
+            let lib = with_api_wrapped(a);
+            let api = lib.apis[a].0;
+            set_mode(Mode::Nothing);
+            let Some(mut clean) = compile(&g, &lib) else { continue };
+            let expected: Vec<_> = (0..2).map(|_| clean.frame(SCREEN).unwrap()).collect();
+
+            // A crash in the compiler: compilation refused, naming it.
+            set_mode(Mode::OffersPanics);
+            let crashed = Program::compile(&g, &lib);
+            set_mode(Mode::Nothing);
+            if let Err(e) = crashed {
+                println!("{name}, {api}: compiler crash: {}", e[0]);
+                assert!(e[0].at == "the compiler" && e[0].reason.contains("injected"), "{e:?}");
+                caught.push(Mode::OffersPanics);
+            }
+
+            // A fused build failing or crashing: shown, the dynamic form running on.
+            for m in [Mode::FusedBuildFails, Mode::FusedBuildPanics] {
+                set_mode(m);
+                let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{name}, {api}, {m:?}: {e:?}"));
+                p.finish_builds();
+                let image = p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {api}, {m:?}: {f}"));
+                set_mode(Mode::Nothing);
+                if let Some(f) = p.build_failures().first() {
+                    println!("{name}, {api}, {m:?}: {f}");
+                    assert!(f.reason.contains("injected"), "{f}");
+                    assert_eq!(image, expected[0], "{name}, {api}, {m:?}: the dynamic form's frame");
+                    caught.push(m);
+                }
+            }
+
+            // A knob change whose code does not build is refused, the program running on; one
+            // crashing fails the program.
+            let knobs: Vec<(String, &str, f64)> = g
+                .nodes
+                .iter()
+                .flat_map(|n| {
+                    let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
+                    decls.into_iter().map(|d| (n.id.clone(), d.name, d.default + 1.0))
+                })
+                .collect();
+            for (node, knob, value) in knobs {
+                let mut p = compile(&g, &lib).unwrap();
+                p.finish_builds();
+                p.frame(SCREEN).unwrap();
+                set_mode(Mode::BuildFails);
+                let refused = p.set_knob(&node, knob, value);
+                set_mode(Mode::Nothing);
+                let Err(e) = refused else { continue };
+                println!("{name}, {api}: knob change refused: {e}");
+                assert!(e.contains("injected"), "{e}");
+                assert!(p.failure().is_none());
+                assert_eq!(p.frame(SCREEN).unwrap(), expected[1], "{name}, {api}: the knob kept");
+                caught.push(Mode::BuildFails);
+                set_mode(Mode::BuildPanics);
+                let crashed = p.set_knob(&node, knob, value);
+                set_mode(Mode::Nothing);
+                println!("{name}, {api}: knob change crashed: {crashed:?}");
+                let failure = p.failure().expect("a crash in a knob change fails the program").clone();
+                assert!(failure.reason.contains("injected") && failure.at == node, "{failure}");
+                assert_eq!(p.frame(SCREEN).expect_err("a failed program ran"), failure);
+                assert!(p.set_knob(&node, knob, value + 1.0).is_err(), "a failed program took a knob");
+                caught.push(Mode::BuildPanics);
+                break;
+            }
+
+            // The device's limits exceeded while a frame runs: that frame fails, the program
+            // stays failed, the graph compiled again runs.
+            for m in [Mode::BeyondSize, Mode::BeyondDispatch] {
+                let mut p = compile(&g, &lib).unwrap();
+                p.finish_builds();
+                p.frame(SCREEN).unwrap();
+                set_mode(m);
+                let frame = p.frame(SCREEN);
+                set_mode(Mode::Nothing);
+                let Err(failure) = frame else { continue };
+                println!("{name}, {api}, {m:?}: {failure}");
+                assert_eq!(p.frame(SCREEN).expect_err("a failed program ran"), failure);
+                let mut again = compile(&g, &lib).unwrap();
+                assert_eq!(again.frame(SCREEN).unwrap(), expected[0], "{name}, {api}, {m:?}: compiled again");
+                caught.push(m);
+            }
+        }
+    }
+    println!("caught: {caught:?}");
+    for m in [Mode::OffersPanics, Mode::FusedBuildFails, Mode::FusedBuildPanics] {
+        assert!(caught.contains(&m), "{m:?} never injected");
+    }
+    // Where a device holding words was opened (`compile` skips without one).
+    if caught.contains(&Mode::BeyondSize) {
+        for m in [Mode::BeyondDispatch, Mode::BuildFails, Mode::BuildPanics] {
+            assert!(caught.contains(&m), "{m:?} never injected");
+        }
     }
 }

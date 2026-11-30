@@ -159,7 +159,7 @@ impl Gpu {
         let mut enc = self.device.create_command_encoder(&Default::default());
         let mut staging: Vec<std::sync::MutexGuard<Option<wgpu::Buffer>>> = vec![];
         for &(held, words) in bufs {
-            let mut s = held.staging.lock().expect("staging lock");
+            let mut s = held.staging.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let size = held.buf.size();
             let s_buf = s.get_or_insert_with(|| {
                 self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -334,7 +334,7 @@ impl Gpu {
         let mut enc = self.device.create_command_encoder(&Default::default());
         let structures = self.structures(&mut enc, p, buffers);
         let group = self.group(p, buffers, &structures);
-        let mut target = self.target.lock().expect("target lock");
+        let mut target = self.target.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if target.as_ref().is_none_or(|(size, _)| *size != screen) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,

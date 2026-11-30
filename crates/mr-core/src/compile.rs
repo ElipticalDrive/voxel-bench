@@ -434,8 +434,22 @@ impl Program {
         Program::compile_with(graph, lib, Options::default())
     }
 
-    /// [`Program::compile`] with `options`.
+    /// [`Program::compile`] with `options`. A crash while compiling (in the compiler, or in a
+    /// part it calls into) is returned as a problem of "the compiler"; the caller lives on.
     pub fn compile_with(
+        graph: &Graph,
+        lib: &Library,
+        options: Options,
+    ) -> Result<Program, Vec<Invalid>> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Program::compile_unguarded(graph, lib, options)
+        }))
+        .unwrap_or_else(|panic| {
+            Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))])
+        })
+    }
+
+    fn compile_unguarded(
         graph: &Graph,
         lib: &Library,
         options: Options,
@@ -1222,26 +1236,68 @@ impl Program {
     /// Sets knob `knob` of node `node` to `value`, live: the node is made anew from its knobs
     /// (its state starts over, as at the first frame), its words are uploaded again where
     /// used, and code holding knob values (by [`Backend::bakes_knobs`]) is rebuilt on its
-    /// engine.
+    /// engine. If that code does not build with the new value, the change is refused and the
+    /// program runs on as before. A crash while changing it fails the program
+    /// ([`Program::failure`]), as a crash in a frame does; a failed program refuses changes.
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        if let Some(f) = &self.failed {
+            return Err(f.to_string());
+        }
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.set_knob_unguarded(node, knob, value)
+        }));
+        out.unwrap_or_else(|panic| {
+            let failure = Failure {
+                at: node.to_string(),
+                reason: format!("panicked while knob `{knob}` changed: {}", panic_text(&*panic)),
+            };
+            let text = failure.to_string();
+            self.failed = Some(failure);
+            Err(text)
+        })
+    }
+
+    fn set_knob_unguarded(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         let n = self
             .plan
             .nodes
             .iter()
             .position(|p| p.id == node)
             .ok_or(format!("no node `{node}`"))?;
-        let p = &mut self.plan.nodes[n];
-        let k = p
+        let k = self.plan.nodes[n]
             .knobs
             .values
-            .iter_mut()
-            .find(|(name, _)| *name == knob)
+            .iter()
+            .position(|(name, _)| *name == knob)
             .ok_or(format!("`{node}` has no knob `{knob}`"))?;
-        if k.1 == value {
+        let old = self.plan.nodes[n].knobs.values[k].1;
+        if old == value {
             return Ok(());
         }
-        k.1 = value;
+        self.plan.nodes[n].knobs.values[k].1 = value;
+        // Code holding knob values is built with the new one first: if any fails, the change
+        // is refused with nothing else changed.
+        let mut rebuild = HashSet::new();
+        for e in self.built.keys().map(|k| k.2) {
+            if self.engines[e].backend.bakes_knobs(&self.plan, n) {
+                rebuild.insert(e);
+            }
+        }
+        let mut made = vec![];
+        for &key @ (m, f, e) in self.built.keys() {
+            if rebuild.contains(&e) {
+                match self.engines[e].backend.build(&self.plan, m, f) {
+                    Ok(b) => made.push((key, b)),
+                    Err(err) => {
+                        self.plan.nodes[n].knobs.values[k].1 = old;
+                        return Err(format!("knob `{knob}` of `{node}` refused: {err}"));
+                    }
+                }
+            }
+        }
+        self.built.extend(made);
         self.knob_changes += 1;
+        let p = &self.plan.nodes[n];
         self.dynamic[n] = (p.decl.new)(&p.knobs);
         self.states[n].copies.clear();
         self.states[n].stale = false;
@@ -1249,22 +1305,6 @@ impl Program {
         if let Some(c) = self.checking.take() {
             let keys = c.made.iter().map(|(k, _)| *k).collect();
             self.build_later(c.form, keys);
-        }
-        let keys: Vec<(usize, usize, usize)> = self.built.keys().copied().collect();
-        let mut rebuild = HashSet::new();
-        for e in keys.iter().map(|k| k.2) {
-            if self.engines[e].backend.bakes_knobs(&self.plan, n) {
-                rebuild.insert(e);
-            }
-        }
-        for key @ (m, f, e) in keys {
-            if rebuild.contains(&e) {
-                let b = self.engines[e]
-                    .backend
-                    .build(&self.plan, m, f)
-                    .map_err(|err| err.to_string())?;
-                self.built.insert(key, b);
-            }
         }
         Ok(())
     }
