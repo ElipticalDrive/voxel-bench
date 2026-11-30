@@ -17,6 +17,13 @@
 //!   node gives ([`mr_core::DynNode::words`]) from its state, wherever that lives (always
 //!   `read_write`: every shader compiling in some of the node's code gets all of it, its
 //!   state-writing functions too);
+//! - `$boxes.K`: the binding number of a hardware acceleration structure over the boxes in the
+//!   node's `K`-th words (six floats each: lowest corner, highest corner; one primitive per
+//!   box, its index the box's), declared
+//!   `@group(0) @binding($boxes.K) var $self.NAME: acceleration_structure;` and asked with
+//!   WGSL's ray queries (box candidates met by the code, `rayQueryGenerateIntersection`). Built
+//!   before every run of a shader binding it; a device without hardware ray queries refuses
+//!   the shader.
 //! - `$knob.NAME`: the knob's value, as a float literal;
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
@@ -58,7 +65,7 @@ mod gpu;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpu::{Gpu, Groups, Held, Instances, Pipeline};
+use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Combine, Domain, Invalid, Out,
     Plan, Port, Reach, Read, Screen, Write,
@@ -163,20 +170,27 @@ impl Backend for Wgsl {
     }
 
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        let (src, binds, scatter, raster) = shader(plan, n, f)?;
-        let writable: Vec<bool> = binds
+        let (src, binds, boxes, scatter, raster) = shader(plan, n, f)?;
+        let bindings: Vec<Binding> = binds
             .iter()
             .enumerate()
             .map(|(i, b)| {
-                matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_))
+                if boxes.contains(&i) {
+                    Binding::Boxes
+                } else if matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_))
                     || scatter.and_then(|s| s.nearest).is_some_and(|s| i == s.keys || i == s.win)
                     || raster.is_some_and(|r| i == r[0])
+                {
+                    Binding::Write
+                } else {
+                    Binding::Read
+                }
             })
             .collect();
         let pipeline = if raster.is_some() {
-            self.0.render_pipeline(&src, &writable)
+            self.0.render_pipeline(&src, &bindings)
         } else {
-            self.0.pipeline(&src, &writable)
+            self.0.pipeline(&src, &bindings)
         };
         let pipeline = pipeline.map_err(|e| {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
@@ -371,8 +385,9 @@ fn own_reads(
     args
 }
 
-/// A shader's source, its bindings, where a scatter's are and, if drawn, its covers' two.
-type Assembled = (String, Vec<Bind>, Option<Scatter>, Option<[usize; 2]>);
+/// A shader's source, its bindings, which of them are structures over boxes, where a scatter's
+/// are and, if drawn, its covers' two.
+type Assembled = (String, Vec<Bind>, Vec<usize>, Option<Scatter>, Option<[usize; 2]>);
 
 /// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
 /// compiled in, around a generated entry over its domain. Returns it with its bindings and,
@@ -380,6 +395,8 @@ type Assembled = (String, Vec<Bind>, Option<Scatter>, Option<[usize; 2]>);
 fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     let (nodes, writer, ports) = (&plan.nodes, &plan.writer, &plan.ports);
     let mut binds = vec![];
+    // The bindings that are acceleration structures (`$boxes.K`).
+    let mut boxes: Vec<usize> = vec![];
     let mut decls: Vec<&str> = vec![];
     let mut code = String::new();
     let mut entry = String::new();
@@ -424,10 +441,25 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     .parse()
                     .map_err(|_| format!("`$bind.{name}` is not a number"))?;
                 let b = Bind::State(m, k);
-                let i = binds.iter().position(|x| *x == b).unwrap_or_else(|| {
+                let i = (0..binds.len()).find(|&i| binds[i] == b && !boxes.contains(&i)).unwrap_or_else(|| {
                     binds.push(b);
                     binds.len() - 1
                 });
+                Ok((i.to_string(), false))
+            }
+            "boxes" => {
+                let k: usize = name
+                    .parse()
+                    .map_err(|_| format!("`$boxes.{name}` is not a number"))?;
+                let b = Bind::State(m, k);
+                let i = match boxes.iter().find(|&&i| binds[i] == b) {
+                    Some(&i) => i,
+                    None => {
+                        binds.push(b);
+                        boxes.push(binds.len() - 1);
+                        binds.len() - 1
+                    }
+                };
                 Ok((i.to_string(), false))
             }
             "knob" => node
@@ -500,6 +532,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         code.push_str(&text);
         code.push('\n');
     }
+    // Ray queries are an extension of WGSL.
+    let enable = if boxes.is_empty() { "" } else { "enable wgpu_ray_query;\n" };
     let node = &nodes[n];
     let bind = |b: Bind, binds: &mut Vec<Bind>| {
         binds.push(b);
@@ -602,8 +636,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             "@compute @workgroup_size(1)\nfn main() {{\n    n{n}_{}();\n}}\n",
             decl.name
         );
-        let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-        return Ok((src, binds, None, None));
+        let src = format!("{enable}{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+        return Ok((src, binds, boxes, None, None));
     }
     let items = matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. });
     let raster = items
@@ -644,8 +678,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
              \x20   {item}n{n}_{name}_at(i, sys_screen.x, sys_screen.zw{args}, vec2<u32>(c.pos.xy));\n\
              }}\n"
         );
-        let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-        return Ok((src, binds, scatter, Some([r, rr])));
+        let src = format!("{enable}{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+        return Ok((src, binds, boxes, scatter, Some([r, rr])));
     }
     if items {
         // `sys_screen` holds the number of items, the calls per row of workgroups and the
@@ -661,8 +695,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
              }}\n",
             decl.name
         );
-        let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-        return Ok((src, binds, scatter, None));
+        let src = format!("{enable}{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+        return Ok((src, binds, boxes, scatter, None));
     }
     let Write::Output { port, .. } = decl.writes[0] else {
         unreachable!("placement checked")
@@ -682,6 +716,6 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
          }}\n",
         decl.name
     );
-    let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-    Ok((src, binds, None, None))
+    let src = format!("{enable}{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+    Ok((src, binds, boxes, None, None))
 }

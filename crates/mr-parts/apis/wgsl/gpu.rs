@@ -10,6 +10,18 @@ pub struct Gpu {
     counts: OnceLock<Pipeline>,
     /// The colour target of draws, which write none of it: the frame size it has.
     target: Mutex<Option<([u32; 2], wgpu::TextureView)>>,
+    /// Whether the device answers ray queries in hardware (acceleration structures).
+    pub ray_query: bool,
+}
+
+/// How a binding of a pipeline is bound.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Binding {
+    Read,
+    Write,
+    /// An acceleration structure over the boxes in the buffer given for it (six floats each:
+    /// lowest and highest corner), one primitive per box, built before every run.
+    Boxes,
 }
 
 /// The run of an items function over a count the device holds (first word of binding 0, at
@@ -79,13 +91,22 @@ impl Gpu {
             .min_by_key(rank)
             .ok_or("no GPU adapter found")?;
         let name = adapter.get_info().name;
+        let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("multirenderer"),
+            required_features: if ray_query { wgpu::Features::EXPERIMENTAL_RAY_QUERY } else { wgpu::Features::empty() },
             required_limits: adapter.limits(),
+            // Ray queries are experimental in wgpu: taken as they are.
+            experimental_features: if ray_query {
+                // SAFETY: wgpu's experimental features may misbehave; failures show as errors.
+                unsafe { wgpu::ExperimentalFeatures::enabled() }
+            } else {
+                wgpu::ExperimentalFeatures::disabled()
+            },
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu { device, queue, counts: OnceLock::new(), target: Mutex::new(None) })
+        Ok(Gpu { device, queue, counts: OnceLock::new(), target: Mutex::new(None), ray_query })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
@@ -172,19 +193,22 @@ impl Gpu {
 
     /// A compute pipeline from `src`, entry `main`, with bindings `0..writable.len()` (storage
     /// buffers, read-write where `writable`). Validation errors are returned, not raised.
-    pub fn pipeline(&self, src: &str, writable: &[bool]) -> Result<Pipeline, String> {
-        self.build(src, writable, false)
+    pub fn pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
+        self.build(src, bindings, false)
     }
 
     /// A raster pipeline from `src`: compute entry `main` (run by [`Gpu::dispatch`]) and
     /// render entries `vs` and `fs` (run by [`Gpu::draw`]: triangle lists into a target it
     /// writes nothing to, its fragments writing storage), with bindings as [`Gpu::pipeline`]'s;
     /// read-write ones are not seen by the vertex stage.
-    pub fn render_pipeline(&self, src: &str, writable: &[bool]) -> Result<Pipeline, String> {
-        self.build(src, writable, true)
+    pub fn render_pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
+        self.build(src, bindings, true)
     }
 
-    fn build(&self, src: &str, writable: &[bool], render: bool) -> Result<Pipeline, String> {
+    fn build(&self, src: &str, bindings: &[Binding], render: bool) -> Result<Pipeline, String> {
+        if !self.ray_query && bindings.contains(&Binding::Boxes) {
+            return Err("this device offers no hardware ray queries".into());
+        }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = self
             .device
@@ -192,20 +216,23 @@ impl Gpu {
                 label: None,
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             });
-        let entries: Vec<_> = writable
+        let entries: Vec<_> = bindings
             .iter()
             .enumerate()
-            .map(|(i, &w)| wgpu::BindGroupLayoutEntry {
+            .map(|(i, &b)| wgpu::BindGroupLayoutEntry {
                 binding: i as u32,
-                visibility: match (render, w) {
+                visibility: match (render, b) {
                     (false, _) => wgpu::ShaderStages::COMPUTE,
-                    (true, true) => wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::FRAGMENT,
-                    (true, false) => wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    (true, Binding::Write) => wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::FRAGMENT,
+                    (true, _) => wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX_FRAGMENT,
                 },
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: !w },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+                ty: match b {
+                    Binding::Boxes => wgpu::BindingType::AccelerationStructure { vertex_return: false },
+                    _ => wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: b == Binding::Read },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                 },
                 count: None,
             })
@@ -263,7 +290,7 @@ impl Gpu {
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(e.to_string());
         }
-        Ok(Pipeline { pipeline, layout })
+        Ok(Pipeline { pipeline, layout, bindings: bindings.to_vec() })
     }
 
     /// The system words and workgroups (buffers of 4 and 3 words) of an items run over as many
@@ -272,7 +299,10 @@ impl Gpu {
     pub fn counted(&self, count: &wgpu::Buffer, room: usize, screen: [u32; 2]) -> (wgpu::Buffer, wgpu::Buffer) {
         let p = self
             .counts
-            .get_or_init(|| self.pipeline(COUNTS, &[false, true, true, false]).expect("COUNTS builds"));
+            .get_or_init(|| {
+                use Binding::{Read, Write};
+                self.pipeline(COUNTS, &[Read, Write, Write, Read]).expect("COUNTS builds")
+            });
         let (sys, groups) = (self.output(4), self.output(3));
         let room = self.upload(&[room.min(u32::MAX as usize) as u32, screen[0], screen[1]]);
         self.dispatch(p, &[count, &sys, &groups, &room], Groups::Fixed([1, 1]));
@@ -281,21 +311,10 @@ impl Gpu {
 
     /// Runs `p` over `groups` workgroups with `buffers` bound in order.
     pub fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], groups: Groups) {
-        let entries: Vec<_> = buffers
-            .iter()
-            .enumerate()
-            .map(|(i, b)| wgpu::BindGroupEntry {
-                binding: i as u32,
-                resource: b.as_entire_binding(),
-            })
-            .collect();
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &p.layout,
-            entries: &entries,
-        });
-        let (Kind::Compute(pipeline) | Kind::Raster(pipeline, _)) = &p.pipeline;
         let mut enc = self.device.create_command_encoder(&Default::default());
+        let structures = self.structures(&mut enc, p, buffers);
+        let group = self.group(p, buffers, &structures);
+        let (Kind::Compute(pipeline) | Kind::Raster(pipeline, _)) = &p.pipeline;
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
@@ -312,16 +331,9 @@ impl Gpu {
     /// `screen` pixels, `buffers` bound in order.
     pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], instances: Instances, screen: [u32; 2]) {
         let Kind::Raster(_, pipeline) = &p.pipeline else { unreachable!("a raster pipeline") };
-        let entries: Vec<_> = buffers
-            .iter()
-            .enumerate()
-            .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
-            .collect();
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &p.layout,
-            entries: &entries,
-        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let structures = self.structures(&mut enc, p, buffers);
+        let group = self.group(p, buffers, &structures);
         let mut target = self.target.lock().expect("target lock");
         if target.as_ref().is_none_or(|(size, _)| *size != screen) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -337,7 +349,6 @@ impl Gpu {
             *target = Some((screen, texture.create_view(&Default::default())));
         }
         let view = &target.as_ref().expect("made above").1;
-        let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -356,6 +367,85 @@ impl Gpu {
             }
         }
         self.queue.submit([enc.finish()]);
+    }
+}
+
+impl Gpu {
+    /// The bind group of `p` with `buffers` bound in order, a structure in place of each
+    /// buffer of boxes.
+    fn group(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], structures: &[Option<wgpu::Tlas>]) -> wgpu::BindGroup {
+        let entries: Vec<_> = buffers
+            .iter()
+            .zip(structures)
+            .enumerate()
+            .map(|(i, (b, s))| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: match s {
+                    Some(s) => s.as_binding(),
+                    None => b.as_entire_binding(),
+                },
+            })
+            .collect();
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.layout, entries: &entries })
+    }
+
+    /// For each binding of boxes of `p`, the acceleration structure over the boxes in its
+    /// buffer, built by `enc` (one bottom level of box primitives, one instance of it on top).
+    fn structures(&self, enc: &mut wgpu::CommandEncoder, p: &Pipeline, buffers: &[&wgpu::Buffer]) -> Vec<Option<wgpu::Tlas>> {
+        let mut out = vec![];
+        for (b, &kind) in buffers.iter().zip(&p.bindings) {
+            if kind != Binding::Boxes {
+                out.push(None);
+                continue;
+            }
+            let count = (b.size() / wgpu::AABB_GEOMETRY_MIN_STRIDE) as u32;
+            let flags = wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE;
+            let update_mode = wgpu::AccelerationStructureUpdateMode::Build;
+            let mut tlas = self.device.create_tlas(&wgpu::CreateTlasDescriptor {
+                label: None,
+                max_instances: 1,
+                flags,
+                update_mode,
+            });
+            if count > 0 {
+                let size = wgpu::BlasAABBGeometrySizeDescriptor {
+                    primitive_count: count,
+                    flags: wgpu::AccelerationStructureGeometryFlags::empty(),
+                };
+                let blas = self.device.create_blas(
+                    &wgpu::CreateBlasDescriptor { label: None, flags, update_mode },
+                    wgpu::BlasGeometrySizeDescriptors::AABBs { descriptors: vec![size.clone()] },
+                );
+                // The boxes copied where a structure's build may read them.
+                let input = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: count as u64 * wgpu::AABB_GEOMETRY_MIN_STRIDE,
+                    usage: wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                enc.copy_buffer_to_buffer(b, 0, &input, 0, input.size());
+                *tlas.get_mut_single(0).expect("one instance") = Some(wgpu::TlasInstance::new(
+                    &blas,
+                    [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                    0,
+                    0xff,
+                ));
+                let entry = wgpu::BlasBuildEntry {
+                    blas: &blas,
+                    geometry: wgpu::BlasGeometries::AabbGeometries(vec![wgpu::BlasAabbGeometry {
+                        size: &size,
+                        stride: wgpu::AABB_GEOMETRY_MIN_STRIDE,
+                        aabb_buffer: &input,
+                        primitive_offset: 0,
+                    }]),
+                };
+                enc.build_acceleration_structures(std::iter::once(&entry), std::iter::once(&tlas));
+            } else {
+                enc.build_acceleration_structures(std::iter::empty(), std::iter::once(&tlas));
+            }
+            out.push(Some(tlas));
+        }
+        out
     }
 }
 
@@ -386,6 +476,7 @@ impl Held {
 pub struct Pipeline {
     pipeline: Kind,
     layout: wgpu::BindGroupLayout,
+    bindings: Vec<Binding>,
 }
 
 enum Kind {
