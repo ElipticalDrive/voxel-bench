@@ -2108,7 +2108,7 @@ impl Program {
             .iter()
             .find(|r| r.input.0 == n && self.plan.nodes[n].bound[r.input.1] == Some(r.fed))
             .map(|r| (r.first, r.fed));
-        let mut out = None;
+        let mut outs = vec![];
         let mut emitted: Vec<(usize, Buf, usize)> = vec![];
         let mut owned: Vec<Option<Buf>> = vec![];
         for b in &binds {
@@ -2154,7 +2154,7 @@ impl Program {
                         Some(buf) => buf,
                         None => self.engines[e].backend.alloc(len * stored.words),
                     };
-                    out = Some((slot, buf.clone(), len, scatters));
+                    outs.push((slot, buf.clone(), len, scatters));
                     Some(buf)
                 }
                 Bind::Emit(slot) => {
@@ -2163,6 +2163,19 @@ impl Program {
                     let buf = self.engines[e].backend.alloc(room * words);
                     emitted.push((slot, buf.clone(), room));
                     Some(buf)
+                }
+                Bind::Length(slot) => {
+                    let slot = match fed {
+                        Some((first, fed)) if first == slot => fed,
+                        _ => slot,
+                    };
+                    match counted.get(&slot) {
+                        Some(c) => Some(c.counter.clone()),
+                        None => {
+                            let len = self.put_on(e, slot);
+                            Some(self.engines[e].backend.upload(&[len as u32]))
+                        }
+                    }
                 }
                 Bind::Count(slot) => {
                     let buf = self.engines[e].backend.alloc(1);
@@ -2195,13 +2208,13 @@ impl Program {
         self.engines[e]
             .backend
             .run(&self.built[&(n, f, e)].0, &refs, calls, screen);
-        if let Some((slot, buf, len, scatters)) = out {
+        for (slot, buf, len, scatters) in outs {
             self.slots[slot] = Slot { native: None, held: vec![(e, buf, len)] };
             // One output per item: as many as the items counted on the device.
-            if let Some(c) = on_device
+            if let Some(c) = &on_device
                 && !scatters
             {
-                counted.insert(slot, c);
+                counted.insert(slot, c.clone());
             }
         }
     }

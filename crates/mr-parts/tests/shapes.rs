@@ -1,0 +1,348 @@
+//! Every function shape the facts can state runs in wgsl as on the CPU: planted components,
+//! each with trivial code in scalar (its Rust object) and wgsl, state combinations of domain,
+//! reads and writes, and the GPU's results equal the CPU's (skipped without a GPU). An items
+//! function reading one input at its own index and an optional one at any index (connected
+//! and not), writing two values at its own index and emitting; a grid function reading at any
+//! index and scattering uniquely into two grids beside a nearest-wins scatter; a screen
+//! function reading and writing state and an input at any index, writing one value at its own
+//! index and emitting; a once function reading that state and an input at any index.
+use std::sync::OnceLock;
+
+use mr_core::{
+    Access, ApiType, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Options, Out, Port, Program,
+    Read, Role, Screen, Stored, Value, Write,
+};
+
+const SCREEN: Screen = Screen { w: 16, h: 12 };
+const A: usize = 50;
+const B: usize = 23;
+
+/// The library's native API and its API holding words (whose code the shapes give), by their
+/// facts, set by [`library`].
+static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
+
+fn apis() -> (&'static str, &'static str) {
+    *APIS.get().expect("set by `library`")
+}
+
+fn upload(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
+}
+
+fn download(w: &[u32], _: Screen, _: Option<Value>) -> Value {
+    Box::new(w.to_vec())
+}
+
+/// A list of words: one `u32` per element, a grid of one per pixel.
+fn list(name: &'static str) -> Port {
+    Port::of::<Vec<u32>>(name).stored(Stored {
+        words: 1,
+        types: {
+            static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+            TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
+        },
+        shared: None,
+        upload,
+        download,
+        grid: Some(|s| (s.w * s.h) as usize),
+        measure: None,
+    })
+}
+
+fn decl(name: &'static str, domain: Domain, reads: Vec<Read>, writes: Vec<Write>) -> FnDecl {
+    FnDecl { name, domain, reads, writes, pure: true, apis: vec![apis().0, apis().1] }
+}
+
+fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {
+    Component {
+        doc: "A planted shape.",
+        inputs,
+        outputs,
+        knobs: vec![],
+        functions,
+        new,
+        code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+const fn at(input: usize, how: Access) -> Read {
+    Read::Input { input, how }
+}
+
+const fn out(port: usize, how: Out) -> Write {
+    Write::Output { port, how }
+}
+
+/// The two lists every shape reads.
+struct Seed;
+
+impl DynNode for Seed {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, (0..A as u32).map(|i| (i * 37 + 11) % 97).collect::<Vec<u32>>());
+        io.put(1, (0..B as u32).map(|i| (i * 53 + 5) % 89).collect::<Vec<u32>>());
+    }
+}
+
+fn seed() -> Component {
+    let mut f = decl("seed", Domain::Once, vec![], vec![out(0, Out::One), out(1, Out::One)]);
+    f.apis = vec![apis().0];
+    component(vec![], vec![list("a"), list("b")], vec![f], |_| Box::new(Seed), "")
+}
+
+/// Items over `a`, `b` read at any index (optional): `out` = a + b[a % |b|], `twice` = 2 out,
+/// `big` the outs divisible by 3.
+struct Gather;
+
+impl DynNode for Gather {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let a: &Vec<u32> = io.input(0);
+        let b = io.input_if::<Vec<u32>>(1);
+        let any = |k: u32| b.and_then(|b| b.get(k as usize)).copied().unwrap_or(0);
+        let n = b.map_or(0, |b| b.len() as u32);
+        let o: Vec<u32> = a.iter().map(|&x| x + if n == 0 { any(0) } else { any(x % n) }).collect();
+        let twice = o.iter().map(|v| 2 * v).collect::<Vec<u32>>();
+        let big = o.iter().copied().filter(|v| v % 3 == 0).collect::<Vec<u32>>();
+        io.put(0, o);
+        io.put(1, twice);
+        io.put(2, big);
+    }
+}
+
+const GATHER: &str = "
+fn $self.gather(i: u32, count: u32, screen: vec2<u32>, a: u32) -> u32 {
+    let n = $count.b;
+    var k = 0u;
+    if (n > 0u) { k = a % n; }
+    let v = a + $any.b(k);
+    $put.twice(2u * v);
+    if (v % 3u == 0u) { $emit.big(v); }
+    return v;
+}
+";
+
+fn gather() -> Component {
+    component(
+        vec![list("a"), list("b").optional()],
+        vec![list("out"), list("twice"), list("big")],
+        vec![decl(
+            "gather",
+            Domain::Items { input: 0 },
+            vec![at(0, Access::AtOwn), at(1, Access::AtAny)],
+            vec![out(0, Out::One), out(1, Out::One), out(2, Out::Emit)],
+        )],
+        |_| Box::new(Gather),
+        GATHER,
+    )
+}
+
+/// Over a grid of one per pixel, `b` read at any index: `u1[i]` = b[i % |b|] + 1,
+/// `u2[count - 1 - i]` = i + 1, and into `near[i / 4]` the value i + 1 at distance
+/// b[i % |b|] % 7, nearest wins (among equally near ones the lowest i).
+struct Scatters;
+
+impl DynNode for Scatters {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let b: &Vec<u32> = io.input(0);
+        let count = (io.screen.w * io.screen.h) as usize;
+        let mut u1 = vec![0; count];
+        let mut u2 = vec![0; count];
+        let mut near = vec![0; count];
+        let mut best = vec![(u32::MAX, 0usize); count];
+        for i in 0..count {
+            u1[i] = b[i % b.len()] + 1;
+            u2[count - 1 - i] = i as u32 + 1;
+            let d = b[i % b.len()] % 7;
+            if d < best[i / 4].0 {
+                best[i / 4] = (d, i);
+                near[i / 4] = i as u32 + 1;
+            }
+        }
+        io.put(0, u1);
+        io.put(1, u2);
+        io.put(2, near);
+    }
+}
+
+const SCATTERS: &str = "
+fn $self.scatter(i: u32, count: u32, screen: vec2<u32>) {
+    let v = $any.b(i % $count.b);
+    $scatter.u1(i, 0.0, v + 1u);
+    $scatter.u2(count - 1u - i, 0.0, i + 1u);
+    $scatter.near(i / 4u, f32(v % 7u), i + 1u);
+}
+";
+
+fn scatters() -> Component {
+    component(
+        vec![list("b")],
+        vec![list("u1"), list("u2"), list("near")],
+        vec![decl(
+            "scatter",
+            Domain::Grid { extent: |s| (s.w * s.h) as usize },
+            vec![at(0, Access::AtAny)],
+            vec![
+                out(0, Out::Scatter(Combine::Unique)),
+                out(1, Out::Scatter(Combine::Unique)),
+                out(2, Out::Scatter(Combine::Nearest)),
+            ],
+        )],
+        |_| Box::new(Scatters),
+        SCATTERS,
+    )
+}
+
+/// State: a base (5) and a count. Over the screen: `out` = b[i % |b|] + base at pixel index i;
+/// odd ones emitted (their index) into `odd` and counted. Once: `total` = the count + |b| +
+/// b's last.
+struct Paint {
+    base: u32,
+    odd: u32,
+}
+
+impl DynNode for Paint {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        let b: &Vec<u32> = io.input(0);
+        if function == 1 {
+            let total = self.odd + b.len() as u32 + b[b.len() - 1];
+            io.put(2, vec![total]);
+            return;
+        }
+        let (w, rows) = (io.screen.w, io.rows);
+        let mut o = vec![];
+        let mut odd = vec![];
+        for y in rows[0]..rows[1] {
+            for x in 0..w {
+                let i = y * w + x;
+                let v = b[i as usize % b.len()] + self.base;
+                if v % 2 == 1 {
+                    odd.push(i);
+                    self.odd += 1;
+                }
+                o.push(v);
+            }
+        }
+        io.put(0, o);
+        io.put(1, odd);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.base, self.odd]]
+    }
+}
+
+const PAINT: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.state: array<atomic<u32>>;
+fn $self.paint(px: vec2<u32>, screen: vec2<u32>) -> u32 {
+    let i = px.y * screen.x + px.x;
+    let v = $any.b(i % $count.b) + atomicLoad(&$self.state[0]);
+    if (v % 2u == 1u) {
+        $emit.odd(i);
+        atomicAdd(&$self.state[1], 1u);
+    }
+    return v;
+}
+fn $self.total() -> u32 {
+    let n = $count.b;
+    return atomicLoad(&$self.state[1]) + n + $any.b(n - 1u);
+}
+";
+
+fn paint() -> Component {
+    component(
+        vec![list("b")],
+        vec![list("out"), list("odd"), list("total")],
+        vec![
+            decl(
+                "paint",
+                Domain::Screen,
+                vec![at(0, Access::AtAny), Read::State],
+                vec![out(0, Out::One), Write::State, out(1, Out::Emit)],
+            ),
+            decl("total", Domain::Once, vec![Read::State, at(0, Access::AtAny)], vec![out(2, Out::One)]),
+        ],
+        |_| Box::new(Paint { base: 5, odd: 0 }),
+        PAINT,
+    )
+}
+
+fn library() -> mr_core::Library {
+    let mut lib = mr_parts::library();
+    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    APIS.get_or_init(|| (api(true), api(false)));
+    lib.components.extend([
+        ("seed", seed as fn() -> Component),
+        ("gather", gather),
+        ("scatters", scatters),
+        ("paint", paint),
+    ]);
+    lib
+}
+
+/// The graph, its shapes in kernel `gpu` if `gpu`; `b` connected to the gather if `gathered`.
+fn graph(gpu: bool, gathered: bool) -> Graph {
+    let on = if gpu { " in gpu" } else { "" };
+    let mut text = format!(
+        "{}node s = seed\nnode g = gather{on}\nnode c = scatters{on}\nnode p = paint{on}\n\
+         edge s.a -> g.a\nedge s.b -> c.b\nedge s.b -> p.b\n",
+        if gpu { "kernel gpu = gpu\n" } else { "" }
+    );
+    if gathered {
+        text += "edge s.b -> g.b\n";
+    }
+    for (name, end) in [
+        ("out", "g.out"),
+        ("twice", "g.twice"),
+        ("big", "g.big"),
+        ("u1", "c.u1"),
+        ("u2", "c.u2"),
+        ("near", "c.near"),
+        ("painted", "p.out"),
+        ("odd", "p.odd"),
+        ("total", "p.total"),
+    ] {
+        text += &format!("output {name} = {end}\n");
+    }
+    Graph::parse(&text).unwrap()
+}
+
+/// Every output of one frame, emitted ones sorted (they land in any order).
+fn outputs(p: &mut Program) -> Vec<(String, Vec<u32>)> {
+    let mut got: Vec<(String, Vec<u32>)> = p
+        .frame_stored(SCREEN)
+        .unwrap_or_else(|f| panic!("{f}"))
+        .into_iter()
+        .map(|(n, w, _)| (n, w))
+        .collect();
+    for (n, w) in &mut got {
+        if n == "big" || n == "odd" {
+            w.sort();
+        }
+    }
+    got.sort();
+    got
+}
+
+#[test]
+fn every_shape_runs_in_wgsl_as_on_the_cpu() {
+    let lib = library();
+    for gathered in [true, false] {
+        let cpu = outputs(&mut Program::compile(&graph(false, gathered), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+        assert_eq!(cpu.len(), 9);
+        let total = &cpu.iter().find(|(n, _)| n == "total").unwrap().1;
+        assert!(total[0] > B as u32, "some pixels odd: {total:?}");
+        let made = Program::compile_with(&graph(true, gathered), &lib, Options::default());
+        let mut gpu = match made {
+            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                eprintln!("no GPU: skipped");
+                return;
+            }
+            made => made.unwrap_or_else(|e| panic!("{e:?}")),
+        };
+        let gpu = outputs(&mut gpu);
+        for ((n, c), (_, g)) in cpu.iter().zip(&gpu) {
+            assert_eq!(c, g, "{n} (b gathered: {gathered})");
+        }
+        assert_eq!(cpu, gpu);
+    }
+}

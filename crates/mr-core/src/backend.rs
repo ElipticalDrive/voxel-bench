@@ -91,6 +91,9 @@ pub enum Bind {
     /// counter (one word).
     Emit(usize),
     Count(usize),
+    /// The number of elements in a slot's value (one word, read; for items counted on the
+    /// device, their counter, which may exceed the room until the unit grows it).
+    Length(usize),
 }
 
 /// A back end: one API opened on one device. Methods on words are used only for an API that
