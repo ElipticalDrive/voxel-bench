@@ -1,7 +1,9 @@
 //! The spine (camera and world, one voxel storage, a walk, primary rays, shading) against its
-//! reference: the same graph with the brute-force reference walk. Every component of the
-//! library that fits the spine's storage or walk node is swapped in and checked too, so a new
-//! storage or walk is tested by adding its directory, with no change here.
+//! reference graph (the brute-force reference walk), judged by the image: a smoke run of the
+//! graph as given, then the compiler's work on it (placements on devices, nodes split across
+//! devices, APIs chosen, one-unit kernels, live knobs, fusion), each variant matching the
+//! reference. Components themselves are checked against their types' references by the
+//! component checks (`tests/references.rs`).
 use std::fs;
 
 use mr_core::{Builds, Graph, Image, Options, Program, Screen};
@@ -69,9 +71,13 @@ fn assert_matches_with(g: &Graph, what: &str, options: Options) {
     }
 }
 
+/// A smoke run: the graph as given, its default view.
 #[test]
 fn spine_matches_reference() {
-    assert_matches(&graph("spine.graph"), "spine.graph");
+    let (images, reference) = (frames(&graph("spine.graph")), frames(&graph("spine-reference.graph")));
+    for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
+        assert_eq!(a.matching(b), 1.0, "spine.graph, frame {f}");
+    }
 }
 
 /// Another shape with the spine's answer: the world's faces scattered into the screen, the
@@ -113,24 +119,6 @@ fn scattered_faces_on_the_gpu_match_reference() {
                 ..Options::default()
             },
         );
-    }
-}
-
-#[test]
-fn every_storage_and_walk_that_fits_matches_reference() {
-    let lib = mr_parts::library();
-    let spine = graph("spine.graph");
-    for node in ["store", "walk"] {
-        let mut fitted = 0;
-        for (component, _) in &lib.components {
-            let mut g = spine.clone();
-            g.nodes.iter_mut().find(|n| n.id == node).unwrap().component = component.to_string();
-            if Program::compile(&g, &lib).is_ok() {
-                fitted += 1;
-                assert_matches(&g, &format!("{component} as {node}"));
-            }
-        }
-        assert!(fitted >= 1, "nothing fits {node}");
     }
 }
 

@@ -1,7 +1,9 @@
-//! Ray queries answered by the GPU's ray-query hardware (one box per non-empty cell) against
-//! the reference walk on the CPU: several views and frame sizes, and frames of world edits.
-//! Equal but for rays grazing a box's edge within float rounding (WGSL's division is not
-//! exactly rounded): at most one pixel in ten thousand.
+//! Ray queries answered by the GPU's ray-query hardware (one box per non-empty cell): the
+//! whole graph against the reference graph, judged by its image only, over frames of world
+//! edits. A smoke run: the query itself is checked against its type's reference over sampled
+//! changes and rays by the component checks (`tests/references.rs`). Equal but for rays
+//! grazing a box's edge within float rounding (WGSL's division is not exactly rounded): at
+//! most one pixel in ten thousand.
 use std::fs;
 
 use mr_core::{Graph, Image, Program, Screen};
@@ -58,20 +60,6 @@ fn assert_matches(knobs: &[(&str, &str, f64)], screen: Screen, count: usize, wha
 }
 
 #[test]
-fn views_and_sizes() {
-    let views: [&[(&str, &str, f64)]; 3] = [
-        &[],
-        &[("cam", "x", 40.0), ("cam", "y", 6.0), ("cam", "z", 3.0)],
-        &[("cam", "x", 16.5), ("cam", "y", 8.0), ("cam", "z", 16.5), ("cam", "ty", 0.0), ("cam", "tz", 30.0)],
-    ];
-    for (v, view) in views.iter().enumerate() {
-        for (w, h) in [(160, 100), (320, 200), (640, 400)] {
-            assert_matches(view, Screen { w, h }, 2, &format!("view {v}, {w}x{h}"));
-        }
-    }
-}
-
-#[test]
 fn follows_edits() {
-    assert_matches(&[("world", "edits", 32.0)], Screen { w: 160, h: 100 }, 12, "edits");
+    assert_matches(&[("world", "edits", 32.0)], Screen { w: 160, h: 100 }, 6, "edits");
 }

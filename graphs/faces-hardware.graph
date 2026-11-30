@@ -3,11 +3,11 @@
 kernel gpu = gpu
 node cam = pinhole_camera
 node world = test_world
-node faces = exposed_faces
+node exposed = exposed_faces
 node raster = hardware_face_raster in gpu
 node shade = face_shade in gpu
-edge world.changes -> faces.changes
+edge world.changes -> exposed.changes
 edge cam.camera -> raster.camera
-edge faces.faces -> raster.faces
+edge exposed.faces -> raster.faces
 edge raster.hits -> shade.hits
 output image = shade.colour
