@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Quiet verification: prints only problems and one-line totals; full logs in target/logs/.
 
-  scripts/check.py [build|clippy|test|windows|all]...
+  scripts/check.py [build|clippy|test [FILE...]|release|windows|all]...
 
-Default: build clippy test. `build`: dev and release builds of the workspace, warnings count as
-failures. `clippy`: clippy over the workspace, every warning a failure. `test`: the workspace's
-tests, the binding tests among them. `windows`: zero-warning cross-checks for both Windows
-targets (installed by `rust-toolchain.toml`). `all`: everything."""
+Default: build clippy test. `build`: the workspace and its tests in the `verify` profile
+(optimised, debug assertions and overflow checks on), warnings count as failures. `clippy`:
+clippy over the workspace, every warning a failure. `test`: the workspace's tests in the
+`verify` profile, the binding tests among them; `test FILE...` only those test files (e.g.
+`test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests. `release`:
+the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
+`rust-toolchain.toml`). `all`: everything."""
 import pathlib
 import re
 import subprocess
@@ -19,7 +22,14 @@ logs = ROOT / "target" / "logs"
 logs.mkdir(parents=True, exist_ok=True)
 what = sys.argv[1:] or ["build", "clippy", "test"]
 if "all" in what:
-    what = ["build", "clippy", "test", "windows"]
+    what = ["build", "clippy", "test", "release", "windows"]
+STEPS = {"build", "clippy", "test", "release", "windows"}
+# Test files named after `test`: run only those.
+files = []
+for i, w in enumerate(what):
+    if w not in STEPS and i and (what[i - 1] == "test" or what[i - 1] in files):
+        files.append(w)
+what = [w for w in what if w not in files]
 
 
 def cargo(args, log):
@@ -54,15 +64,18 @@ def compiled(name, s, t):
 rc = 0
 for w in what:
     if w == "build":
-        for prof, extra in (("dev", ["--all-targets"]), ("release", [])):
-            s, t = cargo(["build", "--workspace", *extra, "--message-format=short", *(["--release"] if prof == "release" else [])], logs / f"build-{prof}.log")
-            rc |= compiled(f"build {prof}", s, t)
+        s, t = cargo(["build", "--workspace", "--all-targets", "--profile", "verify", "--message-format=short"], logs / "build-verify.log")
+        rc |= compiled("build verify", s, t)
+    elif w == "release":
+        s, t = cargo(["build", "--workspace", "--release", "--message-format=short"], logs / "build-release.log")
+        rc |= compiled("build release", s, t)
     elif w == "clippy":
         s, t = cargo(["clippy", "--workspace", "--all-targets", "--message-format=short", "--", "-D", "warnings"], logs / "clippy.log")
         rc |= compiled("clippy", s, t)
     elif w == "test":
-        s, t = cargo(["test", "-q", "--workspace"], logs / "test.log")
-        rc |= tests("tests", s, t)
+        only = [a for f in files for a in ("--test", f)]
+        s, t = cargo(["test", "-q", "--workspace", "--profile", "verify", *only], logs / "test.log")
+        rc |= tests("tests" + (f" {' '.join(files)}" if files else ""), s, t)
     elif w == "windows":
         for target in ("x86_64-pc-windows-gnu", "x86_64-pc-windows-msvc"):
             s, t = cargo(["check", "--workspace", "--all-targets", "--message-format=short", "--target", target], logs / f"check-{target}.log")
