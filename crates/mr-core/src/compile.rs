@@ -34,6 +34,12 @@
 //! every round's value joined (emitted items one after the other, a unique scatter each index
 //! from the round that wrote it).
 //!
+//! Late edges: an edge marked `late` binds its input to a slot of its own, given at the start
+//! of each frame the value its output (its source) held at the end of the frame before; the
+//! input's readers do not wait for the source's writer, so a cycle it closes is valid and runs
+//! once per frame. In the first frame, and after the screen changes, the slot holds the empty
+//! value of its type (no items; a grid of empty elements), made through its stored form.
+//!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
 use std::collections::{HashMap, HashSet};
@@ -256,6 +262,8 @@ pub struct Program {
     inside: Option<usize>,
     /// Why a frame failed; every later frame gives it again.
     failed: Option<Failure>,
+    /// The screen of the last frame, whose values late slots carry.
+    late_screen: Option<Screen>,
 }
 
 /// A program dropped while its fused form is being built waits for the build: a build left
@@ -395,6 +403,8 @@ pub enum EdgeHow {
     Called,
     /// Marked `iterated`: stored, read in the next round of its cycle.
     Iterated,
+    /// Marked `late`: stored, read in the next frame.
+    Late,
 }
 
 /// An edge of the graph (`from -> to`, as written) and how it came out.
@@ -412,6 +422,7 @@ impl std::fmt::Display for EdgeShown {
             EdgeHow::CompiledIn => write!(f, "{}: compiled into its caller", self.edge),
             EdgeHow::Called => write!(f, "{}: called at run time", self.edge),
             EdgeHow::Iterated => write!(f, "{}: iterated, read in the next round", self.edge),
+            EdgeHow::Late => write!(f, "{}: late, read in the next frame", self.edge),
         }
     }
 }
@@ -592,6 +603,8 @@ impl Program {
 
         // Edges marked `iterated`, bound apart from the rest (see `Iterated`).
         let mut iterated: Vec<Iterated> = vec![];
+        // Slots of edges marked `late`, after every output's, each with its source's slot.
+        let mut late: HashMap<usize, usize> = HashMap::new();
         // Per edge of the graph, the input it binds (node, input), once bound.
         let mut ends: Vec<Option<(usize, usize)>> = vec![None; graph.edges.len()];
         for (k, edge) in graph.edges.iter().enumerate() {
@@ -631,6 +644,25 @@ impl Program {
                 }
             } else if nodes[to.0].bound[to.1].is_some() {
                 errors.push(invalid(&at, format!("{} is already bound", edge.to)));
+            } else if edge.late {
+                let open = nodes[from.0].decl.functions.iter().any(|f| {
+                    f.writes.contains(&Write::Output { port: from.1, how: Out::Callable })
+                });
+                if open {
+                    errors.push(invalid(
+                        &at,
+                        "not yet: a late edge carrying an open value (it is called in its frame)",
+                    ));
+                } else if out.stored.is_none() {
+                    errors.push(invalid(&at, format!(
+                        "not yet: a late edge carrying {}, which has no stored form (to make its empty value and keep it a frame)",
+                        out.ty_name
+                    )));
+                }
+                let slot = slot_count + late.len();
+                late.insert(slot, nodes[from.0].slots[from.1]);
+                nodes[to.0].bound[to.1] = Some(slot);
+                ends[k] = Some(to);
             } else {
                 nodes[to.0].bound[to.1] = Some(nodes[from.0].slots[from.1]);
                 ends[k] = Some(to);
@@ -651,11 +683,18 @@ impl Program {
         for n in &nodes {
             errors.extend(missing_inputs(n));
         }
-        let ports: Vec<crate::Port> = nodes
+        let mut ports: Vec<crate::Port> = nodes
             .iter()
             .flat_map(|n| n.decl.outputs.iter().cloned())
             .collect();
-        let writer = writers(&nodes);
+        let mut writer = writers(&nodes);
+        let mut lates: Vec<(usize, usize)> = late.iter().map(|(&l, &s)| (l, s)).collect();
+        lates.sort();
+        for &(l, source) in &lates {
+            ports.push(ports[source].clone());
+            writer.insert(l, writer[&source]);
+        }
+        let slot_count = slot_count + late.len();
 
         let mut outputs = vec![];
         for (name, e) in &graph.outputs {
@@ -691,6 +730,7 @@ impl Program {
         let mut plan = Plan {
             nodes,
             writer,
+            late,
             ports,
             inline: HashSet::new(),
         };
@@ -711,7 +751,7 @@ impl Program {
         if !errors.is_empty() {
             return Err(errors);
         }
-        let (mut schedule, bodies) = order(&plan.nodes, &plan.writer, &iterated)?;
+        let (mut schedule, bodies) = order(&plan.nodes, &plan.writer, &plan.late, &iterated)?;
         let rounds = rounds_of(&plan, &iterated, bodies, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
@@ -851,6 +891,7 @@ impl Program {
             running: vec![],
             inside: None,
             failed: None,
+            late_screen: None,
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
@@ -863,6 +904,7 @@ impl Program {
         let plan = Plan {
             nodes: self.plan.nodes.clone(),
             writer: self.plan.writer.clone(),
+            late: self.plan.late.clone(),
             ports: self.plan.ports.clone(),
             inline: form.inline.clone(),
         };
@@ -1108,6 +1150,7 @@ impl Program {
         for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
             *l = std::mem::take(s);
         }
+        self.carry_late(screen);
         self.waits = 0;
         let len = self.schedule.len();
         let in_rounds = |p: &Program, i: usize| p.rounds.iter().position(|r| r.body.contains(&p.schedule[i]));
@@ -1131,6 +1174,24 @@ impl Program {
         }
         if self.checking.is_some() {
             self.check_fused(screen);
+        }
+    }
+
+    /// Gives each late slot the value its source held at the end of the frame before, or the
+    /// empty value of its type in the first frame and when the screen changed.
+    fn carry_late(&mut self, screen: Screen) {
+        let same = self.late_screen.replace(screen) == Some(screen);
+        let mut late: Vec<(usize, usize)> = self.plan.late.iter().map(|(&l, &s)| (l, s)).collect();
+        late.sort();
+        for (l, source) in late {
+            let before = std::mem::take(&mut self.last[source]);
+            if same && (before.native.is_some() || !before.held.is_empty()) {
+                self.slots[l] = before;
+                continue;
+            }
+            let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
+            let words = vec![0; stored.grid.map_or(0, |g| g(screen)) * stored.words];
+            self.slots[l].native = Some((stored.download)(&words, screen, None));
         }
     }
 
@@ -1560,7 +1621,13 @@ impl Program {
             (None, None) => panic!("a value was not produced"),
         };
         let count = words.len() / stored.words;
-        let buf = self.engines[e].backend.upload(&words);
+        // No elements: one of zeros uploaded all the same (the count says none), since code
+        // holding words may bind no less than one element.
+        let buf = if count == 0 {
+            self.engines[e].backend.upload(&vec![0; stored.words.max(1)])
+        } else {
+            self.engines[e].backend.upload(&words)
+        };
         self.slots[slot].held.push((e, buf, count));
         count
     }
@@ -2177,7 +2244,7 @@ fn place(
                 continue;
             };
             let (p, g) = plan.writer[&slot];
-            let port = nodes[p].slots.iter().position(|&s| s == slot).unwrap();
+            let port = plan.writer_port(slot);
             let callable = plan.out_kind(p, g, port) == Out::Callable;
             let at = format!("{}.{}", node.id, node.decl.inputs[input].name);
             match (how, callable) {
@@ -2363,7 +2430,9 @@ fn fusions(
                         }
                     )
                 });
-                let refused = if !on {
+                let refused = if plan.late.contains_key(&slot) {
+                    Some("late: its value is the previous frame's".to_string())
+                } else if !on {
                     Some("fusion is off".to_string())
                 } else if marks.get(&(n, input)) == Some(&false) {
                     Some("marked `apart`".to_string())
@@ -2447,6 +2516,8 @@ fn edge_report(
             });
             let how = if e.iterated {
                 EdgeHow::Iterated
+            } else if e.late {
+                EdgeHow::Late
             } else if let Some(reason) = why.get(&(n, input)) {
                 EdgeHow::Stored(reason.clone())
             } else if inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {
@@ -2568,6 +2639,7 @@ fn rounds_of(
 fn order(
     nodes: &[Node],
     writer_of_slot: &HashMap<usize, (usize, usize)>,
+    late: &HashMap<usize, usize>,
     iterated: &[Iterated],
 ) -> Result<Ordered, Vec<Invalid>> {
     let mut ids = vec![];
@@ -2583,8 +2655,10 @@ fn order(
         for (f, decl) in node.decl.functions.iter().enumerate() {
             let me = index[&(n, f)];
             for (i, slot) in node.bound.iter().enumerate() {
+                // A late slot's value was written the frame before: no wait for its writer.
                 if let Some(slot) = slot
                     && decl.reads_input(i)
+                    && !late.contains_key(slot)
                 {
                     after[me].push(index[&writer_of_slot[slot]]);
                 }

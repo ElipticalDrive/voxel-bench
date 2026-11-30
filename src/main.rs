@@ -129,6 +129,7 @@ fn how(h: &EdgeHow) -> String {
         EdgeHow::CompiledIn => "compiled into its caller".into(),
         EdgeHow::Called => "called at run time".into(),
         EdgeHow::Iterated => "iterated: read in the next round".into(),
+        EdgeHow::Late => "late: read in the next frame".into(),
     }
 }
 

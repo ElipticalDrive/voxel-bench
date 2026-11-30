@@ -218,8 +218,8 @@ impl Backend for Wgsl {
             }
             Calls::Items(count) => {
                 // Workgroups of 64 in rows of at most 65535 groups; the system words hold the
-                // number of items, the calls per row and the frame size.
-                let gx = count.div_ceil(64).min(65535) as u32;
+                // number of items, the calls per row and the frame size. No items: no groups.
+                let gx = count.div_ceil(64).clamp(1, 65535) as u32;
                 let gy = count.div_ceil(64 * gx as usize) as u32;
                 (self.0.upload(&[count as u32, gx * 64, screen.w, screen.h]), Ok([gx, gy]))
             }

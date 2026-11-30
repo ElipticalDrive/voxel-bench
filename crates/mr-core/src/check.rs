@@ -160,6 +160,7 @@ fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
         to: End { node: to.0.into(), port: to.1.into() },
         fuse: None,
         iterated: false,
+        late: false,
     }
 }
 

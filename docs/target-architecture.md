@@ -113,6 +113,9 @@ hostile to other instruction sets or platforms without a technical reason.
   wires them freely; nothing is dropped, rewritten or filled in behind their back.
 - Edges may run in both directions and form cycles. Each says when its value arrives: in this
   frame (possibly iterated), from the previous frame, or asynchronously.
+- **◇** An edge from the previous frame carries the value its output held at the end of the
+  frame before; in the first frame, and after the frame's size changes, the input takes the
+  empty value of its type (no items, a grid of empty elements).
 - An **asynchronous** edge is one whose arrival cannot be known at compile time relative to
   frames (loading from disk or the network, a slow rebuild). Only certain nodes can take one in,
   storage nodes among them.

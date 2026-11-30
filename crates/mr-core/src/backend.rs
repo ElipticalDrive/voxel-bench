@@ -190,8 +190,12 @@ pub struct PlanNode {
 /// The graph as compiled: nodes, the writer of every slot and every slot's port.
 pub struct Plan {
     pub nodes: Vec<PlanNode>,
-    /// Per slot, the (node, function) writing it.
+    /// Per slot, the (node, function) writing it. A late slot's is its source's, which wrote
+    /// it in the frame before.
     pub writer: HashMap<usize, (usize, usize)>,
+    /// The slots bound by edges marked `late`, each with the slot of the output it carries
+    /// from the previous frame (its source).
+    pub late: HashMap<usize, usize>,
     /// Per slot, its port (for its stored form).
     pub ports: Vec<Port>,
     /// The reads fused: (node, function, input) whose value the reader computes in place by
@@ -212,8 +216,9 @@ impl Plan {
             })
             .expect("the writer writes it")
     }
-    /// Which output of its node `slot` is.
+    /// Which output of its node `slot` is (a late slot: its source).
     pub fn writer_port(&self, slot: usize) -> usize {
+        let slot = self.late.get(&slot).copied().unwrap_or(slot);
         let (n, _) = self.writer[&slot];
         self.nodes[n]
             .slots

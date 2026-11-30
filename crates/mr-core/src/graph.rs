@@ -28,8 +28,10 @@
 //! Every edge carries its value within the frame. An edge marked `iterated` closes a cycle
 //! within the frame: the input it binds takes its other edge's value in the first round and
 //! this edge's value, written in the round before, in each round after; the system repeats the
-//! functions of the cycle until the edge carries nothing (see [`crate::Program`]). Other
-//! timings come with the step that needs them.
+//! functions of the cycle until the edge carries nothing (see [`crate::Program`]). An edge
+//! marked `late` carries the value its output had at the end of the previous frame, so a cycle
+//! it closes runs once per frame; in the first frame (and after the screen changes) the input
+//! takes the empty value of its type. Asynchronous timing comes with the step that needs it.
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeSpec {
@@ -65,6 +67,8 @@ pub struct EdgeSpec {
     pub fuse: Option<bool>,
     /// Marked `iterated`: its value reaches the input in the next round of the frame.
     pub iterated: bool,
+    /// Marked `late`: its value reaches the input in the next frame.
+    pub late: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -141,21 +145,22 @@ impl Graph {
                     from: end(from, line)?,
                     to: end(to, line)?,
                     fuse: match mark {
-                        [] | ["iterated"] => None,
+                        [] | ["iterated"] | ["late"] => None,
                         ["fuse"] => Some(true),
                         ["apart"] => Some(false),
                         _ => {
                             return Err(format!(
-                                "line {line}: an edge ends with `fuse`, `apart`, `iterated` or nothing"
+                                "line {line}: an edge ends with `fuse`, `apart`, `iterated`, `late` or nothing"
                             ));
                         }
                     },
                     iterated: mark == ["iterated"],
+                    late: mark == ["late"],
                 }),
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated]` or `output NAME = A.out`"
+                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late]` or `output NAME = A.out`"
                     ));
                 }
             }
