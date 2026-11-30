@@ -283,6 +283,9 @@ impl Backend for Injecting {
             _ => self.0.build(plan, n, f),
         }
     }
+    fn build_note(&self, built: &Built) -> String {
+        self.0.build_note(built)
+    }
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
         self.0.bakes_knobs(plan, n)
     }

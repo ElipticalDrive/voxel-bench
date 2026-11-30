@@ -11,12 +11,14 @@ const USAGE: &str = "usage:
                                                (several graphs: side by side, each on a thread of
                                                its own, saved as OUT_DIR/GRAPH/NAME.ppm; one
                                                failing leaves the others going on)
-  multirenderer show GRAPH                     the graph with how each edge compiled (fused or not, why)
+  multirenderer show GRAPH                     the graph with how each edge compiled (fused or not,
+                                               why) and what each build cost
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
   multirenderer fly GRAPH... [WxH] [NODE]      a window showing the outputs live, flying NODE's pose
                                                (several graphs: each on a thread of its own, all
                                                flown together, Tab cycles through every output)
-  multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best
+  multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best;
+                                               what each build cost
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
@@ -144,6 +146,16 @@ fn failures(program: &Program) {
     }
 }
 
+/// Prints every build made for the program and what it cost, each line after `lead`.
+fn builds(program: &Program, lead: &str) {
+    let all = program.builds();
+    let total = all.iter().fold(0.0, |t, b| t + b.seconds);
+    println!("{lead}{} builds, {total:.3} s in all:", all.len());
+    for b in all {
+        println!("{lead}  {b}");
+    }
+}
+
 /// The graphs leading `args` (every argument before the first `WxH`) and the arguments after.
 fn graphs(args: &[String]) -> (&[String], &[String]) {
     let n = args
@@ -242,7 +254,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("show") if args.len() >= 2 => {
             let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
-            let (_, program) = compile(&args[1])?;
+            let (_, mut program) = compile(&args[1])?;
             let mut edges = program.edges().iter().peekable();
             for line in text.lines() {
                 let code = line.split('#').next().unwrap().trim_end();
@@ -251,6 +263,8 @@ fn run(args: &[String]) -> Result<(), String> {
                     None => println!("{line}"),
                 }
             }
+            program.finish_builds();
+            builds(&program, "# ");
         }
         Some("compare") if args.len() >= 3 => {
             let s = screen(args.get(3))?;
@@ -292,6 +306,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 "  {waits} device waits per frame; calls: {}",
                 program.calls().join(" ")
             );
+            builds(&program, "  ");
             for c in program.swap_checks() {
                 match &c.equal {
                     Ok(share) => println!(

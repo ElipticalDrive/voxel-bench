@@ -249,6 +249,8 @@ pub struct Program {
     pending: Option<Pending>,
     /// Why the fused form could not be built (the dynamic form runs on).
     build_failures: Vec<Invalid>,
+    /// Every build made for the program, in order, and what it cost.
+    build_costs: Vec<BuildCost>,
     /// Counts knob changes, so a build begun before one is not swapped in.
     knob_changes: u64,
     /// The fused form built, being compared with the dynamic form before it replaces it.
@@ -297,6 +299,73 @@ pub struct SwapCheck {
     pub equal: Result<f64, String>,
 }
 
+/// One build made for the program (at compilation, in the background, for a knob change),
+/// and what it cost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildCost {
+    /// `node.function`.
+    pub function: String,
+    /// The API it was built in.
+    pub api: &'static str,
+    pub when: BuildWhen,
+    /// The wall time the build took.
+    pub seconds: f64,
+    /// What making it took, as its back end says (compiled, found in a cache), or why it
+    /// failed.
+    pub how: Result<String, String>,
+}
+
+/// When a build was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildWhen {
+    /// While the graph was compiled, before its first frame.
+    Compile,
+    /// In the background, while the dynamic form ran.
+    Background,
+    /// For a knob change, its code holding the knob's value.
+    Knob,
+}
+
+impl std::fmt::Display for BuildCost {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let when = match self.when {
+            BuildWhen::Compile => "at compilation",
+            BuildWhen::Background => "in the background",
+            BuildWhen::Knob => "for a knob change",
+        };
+        let how = match &self.how {
+            Ok(how) => how.clone(),
+            Err(why) => format!("failed: {}", why.lines().next().unwrap_or("")),
+        };
+        write!(f, "{} ({}, {when}): {:.3} s, {how}", self.function, self.api, self.seconds)
+    }
+}
+
+/// Builds function `f` of node `n` on `backend` (of API `api`), timed.
+fn build_timed(
+    backend: &dyn Backend,
+    api: &'static str,
+    plan: &Plan,
+    (n, f): (usize, usize),
+    when: BuildWhen,
+) -> (Result<(Built, Vec<Bind>), Invalid>, BuildCost) {
+    let start = std::time::Instant::now();
+    let made = backend.build(plan, n, f);
+    let seconds = start.elapsed().as_secs_f64();
+    let how = match &made {
+        Ok((built, _)) => Ok(backend.build_note(built)),
+        Err(e) => Err(e.reason.clone()),
+    };
+    let cost = BuildCost {
+        function: plan.name(n, f),
+        api,
+        when,
+        seconds,
+        how,
+    };
+    (made, cost)
+}
+
 /// What a frame runs: the reads fused, the functions in order, the slots the host reads.
 struct Form {
     inline: HashSet<(usize, usize, usize)>,
@@ -311,28 +380,31 @@ struct Pending {
     form: Form,
     keys: Vec<(usize, usize, usize)>,
     knob_changes: u64,
-    thread: std::thread::JoinHandle<Result<Made, Vec<Invalid>>>,
+    thread: std::thread::JoinHandle<Apart>,
 }
 
-/// Builds `keys` (node, function, engine) of `plan` on a thread of its own.
+/// What a build thread gives: its builds, or why some failed, and what each cost.
+type Apart = (Result<Made, Vec<Invalid>>, Vec<BuildCost>);
+
+/// Builds `keys` (node, function, engine) of `plan` on a thread of its own, with the back end
+/// and API name of each engine.
 fn build_apart(
     plan: Plan,
-    backends: Vec<Arc<dyn Backend>>,
+    backends: Vec<(Arc<dyn Backend>, &'static str)>,
     keys: Vec<(usize, usize, usize)>,
-) -> std::thread::JoinHandle<Result<Made, Vec<Invalid>>> {
+) -> std::thread::JoinHandle<Apart> {
     std::thread::spawn(move || {
-        let (mut done, mut failed) = (vec![], vec![]);
+        let (mut done, mut failed, mut costs) = (vec![], vec![], vec![]);
         for (n, f, e) in keys {
-            match backends[e].build(&plan, n, f) {
+            let (backend, api) = &backends[e];
+            let (made, cost) = build_timed(&**backend, api, &plan, (n, f), BuildWhen::Background);
+            costs.push(cost);
+            match made {
                 Ok(b) => done.push(((n, f, e), b)),
                 Err(err) => failed.push(err),
             }
         }
-        if failed.is_empty() {
-            Ok(done)
-        } else {
-            Err(failed)
-        }
+        (if failed.is_empty() { Ok(done) } else { Err(failed) }, costs)
     })
 }
 
@@ -853,8 +925,13 @@ impl Program {
         };
         plan.inline = form.inline.clone();
         let mut built = HashMap::new();
+        let mut build_costs = vec![];
         for (n, f, e) in now {
-            match engines[e].backend.build(&plan, n, f) {
+            let engine = &engines[e];
+            let (made, cost) =
+                build_timed(&*engine.backend, engine.api, &plan, (n, f), BuildWhen::Compile);
+            build_costs.push(cost);
+            match made {
                 Ok(b) => {
                     built.insert((n, f, e), b);
                 }
@@ -884,6 +961,7 @@ impl Program {
             edges,
             pending: None,
             build_failures: vec![],
+            build_costs,
             knob_changes: 0,
             checking: None,
             swap_checks: options.swap_checks,
@@ -908,7 +986,7 @@ impl Program {
             ports: self.plan.ports.clone(),
             inline: form.inline.clone(),
         };
-        let backends = self.engines.iter().map(|e| e.backend.clone()).collect();
+        let backends = self.engines.iter().map(|e| (e.backend.clone(), e.api)).collect();
         let thread = build_apart(plan, backends, keys.clone());
         self.pending = Some(Pending {
             form,
@@ -922,9 +1000,11 @@ impl Program {
     /// build begun before a knob changed is begun again.
     fn take_builds(&mut self, wait: bool) {
         while let Some(p) = self.pending.take_if(|p| wait || p.thread.is_finished()) {
-            let made = p.thread.join().unwrap_or_else(|panic| {
-                Err(vec![invalid("the fused build", format!("panicked: {}", panic_text(&*panic)))])
+            let (made, costs) = p.thread.join().unwrap_or_else(|panic| {
+                let why = format!("panicked: {}", panic_text(&*panic));
+                (Err(vec![invalid("the fused build", why)]), vec![])
             });
+            self.build_costs.extend(costs);
             if p.knob_changes != self.knob_changes {
                 self.build_later(p.form, p.keys);
                 continue;
@@ -1066,6 +1146,13 @@ impl Program {
     /// Why the fused form could not be built, if it could not; the dynamic form runs on.
     pub fn build_failures(&self) -> &[Invalid] {
         &self.build_failures
+    }
+
+    /// Every build made for the program so far (at compilation, in the background, for knob
+    /// changes; failed ones too), in order, with what each cost. A background build shows
+    /// once it is taken in, between frames or by [`Program::finish_builds`].
+    pub fn builds(&self) -> &[BuildCost] {
+        &self.build_costs
     }
 
     /// Makes one frame and returns the system's outputs, or why the frame failed.
@@ -1347,7 +1434,11 @@ impl Program {
         let mut made = vec![];
         for &key @ (m, f, e) in self.built.keys() {
             if rebuild.contains(&e) {
-                match self.engines[e].backend.build(&self.plan, m, f) {
+                let engine = &self.engines[e];
+                let (b, cost) =
+                    build_timed(&*engine.backend, engine.api, &self.plan, (m, f), BuildWhen::Knob);
+                self.build_costs.push(cost);
+                match b {
                     Ok(b) => made.push((key, b)),
                     Err(err) => {
                         self.plan.nodes[n].knobs.values[k].1 = old;

@@ -121,6 +121,12 @@ pub trait Backend: Send + Sync {
         let _ = (plan, n, f);
         unreachable!("only a back end of an API that is not native builds")
     }
+    /// What making `built` took, in a few words for the build's cost as shown (compiled,
+    /// found in a cache and which).
+    fn build_note(&self, built: &Built) -> String {
+        let _ = built;
+        "built".into()
+    }
     /// Whether code it builds holds node `n`'s knob values (so a knob change rebuilds it).
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
         let _ = (plan, n);

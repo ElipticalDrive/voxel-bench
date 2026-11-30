@@ -4,8 +4,10 @@
 //! Code compiled together. A function whose reads are fused is built: Rust source calling the
 //! components' own element functions, written for the group and compiled by `rustc` (the one
 //! whose std this process runs) into a library linked against the very `mr_core` and `mr_parts`
-//! libraries the process has loaded, then loaded into it. Built once per source, kept next to
-//! those libraries (`mr-builds/`).
+//! libraries the process has loaded, then loaded into it. Built once per source and cached
+//! next to those libraries (`mr-builds/`), keyed by the source, rustc's version and the
+//! libraries' contents; the key is built in and checked on loading, and a build is refused
+//! once a library the process runs was replaced on disk.
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
 //! `module_path!()`, each name a `pub` `#[inline]` function there; `#[inline]` lets the build
@@ -32,8 +34,8 @@ struct Scalar;
 /// What a build exports: the function, called with its bindings.
 type Entry = for<'a, 'b> fn(&'a mut Group<'b>);
 
-/// A loaded build's entry. Builds are never unloaded.
-struct Loaded(Entry);
+/// A loaded build's entry, and how it was found or made. Builds are never unloaded.
+struct Loaded(Entry, Origin);
 
 /// The items `code` (`MODULE::{a, b}`) names, as full paths, if it names `name`.
 fn item(code: Option<&str>, name: &str) -> Option<String> {
@@ -157,26 +159,66 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     Ok((text, w.binds))
 }
 
-/// Paths of shared libraries this process has loaded whose file name starts with `prefix`.
-fn loaded(prefix: &str) -> Vec<PathBuf> {
+/// Shared libraries this process has loaded whose file name starts with `prefix`, with the
+/// inode each was mapped from.
+fn loaded(prefix: &str) -> Vec<(PathBuf, u64)> {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-    let mut out: Vec<PathBuf> = maps
+    let mut out: Vec<(PathBuf, u64)> = maps
         .lines()
-        .filter_map(|l| l.split_whitespace().nth(5))
-        .map(PathBuf::from)
-        .filter(|p| p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with(prefix) && f.contains(".so")))
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let inode = w.nth(4)?.parse().ok()?;
+            Some((PathBuf::from(w.next()?), inode))
+        })
+        .filter(|(p, _)| {
+            p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with(prefix) && f.contains(".so"))
+        })
         .collect();
     out.dedup();
     out
 }
 
+/// The inode of the file at `path` now.
+fn inode(path: &Path) -> Result<u64, String> {
+    let m = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(unix)]
+    return Ok(std::os::unix::fs::MetadataExt::ino(&m));
+    #[cfg(not(unix))]
+    return Err(format!("cannot tell whether {} is the file loaded ({m:?})", path.display()));
+}
+
+/// A library this process runs: where, and the inode it was loaded from.
+struct Lib {
+    path: PathBuf,
+    inode: u64,
+}
+
+impl Lib {
+    /// Whether the file at its path is still the one loaded. A build is linked against the
+    /// file there, so one built against a library replaced on disk (rebuilt while the process
+    /// runs) would not fit the one loaded.
+    fn unchanged(&self) -> Result<(), String> {
+        match inode(&self.path)? == self.inode {
+            true => Ok(()),
+            false => Err(format!(
+                "{} was replaced on disk since this process loaded it: a build linked against it \
+                 would not fit (start the process anew to build)",
+                self.path.display()
+            )),
+        }
+    }
+}
+
 /// What a build is made with: rustc, the core and parts libraries this process runs, and
-/// the directories holding the crates those were built with.
+/// the directories holding the crates those were built with; and what keys its builds.
 struct Toolchain {
     rustc: PathBuf,
-    core: PathBuf,
-    parts: PathBuf,
+    core: Lib,
+    parts: Lib,
     deps: Vec<PathBuf>,
+    /// A hash of everything a build depends on besides its source: rustc's version (`-vV`),
+    /// the contents of the core and parts libraries this process runs, and their paths.
+    key: u64,
 }
 
 /// The directories of the cargo target directory `profile` (`target/<profile>`) holding
@@ -200,71 +242,121 @@ fn toolchain() -> Result<&'static Toolchain, String> {
         let one = |prefix: &str| {
             let found = loaded(prefix);
             match &found[..] {
-                [p] => Ok(p.clone()),
+                [(path, inode)] => Ok(Lib { path: path.clone(), inode: *inode }),
                 _ => Err(format!("cannot tell which `{prefix}*` library this process runs (found {found:?})")),
             }
         };
         // std lives in <sysroot>/lib/rustlib/<target>/lib.
         let std = one("libstd-")?;
-        let sysroot = std.ancestors().nth(5).ok_or("std is not in a sysroot")?;
-        let parts = one("libmr_parts.")?;
-        let deps = crate_dirs(parts.parent().expect("a file"));
-        Ok(Toolchain { rustc: sysroot.join("bin/rustc"), core: one("libmr_core.")?, parts, deps })
+        let sysroot = std.path.ancestors().nth(5).ok_or("std is not in a sysroot")?;
+        let rustc = sysroot.join("bin/rustc");
+        let (core, parts) = (one("libmr_core.")?, one("libmr_parts.")?);
+        let version = std::process::Command::new(&rustc)
+            .arg("-vV")
+            .output()
+            .map_err(|e| format!("running {}: {e}", rustc.display()))?;
+        let mut h = DefaultHasher::new();
+        version.stdout.hash(&mut h);
+        for lib in [&core, &parts] {
+            lib.unchanged()?;
+            lib.path.hash(&mut h);
+            std::fs::read(&lib.path).map_err(|e| format!("{}: {e}", lib.path.display()))?.hash(&mut h);
+            // Replaced while it was read: the contents hashed may not be the ones loaded.
+            lib.unchanged()?;
+        }
+        let deps = crate_dirs(parts.path.parent().expect("a file"));
+        Ok(Toolchain { rustc, core, parts, deps, key: h.finish() })
     })
     .as_ref()
     .map_err(Clone::clone)
 }
 
-/// Builds `text` (or finds it built) and loads it.
-fn build_and_load(text: &str) -> Result<Entry, String> {
+/// How a build was found or made, for its cost as shown.
+#[derive(Clone)]
+enum Origin {
+    /// Already loaded in this process.
+    Loaded,
+    /// Loaded from the cache on disk.
+    Disk(PathBuf),
+    /// Compiled now (`.1`: why the file cached under its key was not used, if one was there).
+    Compiled(PathBuf, Option<String>),
+}
+
+/// The name of the symbol a build exports its key under, checked when it is loaded.
+const KEY_SYMBOL: &[u8] = b"mr_built_key";
+
+/// Loads the build at `lib`, if it exports `key`.
+fn load(lib: &Path, key: u64) -> Result<Entry, String> {
+    // SAFETY: a library in the builds directory is made by this module (from a source it
+    // wrote, against the very libraries loaded here: the key covers both, and is checked
+    // before anything else is used); it exports `mr_built_key: u64` and `mr_built` of type
+    // `Entry`, and is never unloaded.
+    unsafe {
+        let l = libloading::Library::new(lib).map_err(|e| format!("loading {}: {e}", lib.display()))?;
+        let found: *const u64 = *l.get::<*const u64>(KEY_SYMBOL).map_err(|e| format!("{}: {e}", lib.display()))?;
+        if *found != key {
+            return Err(format!("{} holds the build of key {:016x}, not {key:016x}", lib.display(), *found));
+        }
+        let e: Entry = *l.get::<Entry>(b"mr_built").map_err(|e| format!("{}: {e}", lib.display()))?;
+        std::mem::forget(l);
+        Ok(e)
+    }
+}
+
+/// Builds `text` (or finds it built) and loads it. Builds are cached on disk under a key
+/// covering the source and everything else they depend on ([`Toolchain::key`]); the key is
+/// built into the library and checked when it is loaded, so a cached file that is not the
+/// build asked for (another key under its name, a broken file) is never used: it is
+/// compiled again in its place.
+fn build_and_load(text: &str) -> Result<(Entry, Origin), String> {
     static LOADED: Mutex<Option<HashMap<u64, Entry>>> = Mutex::new(None);
     let t = toolchain()?;
     let mut h = DefaultHasher::new();
+    t.key.hash(&mut h);
     text.hash(&mut h);
-    for p in [&t.rustc, &t.core, &t.parts] {
-        p.hash(&mut h);
-        let m = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        (m.len(), m.modified().ok()).hash(&mut h);
-    }
     let key = h.finish();
     if let Some(e) = LOADED.lock().unwrap().get_or_insert_default().get(&key) {
-        return Ok(*e);
+        return Ok((*e, Origin::Loaded));
     }
-    let dir = t.parts.parent().expect("a file").join("mr-builds");
+    t.core.unchanged()?;
+    t.parts.unchanged()?;
+    let dir = t.parts.path.parent().expect("a file").join("mr-builds");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let lib = dir.join(format!("mr_built_{key:016x}.so"));
-    if !lib.is_file() {
-        compile(t, text, &dir, &lib, key)?;
-    }
-    // SAFETY: the library is built by this module from the source above, against the very
-    // libraries loaded here, and exports `mr_built` of type `Entry`; it is never unloaded.
-    let entry = unsafe {
-        let l = libloading::Library::new(&lib).map_err(|e| format!("loading {}: {e}", lib.display()))?;
-        let e: Entry = *l.get::<Entry>(b"mr_built").map_err(|e| format!("{}: {e}", lib.display()))?;
-        std::mem::forget(l);
-        e
+    let cached = match lib.is_file() {
+        true => Some(load(&lib, key)),
+        false => None,
+    };
+    let (entry, origin) = match cached {
+        Some(Ok(entry)) => (entry, Origin::Disk(lib)),
+        not => {
+            let why = not.map(|r| r.map(|_| ()).expect_err("not loaded"));
+            compile(t, text, &dir, &lib, key)?;
+            (load(&lib, key)?, Origin::Compiled(lib, why))
+        }
     };
     LOADED.lock().unwrap().get_or_insert_default().insert(key, entry);
-    Ok(entry)
+    Ok((entry, origin))
 }
 
-/// Compiles `text` into `lib` (through a file of its own, renamed into place when done, so
-/// builds running at once never see each other's halves).
+/// Compiles `text` into `lib`, exporting `key` (through a file of its own, renamed into place
+/// when done, so builds running at once never see each other's halves).
 fn compile(t: &Toolchain, text: &str, dir: &Path, lib: &Path, key: u64) -> Result<(), String> {
     let tag = format!("{key:016x}.{}.{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], "");
     let src = dir.join(format!("mr_built_{tag}.rs"));
     let tmp = dir.join(format!("mr_built_{tag}.so.part"));
-    std::fs::write(&src, text).map_err(|e| format!("{}: {e}", src.display()))?;
+    let full = format!("{text}\n#[unsafe(no_mangle)]\npub static mr_built_key: u64 = 0x{key:016x};\n");
+    std::fs::write(&src, &full).map_err(|e| format!("{}: {e}", src.display()))?;
     let mut cmd = std::process::Command::new(&t.rustc);
     cmd.args(["--edition", "2024", "--crate-type", "cdylib", "--crate-name", "mr_built", "-C", "opt-level=3"])
-        .args(["-C", "prefer-dynamic", "-C", "debuginfo=0"]);
+        .args(["-C", "prefer-dynamic", "-C", "debuginfo=0", "-A", "non_upper_case_globals"]);
     for d in &t.deps {
         cmd.arg("-L").arg(format!("dependency={}", d.display()));
     }
     cmd.arg("--extern")
-        .arg(format!("mr_core={}", t.core.display()))
+        .arg(format!("mr_core={}", t.core.path.display()))
         .arg("--extern")
-        .arg(format!("mr_parts={}", t.parts.display()))
+        .arg(format!("mr_parts={}", t.parts.path.display()))
         .arg("-o")
         .arg(&tmp)
         .arg(&src);
@@ -292,15 +384,26 @@ impl Backend for Scalar {
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         let fail = |reason: String| Invalid { at: plan.name(n, f), reason };
         let (text, binds) = source(plan, n, f).map_err(fail)?;
-        let entry = build_and_load(&text).map_err(fail)?;
-        Ok((Box::new(Loaded(entry)), binds))
+        let (entry, origin) = build_and_load(&text).map_err(fail)?;
+        Ok((Box::new(Loaded(entry, origin)), binds))
+    }
+    fn build_note(&self, built: &Built) -> String {
+        let Loaded(_, origin) = built.downcast_ref().expect("built by this back end");
+        match origin {
+            Origin::Loaded => "already loaded in this process".into(),
+            Origin::Disk(lib) => format!("loaded from the cache ({})", lib.display()),
+            Origin::Compiled(lib, None) => format!("compiled by rustc ({})", lib.display()),
+            Origin::Compiled(lib, Some(why)) => {
+                format!("compiled by rustc ({}), the file cached under its key unusable: {why}", lib.display())
+            }
+        }
     }
     fn bakes_knobs(&self, _: &Plan, _: usize) -> bool {
         // Knobs live in the node objects the build is called with.
         false
     }
     fn call_built(&self, built: &Built, group: &mut Group) {
-        let Loaded(entry) = built.downcast_ref().expect("built by this back end");
+        let Loaded(entry, _) = built.downcast_ref().expect("built by this back end");
         entry(group);
     }
 }

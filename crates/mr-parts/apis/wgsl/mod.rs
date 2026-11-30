@@ -200,6 +200,12 @@ impl Backend for Wgsl {
         Ok((Box::new(Shader { pipeline, scatter, raster }), binds))
     }
 
+    fn build_note(&self, _: &Built) -> String {
+        // Not cached here: knob values baked into shaders would grow a cache with every value
+        // flown; drivers keep compiled shaders in caches of their own.
+        "shader and pipeline made by wgpu and the driver".into()
+    }
+
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
         plan.nodes[n].decl.code(API).is_some_and(|c| c.contains("$knob."))
             || plan.nodes[n].decl.outputs.iter().chain(&plan.nodes[n].decl.inputs).any(|p| {

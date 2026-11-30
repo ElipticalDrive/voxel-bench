@@ -11,7 +11,7 @@ pub mod model;
 pub mod renderer;
 
 pub use backend::{ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode, Reach};
-pub use compile::{Builds, EdgeHow, EdgeShown, Failure, Invalid, Options, Program, SwapCheck};
+pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, Failure, Invalid, Options, Program, SwapCheck};
 pub use graph::Graph;
 pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};
