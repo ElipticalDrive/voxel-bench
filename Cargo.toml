@@ -41,3 +41,7 @@ inherits = "release"
 debug-assertions = true
 overflow-checks = true
 incremental = true
+
+# Patched upstream crates (see vendor/README.md); drop each once a release has its fixes.
+[patch.crates-io]
+naga = { path = "vendor/naga" }

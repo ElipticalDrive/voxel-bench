@@ -52,12 +52,10 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
         if (c.kind == RAY_QUERY_INTERSECTION_AABB) {
             let k = i32(c.primitive_index);
             let e = $self.enter(ray.origin, ray.dir, $self.cells[k].xyz, tmax);
-            // Named first: naga does not bring an expression given here into scope.
-            let t = e.x;
-            if (t >= 0.0 && (best < 0 || t < bt || (t == bt && $self.before($self.cells[k].xyz, $self.cells[best].xyz)))) {
+            if (e.x >= 0.0 && (best < 0 || e.x < bt || (e.x == bt && $self.before($self.cells[k].xyz, $self.cells[best].xyz)))) {
                 best = k;
-                bt = t;
-                rayQueryGenerateIntersection(&q, t);
+                bt = e.x;
+                rayQueryGenerateIntersection(&q, e.x);
             }
         }
     }
