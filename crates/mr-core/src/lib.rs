@@ -8,6 +8,7 @@ pub mod graph;
 pub mod image;
 pub mod math;
 pub mod model;
+pub mod renderer;
 
 pub use backend::{ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode, Reach};
 pub use compile::{Builds, EdgeHow, EdgeShown, Failure, Invalid, Options, Program, SwapCheck};
@@ -18,6 +19,7 @@ pub use model::{
     Access, ApiType, AsAny, Combine, Component, Domain, DynNode, Element, FnDecl, Group, Io,
     KnobDecl, Knobs, Library, Need, Observer, Out, Port, Read, Role, Stored, Value, Write,
 };
+pub use renderer::{Renderer, Reply};
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only
 /// group components for people.

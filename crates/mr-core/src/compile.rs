@@ -84,7 +84,7 @@ impl std::fmt::Display for Failure {
 }
 
 /// The message a panic carried.
-fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<String>()
         .cloned()

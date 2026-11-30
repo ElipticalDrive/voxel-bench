@@ -1,9 +1,12 @@
-//! A minimal window to fly a graph in: one of its outputs shown live, scaled to the window, and
+//! A minimal window to fly graphs in: one output at a time shown live, scaled to the window, and
 //! a pose flown by keys and mouse.
 //!
-//! The pose is the knobs `x y z` (eye) and `tx ty tz` (a point looked at) of one node: the
-//! node named (after the size on the command line), or else the only node whose component has all six. They are set live
-//! ([`Program::set_knob`]) each frame the pose changes; nothing else about the node is known.
+//! The pose is the knobs `x y z` (eye) and `tx ty tz` (a point looked at) of one node per graph:
+//! the node named (after the size on the command line), or else the only node whose component
+//! has all six. They are set live ([`Program::set_knob`]) before each frame; nothing else
+//! about the node is known. Each graph runs in a [`Renderer`] (a thread of its own), all flown
+//! together, each asked for its next frame as soon as it gave the last; one failing is shown
+//! when its output is, the others going on.
 use std::{
     collections::HashSet,
     num::NonZeroU32,
@@ -11,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, Image, Library, Program, Screen};
+use mr_core::{Failure, Graph, Image, Library, Renderer, Reply, Screen};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -30,7 +33,7 @@ pub const KEYS: &str = "WASD move, Space/Q up and down, Shift faster, arrows or 
                         Tab next output, Esc quit";
 
 /// The node flown: the one named, or the only one with every pose knob.
-fn flown(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<String, String> {
+fn flown_node(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<String, String> {
     if let Some(n) = named {
         return Ok(n.to_string());
     }
@@ -103,18 +106,35 @@ impl Pose {
     }
 }
 
-struct Viewer {
-    program: Program,
+/// What a renderer gives for one frame: the outputs or its failure, a knob refused, the
+/// device waits the frame took.
+type Shot = (Result<Vec<(String, Image)>, Failure>, Option<String>, usize);
+
+/// One graph flown: its renderer, the node posed, the frame asked for and the last given.
+struct View {
+    renderer: Renderer,
     node: String,
+    asked: Option<Reply<Shot>>,
+    outputs: Vec<(String, Image)>,
+    /// A knob refused, or why the renderer failed (then it is asked nothing more).
+    error: Option<String>,
+    failed: bool,
+    waits: usize,
+}
+
+struct Viewer {
+    views: Vec<View>,
     pose: Pose,
     screen: Screen,
+    /// Which output is shown, counted over every view's outputs (a view with none counts one).
     output: usize,
     keys: HashSet<KeyCode>,
     drag: Option<(f64, f64)>,
     last: Instant,
     shown: (Instant, u32),
     window: Option<(Rc<Window>, Surface)>,
-    error: Option<String>,
+    /// Whether the shown output changed since it was drawn.
+    stale: bool,
     /// Frames presented, all told.
     presented: u64,
     /// When to close by itself (`MR_FLY_SECONDS`, for checks).
@@ -147,69 +167,122 @@ impl Viewer {
         self.pose.eye[1] += up * speed;
     }
 
-    fn redraw(&mut self) {
+    /// The view and output index shown.
+    fn shown(&mut self) -> (usize, usize) {
+        let total: usize = self.views.iter().map(|v| v.outputs.len().max(1)).sum();
+        self.output %= total;
+        let mut i = self.output;
+        for (v, view) in self.views.iter().enumerate() {
+            let n = view.outputs.len().max(1);
+            if i < n {
+                return (v, i);
+            }
+            i -= n;
+        }
+        unreachable!("the output index is below the total")
+    }
+
+    /// Takes the frames given and asks each idle renderer for its next one at the pose now.
+    /// Whether the shown view gave a new frame.
+    fn collect(&mut self) -> bool {
+        let (shown, _) = self.shown();
+        let (knobs, screen) = (self.pose.knobs(), self.screen);
+        let mut fresh = false;
+        for (v, view) in self.views.iter_mut().enumerate() {
+            if let Some(answer) = view.asked.as_ref().and_then(Reply::ready) {
+                view.asked = None;
+                match answer.and_then(|(frame, refused, waits)| {
+                    view.waits = waits;
+                    view.error = refused;
+                    frame
+                }) {
+                    Ok(outputs) => {
+                        view.outputs = outputs;
+                        fresh |= v == shown;
+                    }
+                    Err(f) => {
+                        let f = format!("{}: failed: {f}", view.renderer.name());
+                        eprintln!("{f}");
+                        view.error = Some(f);
+                        view.failed = true;
+                        fresh |= v == shown;
+                    }
+                }
+            }
+            if view.asked.is_none() && !view.failed {
+                let node = view.node.clone();
+                view.asked = Some(view.renderer.ask(move |program| {
+                    let mut refused = None;
+                    for (k, v) in POSE.iter().zip(knobs) {
+                        if let Err(e) = program.set_knob(&node, k, v) {
+                            refused = Some(e);
+                        }
+                    }
+                    let frame = program.frame(screen);
+                    (frame, refused, program.waits())
+                }));
+            }
+        }
+        fresh
+    }
+
+    /// Flies, collects frames, and draws the shown output when it changed. Whether anything
+    /// new came.
+    fn redraw(&mut self) -> bool {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f64().min(0.1);
         self.last = now;
         self.fly(dt);
-        for (k, v) in POSE.iter().zip(self.pose.knobs()) {
-            if let Err(e) = self.program.set_knob(&self.node, k, v) {
-                self.error = Some(e);
-            }
+        let fresh = self.collect();
+        if !(fresh || self.stale) {
+            return false;
         }
-        // A failed frame is shown in the title; the window lives on with the last image.
-        let outputs = match self.program.frame(self.screen) {
-            Ok(outputs) => outputs,
-            Err(f) => {
-                let f = format!("failed: {f}");
-                if self.error.as_deref() != Some(&f) {
-                    eprintln!("{f}");
-                    if let Some((window, _)) = &self.window {
-                        window.set_title(&f);
-                    }
-                    self.error = Some(f);
-                }
-                return;
-            }
-        };
-        self.output %= outputs.len().max(1);
-        let Some((name, image)) = outputs.get(self.output) else {
-            return;
-        };
+        self.stale = false;
+        let (v, o) = self.shown();
+        let view = &self.views[v];
         let Some((window, surface)) = &mut self.window else {
-            return;
+            return fresh;
+        };
+        let name = view.renderer.name();
+        let Some((output, image)) = view.outputs.get(o) else {
+            // Nothing to show yet, or it failed before its first frame: the title says which.
+            window.set_title(
+                view.error
+                    .as_deref()
+                    .unwrap_or(&format!("{name}: starting")),
+            );
+            return fresh;
         };
         let size = window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
-            return;
+            return fresh;
         };
         if surface.resize(w, h).is_err() {
-            return;
+            return fresh;
         }
         let Ok(mut buffer) = surface.buffer_mut() else {
-            return;
+            return fresh;
         };
         blit(image, &mut buffer, size.width, size.height);
         if buffer.present().is_ok() {
             self.presented += 1;
         }
-        self.shown.1 += 1;
+        self.shown.1 += fresh as u32;
         let since = now - self.shown.0;
-        if since >= Duration::from_millis(500) {
+        if since >= Duration::from_millis(500) || view.failed {
             let fps = self.shown.1 as f64 / since.as_secs_f64();
-            let error = self
+            let error = view
                 .error
                 .as_deref()
                 .map(|e| format!(" | {e}"))
                 .unwrap_or_default();
             window.set_title(&format!(
-                "{name} {}x{} | {fps:.0} fps | {} device waits per frame{error}",
-                self.screen.w,
-                self.screen.h,
-                self.program.waits()
+                "{name}: {output} {}x{} | {fps:.0} fps | {} device waits per frame{error}",
+                self.screen.w, self.screen.h, view.waits
             ));
             self.shown = (now, 0);
         }
+        fresh
     }
 }
 
@@ -264,7 +337,10 @@ impl ApplicationHandler for Viewer {
                 };
                 match (code, event.state) {
                     (KeyCode::Escape, ElementState::Pressed) => event_loop.exit(),
-                    (KeyCode::Tab, ElementState::Pressed) if !event.repeat => self.output += 1,
+                    (KeyCode::Tab, ElementState::Pressed) if !event.repeat => {
+                        self.output += 1;
+                        self.stale = true;
+                    }
                     (_, ElementState::Pressed) => {
                         self.keys.insert(code);
                     }
@@ -295,7 +371,17 @@ impl ApplicationHandler for Viewer {
                     self.drag = Some((position.x, position.y));
                 }
             }
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::RedrawRequested => {
+                // Nothing new from any renderer: wait a little before looking again.
+                if !self.redraw() {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(
+                        Instant::now() + Duration::from_millis(1),
+                    ));
+                } else {
+                    event_loop.set_control_flow(ControlFlow::Poll);
+                }
+            }
+            WindowEvent::Resized(_) => self.stale = true,
             _ => {}
         }
     }
@@ -310,23 +396,48 @@ impl ApplicationHandler for Viewer {
     }
 }
 
-/// Opens a window flying `program` (compiled from `graph`) at `screen`, flying node `fly` or the
+/// Opens a window flying each graph's renderer at `screen`, flying node `fly` or each graph's
 /// only posed node; returns when it is closed.
-pub fn fly(
-    graph: &Graph,
-    program: Program,
-    screen: Screen,
-    fly: Option<&str>,
-) -> Result<(), String> {
+pub fn fly(flown: Vec<(Graph, Renderer)>, screen: Screen, fly: Option<&str>) -> Result<(), String> {
     let lib = mr_parts::library();
-    let node = flown(graph, &lib, fly)?;
-    let pose = Pose::of(graph, &lib, &node)?;
+    let mut views = vec![];
+    let mut pose = None;
+    for (graph, renderer) in flown {
+        let node =
+            flown_node(&graph, &lib, fly).map_err(|e| format!("{}: {e}", renderer.name()))?;
+        if pose.is_none() {
+            pose = Some(Pose::of(&graph, &lib, &node)?);
+        }
+        views.push(View {
+            renderer,
+            node,
+            asked: None,
+            outputs: vec![],
+            error: None,
+            failed: false,
+            waits: 0,
+        });
+    }
+    let pose = pose.ok_or("no graph to fly")?;
+    // Made before the window opens: a graph that cannot be is said at once, and when none
+    // can be, there is nothing to fly.
+    let made: Vec<_> = views.iter().map(|v| v.renderer.ask(|_| ())).collect();
+    for (view, made) in views.iter_mut().zip(made) {
+        if let Err(f) = made.wait() {
+            let f = format!("{}: {f}", view.renderer.name());
+            eprintln!("{f}");
+            view.error = Some(f);
+            view.failed = true;
+        }
+    }
+    if views.iter().all(|v| v.failed) {
+        return Err("no graph could be flown".into());
+    }
     let event_loop = EventLoop::new().map_err(|e| format!("cannot open a window: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut viewer = Viewer {
-        program,
-        node,
+        views,
         pose,
         screen,
         output: 0,
@@ -335,7 +446,7 @@ pub fn fly(
         last: now,
         shown: (now, 0),
         window: None,
-        error: None,
+        stale: true,
         presented: 0,
         close_at: std::env::var("MR_FLY_SECONDS")
             .ok()

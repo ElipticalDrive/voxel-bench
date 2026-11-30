@@ -3,14 +3,19 @@ mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use mr_core::{Builds, EdgeHow, Graph, Image, Options, Program, Screen};
+use mr_core::{Builds, EdgeHow, Graph, Image, Options, Program, Renderer, Screen};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
-  multirenderer run GRAPH [WxH] [OUT_DIR]      make one frame, save each output as OUT_DIR/NAME.ppm
+  multirenderer run GRAPH... [WxH] [OUT_DIR]   make one frame, save each output as OUT_DIR/NAME.ppm
+                                               (several graphs: side by side, each on a thread of
+                                               its own, saved as OUT_DIR/GRAPH/NAME.ppm; one
+                                               failing leaves the others going on)
   multirenderer show GRAPH                     the graph with how each edge compiled (fused or not, why)
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
-  multirenderer fly GRAPH [WxH] [NODE]         a window showing the outputs live, flying NODE's pose
+  multirenderer fly GRAPH... [WxH] [NODE]      a window showing the outputs live, flying NODE's pose
+                                               (several graphs: each on a thread of its own, all
+                                               flown together, Tab cycles through every output)
   multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
@@ -138,6 +143,35 @@ fn failures(program: &Program) {
     }
 }
 
+/// The graphs leading `args` (every argument before the first `WxH`) and the arguments after.
+fn graphs(args: &[String]) -> (&[String], &[String]) {
+    let n = args
+        .iter()
+        .position(|a| screen(Some(a)).is_ok())
+        .unwrap_or(args.len());
+    args.split_at(n)
+}
+
+/// A name per graph for its outputs' directory: the file's stem, numbered where two share one.
+fn stems(paths: &[String]) -> Vec<String> {
+    let stem = |p: &String| {
+        Path::new(p)
+            .file_stem()
+            .map_or(p.clone(), |s| s.to_string_lossy().into_owned())
+    };
+    paths
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let same = paths[..i].iter().filter(|q| stem(q) == stem(p)).count();
+            match same {
+                0 => stem(p),
+                n => format!("{}-{}", stem(p), n + 1),
+            }
+        })
+        .collect()
+}
+
 fn screen(arg: Option<&String>) -> Result<Screen, String> {
     let Some(s) = arg else {
         return Ok(Screen { w: 320, h: 200 });
@@ -157,13 +191,52 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         Some("run") if args.len() >= 2 => {
-            let out = Path::new(args.get(3).map_or("runs", String::as_str));
-            for (name, image) in frame(&args[1], screen(args.get(2))?)? {
-                let path = out.join(format!("{name}.ppm"));
-                image
-                    .save_ppm(&path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                println!("{}", path.display());
+            let (paths, rest) = graphs(&args[1..]);
+            let s = screen(rest.first())?;
+            let out = Path::new(rest.get(1).map_or("runs", String::as_str));
+            let saved = |dir: &Path, outputs: Vec<(String, Image)>| -> Result<(), String> {
+                for (name, image) in outputs {
+                    let path = dir.join(format!("{name}.ppm"));
+                    image
+                        .save_ppm(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    println!("{}", path.display());
+                }
+                Ok(())
+            };
+            if let [path] = paths {
+                saved(out, frame(path, s)?)?;
+                return Ok(());
+            }
+            // Side by side: every renderer started (compiling on its own thread) before any
+            // is waited for.
+            let renderers: Vec<Renderer> = paths
+                .iter()
+                .map(|p| {
+                    let path = p.clone();
+                    Renderer::start(p, move || compile(&path).map(|(_, program)| program))
+                })
+                .collect();
+            let replies: Vec<_> = renderers
+                .iter()
+                .map(|r| r.ask(move |p| p.frame(s)))
+                .collect();
+            let mut failed = vec![];
+            for ((r, reply), stem) in renderers.iter().zip(replies).zip(stems(paths)) {
+                match reply.wait().and_then(|frame| frame) {
+                    Ok(outputs) => {
+                        let dir = out.join(stem);
+                        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                        saved(&dir, outputs)?;
+                    }
+                    Err(f) => {
+                        eprintln!("{}: {f}", r.name());
+                        failed.push(r.name().to_string());
+                    }
+                }
+            }
+            if !failed.is_empty() {
+                return Err(format!("failed: {}", failed.join(", ")));
             }
         }
         Some("show") if args.len() >= 2 => {
@@ -186,13 +259,21 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         Some("fly") if args.len() >= 2 => {
-            let (graph, program) = compile(&args[1])?;
+            let (paths, rest) = graphs(&args[1..]);
+            let mut flown = vec![];
+            for path in paths {
+                let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+                let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+                let p = path.clone();
+                let renderer =
+                    Renderer::start(path, move || compile(&p).map(|(_, program)| program));
+                flown.push((graph, renderer));
+            }
             eprintln!("{}", window::KEYS);
             window::fly(
-                &graph,
-                program,
-                screen(args.get(2))?,
-                args.get(3).map(String::as_str),
+                flown,
+                screen(rest.first())?,
+                rest.get(1).map(String::as_str),
             )?;
         }
         Some("time") if args.len() >= 2 => {
