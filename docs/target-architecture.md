@@ -96,6 +96,7 @@ hostile to other instruction sets or platforms without a technical reason.
 | **Component** | A kind of reusable unit: its state, its functions, its typed inputs and outputs, its knobs. |
 | **Node** | An instance of a component in a graph, like an instance of a struct: it owns state and has callable functions. It has no control of its own. |
 | **Edge** | A binding of one node's output to another's input, with a timing. |
+| **Input node, output node** | Named nodes marking the boundary between the graph and the rest of the program, which connects each to whatever it chooses. |
 | **Edge type** | The contract of what an edge carries. |
 | **Graph** | Nodes and edges: the whole description of a renderer. |
 | **Device** | A slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...). Devices are generic: a CPU and a GPU are just different devices, told apart only by the APIs each supports. |
@@ -113,9 +114,10 @@ hostile to other instruction sets or platforms without a technical reason.
   wires them freely; nothing is dropped, rewritten or filled in behind their back.
 - Edges may run in both directions and form cycles. Each says when its value arrives: in this
   frame (possibly iterated), from the previous frame, or asynchronously.
-- **◇** An edge from the previous frame carries the value its output held at the end of the
+- An edge from the previous frame carries the value its output held at the end of the
   frame before; in the first frame, and after the frame's size changes, the input takes the
-  empty value of its type (no items, a grid of empty elements).
+  empty value of its type (no items, a grid of empty elements) (confirmed by the owner,
+  2026-11-30).
 - An **asynchronous** edge is one whose arrival cannot be known at compile time relative to
   frames (loading from disk or the network, a slow rebuild). Only certain nodes can take one in,
   storage nodes among them.
@@ -126,12 +128,13 @@ hostile to other instruction sets or platforms without a technical reason.
 - **◇** Taking an asynchronous edge is a property a node's input declares; binding one to an
   input that does not declare it is a type mismatch. The producer runs under control of its own,
   so the frame never waits for it.
-- **◇** The producer is the part of the graph joined to the edge's source by edges that are not
+- (Confirmed by the owner, 2026-11-30.) The producer is the part of the graph joined to the edge's source by edges that are not
   asynchronous, run as a program of its own on a thread of its own. Each value it finishes
   reaches the input in exactly one frame, oldest first; in a frame in which none arrived the
   input holds the empty value of its type. The producer starts its next value only once the
   frame took the last, so it is at most one value ahead and holds no queue. A producer that
-  fails fails the program with its failure.
+  fails fails the program with its failure. How many values may wait (none by default) is a
+  knob of the edge: the use of memory is the user's to control (owner, 2026-11-30).
 - Every place rays are cast (primary, discovery, shadow, bounce, mesh shadows, later others)
   chooses its own method and data structure, independently or shared.
 - Alternative mechanisms for one job are components that fit the same node.
@@ -140,6 +143,18 @@ hostile to other instruction sets or platforms without a technical reason.
 - Every renderer fits the graph.
 - **◇** The system's inputs and outputs are part of the graph: camera, time, lights, the world
   and its changes enter through source nodes, and nothing reaches a node by another route.
+- The graph meets the rest of the program only at named **input nodes** and **output nodes**,
+  which mark its boundary. The program around it (the editor) lets the user connect its own
+  functions to them: the render coordinates come in from the editor; a screen output goes to
+  one display or to several (the first by default), to a file, to nothing (headless) or to
+  something else. The renderer is agnostic to where its inputs come from and what its outputs
+  are used for; everything beyond the boundary is the editor's to decide (owner, 2026-11-30).
+- The final frame is still the graph's business before it leaves: post-processing and
+  analysis happen inside the graph, ahead of the output node (owner, 2026-11-30).
+- **◇** So the core knows no image, colour or screen: a frame's size is a value arriving at an
+  input node like any other, and what an output node hands over is turned into pixels, a
+  file or anything else outside the graph. (To be designed with the owner; today the core
+  still holds an image type and a screen domain: a recorded difference.)
 - **◇** What counts as an output: the image, state that affects later images, and whatever the
   user asks to observe. Observing or gating an edge makes it exist; otherwise it may vanish in
   compilation. Timings are measurements, not outputs.
@@ -263,7 +278,9 @@ needed so far.
 - Before the swap, the fused code is run beside the dynamic form and their outputs compared,
   the result shown; how many comparisons are made before the swap is a lever the operator
   controls, none included (user, 2026-11-29). **◇** One by default; a difference is shown,
-  not refused.
+  not refused. The comparison is made wherever built code replaces other code: also when the
+  builds were waited for before the first frame, and when code is rebuilt for a knob change
+  (owner, 2026-11-30).
 - No fusion is written for a particular pair of components.
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.
@@ -313,6 +330,11 @@ needed so far.
   program and replaces the dynamic form there, without a restart (user, 2026-11-29): the core and
   the parts are themselves shared libraries, and the build is linked against those very files. **◇** A new build's ideal-ness is measured
   and shown before it replaces the old one.
+- A build for the machine uses the machine's own instruction set, as a compile option that is
+  on by default. The builds kept on disk have a size limit the user sets (4 GB by default),
+  and a command clears old ones (owner, 2026-11-30).
+- An API whose driver already caches compiled code keeps no cache of the bench's own
+  (confirmed by the owner, 2026-11-30).
 
 ### Kernels
 
@@ -395,9 +417,14 @@ essential (precision, layout, a trade-off), is not redundant.
   particular. **◇** Latency, bandwidth and loss are applied by a relay of the bench's own
   between them, which needs no administrator rights. There are no per-type safeguards against what loss does. Renderers
   need not share a server side.
+- A gate keeps its edge's timing: an in-frame edge waits for what crosses, so the gate's
+  latency is added to the frame; an asynchronous edge does not wait. Where possible, something
+  that would normally be in frame can be forced asynchronous, as an option (owner, 2026-11-30).
 - A renderer is isolated by a worker process or by a thread. Both remain choices: a process
   survives any crash and costs a copy of the world and frame transfers; a thread shares memory,
   and a hard crash takes everything.
+- A worker that hangs is not timed out by the system (a frame may take any time); a limit, if
+  wanted, is the user's setting, never a number built in (owner, 2026-11-30).
 
 ## Features
 
@@ -414,11 +441,21 @@ essential (precision, layout, a trade-off), is not redundant.
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
   declare about themselves.
 - The features are presented as knobs on the graph's output.
+- The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
+  the functions and outputs that exist only with it (the owner accepted this proposal,
+  2026-11-30, with a thought left open: lighting might instead be made by types of nodes).
 
 ## Validity and failure
 
 - A **valid graph** is one that can compile and run without errors, whether or not it produces
   the intended image. Every valid graph must execute.
+- Any graph that can be compiled is valid, which means: every input demanding a value is
+  given one of the correct type (owner, 2026-11-30). **◇** A refusal because the system has not built
+  something yet ("not yet") is therefore a gap in the system, listed and lifted; it is never
+  a property of the graph.
+- A technique is often several nodes in a graph. The graph represents many different forms,
+  and they are not checked against a set of known forms: a graph is checked for following the
+  rules enough to compile, and what it does after that is anyone's bet (owner, 2026-11-30).
 - A node that cannot support a connection makes the graph invalid, with the reason shown.
 - Not every input of a node need be connected: some are optional, and some are alternative
   interfaces. A graph is valid only if every node has the inputs it needs.
@@ -432,6 +469,8 @@ essential (precision, layout, a trade-off), is not redundant.
   partner, a pairing, a position or a count.
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.
+- A failed program stays failed until it is compiled anew (its state may be half-written);
+  restarting it is offered (owner, 2026-11-30).
 - Never a silent substitute.
 - Not every graph can be verified by enumeration. Graphs are sampled; an exact reference
   renderer and tests establish correctness, as a degree of ideal-ness rather than pass or
@@ -440,14 +479,34 @@ essential (precision, layout, a trade-off), is not redundant.
   hide.
 - Correctness is tested per node, not per graph: each node type has a reference node, and a
   fuzzer or generator compares every component of that type with it (user, 2026-11-29).
-- **◇** A node type is what a node takes and gives: its inputs' and outputs' edge types and its
-  functions' facts, never its port names. The generator makes inputs of those types (worlds and
+- A node type is what a node takes and gives: its inputs' and outputs' edge types, never its
+  port names or its functions' facts, which say how and not what (owner, 2026-11-30). The generator makes inputs of those types (worlds and
   their changes, cameras, rays, frame sizes), runs both nodes, and compares their outputs:
   stored values element by element, open functions by calling both with generated arguments.
   The result is a degree of ideal-ness like any other, so a component that is lossy by design
   (a top surface filling overhangs, a coarser level of detail) scores lower against its type's
   reference instead of failing someone else's. A component whose type differs from every
   existing one comes with that type's reference node.
+- Node checks test the node itself against a reference node of the same type, never a whole
+  graph. A reference node is trusted through hand-checked tiny worlds with known answers,
+  before anything is scored against it (owner, 2026-11-30).
+- A score says how many elements are equal and how far off the others are, in the type's own
+  measure, so a wrong cell and a distance one rounding step away are told apart. No tolerance
+  is fixed (owner, 2026-11-30).
+- A score is guarded against getting worse than the last one recorded, with no fixed floors.
+  Some techniques and knobs lower quality in exchange for something else; that is a trade
+  and is tolerated (owner, 2026-11-30).
+- A technique states, as a fact, the region of inputs it accepts (a column march exact only
+  for level cameras); generators sample inside it and the score names the region. A knob may
+  declare its distinct modes, and the check tries each (owner, 2026-11-30).
+- A source has nothing to be compared with: its reference only probes that its output keeps
+  its type's contract (owner, 2026-11-30).
+- A casting algorithm determines its own corner-case policy (a ray starting on a face shared
+  by two cells, a graze, a tie), and that policy dictates how it handles such situations. The
+  reference emulates the policy of the technique it checks, so future techniques with other
+  policies are each verified against their own. This is no change of architecture
+  (owner, 2026-11-30). **◇** A technique states its policy; its type's reference implements every
+  policy stated.
 
 ## The editor
 
@@ -478,4 +537,14 @@ essential (precision, layout, a trade-off), is not redundant.
 
 ## Open questions
 
-None at present. An open question stays open until the owner answers it.
+An open question stays open until the owner answers it.
+
+- The boundary: how input and output nodes are declared, named and typed, and what remains of
+  the screen as a domain once the frame's size is an input (to be designed with the owner).
+- What the word *role* names: the document's groups for people, or what the checks use a
+  component for (the code uses the word for the latter today).
+- Which of the promised mechanisms are proven before scaling: adapters, cursors, optional
+  functions chosen at compile time, observing any edge, the frame cap and requested speed,
+  meshes.
+- Whether lighting is a declared feature or made by types of nodes.
+- How a node whose type only its own technique has (a discovery round) is checked.

@@ -13,7 +13,10 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 - `crates/mr-core`: what every part shares; it names no component and no edge type.
 - `crates/mr-parts`: the library. One directory per component (`components/<name>/`) and per
   edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory.
-- `src/`: the command line (`multirenderer parts` lists the library).
+- `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
+- `graphs/`: renderers as graph files.
+- `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`, `compare`,
+  `time` and `fly` take graph files (`fly` opens a window to fly in).
 
 ## Checking
 
