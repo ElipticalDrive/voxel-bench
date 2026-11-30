@@ -9,6 +9,7 @@
 //! node prim = primary in k
 //! node walk = some_walk in both api some_api on dev1
 //! edge cam.camera -> prim.camera
+//! edge prim.hits -> shade.hits fuse
 //! output image = shade.colour
 //! ```
 //!
@@ -18,6 +19,11 @@
 //! node may state its API (`api NAME`) and, when the kernel has several devices, the device it
 //! runs on (`on DEVICE`); each defaults only where there is one choice. A node given several
 //! devices (`on DEVICE,DEVICE`) is split across them, each running a share of its calls.
+//!
+//! Fusion is an input to the compiler, given on the graph: an edge marked `fuse` must be fused
+//! (the graph is refused, with the reason, where the general rules do not allow it), one
+//! marked `apart` never is, and an unmarked edge is fused where the rules allow. The compiled
+//! program shows how every edge came out and why ([`crate::Program::edges`]).
 //!
 //! Every edge carries its value within the frame; other timings come with the step that needs
 //! them.
@@ -52,6 +58,8 @@ impl std::fmt::Display for End {
 pub struct EdgeSpec {
     pub from: End,
     pub to: End,
+    /// `Some(true)`: marked `fuse`; `Some(false)`: marked `apart`; `None`: the rules decide.
+    pub fuse: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -124,14 +132,20 @@ impl Graph {
                             .unwrap_or_default(),
                     });
                 }
-                ["edge", from, "->", to] => g.edges.push(EdgeSpec {
+                ["edge", from, "->", to, mark @ ..] => g.edges.push(EdgeSpec {
                     from: end(from, line)?,
                     to: end(to, line)?,
+                    fuse: match mark {
+                        [] => None,
+                        ["fuse"] => Some(true),
+                        ["apart"] => Some(false),
+                        _ => return Err(format!("line {line}: an edge ends with `fuse`, `apart` or nothing")),
+                    },
                 }),
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in` or `output NAME = A.out`"
+                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart]` or `output NAME = A.out`"
                     ));
                 }
             }

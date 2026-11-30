@@ -3,11 +3,12 @@ mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use mr_core::{Graph, Image, Options, Program, Screen};
+use mr_core::{EdgeHow, Graph, Image, Options, Program, Screen};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
   multirenderer run GRAPH [WxH] [OUT_DIR]      make one frame, save each output as OUT_DIR/NAME.ppm
+  multirenderer show GRAPH                     the graph with how each edge compiled (fused or not, why)
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
   multirenderer fly GRAPH [WxH] [NODE]         a window showing the outputs live, flying NODE's pose
   multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best
@@ -73,6 +74,16 @@ fn compile(path: &str) -> Result<(Graph, Program), String> {
     Ok((graph, program))
 }
 
+/// How an edge came out, as `show` writes it on the graph.
+fn how(h: &EdgeHow) -> String {
+    match h {
+        EdgeHow::Fused => "fused".into(),
+        EdgeHow::Stored(why) => format!("stored: {why}"),
+        EdgeHow::CompiledIn => "compiled into its caller".into(),
+        EdgeHow::Called => "called at run time".into(),
+    }
+}
+
 fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
     Ok(compile(path)?.1.frame(screen))
 }
@@ -103,6 +114,18 @@ fn run(args: &[String]) -> Result<(), String> {
                     .save_ppm(&path)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 println!("{}", path.display());
+            }
+        }
+        Some("show") if args.len() >= 2 => {
+            let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
+            let (_, program) = compile(&args[1])?;
+            let mut edges = program.edges().iter().peekable();
+            for line in text.lines() {
+                let code = line.split('#').next().unwrap().trim_end();
+                match edges.next_if(|_| code.trim_start().starts_with("edge ")) {
+                    Some(e) => println!("{code}  # {}", how(&e.how)),
+                    None => println!("{line}"),
+                }
             }
         }
         Some("compare") if args.len() >= 3 => {

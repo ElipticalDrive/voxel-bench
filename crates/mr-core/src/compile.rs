@@ -24,7 +24,8 @@
 //! compiled in, when the writer is a pure function over the screen writing that one value and
 //! reading nothing but at its own index or by calling, both run on the same one back end, and
 //! its API states it can ([`ApiFacts::fuses`]). A fused value is still stored for every other
-//! reader and output; a writer whose every read is fused is not run.
+//! reader and output; a writer whose every read is fused is not run. The graph decides per
+//! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
 //!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
@@ -174,6 +175,8 @@ pub struct Program {
     emit_room: HashMap<usize, usize>,
     /// How many times this frame waited for a device.
     waits: usize,
+    /// Every edge of the graph, in its order, and how it came out.
+    edges: Vec<EdgeShown>,
 }
 
 /// A count of items a unit's call wrote on the device, for the unit's later calls: the counter
@@ -206,8 +209,40 @@ fn fits(lib: &Library, decl: &crate::Component, a: usize) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// Apply the fusion rules (on by default). Off, every function runs with its outputs
-    /// stored: the dynamic form fused builds are checked against.
+    /// stored, whatever the graph's edges ask: the dynamic form fused builds are checked
+    /// against.
     pub fuse: bool,
+}
+
+/// How an edge of the graph came out of compilation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EdgeHow {
+    /// Its reader computes the value in place, calling the writer compiled in.
+    Fused,
+    /// Its value is stored and read; `.0` says why it is not fused.
+    Stored(String),
+    /// An open function, compiled into its caller (the caller's API compiles code together).
+    CompiledIn,
+    /// An open function, called through its value at run time (a native caller).
+    Called,
+}
+
+/// An edge of the graph (`from -> to`, as written) and how it came out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EdgeShown {
+    pub edge: String,
+    pub how: EdgeHow,
+}
+
+impl std::fmt::Display for EdgeShown {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match &self.how {
+            EdgeHow::Fused => write!(f, "{}: fused", self.edge),
+            EdgeHow::Stored(why) => write!(f, "{}: stored ({why})", self.edge),
+            EdgeHow::CompiledIn => write!(f, "{}: compiled into its caller", self.edge),
+            EdgeHow::Called => write!(f, "{}: called at run time", self.edge),
+        }
+    }
 }
 
 impl Default for Options {
@@ -362,7 +397,9 @@ impl Program {
             return Err(errors);
         }
 
-        for edge in &graph.edges {
+        // Per edge of the graph, the input it binds (node, input), once bound.
+        let mut ends: Vec<Option<(usize, usize)>> = vec![None; graph.edges.len()];
+        for (k, edge) in graph.edges.iter().enumerate() {
             let at = format!("{} -> {}", edge.from, edge.to);
             let (from, to) = match (
                 find(&nodes, &edge.from, true),
@@ -390,6 +427,7 @@ impl Program {
                 errors.push(invalid(&at, format!("{} is already bound", edge.to)));
             } else {
                 nodes[to.0].bound[to.1] = Some(nodes[from.0].slots[from.1]);
+                ends[k] = Some(to);
             }
         }
         for n in &nodes {
@@ -455,8 +493,31 @@ impl Program {
             return Err(errors);
         }
         let mut schedule = order(&plan.nodes, &plan.writer)?;
+        let marks: HashMap<(usize, usize), bool> = graph
+            .edges
+            .iter()
+            .zip(&ends)
+            .filter_map(|(e, end)| Some(((*end)?, e.fuse?)))
+            .collect();
+        let (inline, why) = fusions(&plan, &engines, &exec, &marks, options.fuse);
+        let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
+        for (e, shown) in graph.edges.iter().zip(&edges) {
+            match (&shown.how, e.fuse) {
+                (EdgeHow::Stored(reason), Some(true)) if options.fuse => {
+                    errors.push(invalid(&shown.edge, format!("marked `fuse`, and it cannot be: {reason}")))
+                }
+                (EdgeHow::CompiledIn | EdgeHow::Called, Some(_)) => errors.push(invalid(
+                    &shown.edge,
+                    "marked `fuse` or `apart`, and it carries an open function, which always runs where its caller runs",
+                )),
+                _ => {}
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
         if options.fuse {
-            plan.inline = fusions(&plan, &engines, &exec);
+            plan.inline = inline;
             let needed = needed(&plan, outputs.iter().map(|o| o.1));
             let fused: HashSet<usize> = plan
                 .inline
@@ -521,6 +582,7 @@ impl Program {
             states,
             emit_room: HashMap::new(),
             waits: 0,
+            edges,
         })
     }
 
@@ -624,6 +686,12 @@ impl Program {
     /// among them unless something reads their output stored).
     pub fn calls(&self) -> Vec<String> {
         self.schedule.iter().map(|&(n, f)| self.plan.name(n, f)).collect()
+    }
+
+    /// Every edge of the graph, in the graph's order, and how it came out: fused, stored (and
+    /// why), or an open function compiled in or called.
+    pub fn edges(&self) -> &[EdgeShown] {
+        &self.edges
     }
 
     /// How many times the last frame waited for a device (to read a value back, or to check a
@@ -1446,18 +1514,23 @@ fn check_declaration(c: &crate::Component) -> Result<(), String> {
     Ok(())
 }
 
-/// The general fusion rule (module doc): every read (node, function, input) computed in place.
-fn fusions(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>]) -> HashSet<(usize, usize, usize)> {
+/// Why read (node, input) is not fused, for a read at its own index the rule refuses.
+type Refusals = HashMap<(usize, usize), String>;
+
+/// The general fusion rule (module doc): every read (node, function, input) computed in place,
+/// and why each other read at its own index of a bound input is not. `marks` are the graph's
+/// `fuse` (true) and `apart` (false) per input bound; with `on` false nothing is fused.
+fn fusions(
+    plan: &Plan,
+    engines: &[Engine],
+    exec: &[Vec<usize>],
+    marks: &HashMap<(usize, usize), bool>,
+    on: bool,
+) -> (HashSet<(usize, usize, usize)>, Refusals) {
     let mut out = HashSet::new();
+    let mut why = Refusals::new();
     for (n, node) in plan.nodes.iter().enumerate() {
-        let [e] = exec[n][..] else { continue };
-        if !engines[e].facts.fuses {
-            continue;
-        }
         for (f, decl) in node.decl.functions.iter().enumerate() {
-            if decl.domain != Domain::Screen {
-                continue;
-            }
             for r in &decl.reads {
                 let Read::Input { input, how: Access::AtOwn } = *r else { continue };
                 let Some(slot) = node.bound[input] else { continue };
@@ -1466,18 +1539,76 @@ fn fusions(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>]) -> HashSet<(usi
                 let pointwise = w.reads.iter().all(|r| {
                     matches!(r, Read::Input { how: Access::AtOwn | Access::Calls, .. })
                 });
-                if exec[p][..] == [e]
-                    && w.domain == Domain::Screen
-                    && w.pure
-                    && pointwise
-                    && w.writes == [Write::Output { port: plan.writer_port(slot), how: Out::One }]
-                {
-                    out.insert((n, f, input));
+                let refused = if !on {
+                    Some("fusion is off".to_string())
+                } else if marks.get(&(n, input)) == Some(&false) {
+                    Some("marked `apart`".to_string())
+                } else if decl.domain != Domain::Screen {
+                    Some(format!("`{}` is not a function over the screen", plan.name(n, f)))
+                } else if exec[n].len() != 1 || exec[p] != exec[n] {
+                    Some("reader and writer do not run on the same one back end".to_string())
+                } else if !engines[exec[n][0]].facts.fuses {
+                    Some(format!("API `{}` cannot compile code together", engines[exec[n][0]].api))
+                } else if w.domain != Domain::Screen {
+                    Some(format!("the writer `{}` is not a function over the screen", plan.name(p, g)))
+                } else if !w.pure {
+                    Some(format!("the writer `{}` is not pure", plan.name(p, g)))
+                } else if !pointwise {
+                    Some(format!("the writer `{}` reads other than at its own index", plan.name(p, g)))
+                } else if w.writes != [Write::Output { port: plan.writer_port(slot), how: Out::One }] {
+                    Some(format!("the writer `{}` writes more than that one value", plan.name(p, g)))
+                } else {
+                    None
+                };
+                match refused {
+                    None => {
+                        out.insert((n, f, input));
+                    }
+                    Some(reason) => {
+                        why.entry((n, input)).or_insert(reason);
+                    }
                 }
             }
         }
     }
-    out
+    (out, why)
+}
+
+/// How each edge of `graph` came out (see [`EdgeHow`]); `ends` gives the input each binds.
+fn edge_report(
+    plan: &Plan,
+    engines: &[Engine],
+    exec: &[Vec<usize>],
+    graph: &Graph,
+    ends: &[Option<(usize, usize)>],
+    inline: &HashSet<(usize, usize, usize)>,
+    why: &Refusals,
+) -> Vec<EdgeShown> {
+    graph
+        .edges
+        .iter()
+        .zip(ends)
+        .map(|(e, end)| {
+            let edge = format!("{} -> {}", e.from, e.to);
+            let (n, input) = end.expect("every edge is bound once the graph compiles this far");
+            let reads = plan.nodes[n].decl.functions.iter().flat_map(|f| &f.reads);
+            let calls = reads.clone().any(|r| *r == Read::Input { input, how: Access::Calls });
+            let how = if let Some(reason) = why.get(&(n, input)) {
+                EdgeHow::Stored(reason.clone())
+            } else if inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {
+                EdgeHow::Fused
+            } else if calls {
+                if exec[n].iter().all(|&x| engines[x].facts.native) {
+                    EdgeHow::Called
+                } else {
+                    EdgeHow::CompiledIn
+                }
+            } else {
+                EdgeHow::Stored(format!("`{}` reads it other than at its own index", plan.nodes[n].id))
+            };
+            EdgeShown { edge, how }
+        })
+        .collect()
 }
 
 /// The slots some reader reads stored (not fused) or that are the system's outputs.

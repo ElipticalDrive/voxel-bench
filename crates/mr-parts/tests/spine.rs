@@ -326,3 +326,42 @@ fn fusion_off_and_on_agree() {
         }
     }
 }
+
+/// The graph decides fusion per edge: `apart` keeps an edge stored where the rule would fuse
+/// it, `fuse` is refused with the rule's reason where it cannot be, and on an edge carrying an
+/// open function; fusion off ignores the marks. Every edge's outcome is shown.
+#[test]
+fn the_graph_marks_fusion_per_edge() {
+    use mr_core::EdgeHow;
+    let lib = mr_parts::library();
+    let marked = |name: &str, edge_to: &str, mark: bool| {
+        let mut g = graph(name);
+        g.edges.iter_mut().find(|e| e.to.to_string() == edge_to).unwrap().fuse = Some(mark);
+        g
+    };
+    let how = |p: &Program, edge_to: &str| {
+        p.edges().iter().find(|e| e.edge.ends_with(edge_to)).unwrap().how.clone()
+    };
+    // The CPU's native API cannot fuse: `fuse` is refused with that reason.
+    let refused = Program::compile(&marked("spine.graph", "shade.hits", true), &lib).err().unwrap();
+    assert!(refused.iter().any(|e| e.reason.contains("marked `fuse`") && e.reason.contains("cannot compile code together")), "{refused:?}");
+    let refused = Program::compile(&marked("spine.graph", "prim.camera", false), &lib).err().unwrap();
+    assert!(refused.iter().any(|e| e.reason.contains("open function")), "{refused:?}");
+    let p = Program::compile(&graph("spine.graph"), &lib).unwrap();
+    assert_eq!(how(&p, "prim.camera"), EdgeHow::Called);
+    let off = Options { fuse: false };
+    let p = Program::compile_with(&marked("spine.graph", "shade.hits", true), &lib, off).unwrap();
+    assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("fusion is off".into()));
+    // On the GPU the rule fuses; `apart` keeps it stored, `fuse` agrees.
+    let p = match Program::compile(&graph("spine-gpu.graph"), &lib) {
+        Ok(p) => p,
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return eprintln!("SKIPPED: {e:?}"),
+        Err(e) => panic!("{e:?}"),
+    };
+    assert_eq!((how(&p, "shade.hits"), how(&p, "prim.camera")), (EdgeHow::Fused, EdgeHow::CompiledIn));
+    let p = Program::compile(&marked("spine-gpu.graph", "shade.hits", true), &lib).unwrap();
+    assert_eq!(how(&p, "shade.hits"), EdgeHow::Fused);
+    let p = Program::compile(&marked("spine-gpu.graph", "shade.hits", false), &lib).unwrap();
+    assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("marked `apart`".into()));
+    assert!(p.calls().contains(&"prim.hits".to_string()), "{:?}", p.calls());
+}

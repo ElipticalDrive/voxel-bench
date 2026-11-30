@@ -230,6 +230,14 @@ needed so far.
   the same one back end, and its API states that its code can be compiled together (a fact of
   the API, like allocating). The value is still stored for any other reader; a writer whose
   every read is fused is not run.
+- Fusion is not a back end or an API: it is an input to the compiler, given on the graph and
+  shown there (user, 2026-11-29). An edge may ask to be fused or kept apart; unmarked, the
+  general rules decide. A request the rules cannot meet is refused with their reason. The
+  compiled graph shows every edge's outcome (fused, stored and why, or an open function
+  compiled into or called by its caller).
+- Whether two parts are fused may make no difference to the result's speed, because the
+  existing compilers optimise across the boundary either way; the graph may later also carry
+  overrides of those compilers' own choices (user, 2026-11-29; not designed yet).
 - Hand-written fusions may exist, but outside the architecture: everything runs and works
   properly without them. As they accumulate they show how to write a better general fuser,
   which is known, ongoing upkeep.
