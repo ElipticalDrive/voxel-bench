@@ -20,6 +20,21 @@ pub trait Heightfield {
     fn column(&self, x: i32, z: i32) -> Option<Column>;
 }
 
+/// For references: every cell of every column, in (z, y, x) order, with its material.
+pub fn cells(h: &dyn Heightfield) -> Vec<([i32; 3], u16)> {
+    let (lo, hi) = h.bounds();
+    let mut cells = vec![];
+    for z in lo[1]..hi[1] {
+        for x in lo[0]..hi[0] {
+            if let Some(c) = h.column(x, z) {
+                cells.extend((c.bottom..=c.top).map(|y| ([x, y, z], c.material)));
+            }
+        }
+    }
+    cells.sort_by_key(|(c, _)| [c[2], c[1], c[0]]);
+    cells
+}
+
 /// What a heightfield edge carries.
 pub type Value = Arc<dyn Heightfield + Send + Sync>;
 

@@ -22,6 +22,31 @@ impl Face {
     }
 }
 
+/// Where the ray from `o` along `d` meets `f` from its front (the side its normal points to), if
+/// it does: t >= 0, edges included. The exact test shared by the references and probes of faces.
+pub fn meet(f: &Face, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+    let a = f.axis();
+    let s = f.normal[a] as f32;
+    if d[a] * s >= 0.0 {
+        return None;
+    }
+    let plane = f.cell[a] as f32 + if s > 0.0 { 1.0 } else { 0.0 };
+    let t = (plane - o[a]) / d[a];
+    if t < 0.0 {
+        return None;
+    }
+    let inside = (0..3).filter(|&b| b != a).all(|b| {
+        let p = o[b] + t * d[b];
+        p >= f.cell[b] as f32 && p <= f.cell[b] as f32 + 1.0
+    });
+    inside.then_some(t)
+}
+
+/// Orders faces of equal t for references and probes: by cell (z, y, x), then normal.
+pub fn tie_key(f: &Face) -> ([i32; 3], [i8; 3]) {
+    ([f.cell[2], f.cell[1], f.cell[0]], f.normal)
+}
+
 /// What a faces edge carries: this frame's set.
 pub type Value = Arc<Vec<Face>>;
 

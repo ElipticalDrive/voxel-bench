@@ -1,12 +1,14 @@
 //! Checks of components, each against the reference of its type, through the compiler like
 //! any graph (so code of every API is checked where it runs). A component's type is the edge
-//! types of its inputs and outputs, port names aside. The check builds one graph: generators
-//! (or references fed by generators, or, failing those, any component fed so) make the inputs,
-//! which the component and the reference both read; each stored output of the two is compared
+//! types of its inputs and outputs, port names aside. The check builds one graph: chains of
+//! providers (generators first, then references, then any other component, each where the
+//! compiler puts it or at the component's placement) make the inputs, which the component and
+//! the reference both read; each stored output of the two is compared
 //! element by element, and each open output (or stored one whose type has a probe) is first
 //! turned into stored values by a probe of its type, placed with the node it probes. The result is a degree of ideal-ness: the share
 //! of elements equal over sampled seeds and frames, never pass or fail.
 use std::any::TypeId;
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{
@@ -55,6 +57,8 @@ pub struct Ideal {
     /// Only the open functions ran at the placement (the node could not be placed there
     /// whole); its other functions ran where the compiler put them.
     pub open_only: bool,
+    /// What fed the inputs: the providing nodes' components, with the API where placed.
+    pub fed: Vec<String>,
 }
 
 impl Ideal {
@@ -87,7 +91,7 @@ impl std::fmt::Display for Score {
                 if let Some(d) = &i.first_difference {
                     write!(f, "; first difference {d}")?;
                 }
-                Ok(())
+                write!(f, "; fed by {}", i.fed.join(", "))
             }
             Err(e) => write!(f, "not checked: {e}"),
         }
@@ -192,70 +196,102 @@ fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     out
 }
 
-/// Adds to `g` a provider of values of type `ty` (generators first, then references, at most
-/// `depth` deep), its inputs provided the same way; gives its node and port.
-fn provide_simple(lib: &Library, g: &mut Graph, ty: TypeId, depth: usize, seed: u32) -> Option<(String, &'static str)> {
+/// At most this many ways of providing one type, and of feeding one provider's inputs.
+const WAYS: usize = 64;
+
+/// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
+type Way = (Graph, String, &'static str);
+
+/// Every way of providing `ty` to a node at `place`, at most `depth` nodes deep, in the order to
+/// try: by provider (generators, then references, then any other component but probes), each
+/// left to the compiler, then at `place`; a provider's inputs provided the same way (so a chain
+/// can sit wholly at `place`, as when a consumer there calls its input's open functions, which
+/// call theirs). Ways of different providers alternate, so a cap keeps every provider.
+fn providers(lib: &Library, ty: TypeId, place: &Place, depth: usize, seed: u32) -> Vec<Way> {
+    ways_of(&components(lib), ty, place, depth, seed, &mut HashMap::new())
+}
+
+/// [`providers`] over the library's `parts`, the ways found per type and depth kept in `known`.
+fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, place: &Place, depth: usize, seed: u32, known: &mut HashMap<(TypeId, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
-        return None;
+        return vec![];
     }
-    for role in [Role::Generator, Role::Reference] {
-        for (name, c) in components(lib) {
+    if let Some(ways) = known.get(&(ty, depth)) {
+        return ways.clone();
+    }
+    let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
+    let mut per: Vec<Vec<Way>> = vec![];
+    for role in [Role::Generator, Role::Reference, Role::Technique] {
+        for (name, c) in parts {
             if c.role != role {
                 continue;
             }
             let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
-            let mark = g.clone();
-            if let Some(id) = add_fed(lib, g, name, &c, None, None, depth, seed) {
-                return Some((id, c.outputs[p].name));
+            for (k, api) in [(None, None), (kernel, Some(place.api))] {
+                let mut base = Graph::default();
+                base.nodes.push(node("p", name, c, k, api, seed));
+                let mut all = vec![base];
+                let mut fed = true;
+                for (i, input) in c.inputs.iter().enumerate() {
+                    let ways = ways_of(parts, input.ty, place, depth - 1, seed, known);
+                    if ways.is_empty() {
+                        if input.need == Need::Always {
+                            fed = false;
+                            break;
+                        }
+                        continue;
+                    }
+                    let mut next = vec![];
+                    'all: for g in &all {
+                        for (w, (way, id, port)) in ways.iter().enumerate() {
+                            if next.len() == WAYS {
+                                break 'all;
+                            }
+                            let mut g = g.clone();
+                            let from = splice(&mut g, way, &format!("i{i}w{w}_"), id);
+                            g.edges.push(edge((&from, port), ("p", input.name)));
+                            next.push(g);
+                        }
+                    }
+                    all = next;
+                }
+                if fed {
+                    per.push(all.into_iter().map(|g| (g, "p".to_string(), c.outputs[p].name)).collect());
+                }
             }
-            *g = mark;
         }
     }
-    None
-}
-
-/// Adds node `component` to `g`, each input it needs fed by [`provide_simple`]; its id.
-#[allow(clippy::too_many_arguments)]
-fn add_fed(lib: &Library, g: &mut Graph, component: &str, c: &Component, kernel: Option<&str>, api: Option<&str>, depth: usize, seed: u32) -> Option<String> {
-    let id = format!("n{}", g.nodes.len());
-    g.nodes.push(node(&id, component, c, kernel, api, seed));
-    for input in &c.inputs {
-        match provide_simple(lib, g, input.ty, depth - 1, seed) {
-            Some((from, port)) => g.edges.push(edge((&from, port), (&id, input.name))),
-            None if input.need == Need::Always => return None,
-            None => {}
-        }
-    }
-    Some(id)
-}
-
-/// Every way of providing `ty` to a node at `place`, as graphs to try in order: generators and
-/// references on the default kernel, then any component on the default kernel or at `place`.
-fn providers(lib: &Library, ty: TypeId, place: &Place, seed: u32) -> Vec<(Graph, String, &'static str)> {
+    // Alternate: the first way of each provider, then the second of each, and so on.
     let mut out = vec![];
-    let mut g = Graph::default();
-    if let Some((id, port)) = provide_simple(lib, &mut g, ty, 3, seed) {
-        out.push((g, id, port));
-    }
-    for (name, c) in components(lib) {
-        let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
-        if c.role == Role::Probe {
-            continue;
-        }
-        let mut at: Vec<(Option<&str>, Option<&str>)> = vec![(None, None)];
-        if let Some((k, _)) = &place.kernel {
-            at.push((Some(k), Some(place.api)));
-        } else {
-            at.push((None, Some(place.api)));
-        }
-        for (kernel, api) in at {
-            let mut g = Graph::default();
-            if let Some(id) = add_fed(lib, &mut g, name, &c, kernel, api, 3, seed) {
-                out.push((g, id, c.outputs[p].name));
+    let mut rest: Vec<std::vec::IntoIter<Way>> = per.into_iter().map(Vec::into_iter).collect();
+    while out.len() < WAYS && !rest.is_empty() {
+        rest.retain_mut(|ways| match ways.next() {
+            Some(w) if out.len() < WAYS => {
+                out.push(w);
+                true
             }
-        }
+            _ => false,
+        });
     }
+    known.insert((ty, depth), out.clone());
     out
+}
+
+/// Copies `way`'s nodes and edges into `g`, their ids prefixed; gives the id of its node `id`.
+fn splice(g: &mut Graph, way: &Graph, prefix: &str, id: &str) -> String {
+    let renamed = |s: &str| format!("{prefix}{s}");
+    for n in &way.nodes {
+        let mut n = n.clone();
+        n.id = renamed(&n.id);
+        g.nodes.push(n);
+    }
+    for e in &way.edges {
+        let mut e = e.clone();
+        e.from.node = renamed(&e.from.node);
+        e.to.node = renamed(&e.to.node);
+        g.edges.push(e);
+    }
+    renamed(id)
 }
 
 /// The graphs comparing `name` (node `c`) with `reference` (node `r`) at `place` for one seed,
@@ -301,7 +337,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     let mut all = vec![base];
     for (i, input) in c.inputs.iter().enumerate() {
         let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
-        let ways = providers(lib, input.ty, place, seed);
+        let ways = providers(lib, input.ty, place, 3, seed);
         if ways.is_empty() {
             if input.need == Need::Always {
                 return Err(format!("nothing provides {}", input.ty_name));
@@ -312,21 +348,9 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         for g in &all {
             for (k, (way, id, port)) in ways.iter().enumerate() {
                 let mut g = g.clone();
-                let prefix = format!("i{i}w{k}_");
-                let renamed = |s: &str| format!("{prefix}{s}");
-                for n in &way.nodes {
-                    let mut n = n.clone();
-                    n.id = renamed(&n.id);
-                    g.nodes.push(n);
-                }
-                for e in &way.edges {
-                    let mut e = e.clone();
-                    e.from.node = renamed(&e.from.node);
-                    e.to.node = renamed(&e.to.node);
-                    g.edges.push(e);
-                }
-                g.edges.push(edge((&renamed(id), port), ("c", input.name)));
-                g.edges.push(edge((&renamed(id), port), ("r", ri)));
+                let from = splice(&mut g, way, &format!("i{i}w{k}_"), id);
+                g.edges.push(edge((&from, port), ("c", input.name)));
+                g.edges.push(edge((&from, port), ("r", ri)));
                 next.push(g);
             }
         }
@@ -374,6 +398,16 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             match Program::compile_with(g, lib, options) {
                 Ok(p) => {
                     way = Some(k);
+                    // Providers' ids start with their input's prefix, `i`.
+                    ideal.fed = g
+                        .nodes
+                        .iter()
+                        .filter(|n| n.id.starts_with('i'))
+                        .map(|n| match &n.api {
+                            Some(api) => format!("{} ({api})", n.component),
+                            None => n.component.clone(),
+                        })
+                        .collect();
                     ideal.open_only = k >= whole;
                     program = Some(p);
                     break;

@@ -21,16 +21,7 @@ struct Node;
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let h: &heightfield::Value = io.input(0);
-        let (lo, hi) = h.bounds();
-        let mut cells = vec![];
-        for z in lo[1]..hi[1] {
-            for x in lo[0]..hi[0] {
-                if let Some(c) = h.column(x, z) {
-                    cells.extend((c.bottom..=c.top).map(|y| ([x, y, z], c.material)));
-                }
-            }
-        }
-        cells.sort_by_key(|(c, _)| [c[2], c[1], c[0]]);
+        let cells = heightfield::cells(&**h);
         io.put::<ray_query::Value>(0, Arc::new(Cells(cells)));
     }
 }

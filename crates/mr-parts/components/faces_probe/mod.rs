@@ -26,30 +26,6 @@ fn unit(x: u32) -> f32 {
     (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
-/// Where the ray meets `f` from its front, if it does: t >= 0.
-fn meet(f: &Face, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
-    let a = f.axis();
-    let s = f.normal[a] as f32;
-    if d[a] * s >= 0.0 {
-        return None;
-    }
-    let plane = f.cell[a] as f32 + if s > 0.0 { 1.0 } else { 0.0 };
-    let t = (plane - o[a]) / d[a];
-    if t < 0.0 {
-        return None;
-    }
-    let inside = (0..3).filter(|&b| b != a).all(|b| {
-        let p = o[b] + t * d[b];
-        p >= f.cell[b] as f32 && p <= f.cell[b] as f32 + 1.0
-    });
-    inside.then_some(t)
-}
-
-/// Orders faces of equal t: by cell (z, y, x), then normal.
-fn key(f: &Face) -> ([i32; 3], [i8; 3]) {
-    ([f.cell[2], f.cell[1], f.cell[0]], f.normal)
-}
-
 fn sample(faces: &[Face], copies: &HashMap<([i32; 3], [i8; 3]), u32>, lo: [f32; 3], hi: [f32; 3], i: u32, seed: u32) -> Sample {
     let s = hash(seed);
     let r = |k: u32| unit(hash(s ^ (6 * i + k)));
@@ -64,8 +40,8 @@ fn sample(faces: &[Face], copies: &HashMap<([i32; 3], [i8; 3]), u32>, lo: [f32; 
     let d: [f32; 3] = [0, 1, 2].map(|a| target[a] - o[a]);
     let mut best: Option<(f32, &Face)> = None;
     for f in faces {
-        let Some(t) = meet(f, o, d) else { continue };
-        if best.is_none_or(|(bt, bf)| t < bt || (t == bt && key(f) < key(bf))) {
+        let Some(t) = faces::meet(f, o, d) else { continue };
+        if best.is_none_or(|(bt, bf)| t < bt || (t == bt && faces::tie_key(f) < faces::tie_key(bf))) {
             best = Some((t, f));
         }
     }

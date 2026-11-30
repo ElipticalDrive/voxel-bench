@@ -42,6 +42,9 @@ impl DynNode for Node {
         self.frame += 1;
         io.put::<camera::Value>(0, self.camera.clone());
     }
+    fn words_version(&self) -> u64 {
+        self.frame as u64
+    }
     fn words(&self) -> Vec<Vec<u32>> {
         vec![self.camera.words()]
     }
