@@ -108,3 +108,21 @@ fn filled_volume_on_the_gpu_matches_reference() {
         assert_eq!(s, 1.0, "{knobs:?}: {:.3} % equal", 100.0 * s);
     }
 }
+
+/// The per-pixel heightfield march (one ray per pixel, any camera), on the CPU and on the GPU
+/// (skipped where `gpu` cannot be opened): the same image as the reference walk over the
+/// volume the heightfield fills, for level, tilted and low cameras.
+#[test]
+fn heightfield_march_matches_reference() {
+    let views: [&[(&str, &str, f64)]; 3] = [
+        &[],
+        &[("cam", "ty", 4.0), ("cam", "shift", 0.0), ("cam", "x", 30.0), ("cam", "y", 12.0)],
+        &[("cam", "x", 30.0), ("cam", "y", 2.5), ("cam", "z", -6.0), ("cam", "ty", 2.5), ("cam", "shift", 0.2)],
+    ];
+    for name in ["heights.graph", "heights-gpu.graph"] {
+        for (v, view) in views.iter().enumerate() {
+            let Some(s) = share_of(name, "columns-reference.graph", view) else { return };
+            assert_eq!(s, 1.0, "{name}, view {v}: {:.3} % equal", 100.0 * s);
+        }
+    }
+}

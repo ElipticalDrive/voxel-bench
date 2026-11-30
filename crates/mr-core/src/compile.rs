@@ -189,6 +189,17 @@ pub struct Program {
     checks: Vec<SwapCheck>,
 }
 
+/// A program dropped while its fused form is being built waits for the build: a build left
+/// running past the program can still be using a device when the process ends and the
+/// device's driver is torn down under it.
+impl Drop for Program {
+    fn drop(&mut self) {
+        if let Some(p) = self.pending.take() {
+            let _ = p.thread.join();
+        }
+    }
+}
+
 /// The fused form, built, and the frames left to compare it on.
 struct Checking {
     form: Form,
