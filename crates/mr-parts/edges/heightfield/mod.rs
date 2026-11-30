@@ -2,7 +2,7 @@
 //! per column.
 use std::sync::Arc;
 
-use mr_core::Port;
+use mr_core::{ApiType, Element, Port};
 
 /// One column: the cells `bottom..=top` at its (x, z) are solid, all of `material` (never 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,8 +13,8 @@ pub struct Column {
 }
 
 pub trait Heightfield {
-    /// The smallest (x, z) box holding every column: `(min, max)`, max exclusive. Empty when
-    /// any `max <= min`.
+    /// An (x, z) box holding every column, perhaps larger (a tighter box only saves work):
+    /// `(min, max)`, max exclusive. Empty when any `max <= min`.
     fn bounds(&self) -> ([i32; 2], [i32; 2]);
     /// The column at `(x, z)`, if any.
     fn column(&self, x: i32, z: i32) -> Option<Column>;
@@ -31,11 +31,38 @@ pub fn port(name: &'static str) -> Port {
         "wgsl",
         "struct Column { bottom: i32, top: i32, material: u32 }\n\
          // A heightfield provides: fn $self.PORT.bounds_min() -> vec2<i32>, fn $self.PORT.bounds_max() -> vec2<i32>\n\
-         // (x, z; max exclusive; empty when any max <= min), fn $self.PORT.column(x: i32, z: i32) -> Column\n\
+         // (x, z; max exclusive; holds every column; empty when any max <= min), fn $self.PORT.column(x: i32, z: i32) -> Column\n\
          // (material 0: no column)\n",
     )
 }
 
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]
+}
+
+/// What a heightfield says of one (x, z), as a probe stores it: the place, its column (all 0
+/// when none), and 1 in `stray` if there is a column outside the bounds (which breaks the
+/// bounds' rule).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sample {
+    pub at: [i32; 2],
+    pub bottom: i32,
+    pub top: i32,
+    pub material: u32,
+    pub stray: u32,
+}
+
+const SAMPLE_WGSL: &str = "struct ColumnSample { x: i32, z: i32, bottom: i32, top: i32, material: u32, stray: u32 }\n";
+
+impl Element for Sample {
+    const WORDS: usize = 6;
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "ColumnSample", decls: SAMPLE_WGSL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.extend([self.at[0] as u32, self.at[1] as u32, self.bottom as u32, self.top as u32, self.material, self.stray]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Sample { at: [w[0] as i32, w[1] as i32], bottom: w[2] as i32, top: w[3] as i32, material: w[4], stray: w[5] }
+    }
 }

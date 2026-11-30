@@ -1,5 +1,5 @@
-//! A reference walk: tests the ray against every non-empty cell's box and keeps the nearest.
-//! Slow by design and simple enough to trust.
+//! A reference walk: tests the ray against every non-empty cell's box and keeps the nearest
+//! (the edge type's shared reference walk).
 use std::sync::Arc;
 
 use crate::edges::{
@@ -12,33 +12,7 @@ struct Cells(Vec<([i32; 3], u16)>);
 
 impl RayQuery for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
-        let mut best: Option<Hit> = None;
-        for &(cell, material) in &self.0 {
-            let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
-            let mut miss = false;
-            for a in 0..3 {
-                let (o, d, lo) = (ray.origin[a], ray.dir[a], cell[a] as f32);
-                if d == 0.0 {
-                    miss |= o < lo || o >= lo + 1.0;
-                    continue;
-                }
-                let (ta, tb) = ((lo - o) / d, (lo + 1.0 - o) / d);
-                let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
-                if near > t0 {
-                    (t0, axis) = (near, Some(a));
-                }
-                t1 = t1.min(far);
-            }
-            if miss || t0 > t1 || best.is_some_and(|b| b.t <= t0) {
-                continue;
-            }
-            let mut normal = [0i8; 3];
-            if let Some(a) = axis {
-                normal[a] = if ray.dir[a] > 0.0 { -1 } else { 1 };
-            }
-            best = Some(Hit { t: t0, cell, normal, material });
-        }
-        best
+        ray_query::nearest_cell(&self.0, ray, tmax)
     }
 }
 
