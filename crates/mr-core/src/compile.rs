@@ -1376,6 +1376,7 @@ impl Program {
                 }
             }
             Domain::Once => 1,
+            Domain::Grid { extent } => extent(screen),
             _ => screen.w as usize * (rows[1] - rows[0]) as usize,
         };
         if count == 0 && scattered.is_empty() {
@@ -1447,7 +1448,7 @@ impl Program {
         let refs: Vec<Option<&Buf>> = owned.iter().map(Option::as_ref).collect();
         let calls = match (&on_device, domain) {
             (Some(c), _) => Calls::Counted(&c.counter, c.room),
-            (None, Domain::Items { .. }) => Calls::Items(count),
+            (None, Domain::Items { .. } | Domain::Grid { .. }) => Calls::Items(count),
             (None, Domain::Once) => Calls::Once,
             (None, _) => Calls::Pixels(rows),
         };

@@ -1,0 +1,13 @@
+# A column march: the world's top surface as a heightfield, marched once per screen column,
+# then the spine's shading. The camera is level, looking down by lens shift (exact). Its
+# reference: columns-reference.graph.
+node cam = pinhole_camera ty=20 shift=-0.8
+node world = test_world
+node surface = top_surface
+node march = column_march
+node shade = face_shade
+edge world.changes -> surface.changes
+edge cam.camera -> march.camera
+edge surface.heightfield -> march.heightfield
+edge march.hits -> shade.hits
+output image = shade.colour

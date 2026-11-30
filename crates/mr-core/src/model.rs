@@ -158,7 +158,7 @@ impl Knobs {
 }
 
 /// What one call of a function covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Domain {
     /// Once per frame.
     Once,
@@ -166,10 +166,25 @@ pub enum Domain {
     Screen,
     /// Once per item of the set an input carries (its index).
     Items { input: usize },
+    /// Once per index of a grid whose size the frame decides (`extent`, e.g. one per column of
+    /// the screen). Calls are told their index and the grid's size.
+    Grid { extent: fn(Screen) -> usize },
     /// Called with any argument by whoever reads the output (a ray, a cell). In the dynamic
     /// form the node hands over, once per frame, a value whose functions readers call.
     Open,
 }
+
+impl PartialEq for Domain {
+    fn eq(&self, other: &Domain) -> bool {
+        match (self, other) {
+            (Domain::Items { input: a }, Domain::Items { input: b }) => a == b,
+            (Domain::Grid { extent: a }, Domain::Grid { extent: b }) => std::ptr::fn_addr_eq(*a, *b),
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
+impl Eq for Domain {}
 
 /// How a function reads one of its inputs or the node's own state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +225,9 @@ pub enum Combine {
     /// Each value comes with a distance; the nearest wins (ties: any of them). An index
     /// nothing lands on holds what the function states as empty.
     Nearest,
+    /// Each index is written at most once (by one call, once); an index nothing lands on holds
+    /// the empty value.
+    Unique,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -12,13 +12,15 @@ struct Pinhole {
     up: Vec3,
     /// tan(fov / 2).
     half: f32,
+    /// Lens shift: the image moved up by this many half-heights.
+    shift: f32,
 }
 
 impl Camera for Pinhole {
     fn ray(&self, px: [u32; 2], screen: Screen) -> Ray {
         let aspect = screen.w as f32 / screen.h as f32;
         let u = ((px[0] as f32 + 0.5) / screen.w as f32 * 2.0 - 1.0) * self.half * aspect;
-        let v = (1.0 - (px[1] as f32 + 0.5) / screen.h as f32 * 2.0) * self.half;
+        let v = (1.0 - (px[1] as f32 + 0.5) / screen.h as f32 * 2.0 + self.shift) * self.half;
         let dir = math::add(self.forward, math::add(math::scale(self.right, u), math::scale(self.up, v)));
         Ray { origin: self.eye, dir: math::normalize(dir) }
     }
@@ -35,7 +37,7 @@ impl Camera for Pinhole {
             }
             // Inverse of `ray`: the pixel whose centre's ray passes through `p`.
             let x = (math::dot(d, self.right) / z / (self.half * aspect) + 1.0) / 2.0 * w - 0.5;
-            let y = (1.0 - math::dot(d, self.up) / z / self.half) / 2.0 * h - 0.5;
+            let y = (1.0 + self.shift - math::dot(d, self.up) / z / self.half) / 2.0 * h - 0.5;
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
         }
         // A pixel of margin on each side for rounding.
@@ -44,9 +46,9 @@ impl Camera for Pinhole {
     }
 }
 
-/// The same, in WGSL; its one binding holds eye, forward, right, up and tan(fov / 2).
+/// The same, in WGSL; its one binding holds eye, forward, right, up, tan(fov / 2) and the shift.
 const WGSL: &str = "
-@group(0) @binding($bind.0) var<storage, read_write> $self.p: array<f32, 13>;
+@group(0) @binding($bind.0) var<storage, read_write> $self.p: array<f32, 14>;
 fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
     let forward = vec3<f32>($self.p[3], $self.p[4], $self.p[5]);
@@ -55,7 +57,7 @@ fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let half = $self.p[12];
     let aspect = f32(screen.x) / f32(screen.y);
     let u = ((f32(px.x) + 0.5) / f32(screen.x) * 2.0 - 1.0) * half * aspect;
-    let v = (1.0 - (f32(px.y) + 0.5) / f32(screen.y) * 2.0) * half;
+    let v = (1.0 - (f32(px.y) + 0.5) / f32(screen.y) * 2.0 + $self.p[13]) * half;
     let dir = forward + (right * u + up * v);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
 }
@@ -78,7 +80,7 @@ fn $self.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
             return vec4<u32>(0u, 0u, screen);
         }
         let x = (dot(d, right) / z / (half * aspect) + 1.0) / 2.0 * size.x - 0.5;
-        let y = (1.0 - dot(d, up) / z / half) / 2.0 * size.y - 0.5;
+        let y = (1.0 + $self.p[13] - dot(d, up) / z / half) / 2.0 * size.y - 0.5;
         a = min(a, vec2<f32>(x, y));
         b = max(b, vec2<f32>(x, y));
     }
@@ -98,7 +100,7 @@ impl DynNode for Node {
     fn words(&self) -> Vec<Vec<u32>> {
         let p = &self.0;
         let floats = [p.eye, p.forward, p.right, p.up].concat();
-        vec![floats.iter().chain([&p.half]).map(|f| f.to_bits()).collect()]
+        vec![floats.iter().chain([&p.half, &p.shift]).map(|f| f.to_bits()).collect()]
     }
 }
 
@@ -109,13 +111,14 @@ fn new(k: &Knobs) -> Box<dyn DynNode> {
     let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
     let up = math::cross(right, forward);
     let half = (k.get("fov").to_radians() as f32 / 2.0).tan();
-    Box::new(Node(Arc::new(Pinhole { eye, forward, right, up, half })))
+    let shift = k.get("shift") as f32;
+    Box::new(Node(Arc::new(Pinhole { eye, forward, right, up, half, shift })))
 }
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc };
     Component {
-        doc: "A pinhole camera looking from (x, y, z) at (tx, ty, tz); y is up.",
+        doc: "A pinhole camera looking from (x, y, z) at (tx, ty, tz), its image shifted by `shift`; y is up.",
         inputs: vec![],
         outputs: vec![camera::port("camera")],
         knobs: vec![
@@ -126,6 +129,7 @@ pub fn component() -> Component {
             knob("ty", 4.0, "target y"),
             knob("tz", 16.0, "target z"),
             knob("fov", 60.0, "vertical field of view, degrees"),
+            knob("shift", 0.0, "lens shift: the image moved up by this many half-heights (looking up or down with the eye kept level)"),
         ],
         functions: vec![FnDecl {
             name: "camera",

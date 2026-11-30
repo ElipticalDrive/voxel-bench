@@ -1,0 +1,138 @@
+//! A storage keeping the world's top surface: every (x, z) column of the world becomes one solid
+//! column from its lowest to its highest non-empty cell, of the highest cell's material. Gives
+//! it as a heightfield and as the voxel volume it fills (what a ray cast of the heightfield
+//! sees). Overhangs and holes are filled: a world without them is kept exactly.
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::edges::{
+    heightfield::{self, Column, Heightfield},
+    voxel_volume::{self, VoxelVolume},
+    world_changes,
+};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+
+/// The columns over a dense (x, z) box.
+#[derive(Default)]
+struct Surface {
+    min: [i32; 2],
+    size: [i32; 2],
+    columns: Vec<Option<Column>>,
+    /// Lowest bottom and highest top + 1 of all columns.
+    ys: [i32; 2],
+}
+
+impl Heightfield for Surface {
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        (self.min, [self.min[0] + self.size[0], self.min[1] + self.size[1]])
+    }
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        let (lx, lz) = (x - self.min[0], z - self.min[1]);
+        if lx < 0 || lz < 0 || lx >= self.size[0] || lz >= self.size[1] {
+            return None;
+        }
+        self.columns[(lz * self.size[0] + lx) as usize]
+    }
+}
+
+impl VoxelVolume for Surface {
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        let (lo, hi) = Heightfield::bounds(self);
+        ([lo[0], self.ys[0], lo[1]], [hi[0], self.ys[1], hi[1]])
+    }
+    fn material(&self, cell: [i32; 3]) -> u16 {
+        match self.column(cell[0], cell[2]) {
+            Some(c) if (c.bottom..=c.top).contains(&cell[1]) => c.material,
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Node {
+    /// Non-empty cells per (x, z), by height.
+    cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
+    surface: Arc<Surface>,
+}
+
+impl Node {
+    fn rebuild(&mut self) {
+        let mut s = Surface::default();
+        if !self.cells.is_empty() {
+            let x0 = self.cells.keys().map(|k| k[0]).min().unwrap();
+            let x1 = self.cells.keys().map(|k| k[0]).max().unwrap();
+            let z0 = self.cells.keys().map(|k| k[1]).min().unwrap();
+            let z1 = self.cells.keys().map(|k| k[1]).max().unwrap();
+            s.min = [x0, z0];
+            s.size = [x1 - x0 + 1, z1 - z0 + 1];
+            s.columns = vec![None; (s.size[0] * s.size[1]) as usize];
+            s.ys = [i32::MAX, i32::MIN];
+            for (k, ys) in &self.cells {
+                let (&bottom, _) = ys.first_key_value().unwrap();
+                let (&top, &material) = ys.last_key_value().unwrap();
+                s.ys = [s.ys[0].min(bottom), s.ys[1].max(top + 1)];
+                s.columns[((k[1] - z0) * s.size[0] + k[0] - x0) as usize] = Some(Column { bottom, top, material });
+            }
+        }
+        self.surface = Arc::new(s);
+    }
+}
+
+impl DynNode for Node {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        match f {
+            0 => {
+                let changes: &world_changes::Value = io.input(0);
+                for c in changes.iter() {
+                    let key = [c.cell[0], c.cell[2]];
+                    if c.material == 0 {
+                        if let Some(ys) = self.cells.get_mut(&key) {
+                            ys.remove(&c.cell[1]);
+                            if ys.is_empty() {
+                                self.cells.remove(&key);
+                            }
+                        }
+                    } else {
+                        self.cells.entry(key).or_default().insert(c.cell[1], c.material);
+                    }
+                }
+                if !changes.is_empty() {
+                    self.rebuild();
+                }
+            }
+            1 => io.put::<heightfield::Value>(0, self.surface.clone()),
+            _ => io.put::<voxel_volume::Value>(1, self.surface.clone()),
+        }
+    }
+}
+
+pub fn component() -> Component {
+    let open = |name, port| FnDecl {
+        name,
+        domain: Domain::Open,
+        reads: vec![Read::State],
+        writes: vec![Write::Output { port, how: Out::Callable }],
+        pure: true,
+        apis: vec!["scalar"],
+    };
+    Component {
+        doc: "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
+        inputs: vec![world_changes::port("changes")],
+        outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
+        knobs: vec![],
+        functions: vec![
+            FnDecl {
+                name: "update",
+                domain: Domain::Once,
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+                writes: vec![Write::State],
+                pure: true,
+                apis: vec!["scalar"],
+            },
+            open("heightfield", 0),
+            open("filled", 1),
+        ],
+        new: |_| Box::<Node>::default(),
+        code: vec![],
+    }
+}

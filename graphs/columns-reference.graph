@@ -1,0 +1,14 @@
+# The column march's reference: the reference walk over the voxel volume the same top surface
+# fills, with the same camera.
+node cam = pinhole_camera ty=20 shift=-0.8
+node world = test_world
+node surface = top_surface
+node walk = brute_walk
+node prim = primary
+node shade = face_shade
+edge world.changes -> surface.changes
+edge surface.filled -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+output image = shade.colour
