@@ -540,6 +540,9 @@ is checked at compile time.
   pairing, a position or a count.
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.
+- A node may refuse an input outside the region it states, while running: the refusal is a
+  failure like any other, shown with the node and its reason, and reads the same from every
+  API (owner, 2026-11-30).
 - A failed program stays failed until it is compiled anew (its state may be half-written);
   restarting it is offered (owner, 2026-11-30).
 

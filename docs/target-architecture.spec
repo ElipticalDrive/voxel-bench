@@ -651,6 +651,8 @@ L4  p  must   all g: Graph | not valid(g) <=> count(invalid(g)) > 0
 L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
 L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
               -- defined behaviour: a build that errors, a device limit, a crash
+L5a o:11-30 may  all n: Node, x | "x is an input outside region(n), met while running" => refuses(n, x) and fails(compiled(g)) and shows(System, reason(x))
+              -- a failure like any other, reading the same from every API
 L6  o:11-30 must all p: Program | fails(p) => (fails(p) unless compiled_anew(p)) and restart_offered(p)   -- its state may be half-written
 
 ## Gates and isolation
