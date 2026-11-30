@@ -99,7 +99,7 @@ hostile to other instruction sets or platforms without a technical reason.
 | **Edge type** | The contract of what an edge carries. |
 | **Graph** | Nodes and edges: the whole description of a renderer. |
 | **Device** | A slot of the run's device configuration (`cpu`, `gpu`, `gpu1`, ...). Devices are generic: a CPU and a GPU are just different devices, told apart only by the APIs each supports. |
-| **API** | The software used to speak to a device (compute, raster, ray queries; scalar, AVX2, AVX-512). |
+| **API** | The interface by which software speaks to a device's hardware (scalar code, WGSL through wgpu, AVX2, AVX-512). Rasterisation is a technique, not an API: it is a node type or a group of them, whose code uses the hardware rasteriser through an API that reaches it (user, 2026-11-29); **◇** likewise hardware ray queries. |
 | **Kernel** | A region of separate executive control, such as a coprocessor, living on one or more specific devices. The node that walks rays through a structure is called `walk`. |
 | **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. The node chooses its API, and, when its kernel has several devices, which of them it runs on. |
 | **Gate** | A simulated gap between domains, placed on an edge. A gate and a kernel are separate concepts: a kernel places control, a gate simulates a gap for data; either can exist without the other. |

@@ -1,5 +1,5 @@
-//! The GPU's machinery: a device the host opens once per process, compute pipelines built
-//! from WGSL, dispatches, and transfers.
+//! The GPU's machinery: a device the host opens once per process, compute and render
+//! pipelines built from WGSL, dispatches, draws, and transfers.
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// An opened GPU: one per process, shared by every program placed on it.
@@ -8,6 +8,8 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// Turns a count on the device into the system words and workgroups of an items run.
     counts: OnceLock<Pipeline>,
+    /// The colour target of draws, which write none of it: the frame size it has.
+    target: Mutex<Option<([u32; 2], wgpu::TextureView)>>,
 }
 
 /// The run of an items function over a count the device holds (first word of binding 0, at
@@ -83,7 +85,7 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu { device, queue, counts: OnceLock::new() })
+        Ok(Gpu { device, queue, counts: OnceLock::new(), target: Mutex::new(None) })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
@@ -120,6 +122,13 @@ impl Gpu {
     pub fn copy(&self, from: &wgpu::Buffer, to: &wgpu::Buffer, words: usize) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(from, 0, to, 0, 4 * words.max(1) as u64);
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Copies word `from_word` of `from` to word `to_word` of `to` (after the work writing it).
+    pub fn copy_word(&self, from: &wgpu::Buffer, from_word: u64, to: &wgpu::Buffer, to_word: u64) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(from, 4 * from_word, to, 4 * to_word, 4);
         self.queue.submit([enc.finish()]);
     }
 
@@ -164,6 +173,18 @@ impl Gpu {
     /// A compute pipeline from `src`, entry `main`, with bindings `0..writable.len()` (storage
     /// buffers, read-write where `writable`). Validation errors are returned, not raised.
     pub fn pipeline(&self, src: &str, writable: &[bool]) -> Result<Pipeline, String> {
+        self.build(src, writable, false)
+    }
+
+    /// A raster pipeline from `src`: compute entry `main` (run by [`Gpu::dispatch`]) and
+    /// render entries `vs` and `fs` (run by [`Gpu::draw`]: triangle lists into a target it
+    /// writes nothing to, its fragments writing storage), with bindings as [`Gpu::pipeline`]'s;
+    /// read-write ones are not seen by the vertex stage.
+    pub fn render_pipeline(&self, src: &str, writable: &[bool]) -> Result<Pipeline, String> {
+        self.build(src, writable, true)
+    }
+
+    fn build(&self, src: &str, writable: &[bool], render: bool) -> Result<Pipeline, String> {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = self
             .device
@@ -176,7 +197,11 @@ impl Gpu {
             .enumerate()
             .map(|(i, &w)| wgpu::BindGroupLayoutEntry {
                 binding: i as u32,
-                visibility: wgpu::ShaderStages::COMPUTE,
+                visibility: match (render, w) {
+                    (false, _) => wgpu::ShaderStages::COMPUTE,
+                    (true, true) => wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::FRAGMENT,
+                    (true, false) => wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX_FRAGMENT,
+                },
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: !w },
                     has_dynamic_offset: false,
@@ -198,16 +223,43 @@ impl Gpu {
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             });
-        let pipeline = self
-            .device
-            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let compute = self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let pipeline = if render {
+            Kind::Raster(compute, self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&pipeline_layout),
-                module: &module,
-                entry_point: Some("main"),
-                compilation_options: Default::default(),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: TARGET,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::empty(),
+                    })],
+                }),
+                multiview_mask: None,
                 cache: None,
-            });
+            }))
+        } else {
+            Kind::Compute(compute)
+        };
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(e.to_string());
         }
@@ -242,10 +294,11 @@ impl Gpu {
             layout: &p.layout,
             entries: &entries,
         });
+        let (Kind::Compute(pipeline) | Kind::Raster(pipeline, _)) = &p.pipeline;
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&p.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
             match groups {
                 Groups::Fixed([x, y]) => pass.dispatch_workgroups(x, y, 1),
@@ -254,6 +307,67 @@ impl Gpu {
         }
         self.queue.submit([enc.finish()]);
     }
+
+    /// Draws `instances` instances of six vertices with render pipeline `p` over a frame of
+    /// `screen` pixels, `buffers` bound in order.
+    pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], instances: Instances, screen: [u32; 2]) {
+        let Kind::Raster(_, pipeline) = &p.pipeline else { unreachable!("a raster pipeline") };
+        let entries: Vec<_> = buffers
+            .iter()
+            .enumerate()
+            .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
+            .collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &p.layout,
+            entries: &entries,
+        });
+        let mut target = self.target.lock().expect("target lock");
+        if target.as_ref().is_none_or(|(size, _)| *size != screen) {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: screen[0].max(1), height: screen[1].max(1), depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: TARGET,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            *target = Some((screen, texture.create_view(&Default::default())));
+        }
+        let view = &target.as_ref().expect("made above").1;
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            match instances {
+                Instances::Fixed(n) => pass.draw(0..6, 0..n),
+                Instances::Indirect(b) => pass.draw_indirect(b, 0),
+            }
+        }
+        self.queue.submit([enc.finish()]);
+    }
+}
+
+/// The format of the colour target draws write nothing to.
+const TARGET: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+/// How many instances a draw runs.
+pub enum Instances<'a> {
+    Fixed(u32),
+    /// As the four words of this buffer say (vertices, instances, first vertex, first
+    /// instance), written by work before.
+    Indirect(&'a wgpu::Buffer),
 }
 
 /// A storage buffer and, once it has been read back, the buffer it is read through (kept, so
@@ -270,8 +384,13 @@ impl Held {
 }
 
 pub struct Pipeline {
-    pipeline: wgpu::ComputePipeline,
+    pipeline: Kind,
     layout: wgpu::BindGroupLayout,
+}
+
+enum Kind {
+    Compute(wgpu::ComputePipeline),
+    Raster(wgpu::ComputePipeline, wgpu::RenderPipeline),
 }
 
 /// Rewrites every `$HEAD.NAME` in `src` to `resolve(HEAD, NAME)`.

@@ -82,17 +82,20 @@ fn scattered_faces_match_reference() {
     assert_matches_with(&g, "faces.graph unfused", Options { fuse: false, ..Options::default() });
 }
 
-/// The same with the raster and shading on the GPU (skipped where `gpu` cannot be opened).
+/// The same with the raster and shading on the GPU, by compute and by the hardware rasteriser
+/// (skipped where `gpu` cannot be opened).
 #[test]
 fn scattered_faces_on_the_gpu_match_reference() {
-    let g = graph("faces-gpu.graph");
-    if let Err(e) = Program::compile(&g, &mr_parts::library()) {
-        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
-        eprintln!("SKIPPED: {e:?}");
-        return;
+    for name in ["faces-gpu.graph", "faces-hardware.graph"] {
+        let g = graph(name);
+        if let Err(e) = Program::compile(&g, &mr_parts::library()) {
+            assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+            eprintln!("SKIPPED: {e:?}");
+            return;
+        }
+        assert_matches(&g, name);
+        assert_matches_with(&g, &format!("{name} unfused"), Options { fuse: false, ..Options::default() });
     }
-    assert_matches(&g, "faces-gpu.graph");
-    assert_matches_with(&g, "faces-gpu.graph unfused", Options { fuse: false, ..Options::default() });
 }
 
 #[test]
@@ -114,7 +117,8 @@ fn every_storage_and_walk_that_fits_matches_reference() {
 }
 
 /// Every placement of the nodes of the spine and of the faces graph in the default kernel and a
-/// kernel on the device `gpu`, with every storage that fits a node `store`: each valid one
+/// kernel on the device `gpu`, with every component that fits a node `store` or `raster` (in
+/// either kernel): each valid one
 /// matches the reference; an invalid one may only lack code for its back end, carry a type with
 /// no stored form across back ends, or ask for what a back end does not run yet. Skipped,
 /// saying so, where that device cannot be opened.
@@ -131,16 +135,20 @@ fn every_placement_matches_reference() {
         base.kernels.push(("gpu".into(), vec!["gpu".into()]));
         let n = base.nodes.len();
         let (mut valid, mut lacking) = (0, 0);
-        let variants: Vec<Graph> = match base.nodes.iter().position(|n| n.id == "store") {
-            Some(store) => lib
+        let variants: Vec<Graph> = match base.nodes.iter().position(|n| n.id == "store" || n.id == "raster") {
+            Some(at) => lib
                 .components
                 .iter()
                 .map(|(c, _)| {
                     let mut g = base.clone();
-                    g.nodes[store].component = c.to_string();
+                    g.nodes[at].component = c.to_string();
                     g
                 })
-                .filter(|g| Program::compile(g, &lib).is_ok())
+                .filter(|g| {
+                    let mut on_gpu = g.clone();
+                    on_gpu.nodes[at].kernel = Some("gpu".into());
+                    Program::compile(g, &lib).is_ok() || Program::compile(&on_gpu, &lib).is_ok()
+                })
                 .collect(),
             None => vec![base],
         };
@@ -164,7 +172,7 @@ fn every_placement_matches_reference() {
                     lacking += 1;
                     for e in errs {
                         assert!(
-                            e.reason.contains("has no `wgsl` code")
+                            (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
                                 || e.reason.contains("has no stored form to cross")
                                 || e.reason.starts_with("not yet"),
                             "{name} on the GPU: {on_gpu:?}: {e}"
@@ -221,7 +229,7 @@ fn nodes_split_across_devices_match_reference() {
                     for e in errs {
                         assert!(
                             e.reason.starts_with("is split across devices, and")
-                                || e.reason.contains("has no `wgsl` code")
+                                || (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
                                 || e.reason.contains("has no stored form")
                                 || e.reason.starts_with("not yet"),
                             "{c} as store: {what:?}: {e}"

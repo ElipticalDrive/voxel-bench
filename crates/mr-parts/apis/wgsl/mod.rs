@@ -1,4 +1,5 @@
-//! WGSL compute through wgpu, on a GPU (or anything wgpu opens). Values are words in storage
+//! WGSL through wgpu, on a GPU (or anything wgpu opens): compute, and the hardware rasteriser
+//! for code given in the raster form below. Values are words in storage
 //! buffers; a component's code is WGSL text ([`mr_core::Component::code`]); open functions are
 //! compiled into their callers; code cannot allocate while it runs.
 //!
@@ -34,7 +35,14 @@
 //! the input is not connected); `E` is its output's element. An items function `NAME` is
 //! `fn $self.NAME(i: u32, count: u32, screen: vec2<u32>, ...)`: the item's index, the number of
 //! items and the frame size, then one argument per input it reads at its own index (the item's
-//! element); it writes the node's state and emits items, or scatters. A once function `NAME` is `fn $self.NAME()`, run by one invocation;
+//! element); it writes the node's state and emits items, or scatters. An items function may
+//! instead be given in the raster form, which draws each item on the hardware rasteriser:
+//! `fn $self.NAME_cover(i: u32, count: u32, screen: vec2<u32>, ...) -> vec4<u32>` gives the
+//! pixels the item covers (`x0, y0, x1, y1`, the last two excluded) and
+//! `fn $self.NAME_at(i: u32, count: u32, screen: vec2<u32>, ..., px: vec2<u32>)` runs once per
+//! pixel covered, for every item in parallel (arguments as for `NAME`, then the pixel). The
+//! covers are computed first, then the items drawn over them.
+//! A once function `NAME` is `fn $self.NAME()`, run by one invocation;
 //! it reads no stored input, writes state and emits. An open function has the name and
 //! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
 //! the types its nodes' ports carry.
@@ -43,7 +51,7 @@ mod gpu;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpu::{Gpu, Groups, Held, Pipeline};
+use gpu::{Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Combine, Domain, Invalid, Out,
     Plan, Port, Reach, Read, Screen, Write,
@@ -73,6 +81,9 @@ struct Wgsl(Arc<Gpu>);
 struct Shader {
     pipeline: Pipeline,
     scatter: Option<Scatter>,
+    /// Drawn on the rasteriser (the raster form): the bindings of the covers, four words per
+    /// item, which the back end fills (written, then read by the vertex stage).
+    raster: Option<[usize; 2]>,
 }
 
 /// The bindings of a scatter: the output grid (with its element's words) and those the back
@@ -128,19 +139,25 @@ impl Backend for Wgsl {
     }
 
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        let (src, binds, scatter) = shader(plan, n, f)?;
+        let (src, binds, scatter, raster) = shader(plan, n, f)?;
         let writable: Vec<bool> = binds
             .iter()
             .enumerate()
             .map(|(i, b)| {
                 matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_))
                     || scatter.is_some_and(|s| i == s.keys || i == s.win)
+                    || raster.is_some_and(|r| i == r[0])
             })
             .collect();
-        let pipeline = self.0.pipeline(&src, &writable).map_err(|e| {
+        let pipeline = if raster.is_some() {
+            self.0.render_pipeline(&src, &writable)
+        } else {
+            self.0.pipeline(&src, &writable)
+        };
+        let pipeline = pipeline.map_err(|e| {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
         })?;
-        Ok((Box::new(Shader { pipeline, scatter }), binds))
+        Ok((Box::new(Shader { pipeline, scatter, raster }), binds))
     }
 
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
@@ -179,9 +196,52 @@ impl Backend for Wgsl {
                 Err(b) => Groups::Indirect(b),
             }
         }
+        // Drawn: the covers computed (a buffer of four words per item, the most items the run
+        // can have), then one instance per item, as many as the system words' first word says.
+        let covers = shader.raster.map(|_| {
+            let most = match calls {
+                Calls::Items(count) | Calls::Counted(_, count) => count,
+                _ => unreachable!("only items functions are drawn"),
+            };
+            self.0.output(4 * most)
+        });
+        let instances = shader.raster.map(|_| match calls {
+            Calls::Items(count) => Ok(count as u32),
+            _ => {
+                let args = self.0.upload(&[6, 0, 0, 0]);
+                self.0.copy_word(&sys, 0, &args, 1);
+                Err(args)
+            }
+        });
+        // A drawn function's covers are written by the first pass's compute entry and read
+        // by the draws; each sees a spare buffer in place of the other binding of them (one
+        // buffer cannot be bound both writable and read in one pass).
+        let spare = covers.as_ref().map(|_| self.0.output(4));
+        let covers_done = std::cell::Cell::new(false);
+        let go = |refs: Vec<&wgpu::Buffer>| {
+            let (Some(n), Some([w, r]), Some(spare)) = (&instances, shader.raster, &spare) else {
+                return self.0.dispatch(&shader.pipeline, &refs, groups(&run_groups));
+            };
+            let with = |k: usize| {
+                let mut refs = refs.clone();
+                refs[k] = spare;
+                refs
+            };
+            if !covers_done.replace(true) {
+                self.0.dispatch(&shader.pipeline, &with(r), groups(&run_groups));
+            }
+            let size = [screen.w, screen.h];
+            match n {
+                Ok(n) => self.0.draw(&shader.pipeline, &with(w), Instances::Fixed(*n), size),
+                Err(args) => self.0.draw(&shader.pipeline, &with(w), Instances::Indirect(args), size),
+            }
+        };
+        let sys_or = |i: usize| match &covers {
+            Some(c) if shader.raster.is_some_and(|r| r.contains(&i)) => c,
+            _ => &sys,
+        };
         let Some(s) = shader.scatter else {
-            let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
-            return self.0.dispatch(&shader.pipeline, &refs, groups(&run_groups));
+            return go(binds.iter().enumerate().map(|(i, b)| b.map_or(sys_or(i), buffer)).collect());
         };
         // A scatter: the grid emptied, then three passes (nearest distance, lowest item among
         // the nearest, write) over fresh, zeroed words of the grid's size.
@@ -199,10 +259,10 @@ impl Backend for Wgsl {
                     None if i == s.pass => &pass_buf,
                     None if i == s.keys => &keys,
                     None if i == s.win => &win,
-                    None => &sys,
+                    None => sys_or(i),
                 })
                 .collect();
-            self.0.dispatch(&shader.pipeline, &refs, groups(&run_groups));
+            go(refs);
         }
     }
 
@@ -283,10 +343,13 @@ fn own_reads(
     args
 }
 
+/// A shader's source, its bindings, where a scatter's are and, if drawn, its covers' two.
+type Assembled = (String, Vec<Bind>, Option<Scatter>, Option<[usize; 2]>);
+
 /// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
 /// compiled in, around a generated entry over its domain. Returns it with its bindings and,
-/// for a scatter, where the scatter's are.
-fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>, Option<Scatter>), Invalid> {
+/// for a scatter, where the scatter's are, and, if drawn (the raster form), its covers'.
+fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     let (nodes, writer, ports) = (&plan.nodes, &plan.writer, &plan.ports);
     let mut binds = vec![];
     let mut decls: Vec<&str> = vec![];
@@ -485,9 +548,50 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>, Option<
             decl.name
         );
         let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-        return Ok((src, binds, None));
+        return Ok((src, binds, None, None));
     }
     let items = matches!(decl.domain, Domain::Items { .. });
+    let raster = items
+        && nodes[n].decl.code(API).is_some_and(|c| c.contains(&format!("$self.{}_cover", decl.name)));
+    if raster {
+        // The covers computed by a compute entry (one call per item, workgroups as below),
+        // then one instance of two triangles per item over its cover; each fragment is a call
+        // at its pixel. `sys_screen` as below.
+        let r = bind(Bind::System, &mut binds);
+        let rr = bind(Bind::System, &mut binds);
+        let item = if scatter.is_some() { "sys_item = i;\n    " } else { "" };
+        let name = decl.name;
+        entry += &format!(
+            "@group(0) @binding({r}) var<storage, read_write> sys_covers: array<vec4<u32>>;\n\
+             @group(0) @binding({rr}) var<storage, read> sys_covered: array<vec4<u32>>;\n\
+             @compute @workgroup_size(64)\n\
+             fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
+             \x20   let i = g.y * sys_screen.y + g.x;\n\
+             \x20   if (i >= sys_screen.x) {{ return; }}\n\
+             \x20   sys_covers[i] = n{n}_{name}_cover(i, sys_screen.x, sys_screen.zw{args});\n\
+             }}\n\
+             struct SysCover {{ @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) i: u32 }}\n\
+             @vertex\n\
+             fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SysCover {{\n\
+             \x20   let screen = sys_screen.zw;\n\
+             \x20   let r = sys_covered[i];\n\
+             \x20   let x = select(r.x, r.z, v == 1u || v == 4u || v == 5u);\n\
+             \x20   let y = select(r.y, r.w, v == 2u || v == 3u || v == 5u);\n\
+             \x20   var o: SysCover;\n\
+             \x20   o.i = i;\n\
+             \x20   o.pos = vec4<f32>(2.0 * f32(x) / f32(screen.x) - 1.0, 1.0 - 2.0 * f32(y) / f32(screen.y), 0.0, 1.0);\n\
+             \x20   if (r.x >= r.z || r.y >= r.w) {{ o.pos = vec4<f32>(0.0); }}\n\
+             \x20   return o;\n\
+             }}\n\
+             @fragment\n\
+             fn fs(c: SysCover) {{\n\
+             \x20   let i = c.i;\n\
+             \x20   {item}n{n}_{name}_at(i, sys_screen.x, sys_screen.zw{args}, vec2<u32>(c.pos.xy));\n\
+             }}\n"
+        );
+        let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+        return Ok((src, binds, scatter, Some([r, rr])));
+    }
     if items {
         // `sys_screen` holds the number of items, the calls per row of workgroups and the
         // frame size.
@@ -503,7 +607,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>, Option<
             decl.name
         );
         let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-        return Ok((src, binds, scatter));
+        return Ok((src, binds, scatter, None));
     }
     let Write::Output { port, .. } = decl.writes[0] else {
         unreachable!("placement checked")
@@ -524,5 +628,5 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>, Option<
         decl.name
     );
     let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-    Ok((src, binds, None))
+    Ok((src, binds, None, None))
 }
