@@ -6,14 +6,26 @@
 //! (each value in one frame), an empty world before the first; on the CPU, the GPU and across.
 //! A slow producer never holds the frame up; a producer that crashes fails the program, naming
 //! its node; a knob of a producer's node is changed on its thread; a producer joined to the
-//! graph's outputs is refused. Graphs are configured only by node ids; no component is named.
+//! graph's outputs is refused.
+//!
+//! A producer takes asynchronous edges as the frame does: with a planted node `relay` between
+//! the world source and its reader (taking what the reader takes, giving what the source gives),
+//! every pair of edges marked asynchronous is refused or streams, and the pair through the relay
+//! streams, the relay's producer reading the world's: each frame shows the world as the plain
+//! graph did after some number of the source's values, never fewer than before and never more
+//! than have arrived, an empty world before the first. The world's producer crashing fails the
+//! program naming its node, through the relay's; its knob reaches it; a cycle of producers
+//! through asynchronous edges only is refused saying so. Graphs are configured only by node
+//! ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use mr_core::graph::{End, NodeSpec};
 use mr_core::{
-    Builds, Component, DynNode, EdgeHow, Graph, Image, Io, Library, Options, Program, Screen,
+    Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Image, Io, Library,
+    Options, Out, Port, Program, Read, Role, Screen, Stored, Write,
 };
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -279,6 +291,250 @@ fn a_producer_joined_to_the_outputs_is_refused() {
     assert!(
         e.iter()
             .any(|e| e.reason.contains("joined to the graph's outputs")),
+        "{e:?}"
+    );
+}
+
+/// The planted relay's ports: what it takes, what it gives and how it writes it; the native
+/// APIs running it.
+type RelayPorts = (Port, Port, Out, Vec<&'static str>);
+static RELAY: Mutex<Option<RelayPorts>> = Mutex::new(None);
+
+/// Hands on what it takes, through the value's stored form.
+struct Relay(Stored);
+
+impl DynNode for Relay {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let words = (self.0.upload)(io.value(0).expect("the relay's input is connected"));
+        io.put_value(0, (self.0.download)(&words, io.screen, None));
+    }
+}
+
+fn relay() -> Component {
+    let (input, output, how, apis) = RELAY.lock().unwrap().clone().expect("the relay's ports");
+    Component {
+        doc: "Hands on what it takes.",
+        inputs: vec![input],
+        outputs: vec![output],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "relay",
+            domain: Domain::Once,
+            reads: vec![Read::Input {
+                input: 0,
+                how: Access::AtOwn,
+            }],
+            writes: vec![Write::Output { port: 0, how }],
+            pure: true,
+            apis,
+        }],
+        new: |_| {
+            let (_, output, ..) = RELAY.lock().unwrap().clone().expect("the relay's ports");
+            Box::new(Relay(output.stored.expect("a stored form")))
+        },
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+/// `g` with a node `relay` between node `world` and the input it feeds, `lib` with the relay;
+/// the world's edge and the relay's two edges are given back.
+fn relayed(g: &Graph, lib: &mut Library) -> (Graph, usize, [usize; 2]) {
+    let k = g.edges.iter().position(|e| e.from.node == "world").unwrap();
+    let e = &g.edges[k];
+    let component = |id: &str| {
+        let c = &g.nodes.iter().find(|n| n.id == id).unwrap().component;
+        (lib.components.iter().find(|(n, _)| n == c).unwrap().1)()
+    };
+    let (source, reader) = (component(&e.from.node), component(&e.to.node));
+    let out = source.outputs.iter().position(|p| p.name == e.from.port).unwrap();
+    let how = source
+        .functions
+        .iter()
+        .find_map(|f| {
+            f.writes.iter().find_map(|w| match w {
+                Write::Output { port, how } if *port == out => Some(*how),
+                _ => None,
+            })
+        })
+        .unwrap();
+    let input = reader.inputs.iter().find(|p| p.name == e.to.port).unwrap().clone();
+    let (taken, given) = (input.name, source.outputs[out].name);
+    let native = lib
+        .apis
+        .iter()
+        .filter(|(_, a)| a.facts.native)
+        .map(|(n, _)| *n)
+        .collect();
+    *RELAY.lock().unwrap() = Some((input, source.outputs[out].clone(), how, native));
+    if !lib.components.iter().any(|(n, _)| *n == "relay") {
+        lib.components.push(("relay", relay));
+    }
+    let mut r = g.clone();
+    r.nodes.push(NodeSpec {
+        id: "relay".into(),
+        component: "relay".into(),
+        knobs: vec![],
+        kernel: None,
+        api: None,
+        on: vec![],
+    });
+    let mut to_relay = e.clone();
+    to_relay.to = End {
+        node: "relay".into(),
+        port: taken.into(),
+    };
+    r.edges[k].from = End {
+        node: "relay".into(),
+        port: given.into(),
+    };
+    r.edges.push(to_relay);
+    let last = r.edges.len() - 1;
+    (r, k, [last, k])
+}
+
+#[test]
+fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
+    let _serial = serial();
+    for name in NAMES {
+        let g = graph(name);
+        let mut lib = mr_parts::library();
+        let Some(plain) = compile(&g, &lib) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        let mut plain = plain.unwrap();
+        // Values shown by the same image (edits out of sight) leave which ones arrived open: as
+        // many as may have arrived are kept.
+        let plain: Vec<Image> = (0..2 * VALUES).map(|_| image(&mut plain)).collect();
+        let (r, world, _) = relayed(&g, &mut lib);
+        let mut late = g.clone();
+        late.edges[world].late = true;
+        late.edges[world].fuse = None;
+        let empty = image(&mut compile(&late, &lib).unwrap().unwrap());
+        let mut streamed = 0;
+        for a in 0..r.edges.len() {
+            for b in a + 1..r.edges.len() {
+                let shown = |k: usize| format!("{} -> {}", r.edges[k].from, r.edges[k].to);
+                let pair = format!("{} and {}", shown(a), shown(b));
+                let mut with = r.clone();
+                for k in [a, b] {
+                    with.edges[k].asynchronous = true;
+                    with.edges[k].fuse = None;
+                }
+                let mut p = match compile(&with, &lib).unwrap() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        assert!(
+                            e.iter().all(|e| e
+                                .reason
+                                .contains("does not take an asynchronous edge")
+                                || e.reason.starts_with("not yet")),
+                            "{name}, {pair} async: {e:?}"
+                        );
+                        continue;
+                    }
+                };
+                for k in [a, b] {
+                    let edge = shown(k);
+                    let e = p.edges().iter().find(|e| e.edge == edge).unwrap();
+                    assert_eq!(e.how, EdgeHow::Asynchronous, "{name}, {edge}");
+                }
+                // The source's values the frame shows: never fewer than before, never more
+                // than the relay took.
+                let (mut shows, mut frames) = (0, 0);
+                let start = Instant::now();
+                while shows < VALUES as usize {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(60),
+                        "{name}, {pair}: values stopped arriving"
+                    );
+                    let got = image(&mut p);
+                    let most = (arrived(&p) as usize).min(plain.len());
+                    shows = (shows..=most)
+                        .find(|&m| got.rgb == if m == 0 { &empty } else { &plain[m - 1] }.rgb)
+                        .unwrap_or_else(|| {
+                            panic!("{name}, {pair}: frame {frames} shows none of {shows}..={most} values")
+                        });
+                    frames += 1;
+                }
+                println!("{name}, {pair}: {VALUES} values in {frames} frames");
+                streamed += 1;
+            }
+        }
+        assert!(streamed > 0, "{name}: no pair streams");
+    }
+}
+
+/// wrapped_spine with the relay between its world source and the reader, both edges
+/// asynchronous: the world's producer read by the relay's.
+fn wrapped_relayed_spine() -> (Graph, Library) {
+    let (g, mut lib) = wrapped_spine();
+    let mut plain = g.clone();
+    for e in &mut plain.edges {
+        e.asynchronous = false;
+    }
+    let (mut r, _, pair) = relayed(&plain, &mut lib);
+    for k in pair {
+        r.edges[k].asynchronous = true;
+        r.edges[k].fuse = None;
+    }
+    (r, lib)
+}
+
+#[test]
+fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
+    let _serial = serial();
+    DELAY.store(0, Ordering::SeqCst);
+    ARMED.store(false, Ordering::SeqCst);
+    let (g, lib) = wrapped_relayed_spine();
+    let mut p = compile(&g, &lib).unwrap().unwrap();
+    let until = |p: &mut Program, n: u64| {
+        let start = Instant::now();
+        while arrived(p) < n {
+            p.frame(SCREEN).unwrap();
+            assert!(start.elapsed() < Duration::from_secs(30), "values stopped arriving");
+        }
+        image(p)
+    };
+    until(&mut p, 2);
+    assert!(p.set_knob("world", "nothing", 1.0).is_err());
+    // No edits from the next value on: once those reached the frame, it stays the same.
+    p.set_knob("world", "edits", 0.0).unwrap();
+    let n = arrived(&p);
+    let settled = until(&mut p, n + 3);
+    assert!(until(&mut p, n + 6).rgb == settled.rgb, "the knob did not reach the world");
+    ARMED.store(true, Ordering::SeqCst);
+    let start = Instant::now();
+    let failure = loop {
+        match p.frame(SCREEN) {
+            Ok(_) => assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "the crash was not shown"
+            ),
+            Err(f) => break f,
+        }
+    };
+    ARMED.store(false, Ordering::SeqCst);
+    assert!(failure.at.starts_with("world."), "{failure}");
+    assert!(failure.reason.contains("injected crash"), "{failure}");
+    assert_eq!(p.frame(SCREEN).unwrap_err(), failure);
+}
+
+#[test]
+fn a_cycle_of_producers_through_asynchronous_edges_only_is_refused() {
+    let _serial = serial();
+    let mut lib = mr_parts::library();
+    let (mut g, world, [to_relay, _]) = relayed(&graph("spine.graph"), &mut lib);
+    // The relay reads what it gives, and the frame reads it too.
+    g.edges[to_relay].from = g.edges[world].from.clone();
+    for e in &mut g.edges {
+        e.asynchronous = e.from.node == "relay";
+    }
+    let e = compile(&g, &lib).unwrap().err().expect("refused");
+    assert!(
+        e.iter().any(|e| e.reason.starts_with("not yet: a cycle of producers")),
         "{e:?}"
     );
 }

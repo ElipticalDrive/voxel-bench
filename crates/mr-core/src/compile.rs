@@ -43,8 +43,9 @@
 //! Asynchronous edges: an edge marked `async` hands its input each value its producer (the
 //! part of the graph joined to its source by other edges, run as a program of its own on a
 //! thread of its own) finished, in one frame each, oldest first, and the empty value of its
-//! type in a frame in which none arrived; the frame never waits for it. The input must declare
-//! it takes one. See the `asynchronous` module.
+//! type in a frame in which none arrived; the frame never waits for it. A producer takes
+//! asynchronous edges as the frame does, one value a run of its program. The input must
+//! declare it takes one. See the `asynchronous` module.
 //!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
@@ -52,7 +53,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    asynchronous::{self, Arrival, Producer},
+    asynchronous::{self, Arrival, Feed, Producer},
     DynNode, Group, Io, Knobs, Library, Screen, Value,
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
     graph::{End, Graph},
@@ -288,8 +289,10 @@ pub struct Program {
     /// The screen of the last frame, whose values late slots carry.
     late_screen: Option<Screen>,
     /// The parts of the graph producing values for asynchronous edges, each on a thread of
-    /// its own.
+    /// its own, at any depth: owned by the program holding the frame.
     producers: Vec<Producer>,
+    /// The producers whose values this program's arriving nodes hand on.
+    feeds: Vec<Feed>,
 }
 
 /// A program dropped while its fused form is being built waits for the build: a build left
@@ -568,7 +571,7 @@ impl Program {
         })
     }
 
-    fn compile_unguarded(
+    pub(crate) fn compile_unguarded(
         graph: &Graph,
         lib: &Library,
         options: Options,
@@ -1012,6 +1015,7 @@ impl Program {
             failed: None,
             late_screen: None,
             producers: vec![],
+            feeds: asynchronous::feeds(arrivals),
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
@@ -1234,13 +1238,13 @@ impl Program {
         })
     }
 
-    /// Gives every producer of asynchronous edges the frame's size; a producer that failed
-    /// fails the program with its failure.
+    /// Gives every producer this program reads the size it runs at; a producer that failed
+    /// fails the program with its failure. The frame and a producer reading producers alike.
     fn feed_producers(&mut self, screen: Screen) {
         if self.failed.is_some() {
             return;
         }
-        self.failed = self.producers.iter().find_map(|p| p.frame(screen));
+        self.failed = self.feeds.iter().find_map(|f| f.frame(screen));
     }
 
     /// Per source node of an asynchronous edge, how many of its values have arrived in frames
