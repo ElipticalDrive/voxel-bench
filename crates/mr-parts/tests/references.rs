@@ -5,12 +5,8 @@ use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
-use std::sync::Arc;
-
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, Knobs, Library, Out, Ray, Region, Role, Screen, Write};
-use mr_parts::edges::camera::{self, Camera};
-use mr_parts::edges::tiles::{self, Tile};
-use mr_parts::edges::world_changes::{self, Change};
+use mr_core::known::Expect;
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, Knobs, Library, Out, Port, Region, Role, Write};
 
 /// The library's references (sources' contracts among them), found by role.
 fn references(lib: &Library) -> Vec<&'static str> {
@@ -336,73 +332,82 @@ fn a_planted_region_is_respected() {
     }
 }
 
-/// A camera source breaking the camera's contract: the ray through the top left pixel has a
-/// NaN origin.
-struct BrokenCamera;
+/// The contract whose breaching known answer a planted source gives: its name and the case.
+static BREACHING: Mutex<Option<(&'static str, usize)>> = Mutex::new(None);
 
-impl Camera for BrokenCamera {
-    fn ray(&self, px: [u32; 2], _: Screen) -> Ray {
-        Ray { origin: if px == [0, 0] { [f32::NAN; 3] } else { [0.0; 3] }, dir: [0.0, 0.0, 1.0] }
-    }
-}
-
-struct Source(fn(&mut Io));
+/// A planted source: each frame its outputs are the inputs of the planted contract's case.
+struct Source;
 
 impl DynNode for Source {
     fn call(&mut self, _: usize, io: &mut Io) {
-        (self.0)(io);
+        let (name, case) = BREACHING.lock().unwrap().expect("a contract");
+        let mut cases = (mr_parts::library().component(name).unwrap().known)();
+        for (i, v) in std::mem::take(&mut cases[case].frames[0].inputs).into_iter().enumerate() {
+            io.put_value(i, v.expect("a value per input"));
+        }
     }
 }
 
-/// A source of one output `port` (scalar code only) whose node `put`s its value each frame.
-fn source(port: mr_core::Port, open: bool, value: fn(&mut Io)) -> Component {
-    static VALUE: Mutex<Option<fn(&mut Io)>> = Mutex::new(None);
-    *VALUE.lock().unwrap() = Some(value);
-    let how = if open { Out::Callable } else { Out::Emit };
+/// A source (code in the library's first native API only) of the planted contract's input
+/// types, giving its case's inputs.
+fn breaking() -> Component {
+    let (name, _) = BREACHING.lock().unwrap().expect("a contract");
+    let lib = mr_parts::library();
+    let native = lib.apis.iter().find(|(_, d)| d.facts.native).expect("a native API").0;
+    let contract = lib.component(name).unwrap();
+    let functions = (0..contract.inputs.len())
+        .map(|p| {
+            let port = &contract.inputs[p];
+            let (domain, how) = match port.stored {
+                None => (Domain::Open, Out::Callable),
+                Some(s) if s.grid.is_some() => (Domain::Once, Out::One),
+                Some(_) => (Domain::Once, Out::Emit),
+            };
+            FnDecl { name: "out", domain, reads: vec![], writes: vec![Write::Output { port: p, how }], pure: true, apis: vec![native] }
+        })
+        .collect();
     Component {
         doc: "a planted source",
         inputs: vec![],
-        outputs: vec![port],
+        outputs: contract.inputs.iter().map(|p| Port { within: vec![], ..p.clone() }).collect(),
         knobs: vec![],
-        functions: vec![FnDecl { name: "out", domain: if open { Domain::Open } else { Domain::Once }, reads: vec![], writes: vec![Write::Output { port: 0, how }], pure: true, apis: vec!["scalar"] }],
-        new: |_| Box::new(Source(VALUE.lock().unwrap().expect("a value"))),
+        functions,
+        new: |_| Box::new(Source),
         code: vec![],
         role: Role::Technique,
         known: mr_core::known::none,
     }
 }
 
-fn broken_camera() -> Component {
-    source(camera::port("camera"), true, |io| io.put::<camera::Value>(0, Arc::new(BrokenCamera)))
-}
-
-/// A world-change source breaking the contract: a cell twice in one frame's set.
-fn broken_changes() -> Component {
-    source(world_changes::port("changes"), false, |io| {
-        let change = |x, material| Change { cell: [x, 0, 0], material };
-        io.put::<world_changes::Value>(0, Arc::new(vec![change(0, 1), change(1, 2), change(0, 3)]));
-    })
-}
-
-/// A tile source breaking the contract: an empty tile among two.
-fn broken_tiles() -> Component {
-    source(tiles::port("tiles"), false, |io| io.put::<tiles::Value>(0, Arc::new(vec![Tile { x0: 0, y0: 0, x1: 2, y1: 2 }, Tile { x0: 2, y0: 0, x1: 2, y1: 2 }])))
-}
-
-/// A planted contract breach of a source is caught: each source wrapped to break its edge
-/// type's contract scores below 100 % against its contract reference, the breach named.
+/// A planted contract breach of a source is caught: for every contract of the library, a
+/// source giving the inputs of its first known answer that expects a breach (on that case's
+/// screen) scores below 100 % against it, counted as breaches.
 #[test]
 fn a_planted_contract_breach_is_caught() {
-    let sampling = Sampling { seeds: vec![1], frames: 2, ..Sampling::default() };
-    for (make, breach) in [(broken_camera as fn() -> Component, "origin not finite"), (broken_changes, "cell repeated"), (broken_tiles, "empty tile")] {
-        let mut lib = mr_parts::library();
-        lib.components.push(("broken", make));
-        let scores = check(&lib, "broken", &sampling);
-        assert!(scores.iter().any(|s| s.outcome.is_ok()), "{:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
+    let lib = mr_parts::library();
+    let contracts: Vec<&str> = lib.components.iter().filter(|(_, c)| c().role == Role::Contract).map(|(n, _)| *n).collect();
+    assert!(!contracts.is_empty(), "no contract in the library");
+    for name in contracts {
+        let c = lib.component(name).unwrap();
+        let cases = (c.known)();
+        let breaching = |k: &Known| {
+            k.frames[0].expect.iter().zip(&c.outputs).any(|(e, port)| match (e, port.stored) {
+                (Some(Expect::Stored(v)), Some(s)) => (s.upload)(v).iter().any(|w| *w != 0),
+                _ => false,
+            })
+        };
+        let case = cases.iter().position(breaching).unwrap_or_else(|| panic!("{name}: no known answer expects a breach"));
+        *BREACHING.lock().unwrap() = Some((name, case));
+        let mut planted = lib.clone();
+        planted.components.push(("breaking", breaking));
+        let sampling = Sampling { seeds: vec![1], frames: 2, screen: cases[case].screen };
+        let scores = check(&planted, "breaking", &sampling);
+        assert!(scores.iter().any(|s| s.outcome.is_ok()), "{name}: {:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
         for s in scores.iter().filter(|s| s.outcome.is_ok()) {
             println!("{s}");
+            assert_eq!(s.reference, name);
             let ideal = s.outcome.as_ref().unwrap();
-            assert!(ideal.fraction() < 1.0 && s.to_string().contains(breach), "{s}");
+            assert!(ideal.fraction() < 1.0 && ideal.outputs.iter().any(|o| o.kinds.iter().any(|k| k.name != mr_core::check::MISSING)), "{s}");
         }
     }
 }

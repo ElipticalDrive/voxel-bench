@@ -72,13 +72,6 @@ fn level(v: &mr_core::Value, screen: Screen) -> bool {
     (0..screen.w).all(|c| off_plane(&column(&**cam, c, screen)).is_none())
 }
 
-/// The kinds of breach of a camera's contract.
-pub struct Breaches;
-
-impl crate::edges::contract::Kinds for Breaches {
-    const NAMES: &'static [&'static str] = &["origin not finite", "direction not finite or zero", "another ray when asked again"];
-}
-
 /// The contract's test at pixel `px`: 0 kept; 1 its ray's origin is not finite; 2 its
 /// direction is not finite or zero; 3 asked again, the camera gives another ray (a frame's
 /// camera answers each pixel one way).

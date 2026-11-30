@@ -516,6 +516,10 @@ impl Io<'_> {
     pub fn put<T: Any + Send + Sync>(&mut self, i: usize, value: T) {
         self.outputs[i] = Some(Box::new(value));
     }
+    /// Stores output `i` from a value as the system holds it (of the output's carried type).
+    pub fn put_value(&mut self, i: usize, value: Value) {
+        self.outputs[i] = Some(value);
+    }
 }
 
 /// What code a native API built sees when it runs: what its bindings are bound to (by the

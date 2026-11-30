@@ -2,16 +2,17 @@
 //! y1 <= y0).
 use std::sync::Arc;
 
+use mr_core::check::Breach;
 use crate::edges::{
-    contract::{self, Breach},
-    tiles::{self, Breaches, Tile},
+    contract,
+    tiles::{self, Tile},
 };
 use mr_core::Screen;
 use mr_core::known::{Expect, Frame, Known, given};
 
 fn case(name: &'static str, tiles: Vec<[u32; 4]>, codes: Vec<u32>) -> Known {
     let tiles: tiles::Value = Arc::new(tiles.into_iter().map(|[x0, y0, x1, y1]| Tile { x0, y0, x1, y1 }).collect());
-    let want: contract::Value<Breaches> = Arc::new(codes.into_iter().map(Breach::of).collect());
+    let want: contract::Value = Arc::new(codes.into_iter().map(Breach).collect());
     Known { name, screen: Screen { w: 4, h: 4 }, frames: vec![Frame { inputs: vec![given(tiles)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

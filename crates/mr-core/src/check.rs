@@ -17,7 +17,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    Component, Difference, Library, Measure, Mode, Need, Region, Options, Program, Role, Screen, Stored,
+    ApiType, Component, Difference, Element, Library, Measure, Mode, Need, Region, Options, Program, Role, Screen, Stored,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -34,6 +34,34 @@ impl Default for Sampling {
     fn default() -> Sampling {
         Sampling { seeds: vec![1, 2, 3], frames: 4, screen: Screen { w: 32, h: 32 } }
     }
+}
+
+/// The element of a contract's output ([`Role::Contract`]): one value probed, 0 where it keeps
+/// its edge type's contract, else the code of the breach, which the edge type's test states.
+/// Its measure has one kind, a breach, whatever the code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Breach(pub u32);
+
+impl Breach {
+    fn differ(a: &Breach, b: &Breach) -> Vec<Difference> {
+        if a == b { vec![] } else { vec![Difference { kind: "breach", steps: None }] }
+    }
+}
+
+impl Element for Breach {
+    const WORDS: usize = 1;
+    const TYPES: &'static [ApiType] = &[];
+    /// An unsigned 32-bit integer, which every API holding words has.
+    const SHARED: Option<&'static str> = Some("u32");
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.push(self.0);
+    }
+    #[inline]
+    fn read(words: &[u32]) -> Breach {
+        Breach(words[0])
+    }
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(Breach::differ);
 }
 
 /// One component checked at one placement.

@@ -6,10 +6,10 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, BREACH_WGSL, Breaches},
-    contract::Breach,
+    camera::{self, BREACH_WGSL},
     field::{self, Field},
 };
+use mr_core::check::Breach;
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 struct Node;
@@ -18,8 +18,8 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let screen = io.screen;
-        let out = Field::from_fn(screen, io.rows, |px| Breach::<Breaches>::of(camera::breach(&**cam, px, screen)));
-        io.put::<field::Value<Breach<Breaches>>>(0, Arc::new(out));
+        let out = Field::from_fn(screen, io.rows, |px| Breach(camera::breach(&**cam, px, screen)));
+        io.put::<field::Value<Breach>>(0, Arc::new(out));
     }
 }
 
@@ -33,7 +33,7 @@ pub fn component() -> Component {
     Component {
         doc: "Reference of camera sources: the camera's contract probed at every pixel.",
         inputs: vec![camera::port("camera")],
-        outputs: vec![field::port::<Breach<Breaches>>("breaches")],
+        outputs: vec![field::port::<Breach>("breaches")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "breaches",

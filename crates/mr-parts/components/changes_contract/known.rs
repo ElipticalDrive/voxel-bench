@@ -2,16 +2,17 @@
 //! the same frame's set.
 use std::sync::Arc;
 
+use mr_core::check::Breach;
 use crate::edges::{
-    contract::{self, Breach},
-    world_changes::{self, Breaches, Change},
+    contract,
+    world_changes::{self, Change},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::Screen;
 
 fn frame(changes: Vec<([i32; 3], u16)>, codes: Vec<u32>) -> Frame {
     let changes: world_changes::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
-    let want: contract::Value<Breaches> = Arc::new(codes.into_iter().map(Breach::of).collect());
+    let want: contract::Value = Arc::new(codes.into_iter().map(Breach).collect());
     Frame { inputs: vec![given(changes)], expect: vec![Some(Expect::stored(want))] }
 }
 

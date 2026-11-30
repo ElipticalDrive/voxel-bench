@@ -39,13 +39,6 @@ fn download(words: &[u32], _: Screen, _: Option<mr_core::Value>) -> mr_core::Val
     Box::new(Arc::new(tiles) as Value)
 }
 
-/// The kinds of breach of the contract of tiles.
-pub struct Breaches;
-
-impl crate::edges::contract::Kinds for Breaches {
-    const NAMES: &'static [&'static str] = &["empty tile"];
-}
-
 /// The contract's test: per tile of a set, 0, or 1 when it holds no pixel.
 pub fn breaches(tiles: &[Tile]) -> Vec<u32> {
     tiles.iter().map(|t| u32::from(t.x1 <= t.x0 || t.y1 <= t.y0)).collect()

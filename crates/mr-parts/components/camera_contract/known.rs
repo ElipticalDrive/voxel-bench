@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::edges::{
-    camera::{self, Breaches, Camera, Rays},
-    contract::Breach,
+    camera::{self, Camera, Rays},
     field::{self, Field},
 };
+use mr_core::check::Breach;
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{Ray, Screen};
 
@@ -23,7 +23,7 @@ impl Camera for Restless {
 }
 
 fn case(name: &'static str, screen: Screen, cam: camera::Value, codes: Vec<u32>) -> Known {
-    let want: field::Value<Breach<Breaches>> = Arc::new(Field { screen, values: codes.into_iter().map(Breach::of).collect() });
+    let want: field::Value<Breach> = Arc::new(Field { screen, values: codes.into_iter().map(Breach).collect() });
     Known { name, screen, frames: vec![Frame { inputs: vec![given(cam)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
