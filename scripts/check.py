@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Quiet verification: prints only problems and one-line totals; full logs in target/logs/.
 
-  scripts/check.py [build|clippy|test [FILE...]|release|windows|all]...
+  scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
 
-Default: build clippy test. `build`: the workspace and its tests in the `verify` profile
+Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
+(`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
 (optimised, debug assertions and overflow checks on), warnings count as failures. `clippy`:
 clippy over the workspace, every warning a failure. `test`: the workspace's tests in the
 `verify` profile, the binding tests among them; `test FILE...` only those test files (e.g.
@@ -20,10 +21,10 @@ if {"-h", "--help"} & set(sys.argv[1:]):
     sys.exit(print(__doc__))
 logs = ROOT / "target" / "logs"
 logs.mkdir(parents=True, exist_ok=True)
-what = sys.argv[1:] or ["build", "clippy", "test"]
+what = sys.argv[1:] or ["spec", "build", "clippy", "test"]
 if "all" in what:
-    what = ["build", "clippy", "test", "release", "windows"]
-STEPS = {"build", "clippy", "test", "release", "windows"}
+    what = ["spec", "build", "clippy", "test", "release", "windows"]
+STEPS = {"spec", "build", "clippy", "test", "release", "windows"}
 # Test files named after `test`: run only those.
 files = []
 for i, w in enumerate(what):
@@ -63,7 +64,10 @@ def compiled(name, s, t):
 
 rc = 0
 for w in what:
-    if w == "build":
+    if w == "spec":
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/spec.py")], cwd=ROOT)
+        rc |= r.returncode != 0
+    elif w == "build":
         s, t = cargo(["build", "--workspace", "--all-targets", "--profile", "verify", "--message-format=short"], logs / "build-verify.log")
         rc |= compiled("build verify", s, t)
     elif w == "release":

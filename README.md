@@ -20,7 +20,9 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 
 ## Checking
 
-`python3 scripts/check.py` builds, runs clippy and the tests, warnings counting as failures
+`python3 scripts/check.py` lints the architecture's symbolic form
+([docs/target-architecture.spec](docs/target-architecture.spec); `scripts/spec.py ID` prints a
+rule), builds, runs clippy and the tests, warnings counting as failures
 (`all` adds the Windows cross-checks; full logs in `target/logs/`). Among the tests are the
 binding tests: code outside a part's directory never names it, and a copy of the tree with
 only new part directories added builds and lists them.

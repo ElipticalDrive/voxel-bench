@@ -10,6 +10,12 @@ words (dated where the date is known); the grouping and headings are editorial. 
 is made once, in the section it belongs to. The document states the target only: plans,
 progress, measurements and the differences of today's code live elsewhere.
 
+**Symbolic form.** [target-architecture.spec](target-architecture.spec) restates every statement
+here as a numbered rule over declared symbols, in the same sections and order, so that a design
+or a piece of code can be held against a rule by its id. This text is the authority: where the
+two disagree the symbolic form is wrong, and a change of meaning is made here first.
+`scripts/spec.py` checks its form and prints rules by id.
+
 Contents: [Vision](#vision) · [Values](#values) · [Philosophy](#philosophy) ·
 [Vocabulary](#vocabulary) · [The graph](#the-graph) · [Edge types](#edge-types) ·
 [Nodes](#nodes) · [Devices, APIs and kernels](#devices-apis-and-kernels) ·

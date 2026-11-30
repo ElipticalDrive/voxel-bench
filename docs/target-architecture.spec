@@ -1,0 +1,748 @@
+# Target architecture: symbolic form
+#
+# Derived from target-architecture.md, statement by statement, in its sections and its order.
+# The prose is the authority. Where this file and the prose disagree, this file is wrong and
+# is corrected; a change of meaning is made in the prose first (by its rules) and then here.
+# Its use: a design, a step or a piece of code is held against rules by their ids, and a rule
+# that cannot be written down sharply shows where the prose is vague.
+# Checked by scripts/spec.py (every word declared, every reference real, sections as in the
+# document). `scripts/spec.py G12` prints a rule.
+
+## Notation
+# sort A, B < C         kinds of things (B is a kind of C)
+# enum E = X | Y | ..   the values of E; `..`: never complete, more are added as needed
+# fn f : A -> B         an attribute. {B}: a set, [B]: a sequence, B?: may be absent
+# rel r(A, B)           a relation: holds or does not
+# const c : A           one named thing
+# ID who mode formula   a rule; indented lines continue it
+#   who   o        the owner's statement (o:MM-DD: dated 2026-MM-DD)
+#         p        a proposal, the document's ◇: stands until the owner overrules it
+#   mode  is       a definition: what a word means
+#         must     always holds
+#         never    never holds
+#         may      a freedom, not to be taken away
+#         default  holds when the user chose nothing; the user can change it
+#         accept   a cost or risk taken knowingly; not a defect
+#         open     undecided
+# Formulas: all x: S | F    some x: S | F    no x: S | F    one    =>  <=>  =  !=  <  <=
+#   and  or  not  in  if then else  when  unless  only (nothing else does).
+#   Words of one or two characters are variables. "Quoted text" is prose not made symbolic.
+#   [G12] names a rule. `--` starts a remark.
+sort Any, Bool, Nat, Percent, Value, Time
+const Owner, User, Project, Architecture, Core, Compiler, System, Host, Editor, Code : Any
+rel knows(Any, Any)        -- x's code or data depends on y
+rel names(Any, Any)        -- x's text holds y's name
+rel decides(Any, Any)      -- x chooses y
+rel declares(Any, Any)     -- x states y about itself, in its own data
+rel shows(Any, Any)        -- x puts y before the user (never silent)
+rel alters(Any, Any)
+rel builtin(Any)           -- fixed in the code, not a setting
+rel setting(Any)           -- the user's to set
+rel refuses(Any, Any)      -- x does not run y and shows its reason
+rel touches(Any, Any)      -- making x changes y's files
+rel rules_out(Any, Any)
+rel goal(Any, Any)
+fn files : Any -> {Any}
+fn count : {Any} -> Nat
+
+## Vision
+sort Technique, Result
+enum Direction = Breadth | Depth
+enum WorldKind = Voxels | Meshes | Splats | DistanceFields | NeuralFields
+enum RendererTrait = Lossy | NoMeshes | NoLighting | NotRealTime | OutOfCore
+enum Platform = IntelCpu | AmdCpu | NvidiaGpu | AmdGpu | IntelIntegrated | Windows | Linux | X11 | Wayland
+enum LongRange = AsLibrary | MachineModel | CompiledOnTheMachine | PrecompiledSubset | BestBuildMode | BeyondMemory | NodeOverDevices
+rel in_scope(Any), supported(Platform), useful(Result), explores(Any, Direction)
+fn performance, speed, quality : Any -> Any
+
+V1  o  is     Project = "a research project, and a toolkit for building and testing ultra-high-performance renderers of voxel worlds"
+V2  o  must   all d: Direction | explores(Project, d)        -- Breadth: the range of algorithms; Depth: how fast each renders
+V3  o  must   all t: Technique | in_scope(t)                 -- any technique, in time; also those that will not be the fastest
+V4  o  is     performance(x) = (speed(x), quality(x))        -- the quality reached at that speed
+V5  o  must   goal(Project, "understanding how techniques behave") and not goal(Project, "picking a winner")
+V6  o  must   all r: Result | useful(r)                      -- a slow technique, a negative result
+V7  o  must   in_scope(Voxels) and in_scope(Meshes)          -- very large, mostly static worlds; fair amounts of mesh animation
+V8  o  must   all t: RendererTrait | in_scope(t)             -- OutOfCore: needs the disk or the network
+V9  o  never  in_scope(Splats) or in_scope(DistanceFields) or in_scope(NeuralFields)   -- as the world
+V10 o  must   all p: Platform | supported(p)
+V11 o  never  some c | knows(c, IntelIntegrated)             -- it runs through the standard APIs
+V12 o  never  "code hostile to other instruction sets or platforms" unless "a technical reason"
+V13 o  never  some x: LongRange | rules_out(Architecture, x)
+              -- AsLibrary: secondary. MachineModel: learns the user's machine as long as allowed, stoppable,
+              -- schedulable, picks pipelines. CompiledOnTheMachine: the compiler ships with the product.
+              -- BestBuildMode: user-started, takes as long as it needs. NodeOverDevices: one node's work split.
+
+## Values
+enum Cost = AtRun | BeforeRun
+rel safeguard(Any), threshold(Any), optimised(Any), correct(Any), shared_by_additions(Any)
+rel redundant(Any, Any), same_algorithm(Any, Any), essential_difference(Any, Any)
+rel before(Any, Any)
+
+A1  o  never  some t: Technique | not in_scope(t) and "it is expected to lose"            -- exploration
+A2  o  must   decides(User, "what is wired to what")                                     -- creative freedom
+A3  o  must   all x | safeguard(x) => "a powerful tool that states the cost and lets it run is preferred"
+A4  o  must   "the next thousand techniques arrive without special cases"                -- generality; see [P3]
+A5  o  must   goal(Project, "speed") and "speed is pursued by general means"             -- see [S2]
+A6  o  must   decides(User, "the use of system resources")
+A7  o  never  some x | threshold(x) and builtin(x)                                       -- defaults may be chosen [K5]
+A8  o  never  "a different pipeline run in place of the one asked for"                    -- nothing silent
+A9  o  must   all x | "x is left out or fails" => shows(System, x)
+A10 o  never  "correctness guessed or judged in advance"                                 -- it is tested: see Correctness
+A11 o:11-29 must all x | optimised(x) => correct(x) and before("everything is correct", "anything is optimised")
+A12 o:11-29 must all x | optimised(x) => shared_by_additions(x)                          -- what future additions will share
+A13 o  must   goal(Project, "live tools, immediate feedback, views that show how a renderer runs")
+A14 o  never  "a limit built in for later"                                               -- the architecture is settled before it is built on
+A15 o  is     redundant(x, y) <=> same_algorithm(x, y) and "written again to accommodate a combination of features"
+A16 o  must   all x, y | same_algorithm(x, y) and ("they differ by device, API or mechanism" or essential_difference(x, y))
+                => not redundant(x, y)                                                   -- essential: precision, layout, a trade-off
+
+## Philosophy
+sort Graph, Node, Edge, Program, Renderer, Pipeline
+rel valid(Graph), generic(Any), special_case(Any), pairing_code(Any)
+rel same_behaviour(Program, Graph)     -- equal outputs for equal inputs of the whole system
+rel uses(Any, Any)
+fn compiled : Graph -> Program
+fn cost : (Any, Any) -> Any
+fn boundaries : Graph -> {Any}
+
+P1  o  is     all r: Renderer | r in Graph                   -- a renderer is a graph of nodes, and nothing else
+P1a o  never  knows(System, "a fixed list of stages") or knows(System, "a set of blessed shapes")
+P1b o  is     all p: Pipeline | p = "any valid path from the inputs to the image"
+P1c o  must   all r: Renderer | some g: Graph | r = g         -- every renderer fits the graph
+P2  o  must   all g: Graph | generic(g) unless decides(Owner, "this case is not generic")
+P3  o  never  some x | special_case(x) or pairing_code(x)     -- generic rules always win; fusion included
+P4  o  never  some n: Node | knows(n, "what lies outside it")
+P5  o  may    all g: Graph | boundaries(compiled(g)) != boundaries(g) when same_behaviour(compiled(g), g)
+              -- boundaries are abstract: they exist in the description; fusion is the use of this freedom
+P6  o  must   cost("composition", AtRun) = 0                  -- cost(.., BeforeRun) is fine
+P7  o  must   all f, g | not uses(g, f) => cost(f, g) = 0     -- a feature costs only the pipelines that use it
+P8  o  must   "an algorithm can exploit the data structures it is fast with" and [P4]
+              -- no conflict: a node asks of its neighbour only a specific interface, the point of typing
+P9  o:11-29 must all g: Graph | "g keeps its logical purity under these rules until compilation"
+P9a o:11-29 may  "compilation bends the rules" only when "correctness is guaranteed"
+
+## Vocabulary
+sort Component, EdgeType, Port, Function, Knob, State, Device, Api, Kernel, Gate, Role, Frame
+sort Input < Port, Output < Port, InputNode < Node, OutputNode < Node
+fn component : Node -> Component
+fn nodes : Graph -> {Node}
+fn edges : Graph -> {Edge}
+fn state : Node -> State
+fn functions : Any -> {Function}          -- of a component, a node or an edge type
+fn inputs : Any -> {Input}
+fn outputs : Any -> {Output}
+fn knobs : Any -> {Knob}
+fn src : Edge -> Output
+fn dst : Edge -> Input
+fn node : Port -> Node
+fn type : Any -> EdgeType                 -- of a port or of an edge
+fn timing : Edge -> Timing
+fn devices : Any -> {Device}              -- of a kernel, of a node
+fn apis : Device -> {Api}
+fn role : Component -> Role
+fn idealness : (Any, Any) -> Percent      -- of a result against a reference's result
+rel has_control(Any)                      -- decides itself when it runs
+rel behaviour(Role)
+rel finished(Frame), requested(Frame), cap_set(Any), cap_period_begun(Frame)
+fn next : Frame -> Frame
+enum Hardware = Rasteriser | RayQueries
+
+O1  o  is     all c: Component | c = (state(c), functions(c), inputs(c), outputs(c), knobs(c))   -- a reusable unit
+O2  o  is     all n: Node | "n is an instance, like an instance of a struct, of" component(n) and not has_control(n)
+O3  o  is     all e: Edge | e = (src(e), dst(e), timing(e))   -- a binding of an output to an input, with a timing
+O4  o  is     all t: EdgeType | t = "a contract of what an edge carries: an interface, not one piece of data"
+O5  o  is     all g: Graph | g = (nodes(g), edges(g))         -- the whole description of a renderer
+O6  o  is     InputNode = "named nodes marking the boundary" and OutputNode = "named nodes marking the boundary"   -- [G6]
+O7  o  is     all t: Technique | "a way of rendering or of part of it; often several nodes" and not knows(System, t)
+O8  o  is     all d: Device | d = "a slot of the run's device configuration (cpu, gpu, gpu1, ..)"  -- [D1]
+O9  o  is     all a: Api | a = "the interface by which software speaks to a device's hardware"
+              -- scalar code, WGSL through wgpu, AVX2, AVX-512
+O10 o:11-29 never Rasteriser in Api                           -- a technique: a node type using the hardware through an API that reaches it
+O10a p never  RayQueries in Api
+O11 o  is     BackEnd = (Device, Api) and not "a structure of execution"
+O12 o  is     all k: Kernel | k = "a region of separate executive control" and count(devices(k)) >= 1
+              -- the word names only this; a node that walks rays through a structure is a walk
+O13 o  is     all g: Gate | g = "a simulated gap between domains, placed on an edge"
+O13a o must   "a kernel places control; a gate simulates a gap for data; either exists without the other"
+O14 o  is     all r: Role | r = "a group of components for people (menus, documents)" and not behaviour(r)
+O14a o is     all c: Component | role(c) in Role             -- storage, shading, walk, ..
+O15 o  is     all f: Frame | f = "one output set of data"
+O15a o must   all f: Frame | requested(next(f)) <=> finished(f) and (not cap_set(User) or cap_period_begun(next(f)))
+O16 o  is     idealness(x, y) = "the degree, as a percentage, to which x matches what a guaranteed-correct reference y gives"
+O17 p  is     System = "everything outside the nodes that drives them: the compiler and what runs its output"
+sort BackEnd
+
+## The graph
+enum Timing = InFrame | Iterated | Late | Async
+rel accepts(Input, EdgeType), bound(Output, Input), wired_by(Edge, Any)
+rel casts_rays(Any), fits(Component, Node), unwieldy(Node)
+rel preset(Any), reaches(Any, Node), via_boundary(Any)
+rel observed(Edge), gated(Edge), exists_in(Edge, Program), output_of(Any, Graph)
+rel takes_async(Input), joined(Node, Node, Graph), waits_for(Any, Any), fails(Any)
+rel first(Frame), resized(Frame)
+fn value : (Any, Frame) -> Value          -- what a port holds in a frame
+fn at_end : (Output, Frame) -> Value
+fn prev : Frame -> Frame
+fn empty : EdgeType -> Value              -- no items; a grid of empty elements
+fn producer : Edge -> {Node}
+fn arrived : (Edge, Frame) -> [Value]     -- values the producer finished, not yet taken, oldest first
+fn queue : Edge -> Nat                    -- how many finished values may wait
+fn method : Any -> Any
+fn sinks : OutputNode -> {Any}
+
+# Wiring
+G1  o  may    all o: Output, i: Input | accepts(i, type(o)) => bound(o, i)
+G2  o  must   all e: Edge | wired_by(e, User)                 -- the user adds nodes and wires them freely
+G2a o  never  some g: Graph | alters(System, g)                -- nothing dropped, rewritten or filled in behind their back
+G3  o  must   all x | casts_rays(x) => decides(x, method(x))
+              -- primary, discovery, shadow, bounce, mesh shadows, later others: each its own method and
+              -- data structure, independently or shared
+G4  o  must   all c, d | "c and d are alternative mechanisms for one job" => some n: Node | fits(c, n) and fits(d, n)
+G4a o:11-29 must "several ways of implementing a technique are all built: as knobs where the difference lies at the level of the technique, generic down to the level of the node"
+G4b o:11-29 must all n: Node | unwieldy(n) => "n is split into nodes"
+G5  o  must   "starting points are graph files"
+G5a o  never  some x | preset(x) and knows(Code, x)           -- no presets, bases or kinds of pipeline
+
+# The boundary
+G6  o:11-30 must all g: Graph, x | reaches(x, g) or output_of(x, g) => via_boundary(x)
+              -- the graph meets the rest of the program only at named input and output nodes
+G6a o:11-30 must all n: InputNode | decides(Editor, "what feeds n") and all n: OutputNode | decides(Editor, sinks(n))
+              -- by the user's connections; render coordinates come in from the editor
+G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file, nothing (headless), something else"
+G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
+G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
+G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of the output node"
+G8  p  must   all x | x in "camera, time, lights, the world and its changes" => via_boundary(x)
+G8a p  never  some x, n: Node | reaches(x, n) and not via_boundary(x)
+G9  p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
+G9a p  must   "a frame's size is a value arriving at an input node like any other"
+G9b p  must   "what an output node hands over is turned into pixels, a file or anything else outside the graph"
+G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
+G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
+G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))
+G10c p never  output_of("a timing", g)                        -- timings are measurements
+
+# Timing
+G11 o  may    "edges run in both directions and form cycles"
+G11a o must   all e: Edge | timing(e) in Timing               -- each edge says when its value arrives
+G12 o  default all e: Edge | timing(e) = InFrame
+G13 o  is     timing(e) = Iterated => [N9]
+G14 o:11-30 is all e: Edge, f: Frame | timing(e) = Late =>
+                value(dst(e), f) = (if first(f) or resized(f) then empty(type(e)) else at_end(src(e), prev(f)))
+G15 o  is     timing(e) = Async <=> "the arrival cannot be known at compile time relative to frames"
+              -- loading from disk or the network, a slow rebuild
+G15a o must   all e: Edge | timing(e) = Async => takes_async(dst(e))      -- only certain nodes; storage nodes among them
+G15b o must   all e: Edge | timing(e) = Async => "the node sees nothing different in the input; it is invoked at a time not known in advance"
+G15c o accept "the nondeterminism of asynchronous edges"                  -- fundamental to networking and disk access
+G16 p  must   all i: Input | takes_async(i) <=> declares(i, "asynchronous")
+G16a p must   all e: Edge | timing(e) = Async and not takes_async(dst(e)) => refuses(Compiler, e)   -- TypeMismatch [L4]
+G17 o:11-30 is all e: Edge, n: Node | n in producer(e) <=> joined(n, node(src(e)), g)
+              -- joined: by edges whose timing is not Async
+G17a o:11-30 must all e: Edge | timing(e) = Async => "producer(e) runs under control of its own, as a program on a thread of its own"
+G17b o:11-30 never some e: Edge, f: Frame | waits_for(f, producer(e))
+G17c o:11-30 must all e: Edge, f: Frame | timing(e) = Async =>
+                value(dst(e), f) = (if count(arrived(e, f)) = 0 then empty(type(e)) else "the oldest of arrived(e, f)")
+              -- each finished value reaches the input in exactly one frame, oldest first
+G17d o:11-30 must all e: Edge | fails(producer(e)) => fails(compiled(g))   -- with the producer's failure
+G18 o:11-30 must all e: Edge | "the producer starts its next value only once the frame took the last"
+G18a o:11-30 default all e: Edge | queue(e) = 0               -- one value ahead, nothing queues
+G18b o:11-30 must all e: Edge | setting(queue(e))             -- a knob of the edge: memory is the user's to control
+
+## Edge types
+enum Domain = Once | Grid | Items | Open | ..
+enum Family = Sources | Volumes | PrimitiveSets | Queries | ScreenFields | ..
+sort TypeFunction, Layout
+rel required_class(Any), breaks_generic_rules(Any), complete(Any)
+rel stored(Any), run_in_reader(Any), compiled_into_caller(Any)
+rel optional_fn(TypeFunction), present(TypeFunction, Any), has_default(TypeFunction)
+rel crosses(Any, Edge), adapter(Any), chosen_at_run(Any), chosen_at_compile(Any)
+rel one_meaning(EdgeType), used(Any, Graph), optimised_out(Any, Program)
+rel written_once_per_type(Any), private(Any), cursor(Value), looks_inside(Any, Any)
+fn domain : Any -> Domain                  -- of a type's function, of a node's function
+fn layout : State -> Layout
+fn element : EdgeType -> Layout            -- the type's element declaration
+fn raw_layout : EdgeType -> TypeFunction   -- the optional function giving a raw layout
+fn field : Any -> EdgeType                 -- the generic screen field of a value type
+fn family : EdgeType -> Family
+fn lacks : (Node, Any) -> Bool
+fn function_of : (Api, Output) -> Function
+
+T1  o  is     "a new edge type is defined" <=> some x | required_class(x) and breaks_generic_rules("x kept as the algorithm's own state")
+              -- required_class: a class of data structures an algorithm requires to work at all
+T1a o  must   "otherwise the structure stays the node's state"
+T2  o  never  complete(EdgeType) or complete("the types of nodes")          -- scaling adds them
+T3  p  must   all t | "t is a new type of node or edge" => all x | touches(t, x) => x = t or uses(x, t)
+T3a p  never  some t | "t is a new type of node or edge" and (touches(t, Core) or "an unrelated component touched")
+T4  p  never  knows(Core, "a list of types") or knows(Compiler, "a list of types")
+T4a p  must   all t: EdgeType, x | knows(Core, x) and "x is about t" => declares(t, x)
+T5  p  must   "a new type the general rules cannot handle" => "the missing rule is added in general terms, speaking of declared properties and never of that type"
+
+# What a type is
+T6  o  is     all t: EdgeType | t = functions(t) and all f: TypeFunction | domain(f) in Domain
+              -- Once: once per frame. Grid: a finite grid. Items: a finite set of items. Open: open arguments (a ray)
+T6a o  may    all f: TypeFunction | domain(f) in (Grid or Items) => stored(f) or run_in_reader(f)
+T6b o  must   all f: TypeFunction | domain(f) = Open => not stored(f) and compiled_into_caller(f)   -- only called
+T6c o  never  "a separate kind of code edge"
+T7  o  may  all n: Node | "n gives several outputs, of several types, from one state"
+T7a o  must all n: Node, o: Output | o in outputs(n) and not used(o, g) => optimised_out(o, compiled(g))
+T7b p  may    all a: Api, o: Output, u: Output | function_of(a, o) = function_of(a, u)   -- functions named per output
+T8  p  must   all t: EdgeType | one_meaning(t)
+T8a p  is     not one_meaning(t) <=> "a consumer would have to ask who produced a value"   -- then there are two types
+T9  p  must   all t: EdgeType | "t is stated as what any future producer must provide, never what today's one producer does"
+T10 o  must   all v, w | v != w => field(v) != field(w)       -- one generic type, the value type a parameter
+T10a o must   all x | "x is written once per type" => "x is written once for all screen fields"
+T11 p  must   all x | x in "delay by a frame, transfer between devices, gating, conversion" => written_once_per_type(x)
+              -- or once for all types; works on every edge carrying the type
+
+# What crosses an edge
+T12 o  must   all n: Node | private(layout(state(n)))
+T12a o must   all n: Node, e: Edge | crosses(layout(state(n)), e) =>
+                (stored(e) and "the layout that crosses is" element(type(e))) or present(raw_layout(type(e)), src(e))
+T12b o may    all i: Input | present(raw_layout(type(i)), i) => uses(node(i), raw_layout(type(i)))
+T13 o  may    all n: Node, x | lacks(n, x) => some a | adapter(a) and "a gives n the feature x, even if slower"
+              -- good pairings are fast, poor ones still work
+T13a o must   all a | adapter(a) => chosen_at_compile(a) and not chosen_at_run(a)        -- never a fallback while running
+T14 p  must   all f: TypeFunction | "f only makes a structure faster" => optional_fn(f) and has_default(f)
+              -- is this whole cube empty?; not a type of its own
+T14a p must   all i: Input | chosen_at_compile("the consumer's code, from what i offers")
+T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
+              -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
+
+# A first taxonomy (incomplete by nature; not yet checked against today's techniques)
+T16 p  is     family(t) = Sources       <=> "t enters the system from outside"          -- camera, lights and sky, world changes, chunk supply, mesh instances
+T16a p is     family(t) = Volumes       <=> "t answers questions about space"           -- voxel volume, heightfield
+T16b p is     family(t) = PrimitiveSets <=> "things to enumerate, then draw or trace"   -- quads, boxes, points, triangles
+T16c p is     family(t) = Queries       <=> "asked along a ray, answers with a hit"     -- ray query
+T16d p is     family(t) = ScreenFields  <=> "values laid over the screen"               -- ray start, depth, hit, mask, tile set, colour
+
+## Nodes
+enum Access = OwnIndex | AnyIndex | ByCall | ..
+enum Write = OwnState | OneAtOwnIndex | Scatter | Emit | ..
+enum Combine = Unique | Nearest | ..
+enum Need = Always | Optional | OneOfGroup
+rel loops(Function), bounded(Function), ends(Any), pure(Function)
+rel connected(Input), reads(Function, Input, Access), writes(Function, Write)
+rel entirely_own(Component)              -- declared in its own data and code
+rel emits_work(Node), on_device_rounds(Any)
+fn need : Input -> Need
+fn group : Input -> {Input}
+fn backends : Function -> {BackEnd}
+fn combine : Function -> Combine
+fn grid_size : (EdgeType, Frame) -> Nat
+fn cycle : Edge -> {Function}            -- functions on a path from the input's readers to the value's writer
+fn round_value : (Input, Nat) -> Value
+fn other_edge : Input -> Edge
+fn written : (Edge, Nat) -> Value
+fn joined_value : (Output, Nat) -> Value -- every round's value joined
+
+N1  o  must   all n: Node | n = (state(n), functions(n)) and not has_control(n)   -- no loop of its own; never decides when it runs
+N2  o  may    all f: Function | loops(f)
+N2a o  must   all f: Function | bounded(f) and ends(f)        -- every loop bounded, every call finite: control returns
+N3  p  never  some n: Node, i: Input | i in inputs(n) and knows(n, "which component is on the other end of i")
+              -- it knows its inputs only as things to read or call through their types
+N4  p  must   all i: Input | declares(i, need(i))             -- Always, Optional, or one of a group of alternatives
+N4a p  must   all i: Input | need(i) = OneOfGroup => some u: Input | u in group(i) and connected(u)
+N4b p  may    all n: Node, i: Input | i in inputs(n) => knows(n, connected(i))
+N5  p  must   all c: Component | entirely_own(c)
+N5a p  must   all c: Component | "c uses existing types" => all x | touches(c, x) => x in files(c)
+N5b p  never  some c: Component, x | names(x, c) and not x in files(c)
+
+# What a function states
+N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it reads each input: Access")
+                and declares(f, "what it writes: Write") and declares(f, pure(f)) and declares(f, backends(f))
+                and (writes(f, Scatter) => declares(f, combine(f)))
+              -- Access: at its own index, at any index, by calling. Write: its own state, one value at its
+              -- own index, a scatter with a combine (unique, nearest wins), items emitted
+N6a o  may    "the list of facts grows when a technique needs more"
+N7  p  must   all f: Function, t: EdgeType, k: Frame | writes(f, Scatter) and "f scatters into t" => declares(t, grid_size(t, k))
+              -- a screen field: one element per pixel
+N7a p  must   all f: Function | writes(f, Scatter) => "the API gives every index the empty value first and combines what lands"
+N7b p  may    all f: Function | writes(f, Scatter) => "f runs several times per call"
+N7c p  never  some f: Function, w: Write | writes(f, Scatter) and writes(f, w) and w != Scatter
+
+# Work that creates work
+N8  o  must   all n: Node | emits_work(n) => "the work is returned to the caller, which decides whether to call again"
+N9  p  is     all e: Edge | timing(e) = Iterated => "node(src(e)) emits the new work into src(e), bound back to its input dst(e)"
+N9a p  must   all e: Edge, k: Nat | timing(e) = Iterated =>
+                round_value(dst(e), k) = (if k = 0 then value(other_edge(dst(e)), f) else written(e, k - 1))
+N9b p  must   all e: Edge | timing(e) = Iterated => "the system repeats, as one block until e carries no items," cycle(e)
+N10 p  must   all o: Output, k: Nat | "o is an output of the cycle read after it" => value(o, f) = joined_value(o, k)
+              -- emitted items one after the other; a unique scatter: each index from the round that wrote it
+N11 p  must   "each round ends" and "that the rounds end is the component's to ensure"   -- tiles shrink to a pixel
+N12 o:11-30 may  on_device_rounds(x) only when correct(x)
+              -- rounds and joins kept on the device holding the values, no wait between rounds: an optimisation, after correctness
+
+## Devices, APIs and kernels
+rel supports(Device, Api), same_rules(Device, Device), opens_device(Any), maps_slots(Any)
+rel crosses_devices(Edge), part_of_library(Any)
+rel native_values(Api), allocates(Api), fuses_code(Api)
+rel shares_resources(Api, Api), share_data(Node, Node)
+rel drives(Kernel, Node), offers(Any, Any), open_fn(Function), runs_where(Function, Function)
+rel unit(Any), host_step_inside(Any), holds_words(BackEnd), split(Node), splittable(Function)
+fn kernel : Node -> Kernel
+fn api : Node -> Api
+fn caller : Function -> Function
+fn node_of : Function -> Node
+fn stored_form : EdgeType -> Layout
+fn slots : Api -> {Device}
+fn room_needed : Node -> Nat
+fn room : Node -> Nat
+fn checks : Any -> Nat                     -- waits for the device made by a unit's checks
+
+# Devices
+D1  o  must   all d: Device, e: Device | same_rules(d, e) and "d and e are told apart only by" (apis(d), apis(e))
+              -- even where that makes unwise things possible
+D1a o  must   all x | "x is a rule (scheduling, state, growth, emission, crossings, fusion)" => "x is stated over devices and APIs, never for one kind of device"
+              -- no separate architecture for CPUs
+D2  o  never  some c: Component | knows(c, "hardware") or opens_device(c)
+D2a o  must   maps_slots(Host)                                 -- the host maps device slots to hardware
+D3  o  may    all e: Edge | crosses_devices(e)                 -- and so kernels
+D3a o  accept all e: Edge | cost(e, "crossing devices")        -- known and accepted
+D3b p  must   all e: Edge | crosses_devices(e) and stored(e) => "the value crosses through" stored_form(type(e))
+
+# APIs
+D4  o  must   all c: Component, a: Api | supports(c, a) => "c has an implementation for a"
+D4a o  is     all a: Api | some d: Device | supports(d, a) and some e: Device | not supports(e, a)   -- supported by some devices, not others
+D5  p  must   all a: Api | part_of_library(a)                  -- like a component or an edge type
+D5a p  must   all a: Api | declares(a, native_values(a)) and declares(a, allocates(a)) and declares(a, fuses_code(a))
+                and declares(a, slots(a)) and declares(a, "how to open a back end on a slot")
+              -- native_values: its own language's values, else words in the device's buffers
+D5b p  never  some a: Api, d: Device | names(Core, a) or names(Core, d)
+D5c p  must   all a: Api, x | touches(a, x) => x in files(a)
+D5d p  must   "value types of the core itself are declared by every API that needs them"
+D6  o  may    all a, b | shares_resources(a, b) and "nodes n, m of a, b in one kernel" => share_data(n, m)   -- CUDA with Vulkan
+
+# Kernels
+D7  o  must   all k: Kernel, n: Node | kernel(n) = k => devices(n) in devices(k)
+D7a o  never  some n: Node | "n carries a device outside kernel(n)"
+D7b o  must   all n: Node | decides(n, api(n)) and (count(devices(kernel(n))) > 1 => decides(n, devices(n)))
+D8  p  must   all g: Graph, k: Kernel, n: Node | drives(k, n) => declares(g, drives(k, n)) and "the compiler places control accordingly"
+D8a p  never  some n: Node, k: Kernel | drives(k, n) and knows(n, k)
+D9  o  may    all k: Kernel, x | not offers(k, x) => refuses(k, x)          -- "you can't do that here"
+D9a p  must   all k: Kernel, x | offers(k, x) <=> "x follows from the APIs devices(k) support"   -- never from a kind of device
+D10 p  must   all f: Function | open_fn(f) => runs_where(f, caller(f)) and compiled_into_caller(f)   -- whatever kernel its node is in
+D10a p must   all f: Function | open_fn(f) => "its component has code for the caller's API" and
+                "the state it reads reaches the caller's device in a form the component itself gives"   -- [T12]
+D11 p  is     unit(u) <=> "u is consecutive calls on one back end b" and holds_words(b)
+D11a p never  some u | unit(u) and host_step_inside(u)
+D11b p must   all u | unit(u) => "a count the device wrote (items emitted) is read there by the calls after it"
+D11c p must   all u | unit(u) => checks(u) = 1                -- emission outgrowing its room, a state needing to grow: once, at the unit's end
+D11d p must   all u | unit(u) and "a check fails" => "u runs again from the states it started with, the grown ones moved across by their own code"
+D11e p must   all n: Node | declares(n, "the bindings its growth decides on")   -- read with that check
+
+# Kernels of several devices (may come later than the rest)
+D12 o  may    all n: Node | count(devices(n)) = 1 or split(n)  -- screen tiles, ray batches
+D13 p  must   all n: Node | split(n) => "a share of its calls runs on each of devices(n); a grid function covers the part given and writes one value per index of it"
+D13a p must   all n: Node | split(n) => "the system joins the shares through each output's stored form"
+D13b p is     splittable(f) <=> "every call depends on its own index alone" and not writes(f, OwnState)
+D13c p must   all n: Node, f: Function | split(n) and f in functions(n) => splittable(f) or open_fn(f)
+              -- open functions run where their callers run, so a node of only those splits trivially
+
+# Devices that cannot allocate while they work (a GPU)
+D14 o  must   all n: Node | not allocates(api(n)) and room_needed(n) > room(n) =>
+                "the system reads room_needed back, gives larger room with the old contents moved across by the node's own code, and runs the call again"
+D14a o accept "a wait for the device when growth is checked"
+D15 p  must   all f: Function | writes(f, Emit) and not allocates(api(node(f))) =>
+                "items go into room the system gives; on overflow more is given and the call runs again from the node's state as before the call"
+D15a p may    all f: Function | writes(f, Emit) and writes(f, OwnState)
+
+## Control and compilation
+enum Outcome = Fused | StoredWhy | OpenCompiledIn | OpenCalled
+enum Mark = Fuse | Apart | Unmarked
+enum BuildMode = Background | WaitFirst
+sort Option, Build, Rule
+rel erases(Program, Any), merges(Program, Any), reorders(Program, Any)
+rel affects_result(Any), has_setting_default(Option), runs(Any, Any)
+rel fusion_rule(Rule), speaks_of(Rule, Any), applies(Rule, Edge), meets(Rule, Mark)
+rel same_grid(Function, Function), same_backend(Function, Function), every_read_fused(Function)
+rel bitwise_equal(Any, Any), hand_written_fusion(Any), needed_by(Any, Any)
+rel own_compiler(Any), necessary(Any), ready(Build), failed(Build), replaces(Any, Any)
+rel compared_beside(Any, Any), cached(Build), keeps_cache(Api), driver_caches(Api)
+rel restart_needed(Any), linked_against_running(Build), difference(Any, Any)
+fn mark : Edge -> Mark
+fn outcome : Edge -> Outcome
+fn writer : (Function, Input) -> Function
+fn dynamic_form : Any -> Program           -- inputs called indirectly, every output stored
+fn build_mode : Program -> BuildMode
+fn comparisons : Any -> Nat                -- frames run beside what is replaced
+fn instruction_set : Build -> Any
+fn kept_limit : Any -> Any
+
+# Control
+C1  o  never  some n: Node | has_control(n)                    -- control lies outside the nodes
+C1a p  must   decides(System, "what is called, when, in what order, and where results are held")
+C2  o  may    all g: Graph, x | (erases(compiled(g), x) or merges(compiled(g), x) or reorders(compiled(g), x))
+                when same_behaviour(compiled(g), g)            -- across node boundaries; [P5]
+
+# Compile-time options
+C3  o:11-29 must all x | not affects_result(x) => x in Option and setting(x)
+              -- anything not significantly affecting the deterministic functions of a graph's execution: fusion,
+              -- when and how code is built, caching, the order and placement of work the system chooses
+C3a p  must   all o: Option | has_setting_default(o)
+C3b p  must   all o: Option, g: Graph | valid(g) => runs(System, g) when "o is off"
+
+# Fusion
+C4  o:11-29 is "fusion" = "an input to the compiler, given on the graph and shown there" and not "fusion" in Api
+C4a o  may  all e: Edge | mark(e) in Mark                 -- asked to be fused, kept apart, or unmarked
+C4b o  must all e: Edge | mark(e) = Unmarked => "the general rules decide outcome(e)"
+C4c o  must all e: Edge, r: Rule | mark(e) != Unmarked and not meets(r, mark(e)) => refuses(Compiler, e)   -- with the rules' reason
+C4d o  must all e: Edge | shows(compiled(g), outcome(e))
+              -- Fused; StoredWhy: stored, and why; an open function compiled into or called by its caller
+C5  p  must   all r: Rule | fusion_rule(r) => all x | speaks_of(r, x) => some n: Node | declares(n, x)
+              -- so a new node fuses without anyone writing code for it
+C5a p  must   all e: Edge | (no r: Rule | applies(r, e)) => "the boundary stays"
+C6  p  is     all f: Function, i: Input, w: Function | w = writer(f, i) =>
+                (outcome("f reading i") = Fused <=>
+                  domain(f) = Grid and reads(f, i, OwnIndex)
+                  and pure(w) and same_grid(f, w) and "w writes only that one value: OneAtOwnIndex"
+                  and "w reads nothing but at OwnIndex or ByCall"
+                  and same_backend(f, w) and fuses_code(api(node_of(f))))
+              -- the first rule: f computes the value in place, calling its writer compiled in
+C6a p  must   all w: Function | "the value is still stored for any other reader" and (every_read_fused(w) => not runs(System, w))
+C7  o  must   all o: Output | "read by a fused part and by an unfused one" => "fused where fused, and also written to a buffer for the other reader"
+C8  o  accept "fusing two parts makes no difference to speed"  -- existing compilers optimise across the boundary either way
+C8a o:11-29 may "the graph later carries overrides of those compilers' own choices"   -- not designed yet
+C9  o  accept all g: Graph | not bitwise_equal("fused outputs", "unfused outputs")       -- a driver merges a multiply and an add
+C9a o  never  some x | threshold(x) and builtin(x) and "x is a tolerance between fused and unfused"
+C9b o  must   decides(User, "the degree of fusion")           -- and so exactly how things look and work
+C10 o  may    some x | hand_written_fusion(x)
+C10a o never  some x, y | hand_written_fusion(x) and needed_by(x, y)   -- outside the architecture: everything works without them
+C10b o accept "hand-written fusions show how to write a better general fuser: ongoing upkeep"
+
+# Compilers
+C11 o  must   uses(System, "existing compilers: rustc, the GPU driver")
+C11a o never  some x | own_compiler(x) unless necessary(x)     -- necessary: for performance or by another rule here
+C12 p  default "node functions are written in Rust and WGSL; the machinery generates the control around them"
+C12a p never  looks_inside(System, "functions") unless "a measured gap demands it"
+
+# Builds
+C13 o  must   all c: Component | "c ships compiled once as dynamic_form(c)"
+C13a o must   all g: Graph | valid(g) => runs(dynamic_form(g), g)          -- at once
+C13b o must   all b: Build | "b is the optimised build, checked against the dynamic form" and ready(b) => replaces(b, dynamic_form(g))
+C14 p  default all p: Program | build_mode(p) = Background
+              -- the dynamic form runs at once; the built form replaces it between two frames when every build is ready
+C14a p must   all b: Build | failed(b) => shows(System, b) and "the dynamic form runs on"
+C14b p may    all p: Program | build_mode(p) = WaitFirst      -- waiting for the builds before the first frame
+C15 o:11-29 must all x, y | "x is built code" and replaces(x, y) => compared_beside(x, y) and shows(System, difference(x, y))
+C15a o:11-29 must setting(comparisons(x)) and comparisons(x) >= 0          -- a lever of the operator; none included
+C15b o:11-30 must [C15] when build_mode(p) = WaitFirst and [C15] when "code is rebuilt for a knob change"
+C15c p default comparisons(x) = 1
+C15d p never  some x, y | difference(x, y) != 0 and refuses(System, x)       -- a difference is shown, not refused
+C16 o  must   all b: Build | "b is made for the user's machine" and cached(b)
+C16a o:11-29 must all b: Build | "b is native code" => "b is loaded into the running program and replaces the dynamic form" and not restart_needed(b)
+C16b o:11-29 must all b: Build | linked_against_running(b)    -- the core and the parts are shared libraries; the build links against those very files
+C17 o:11-30 default all b: Build | instruction_set(b) = "the machine's own"   -- a compile option, on
+C17a o:11-30 default kept_limit("builds on disk") = "4 GB"
+C17b o:11-30 must setting(kept_limit("builds on disk")) and "a command clears old builds"
+C18 o:11-30 must all a: Api | driver_caches(a) => not keeps_cache(a)
+
+## Speed
+rel native_equivalent(Any, Any), near_or_equal(Any, Any), general_means(Any), gap(Any, Any)
+rel recorded(Any), runtime_flag_in_hot_path(Any), slow_as_asked(Any), yardstick(Any)
+rel beyond_noise(Any), logged(Any), made_by_default(Any), estimate_in_ballpark(Any)
+rel gathered_in_background(Any), invalidates(Any, Any)
+
+S1  o  must   all x, y | native_equivalent(y, x) => near_or_equal(speed(x), speed(y))   -- fused or not
+S2  o  must   all x | "x reaches speed" => general_means(x)
+S2a o  must   all x, y | gap(x, y) and "y is hand-written" => recorded(gap(x, y)) and "closed by a better general rule or compiler"
+S3  o  never  some x | runtime_flag_in_hot_path(x) or "wider records or extra passes for those who do not use them"   -- [P6]
+S4  o  accept all p: Pipeline | slow_as_asked(p)             -- a poor structure for its algorithm, a costly shading model
+S5  p  must   all y | yardstick(y) <=> "y is a hand-written equivalent that exists"
+S5a p  must   all x | difference(x, "its yardstick") != 0 and beyond_noise(x) => logged(x)   -- explained or not
+S6  o:11-29 never some y | yardstick(y) and made_by_default(y)
+S6a o:11-29 must estimate_in_ballpark(x) => "enough"         -- shader alone, known costs, existing yardsticks
+S6b o:11-29 may  "a new yardstick is written" only when "numbers look clearly off and the cause cannot be found otherwise"
+S7  o  must   gathered_in_background("performance data") and not waits_for(Any, "performance data")
+S7a o  never  invalidates("a new measure or method", "old data")
+
+## Correctness and ideal-ness
+sort Score, Region, Policy, NodeType, Reference < Component
+rel pass_fail(Any), fixed_tolerance(Any), fixed_floor(Any), trade(Any)
+rel hand_checked(Reference), scored_against(Any, Reference), lossy_by_design(Component)
+rel freedom(Any, Any), alias(Component, Component), same_result(Component, Component)
+rel source(Component), probes_contract(Reference), reaches_into(Any, Graph)
+rel checked_against_known_form(Graph), sampled(Any), guaranteed_correct(Any)
+rel judged_per_circumstance(Any), made_of(Any, Any)
+fn score : Any -> Score
+fn equal_fraction : Score -> Percent
+fn distances : Score -> Any                -- how far off the others are, in the type's own measure
+fn last_recorded : Any -> Score
+fn node_type : Any -> NodeType
+fn reference : NodeType -> Reference
+fn region : Any -> Region                  -- the inputs a technique accepts, stated as a fact
+fn modes : Knob -> {Any}
+fn policy : Any -> Policy                  -- corner cases: a ray starting on a shared face, a graze, a tie
+fn policies : Reference -> {Policy}
+fn wanted : Any -> Any                     -- the speed, timing and consistency the user asks at run time
+const ReferenceRenderer : Graph
+
+# The scale
+Q1  o  never  some x: Result | pass_fail(x)
+Q1a o  must   all x: Result | idealness(x, y) in Percent and "x is valid"   -- everything in the range is valid; admits deliberate artifacts
+Q2  o  must   "an objective number of quality" and "it guards against quality regressions"   -- quality is subjective all the same
+Q2a p  is     "that number" = idealness(x, y)
+Q3  o:11-30 is all s: Score | s = (equal_fraction(s), distances(s))
+              -- a wrong cell and a distance one rounding step away are told apart
+Q3a o:11-30 never some x | fixed_tolerance(x)
+Q4  o:11-30 must all x | score(x) >= last_recorded(x) unless trade(x)
+              -- trade: a technique or knob lowers quality in exchange for something else; tolerated
+Q4a o:11-30 never some x | fixed_floor(x)
+Q5  o  must   "testing measures exist to catch compiler bugs that a continuous score could hide"
+
+# Two levels
+Q6  o:11-30 must "nodes are checked during development" and "a compiled pipeline is checked at compile time"
+
+# Nodes
+Q7  o:11-29 must all c: Component | scored_against(c, reference(node_type(c)))   -- by a fuzzer or generator; per node, not per graph
+Q7a o:11-30 never some n: Node, g: Graph | "n is tested against the whole graph g"
+Q8  o:11-30 is all n: Node | node_type(n) = ("the edge types of inputs(n)", "the edge types of outputs(n)")
+              -- never its port names or its functions' facts, which say how and not what
+Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
+Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
+Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"
+Q10 o:11-30 must all r: Reference, x | scored_against(x, r) => hand_checked(r) and before(hand_checked(r), scored_against(x, r))
+              -- hand-checked tiny worlds with known answers
+Q11 p  must   "the generator makes inputs of the type's edge types, runs both nodes and compares their outputs: stored values element by element, open functions by calling both with generated arguments"
+              -- worlds and their changes, cameras, rays, frame sizes
+Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against its type's reference" and not fails(c)
+              -- a top surface filling overhangs, a coarser level of detail
+Q12 p  must   all t, x | freedom(t, x) => "x scores fully"    -- a contract leaving freedom is judged by what it shows
+Q12a o:11-28 must all c, d | same_result(c, d) => alias(c, d)  -- accepted in its place, for consistency
+Q13 o:11-30 must all t: Technique | declares(t, region(t)) and "generators sample inside region(t)" and names(score(t), region(t))
+              -- a column march exact only for level cameras
+Q13a o:11-30 may  all k: Knob | declares(k, modes(k))
+Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
+Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
+Q15 o:11-30 must all t: Technique | decides(t, policy(t))    -- a casting algorithm determines its own corner-case policy
+Q15a o:11-30 must all t: Technique | "the reference emulates policy(t) when checking t"   -- no change of architecture
+Q15b p must   all t: Technique | declares(t, policy(t)) and policy(t) in policies(reference(node_type(t)))
+
+# Pipelines
+Q16 o:11-30 must all p: Program | "p is checked as a black box, by its ends only"
+Q16a o:11-30 never some x, g: Graph | "x is a check" and reaches_into(x, g)
+Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
+Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
+Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
+Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
+                and guaranteed_correct(ReferenceRenderer) and "trusted through tests on small worlds with known answers"
+Q19 o  must   decides(User, wanted(User))                  -- at run time: "60 fps" = one frame exactly every 16.666.. ms
+Q20 o  must   judged_per_circumstance(Renderer)              -- judging one once is not a fair test
+Q21 o  must   sampled(Graph)                                  -- not every graph can be verified by enumeration
+
+## Validity and failure
+enum Invalid = TypeMismatch | MissingInput | NoImplementation | FeatureNotOffered | UntimedCycle
+rel compiles(Graph), executes(Graph), intended_image(Graph), not_yet(Any), gap_in_system(Any)
+rel lives_on(Any), compiled_anew(Program), restart_offered(Program)
+fn reason : Any -> Any
+fn invalid : Graph -> {Invalid}
+
+L1  o  is     all g: Graph | valid(g) <=> compiles(g) and "g runs without errors"
+L1b o  may    all g: Graph | valid(g) and not intended_image(g)
+L1a o  must   all g: Graph | valid(g) => executes(g)
+L2  o:11-30 is all g: Graph | compiles(g) <=> all i: Input | need(i) = Always => some o: Output | bound(o, i) and accepts(i, type(o))
+L2a p  is     all x | not_yet(x) => gap_in_system(x) and "listed and lifted"        -- never a property of the graph
+L3  o  must   all g: Graph | valid(g) => all i: Input | (need(i) = Always => connected(i)) and [N4a]
+              -- some inputs are optional, some alternative interfaces
+L3a o  must   all n: Node, e: Edge | "n cannot support e" => not valid(g) and shows(System, reason(e))
+L3b o  must   all n: Node, x | uses(n, x) and not offers(kernel(n), x) => not valid(g)
+L4  p  must   all g: Graph | not valid(g) <=> count(invalid(g)) > 0
+              -- the only reasons: mismatched types, a node missing an input it needs, no implementation for a node's
+              -- kernel devices and API, a feature its kernel does not offer, a cycle with no timing to break it
+L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
+L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
+              -- defined behaviour: a build that errors, a device limit, a crash
+L6  o:11-30 must all p: Program | fails(p) => (fails(p) unless compiled_anew(p)) and restart_offered(p)   -- its state may be half-written
+
+## Gates and isolation
+enum Isolation = Thread | WorkerProcess
+rel serialized(Any), through_network_stack(Gate), platform_specific(Any), needs_admin(Any)
+rel loss_safeguard(EdgeType), shared_server(Renderer, Renderer), forced_async(Edge)
+rel hangs(Any), timed_out_by(Any, Any), survives(Isolation, Any)
+fn gates : Edge -> {Gate}
+fn latency : Any -> Time
+fn frame_time : Frame -> Time
+fn isolation : Renderer -> Isolation
+
+I1  o  may    all e: Edge | count(gates(e)) >= 0             -- on any edge, in one place or several
+I1a o  must   all e: Edge | gated(e) => serialized("what crosses e") and "latency, bandwidth and loss act on the bytes as over a real network"
+              -- serialization cost is part of the simulation
+I2  o  must   all g: Gate | through_network_stack(g) and not platform_specific(g)
+              -- a local server and a local client actually run and talk over real connections, on any platform
+I2a p  must   "latency, bandwidth and loss are applied by a relay of the bench's own between them" and not needs_admin("the relay")
+I3  o  never  some t: EdgeType | loss_safeguard(t)
+I3a o  may    all r, s | not shared_server(r, s)             -- renderers need not share a server side
+I4  o:11-30 must all e: Edge | gated(e) => "timing(e) is unchanged"
+I4a o:11-30 must all e: Edge, f: Frame | gated(e) and timing(e) = InFrame => waits_for(f, e) and frame_time(f) >= latency(gates(e))
+              -- the gate's latency is added to the frame
+I4b o:11-30 never some e: Edge, f: Frame | gated(e) and timing(e) = Async and waits_for(f, e)
+I4c o:11-30 may  all e: Edge | timing(e) = InFrame and "possible" => forced_async(e)   -- an option
+I5  o  must   all r: Renderer | isolation(r) in Isolation and decides(User, isolation(r))   -- both remain choices
+I5a o  accept survives(WorkerProcess, "any crash") and cost(WorkerProcess, "a copy of the world and frame transfers")
+I5b o  accept "a thread shares memory" and not survives(Thread, "a hard crash")
+I6  o:11-30 never some x | hangs(x) and timed_out_by(x, System)   -- a frame may take any time
+I6a o:11-30 may  setting("a limit for a hanging worker") and not builtin("a limit for a hanging worker")
+
+## Features
+sort Feature
+enum FeatureSet = Lighting | MeshesFeature | LevelsOfDetail | Transparency | Animation | WorldEdits | DebugViews | Hdr | PostEffects
+rel universal(Feature), keeps_supported(Feature), asked_for(Graph, Feature)
+rel built(Feature, Graph), bound_in(Feature, Graph), branched_on(Feature, Graph)
+rel stated_by_user(Any), exists_only_with(Any, Feature)
+fn supported_set : Graph -> {Feature}
+fn left_out : Any -> {Feature}
+
+F1  o  may    all f: Feature | not universal(f)
+F2  o  must   all f: FeatureSet | keeps_supported(f)
+              -- with animated non-voxel instances integrated with the world, lighting integrated with meshes,
+              -- transparent meshes and voxels among them
+F2a o  accept "most likely no more features are added"       -- the set is in effect constant
+F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its devices and node configuration
+F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
+F3b o  must   all x | "x is a report" => names(x, left_out(x))
+F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bound_in(f, g) or branched_on(f, g))
+F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
+F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
+F6  o  must   all g: Graph, f: Feature | f in supported_set(g) => "f is a knob on the graph's output"
+F7  o:11-30 must "the first feature built" = Lighting        -- lit or unlit
+F7a o:11-30 must all n: Node, f: Feature, x | exists_only_with(x, f) => declares(n, exists_only_with(x, f))
+              -- a fact on the functions and outputs that exist only with it; a thought left open: [X4]
+
+## The editor
+rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(Any)
+rel holds_knob_values(Any), rebuilt(Any), remade(Node), text_form(Any)
+fn views : Any -> Any
+
+E1  o  is     "the document" = Graph
+E1a o  must   editing_allowed(Graph)                          -- always
+E1b o  must   all x | at_fault(x) => diagnostic_on(x, reason(x))   -- on the node or edge at fault
+E1c o  must   all x | "x is a choice that cannot work" => shows(Editor, reason(x))
+E2  o  must   [G6a]                                           -- the editor owns everything beyond the boundary
+E3  o  must   "knobs and API are on the node, devices on its kernel" and all x | "x can" => applies_live(x)
+E4  p  must   all k: Knob, n: Node | "k of n changed live" => remade(n) and "state(n) starts over, as at the first frame"
+E4a p  must   all k: Knob, x | "k changed live" and rebuilt(x) => holds_knob_values(x)   -- only code that holds knob values
+E5  o  must   views(Editor) = "how a pipeline is running, per pixel and per situation"
+E6  o  may    text_form(Graph)                                -- concise, convertible to and from the canvas
+
+## Keeping to this document
+rel changes(Any, Any), grants_exception(Any), differs(Any), violation(Any), by_design(Any)
+rel answered_by(Any, Any), clearer(Any), weakens(Any), asked_first(Any), binding_test(Any)
+rel run_with_every_change(Any), counted_by_cases(Any)
+
+K1  p  must   all x | changes(x, "these rules") or grants_exception(x) => x = Owner
+K2  p  must   all x | "x is in the code" and differs(x) => violation(x) and recorded(x) and not by_design(x)
+K3  p  must   all x | "x is an open question" => "x stays open" unless answered_by(x, Owner)
+K4  o  may    all x | answered_by(x, Owner) and clearer(x) => "x is added to the document without asking"
+K4a o  must   all x | weakens(x) or "x removes something" => asked_first(x)
+K5  p  must   all x | binding_test(x) => run_with_every_change(x)
+K5a p  is     binding_test([N5a]) and binding_test([T3]) and binding_test([N5b])
+              -- adding a component of existing types touches only its own files; adding a new type of node or edge
+              -- touches only it and the components using it; the build fails if code outside a component names it
+K5b p  is     binding_test("with fusion off, sampled valid graphs run, and their fused outputs' ideal-ness is measured")
+K6  p  never  counted_by_cases("progress")                    -- never by cases made to work
+
+## Open questions
+X1  o  open   "the boundary: how input and output nodes are declared, named and typed; what remains of the screen as a domain once the frame's size is an input"   -- [G6] [G9]
+X2  o  open   "what the word role names: the groups for people [O14], or what the checks use a component for"
+X3  o  open   "which promised mechanisms are proven before scaling: adapters [T13], cursors [T15], optional functions chosen at compile time [T14], observing any edge [G10a], the frame cap and requested speed [O15a] [Q19], meshes"
+X4  o  open   "whether lighting is a declared feature [F7a] or made by types of nodes"
+X5  o  open   "how a node whose type only its own technique has (a discovery round) is checked"   -- [Q9b]
