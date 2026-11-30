@@ -32,14 +32,30 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
         }
         Err(e) => panic!("{e:?}"),
     };
-    Some((0..2).map(|_| p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
+    Some(
+        (0..2)
+            .map(|_| {
+                p.frame(SCREEN)
+                    .into_iter()
+                    .find(|(n, _)| n == "image")
+                    .unwrap()
+                    .1
+            })
+            .collect(),
+    )
 }
 
 /// The share of pixels of graph `name` equal to graph `against`, worst of both frames.
 fn share_of(name: &str, against: &str, knobs: &[(&str, &str, f64)]) -> Option<f64> {
     let reference = frames(&set(&graph(against), knobs))?;
     let images = frames(&set(&graph(name), knobs))?;
-    Some(images.iter().zip(&reference).map(|(a, b)| a.matching(b)).fold(1.0, f64::min))
+    Some(
+        images
+            .iter()
+            .zip(&reference)
+            .map(|(a, b)| a.matching(b))
+            .fold(1.0, f64::min),
+    )
 }
 
 fn share(knobs: &[(&str, &str, f64)]) -> f64 {
@@ -60,13 +76,32 @@ fn level_columns_on_the_gpu_match_reference() {
 }
 
 fn level_columns_of(name: &str) {
-    let views: [&[(&str, &str, f64)]; 2] =
-        [&[], &[("cam", "x", 30.0), ("cam", "y", 2.5), ("cam", "z", -6.0), ("cam", "ty", 2.5), ("cam", "shift", 0.2)]];
+    let views: [&[(&str, &str, f64)]; 2] = [
+        &[],
+        &[
+            ("cam", "x", 30.0),
+            ("cam", "y", 2.5),
+            ("cam", "z", -6.0),
+            ("cam", "ty", 2.5),
+            ("cam", "shift", 0.2),
+        ],
+    ];
     for (v, view) in views.iter().enumerate() {
         for tilt in [0.0, 1.0] {
-            let knobs: Vec<_> = view.iter().copied().chain([("march", "tilt", tilt)]).collect();
-            let Some(s) = share_of(name, "columns-reference.graph", &knobs) else { return };
-            assert_eq!(s, 1.0, "{name}, view {v}, tilt {tilt}: {:.3} % equal", 100.0 * s);
+            let knobs: Vec<_> = view
+                .iter()
+                .copied()
+                .chain([("march", "tilt", tilt)])
+                .collect();
+            let Some(s) = share_of(name, "columns-reference.graph", &knobs) else {
+                return;
+            };
+            assert_eq!(
+                s,
+                1.0,
+                "{name}, view {v}, tilt {tilt}: {:.3} % equal",
+                100.0 * s
+            );
         }
     }
 }
@@ -76,8 +111,14 @@ fn level_columns_of(name: &str) {
 #[test]
 fn tilted_camera_on_the_gpu() {
     let tilted = [("cam", "ty", 4.0), ("cam", "shift", 0.0)];
-    let projected: Vec<_> = tilted.iter().copied().chain([("march", "tilt", 1.0)]).collect();
-    let Some(s) = share_of("columns-gpu.graph", "columns.graph", &projected) else { return };
+    let projected: Vec<_> = tilted
+        .iter()
+        .copied()
+        .chain([("march", "tilt", 1.0)])
+        .collect();
+    let Some(s) = share_of("columns-gpu.graph", "columns.graph", &projected) else {
+        return;
+    };
     assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
     let s = share_of("columns-gpu.graph", "columns-reference.graph", &tilted).unwrap();
     assert!(s < 0.9, "exact: {:.3} % equal to the reference", 100.0 * s);
@@ -87,7 +128,11 @@ fn tilted_camera_on_the_gpu() {
 /// the classic approximation, close to the reference but not equal.
 #[test]
 fn tilted_camera_projected_is_close() {
-    let s = share(&[("cam", "ty", 4.0), ("cam", "shift", 0.0), ("march", "tilt", 1.0)]);
+    let s = share(&[
+        ("cam", "ty", 4.0),
+        ("cam", "shift", 0.0),
+        ("march", "tilt", 1.0),
+    ]);
     eprintln!("tilted camera, projected: {:.3} % equal", 100.0 * s);
     assert!(s > 0.5 && s < 1.0, "{:.3} % equal", 100.0 * s);
 }
@@ -103,8 +148,18 @@ fn tilted_camera_refused_when_exact() {
 /// heightfield in the same node's code): the same image as the reference walk's on the CPU.
 #[test]
 fn filled_volume_on_the_gpu_matches_reference() {
-    for knobs in [&[][..], &[("cam", "x", 30.0), ("cam", "y", 2.5), ("cam", "z", -6.0), ("cam", "ty", 2.5)][..]] {
-        let Some(s) = share_of("columns-filled-gpu.graph", "columns-reference.graph", knobs) else { return };
+    for knobs in [
+        &[][..],
+        &[
+            ("cam", "x", 30.0),
+            ("cam", "y", 2.5),
+            ("cam", "z", -6.0),
+            ("cam", "ty", 2.5),
+        ][..],
+    ] {
+        let Some(s) = share_of("columns-filled-gpu.graph", "columns-reference.graph", knobs) else {
+            return;
+        };
         assert_eq!(s, 1.0, "{knobs:?}: {:.3} % equal", 100.0 * s);
     }
 }
@@ -116,12 +171,25 @@ fn filled_volume_on_the_gpu_matches_reference() {
 fn heightfield_march_matches_reference() {
     let views: [&[(&str, &str, f64)]; 3] = [
         &[],
-        &[("cam", "ty", 4.0), ("cam", "shift", 0.0), ("cam", "x", 30.0), ("cam", "y", 12.0)],
-        &[("cam", "x", 30.0), ("cam", "y", 2.5), ("cam", "z", -6.0), ("cam", "ty", 2.5), ("cam", "shift", 0.2)],
+        &[
+            ("cam", "ty", 4.0),
+            ("cam", "shift", 0.0),
+            ("cam", "x", 30.0),
+            ("cam", "y", 12.0),
+        ],
+        &[
+            ("cam", "x", 30.0),
+            ("cam", "y", 2.5),
+            ("cam", "z", -6.0),
+            ("cam", "ty", 2.5),
+            ("cam", "shift", 0.2),
+        ],
     ];
     for name in ["heights.graph", "heights-gpu.graph"] {
         for (v, view) in views.iter().enumerate() {
-            let Some(s) = share_of(name, "columns-reference.graph", view) else { return };
+            let Some(s) = share_of(name, "columns-reference.graph", view) else {
+                return;
+            };
             assert_eq!(s, 1.0, "{name}, view {v}: {:.3} % equal", 100.0 * s);
         }
     }

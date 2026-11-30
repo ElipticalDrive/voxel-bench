@@ -20,7 +20,11 @@ pub struct Pose {
 
 impl Default for Pose {
     fn default() -> Pose {
-        Pose { eye: [-10.0, 20.0, -10.0], target: [16.0, 4.0, 16.0], fov: 60.0 }
+        Pose {
+            eye: [-10.0, 20.0, -10.0],
+            target: [16.0, 4.0, 16.0],
+            fov: 60.0,
+        }
     }
 }
 
@@ -40,11 +44,21 @@ impl Cam {
         let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
         let up = math::cross(right, forward);
         let half = ((p.fov as f64).to_radians() as f32 / 2.0).tan();
-        Cam { eye: p.eye, forward, right, up, half }
+        Cam {
+            eye: p.eye,
+            forward,
+            right,
+            up,
+            half,
+        }
     }
 
     fn words(&self) -> Vec<f32> {
-        [self.eye, self.forward, self.right, self.up].concat().into_iter().chain([self.half]).collect()
+        [self.eye, self.forward, self.right, self.up]
+            .concat()
+            .into_iter()
+            .chain([self.half])
+            .collect()
     }
 }
 
@@ -90,7 +104,11 @@ impl Grid {
         let lo = [0, 1, 2].map(|a| set.iter().map(|c| c.0[a]).min().unwrap());
         let hi = [0, 1, 2].map(|a| set.iter().map(|c| c.0[a]).max().unwrap() + 1);
         let size = [0, 1, 2].map(|a| hi[a] - lo[a]);
-        let mut g = Grid { min: lo, size, cells: vec![0; (size[0] * size[1] * size[2]) as usize] };
+        let mut g = Grid {
+            min: lo,
+            size,
+            cells: vec![0; (size[0] * size[1] * size[2]) as usize],
+        };
         for (c, m) in set {
             let i = g.index(c).unwrap();
             g.cells[i] = m;
@@ -113,7 +131,11 @@ impl Grid {
 /// The 8-bit image of a frame of colours, rounded as the system shows a field of colours.
 pub fn image(screen: Screen, colours: &[Rgb]) -> Image {
     let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    Image { w: screen.w, h: screen.h, rgb: colours.iter().map(|c| c.map(byte)).collect() }
+    Image {
+        w: screen.w,
+        h: screen.h,
+        rgb: colours.iter().map(|c| c.map(byte)).collect(),
+    }
 }
 
 /// One frame by hand on the CPU: one thread, one loop over the pixels.
@@ -126,7 +148,10 @@ pub fn cpu_frame(grid: &Grid, pose: Pose, screen: Screen, tmax: f32, out: &mut V
         for x in 0..screen.w {
             let u = ((x as f32 + 0.5) / screen.w as f32 * 2.0 - 1.0) * cam.half * aspect;
             let v = (1.0 - (y as f32 + 0.5) / screen.h as f32 * 2.0) * cam.half;
-            let dir = math::add(cam.forward, math::add(math::scale(cam.right, u), math::scale(cam.up, v)));
+            let dir = math::add(
+                cam.forward,
+                math::add(math::scale(cam.right, u), math::scale(cam.up, v)),
+            );
             let dir = math::normalize(dir);
             out.push(shade(cast(grid, cam.eye, dir, tmax)));
         }
@@ -178,7 +203,13 @@ fn cast(g: &Grid, o: Vec3, d: Vec3, tmax: f32) -> Option<(u32, [i32; 3])> {
         if m != 0 {
             return Some((m, normal));
         }
-        let next = |a: usize| if d[a] == 0.0 { f32::INFINITY } else { ((cell[a] + (step[a] > 0) as i32) as f32 - o[a]) / d[a] };
+        let next = |a: usize| {
+            if d[a] == 0.0 {
+                f32::INFINITY
+            } else {
+                ((cell[a] + (step[a] > 0) as i32) as f32 - o[a]) / d[a]
+            }
+        };
         let a = (0..3).min_by(|&x, &y| next(x).total_cmp(&next(y))).unwrap();
         let t = next(a);
         cell[a] += step[a];

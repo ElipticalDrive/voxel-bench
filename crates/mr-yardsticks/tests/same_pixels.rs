@@ -14,16 +14,29 @@ fn graph_image(name: &str, size: i32, screen: Screen) -> Image {
     let mut p = Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
     p.set_knob("world", "size", size as f64).unwrap();
     p.frame(screen);
-    p.frame(screen).into_iter().find(|(n, _)| n == "image").unwrap().1
+    p.frame(screen)
+        .into_iter()
+        .find(|(n, _)| n == "image")
+        .unwrap()
+        .1
 }
 
-const CASES: [(i32, Screen); 2] = [(32, Screen { w: 160, h: 100 }), (77, Screen { w: 123, h: 61 })];
+const CASES: [(i32, Screen); 2] = [
+    (32, Screen { w: 160, h: 100 }),
+    (77, Screen { w: 123, h: 61 }),
+];
 
 #[test]
 fn cpu_loop_makes_the_spines_pixels() {
     for (size, screen) in CASES {
         let mut colours = vec![];
-        cpu_frame(&Grid::world(size), Pose::default(), screen, TMAX, &mut colours);
+        cpu_frame(
+            &Grid::world(size),
+            Pose::default(),
+            screen,
+            TMAX,
+            &mut colours,
+        );
         let share = image(screen, &colours).matching(&graph_image("spine.graph", size, screen));
         assert_eq!(share, 1.0, "size {size}: {:.3} % equal", 100.0 * share);
     }
@@ -38,7 +51,8 @@ fn shader_makes_the_spines_pixels() {
         };
         let mut colours = vec![];
         spine.frame(&mut colours);
-        let share = image(screen, &colours).matching(&graph_image("spine-all-gpu.graph", size, screen));
+        let share =
+            image(screen, &colours).matching(&graph_image("spine-all-gpu.graph", size, screen));
         assert_eq!(share, 1.0, "size {size}: {:.3} % equal", 100.0 * share);
     }
 }

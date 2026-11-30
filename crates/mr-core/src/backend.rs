@@ -104,7 +104,12 @@ pub trait Backend: Send + Sync {
     /// Whether it can compute the value function `reader.1` of node `reader.0` reads in place,
     /// by building function `writer.1` of node `writer.0` into it, for an API that fuses and
     /// a pair the general rule allows; a refusal says why (the edge shows it).
-    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
+    fn can_fuse(
+        &self,
+        plan: &Plan,
+        reader: (usize, usize),
+        writer: (usize, usize),
+    ) -> Result<(), String> {
         let _ = (plan, reader, writer);
         Ok(())
     }
@@ -210,10 +215,17 @@ impl Plan {
     /// Which output of its node `slot` is.
     pub fn writer_port(&self, slot: usize) -> usize {
         let (n, _) = self.writer[&slot];
-        self.nodes[n].slots.iter().position(|&s| s == slot).expect("its writer has it")
+        self.nodes[n]
+            .slots
+            .iter()
+            .position(|&s| s == slot)
+            .expect("its writer has it")
     }
     /// `node.function`, for messages.
     pub fn name(&self, n: usize, f: usize) -> String {
-        format!("{}.{}", self.nodes[n].id, self.nodes[n].decl.functions[f].name)
+        format!(
+            "{}.{}",
+            self.nodes[n].id, self.nodes[n].decl.functions[f].name
+        )
     }
 }

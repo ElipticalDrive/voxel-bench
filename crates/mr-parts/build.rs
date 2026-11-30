@@ -13,7 +13,11 @@ fn main() {
     let mut components = String::new();
     let mut observers = String::new();
     let mut apis = String::new();
-    for (dir, kind) in [("edges", "EdgeType"), ("components", "Component"), ("apis", "Api")] {
+    for (dir, kind) in [
+        ("edges", "EdgeType"),
+        ("components", "Component"),
+        ("apis", "Api"),
+    ] {
         writeln!(code, "pub mod {dir} {{").unwrap();
         for root in &roots {
             let base = root.join(dir);

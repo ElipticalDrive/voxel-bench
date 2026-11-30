@@ -20,7 +20,8 @@ fn frames(g: &Graph) -> Vec<Image> {
 }
 
 fn frames_with(g: &Graph, options: Options) -> Vec<Image> {
-    let mut p = Program::compile_with(g, &mr_parts::library(), options).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p =
+        Program::compile_with(g, &mr_parts::library(), options).unwrap_or_else(|e| panic!("{e:?}"));
     (0..2)
         .map(|_| {
             p.frame(SCREEN)
@@ -79,7 +80,14 @@ fn spine_matches_reference() {
 fn scattered_faces_match_reference() {
     let g = graph("faces.graph");
     assert_matches(&g, "faces.graph");
-    assert_matches_with(&g, "faces.graph unfused", Options { fuse: false, ..Options::default() });
+    assert_matches_with(
+        &g,
+        "faces.graph unfused",
+        Options {
+            fuse: false,
+            ..Options::default()
+        },
+    );
 }
 
 /// The same with the raster and shading on the GPU, by compute and by the hardware rasteriser
@@ -89,12 +97,22 @@ fn scattered_faces_on_the_gpu_match_reference() {
     for name in ["faces-gpu.graph", "faces-hardware.graph"] {
         let g = graph(name);
         if let Err(e) = Program::compile(&g, &mr_parts::library()) {
-            assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+            assert!(
+                e.iter().all(|e| e.reason.contains("cannot be opened")),
+                "{e:?}"
+            );
             eprintln!("SKIPPED: {e:?}");
             return;
         }
         assert_matches(&g, name);
-        assert_matches_with(&g, &format!("{name} unfused"), Options { fuse: false, ..Options::default() });
+        assert_matches_with(
+            &g,
+            &format!("{name} unfused"),
+            Options {
+                fuse: false,
+                ..Options::default()
+            },
+        );
     }
 }
 
@@ -126,7 +144,10 @@ fn every_storage_and_walk_that_fits_matches_reference() {
 fn every_placement_matches_reference() {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib) {
-        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+        assert!(
+            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            "{e:?}"
+        );
         eprintln!("SKIPPED: {e:?}");
         return;
     }
@@ -135,7 +156,11 @@ fn every_placement_matches_reference() {
         base.kernels.push(("gpu".into(), vec!["gpu".into()]));
         let n = base.nodes.len();
         let (mut valid, mut lacking) = (0, 0);
-        let variants: Vec<Graph> = match base.nodes.iter().position(|n| n.id == "store" || n.id == "raster") {
+        let variants: Vec<Graph> = match base
+            .nodes
+            .iter()
+            .position(|n| n.id == "store" || n.id == "raster")
+        {
             Some(at) => lib
                 .components
                 .iter()
@@ -152,7 +177,10 @@ fn every_placement_matches_reference() {
                 .collect(),
             None => vec![base],
         };
-        for (variant, mask) in variants.iter().flat_map(|g| (0..1u32 << n).map(move |m| (g, m))) {
+        for (variant, mask) in variants
+            .iter()
+            .flat_map(|g| (0..1u32 << n).map(move |m| (g, m)))
+        {
             let mut g = variant.clone();
             for (i, node) in g.nodes.iter_mut().enumerate() {
                 node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
@@ -181,7 +209,9 @@ fn every_placement_matches_reference() {
                 }
             }
         }
-        eprintln!("{name}: {valid} placements valid and matching, {lacking} lacking code or a stored form");
+        eprintln!(
+            "{name}: {valid} placements valid and matching, {lacking} lacking code or a stored form"
+        );
         assert!(valid >= 2, "{name}");
     }
 }
@@ -195,17 +225,26 @@ fn every_placement_matches_reference() {
 fn nodes_split_across_devices_match_reference() {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib) {
-        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+        assert!(
+            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            "{e:?}"
+        );
         eprintln!("SKIPPED: {e:?}");
         return;
     }
     let mut spine = graph("spine.graph");
-    spine.kernels.push(("both".into(), vec!["cpu".into(), "gpu".into()]));
+    spine
+        .kernels
+        .push(("both".into(), vec!["cpu".into(), "gpu".into()]));
     let n = spine.nodes.len();
     let (mut valid, mut refused) = (0, 0);
     for (c, _) in &lib.components {
         let mut g = spine.clone();
-        g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+        g.nodes
+            .iter_mut()
+            .find(|n| n.id == "store")
+            .unwrap()
+            .component = c.to_string();
         if Program::compile(&g, &lib).is_err() {
             continue;
         }
@@ -218,7 +257,11 @@ fn nodes_split_across_devices_match_reference() {
                     _ => vec![rest.into()],
                 };
             }
-            let what: Vec<String> = g.nodes.iter().map(|n| format!("{} on {:?}", n.id, n.on)).collect();
+            let what: Vec<String> = g
+                .nodes
+                .iter()
+                .map(|n| format!("{} on {:?}", n.id, n.on))
+                .collect();
             match Program::compile(&g, &lib) {
                 Ok(_) => {
                     valid += 1;
@@ -229,7 +272,8 @@ fn nodes_split_across_devices_match_reference() {
                     for e in errs {
                         assert!(
                             e.reason.starts_with("is split across devices, and")
-                                || (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
+                                || (e.reason.contains("and has no `")
+                                    && e.reason.ends_with("` code"))
                                 || e.reason.contains("has no stored form")
                                 || e.reason.starts_with("not yet"),
                             "{c} as store: {what:?}: {e}"
@@ -258,7 +302,8 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
                 assert_eq!(e.len(), 1, "{e:?}");
                 assert_eq!(e[0].at, "walk");
                 assert!(
-                    e[0].reason.starts_with(&format!("no device of its kernel supports API `{api}`")),
+                    e[0].reason
+                        .starts_with(&format!("no device of its kernel supports API `{api}`")),
                     "{e:?}"
                 );
             }
@@ -274,26 +319,42 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
 fn a_kernel_on_one_device_drives_itself() {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib) {
-        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+        assert!(
+            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            "{e:?}"
+        );
         eprintln!("SKIPPED: {e:?}");
         return;
     }
     let mut spine = graph("spine.graph");
     spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
-    spine.nodes.iter_mut().for_each(|n| n.kernel = Some("gpu".into()));
+    spine
+        .nodes
+        .iter_mut()
+        .for_each(|n| n.kernel = Some("gpu".into()));
     let mut tried = 0;
     for (c, _) in &lib.components {
         let mut g = spine.clone();
-        g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+        g.nodes
+            .iter_mut()
+            .find(|n| n.id == "store")
+            .unwrap()
+            .component = c.to_string();
         // The fused form from the first frame: no frames of the dynamic form or checks.
-        let wait = Options { builds: Builds::Wait, ..Options::default() };
+        let wait = Options {
+            builds: Builds::Wait,
+            ..Options::default()
+        };
         let Ok(mut p) = Program::compile_with(&g, &lib, wait) else {
             continue;
         };
         tried += 1;
         let waits: Vec<usize> = (0..3).map(|_| (p.frame(SCREEN), p.waits()).1).collect();
         eprintln!("store {c}: waits per frame {waits:?}");
-        assert!(waits[1..].iter().all(|&w| w == 1), "store {c}: waits per frame {waits:?}");
+        assert!(
+            waits[1..].iter().all(|&w| w == 1),
+            "store {c}: waits per frame {waits:?}"
+        );
         assert_matches(&g, &format!("store {c}, all in one kernel on the GPU"));
     }
     assert!(tried >= 2, "{tried} storages fit");
@@ -306,8 +367,14 @@ fn knobs_change_live() {
     let reference = &frames(&views(&graph("spine-reference.graph"))[1])[1];
     let mut all_gpu = graph("spine.graph");
     all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
-    all_gpu.nodes.iter_mut().for_each(|n| n.kernel = Some("gpu".into()));
-    for (what, g) in [("spine.graph", graph("spine.graph")), ("all on the GPU", all_gpu)] {
+    all_gpu
+        .nodes
+        .iter_mut()
+        .for_each(|n| n.kernel = Some("gpu".into()));
+    for (what, g) in [
+        ("spine.graph", graph("spine.graph")),
+        ("all on the GPU", all_gpu),
+    ] {
         let mut p = match Program::compile(&g, &lib) {
             Ok(p) => p,
             Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
@@ -320,7 +387,12 @@ fn knobs_change_live() {
         for (k, v) in low {
             p.set_knob("cam", k, v).unwrap();
         }
-        let image = p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1;
+        let image = p
+            .frame(SCREEN)
+            .into_iter()
+            .find(|(n, _)| n == "image")
+            .unwrap()
+            .1;
         assert_eq!(image.matching(reference), 1.0, "{what}: camera moved live");
         // A knob whose value the world's code holds: rebuilt, and the program still runs.
         p.set_knob("world", "size", 40.0).unwrap();
@@ -337,16 +409,28 @@ fn fusion_off_and_on_agree() {
     let lib = mr_parts::library();
     let mut all_gpu = graph("spine.graph");
     all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
-    all_gpu.nodes.iter_mut().for_each(|n| n.kernel = Some("gpu".into()));
+    all_gpu
+        .nodes
+        .iter_mut()
+        .for_each(|n| n.kernel = Some("gpu".into()));
     let cases = [
         ("spine.graph", graph("spine.graph"), true),
         ("spine-gpu.graph", graph("spine-gpu.graph"), true),
         ("all on the GPU", all_gpu, true),
     ];
     for (what, g, fuses) in cases {
-        let off = Options { fuse: false, ..Options::default() };
-        let wait = Options { builds: Builds::Wait, ..Options::default() };
-        let (fused, unfused) = match (Program::compile_with(&g, &lib, wait), Program::compile_with(&g, &lib, off)) {
+        let off = Options {
+            fuse: false,
+            ..Options::default()
+        };
+        let wait = Options {
+            builds: Builds::Wait,
+            ..Options::default()
+        };
+        let (fused, unfused) = match (
+            Program::compile_with(&g, &lib, wait),
+            Program::compile_with(&g, &lib, off),
+        ) {
             (Ok(a), Ok(b)) => (a.calls(), b.calls()),
             (Err(e), _) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
                 eprintln!("SKIPPED {what}: {e:?}");
@@ -356,7 +440,11 @@ fn fusion_off_and_on_agree() {
         };
         eprintln!("{what}: fused {fused:?}, unfused {unfused:?}");
         assert!(unfused.contains(&"prim.hits".to_string()), "{what}");
-        assert_eq!(!fused.contains(&"prim.hits".to_string()), fuses, "{what}: {fused:?}");
+        assert_eq!(
+            !fused.contains(&"prim.hits".to_string()),
+            fuses,
+            "{what}: {fused:?}"
+        );
         assert_eq!(fused.len() + fuses as usize, unfused.len(), "{what}");
         // Built in the background (the default): the dynamic form runs until the fused one is
         // built, compared with it on one frame (shown), and swapped in; a knob changed
@@ -365,36 +453,83 @@ fn fusion_off_and_on_agree() {
         let low_reference = frames(low);
         let mut images = vec![];
         for checks in [1, 0] {
-            let options = Options { swap_checks: checks, ..Options::default() };
+            let options = Options {
+                swap_checks: checks,
+                ..Options::default()
+            };
             let mut p = Program::compile_with(&g, &lib, options).unwrap();
-            assert_eq!((p.calls(), p.building()), (unfused.clone(), fuses), "{what}");
+            assert_eq!(
+                (p.calls(), p.building()),
+                (unfused.clone(), fuses),
+                "{what}"
+            );
             for f in 0..2 {
                 for (k, v) in &low.nodes.iter().find(|n| n.id == "cam").unwrap().knobs {
                     p.set_knob("cam", k, *v).unwrap();
                 }
                 if f == 1 {
                     p.finish_builds();
-                    let swapped = if checks == 0 { fused.clone() } else { unfused.clone() };
+                    let swapped = if checks == 0 {
+                        fused.clone()
+                    } else {
+                        unfused.clone()
+                    };
                     assert_eq!(p.calls(), swapped, "{what}, {checks} checks");
-                    assert!(p.build_failures().is_empty(), "{what}: {:?}", p.build_failures());
+                    assert!(
+                        p.build_failures().is_empty(),
+                        "{what}: {:?}",
+                        p.build_failures()
+                    );
                 }
-                images.push(p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1);
+                images.push(
+                    p.frame(SCREEN)
+                        .into_iter()
+                        .find(|(n, _)| n == "image")
+                        .unwrap()
+                        .1,
+                );
             }
-            assert_eq!((p.calls(), p.building()), (fused.clone(), false), "{what}, {checks} checks");
-            let shown: Vec<_> = p.swap_checks().iter().map(|c| (c.function.as_str(), c.frames, c.equal.clone())).collect();
-            let expected = if checks == 0 { vec![] } else { vec![("shade.colour", 1, Ok(1.0))] };
+            assert_eq!(
+                (p.calls(), p.building()),
+                (fused.clone(), false),
+                "{what}, {checks} checks"
+            );
+            let shown: Vec<_> = p
+                .swap_checks()
+                .iter()
+                .map(|c| (c.function.as_str(), c.frames, c.equal.clone()))
+                .collect();
+            let expected = if checks == 0 {
+                vec![]
+            } else {
+                vec![("shade.colour", 1, Ok(1.0))]
+            };
             assert_eq!(shown, expected, "{what}");
         }
         let low_reference = [low_reference.clone(), low_reference].concat();
         for (f, image) in images.iter().enumerate() {
-            assert_eq!(image.matching(&low_reference[f]), 1.0, "{what}, built in the background, frame {} of run {}", f % 2, f / 2);
+            assert_eq!(
+                image.matching(&low_reference[f]),
+                1.0,
+                "{what}, built in the background, frame {} of run {}",
+                f % 2,
+                f / 2
+            );
         }
         for (view, reference) in views(&g).iter().zip(views(&graph("spine-reference.graph"))) {
             let reference = frames(&reference);
             let (a, b) = (frames(view), frames_with(view, off));
             for f in 0..2 {
-                assert_eq!(a[f].matching(&b[f]), 1.0, "{what}, frame {f}: fused against unfused");
-                assert_eq!(a[f].matching(&reference[f]), 1.0, "{what}, frame {f}: against the reference");
+                assert_eq!(
+                    a[f].matching(&b[f]),
+                    1.0,
+                    "{what}, frame {f}: fused against unfused"
+                );
+                assert_eq!(
+                    a[f].matching(&reference[f]),
+                    1.0,
+                    "{what}, frame {f}: against the reference"
+                );
             }
         }
     }
@@ -409,39 +544,84 @@ fn the_graph_marks_fusion_per_edge() {
     let lib = mr_parts::library();
     let marked = |name: &str, edge_to: &str, mark: bool| {
         let mut g = graph(name);
-        g.edges.iter_mut().find(|e| e.to.to_string() == edge_to).unwrap().fuse = Some(mark);
+        g.edges
+            .iter_mut()
+            .find(|e| e.to.to_string() == edge_to)
+            .unwrap()
+            .fuse = Some(mark);
         g
     };
     let how = |p: &Program, edge_to: &str| {
-        p.edges().iter().find(|e| e.edge.ends_with(edge_to)).unwrap().how.clone()
+        p.edges()
+            .iter()
+            .find(|e| e.edge.ends_with(edge_to))
+            .unwrap()
+            .how
+            .clone()
     };
     // On the CPU the rule fuses (built together); `apart` keeps it stored.
     let p = Program::compile(&graph("spine.graph"), &lib).unwrap();
     assert_eq!(how(&p, "shade.hits"), EdgeHow::Fused);
     let p = Program::compile(&marked("spine.graph", "shade.hits", false), &lib).unwrap();
-    assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("marked `apart`".into()));
-    let refused = Program::compile(&marked("spine.graph", "prim.camera", false), &lib).err().unwrap();
-    assert!(refused.iter().any(|e| e.reason.contains("open function")), "{refused:?}");
+    assert_eq!(
+        how(&p, "shade.hits"),
+        EdgeHow::Stored("marked `apart`".into())
+    );
+    let refused = Program::compile(&marked("spine.graph", "prim.camera", false), &lib)
+        .err()
+        .unwrap();
+    assert!(
+        refused.iter().any(|e| e.reason.contains("open function")),
+        "{refused:?}"
+    );
     let p = Program::compile(&graph("spine.graph"), &lib).unwrap();
     assert_eq!(how(&p, "prim.camera"), EdgeHow::Called);
-    let off = Options { fuse: false, ..Options::default() };
+    let off = Options {
+        fuse: false,
+        ..Options::default()
+    };
     let p = Program::compile_with(&marked("spine.graph", "shade.hits", true), &lib, off).unwrap();
-    assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("fusion is off".into()));
+    assert_eq!(
+        how(&p, "shade.hits"),
+        EdgeHow::Stored("fusion is off".into())
+    );
     // On the GPU the rule fuses; `apart` keeps it stored, `fuse` agrees.
     let p = match Program::compile(&graph("spine-gpu.graph"), &lib) {
         Ok(p) => p,
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return eprintln!("SKIPPED: {e:?}"),
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            return eprintln!("SKIPPED: {e:?}");
+        }
         Err(e) => panic!("{e:?}"),
     };
-    assert_eq!((how(&p, "shade.hits"), how(&p, "prim.camera")), (EdgeHow::Fused, EdgeHow::CompiledIn));
+    assert_eq!(
+        (how(&p, "shade.hits"), how(&p, "prim.camera")),
+        (EdgeHow::Fused, EdgeHow::CompiledIn)
+    );
     let p = Program::compile(&marked("spine-gpu.graph", "shade.hits", true), &lib).unwrap();
     assert_eq!(how(&p, "shade.hits"), EdgeHow::Fused);
     let p = Program::compile(&marked("spine-gpu.graph", "shade.hits", false), &lib).unwrap();
-    assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("marked `apart`".into()));
-    assert!(p.calls().contains(&"prim.hits".to_string()), "{:?}", p.calls());
+    assert_eq!(
+        how(&p, "shade.hits"),
+        EdgeHow::Stored("marked `apart`".into())
+    );
+    assert!(
+        p.calls().contains(&"prim.hits".to_string()),
+        "{:?}",
+        p.calls()
+    );
     // Reader and writer on different back ends: `fuse` is refused with the rule's reason.
     let mut split = marked("spine-gpu.graph", "shade.hits", true);
-    split.nodes.iter_mut().find(|n| n.id == "shade").unwrap().kernel = None;
+    split
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "shade")
+        .unwrap()
+        .kernel = None;
     let refused = Program::compile(&split, &lib).err().unwrap();
-    assert!(refused.iter().any(|e| e.reason.contains("marked `fuse`") && e.reason.contains("same one back end")), "{refused:?}");
+    assert!(
+        refused
+            .iter()
+            .any(|e| e.reason.contains("marked `fuse`") && e.reason.contains("same one back end")),
+        "{refused:?}"
+    );
 }

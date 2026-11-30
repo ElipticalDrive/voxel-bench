@@ -150,7 +150,11 @@ impl GpuSpine {
         let rank = |a: &wgpu::Adapter| {
             let info = a.get_info();
             if let Some(f) = &filter {
-                return if info.name.to_lowercase().contains(f) { 0 } else { 9 };
+                return if info.name.to_lowercase().contains(f) {
+                    0
+                } else {
+                    9
+                };
             }
             match info.device_type {
                 wgpu::DeviceType::DiscreteGpu => 1,
@@ -160,7 +164,11 @@ impl GpuSpine {
                 wgpu::DeviceType::Other => 5,
             }
         };
-        let adapter = adapters.into_iter().filter(|a| rank(a) < 9).min_by_key(rank).ok_or("no GPU adapter found")?;
+        let adapter = adapters
+            .into_iter()
+            .filter(|a| rank(a) < 9)
+            .min_by_key(rank)
+            .ok_or("no GPU adapter found")?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("yardstick"),
             required_limits: adapter.limits(),
@@ -208,10 +216,21 @@ impl GpuSpine {
             entries: &[&params_buf, &cam_buf, &cells, &out]
                 .iter()
                 .enumerate()
-                .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
+                .map(|(i, b)| wgpu::BindGroupEntry {
+                    binding: i as u32,
+                    resource: b.as_entire_binding(),
+                })
                 .collect::<Vec<_>>(),
         });
-        Ok(GpuSpine { device, queue, pipeline, group, out, staging, screen })
+        Ok(GpuSpine {
+            device,
+            queue,
+            pipeline,
+            group,
+            out,
+            staging,
+            screen,
+        })
     }
 
     fn dispatch(&self, enc: &mut wgpu::CommandEncoder) {
@@ -227,13 +246,27 @@ impl GpuSpine {
         self.dispatch(&mut enc);
         enc.copy_buffer_to_buffer(&self.out, 0, &self.staging, 0, self.staging.size());
         self.queue.submit([enc.finish()]);
-        self.staging.map_async(wgpu::MapMode::Read, .., |r| r.expect("mapping the frame"));
-        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("waiting for the GPU");
+        self.staging
+            .map_async(wgpu::MapMode::Read, .., |r| r.expect("mapping the frame"));
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("waiting for the GPU");
         {
             let view = self.staging.get_mapped_range(..).expect("mapped frame");
-            let floats = view.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c));
+            let floats = view
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c));
             colours.clear();
-            colours.extend(floats.collect::<Vec<_>>().as_chunks::<3>().0.iter().copied());
+            colours.extend(
+                floats
+                    .collect::<Vec<_>>()
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .copied(),
+            );
         }
         self.staging.unmap();
     }
@@ -245,6 +278,8 @@ impl GpuSpine {
             self.dispatch(&mut enc);
             self.queue.submit([enc.finish()]);
         }
-        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("waiting for the GPU");
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("waiting for the GPU");
     }
 }

@@ -139,7 +139,11 @@ impl Graph {
                         [] => None,
                         ["fuse"] => Some(true),
                         ["apart"] => Some(false),
-                        _ => return Err(format!("line {line}: an edge ends with `fuse`, `apart` or nothing")),
+                        _ => {
+                            return Err(format!(
+                                "line {line}: an edge ends with `fuse`, `apart` or nothing"
+                            ));
+                        }
                     },
                 }),
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),

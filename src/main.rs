@@ -48,7 +48,9 @@ fn knobs() -> Result<Vec<(String, String, f64)>, String> {
         .filter(|a| a.contains('=') && !a.starts_with("--"))
         .map(|a| {
             let (k, v) = a.split_once('=').unwrap();
-            let (node, knob) = k.split_once('.').ok_or(format!("`{a}` is not NODE.KNOB=VALUE"))?;
+            let (node, knob) = k
+                .split_once('.')
+                .ok_or(format!("`{a}` is not NODE.KNOB=VALUE"))?;
             let v = v.parse().map_err(|_| format!("bad value in `{a}`"))?;
             Ok((node.to_string(), knob.to_string(), v))
         })
@@ -66,21 +68,37 @@ fn time(what: &str, frames: usize, mut frame: impl FnMut()) {
         })
         .collect();
     ms.sort_by(f64::total_cmp);
-    println!("{what}: median {:.3} ms, best {:.3} ms over {} frames", ms[ms.len() / 2], ms[0], ms.len());
+    println!(
+        "{what}: median {:.3} ms, best {:.3} ms over {} frames",
+        ms[ms.len() / 2],
+        ms[0],
+        ms.len()
+    );
 }
 
 fn frames(arg: Option<&String>) -> Result<usize, String> {
-    arg.map_or(Ok(100), |f| f.parse().map_err(|_| format!("bad frame count `{f}`")))
+    arg.map_or(Ok(100), |f| {
+        f.parse().map_err(|_| format!("bad frame count `{f}`"))
+    })
 }
 
 fn compile(path: &str) -> Result<(Graph, Program), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-    let program = Program::compile_with(&graph, &mr_parts::library(), Options {
-        fuse: !unfused(),
-        builds: if wait_builds() { Builds::Wait } else { Builds::Background },
-        swap_checks: swap_checks()?.unwrap_or(Options::default().swap_checks),
-    }).map_err(|errs| {
+    let program = Program::compile_with(
+        &graph,
+        &mr_parts::library(),
+        Options {
+            fuse: !unfused(),
+            builds: if wait_builds() {
+                Builds::Wait
+            } else {
+                Builds::Background
+            },
+            swap_checks: swap_checks()?.unwrap_or(Options::default().swap_checks),
+        },
+    )
+    .map_err(|errs| {
         format!(
             "{path} is invalid:\n{}",
             errs.iter()
@@ -167,7 +185,12 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("fly") if args.len() >= 2 => {
             let (graph, program) = compile(&args[1])?;
             eprintln!("{}", window::KEYS);
-            window::fly(&graph, program, screen(args.get(2))?, args.get(3).map(String::as_str))?;
+            window::fly(
+                &graph,
+                program,
+                screen(args.get(2))?,
+                args.get(3).map(String::as_str),
+            )?;
         }
         Some("time") if args.len() >= 2 => {
             let s = screen(args.get(2))?;
@@ -179,11 +202,21 @@ fn run(args: &[String]) -> Result<(), String> {
                 program.frame(s);
                 waits = program.waits();
             });
-            println!("  {waits} device waits per frame; calls: {}", program.calls().join(" "));
+            println!(
+                "  {waits} device waits per frame; calls: {}",
+                program.calls().join(" ")
+            );
             for c in program.swap_checks() {
                 match &c.equal {
-                    Ok(share) => println!("  fused {} against unfused before the swap: {:.4} % equal ({} frames)", c.function, share * 100.0, c.frames),
-                    Err(why) => println!("  fused {} not compared before the swap: {why}", c.function),
+                    Ok(share) => println!(
+                        "  fused {} against unfused before the swap: {:.4} % equal ({} frames)",
+                        c.function,
+                        share * 100.0,
+                        c.frames
+                    ),
+                    Err(why) => {
+                        println!("  fused {} not compared before the swap: {why}", c.function)
+                    }
                 }
             }
         }
@@ -215,7 +248,10 @@ fn run(args: &[String]) -> Result<(), String> {
                     g.compute_only(3);
                     let t = Instant::now();
                     g.compute_only(n);
-                    println!("yardstick gpu-compute: mean {:.3} ms over {n} frames", t.elapsed().as_secs_f64() * 1e3 / n as f64);
+                    println!(
+                        "yardstick gpu-compute: mean {:.3} ms over {n} frames",
+                        t.elapsed().as_secs_f64() * 1e3 / n as f64
+                    );
                 }
                 other => return Err(format!("no yardstick `{other}`")),
             }
@@ -226,7 +262,10 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--") && !a.contains('=')).collect();
+    let args: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with("--") && !a.contains('='))
+        .collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

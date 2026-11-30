@@ -72,7 +72,11 @@ impl Port {
     }
     /// Every declaration code of `api` using this port needs.
     pub fn decls(&self, api: &'static str) -> Vec<&'static str> {
-        let stored = self.stored.iter().filter_map(|s| s.element(api)).map(|t| t.decls);
+        let stored = self
+            .stored
+            .iter()
+            .filter_map(|s| s.element(api))
+            .map(|t| t.decls);
         let code = self.code.iter().filter(|(a, _)| *a == api).map(|(_, d)| *d);
         stored.chain(code).collect()
     }
@@ -178,7 +182,9 @@ impl PartialEq for Domain {
     fn eq(&self, other: &Domain) -> bool {
         match (self, other) {
             (Domain::Items { input: a }, Domain::Items { input: b }) => a == b,
-            (Domain::Grid { extent: a }, Domain::Grid { extent: b }) => std::ptr::fn_addr_eq(*a, *b),
+            (Domain::Grid { extent: a }, Domain::Grid { extent: b }) => {
+                std::ptr::fn_addr_eq(*a, *b)
+            }
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -416,8 +422,9 @@ impl Group<'_> {
     pub fn input_if<T: Any>(&self, k: usize) -> Option<&T> {
         match self.binds[k] {
             Bound::Input(v) => v.map(|v| {
-                v.downcast_ref()
-                    .unwrap_or_else(|| panic!("binding {k} is not a {}", std::any::type_name::<T>()))
+                v.downcast_ref().unwrap_or_else(|| {
+                    panic!("binding {k} is not a {}", std::any::type_name::<T>())
+                })
             }),
             _ => panic!("binding {k} is not an input"),
         }

@@ -1,8 +1,10 @@
 //! A storage keeping the world's top surface: every (x, z) column of the world becomes one solid
 //! column from its lowest to its highest non-empty cell, of the highest cell's material. Gives
 //! it as a heightfield and as the voxel volume it fills (what a ray cast of the heightfield
-//! sees). Overhangs and holes are filled: a world without them is kept exactly.
-use std::collections::BTreeMap;
+//! sees). Overhangs and holes are filled: a world without them is kept exactly. Knob `update`:
+//! 1 (default) patches the columns a change touched, rebuilding only when the box of columns
+//! changes; 0 rebuilds the surface whenever anything changes.
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::edges::{
@@ -10,10 +12,10 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume},
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
 /// The columns over a dense (x, z) box.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Surface {
     min: [i32; 2],
     size: [i32; 2],
@@ -79,10 +81,36 @@ fn $self.filled.material(cell: vec3<i32>) -> u32 {
 }
 ";
 
+/// A multiset of numbers, for the extremes of what is kept.
+#[derive(Default)]
+struct Counts(BTreeMap<i32, usize>);
+
+impl Counts {
+    fn add(&mut self, v: i32) {
+        *self.0.entry(v).or_default() += 1;
+    }
+    fn take(&mut self, v: i32) {
+        let n = self.0.get_mut(&v).expect("counted");
+        *n -= 1;
+        if *n == 0 {
+            self.0.remove(&v);
+        }
+    }
+    fn range(&self) -> Option<(i32, i32)> {
+        Some((*self.0.first_key_value()?.0, *self.0.last_key_value()?.0))
+    }
+}
+
 #[derive(Default)]
 struct Node {
+    patch: bool,
     /// Non-empty cells per (x, z), by height.
     cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
+    /// Of the non-empty columns: their x, their z, their bottoms, their tops.
+    xs: Counts,
+    zs: Counts,
+    bottoms: Counts,
+    tops: Counts,
     surface: Arc<Surface>,
     /// How many times the surface was rebuilt.
     version: u64,
@@ -108,7 +136,46 @@ impl Node {
             }
         }
         self.surface = Arc::new(s);
-        self.version += 1;
+    }
+
+    /// The column at `key` from its cells.
+    fn column(&self, key: [i32; 2]) -> Option<Column> {
+        let ys = self.cells.get(&key)?;
+        let (&bottom, _) = ys.first_key_value()?;
+        let (&top, &material) = ys.last_key_value()?;
+        Some(Column { bottom, top, material })
+    }
+
+    /// Counts `c` at `key` in (`by` 1) or out of (`by` -1) the extremes.
+    fn count(&mut self, key: [i32; 2], c: Option<Column>, by: i32) {
+        let Some(c) = c else { return };
+        for (counts, v) in [(&mut self.xs, key[0]), (&mut self.zs, key[1]), (&mut self.bottoms, c.bottom), (&mut self.tops, c.top)] {
+            if by > 0 { counts.add(v) } else { counts.take(v) }
+        }
+    }
+
+    /// Writes the columns at `keys` into the surface, or rebuilds it if the box of columns changed.
+    fn patch(&mut self, keys: BTreeSet<[i32; 2]>) {
+        let x = self.xs.range();
+        let z = self.zs.range();
+        let s = &self.surface;
+        let same = match (x, z) {
+            (Some(x), Some(z)) => s.min == [x.0, z.0] && s.size == [x.1 - x.0 + 1, z.1 - z.0 + 1],
+            _ => false,
+        };
+        if !same {
+            return self.rebuild();
+        }
+        let columns: Vec<_> = keys.into_iter().map(|k| (k, self.column(k))).collect();
+        let ys = match (self.bottoms.range(), self.tops.range()) {
+            (Some(b), Some(t)) => [b.0, t.1 + 1],
+            _ => [i32::MAX, i32::MIN],
+        };
+        let s = Arc::make_mut(&mut self.surface);
+        for (k, c) in columns {
+            s.columns[((k[1] - s.min[1]) * s.size[0] + k[0] - s.min[0]) as usize] = c;
+        }
+        s.ys = ys;
     }
 }
 
@@ -117,6 +184,10 @@ impl DynNode for Node {
         match f {
             0 => {
                 let changes: &world_changes::Value = io.input(0);
+                let keys: BTreeSet<_> = changes.iter().map(|c| [c.cell[0], c.cell[2]]).collect();
+                for &k in &keys {
+                    self.count(k, self.column(k), -1);
+                }
                 for c in changes.iter() {
                     let key = [c.cell[0], c.cell[2]];
                     if c.material == 0 {
@@ -130,8 +201,12 @@ impl DynNode for Node {
                         self.cells.entry(key).or_default().insert(c.cell[1], c.material);
                     }
                 }
+                for &k in &keys {
+                    self.count(k, self.column(k), 1);
+                }
                 if !changes.is_empty() {
-                    self.rebuild();
+                    if self.patch { self.patch(keys) } else { self.rebuild() }
+                    self.version += 1;
                 }
             }
             1 => io.put::<heightfield::Value>(0, self.surface.clone()),
@@ -166,7 +241,11 @@ pub fn component() -> Component {
         doc: "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
         inputs: vec![world_changes::port("changes")],
         outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
-        knobs: vec![],
+        knobs: vec![KnobDecl {
+            name: "update",
+            default: 1.0,
+            doc: "1 patches the columns changed (rebuilding when their box changes), 0 rebuilds on any change",
+        }],
         functions: vec![
             FnDecl {
                 name: "update",
@@ -179,7 +258,7 @@ pub fn component() -> Component {
             open("heightfield", 0, vec!["scalar", "wgsl"]),
             open("filled", 1, vec!["scalar", "wgsl"]),
         ],
-        new: |_| Box::<Node>::default(),
+        new: |k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() }),
         code: vec![("wgsl", WGSL)],
     }
 }

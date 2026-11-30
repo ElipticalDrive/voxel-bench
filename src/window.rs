@@ -45,8 +45,13 @@ fn flown(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<String, St
         .collect();
     match posed[..] {
         [one] => Ok(one.to_string()),
-        [] => Err(format!("no node has the knobs {POSE:?} to fly; name it after the size: fly GRAPH WxH NODE")),
-        _ => Err(format!("several nodes have the knobs {POSE:?} ({}); name it after the size: fly GRAPH WxH NODE", posed.join(", "))),
+        [] => Err(format!(
+            "no node has the knobs {POSE:?} to fly; name it after the size: fly GRAPH WxH NODE"
+        )),
+        _ => Err(format!(
+            "several nodes have the knobs {POSE:?} ({}); name it after the size: fly GRAPH WxH NODE",
+            posed.join(", ")
+        )),
     }
 }
 
@@ -59,8 +64,14 @@ struct Pose {
 
 impl Pose {
     fn of(graph: &Graph, lib: &Library, node: &str) -> Result<Pose, String> {
-        let spec = graph.nodes.iter().find(|n| n.id == node).ok_or(format!("no node `{node}`"))?;
-        let decl = lib.component(&spec.component).ok_or(format!("no component `{}`", spec.component))?;
+        let spec = graph
+            .nodes
+            .iter()
+            .find(|n| n.id == node)
+            .ok_or(format!("no node `{node}`"))?;
+        let decl = lib
+            .component(&spec.component)
+            .ok_or(format!("no component `{}`", spec.component))?;
         let mut v = [0.0; 6];
         for (i, k) in POSE.iter().enumerate() {
             v[i] = spec
@@ -73,7 +84,11 @@ impl Pose {
         }
         let d = [v[3] - v[0], v[4] - v[1], v[5] - v[2]];
         let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
-        Ok(Pose { eye: [v[0], v[1], v[2]], yaw: d[2].atan2(d[0]), pitch: d[1].atan2(flat) })
+        Ok(Pose {
+            eye: [v[0], v[1], v[2]],
+            yaw: d[2].atan2(d[0]),
+            pitch: d[1].atan2(flat),
+        })
     }
 
     fn forward(&self) -> [f64; 3] {
@@ -111,7 +126,11 @@ impl Viewer {
     fn fly(&mut self, dt: f64) {
         let held = |k| self.keys.contains(&k);
         let axis = |a, b| (held(a) as i32 - held(b) as i32) as f64;
-        let speed = if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) { 40.0 } else { 10.0 } * dt;
+        let speed = if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) {
+            40.0
+        } else {
+            10.0
+        } * dt;
         let look = 1.5 * dt;
         self.pose.yaw += axis(KeyCode::ArrowRight, KeyCode::ArrowLeft) * look;
         self.pose.pitch += axis(KeyCode::ArrowUp, KeyCode::ArrowDown) * look;
@@ -164,7 +183,11 @@ impl Viewer {
         let since = now - self.shown.0;
         if since >= Duration::from_millis(500) {
             let fps = self.shown.1 as f64 / since.as_secs_f64();
-            let error = self.error.as_deref().map(|e| format!(" | {e}")).unwrap_or_default();
+            let error = self
+                .error
+                .as_deref()
+                .map(|e| format!(" | {e}"))
+                .unwrap_or_default();
             window.set_title(&format!(
                 "{name} {}x{} | {fps:.0} fps | {} device waits per frame{error}",
                 self.screen.w,
@@ -195,13 +218,20 @@ impl ApplicationHandler for Viewer {
         }
         let attrs = Window::default_attributes()
             .with_title("multirenderer")
-            .with_inner_size(LogicalSize::new(self.screen.w.max(640) as f64, self.screen.h.max(400) as f64));
-        let made = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| {
-            let w = Rc::new(w);
-            let context = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?;
-            let surface = softbuffer::Surface::new(&context, w.clone()).map_err(|e| e.to_string())?;
-            Ok((w, surface))
-        });
+            .with_inner_size(LogicalSize::new(
+                self.screen.w.max(640) as f64,
+                self.screen.h.max(400) as f64,
+            ));
+        let made = event_loop
+            .create_window(attrs)
+            .map_err(|e| e.to_string())
+            .and_then(|w| {
+                let w = Rc::new(w);
+                let context = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?;
+                let surface =
+                    softbuffer::Surface::new(&context, w.clone()).map_err(|e| e.to_string())?;
+                Ok((w, surface))
+            });
         match made {
             Ok(w) => self.window = Some(w),
             Err(e) => {
@@ -230,7 +260,11 @@ impl ApplicationHandler for Viewer {
                 }
             }
             WindowEvent::Focused(false) => self.keys.clear(),
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
                 if state == ElementState::Released {
                     self.drag = None;
                 } else {
@@ -241,7 +275,8 @@ impl ApplicationHandler for Viewer {
                 if let Some((x, y)) = self.drag {
                     if !x.is_nan() {
                         self.pose.yaw += (position.x - x) * 0.005;
-                        self.pose.pitch = (self.pose.pitch - (position.y - y) * 0.005).clamp(-1.55, 1.55);
+                        self.pose.pitch =
+                            (self.pose.pitch - (position.y - y) * 0.005).clamp(-1.55, 1.55);
                     }
                     self.drag = Some((position.x, position.y));
                 }
@@ -263,7 +298,12 @@ impl ApplicationHandler for Viewer {
 
 /// Opens a window flying `program` (compiled from `graph`) at `screen`, flying node `fly` or the
 /// only posed node; returns when it is closed.
-pub fn fly(graph: &Graph, program: Program, screen: Screen, fly: Option<&str>) -> Result<(), String> {
+pub fn fly(
+    graph: &Graph,
+    program: Program,
+    screen: Screen,
+    fly: Option<&str>,
+) -> Result<(), String> {
     let lib = mr_parts::library();
     let node = flown(graph, &lib, fly)?;
     let pose = Pose::of(graph, &lib, &node)?;

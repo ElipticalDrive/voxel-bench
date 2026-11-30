@@ -238,7 +238,11 @@ struct Pending {
 }
 
 /// Builds `keys` (node, function, engine) of `plan` on a thread of its own.
-fn build_apart(plan: Plan, backends: Vec<Arc<dyn Backend>>, keys: Vec<(usize, usize, usize)>) -> std::thread::JoinHandle<Result<Made, Vec<Invalid>>> {
+fn build_apart(
+    plan: Plan,
+    backends: Vec<Arc<dyn Backend>>,
+    keys: Vec<(usize, usize, usize)>,
+) -> std::thread::JoinHandle<Result<Made, Vec<Invalid>>> {
     std::thread::spawn(move || {
         let (mut done, mut failed) = (vec![], vec![]);
         for (n, f, e) in keys {
@@ -247,7 +251,11 @@ fn build_apart(plan: Plan, backends: Vec<Arc<dyn Backend>>, keys: Vec<(usize, us
                 Err(err) => failed.push(err),
             }
         }
-        if failed.is_empty() { Ok(done) } else { Err(failed) }
+        if failed.is_empty() {
+            Ok(done)
+        } else {
+            Err(failed)
+        }
     })
 }
 
@@ -355,7 +363,11 @@ impl Program {
     }
 
     /// [`Program::compile`] with `options`.
-    pub fn compile_with(graph: &Graph, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
+    pub fn compile_with(
+        graph: &Graph,
+        lib: &Library,
+        options: Options,
+    ) -> Result<Program, Vec<Invalid>> {
         let devices = Devices::of(lib);
         let mut errors = vec![];
         let device_names = || {
@@ -629,23 +641,29 @@ impl Program {
                     .filter(|&p| decl.writes_output(p))
                     .map(|p| plan.nodes[n].slots[p])
                     .collect();
-                !(slots.iter().any(|s| fused.contains(s)) && slots.iter().all(|s| !needed.contains(s)))
+                !(slots.iter().any(|s| fused.contains(s))
+                    && slots.iter().all(|s| !needed.contains(s)))
             });
         }
         // What a function needs built on engine `e`: code of an API that is not native, or of
         // one that is, for a function with fused reads.
         let wants = |inline: &HashSet<(usize, usize, usize)>, n: usize, f: usize, e: usize| {
             let fused = inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
-            (!engines[e].facts.native || fused) && plan.nodes[n].decl.functions[f].domain != Domain::Open
+            (!engines[e].facts.native || fused)
+                && plan.nodes[n].decl.functions[f].domain != Domain::Open
         };
-        let keys = |inline: &HashSet<(usize, usize, usize)>, schedule: &[(usize, usize)]| -> Vec<(usize, usize, usize)> {
+        let keys = |inline: &HashSet<(usize, usize, usize)>,
+                    schedule: &[(usize, usize)]|
+         -> Vec<(usize, usize, usize)> {
             schedule
                 .iter()
                 .flat_map(|&(n, f)| exec[n].iter().map(move |&e| (n, f, e)))
                 .filter(|&(n, f, e)| wants(inline, n, f, e))
                 .collect()
         };
-        let reads = |schedule: &[(usize, usize)]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs);
+        let reads = |schedule: &[(usize, usize)]| {
+            host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs)
+        };
         let fused_keys: Vec<(usize, usize, usize)> = keys(&inline, &schedule)
             .into_iter()
             .filter(|&(n, f, _)| inline.iter().any(|&(m, g, _)| (m, g) == (n, f)))
@@ -653,12 +671,32 @@ impl Program {
         let later = options.builds == Builds::Background && !fused_keys.is_empty();
         let (now, form, pending) = if later {
             // Run at once in the dynamic form; the fused one is built apart.
-            let form = Form { inline: inline.clone(), host_reads: reads(&schedule), schedule };
+            let form = Form {
+                inline: inline.clone(),
+                host_reads: reads(&schedule),
+                schedule,
+            };
             let pending = (form, fused_keys);
-            (keys(&HashSet::new(), &full), Form { inline: HashSet::new(), host_reads: reads(&full), schedule: full }, Some(pending))
+            (
+                keys(&HashSet::new(), &full),
+                Form {
+                    inline: HashSet::new(),
+                    host_reads: reads(&full),
+                    schedule: full,
+                },
+                Some(pending),
+            )
         } else {
             let inline = if options.fuse { inline } else { HashSet::new() };
-            (keys(&inline, &schedule), Form { host_reads: reads(&schedule), inline, schedule }, None)
+            (
+                keys(&inline, &schedule),
+                Form {
+                    host_reads: reads(&schedule),
+                    inline,
+                    schedule,
+                },
+                None,
+            )
         };
         plan.inline = form.inline.clone();
         let mut built = HashMap::new();
@@ -713,7 +751,12 @@ impl Program {
         };
         let backends = self.engines.iter().map(|e| e.backend.clone()).collect();
         let thread = build_apart(plan, backends, keys.clone());
-        self.pending = Some(Pending { form, keys, knob_changes: self.knob_changes, thread });
+        self.pending = Some(Pending {
+            form,
+            keys,
+            knob_changes: self.knob_changes,
+            thread,
+        });
     }
 
     /// Swaps in the fused form if its builds are done (or, with `wait`, once they are). A
@@ -735,7 +778,11 @@ impl Program {
             match made {
                 Ok(made) if self.swap_checks > 0 => {
                     self.checks.clear();
-                    self.checking = Some(Checking { form: p.form, made, left: self.swap_checks });
+                    self.checking = Some(Checking {
+                        form: p.form,
+                        made,
+                        left: self.swap_checks,
+                    });
                 }
                 Ok(made) => self.swap(p.form, made),
                 Err(failed) => self.build_failures = failed,
@@ -756,7 +803,9 @@ impl Program {
     /// put back). A function writing state is not run twice, so not compared. Swaps when the
     /// last frame to check is done.
     fn check_fused(&mut self, screen: Screen) {
-        let Some(mut c) = self.checking.take() else { return };
+        let Some(mut c) = self.checking.take() else {
+            return;
+        };
         let mut made = std::mem::take(&mut c.made);
         for ((n, f, e), b) in &mut made {
             let (n, f, e) = (*n, *f, *e);
@@ -765,7 +814,11 @@ impl Program {
             let k = match self.checks.iter().position(|x| x.function == name) {
                 Some(k) => k,
                 None => {
-                    self.checks.push(SwapCheck { function: name, frames: 0, equal: Ok(1.0) });
+                    self.checks.push(SwapCheck {
+                        function: name,
+                        frames: 0,
+                        equal: Ok(1.0),
+                    });
                     self.checks.len() - 1
                 }
             };
@@ -778,12 +831,18 @@ impl Program {
                 .map(|p| self.plan.nodes[n].slots[p])
                 .collect();
             if let Some(&slot) = outs.iter().find(|&&s| self.plan.ports[s].stored.is_none()) {
-                self.checks[k].equal = Err(format!("output slot {slot} has no stored form to compare"));
+                self.checks[k].equal =
+                    Err(format!("output slot {slot} has no stored form to compare"));
                 continue;
             }
             let dynamic_words: Vec<Vec<u32>> = outs.iter().map(|&s| self.words_of(s)).collect();
-            let kept: Vec<Slot> = outs.iter().map(|&s| std::mem::take(&mut self.slots[s])).collect();
-            let old = self.built.insert((n, f, e), std::mem::replace(b, (Box::new(()), vec![])));
+            let kept: Vec<Slot> = outs
+                .iter()
+                .map(|&s| std::mem::take(&mut self.slots[s]))
+                .collect();
+            let old = self
+                .built
+                .insert((n, f, e), std::mem::replace(b, (Box::new(()), vec![])));
             self.run_on(n, f, e, screen, [0, screen.h]);
             *b = match old {
                 Some(old) => self.built.insert((n, f, e), old),
@@ -824,7 +883,11 @@ impl Program {
         if let Some(v) = &self.slots[slot].native {
             return (stored.upload)(v);
         }
-        let (e, buf, count) = self.slots[slot].held.first().cloned().expect("the slot was written");
+        let (e, buf, count) = self.slots[slot]
+            .held
+            .first()
+            .cloned()
+            .expect("the slot was written");
         self.download(e, &buf, count * stored.words)
     }
 
@@ -960,7 +1023,10 @@ impl Program {
     /// The functions run each frame, in order, as `node.function` (fused writers are not
     /// among them unless something reads their output stored).
     pub fn calls(&self) -> Vec<String> {
-        self.schedule.iter().map(|&(n, f)| self.plan.name(n, f)).collect()
+        self.schedule
+            .iter()
+            .map(|&(n, f)| self.plan.name(n, f))
+            .collect()
     }
 
     /// Every edge of the graph, in the graph's order, and how it came out: fused, stored (and
@@ -977,7 +1043,8 @@ impl Program {
 
     /// Whether function `f` of node `n` is an open function only compiled into its callers.
     fn compiled_in(&self, n: usize, f: usize) -> bool {
-        self.plan.nodes[n].decl.functions[f].domain == Domain::Open && !self.native_open.contains_key(&(n, f))
+        self.plan.nodes[n].decl.functions[f].domain == Domain::Open
+            && !self.native_open.contains_key(&(n, f))
     }
 
     /// The engine function `f` of node `n` runs on as part of a unit: one engine holding words
@@ -1032,7 +1099,9 @@ impl Program {
             let share = |k: usize| (screen.h as usize * k / parts.len()) as u32;
             self.run_on(n, f, e, screen, [share(k), share(k + 1)]);
             for (j, &slot) in outs.iter().enumerate() {
-                let stored = self.plan.ports[slot].stored.expect("checked: split outputs are stored");
+                let stored = self.plan.ports[slot]
+                    .stored
+                    .expect("checked: split outputs are stored");
                 let s = std::mem::take(&mut self.slots[slot]);
                 joined[j].extend(match (s.native, s.held.first()) {
                     (Some(v), _) => (stored.upload)(&v),
@@ -1073,7 +1142,9 @@ impl Program {
             screen,
             rows,
         };
-        self.engines[e].backend.call_built(&self.built[&(n, f, e)].0, &mut group);
+        self.engines[e]
+            .backend
+            .call_built(&self.built[&(n, f, e)].0, &mut group);
         let outs: Vec<(usize, Option<Value>)> = binds
             .iter()
             .zip(group.binds)
@@ -1083,7 +1154,10 @@ impl Program {
             })
             .collect();
         for (slot, v) in outs {
-            self.slots[slot].native = Some(v.unwrap_or_else(|| panic!("{} did not write slot {slot}", self.plan.name(n, f))));
+            self.slots[slot].native =
+                Some(v.unwrap_or_else(|| {
+                    panic!("{} did not write slot {slot}", self.plan.name(n, f))
+                }));
         }
     }
 
@@ -1150,16 +1224,19 @@ impl Program {
             .expect("a value was not produced");
         let mut words = std::mem::take(&mut self.scratch[slot]);
         self.waits += 1;
-        self.engines[e]
-            .backend
-            .read(&[(&buf, count * stored.words)], std::slice::from_mut(&mut words));
+        self.engines[e].backend.read(
+            &[(&buf, count * stored.words)],
+            std::slice::from_mut(&mut words),
+        );
         self.host_value(slot, words, screen);
     }
 
     /// Sets the Rust value of `slot` from its stored form, read back into `words` (memory kept
     /// for the next read), in last frame's value's memory if nothing else holds it.
     fn host_value(&mut self, slot: usize, words: Vec<u32>, screen: Screen) {
-        let stored = self.plan.ports[slot].stored.expect("read back through its stored form");
+        let stored = self.plan.ports[slot]
+            .stored
+            .expect("read back through its stored form");
         let reuse = self.last[slot].native.take();
         self.slots[slot].native = Some((stored.download)(&words, screen, reuse));
         self.scratch[slot] = words;
@@ -1184,7 +1261,10 @@ impl Program {
         let stored = self.plan.ports[slot]
             .stored
             .expect("placement checked crossings");
-        let words = match (&self.slots[slot].native, self.slots[slot].held.first().cloned()) {
+        let words = match (
+            &self.slots[slot].native,
+            self.slots[slot].held.first().cloned(),
+        ) {
             (Some(value), _) => (stored.upload)(value),
             (None, Some((o, buf, count))) => self.download(o, &buf, count * stored.words),
             (None, None) => panic!("a value was not produced"),
@@ -1255,7 +1335,8 @@ impl Program {
             }
             // The checks, in one wait: each emission's count and the bindings each state's
             // growth decides on; with them, the values written here that the host reads.
-            let mut reads: Vec<(Buf, usize)> = emissions.iter().map(|(_, c)| (c.clone(), 1)).collect();
+            let mut reads: Vec<(Buf, usize)> =
+                emissions.iter().map(|(_, c)| (c.clone(), 1)).collect();
             let mut decides: Vec<(usize, usize)> = vec![];
             for &n in &writers {
                 for k in self.dynamic[n].grow_reads() {
@@ -1326,7 +1407,11 @@ impl Program {
             if !again && grown.is_empty() {
                 for (slot, c) in counted {
                     let n = emitted[c.emission];
-                    self.slots[slot].held.iter_mut().filter(|h| h.0 == e).for_each(|h| h.2 = n);
+                    self.slots[slot]
+                        .held
+                        .iter_mut()
+                        .filter(|h| h.0 == e)
+                        .for_each(|h| h.2 = n);
                 }
                 for (slot, words) in hosts.into_iter().zip(host_words) {
                     self.host_value(slot, words, screen);
@@ -1370,7 +1455,10 @@ impl Program {
             .writes
             .iter()
             .filter_map(|w| match *w {
-                Write::Output { port, how: Out::Scatter(_) } => Some(self.plan.nodes[n].slots[port]),
+                Write::Output {
+                    port,
+                    how: Out::Scatter(_),
+                } => Some(self.plan.nodes[n].slots[port]),
                 _ => None,
             })
             .collect();
@@ -1414,7 +1502,10 @@ impl Program {
                             .get(k)
                             .map(|b| b.0.clone())
                             .unwrap_or_else(|| {
-                                panic!("{} gives no words for its binding {k}", self.plan.nodes[m].id)
+                                panic!(
+                                    "{} gives no words for its binding {k}",
+                                    self.plan.nodes[m].id
+                                )
                             }),
                     )
                 }
@@ -1429,7 +1520,10 @@ impl Program {
                     let scatters = scattered.contains(&slot);
                     let len = match (scatters, stored.grid) {
                         (true, Some(grid)) => grid(screen),
-                        (true, None) => panic!("{} scatters into a type that is no grid", self.plan.nodes[n].id),
+                        (true, None) => panic!(
+                            "{} scatters into a type that is no grid",
+                            self.plan.nodes[n].id
+                        ),
                         (false, _) => count,
                     };
                     let buf = match self.spare(slot, e, len) {
@@ -1448,9 +1542,20 @@ impl Program {
                 }
                 Bind::Count(slot) => {
                     let buf = self.engines[e].backend.alloc(1);
-                    let (_, items, room) = emitted.iter().find(|x| x.0 == slot).expect("emit first").clone();
+                    let (_, items, room) = emitted
+                        .iter()
+                        .find(|x| x.0 == slot)
+                        .expect("emit first")
+                        .clone();
                     self.slots[slot].held = vec![(e, items, room)];
-                    counted.insert(slot, Counted { counter: buf.clone(), room, emission: emissions.len() });
+                    counted.insert(
+                        slot,
+                        Counted {
+                            counter: buf.clone(),
+                            room,
+                            emission: emissions.len(),
+                        },
+                    );
                     emissions.push((slot, buf.clone()));
                     Some(buf)
                 }
@@ -1463,7 +1568,9 @@ impl Program {
             (None, Domain::Once) => Calls::Once,
             (None, _) => Calls::Pixels(rows),
         };
-        self.engines[e].backend.run(&self.built[&(n, f, e)].0, &refs, calls, screen);
+        self.engines[e]
+            .backend
+            .run(&self.built[&(n, f, e)].0, &refs, calls, screen);
         if let Some((slot, buf, len, scatters)) = out {
             self.slots[slot].held = vec![(e, buf, len)];
             // One output per item: as many as the items counted on the device.
@@ -1516,7 +1623,11 @@ fn choose_among(
     let described = |ds: &[usize]| {
         ds.iter()
             .map(|&d| {
-                let apis: Vec<_> = devices.slots[d].apis.iter().map(|&a| lib.apis[a].0).collect();
+                let apis: Vec<_> = devices.slots[d]
+                    .apis
+                    .iter()
+                    .map(|&a| lib.apis[a].0)
+                    .collect();
                 format!("`{}` supports {}", devices.slots[d].name, apis.join(", "))
             })
             .collect::<Vec<_>>()
@@ -1536,10 +1647,7 @@ fn choose_among(
         } else {
             "no device of its kernel"
         };
-        return Err(format!(
-            "{which} supports API `{api}` ({})",
-            described(&ds)
-        ));
+        return Err(format!("{which} supports API `{api}` ({})", described(&ds)));
     }
     let fitting: Vec<_> = pairs
         .iter()
@@ -1785,7 +1893,9 @@ fn splits(c: &crate::Component) -> Result<(), String> {
     for f in &c.functions {
         let per_pixel = f.domain == Domain::Screen
             && !f.writes_state()
-            && f.writes.iter().all(|w| matches!(w, Write::Output { how: Out::One, .. }));
+            && f.writes
+                .iter()
+                .all(|w| matches!(w, Write::Output { how: Out::One, .. }));
         if f.domain != Domain::Open && !per_pixel {
             return Err(format!(
                 "is split across devices, and `{}` is not a screen function writing one value per pixel and no state",
@@ -1793,7 +1903,10 @@ fn splits(c: &crate::Component) -> Result<(), String> {
             ));
         }
         for w in &f.writes {
-            if let Write::Output { port, how: Out::One } = *w
+            if let Write::Output {
+                port,
+                how: Out::One,
+            } = *w
                 && c.outputs[port].stored.is_none()
             {
                 return Err(format!(
@@ -1894,33 +2007,70 @@ fn fusions(
     for (n, node) in plan.nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             for r in &decl.reads {
-                let Read::Input { input, how: Access::AtOwn } = *r else { continue };
-                let Some(slot) = node.bound[input] else { continue };
+                let Read::Input {
+                    input,
+                    how: Access::AtOwn,
+                } = *r
+                else {
+                    continue;
+                };
+                let Some(slot) = node.bound[input] else {
+                    continue;
+                };
                 let (p, g) = plan.writer[&slot];
                 let w = &plan.nodes[p].decl.functions[g];
                 let pointwise = w.reads.iter().all(|r| {
-                    matches!(r, Read::Input { how: Access::AtOwn | Access::Calls, .. })
+                    matches!(
+                        r,
+                        Read::Input {
+                            how: Access::AtOwn | Access::Calls,
+                            ..
+                        }
+                    )
                 });
                 let refused = if !on {
                     Some("fusion is off".to_string())
                 } else if marks.get(&(n, input)) == Some(&false) {
                     Some("marked `apart`".to_string())
                 } else if decl.domain != Domain::Screen {
-                    Some(format!("`{}` is not a function over the screen", plan.name(n, f)))
+                    Some(format!(
+                        "`{}` is not a function over the screen",
+                        plan.name(n, f)
+                    ))
                 } else if exec[n].len() != 1 || exec[p] != exec[n] {
                     Some("reader and writer do not run on the same one back end".to_string())
                 } else if !engines[exec[n][0]].facts.fuses {
-                    Some(format!("API `{}` cannot compile code together", engines[exec[n][0]].api))
+                    Some(format!(
+                        "API `{}` cannot compile code together",
+                        engines[exec[n][0]].api
+                    ))
                 } else if w.domain != Domain::Screen {
-                    Some(format!("the writer `{}` is not a function over the screen", plan.name(p, g)))
+                    Some(format!(
+                        "the writer `{}` is not a function over the screen",
+                        plan.name(p, g)
+                    ))
                 } else if !w.pure {
                     Some(format!("the writer `{}` is not pure", plan.name(p, g)))
                 } else if !pointwise {
-                    Some(format!("the writer `{}` reads other than at its own index", plan.name(p, g)))
-                } else if w.writes != [Write::Output { port: plan.writer_port(slot), how: Out::One }] {
-                    Some(format!("the writer `{}` writes more than that one value", plan.name(p, g)))
+                    Some(format!(
+                        "the writer `{}` reads other than at its own index",
+                        plan.name(p, g)
+                    ))
+                } else if w.writes
+                    != [Write::Output {
+                        port: plan.writer_port(slot),
+                        how: Out::One,
+                    }]
+                {
+                    Some(format!(
+                        "the writer `{}` writes more than that one value",
+                        plan.name(p, g)
+                    ))
                 } else {
-                    engines[exec[n][0]].backend.can_fuse(plan, (n, f), (p, g)).err()
+                    engines[exec[n][0]]
+                        .backend
+                        .can_fuse(plan, (n, f), (p, g))
+                        .err()
                 };
                 match refused {
                     None => {
@@ -1954,7 +2104,12 @@ fn edge_report(
             let edge = format!("{} -> {}", e.from, e.to);
             let (n, input) = end.expect("every edge is bound once the graph compiles this far");
             let reads = plan.nodes[n].decl.functions.iter().flat_map(|f| &f.reads);
-            let calls = reads.clone().any(|r| *r == Read::Input { input, how: Access::Calls });
+            let calls = reads.clone().any(|r| {
+                *r == Read::Input {
+                    input,
+                    how: Access::Calls,
+                }
+            });
             let how = if let Some(reason) = why.get(&(n, input)) {
                 EdgeHow::Stored(reason.clone())
             } else if inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {
@@ -1966,7 +2121,10 @@ fn edge_report(
                     EdgeHow::CompiledIn
                 }
             } else {
-                EdgeHow::Stored(format!("`{}` reads it other than at its own index", plan.nodes[n].id))
+                EdgeHow::Stored(format!(
+                    "`{}` reads it other than at its own index",
+                    plan.nodes[n].id
+                ))
             };
             EdgeShown { edge, how }
         })
@@ -2230,7 +2388,12 @@ mod tests {
         p.frame(Screen { w: 1, h: 1 });
         let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
         let slot = p.plan.nodes[n].slots[0];
-        *p.slots[slot].native.as_ref().unwrap().downcast_ref().unwrap()
+        *p.slots[slot]
+            .native
+            .as_ref()
+            .unwrap()
+            .downcast_ref()
+            .unwrap()
     }
 
     #[test]
@@ -2305,7 +2468,9 @@ mod tests {
         // Splitting across devices: only per-pixel work without state splits.
         assert_eq!(
             reasons(&format!("{both} on host,dev\n")),
-            ["a: is split across devices, and `f` is not a screen function writing one value per pixel and no state"]
+            [
+                "a: is split across devices, and `f` is not a screen function writing one value per pixel and no state"
+            ]
         );
         assert_eq!(
             reasons(&format!("{both} on host,host\n")),
