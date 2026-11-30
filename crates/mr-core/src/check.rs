@@ -52,6 +52,9 @@ pub struct Ideal {
     /// difference, the words read as signed integers (for floats of one sign, in units in the
     /// last place).
     pub words: Vec<(String, Vec<(usize, u32)>)>,
+    /// Only the open functions ran at the placement (the node could not be placed there
+    /// whole); its other functions ran where the compiler put them.
+    pub open_only: bool,
 }
 
 impl Ideal {
@@ -66,6 +69,9 @@ impl std::fmt::Display for Score {
         write!(f, "{} vs {} ({}): ", self.component, self.reference, self.placement)?;
         match &self.outcome {
             Ok(i) => {
+                if i.open_only {
+                    write!(f, "open functions only, ")?;
+                }
                 write!(f, "{:.4} % ({} of {})", 100.0 * i.fraction(), i.equal, i.total)?;
                 for (out, words) in &i.words {
                     let differ: Vec<String> = words
@@ -253,14 +259,21 @@ fn providers(lib: &Library, ty: TypeId, place: &Place, seed: u32) -> Vec<(Graph,
 }
 
 /// The graphs comparing `name` (node `c`) with `reference` (node `r`) at `place` for one seed,
-/// in the order to try; outputs named `PORT` and `PORT~reference`.
-fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32) -> Result<Vec<Graph>, String> {
+/// in the order to try; outputs named `PORT` and `PORT~reference`. With `whole` the node is
+/// placed there; without, only the probes of its open outputs are (so its open functions run
+/// there, compiled into the probes' code) and the node goes where the compiler puts it.
+#[allow(clippy::too_many_arguments)]
+fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool) -> Result<Vec<Graph>, String> {
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut base = Graph::default();
     if let Some((k, d)) = &place.kernel {
         base.kernels.push((k.clone(), vec![d.clone()]));
     }
-    base.nodes.push(node("c", name, c, kernel, Some(place.api), seed));
+    if whole {
+        base.nodes.push(node("c", name, c, kernel, Some(place.api), seed));
+    } else {
+        base.nodes.push(node("c", name, c, None, None, seed));
+    }
     base.nodes.push(node("r", reference, r, None, None, seed));
     // Outputs: stored ones directly, open ones through a probe at each node.
     for (o, port) in c.outputs.iter().enumerate() {
@@ -345,8 +358,13 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
     let mut ideal = Ideal::default();
     // The way of feeding found for the first seed is kept for the others.
     let mut way = None;
+    let open = c.outputs.iter().any(|o| o.stored.is_none());
     for &seed in &sampling.seeds {
-        let candidates = graphs(lib, name, c, reference, r, place, seed)?;
+        let mut candidates = graphs(lib, name, c, reference, r, place, seed, true)?;
+        let whole = candidates.len();
+        if open {
+            candidates.extend(graphs(lib, name, c, reference, r, place, seed, false)?);
+        }
         let mut refusals = vec![];
         let mut program = None;
         for (k, g) in candidates.iter().enumerate() {
@@ -356,6 +374,7 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             match Program::compile_with(g, lib, options) {
                 Ok(p) => {
                     way = Some(k);
+                    ideal.open_only = k >= whole;
                     program = Some(p);
                     break;
                 }
