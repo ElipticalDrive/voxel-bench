@@ -468,6 +468,19 @@ pub trait DynNode: Send + AsAny {
     fn grow_reads(&self) -> Vec<usize> {
         vec![]
     }
+    /// For a node whose code runs in an API holding words and may refuse an input outside what
+    /// it accepts (code cannot stop there): the bindings its code marks a refusal in. The
+    /// system reads them with the unit's other checks, in the same wait.
+    fn refusal_reads(&self) -> Vec<usize> {
+        vec![]
+    }
+    /// Given the bindings [`DynNode::refusal_reads`] names as the unit left them (`read(K)`):
+    /// why the node refused, if its code marked a refusal. The frame then fails, naming the
+    /// node and this reason, and the program stays failed.
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        let _ = read;
+        None
+    }
     /// Whether [`DynNode::take_words`] is implemented: a node whose state lives in an API
     /// holding words can then have its open functions called natively elsewhere.
     fn takes_words(&self) -> bool {

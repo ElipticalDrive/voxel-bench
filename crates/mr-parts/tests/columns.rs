@@ -111,22 +111,14 @@ fn level_columns_of(name: &str) {
     }
 }
 
-/// A tilted camera projected on the GPU: the same image as on the CPU; refused in exact mode
-/// (a GPU call cannot stop): its columns are misses, so far from the reference.
+/// A tilted camera projected on the GPU: the same image as on the CPU.
 #[test]
-fn tilted_camera_on_the_gpu() {
-    let tilted = [("cam", "ty", 4.0), ("cam", "shift", 0.0)];
-    let projected: Vec<_> = tilted
-        .iter()
-        .copied()
-        .chain([("march", "tilt", 1.0)])
-        .collect();
+fn tilted_camera_projected_on_the_gpu() {
+    let projected = [("cam", "ty", 4.0), ("cam", "shift", 0.0), ("march", "tilt", 1.0)];
     let Some(s) = share_of("columns-gpu.graph", "columns.graph", &projected) else {
         return;
     };
     assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
-    let s = share_of("columns-gpu.graph", "columns-reference.graph", &tilted).unwrap();
-    assert!(s < 0.9, "exact: {:.3} % equal to the reference", 100.0 * s);
 }
 
 /// A camera looking down by turning (its screen columns converge): projected, the image is
@@ -142,11 +134,25 @@ fn tilted_camera_projected_is_close() {
     assert!(s > 0.5 && s < 1.0, "{:.3} % equal", 100.0 * s);
 }
 
-/// The same camera with tilted cameras refused: the march says why.
+/// The same camera in exact mode, outside the region it accepts, on the CPU and on the GPU
+/// (skipped where `gpu` cannot be opened): refused openly, the frame failing with a failure
+/// naming the march and why, never an image.
 #[test]
-#[should_panic(expected = "is not in the vertical plane of its screen column")]
 fn tilted_camera_refused_when_exact() {
-    share(&[("cam", "ty", 4.0), ("cam", "shift", 0.0)]);
+    for name in ["columns.graph", "columns-gpu.graph"] {
+        let g = set(&graph(name), &[("cam", "ty", 4.0), ("cam", "shift", 0.0)]);
+        let mut p = match Program::compile(&g, &mr_parts::library()) {
+            Ok(p) => p,
+            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                eprintln!("SKIPPED: {e:?}");
+                continue;
+            }
+            Err(e) => panic!("{e:?}"),
+        };
+        let failure = p.frame(SCREEN).expect_err(&format!("{name}: a tilted camera gave an image in exact mode"));
+        eprintln!("{name}: {failure}");
+        assert!(failure.at.starts_with("march") && failure.reason.contains("not in one vertical plane"), "{name}: {failure}");
+    }
 }
 
 /// The volume the top surface fills, read on the GPU (by a walk compiled there, next to the

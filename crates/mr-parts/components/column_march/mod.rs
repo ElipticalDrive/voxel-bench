@@ -6,7 +6,8 @@
 //!
 //! Only a camera whose screen columns are vertical planes (eye level, looking up or down by lens
 //! shift) gives exact images. The knob `tilt` says what to do with other cameras: `0` (exact)
-//! refuses them (its camera input states the region `camera::LEVEL`); `1` (project) moves every ray of a column into the vertical plane of its
+//! refuses them openly, the frame failing with the reason on every API (its camera input
+//! states the region `camera::LEVEL`); `1` (project) moves every ray of a column into the vertical plane of its
 //! column, keeping its slope, as classic voxel-space renderers do.
 use std::sync::Arc;
 
@@ -108,11 +109,8 @@ impl Node {
                 let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                 r.dir = d.map(|v| (v / l) as f32);
             }
-        } else if let Some(y) = camera::off_plane(&rays) {
-            panic!(
-                "column_march: the ray through pixel ({c}, {y}) is not in the vertical plane of its screen column \
-                 (the camera looks up or down); use a level camera with lens shift, or tilt=1 (project)"
-            );
+        } else if camera::off_plane(&rays).is_some() {
+            panic!("{}", refusal(c));
         }
         // Rays going forward along the ground line, and those going back (and straight up or
         // down: either), each walked their own way.
@@ -191,11 +189,21 @@ impl Node {
     }
 }
 
+/// Why the march refuses screen column `c` in exact mode, on every API.
+fn refusal(c: u32) -> String {
+    format!(
+        "column_march: the rays of screen column {c} are not in one vertical plane: the camera is not level, \
+         outside the region its exact mode (tilt=0) accepts; use a level camera with lens shift, or tilt=1 (project)"
+    )
+}
+
 /// The same in WGSL, one call per screen column. The column's pixels going each way along the
 /// ground line are walked in chunks of `$self.CHUNK` (a call's memory is fixed), each chunk with
 /// its own walk; a pixel's hit is the same as in one walk of all. A column refused in exact mode
-/// is written as misses (nothing can stop a GPU call).
+/// marks its refusal in binding 0 (one more than the column; nothing can stop a GPU call), read
+/// at the unit's end ([`DynNode::refused`]).
 const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.refused: array<u32, 1>;
 const $self.CHUNK: u32 = 32u;
 const $self.FAR: f32 = 1.0e30;
 fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> Hit {
@@ -266,9 +274,7 @@ fn $self.hits(c: u32, count: u32, screen: vec2<u32>) {
         for (var y = 0u; y < h; y++) {
             let r = $camera.ray(vec2<u32>(c, y), screen);
             if (abs(dot(r.dir.xz, n)) > 1.0e-4 || abs(dot(r.origin.xz - o0.xz, n)) > room) {
-                for (var k = 0u; k < h; k++) {
-                    $scatter.hits(k * screen.x + c, 0.0, Hit(0.0, 0, 0, 0, 0, 0, 0, 0u));
-                }
+                $self.refused[0] = c + 1u;
                 return;
             }
         }
@@ -391,6 +397,16 @@ impl DynNode for Node {
             }
         }
         io.put::<field::Value<Hit>>(0, Arc::new(Field { screen, values }));
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![0]]
+    }
+    fn refusal_reads(&self) -> Vec<usize> {
+        if self.project { vec![] } else { vec![0] }
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        let marked = read(0)[0];
+        (marked != 0).then(|| refusal(marked - 1))
     }
 }
 

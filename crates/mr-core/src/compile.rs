@@ -97,6 +97,10 @@ impl std::fmt::Display for Failure {
 }
 
 /// The message a panic carried.
+/// A node's refusal read at a unit's end ([`crate::DynNode::refused`]), carried out of the
+/// frame as a contained crash is.
+struct Refusal(String);
+
 pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<String>()
@@ -1267,10 +1271,11 @@ impl Program {
                 (None, false) => running,
                 (None, true) => "the system".to_string(),
             };
-            let failure = Failure {
-                at,
-                reason: format!("panicked: {}", panic_text(&*panic)),
+            let reason = match panic.downcast_ref::<Refusal>() {
+                Some(Refusal(why)) => format!("refused: {why}"),
+                None => format!("panicked: {}", panic_text(&*panic)),
             };
+            let failure = Failure { at, reason };
             self.failed = Some(failure.clone());
             failure
         })
@@ -1872,6 +1877,20 @@ impl Program {
                     decides.push((n, k));
                 }
             }
+            // And the bindings a node's code marks a refusal in.
+            let mut refusers: Vec<usize> = vec![];
+            for &(n, _) in calls {
+                let ks = self.dynamic[n].refusal_reads();
+                if ks.is_empty() || refusers.contains(&n) {
+                    continue;
+                }
+                refusers.push(n);
+                for k in ks {
+                    let (buf, words) = self.states[n].copies[&e].buffers[k].clone();
+                    reads.push((buf, words));
+                    decides.push((n, k));
+                }
+            }
             let checks = reads.len();
             let mut hosts: Vec<usize> = vec![];
             for &(n, f) in calls {
@@ -1909,6 +1928,21 @@ impl Program {
                 .into_iter()
                 .zip(got.drain(emissions.len()..))
                 .collect();
+            for &n in &refusers {
+                let backend = &self.engines[e].backend;
+                let copy = &self.states[n].copies[&e];
+                let mut read = |k: usize| {
+                    cache.get(&(n, k)).cloned().unwrap_or_else(|| {
+                        let (buf, words) = &copy.buffers[k];
+                        backend.download(buf, *words)
+                    })
+                };
+                self.inside = Some(n);
+                if let Some(reason) = self.dynamic[n].refused(&mut read) {
+                    std::panic::panic_any(Refusal(reason));
+                }
+                self.inside = None;
+            }
             let mut grown = vec![];
             for &n in &writers {
                 self.states[n].stale = true;
