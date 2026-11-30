@@ -41,3 +41,17 @@ fn download(words: &[u32], _: Screen, _: Option<mr_core::Value>) -> mr_core::Val
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]
 }
+
+/// The kinds of breach of the contract of world changes.
+pub struct Breaches;
+
+impl crate::edges::contract::Kinds for Breaches {
+    const NAMES: &'static [&'static str] = &["cell repeated"];
+}
+
+/// The contract's test: per item of one frame's changes, 0, or 1 when its cell appeared
+/// earlier in the set (a cell appears at most once).
+pub fn breaches(changes: &[Change]) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::new();
+    changes.iter().map(|c| u32::from(!seen.insert(c.cell))).collect()
+}

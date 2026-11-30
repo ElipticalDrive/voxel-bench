@@ -72,6 +72,47 @@ fn level(v: &mr_core::Value, screen: Screen) -> bool {
     (0..screen.w).all(|c| off_plane(&column(&**cam, c, screen)).is_none())
 }
 
+/// The kinds of breach of a camera's contract.
+pub struct Breaches;
+
+impl crate::edges::contract::Kinds for Breaches {
+    const NAMES: &'static [&'static str] = &["origin not finite", "direction not finite or zero", "another ray when asked again"];
+}
+
+/// The contract's test at pixel `px`: 0 kept; 1 its ray's origin is not finite; 2 its
+/// direction is not finite or zero; 3 asked again, the camera gives another ray (a frame's
+/// camera answers each pixel one way).
+pub fn breach(cam: &dyn Camera, px: [u32; 2], screen: Screen) -> u32 {
+    let r = cam.ray(px, screen);
+    let again = cam.ray(px, screen);
+    if !r.origin.iter().all(|v| v.is_finite()) {
+        1
+    } else if !r.dir.iter().all(|v| v.is_finite()) || r.dir == [0.0; 3] {
+        2
+    } else if [r.origin, r.dir].concat().iter().zip([again.origin, again.dir].concat()).any(|(a, b)| a.to_bits() != b.to_bits()) {
+        3
+    } else {
+        0
+    }
+}
+
+/// The same test in WGSL, for a component whose camera input is named `camera`:
+/// `fn $self.breach(px: vec2<u32>, screen: vec2<u32>) -> u32`.
+pub const BREACH_WGSL: &str = "
+fn $self.finite(v: vec3<f32>) -> bool {
+    let e = bitcast<vec3<u32>>(v) & vec3<u32>(0x7f800000u);
+    return all(e != vec3<u32>(0x7f800000u));
+}
+fn $self.breach(px: vec2<u32>, screen: vec2<u32>) -> u32 {
+    let r = $camera.ray(px, screen);
+    let again = $camera.ray(px, screen);
+    if (!$self.finite(r.origin)) { return 1u; }
+    if (!$self.finite(r.dir) || all(r.dir == vec3<f32>(0.0))) { return 2u; }
+    if (any(bitcast<vec3<u32>>(r.origin) != bitcast<vec3<u32>>(again.origin)) || any(bitcast<vec3<u32>>(r.dir) != bitcast<vec3<u32>>(again.dir))) { return 3u; }
+    return 0u;
+}
+";
+
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]
 }

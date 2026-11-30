@@ -403,6 +403,12 @@ pub enum Role {
     /// Its type's reference: written for clarity, trusted through its known answers
     /// ([`Component::known`]) before anything is scored against it; it may also stand in for its outputs' types as an input of another check.
     Reference,
+    /// The reference of the sources (components with no inputs) giving its input's type: a
+    /// source has nothing to be compared with, so this only probes that a value keeps its edge
+    /// type's contract (the contract's test lives with the edge type), each element of its
+    /// output zero words where kept, else a breach in its type's measure. Trusted through its
+    /// known answers as a reference is.
+    Contract,
     /// Makes sampled values of its outputs' types for the checks: no input it needs; a knob
     /// `seed`, if declared, chooses the sample, and every frame may give new values.
     Generator,

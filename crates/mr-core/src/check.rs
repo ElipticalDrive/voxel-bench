@@ -228,21 +228,33 @@ impl std::fmt::Display for Score {
                 if let Some(d) = &i.first_difference {
                     write!(f, "; first difference {d}")?;
                 }
-                write!(f, "; fed by {}", i.fed.join(", "))
+                if i.fed.is_empty() {
+                    write!(f, "; fed by nothing")
+                } else {
+                    write!(f, "; fed by {}", i.fed.join(", "))
+                }
             }
             Err(e) => write!(f, "not checked: {e}"),
         }
     }
 }
 
+/// Ports' carried types, sorted.
+fn sorted(ports: &[crate::Port]) -> Vec<TypeId> {
+    let mut t: Vec<TypeId> = ports.iter().map(|p| p.ty).collect();
+    t.sort();
+    t
+}
+
 /// A component's type: its inputs' and outputs' carried types, each sorted.
 fn kind(c: &Component) -> (Vec<TypeId>, Vec<TypeId>) {
-    let sorted = |ports: &[crate::Port]| {
-        let mut t: Vec<TypeId> = ports.iter().map(|p| p.ty).collect();
-        t.sort();
-        t
-    };
     (sorted(&c.inputs), sorted(&c.outputs))
+}
+
+/// Whether reference `r` of `c` probes the contract of a source's outputs: `c` has no inputs
+/// and `r` takes its outputs (see [`reference_of`]).
+fn probes_contract(c: &Component, r: &Component) -> bool {
+    c.inputs.is_empty() && kind(r) != kind(c)
 }
 
 /// The port of `to` that pairs with port `i` of `from`: the k-th of its type in both.
@@ -257,9 +269,14 @@ fn components(lib: &Library) -> Vec<(&'static str, Component)> {
     lib.components.iter().map(|(n, f)| (*n, f())).collect()
 }
 
-/// The reference of `c`'s type, if the library has one.
+/// The reference of `c`'s type, if the library has one. A source (no inputs) has nothing to be
+/// compared with: its type's reference is a [`Role::Contract`] taking its outputs as its
+/// inputs; it is never compared with another's output.
 pub fn reference_of(lib: &Library, c: &Component) -> Option<&'static str> {
-    components(lib).into_iter().find(|(_, r)| r.role == Role::Reference && kind(r) == kind(c)).map(|(n, _)| n)
+    let parts = components(lib);
+    let same = parts.iter().find(|(_, r)| matches!(r.role, Role::Reference | Role::Contract) && kind(r) == kind(c));
+    let contract = || parts.iter().find(|(_, r)| r.role == Role::Contract && c.inputs.is_empty() && sorted(&r.inputs) == sorted(&c.outputs));
+    same.or_else(contract).map(|(n, _)| *n)
 }
 
 /// Checks every technique of the library whose type has a reference, at every placement its
@@ -456,6 +473,9 @@ fn splice(g: &mut Graph, way: &Graph, prefix: &str, id: &str) -> String {
 /// there, compiled into the probes' code) and the node goes where the compiler puts it.
 #[allow(clippy::too_many_arguments)]
 fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Result<Vec<Graph>, String> {
+    if probes_contract(c, r) {
+        return Ok(contract_graphs(name, c, reference, r, place, whole, modes));
+    }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut base = Graph::default();
     if let Some((k, d)) = &place.kernel {
@@ -518,6 +538,34 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     Ok(all)
 }
 
+/// The graphs probing the contract of source `name` (node `c`, with `modes`) by reference
+/// `reference` (node `r`) reading its outputs, at `place`, in the order to try; outputs are
+/// `r`'s. With `whole` the source is placed there, `r` with it (as a probe) or where the
+/// compiler puts it; without, only `r` is placed there (so open functions run there).
+fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, place: &Place, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Graph> {
+    let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
+    let at = (kernel, Some(place.api));
+    let ways = if whole { vec![(at, at), (at, (None, None))] } else { vec![((None, None), at)] };
+    ways.into_iter()
+        .map(|((ck, ca), (rk, ra))| {
+            let mut g = Graph::default();
+            if let Some((k, d)) = &place.kernel {
+                g.kernels.push((k.clone(), vec![d.clone()]));
+            }
+            g.nodes.push(node("c", name, c, ck, ca, 0));
+            g.nodes[0].knobs.extend(modes.iter().map(|(k, m)| (k.to_string(), m.value)));
+            g.nodes.push(node("r", reference, r, rk, ra, 0));
+            for (o, port) in c.outputs.iter().enumerate() {
+                g.edges.push(edge(("c", port.name), ("r", r.inputs[paired(&c.outputs, o, &r.inputs)].name)));
+            }
+            for port in &r.outputs {
+                g.outputs.push((port.name.into(), End { node: "r".into(), port: port.name.into() }));
+            }
+            g
+        })
+        .collect()
+}
+
 /// Checks component `name` against its type's reference at every placement its code offers,
 /// once the reference's known answers passed (else one score saying why it is untrusted).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
@@ -571,6 +619,7 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
     // The way of feeding found for the first seed is kept for the others.
     let mut way = None;
     let open = c.outputs.iter().any(|o| o.stored.is_none());
+    let contract = probes_contract(c, r);
     for &seed in &sampling.seeds {
         let mut candidates = graphs(lib, name, c, reference, r, place, seed, true, modes)?;
         let whole = candidates.len();
@@ -611,7 +660,15 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                 .frame_stored(sampling.screen)
                 .map_err(|f| format!("seed {seed}, frame {frame}: a run failed: {f}"))?;
             for (out, words, stored) in &outputs {
-                let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == format!("{out}~reference")) else { continue };
+                // A contract is kept where an element is zero words.
+                let kept;
+                let theirs = if contract {
+                    kept = vec![0; words.len()];
+                    &kept
+                } else {
+                    let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == format!("{out}~reference")) else { continue };
+                    theirs
+                };
                 let at = match ideal.outputs.iter().position(|c| c.output == *out) {
                     Some(k) => k,
                     None => {

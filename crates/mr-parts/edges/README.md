@@ -9,3 +9,8 @@ A stored form may state the type's own measure of difference between two element
 (`Stored::measure`, for an element type `Element::MEASURE`): the kinds it tells apart (a wrong
 cell, rounding steps of a float) by which checks score techniques against references. Without
 one, elements are compared for equality only.
+
+An edge type may state regions of its values (`mr_core::Region`: a name and a test of a value,
+such as `camera::LEVEL`), which techniques accept and generators stay inside (`Port::within`);
+and its contract's test with its kinds of breach (`contract::Kinds`), which a `Contract`
+component of the type runs to check the sources giving it.

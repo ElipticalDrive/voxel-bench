@@ -5,11 +5,16 @@ use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
-use mr_core::{Component, Domain, DynNode, Io, Knobs, Library, Region, Role};
+use std::sync::Arc;
 
-/// The library's references, found by role.
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, Knobs, Library, Out, Ray, Region, Role, Screen, Write};
+use mr_parts::edges::camera::{self, Camera};
+use mr_parts::edges::tiles::{self, Tile};
+use mr_parts::edges::world_changes::{self, Change};
+
+/// The library's references (sources' contracts among them), found by role.
 fn references(lib: &Library) -> Vec<&'static str> {
-    lib.components.iter().filter(|(_, c)| c().role == Role::Reference).map(|(n, _)| *n).collect()
+    lib.components.iter().filter(|(_, c)| matches!(c().role, Role::Reference | Role::Contract)).map(|(n, _)| *n).collect()
 }
 
 /// Every reference passes its hand-checked known answers; one with none is untrusted, a
@@ -101,6 +106,9 @@ fn every_technique_scores_against_its_reference() {
     }
     println!("no reference of their type yet: {uncovered:?}");
     assert!(!scores.is_empty());
+    let lib = mr_parts::library();
+    let sources: Vec<&str> = uncovered.iter().copied().filter(|n| lib.component(n).unwrap().inputs.is_empty()).collect();
+    assert!(sources.is_empty(), "sources not covered by a contract reference: {sources:?}");
     let mut names: Vec<&str> = scores.iter().map(|s| s.component.as_str()).collect();
     names.dedup();
     for name in names {
@@ -324,6 +332,77 @@ fn a_planted_region_is_respected() {
             } else {
                 assert!(s.outcome.as_ref().is_err_and(|e| e.contains("outside the region")), "{s}");
             }
+        }
+    }
+}
+
+/// A camera source breaking the camera's contract: the ray through the top left pixel has a
+/// NaN origin.
+struct BrokenCamera;
+
+impl Camera for BrokenCamera {
+    fn ray(&self, px: [u32; 2], _: Screen) -> Ray {
+        Ray { origin: if px == [0, 0] { [f32::NAN; 3] } else { [0.0; 3] }, dir: [0.0, 0.0, 1.0] }
+    }
+}
+
+struct Source(fn(&mut Io));
+
+impl DynNode for Source {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        (self.0)(io);
+    }
+}
+
+/// A source of one output `port` (scalar code only) whose node `put`s its value each frame.
+fn source(port: mr_core::Port, open: bool, value: fn(&mut Io)) -> Component {
+    static VALUE: Mutex<Option<fn(&mut Io)>> = Mutex::new(None);
+    *VALUE.lock().unwrap() = Some(value);
+    let how = if open { Out::Callable } else { Out::Emit };
+    Component {
+        doc: "a planted source",
+        inputs: vec![],
+        outputs: vec![port],
+        knobs: vec![],
+        functions: vec![FnDecl { name: "out", domain: if open { Domain::Open } else { Domain::Once }, reads: vec![], writes: vec![Write::Output { port: 0, how }], pure: true, apis: vec!["scalar"] }],
+        new: |_| Box::new(Source(VALUE.lock().unwrap().expect("a value"))),
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+fn broken_camera() -> Component {
+    source(camera::port("camera"), true, |io| io.put::<camera::Value>(0, Arc::new(BrokenCamera)))
+}
+
+/// A world-change source breaking the contract: a cell twice in one frame's set.
+fn broken_changes() -> Component {
+    source(world_changes::port("changes"), false, |io| {
+        let change = |x, material| Change { cell: [x, 0, 0], material };
+        io.put::<world_changes::Value>(0, Arc::new(vec![change(0, 1), change(1, 2), change(0, 3)]));
+    })
+}
+
+/// A tile source breaking the contract: an empty tile among two.
+fn broken_tiles() -> Component {
+    source(tiles::port("tiles"), false, |io| io.put::<tiles::Value>(0, Arc::new(vec![Tile { x0: 0, y0: 0, x1: 2, y1: 2 }, Tile { x0: 2, y0: 0, x1: 2, y1: 2 }])))
+}
+
+/// A planted contract breach of a source is caught: each source wrapped to break its edge
+/// type's contract scores below 100 % against its contract reference, the breach named.
+#[test]
+fn a_planted_contract_breach_is_caught() {
+    let sampling = Sampling { seeds: vec![1], frames: 2, ..Sampling::default() };
+    for (make, breach) in [(broken_camera as fn() -> Component, "origin not finite"), (broken_changes, "cell repeated"), (broken_tiles, "empty tile")] {
+        let mut lib = mr_parts::library();
+        lib.components.push(("broken", make));
+        let scores = check(&lib, "broken", &sampling);
+        assert!(scores.iter().any(|s| s.outcome.is_ok()), "{:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
+        for s in scores.iter().filter(|s| s.outcome.is_ok()) {
+            println!("{s}");
+            let ideal = s.outcome.as_ref().unwrap();
+            assert!(ideal.fraction() < 1.0 && s.to_string().contains(breach), "{s}");
         }
     }
 }
