@@ -1,9 +1,10 @@
 //! Whole graphs over a heightfield, judged by their images against the reference graph: the
 //! reference walk over the voxel volume the same heightfield fills. The column march (one call
-//! per screen column, each pixel written once) is exact only for level cameras, a region the
-//! component checks do not sample yet, so it is tried here over views and both ways of
-//! treating tilted cameras; the other graphs are smoke runs, their components checked against
-//! their types' references by the component checks (`tests/references.rs`).
+//! per screen column, each pixel written once) is exact only for level cameras, the region it
+//! states for its exact mode (the component checks, `tests/references.rs`, sample it there);
+//! here whole images over views and both ways of treating tilted cameras. The other graphs
+//! are smoke runs, their components checked against their types' references by the
+//! component checks.
 use std::fs;
 
 use mr_core::{Graph, Image, Program, Screen};

@@ -29,6 +29,45 @@ pub struct Port {
     /// For an input: whether it takes an asynchronous edge (a value arriving at a time not
     /// known in advance; see [`crate::Program`]). An input that does not declare it refuses one.
     pub asynchronous: bool,
+    /// Regions of its type's values ([`Region`]): on an input, the node accepts only values
+    /// inside each region whose knob setting it is made with; on an output, it gives only
+    /// values inside each region whose knob setting it is made with.
+    pub within: Vec<Within>,
+}
+
+/// A region of the values of one edge type, stated by the edge type: a name for reports and a
+/// test of a value (for a frame of a given size). A technique states the regions of inputs it
+/// accepts ([`Port::within`]); a generator states the regions it can be asked to stay inside,
+/// and how.
+#[derive(Clone, Copy, Debug)]
+pub struct Region {
+    pub name: &'static str,
+    /// The carried type of the values it is a region of.
+    pub ty: fn() -> TypeId,
+    /// Whether a value lies inside.
+    pub contains: fn(&Value, Screen) -> bool,
+}
+
+impl PartialEq for Region {
+    fn eq(&self, other: &Region) -> bool {
+        self.name == other.name && (self.ty)() == (other.ty)()
+    }
+}
+
+/// A port's region and the knob setting of its node it holds under (each knob at the value
+/// given; empty: always).
+#[derive(Clone, Copy, Debug)]
+pub struct Within {
+    pub region: Region,
+    pub when: &'static [(&'static str, f64)],
+}
+
+impl Within {
+    /// Whether it holds for a node made with `knobs`, `default` giving the value of each knob
+    /// not in them.
+    pub fn holds(&self, knobs: &[(&str, f64)], default: impl Fn(&str) -> f64) -> bool {
+        self.when.iter().all(|(k, v)| knobs.iter().find(|(n, _)| n == k).map_or_else(|| default(k), |(_, x)| *x) == *v)
+    }
 }
 
 /// What a node needs of one of its inputs.
@@ -53,7 +92,15 @@ impl Port {
             stored: None,
             need: Need::Always,
             asynchronous: false,
+            within: vec![],
         }
+    }
+    /// Values inside `region` only, when the node's knobs are set as `when` says (see
+    /// [`Port::within`](field@Port::within)); the region must be of the port's type.
+    pub fn within(mut self, region: Region, when: &'static [(&'static str, f64)]) -> Port {
+        assert!((region.ty)() == self.ty, "region `{}` is not of {}", region.name, self.ty_name);
+        self.within.push(Within { region, when });
+        self
     }
     /// An input that takes an asynchronous edge as well as an edge in the frame: each frame it
     /// holds the next value its producer finished, or the empty value of its type.
@@ -443,6 +490,10 @@ pub struct Io<'a> {
 }
 
 impl Io<'_> {
+    /// The value on input `i` as the system holds it, if connected.
+    pub fn value(&self, i: usize) -> Option<&Value> {
+        self.inputs[i]
+    }
     /// The value on input `i`, of the type the input declares.
     pub fn input<T: Any>(&self, i: usize) -> &T {
         self.input_if::<T>(i)

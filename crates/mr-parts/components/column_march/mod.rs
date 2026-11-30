@@ -6,7 +6,7 @@
 //!
 //! Only a camera whose screen columns are vertical planes (eye level, looking up or down by lens
 //! shift) gives exact images. The knob `tilt` says what to do with other cameras: `0` (exact)
-//! refuses them; `1` (project) moves every ray of a column into the vertical plane of its
+//! refuses them (its camera input states the region `camera::LEVEL`); `1` (project) moves every ray of a column into the vertical plane of its
 //! column, keeping its slope, as classic voxel-space renderers do.
 use std::sync::Arc;
 
@@ -17,10 +17,6 @@ use crate::edges::{
     ray_query::Hit,
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Screen, Write};
-
-/// How far a ray of a column may stray from the column's vertical plane and still count as
-/// in it (exact mode), in units of its direction and of the world.
-const IN_PLANE: f32 = 1e-4;
 
 struct Node {
     tmax: f32,
@@ -99,16 +95,10 @@ fn cells_along(p: [f64; 2], g: [f64; 2], start: f64, end: f64, mut visit: impl F
 impl Node {
     /// One screen column: its pixels' hits, top to bottom.
     fn column(&self, cam: &dyn Camera, field: &dyn Heightfield, c: u32, screen: Screen, out: &mut [Hit]) {
-        let mut rays: Vec<Ray> = (0..screen.h).map(|y| cam.ray([c, y], screen)).collect();
-        let flat = |r: &Ray| (r.dir[0] as f64).hypot(r.dir[2] as f64);
-        // The ground direction of the column's plane: that of its most horizontal ray.
-        let widest = rays.iter().max_by(|a, b| flat(a).total_cmp(&flat(b))).unwrap();
-        let len = flat(widest);
-        let g = if len > 0.0 { [widest.dir[0] as f64 / len, widest.dir[2] as f64 / len] } else { [1.0, 0.0] };
+        let mut rays = camera::column(cam, c, screen);
+        let (g, o0) = camera::column_plane(&rays);
         let n = [-g[1], g[0]];
-        let o0 = rays[0].origin;
         let off = |r: &Ray| (r.origin[0] - o0[0]) as f64 * n[0] + (r.origin[2] - o0[2]) as f64 * n[1];
-        let side = |r: &Ray| r.dir[0] as f64 * n[0] + r.dir[2] as f64 * n[1];
         if self.project {
             for r in &mut rays {
                 let (o, along) = (off(r), r.dir[0] as f64 * g[0] + r.dir[2] as f64 * g[1]);
@@ -118,7 +108,7 @@ impl Node {
                 let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                 r.dir = d.map(|v| (v / l) as f32);
             }
-        } else if let Some(y) = rays.iter().position(|r| side(r).abs() > IN_PLANE as f64 || off(r).abs() > (IN_PLANE * (1.0 + o0.iter().map(|v| v.abs()).sum::<f32>())) as f64) {
+        } else if let Some(y) = camera::off_plane(&rays) {
             panic!(
                 "column_march: the ray through pixel ({c}, {y}) is not in the vertical plane of its screen column \
                  (the camera looks up or down); use a level camera with lens shift, or tilt=1 (project)"
@@ -412,7 +402,7 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
-        inputs: vec![camera::port("camera"), heightfield::port("heightfield")],
+        inputs: vec![camera::port("camera").within(camera::LEVEL, &[("tilt", 0.0)]), heightfield::port("heightfield")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),

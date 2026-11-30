@@ -1,7 +1,7 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
-use mr_core::{Port, Ray, Screen, Vec3, math};
+use mr_core::{Port, Ray, Region, Screen, Vec3, math};
 
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left).
@@ -28,6 +28,48 @@ pub fn port(name: &'static str) -> Port {
         "// A camera provides: fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n\
          // and fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>\n",
     )
+}
+
+/// How far a ray of a screen column may stray from the column's vertical plane and still count
+/// as in it, in units of its direction and of the world.
+pub const IN_PLANE: f32 = 1e-4;
+
+/// The vertical plane a screen column's rays (top to bottom) are taken to lie in: the ground
+/// direction of its most horizontal ray (unit; `[1, 0]` when every ray is vertical) and the
+/// first ray's origin.
+pub fn column_plane(rays: &[Ray]) -> ([f64; 2], Vec3) {
+    let flat = |r: &Ray| (r.dir[0] as f64).hypot(r.dir[2] as f64);
+    let widest = rays.iter().max_by(|a, b| flat(a).total_cmp(&flat(b))).expect("a column has pixels");
+    let len = flat(widest);
+    let g = if len > 0.0 { [widest.dir[0] as f64 / len, widest.dir[2] as f64 / len] } else { [1.0, 0.0] };
+    (g, rays[0].origin)
+}
+
+/// The first ray of a screen column's `rays` not in the column's vertical plane
+/// ([`column_plane`], within [`IN_PLANE`]), if any.
+pub fn off_plane(rays: &[Ray]) -> Option<usize> {
+    let (g, o0) = column_plane(rays);
+    let n = [-g[1], g[0]];
+    let room = (IN_PLANE * (1.0 + o0.iter().map(|v| v.abs()).sum::<f32>())) as f64;
+    rays.iter().position(|r| {
+        let side = r.dir[0] as f64 * n[0] + r.dir[2] as f64 * n[1];
+        let off = (r.origin[0] - o0[0]) as f64 * n[0] + (r.origin[2] - o0[2]) as f64 * n[1];
+        side.abs() > IN_PLANE as f64 || off.abs() > room
+    })
+}
+
+/// The rays of screen column `c`, top to bottom.
+pub fn column(cam: &dyn Camera, c: u32, screen: Screen) -> Vec<Ray> {
+    (0..screen.h).map(|y| cam.ray([c, y], screen)).collect()
+}
+
+/// Level cameras: every screen column's rays lie in one vertical plane ([`off_plane`]), as a
+/// camera at eye level, looking up or down by lens shift only, gives.
+pub const LEVEL: Region = Region { name: "level", ty: std::any::TypeId::of::<Value>, contains: level };
+
+fn level(v: &mr_core::Value, screen: Screen) -> bool {
+    let cam = v.downcast_ref::<Value>().expect("a camera");
+    (0..screen.w).all(|c| off_plane(&column(&**cam, c, screen)).is_none())
 }
 
 pub fn observers() -> Vec<mr_core::Observer> {

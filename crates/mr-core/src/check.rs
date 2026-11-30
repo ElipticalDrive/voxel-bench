@@ -10,12 +10,14 @@
 //! the type's own measure ([`crate::Element::MEASURE`]: kinds such as a wrong cell told apart
 //! from rounding steps, how many of each and how far), never pass or fail, no tolerance. A reference is first
 //! trusted through its known answers ([`crate::known`]); one with none, or one failing, is
-//! untrusted, and nothing is scored against it.
+//! untrusted, and nothing is scored against it. Every combination of the modes its knobs declare
+//! is checked ([`crate::KnobDecl::modes`]), each input sampled inside the regions it accepts in
+//! that mode ([`crate::Port::within`]) by providers stating they stay inside them.
 use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    Component, Difference, Library, Measure, Mode, Need, Options, Program, Role, Screen, Stored,
+    Component, Difference, Library, Measure, Mode, Need, Region, Options, Program, Role, Screen, Stored,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -44,6 +46,9 @@ pub struct Score {
     /// The mode of each of its knobs declaring modes it ran in (knob, mode); every other knob
     /// at its default.
     pub modes: Vec<(&'static str, &'static str)>,
+    /// The regions its inputs were sampled inside (input, region), as it states for those
+    /// modes; any other input sampled anywhere.
+    pub regions: Vec<(&'static str, &'static str)>,
     /// Its ideal-ness, or why it could not be checked there (no graph of it compiles, or a
     /// run failed).
     pub outcome: Result<Ideal, String>,
@@ -207,6 +212,9 @@ impl std::fmt::Display for Score {
         for (knob, mode) in &self.modes {
             write!(f, "; {knob} {mode}")?;
         }
+        for (input, region) in &self.regions {
+            write!(f, "; {input} {region}")?;
+        }
         write!(f, "): ")?;
         match &self.outcome {
             Ok(i) => {
@@ -333,21 +341,36 @@ const WAYS: usize = 64;
 /// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Graph, String, &'static str);
 
-/// Every way of providing `ty` to a node at `place`, at most `depth` nodes deep, in the order to
-/// try: by provider (generators, then references, then any other component but probes), each
+/// Every way of providing `ty` inside each of `inside` to a node at `place`, at most `depth`
+/// nodes deep, in the order to try: only providers whose output states it stays inside them
+/// (with the knobs it is set so), and by provider (generators, then references, then any other component but probes), each
 /// left to the compiler, then at `place`; a provider's inputs provided the same way (so a chain
 /// can sit wholly at `place`, as when a consumer there calls its input's open functions, which
 /// call theirs). Ways of different providers alternate, so a cap keeps every provider.
-fn providers(lib: &Library, ty: TypeId, place: &Place, depth: usize, seed: u32) -> Vec<Way> {
-    ways_of(&components(lib), ty, place, depth, seed, &mut HashMap::new())
+fn providers(lib: &Library, ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32) -> Vec<Way> {
+    ways_of(&components(lib), ty, inside, place, depth, seed, &mut HashMap::new())
 }
 
-/// [`providers`] over the library's `parts`, the ways found per type and depth kept in `known`.
-fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, place: &Place, depth: usize, seed: u32, known: &mut HashMap<(TypeId, usize), Vec<Way>>) -> Vec<Way> {
+/// The knobs a provider's output `port` is set with to stay inside each of `inside`, or `None`
+/// when it states no way to stay inside one of them.
+fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(String, f64)>> {
+    let mut knobs = vec![];
+    for r in inside {
+        let w = port.within.iter().find(|w| w.region == *r)?;
+        knobs.extend(w.when.iter().map(|(k, v)| (k.to_string(), *v)));
+    }
+    Some(knobs)
+}
+
+/// [`providers`] over the library's `parts`, the ways found per type, regions and depth kept in
+/// `known` (a provider's own inputs sampled anywhere).
+#[allow(clippy::type_complexity)]
+fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
-    if let Some(ways) = known.get(&(ty, depth)) {
+    let key = (ty, inside.iter().map(|r| r.name).collect::<Vec<_>>(), depth);
+    if let Some(ways) = known.get(&key) {
         return ways.clone();
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
@@ -358,13 +381,15 @@ fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, place: &Place, depth
                 continue;
             }
             let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
+            let Some(stay) = staying(&c.outputs[p], inside) else { continue };
             for (k, api) in [(None, None), (kernel, Some(place.api))] {
                 let mut base = Graph::default();
                 base.nodes.push(node("p", name, c, k, api, seed));
+                base.nodes[0].knobs.extend(stay.iter().cloned());
                 let mut all = vec![base];
                 let mut fed = true;
                 for (i, input) in c.inputs.iter().enumerate() {
-                    let ways = ways_of(parts, input.ty, place, depth - 1, seed, known);
+                    let ways = ways_of(parts, input.ty, &[], place, depth - 1, seed, known);
                     if ways.is_empty() {
                         if input.need == Need::Always {
                             fed = false;
@@ -404,7 +429,7 @@ fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, place: &Place, depth
             _ => false,
         });
     }
-    known.insert((ty, depth), out.clone());
+    known.insert(key, out.clone());
     out
 }
 
@@ -469,10 +494,12 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     let mut all = vec![base];
     for (i, input) in c.inputs.iter().enumerate() {
         let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
-        let ways = providers(lib, input.ty, place, 3, seed);
+        let inside = regions(c, modes, i);
+        let ways = providers(lib, input.ty, &inside, place, 3, seed);
         if ways.is_empty() {
             if input.need == Need::Always {
-                return Err(format!("nothing provides {}", input.ty_name));
+                let names: Vec<&str> = inside.iter().map(|r| r.name).collect();
+                return Err(format!("nothing provides {}{}", input.ty_name, if names.is_empty() { String::new() } else { format!(" inside {}", names.join(", ")) }));
             }
             continue;
         }
@@ -496,12 +523,12 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     let Some(reference) = reference_of(lib, &c) else {
-        return vec![Score { component: name.into(), reference: "-".into(), placement: "-".into(), modes: vec![], outcome: Err("no reference of its type".into()) }];
+        return vec![Score { component: name.into(), reference: "-".into(), placement: "-".into(), modes: vec![], regions: vec![], outcome: Err("no reference of its type".into()) }];
     };
     let r = lib.component(reference).expect("listed");
     // Nothing is scored against a reference before its known answers passed in this run.
     if let Err(e) = crate::known::trust(&r) {
-        return vec![Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], outcome: Err(format!("its reference is untrusted: {e}")) }];
+        return vec![Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], outcome: Err(format!("its reference is untrusted: {e}")) }];
     }
     let mut scores = vec![];
     for modes in mode_sets(&c) {
@@ -511,11 +538,20 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
                 reference: reference.into(),
                 placement: place.shown.clone(),
                 modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
+                regions: c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, &modes, i).into_iter().map(|r| (p.name, r.name))).collect(),
                 outcome: check_at(lib, name, &c, reference, &r, &place, sampling, &modes),
             });
         }
     }
     scores
+}
+
+/// The regions input `i` of `c` accepts only values inside, made with `modes` (other knobs at
+/// their defaults).
+fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -> Vec<Region> {
+    let set: Vec<(&str, f64)> = modes.iter().map(|(k, m)| (*k, m.value)).collect();
+    let default = |k: &str| c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default);
+    c.inputs[i].within.iter().filter(|w| w.holds(&set, default)).map(|w| w.region).collect()
 }
 
 /// Every combination of the modes `c`'s knobs declare, one mode per such knob (one empty

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
-use mr_core::{Component, Domain, DynNode, Io, Knobs, Library, Role};
+use mr_core::{Component, Domain, DynNode, Io, Knobs, Library, Region, Role};
 
 /// The library's references, found by role.
 fn references(lib: &Library) -> Vec<&'static str> {
@@ -154,23 +154,21 @@ fn planted_now() -> (&'static str, MakeNode, usize) {
     PLANTED.lock().unwrap().expect("a technique to plant a bug in")
 }
 
-/// A technique's node that drops one update of its state: the second call of one function
-/// writing only state (a frame's changes lost), every other call passed through.
+/// A technique's node with something planted before each call: `drop` sees the function and
+/// its inputs and says whether the call is dropped; every other call passed through.
 struct Planted {
     inner: Box<dyn DynNode>,
-    function: usize,
-    calls: usize,
+    drop: Box<Before>,
 }
+
+/// What a planted node does before a call: whether it drops it.
+type Before = dyn FnMut(usize, &Io) -> bool + Send;
 
 impl DynNode for Planted {
     fn call(&mut self, function: usize, io: &mut Io) {
-        if function == self.function {
-            self.calls += 1;
-            if self.calls == 2 {
-                return;
-            }
+        if !(self.drop)(function, io) {
+            self.inner.call(function, io);
         }
-        self.inner.call(function, io);
     }
     fn words_version(&self) -> u64 {
         self.inner.words_version()
@@ -192,13 +190,20 @@ impl DynNode for Planted {
     }
 }
 
-/// The planted technique as a component: the original but for its nodes.
+/// The planted technique as a component: the original but for its nodes, which drop one
+/// update of their state: the second call of one function writing only state (a frame's
+/// changes lost).
 fn planted() -> Component {
     let (name, _, _) = planted_now();
     Component {
         new: |k| {
             let (_, new, function) = planted_now();
-            Box::new(Planted { inner: new(k), function, calls: 0 })
+            let mut calls = 0;
+            let drop = move |f: usize, _: &Io| {
+                calls += (f == function) as usize;
+                f == function && calls == 2
+            };
+            Box::new(Planted { inner: new(k), drop: Box::new(drop) })
         },
         ..mr_parts::library().component(name).unwrap()
     }
@@ -254,4 +259,71 @@ fn a_planted_bug_is_caught() {
         assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught");
     }
     assert!(checked > 0, "no planted technique could be checked");
+}
+
+/// The technique a region is planted in: its name, its own `new`, the input narrowed, the
+/// region, and whether the narrowed component states it.
+static NARROWED: Mutex<Option<Narrowing>> = Mutex::new(None);
+
+type Narrowing = (&'static str, MakeNode, usize, Region, bool);
+
+/// The narrowed technique: its nodes accept less than the original, failing on a value of the
+/// input outside the region; with the region stated on that input when asked.
+fn narrowed() -> Component {
+    let (name, _, input, region, stated) = NARROWED.lock().unwrap().expect("a technique to narrow");
+    let mut c = mr_parts::library().component(name).unwrap();
+    if stated {
+        c.inputs[input] = c.inputs[input].clone().within(region, &[]);
+    }
+    c.new = |k| {
+        let (_, new, input, region, _) = NARROWED.lock().unwrap().expect("a technique to narrow");
+        let drop = move |_: usize, io: &Io| {
+            if let Some(v) = io.value(input) {
+                assert!((region.contains)(v, io.screen), "planted: a value of input {input} outside the region `{}`", region.name);
+            }
+            false
+        };
+        Box::new(Planted { inner: new(k), drop: Box::new(drop) })
+    };
+    c
+}
+
+/// A planted region is respected: a technique of the library wrapped to accept only values of
+/// one input inside a region some generator can stay inside (and failing on any other) is
+/// scored at every native placement, the score naming the region; the same wrapping without
+/// the region stated fails there, so the generators were asked.
+#[test]
+fn a_planted_region_is_respected() {
+    let mut lib = mr_parts::library();
+    let apis = lib.apis.clone();
+    let native = |api: &str| apis.iter().any(|(n, d)| *n == api && d.facts.native);
+    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| c().role == Role::Generator).flat_map(|(_, c)| c().outputs).flat_map(|p| p.within.into_iter().map(|w| w.region)).collect();
+    assert!(!regions.is_empty(), "no generator states a region it can stay inside");
+    let (name, input, region) = lib
+        .components
+        .iter()
+        .find_map(|(name, make)| {
+            let c = make();
+            if c.role != Role::Technique || reference_of(&lib, &c).is_none() || !c.functions.iter().all(|f| f.apis.iter().any(|a| native(a))) {
+                return None;
+            }
+            c.inputs.iter().enumerate().find_map(|(i, p)| regions.iter().find(|r| (r.ty)() == p.ty && p.within.is_empty()).map(|r| (*name, i, *r)))
+        })
+        .expect("a technique with an input some generator's region is of");
+    let new = lib.component(name).unwrap().new;
+    lib.components.push(("narrowed", narrowed));
+    let sampling = Sampling { seeds: vec![1], frames: 2, ..Sampling::default() };
+    for stated in [true, false] {
+        *NARROWED.lock().unwrap() = Some((name, new, input, region, stated));
+        let scores: Vec<_> = check(&lib, "narrowed", &sampling).into_iter().filter(|s| native(s.placement.split(' ').next().unwrap())).collect();
+        assert!(!scores.is_empty(), "{name} has no native placement");
+        for s in &scores {
+            println!("{name}, region {} stated: {stated}: {s}", region.name);
+            if stated {
+                assert!(s.outcome.is_ok() && s.to_string().contains(region.name), "{s}");
+            } else {
+                assert!(s.outcome.as_ref().is_err_and(|e| e.contains("outside the region")), "{s}");
+            }
+        }
+    }
 }
