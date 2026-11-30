@@ -43,7 +43,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: the nearest box of the changed world's cells along the ray.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![ray_query::port("query")],
         knobs: vec![],
         functions: vec![

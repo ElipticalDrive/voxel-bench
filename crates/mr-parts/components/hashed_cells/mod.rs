@@ -210,7 +210,7 @@ fn held(state: &[u32], words: &[u32]) -> Vec<([i32; 3], u16)> {
 pub fn component() -> Component {
     Component {
         doc: "A hash map of the non-empty cells.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![voxel_volume::port("volume")],
         knobs: vec![],
         functions: vec![

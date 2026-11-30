@@ -161,6 +161,7 @@ fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
         fuse: None,
         iterated: false,
         late: false,
+        asynchronous: false,
     }
 }
 

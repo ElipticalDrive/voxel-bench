@@ -178,7 +178,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "A dense box of cells, grown to hold every non-empty change.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![voxel_volume::port("volume")],
         knobs: vec![],
         functions: vec![

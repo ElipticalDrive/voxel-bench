@@ -3,7 +3,8 @@
 //! disk under a key covering their source and everything they are made with, built into them
 //! and checked on loading: a cached file that is not the build asked for (broken, or holding
 //! another key) is never loaded but compiled again, and once a library the process runs is
-//! replaced on disk nothing is built against it. The cache is seen across processes: the
+//! replaced on disk nothing is built against it; builds of other libraries are removed. The
+//! cache is seen across processes: the
 //! test runs itself as a child process for each step. Names no component and no API.
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -227,6 +228,18 @@ fn a_stale_build_is_never_loaded() {
     // Rebuilt: found in the cache again.
     let out = child("builds");
     assert!(notes(&out).iter().all(|n| n.contains("loaded from the cache")), "{out}");
+    // Builds of other libraries (another key's directory, a file of no key's) are removed by
+    // a process's first build; this one's stay.
+    let root = lib.parent().unwrap().parent().unwrap();
+    assert!(root.ends_with("mr-builds"), "{}", root.display());
+    let (stale_dir, stale_file) = (root.join("0123456789abcdef"), root.join("mr_built_0123456789abcdef.so"));
+    fs::create_dir_all(&stale_dir).unwrap();
+    fs::write(stale_dir.join("mr_built_0.so"), b"stale").unwrap();
+    fs::write(&stale_file, b"stale").unwrap();
+    let out = child("builds");
+    assert!(notes(&out).iter().all(|n| n.contains("loaded from the cache")), "{out}");
+    assert!(!stale_dir.exists() && !stale_file.exists(), "stale builds kept");
+    assert!(lib.is_file());
     // A library the process runs replaced on disk: nothing built against it.
     let out = child("replaced");
     assert!(out.contains("REFUSED"), "{out}");

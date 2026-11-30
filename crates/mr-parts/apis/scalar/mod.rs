@@ -5,9 +5,11 @@
 //! components' own element functions, written for the group and compiled by `rustc` (the one
 //! whose std this process runs) into a library linked against the very `mr_core` and `mr_parts`
 //! libraries the process has loaded, then loaded into it. Built once per source and cached
-//! next to those libraries (`mr-builds/`), keyed by the source, rustc's version and the
-//! libraries' contents; the key is built in and checked on loading, and a build is refused
-//! once a library the process runs was replaced on disk.
+//! next to those libraries (`mr-builds/`, a directory per key of the toolchain), keyed by the
+//! source, rustc's version and the libraries' contents; the key is built in and checked on
+//! loading, and a build is refused once a library the process runs was replaced on disk. The
+//! first build of a process removes the builds of other libraries, which nothing that may still
+//! build can load: the cache holds one build per source the libraries on disk were asked for.
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
 //! `module_path!()`, each name a `pub` `#[inline]` function there; `#[inline]` lets the build
@@ -320,8 +322,11 @@ fn build_and_load(text: &str) -> Result<(Entry, Origin), String> {
     }
     t.core.unchanged()?;
     t.parts.unchanged()?;
-    let dir = t.parts.path.parent().expect("a file").join("mr-builds");
+    let root = t.parts.path.parent().expect("a file").join("mr-builds");
+    let dir = root.join(format!("{:016x}", t.key));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    static PRUNED: std::sync::Once = std::sync::Once::new();
+    PRUNED.call_once(|| prune(&root, &dir));
     let lib = dir.join(format!("mr_built_{key:016x}.so"));
     let cached = match lib.is_file() {
         true => Some(load(&lib, key)),
@@ -337,6 +342,20 @@ fn build_and_load(text: &str) -> Result<(Entry, Origin), String> {
     };
     LOADED.lock().unwrap().get_or_insert_default().insert(key, entry);
     Ok((entry, origin))
+}
+
+/// Removes from the cache `root` everything but `kept`, the builds of this process's
+/// libraries: a build against other libraries can be loaded by no process that may still
+/// build (the libraries on disk are this process's, checked before every build), so the
+/// cache holds only what can be used. A file that cannot be removed stays.
+fn prune(root: &Path, kept: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path != kept {
+            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        }
+    }
 }
 
 /// Compiles `text` into `lib`, exporting `key` (through a file of its own, renamed into place

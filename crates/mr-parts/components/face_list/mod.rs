@@ -40,7 +40,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: every side of a solid cell facing an empty one.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![faces::port("faces")],
         knobs: vec![],
         functions: vec![FnDecl {

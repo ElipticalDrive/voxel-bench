@@ -126,6 +126,12 @@ hostile to other instruction sets or platforms without a technical reason.
 - **◇** Taking an asynchronous edge is a property a node's input declares; binding one to an
   input that does not declare it is a type mismatch. The producer runs under control of its own,
   so the frame never waits for it.
+- **◇** The producer is the part of the graph joined to the edge's source by edges that are not
+  asynchronous, run as a program of its own on a thread of its own. Each value it finishes
+  reaches the input in exactly one frame, oldest first; in a frame in which none arrived the
+  input holds the empty value of its type. The producer starts its next value only once the
+  frame took the last, so it is at most one value ahead and holds no queue. A producer that
+  fails fails the program with its failure.
 - Every place rays are cast (primary, discovery, shadow, bounce, mesh shadows, later others)
   chooses its own method and data structure, independently or shared.
 - Alternative mechanisms for one job are components that fit the same node.

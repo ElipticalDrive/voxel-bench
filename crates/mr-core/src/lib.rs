@@ -1,6 +1,7 @@
 //! The core: what every part of the bench shares, and the system that drives the parts. It
 //! names no component and no edge type; what it needs to know of one, the part declares.
 
+mod asynchronous;
 pub mod backend;
 pub mod check;
 pub mod compile;

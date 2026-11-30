@@ -239,7 +239,7 @@ pub fn component() -> Component {
     };
     Component {
         doc: "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
         knobs: vec![KnobDecl {
             name: "update",

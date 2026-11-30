@@ -77,7 +77,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Every side of a solid cell facing an empty one, from the world's changes.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![faces::port("faces")],
         knobs: vec![KnobDecl { name: "update", default: 1.0, doc: "1 patches the faces around each change, 0 finds them all afresh" }],
         functions: vec![FnDecl {

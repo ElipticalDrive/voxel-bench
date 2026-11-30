@@ -40,12 +40,19 @@
 //! once per frame. In the first frame, and after the screen changes, the slot holds the empty
 //! value of its type (no items; a grid of empty elements), made through its stored form.
 //!
+//! Asynchronous edges: an edge marked `async` hands its input each value its producer (the
+//! part of the graph joined to its source by other edges, run as a program of its own on a
+//! thread of its own) finished, in one frame each, oldest first, and the empty value of its
+//! type in a frame in which none arrived; the frame never waits for it. The input must declare
+//! it takes one. See the `asynchronous` module.
+//!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
+    asynchronous::{self, Arrival, Producer},
     DynNode, Group, Io, Knobs, Library, Screen, Value,
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
     graph::{End, Graph},
@@ -266,6 +273,9 @@ pub struct Program {
     failed: Option<Failure>,
     /// The screen of the last frame, whose values late slots carry.
     late_screen: Option<Screen>,
+    /// The parts of the graph producing values for asynchronous edges, each on a thread of
+    /// its own.
+    producers: Vec<Producer>,
 }
 
 /// A program dropped while its fused form is being built waits for the build: a build left
@@ -477,6 +487,9 @@ pub enum EdgeHow {
     Iterated,
     /// Marked `late`: stored, read in the next frame.
     Late,
+    /// Marked `async`: each value its producer (on a thread of its own) finishes, read in one
+    /// frame.
+    Asynchronous,
 }
 
 /// An edge of the graph (`from -> to`, as written) and how it came out.
@@ -495,6 +508,9 @@ impl std::fmt::Display for EdgeShown {
             EdgeHow::Called => write!(f, "{}: called at run time", self.edge),
             EdgeHow::Iterated => write!(f, "{}: iterated, read in the next round", self.edge),
             EdgeHow::Late => write!(f, "{}: late, read in the next frame", self.edge),
+            EdgeHow::Asynchronous => {
+                write!(f, "{}: asynchronous, each value read in the frame it arrives", self.edge)
+            }
         }
     }
 }
@@ -525,7 +541,13 @@ impl Program {
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            Program::compile_unguarded(graph, lib, options)
+            let split = asynchronous::split(graph, lib)?;
+            let mut program = Program::compile_unguarded(&split.frame, lib, options, &split.arrivals)?;
+            program.producers = split.start(lib, options)?;
+            for p in &program.producers {
+                program.edges.extend(p.edges.iter().cloned());
+            }
+            Ok(program)
         }))
         .unwrap_or_else(|panic| {
             Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))])
@@ -536,6 +558,7 @@ impl Program {
         graph: &Graph,
         lib: &Library,
         options: Options,
+        arrivals: &[Arrival],
     ) -> Result<Program, Vec<Invalid>> {
         let devices = Devices::of(lib);
         let mut errors = vec![];
@@ -579,7 +602,8 @@ impl Program {
                 errors.push(invalid(&spec.id, "a second node with this id"));
                 continue;
             }
-            let Some(decl) = lib.component(&spec.component) else {
+            let arrival = arrivals.iter().find(|a| a.node == spec.id);
+            let Some(decl) = arrival.map(|a| a.component(lib)).or_else(|| lib.component(&spec.component)) else {
                 errors.push(invalid(
                     &spec.id,
                     format!("no component `{}` in the library", spec.component),
@@ -656,7 +680,10 @@ impl Program {
                     )),
                 }
             }
-            dynamic.push((decl.new)(&knobs));
+            dynamic.push(match arrival {
+                Some(a) => a.receiver(),
+                None => (decl.new)(&knobs),
+            });
             exec.push(parts);
             let slots = (slot_count..slot_count + decl.outputs.len()).collect();
             slot_count += decl.outputs.len();
@@ -970,6 +997,7 @@ impl Program {
             inside: None,
             failed: None,
             late_screen: None,
+            producers: vec![],
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
@@ -1157,6 +1185,7 @@ impl Program {
 
     /// Makes one frame and returns the system's outputs, or why the frame failed.
     pub fn frame(&mut self, screen: Screen) -> Result<Vec<(String, Image)>, Failure> {
+        self.feed_producers(screen);
         self.contained(|p| {
             p.run(screen);
             let outputs = p.outputs.clone();
@@ -1175,6 +1204,7 @@ impl Program {
     /// Runs one frame and gives every output that has a stored form in it: its words and the
     /// words of one element; or why the frame failed.
     pub fn frame_stored(&mut self, screen: Screen) -> Result<Vec<(String, Vec<u32>, usize)>, Failure> {
+        self.feed_producers(screen);
         self.contained(|p| {
             p.run(screen);
             let outputs = p.outputs.clone();
@@ -1188,6 +1218,23 @@ impl Program {
                 })
                 .collect()
         })
+    }
+
+    /// Gives every producer of asynchronous edges the frame's size; a producer that failed
+    /// fails the program with its failure.
+    fn feed_producers(&mut self, screen: Screen) {
+        if self.failed.is_some() {
+            return;
+        }
+        self.failed = self.producers.iter().find_map(|p| p.frame(screen));
+    }
+
+    /// Per source node of an asynchronous edge, how many of its values have arrived in frames
+    /// so far (each in one frame; a frame in which none arrived holds the empty value).
+    pub fn arrived(&self) -> Vec<(String, u64)> {
+        let mut all: Vec<(String, u64)> = self.producers.iter().flat_map(|p| p.arrived()).collect();
+        all.sort();
+        all
     }
 
     /// Why a frame failed, if one did: every later frame gives the same failure.
@@ -1390,6 +1437,9 @@ impl Program {
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
+        }
+        if let Some(p) = self.producers.iter().find(|p| p.has(node)) {
+            return p.set_knob(node, knob, value);
         }
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.set_knob_unguarded(node, knob, value)
@@ -2609,6 +2659,8 @@ fn edge_report(
                 EdgeHow::Iterated
             } else if e.late {
                 EdgeHow::Late
+            } else if e.asynchronous {
+                EdgeHow::Asynchronous
             } else if let Some(reason) = why.get(&(n, input)) {
                 EdgeHow::Stored(reason.clone())
             } else if inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {

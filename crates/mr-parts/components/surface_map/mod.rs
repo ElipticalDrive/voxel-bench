@@ -90,7 +90,7 @@ pub fn component() -> Component {
     };
     Component {
         doc: "Reference top surface: columns found from an ordered map of the non-empty cells.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
         knobs: vec![],
         functions: vec![

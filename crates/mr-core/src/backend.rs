@@ -52,6 +52,7 @@ pub struct Reach {
 }
 
 /// An API as its part declares it. Its name is its directory's, given by the library.
+#[derive(Clone)]
 pub struct ApiDecl {
     pub facts: ApiFacts,
     /// The device slots of this host it can run on (without opening anything).

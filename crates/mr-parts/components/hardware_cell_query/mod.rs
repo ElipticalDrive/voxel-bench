@@ -123,7 +123,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Ray queries answered by the GPU's hardware over one box per non-empty cell.",
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![ray_query::port("query")],
         knobs: vec![],
         functions: vec![

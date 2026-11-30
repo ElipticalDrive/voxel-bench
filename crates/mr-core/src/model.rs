@@ -26,6 +26,9 @@ pub struct Port {
     pub stored: Option<Stored>,
     /// For an input: whether the node needs it connected.
     pub need: Need,
+    /// For an input: whether it takes an asynchronous edge (a value arriving at a time not
+    /// known in advance; see [`crate::Program`]). An input that does not declare it refuses one.
+    pub asynchronous: bool,
 }
 
 /// What a node needs of one of its inputs.
@@ -49,7 +52,14 @@ impl Port {
             code: vec![],
             stored: None,
             need: Need::Always,
+            asynchronous: false,
         }
+    }
+    /// An input that takes an asynchronous edge as well as an edge in the frame: each frame it
+    /// holds the next value its producer finished, or the empty value of its type.
+    pub fn asynchronous(mut self) -> Port {
+        self.asynchronous = true;
+        self
     }
     /// An input the node can do without.
     pub fn optional(mut self) -> Port {
@@ -463,6 +473,7 @@ impl Group<'_> {
 }
 
 /// A way to show values of one carried type as an image; edge types offer them.
+#[derive(Clone)]
 pub struct Observer {
     pub ty: TypeId,
     pub image: fn(&Value) -> Image,
@@ -489,6 +500,7 @@ pub type MakeComponent = fn() -> Component;
 
 /// The parts the system may use: components and APIs by name, and the observers edge types
 /// offer.
+#[derive(Clone)]
 pub struct Library {
     pub components: Vec<(&'static str, MakeComponent)>,
     pub observers: Vec<Observer>,
