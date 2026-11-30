@@ -9,7 +9,7 @@ use crate::edges::{
     faces::{self, Face},
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Mode, Out, Read, Write};
 
 const SIDES: [[i8; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
@@ -79,7 +79,7 @@ pub fn component() -> Component {
         doc: "Every side of a solid cell facing an empty one, from the world's changes.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![faces::port("faces")],
-        knobs: vec![KnobDecl { name: "update", default: 1.0, doc: "1 patches the faces around each change, 0 finds them all afresh" }],
+        knobs: vec![KnobDecl { name: "update", default: 1.0, doc: "1 patches the faces around each change, 0 finds them all afresh", modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }] }],
         functions: vec![FnDecl {
             name: "faces",
             domain: Domain::Once,

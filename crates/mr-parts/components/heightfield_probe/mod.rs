@@ -66,7 +66,7 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a heightfield: the columns at random places, and any outside its bounds.",
         inputs: vec![heightfield::port("heightfield")],

@@ -180,6 +180,17 @@ pub struct KnobDecl {
     pub name: &'static str,
     pub default: f64,
     pub doc: &'static str,
+    /// Its distinct modes, if it has any (each a value that picks a different way of working,
+    /// as opposed to a magnitude): the checks of components try every one. Empty: tried at
+    /// its default only.
+    pub modes: &'static [Mode],
+}
+
+/// One distinct mode of a knob: the value that picks it and its name, for reports.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mode {
+    pub value: f64,
+    pub name: &'static str,
 }
 
 /// The knob values a node was made with, in the component's declared order.

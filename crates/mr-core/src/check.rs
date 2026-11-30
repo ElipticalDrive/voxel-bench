@@ -15,7 +15,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    Component, Difference, Library, Measure, Need, Options, Program, Role, Screen, Stored,
+    Component, Difference, Library, Measure, Mode, Need, Options, Program, Role, Screen, Stored,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -41,6 +41,9 @@ pub struct Score {
     pub reference: String,
     /// The API and device it ran on.
     pub placement: String,
+    /// The mode of each of its knobs declaring modes it ran in (knob, mode); every other knob
+    /// at its default.
+    pub modes: Vec<(&'static str, &'static str)>,
     /// Its ideal-ness, or why it could not be checked there (no graph of it compiles, or a
     /// run failed).
     pub outcome: Result<Ideal, String>,
@@ -200,7 +203,11 @@ impl std::fmt::Display for Compared {
 
 impl std::fmt::Display for Score {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{} vs {} ({}): ", self.component, self.reference, self.placement)?;
+        write!(f, "{} vs {} ({}", self.component, self.reference, self.placement)?;
+        for (knob, mode) in &self.modes {
+            write!(f, "; {knob} {mode}")?;
+        }
+        write!(f, "): ")?;
         match &self.outcome {
             Ok(i) => {
                 if i.open_only {
@@ -423,7 +430,7 @@ fn splice(g: &mut Graph, way: &Graph, prefix: &str, id: &str) -> String {
 /// placed there; without, only the probes of its open outputs are (so its open functions run
 /// there, compiled into the probes' code) and the node goes where the compiler puts it.
 #[allow(clippy::too_many_arguments)]
-fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool) -> Result<Vec<Graph>, String> {
+fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Result<Vec<Graph>, String> {
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut base = Graph::default();
     if let Some((k, d)) = &place.kernel {
@@ -434,6 +441,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     } else {
         base.nodes.push(node("c", name, c, None, None, seed));
     }
+    base.nodes[0].knobs.extend(modes.iter().map(|(k, m)| (k.to_string(), m.value)));
     base.nodes.push(node("r", reference, r, None, None, seed));
     // Outputs: through a probe of their type at each node where the library has one (open
     // ones must have one; a stored type's probe judges what its contract leaves free, such as
@@ -488,35 +496,50 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     let Some(reference) = reference_of(lib, &c) else {
-        return vec![Score { component: name.into(), reference: "-".into(), placement: "-".into(), outcome: Err("no reference of its type".into()) }];
+        return vec![Score { component: name.into(), reference: "-".into(), placement: "-".into(), modes: vec![], outcome: Err("no reference of its type".into()) }];
     };
     let r = lib.component(reference).expect("listed");
     // Nothing is scored against a reference before its known answers passed in this run.
     if let Err(e) = crate::known::trust(&r) {
-        return vec![Score { component: name.into(), reference: reference.into(), placement: "-".into(), outcome: Err(format!("its reference is untrusted: {e}")) }];
+        return vec![Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], outcome: Err(format!("its reference is untrusted: {e}")) }];
     }
-    placements(lib, &c)
-        .into_iter()
-        .map(|place| Score {
-            component: name.into(),
-            reference: reference.into(),
-            placement: place.shown.clone(),
-            outcome: check_at(lib, name, &c, reference, &r, &place, sampling),
-        })
-        .collect()
+    let mut scores = vec![];
+    for modes in mode_sets(&c) {
+        for place in placements(lib, &c) {
+            scores.push(Score {
+                component: name.into(),
+                reference: reference.into(),
+                placement: place.shown.clone(),
+                modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
+                outcome: check_at(lib, name, &c, reference, &r, &place, sampling, &modes),
+            });
+        }
+    }
+    scores
 }
 
-fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling) -> Result<Ideal, String> {
+/// Every combination of the modes `c`'s knobs declare, one mode per such knob (one empty
+/// combination when none declares any).
+fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
+    let mut sets = vec![vec![]];
+    for k in c.knobs.iter().filter(|k| !k.modes.is_empty()) {
+        sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| k.modes.iter().map(move |m| set.iter().copied().chain([(k.name, *m)]).collect())).collect();
+    }
+    sets
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)]) -> Result<Ideal, String> {
     let options = Options { fuse: false, ..Options::default() };
     let mut ideal = Ideal::default();
     // The way of feeding found for the first seed is kept for the others.
     let mut way = None;
     let open = c.outputs.iter().any(|o| o.stored.is_none());
     for &seed in &sampling.seeds {
-        let mut candidates = graphs(lib, name, c, reference, r, place, seed, true)?;
+        let mut candidates = graphs(lib, name, c, reference, r, place, seed, true, modes)?;
         let whole = candidates.len();
         if open {
-            candidates.extend(graphs(lib, name, c, reference, r, place, seed, false)?);
+            candidates.extend(graphs(lib, name, c, reference, r, place, seed, false, modes)?);
         }
         let mut refusals = vec![];
         let mut program = None;

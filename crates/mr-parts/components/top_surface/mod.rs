@@ -12,7 +12,7 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume},
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Mode, Out, Read, Write};
 
 /// The columns over a dense (x, z) box.
 #[derive(Clone, Default)]
@@ -245,6 +245,7 @@ pub fn component() -> Component {
             name: "update",
             default: 1.0,
             doc: "1 patches the columns changed (rebuilding when their box changes), 0 rebuilds on any change",
+            modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }],
         }],
         functions: vec![
             FnDecl {

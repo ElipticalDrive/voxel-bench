@@ -94,7 +94,7 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a ray query: the hits of random rays.",
         inputs: vec![ray_query::port("query")],

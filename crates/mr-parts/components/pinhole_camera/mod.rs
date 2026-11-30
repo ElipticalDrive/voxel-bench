@@ -22,7 +22,7 @@ fn new(k: &Knobs) -> Box<dyn DynNode> {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "A pinhole camera looking from (x, y, z) at (tx, ty, tz), its image shifted by `shift`; y is up.",
         inputs: vec![],

@@ -94,7 +94,7 @@ pub fn component() -> Component {
         doc: "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles")],
         outputs: vec![tiles::port("children"), field::port::<Hit>("hits")],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go" }],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "discover",
             domain: Domain::Items { input: 3 },

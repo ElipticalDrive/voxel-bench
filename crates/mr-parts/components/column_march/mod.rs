@@ -16,7 +16,7 @@ use crate::edges::{
     heightfield::{self, Column, Heightfield},
     ray_query::Hit,
 };
-use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Screen, Write};
+use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Screen, Write};
 
 /// How far a ray of a column may stray from the column's vertical plane and still count as
 /// in it (exact mode), in units of its direction and of the world.
@@ -409,14 +409,19 @@ fn columns(screen: Screen) -> usize {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
         inputs: vec![camera::port("camera"), heightfield::port("heightfield")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
-            knob("tilt", 0.0, "cameras whose screen columns are not vertical planes: 0 refused (exact), 1 rays projected into the column's plane"),
+            KnobDecl {
+                name: "tilt",
+                default: 0.0,
+                doc: "cameras whose screen columns are not vertical planes: 0 refused (exact), 1 rays projected into the column's plane",
+                modes: &[Mode { value: 0.0, name: "exact" }, Mode { value: 1.0, name: "project" }],
+            },
         ],
         functions: vec![FnDecl {
             name: "hits",

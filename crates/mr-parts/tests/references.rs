@@ -110,6 +110,23 @@ fn every_technique_scores_against_its_reference() {
             scores.iter().filter(|s| s.component == name).map(ToString::to_string).collect::<Vec<_>>()
         );
     }
+    // Every declared mode of every knob is tried, and the score names it.
+    let lib = mr_parts::library();
+    let mut modes = 0;
+    for name in scores.iter().map(|s| s.component.as_str()) {
+        for k in lib.component(name).unwrap().knobs {
+            for m in k.modes {
+                modes += 1;
+                assert!(
+                    scores.iter().any(|s| s.component == name && s.modes.contains(&(k.name, m.name)) && s.to_string().contains(&format!("{} {}", k.name, m.name))),
+                    "{name}: knob {} mode {} was not tried",
+                    k.name,
+                    m.name
+                );
+            }
+        }
+    }
+    assert!(modes > 0, "no knob of a checked technique declares modes");
 }
 
 /// The comparer itself: each reference against itself is 100 % wherever it runs.

@@ -81,7 +81,7 @@ pub fn component() -> Component {
         doc: "Samples a face set by rays from outside it: the nearest face each meets, and its copies.",
         inputs: vec![faces::port("faces")],
         outputs: vec![field::port::<Sample>("samples")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays" }],
+        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays", modes: &[] }],
         functions: vec![FnDecl {
             name: "samples",
             domain: Domain::Screen,

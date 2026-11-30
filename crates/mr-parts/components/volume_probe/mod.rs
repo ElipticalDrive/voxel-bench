@@ -63,7 +63,7 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a voxel volume: the materials of random cells, and any outside its bounds.",
         inputs: vec![voxel_volume::port("volume")],

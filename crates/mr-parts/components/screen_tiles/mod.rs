@@ -24,7 +24,7 @@ pub fn component() -> Component {
         doc: "The screen as square tiles.",
         inputs: vec![],
         outputs: vec![tiles::port("tiles")],
-        knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)" }],
+        knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", modes: &[] }],
         functions: vec![FnDecl {
             name: "tiles",
             domain: Domain::Once,

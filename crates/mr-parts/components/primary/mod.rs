@@ -44,7 +44,7 @@ pub fn component() -> Component {
         doc: "The first hit along the camera's ray through each pixel.",
         inputs: vec![camera::port("camera"), ray_query::port("query")],
         outputs: vec![field::port::<Hit>("hits")],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go" }],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "hits",
             domain: Domain::Screen,

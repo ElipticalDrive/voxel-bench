@@ -119,7 +119,7 @@ pub fn component() -> Component {
         doc: "The nearest front face hit through each pixel, faces scattered into the screen.",
         inputs: vec![camera::port("camera"), faces::port("faces")],
         outputs: vec![field::port::<Hit>("hits")],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go" }],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "hits",
             domain: Domain::Items { input: 1 },

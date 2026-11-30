@@ -155,8 +155,8 @@ pub fn component() -> Component {
         inputs: vec![],
         outputs: vec![world_changes::port("changes")],
         knobs: vec![
-            KnobDecl { name: "size", default: 32.0, doc: "edge of the floor, cells (at least 10)" },
-            KnobDecl { name: "edits", default: 0.0, doc: "cells changed each frame after the first (at most size)" },
+            KnobDecl { name: "size", default: 32.0, doc: "edge of the floor, cells (at least 10)", modes: &[] },
+            KnobDecl { name: "edits", default: 0.0, doc: "cells changed each frame after the first (at most size)", modes: &[] },
         ],
         functions: vec![FnDecl {
             name: "changes",
