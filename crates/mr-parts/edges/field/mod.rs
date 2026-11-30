@@ -35,15 +35,28 @@ impl<T> Field<T> {
 /// What a field edge of value type `T` carries.
 pub type Value<T> = Arc<Field<T>>;
 
-/// A port carrying fields of `T`; stored, an array of `T`'s element, row by row.
+/// A port carrying fields of `T`; stored, an array of `T`'s element, row by row. Scalar code
+/// built together reads it with [`at`] and writes it with [`collect`].
 pub fn port<T: Element>(name: &'static str) -> Port {
-    Port::of::<Value<T>>(name).stored(Stored {
+    Port::of::<Value<T>>(name).code("scalar", concat!(module_path!(), "::{at, collect}")).stored(Stored {
         words: T::WORDS,
         types: T::TYPES,
         shared: T::SHARED,
         upload: upload::<T>,
         download: download::<T>,
     })
+}
+
+/// The value at pixel `px` of a whole frame's field.
+#[inline]
+pub fn at<T>(v: &Value<T>, px: [u32; 2]) -> &T {
+    &v.values[px[1] as usize * v.screen.w as usize + px[0] as usize]
+}
+
+/// What a screen function writes over `rows`, its value at each pixel given by `f`.
+#[inline]
+pub fn collect<T>(screen: Screen, rows: [u32; 2], f: impl FnMut([u32; 2]) -> T) -> Value<T> {
+    Arc::new(Field::from_fn(screen, rows, f))
 }
 
 fn upload<T: Element>(v: &mr_core::Value) -> Vec<u32> {

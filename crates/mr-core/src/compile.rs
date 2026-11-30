@@ -33,11 +33,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    DynNode, Io, Knobs, Library, Screen, Value,
+    DynNode, Group, Io, Knobs, Library, Screen, Value,
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
     graph::{End, Graph},
     image::Image,
-    model::{Access, Domain, Need, Out, Read, Write},
+    model::{Access, Bound, Domain, Need, Out, Read, Write},
 };
 
 type Node = PlanNode;
@@ -540,7 +540,8 @@ impl Program {
         for &(n, f) in &schedule {
             for &e in &exec[n] {
                 let engine = &engines[e];
-                if !engine.facts.native && plan.nodes[n].decl.functions[f].domain != Domain::Open {
+                let fused = plan.inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
+                if (!engine.facts.native || fused) && plan.nodes[n].decl.functions[f].domain != Domain::Open {
                     match engine.backend.build(&plan, n, f) {
                         Ok(b) => {
                             built.insert((n, f, e), b);
@@ -729,6 +730,9 @@ impl Program {
         if !self.engines[e].facts.native {
             return self.unit(e, &[(n, f)], screen, rows);
         }
+        if self.built.contains_key(&(n, f, e)) {
+            return self.group_call(n, f, e, screen, rows);
+        }
         for r in self.plan.nodes[n].decl.functions[f].reads.clone() {
             if let Read::Input { input, how } = r
                 && how != Access::Calls
@@ -767,6 +771,45 @@ impl Program {
             let stored = self.plan.ports[slot].stored.expect("checked");
             let reuse = self.last[slot].native.take();
             self.slots[slot].native = Some((stored.download)(&joined[j], screen, reuse));
+        }
+    }
+
+    /// Runs the code native engine `e` built for function `f` of node `n` (it has fused reads):
+    /// its bindings bound to node objects, slots' Rust values and outputs to write.
+    fn group_call(&mut self, n: usize, f: usize, e: usize, screen: Screen, rows: [u32; 2]) {
+        let binds = self.built[&(n, f, e)].1.clone();
+        for b in &binds {
+            if let Bind::Input(slot) = *b
+                && !self.slots[slot].held.is_empty()
+            {
+                self.bring_native(slot, screen);
+            }
+        }
+        let mut group = Group {
+            binds: binds
+                .iter()
+                .map(|b| match *b {
+                    // Through the trait object, not the box: the node's own type.
+                    Bind::State(m, _) => Bound::Node(crate::AsAny::as_any(&*self.dynamic[m])),
+                    Bind::Input(slot) => Bound::Input(self.slots[slot].native.as_ref()),
+                    Bind::Output(_) => Bound::Output(None),
+                    _ => Bound::Other,
+                })
+                .collect(),
+            screen,
+            rows,
+        };
+        self.engines[e].backend.call_built(&self.built[&(n, f, e)].0, &mut group);
+        let outs: Vec<(usize, Option<Value>)> = binds
+            .iter()
+            .zip(group.binds)
+            .filter_map(|(b, v)| match (b, v) {
+                (Bind::Output(slot), Bound::Output(v)) => Some((*slot, v)),
+                _ => None,
+            })
+            .collect();
+        for (slot, v) in outs {
+            self.slots[slot].native = Some(v.unwrap_or_else(|| panic!("{} did not write slot {slot}", self.plan.name(n, f))));
         }
     }
 
@@ -1558,7 +1601,7 @@ fn fusions(
                 } else if w.writes != [Write::Output { port: plan.writer_port(slot), how: Out::One }] {
                     Some(format!("the writer `{}` writes more than that one value", plan.name(p, g)))
                 } else {
-                    None
+                    engines[exec[n][0]].backend.can_fuse(plan, (n, f), (p, g)).err()
                 };
                 match refused {
                     None => {

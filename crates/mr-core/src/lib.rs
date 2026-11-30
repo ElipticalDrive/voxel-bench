@@ -14,7 +14,7 @@ pub use graph::Graph;
 pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};
 pub use model::{
-    Access, ApiType, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Knobs, Library,
+    Access, ApiType, AsAny, Component, Domain, DynNode, Element, FnDecl, Group, Io, KnobDecl, Knobs, Library,
     Need, Observer, Out, Port, Read, Stored, Value, Write,
 };
 

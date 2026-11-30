@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    Component, DynNode, Io, Knobs, Port, Screen,
+    Component, DynNode, Group, Io, Knobs, Port, Screen,
     model::{Out, Write},
 };
 
@@ -37,6 +37,9 @@ pub struct ApiFacts {
     pub allocates: bool,
     /// Its code can compute a value a function reads at its own index in place, by calling
     /// the writer's code compiled into the reader, so the value is never stored ([`Plan::inline`]).
+    /// A native API that fuses builds each function with fused reads ([`Backend::build`]) and
+    /// runs it through [`Backend::call_built`]; its other functions are called as the node's
+    /// object.
     pub fuses: bool,
 }
 
@@ -72,6 +75,8 @@ pub enum Calls<'a> {
 
 /// What one binding of a built function is bound to; the system binds each, except
 /// [`Bind::System`], which the back end fills itself (the frame size or the number of items).
+/// For a native API's built code, [`Bind::State`] binds the node's Rust object (its second
+/// number unused), [`Bind::Input`] a slot's Rust value and [`Bind::Output`] a slot to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bind {
     System,
@@ -96,8 +101,17 @@ pub trait Backend: Send + Sync {
         let _ = (plan, n, f);
         Ok(())
     }
+    /// Whether it can compute the value function `reader.1` of node `reader.0` reads in place,
+    /// by building function `writer.1` of node `writer.0` into it, for an API that fuses and
+    /// a pair the general rule allows; a refusal says why (the edge shows it).
+    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
+        let _ = (plan, reader, writer);
+        Ok(())
+    }
     /// Builds function `f` of node `n` (not an open function), with the open functions it
-    /// calls compiled in; returns it with what its bindings are bound to.
+    /// calls compiled in (for an API that is not native) and the reads [`Plan::inline`] names
+    /// computed in place; returns it with what its bindings are bound to. A native API is asked
+    /// only for functions with fused reads.
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), crate::Invalid> {
         let _ = (plan, n, f);
         unreachable!("only a back end of an API that is not native builds")
@@ -111,6 +125,11 @@ pub trait Backend: Send + Sync {
     fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
         let _ = (node, f, io);
         unreachable!("only a back end of a native API calls the node")
+    }
+    /// Runs a function a native API built, its bindings bound as [`Group`] gives them.
+    fn call_built(&self, built: &Built, group: &mut Group) {
+        let _ = (built, group);
+        unreachable!("only a back end of a native API that fuses builds code it calls")
     }
     /// Runs a built function with its bindings in order (`None` for [`Bind::System`]).
     fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>) {

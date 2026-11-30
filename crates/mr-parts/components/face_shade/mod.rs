@@ -6,11 +6,12 @@ use crate::edges::{
     field::{self, Field},
     ray_query::Hit,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Rgb, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Rgb, Screen, Write};
 
 const SKY: Rgb = [0.55, 0.7, 0.9];
 
 /// The function per pixel.
+#[inline]
 fn shade(h: &Hit) -> Rgb {
     if h.material == 0 {
         return SKY;
@@ -59,7 +60,13 @@ fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: Hit) -> Rgb {
 }
 ";
 
-struct Node;
+pub struct Node;
+
+/// `colour` per pixel, for scalar code built together.
+#[inline]
+pub fn colour(_: &Node, _: [u32; 2], _: Screen, h: &Hit) -> Rgb {
+    shade(h)
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -84,6 +91,6 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |_| Box::new(Node),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{colour}"))],
     }
 }

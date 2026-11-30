@@ -9,6 +9,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Screen, Write};
 
 /// The function per pixel.
+#[inline]
 fn hit<C: Camera + ?Sized, Q: RayQuery + ?Sized>(cam: &C, query: &Q, px: [u32; 2], screen: Screen, tmax: f32) -> Hit {
     query.cast(&cam.ray(px, screen), tmax).unwrap_or(Hit::MISS)
 }
@@ -19,8 +20,14 @@ fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> Hit {
 }
 ";
 
-struct Node {
+pub struct Node {
     tmax: f32,
+}
+
+/// `hits` per pixel, for scalar code built together.
+#[inline]
+pub fn hits(node: &Node, px: [u32; 2], screen: Screen, cam: &camera::Value, query: &ray_query::Value) -> Hit {
+    hit(&**cam, &**query, px, screen, node.tmax)
 }
 
 impl DynNode for Node {
@@ -47,6 +54,6 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{hits}"))],
     }
 }

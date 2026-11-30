@@ -289,8 +289,8 @@ fn knobs_change_live() {
 }
 
 /// Fusion off and on give the same images (here equal to the reference), and on a back end
-/// whose API fuses, primary rays are computed inside the shading call instead of being stored
-/// and read; on the CPU's native API nothing fuses.
+/// whose API fuses (the CPU's, by a build of its own, and the GPU's), primary rays are computed
+/// inside the shading call instead of being stored and read.
 #[test]
 fn fusion_off_and_on_agree() {
     let lib = mr_parts::library();
@@ -298,7 +298,7 @@ fn fusion_off_and_on_agree() {
     all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
     all_gpu.nodes.iter_mut().for_each(|n| n.kernel = Some("gpu".into()));
     let cases = [
-        ("spine.graph", graph("spine.graph"), false),
+        ("spine.graph", graph("spine.graph"), true),
         ("spine-gpu.graph", graph("spine-gpu.graph"), true),
         ("all on the GPU", all_gpu, true),
     ];
@@ -342,9 +342,11 @@ fn the_graph_marks_fusion_per_edge() {
     let how = |p: &Program, edge_to: &str| {
         p.edges().iter().find(|e| e.edge.ends_with(edge_to)).unwrap().how.clone()
     };
-    // The CPU's native API cannot fuse: `fuse` is refused with that reason.
-    let refused = Program::compile(&marked("spine.graph", "shade.hits", true), &lib).err().unwrap();
-    assert!(refused.iter().any(|e| e.reason.contains("marked `fuse`") && e.reason.contains("cannot compile code together")), "{refused:?}");
+    // On the CPU the rule fuses (built together); `apart` keeps it stored.
+    let p = Program::compile(&graph("spine.graph"), &lib).unwrap();
+    assert_eq!(how(&p, "shade.hits"), EdgeHow::Fused);
+    let p = Program::compile(&marked("spine.graph", "shade.hits", false), &lib).unwrap();
+    assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("marked `apart`".into()));
     let refused = Program::compile(&marked("spine.graph", "prim.camera", false), &lib).err().unwrap();
     assert!(refused.iter().any(|e| e.reason.contains("open function")), "{refused:?}");
     let p = Program::compile(&graph("spine.graph"), &lib).unwrap();
@@ -364,4 +366,9 @@ fn the_graph_marks_fusion_per_edge() {
     let p = Program::compile(&marked("spine-gpu.graph", "shade.hits", false), &lib).unwrap();
     assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("marked `apart`".into()));
     assert!(p.calls().contains(&"prim.hits".to_string()), "{:?}", p.calls());
+    // Reader and writer on different back ends: `fuse` is refused with the rule's reason.
+    let mut split = marked("spine-gpu.graph", "shade.hits", true);
+    split.nodes.iter_mut().find(|n| n.id == "shade").unwrap().kernel = None;
+    let refused = Program::compile(&split, &lib).err().unwrap();
+    assert!(refused.iter().any(|e| e.reason.contains("marked `fuse`") && e.reason.contains("same one back end")), "{refused:?}");
 }

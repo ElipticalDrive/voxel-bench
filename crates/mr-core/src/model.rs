@@ -256,10 +256,22 @@ impl Component {
     }
 }
 
+/// A node's Rust object as [`Any`], for code that knows its concrete type (a native API's
+/// built code calling the component's own functions with it). Every type has it.
+pub trait AsAny {
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl<T: Any> AsAny for T {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// A node in the dynamic form: its inputs read through the system and every output stored. It
 /// has no control of its own: the system calls its functions, by index into
 /// [`Component::functions`], when and as often as it decides.
-pub trait DynNode: Send {
+pub trait DynNode: Send + AsAny {
     fn call(&mut self, function: usize, io: &mut Io);
     /// For the node's code in an API holding words: a number that changes whenever
     /// [`DynNode::words`] would.
@@ -330,6 +342,57 @@ impl Io<'_> {
     /// Stores output `i`.
     pub fn put<T: Any + Send + Sync>(&mut self, i: usize, value: T) {
         self.outputs[i] = Some(Box::new(value));
+    }
+}
+
+/// What code a native API built sees when it runs: what its bindings are bound to (by the
+/// [`crate::Bind`]s its build returned, in order), places for the outputs it writes, the frame
+/// size and the rows a screen function covers.
+pub struct Group<'a> {
+    pub(crate) binds: Vec<Bound<'a>>,
+    pub screen: Screen,
+    /// As [`Io::rows`].
+    pub rows: [u32; 2],
+}
+
+pub(crate) enum Bound<'a> {
+    Node(&'a dyn Any),
+    Input(Option<&'a Value>),
+    Output(Option<Value>),
+    Other,
+}
+
+impl Group<'_> {
+    /// The Rust object of the node bound at `k` ([`crate::Bind::State`]).
+    pub fn node<T: Any>(&self, k: usize) -> &T {
+        match self.binds[k] {
+            Bound::Node(n) => n
+                .downcast_ref()
+                .unwrap_or_else(|| panic!("binding {k} is not a {}", std::any::type_name::<T>())),
+            _ => panic!("binding {k} is not a node"),
+        }
+    }
+    /// The value bound at `k` ([`crate::Bind::Input`]).
+    pub fn input<T: Any>(&self, k: usize) -> &T {
+        self.input_if(k)
+            .unwrap_or_else(|| panic!("binding {k} has no value this frame"))
+    }
+    /// The value bound at `k` if its input is connected.
+    pub fn input_if<T: Any>(&self, k: usize) -> Option<&T> {
+        match self.binds[k] {
+            Bound::Input(v) => v.map(|v| {
+                v.downcast_ref()
+                    .unwrap_or_else(|| panic!("binding {k} is not a {}", std::any::type_name::<T>()))
+            }),
+            _ => panic!("binding {k} is not an input"),
+        }
+    }
+    /// Stores the output bound at `k` ([`crate::Bind::Output`]).
+    pub fn put<T: Any + Send + Sync>(&mut self, k: usize, value: T) {
+        match &mut self.binds[k] {
+            Bound::Output(v) => *v = Some(Box::new(value)),
+            _ => panic!("binding {k} is not an output"),
+        }
     }
 }
 
