@@ -155,6 +155,15 @@ impl DynNode for Tally {
         io.put(0, out);
         io.put(1, odd);
     }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.base, self.odd]]
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        [self.base, self.odd] = [words[0][0], words[0][1]];
+    }
 }
 
 /// Over the planted grid, `v` at its own index and `b` at any: `u1[i]` = v + b[i % |b|],

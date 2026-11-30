@@ -549,8 +549,28 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
     outputs(&mut p);
     outputs(&mut p);
     let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.as_str(), c.equal.clone())).collect();
-    for f in ["sp.split", "d.spread"] {
+    // `t.tally` writes state: compared from a copy of the state it started with.
+    for f in ["sp.split", "d.spread", "t.tally"] {
         assert!(checks.contains(&(f, Ok(1.0))), "{f}: {checks:?}");
+    }
+    // Built before the first frame: the dynamic form runs beside on the first frame, the
+    // state-writing reader among the compared; the planted mismatch shown as different, the
+    // program running on.
+    for (split, differs) in [("split", false), ("skewed", true)] {
+        let options = Options { builds: Builds::Wait, ..Options::default() };
+        let mut p = Program::compile_with(&fused_graph("fuse", split), &lib, options).unwrap();
+        outputs(&mut p);
+        outputs(&mut p);
+        let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.frames, c.equal.clone())).collect();
+        assert_eq!(checks.len(), 3, "{checks:?}");
+        for (f, frames, equal) in checks {
+            assert_eq!(frames, 1, "{f}");
+            match equal {
+                Ok(e) if differs && f == "sp.split" => assert!(e < 1.0, "{f}: {e}"),
+                Ok(e) => assert_eq!(e, 1.0, "{f}"),
+                Err(why) => panic!("{f} not compared: {why}"),
+            }
+        }
     }
 }
 

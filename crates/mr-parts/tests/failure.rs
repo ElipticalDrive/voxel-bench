@@ -9,12 +9,12 @@
 //! change whose code does not build (refused) or that crashes (the program failed). Names no
 //! component and no API: each node's component and each API of the library is wrapped in turn.
 use std::fs;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use mr_core::{
-    ApiDecl, Backend, Bind, Buf, Built, Calls, Component, DynNode, Graph, Group, Invalid, Io, Options,
-    Plan, Program, Screen,
+    ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, Graph, Group, Invalid, Io,
+    Options, Plan, Program, Screen,
 };
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -252,6 +252,9 @@ enum Mode {
     BeyondSize,
     /// Every run over pixels or items covers more than a device dispatches.
     BeyondDispatch,
+    /// A build of a function with fused reads runs as if the screen were twice as tall: a
+    /// build that differs, its outputs of the same size.
+    FusedBuildDiffers,
 }
 
 static MODE: AtomicU8 = AtomicU8::new(Mode::Nothing as u8);
@@ -261,7 +264,7 @@ static INNER: Mutex<Option<Open>> = Mutex::new(None);
 type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
 
 fn mode() -> Mode {
-    const ALL: [Mode; 8] = [
+    const ALL: [Mode; 9] = [
         Mode::Nothing,
         Mode::FusedBuildFails,
         Mode::FusedBuildPanics,
@@ -270,12 +273,26 @@ fn mode() -> Mode {
         Mode::OffersPanics,
         Mode::BeyondSize,
         Mode::BeyondDispatch,
+        Mode::FusedBuildDiffers,
     ];
     ALL[MODE.load(Ordering::SeqCst) as usize]
 }
 
 fn set_mode(m: Mode) {
     MODE.store(m as u8, Ordering::SeqCst);
+}
+
+/// Set: the wrapped API says its code holds knob values (a knob change rebuilds it).
+static BAKES: AtomicBool = AtomicBool::new(false);
+/// How many differing builds were made.
+static DIFFERING: AtomicUsize = AtomicUsize::new(0);
+
+/// A build that differs (see [`Mode::FusedBuildDiffers`]): the wrapped API's own.
+struct Differs(Built);
+
+/// The screen a differing build runs at.
+fn taller(screen: Screen) -> Screen {
+    Screen { h: screen.h * 2, ..screen }
 }
 
 /// More words than any device holds in one buffer (2^62 bytes); asking allocates nothing.
@@ -303,22 +320,40 @@ impl Backend for Injecting {
             Mode::BuildPanics | Mode::FusedBuildPanics if fused || mode() == Mode::BuildPanics => {
                 panic!("injected crash in a build")
             }
+            Mode::FusedBuildDiffers if fused => {
+                let (built, binds) = self.0.build(plan, n, f)?;
+                DIFFERING.fetch_add(1, Ordering::SeqCst);
+                Ok((Box::new(Differs(built)), binds))
+            }
             _ => self.0.build(plan, n, f),
         }
     }
     fn build_note(&self, built: &Built) -> String {
-        self.0.build_note(built)
+        match built.downcast_ref::<Differs>() {
+            Some(Differs(b)) => self.0.build_note(b),
+            None => self.0.build_note(built),
+        }
     }
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
-        self.0.bakes_knobs(plan, n)
+        BAKES.load(Ordering::SeqCst) || self.0.bakes_knobs(plan, n)
     }
     fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
         self.0.call(node, f, io)
     }
     fn call_built(&self, built: &Built, group: &mut Group) {
+        if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
+            let screen = group.screen;
+            group.screen = taller(screen);
+            self.0.call_built(b, group);
+            group.screen = screen;
+            return;
+        }
         self.0.call_built(built, group)
     }
     fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: Screen) {
+        if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
+            return self.0.run(b, binds, calls, taller(screen));
+        }
         match (mode(), calls) {
             (Mode::BeyondDispatch, Calls::Pixels(rows)) => {
                 self.0.run(built, binds, Calls::Pixels(rows), Screen { w: 1 << 24, ..screen })
@@ -461,4 +496,76 @@ fn injected_failures_leave_the_program_running() {
             assert!(caught.contains(&m), "{m:?} never injected");
         }
     }
+}
+
+/// Built code is compared beside the dynamic form wherever it replaces it: built before the
+/// first frame, built in the background, rebuilt for a knob change (the wrapped API saying
+/// its code holds knob values). Each built function is checked, equal when the build is
+/// honest; a build that differs is shown as different and the program runs on; with no
+/// checks asked, none is made. Each API of the library wrapped in turn, in each graph.
+#[test]
+fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
+    let _serial = serial();
+    BAKES.store(true, Ordering::SeqCst);
+    let mut shown = 0;
+    for name in GRAPH_NAMES {
+        let g = graph(name);
+        for a in 0..mr_parts::library().apis.len() {
+            let lib = with_api_wrapped(a);
+            let api = lib.apis[a].0;
+            let knob = g.nodes.iter().find_map(|n| {
+                let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
+                decls.first().map(|d| (n.id.clone(), d.name, d.default + 1.0))
+            });
+            for (differs, checks) in [(false, 1), (true, 1), (false, 0)] {
+                for builds in [Builds::Wait, Builds::Background] {
+                    let what = format!("{name}, {api}, {builds:?}, differing {differs}, {checks} checks");
+                    set_mode(if differs { Mode::FusedBuildDiffers } else { Mode::Nothing });
+                    DIFFERING.store(0, Ordering::SeqCst);
+                    let options = Options { builds, swap_checks: checks, ..Options::default() };
+                    let mut p = match Program::compile_with(&g, &lib, options) {
+                        Ok(p) => p,
+                        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => continue,
+                        Err(e) => panic!("{what}: {e:?}"),
+                    };
+                    p.finish_builds();
+                    let built = DIFFERING.load(Ordering::SeqCst);
+                    let mut assert_checked = |p: &mut Program, when: &str| {
+                        for _ in 0..2 {
+                            p.frame(SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
+                        }
+                        let got: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.frames, c.equal.clone())).collect();
+                        println!("{what}, {when}: {got:?}");
+                        if checks == 0 {
+                            assert!(got.is_empty(), "{what}, {when}: {got:?}");
+                            return;
+                        }
+                        assert!(!got.is_empty(), "{what}, {when}: nothing compared");
+                        for (f, frames, equal) in got {
+                            assert!(p.builds().iter().any(|b| b.function == f), "{what}, {when}: {f} not built");
+                            assert_eq!(frames, 1, "{what}, {when}: {f}");
+                            match (differs && built > 0, equal) {
+                                (false, Ok(e)) => assert_eq!(e, 1.0, "{what}, {when}: {f}"),
+                                (true, Ok(e)) => {
+                                    assert!(e < 1.0, "{what}, {when}: {f} differs, shown {e}");
+                                    shown += 1;
+                                }
+                                (_, Err(why)) => panic!("{what}, {when}: {f} not compared: {why}"),
+                            }
+                        }
+                    };
+                    if built == 0 && differs {
+                        continue;
+                    }
+                    assert_checked(&mut p, "built");
+                    let Some((node, knob, value)) = &knob else { continue };
+                    p.set_knob(node, knob, *value).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert_checked(&mut p, "after a knob change");
+                }
+            }
+        }
+    }
+    set_mode(Mode::Nothing);
+    BAKES.store(false, Ordering::SeqCst);
+    assert!(shown >= 3, "a differing build shown {shown} times");
 }
