@@ -159,7 +159,7 @@ impl DynNode for Tally {
 
 /// Over the planted grid, `v` at its own index and `b` at any: `u1[i]` = v + b[i % |b|],
 /// `u2[count - 1 - i]` = i + 1 (both unique), and into `near[i / 4]` the value v + 1 at
-/// distance v % 7, nearest wins (among equally near ones the lowest i).
+/// distance v, nearest wins (no two equally near in one group of four).
 pub struct Spread;
 
 pub const SPREAD: &str = concat!(module_path!(), "::{spread}");
@@ -178,7 +178,7 @@ pub fn spread(
 ) {
     u1.push((i, 0.0, v + b[i as usize % b.len()]));
     u2.push((count - 1 - i, 0.0, i + 1));
-    near.push((i / 4, (v % 7) as f32, v + 1));
+    near.push((i / 4, *v as f32, v + 1));
 }
 
 impl DynNode for Spread {
@@ -191,8 +191,8 @@ impl DynNode for Spread {
         for i in 0..count {
             u1[i] = v[i] + b[i % b.len()];
             u2[count - 1 - i] = i as u32 + 1;
-            if v[i] % 7 < best[i / 4] {
-                best[i / 4] = v[i] % 7;
+            if v[i] < best[i / 4] {
+                best[i / 4] = v[i];
                 near[i / 4] = v[i] + 1;
             }
         }

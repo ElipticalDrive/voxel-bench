@@ -11,6 +11,7 @@
 //! node objects and their scalar code planted in the library, `mr_parts::planted`), the edge
 //! marked `fuse`: compiled fused and built by the scalar API, every output they write equal to
 //! the graph's with the edges marked `apart`, a planted mismatch caught, a swap check passing.
+//! The grid reader and its writer also in wgsl on the GPU: fused, equal to apart and the CPU.
 use std::sync::OnceLock;
 
 use mr_core::{
@@ -294,9 +295,25 @@ fn ramp() -> Component {
     native(vec![], vec![frame("v")], vec![f], |_| Box::new(planted::Ramp), planted::RAMP)
 }
 
+/// A planted component in both APIs, with scalar code `scalar` and wgsl code `wgsl`.
+fn both(c: Component, wgsl: &'static str) -> Component {
+    let mut c = c;
+    for f in &mut c.functions {
+        f.apis = vec![apis().0, apis().1];
+    }
+    c.code.push((apis().1, wgsl));
+    c
+}
+
+const RAMP_GRID: &str = "
+fn $self.ramp_grid(i: u32, count: u32, screen: vec2<u32>) -> u32 {
+    return (i * 5u + 2u) % 53u;
+}
+";
+
 fn ramp_grid() -> Component {
     let f = decl("ramp_grid", Domain::Grid { extent: planted::extent }, vec![], vec![out(0, Out::One)]);
-    native(vec![], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), planted::RAMP_GRID)
+    both(native(vec![], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), planted::RAMP_GRID), RAMP_GRID)
 }
 
 fn split_with(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
@@ -340,7 +357,30 @@ fn tally() -> Component {
     )
 }
 
+/// The wgsl of `spread`; `SKEW` added to `u1` (a planted mismatch when not 0).
+const SPREAD: &str = "
+fn $self.spread(i: u32, count: u32, screen: vec2<u32>, v: u32) {
+    $scatter.u1(i, 0.0, v + $any.b(i % $count.b) + SKEW);
+    $scatter.u2(count - 1u - i, 0.0, i + 1u);
+    $scatter.near(i / 4u, f32(v), v + 1u);
+}
+";
+
 fn spread() -> Component {
+    both(spread_cpu(), {
+        static CODE: OnceLock<String> = OnceLock::new();
+        CODE.get_or_init(|| SPREAD.replace("SKEW", "0u"))
+    })
+}
+
+fn spread_skewed() -> Component {
+    both(spread_cpu(), {
+        static CODE: OnceLock<String> = OnceLock::new();
+        CODE.get_or_init(|| SPREAD.replace("SKEW", "1u"))
+    })
+}
+
+fn spread_cpu() -> Component {
     native(
         vec![list("v"), list("b")],
         vec![list("u1"), list("u2"), list("near")],
@@ -374,6 +414,7 @@ fn library() -> mr_core::Library {
         ("skewed", skewed),
         ("tally", tally),
         ("spread", spread),
+        ("spread_skewed", spread_skewed),
     ]);
     lib
 }
@@ -511,4 +552,42 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
     for f in ["sp.split", "d.spread"] {
         assert!(checks.contains(&(f, Ok(1.0))), "{f}: {checks:?}");
     }
+}
+
+/// The grid reader `spread` (or another of its shape) fed by the pure grid writer, the edge
+/// marked `mark`, both in kernel `gpu` if `gpu`.
+fn grid_graph(gpu: bool, mark: &str, spread: &str) -> Graph {
+    let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
+    Graph::parse(&format!(
+        "{kernel}node s = seed\nnode rg = ramp_grid{on}\nnode d = {spread}{on}\n\
+         edge rg.v -> d.v {mark}\nedge s.b -> d.b\n\
+         output u1 = d.u1\noutput u2 = d.u2\noutput near = d.near\n"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
+    let lib = library();
+    let cpu = outputs(&mut Program::compile(&grid_graph(false, "apart", "spread"), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    let gpu = |mark: &str, spread: &str| match Program::compile(&grid_graph(true, mark, spread), &lib) {
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        made => Some(made.unwrap_or_else(|e| panic!("{mark} {spread}: {e:?}"))),
+    };
+    let Some(mut fused) = gpu("fuse", "spread") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let edge = fused.edges().iter().find(|e| e.edge.starts_with("rg.v")).unwrap();
+    assert_eq!(edge.how, EdgeHow::Fused, "{:?}", fused.edges());
+    let mut apart = gpu("apart", "spread").unwrap();
+    for _ in 0..2 {
+        let (f, a) = (outputs(&mut fused), outputs(&mut apart));
+        assert_eq!(f, a, "fused against apart");
+        assert_eq!(f, cpu, "the GPU against the CPU");
+    }
+    // A planted mismatch: the skewed wgsl differs from the node's own object.
+    let skewed = outputs(&mut gpu("fuse", "spread_skewed").unwrap());
+    let differs: Vec<&str> = skewed.iter().zip(&cpu).filter(|(g, c)| g != c).map(|(g, _)| g.0.as_str()).collect();
+    assert_eq!(differs, ["u1"]);
 }
