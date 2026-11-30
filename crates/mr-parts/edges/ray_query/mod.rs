@@ -22,7 +22,7 @@ impl Hit {
 
 /// What WGSL code sees of a hit, and what a provider of `cast` defines:
 const WGSL: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32 }
-// A ray query provides: fn $self.cast(ray: Ray, tmax: f32) -> Hit (material 0: nothing hit)
+// A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> Hit (material 0: nothing hit)
 ";
 
 impl Element for Hit {

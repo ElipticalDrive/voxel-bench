@@ -7,6 +7,9 @@
 //!
 //! - `$self.NAME`: every top-level name it defines (functions, bindings), so two nodes of one
 //!   component never collide;
+//! - `$self.PORT.NAME`: the open function `NAME` its open output `PORT` provides (as that
+//!   output's edge type states it), so one node may give several outputs whose types name
+//!   the same functions (top-level names never contain `__`);
 //! - `$PORT.NAME`: the open function `NAME` of whatever is bound to its input `PORT`, compiled
 //!   in (an open function is always compiled into its caller);
 //! - `$bind.K`: the binding number of its `K`-th binding, declared
@@ -396,8 +399,16 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             }
         }
         let src = node.decl.code(API).expect("placement checked");
-        let text = gpu::rewrite(src, |head, name| match head {
-            "self" => Ok(format!("n{m}_{name}")),
+        let text = gpu::rewrite(src, |head, name, sub| match head {
+            // An open output's function: `$self.PORT.NAME`.
+            "self" => Ok(match sub {
+                Some(sub) if node.decl.functions.iter().flat_map(|f| &f.writes).any(|w| {
+                    matches!(*w, Write::Output { port, how: Out::Callable } if node.decl.outputs[port].name == name)
+                }) => {
+                    (format!("n{m}_{name}__{sub}"), true)
+                }
+                _ => (format!("n{m}_{name}"), false),
+            }),
             "bind" => {
                 let k: usize = name
                     .parse()
@@ -407,14 +418,14 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     binds.push(b);
                     binds.len() - 1
                 });
-                Ok(i.to_string())
+                Ok((i.to_string(), false))
             }
             "knob" => node
                 .knobs
                 .values
                 .iter()
                 .find(|(k, _)| *k == name)
-                .map(|(_, v)| format!("({v:?})"))
+                .map(|(_, v)| (format!("({v:?})"), false))
                 .ok_or(format!("no knob `{name}`")),
             "bound" => {
                 let i = node
@@ -423,7 +434,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     .iter()
                     .position(|p| p.name == name)
                     .ok_or(format!("`$bound.{name}`: no input `{name}`"))?;
-                Ok(node.bound[i].is_some().to_string())
+                Ok((node.bound[i].is_some().to_string(), false))
             }
             "emit" => {
                 let p = node
@@ -440,7 +451,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 if !emit_names.contains(&(m, p)) {
                     emit_names.push((m, p));
                 }
-                Ok(format!("n{m}_emit_{p}"))
+                Ok((format!("n{m}_emit_{p}"), false))
             }
             "scatter" => {
                 let p = node
@@ -457,7 +468,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 if !scatter_names.contains(&(m, p)) {
                     scatter_names.push((m, p));
                 }
-                Ok(format!("n{m}_scatter_{p}"))
+                Ok((format!("n{m}_scatter_{p}"), false))
             }
             port => {
                 let i = node
@@ -471,7 +482,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 ))?;
                 let (p, _) = writer[&slot];
                 todo.push(p);
-                Ok(format!("n{p}_{name}"))
+                let out = nodes[p].slots.iter().position(|&s| s == slot).expect("its writer's slot");
+                Ok((format!("n{p}_{}__{name}", nodes[p].decl.outputs[out].name), false))
             }
         })
         .map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;

@@ -18,8 +18,8 @@ pub type Value = Arc<dyn VoxelVolume + Send + Sync>;
 /// A port carrying a voxel volume.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).code("wgsl", 
-        "// A voxel volume provides: fn $self.bounds_min() -> vec3<i32>, fn $self.bounds_max() -> vec3<i32>\n\
-         // (max exclusive; empty when any max <= min), fn $self.material(cell: vec3<i32>) -> u32\n",
+        "// A voxel volume provides: fn $self.PORT.bounds_min() -> vec3<i32>, fn $self.PORT.bounds_max() -> vec3<i32>\n\
+         // (max exclusive; empty when any max <= min), fn $self.PORT.material(cell: vec3<i32>) -> u32\n",
     )
 }
 

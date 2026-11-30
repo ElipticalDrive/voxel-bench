@@ -84,7 +84,7 @@ const WGSL: &str = "
 fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
     let cell = vec3<i32>(ch.cx, ch.cy, ch.cz);
     let size = vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
-    let l = cell - $self.bounds_min();
+    let l = cell - $self.volume.bounds_min();
     if (any(l < vec3<i32>(0)) || any(l >= size)) {
         if (ch.material != 0u) {
             atomicMin(&$self.need[0], cell.x);
@@ -98,15 +98,15 @@ fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
     }
     $self.cells[(l.z * size.y + l.y) * size.x + l.x] = ch.material;
 }
-fn $self.bounds_min() -> vec3<i32> {
+fn $self.volume.bounds_min() -> vec3<i32> {
     return vec3<i32>($self.box[0], $self.box[1], $self.box[2]);
 }
-fn $self.bounds_max() -> vec3<i32> {
-    return $self.bounds_min() + vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
+fn $self.volume.bounds_max() -> vec3<i32> {
+    return $self.volume.bounds_min() + vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
 }
-fn $self.material(cell: vec3<i32>) -> u32 {
+fn $self.volume.material(cell: vec3<i32>) -> u32 {
     let size = vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
-    let l = cell - $self.bounds_min();
+    let l = cell - $self.volume.bounds_min();
     if (any(l < vec3<i32>(0)) || any(l >= size)) { return 0u; }
     return $self.cells[(l.z * size.y + l.y) * size.x + l.x];
 }

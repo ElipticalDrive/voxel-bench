@@ -49,7 +49,7 @@ impl Camera for Pinhole {
 /// The same, in WGSL; its one binding holds eye, forward, right, up, tan(fov / 2) and the shift.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.p: array<f32, 14>;
-fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
+fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
     let forward = vec3<f32>($self.p[3], $self.p[4], $self.p[5]);
     let right = vec3<f32>($self.p[6], $self.p[7], $self.p[8]);
@@ -61,7 +61,7 @@ fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let dir = forward + (right * u + up * v);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
 }
-fn $self.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
+fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
     let forward = vec3<f32>($self.p[3], $self.p[4], $self.p[5]);
     let right = vec3<f32>($self.p[6], $self.p[7], $self.p[8]);

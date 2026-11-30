@@ -48,22 +48,34 @@ impl VoxelVolume for Surface {
     }
 }
 
-/// The heightfield's functions in WGSL. Bindings: min x, min z, size x, size z; per column
-/// (x fastest) its bottom, top and material (0: none).
+/// The heightfield's and the filled volume's functions in WGSL. Bindings: min x, min z, size x,
+/// size z, lowest bottom, highest top + 1; per column (x fastest) its bottom, top and material
+/// (0: none).
 const WGSL: &str = "
-@group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 4>;
+@group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 6>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.columns: array<u32>;
-fn $self.bounds_min() -> vec2<i32> {
+fn $self.heightfield.bounds_min() -> vec2<i32> {
     return vec2<i32>($self.box[0], $self.box[1]);
 }
-fn $self.bounds_max() -> vec2<i32> {
+fn $self.heightfield.bounds_max() -> vec2<i32> {
     return vec2<i32>($self.box[0] + $self.box[2], $self.box[1] + $self.box[3]);
 }
-fn $self.column(x: i32, z: i32) -> Column {
-    let l = vec2<i32>(x, z) - $self.bounds_min();
+fn $self.heightfield.column(x: i32, z: i32) -> Column {
+    let l = vec2<i32>(x, z) - $self.heightfield.bounds_min();
     if (any(l < vec2<i32>(0)) || l.x >= $self.box[2] || l.y >= $self.box[3]) { return Column(0, 0, 0u); }
     let k = 3u * u32(l.y * $self.box[2] + l.x);
     return Column(i32($self.columns[k]), i32($self.columns[k + 1u]), $self.columns[k + 2u]);
+}
+fn $self.filled.bounds_min() -> vec3<i32> {
+    return vec3<i32>($self.box[0], $self.box[4], $self.box[1]);
+}
+fn $self.filled.bounds_max() -> vec3<i32> {
+    return vec3<i32>($self.box[0] + $self.box[2], $self.box[5], $self.box[1] + $self.box[3]);
+}
+fn $self.filled.material(cell: vec3<i32>) -> u32 {
+    let c = $self.heightfield.column(cell.x, cell.z);
+    if (c.material == 0u || cell.y < c.bottom || cell.y > c.top) { return 0u; }
+    return c.material;
 }
 ";
 
@@ -131,7 +143,7 @@ impl DynNode for Node {
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let s = &self.surface;
-        let header = [s.min[0], s.min[1], s.size[0], s.size[1]].map(|v| v as u32).to_vec();
+        let header = [s.min[0], s.min[1], s.size[0], s.size[1], s.ys[0], s.ys[1]].map(|v| v as u32).to_vec();
         let columns = s
             .columns
             .iter()
@@ -165,7 +177,7 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
             open("heightfield", 0, vec!["scalar", "wgsl"]),
-            open("filled", 1, vec!["scalar"]),
+            open("filled", 1, vec!["scalar", "wgsl"]),
         ],
         new: |_| Box::<Node>::default(),
         code: vec![("wgsl", WGSL)],

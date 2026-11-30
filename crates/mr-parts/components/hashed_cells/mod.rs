@@ -115,14 +115,14 @@ fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
     if (counted) { atomicSub(&$self.head[6], 1); }
     atomicAdd(&$self.head[7], 1);
 }
-fn $self.bounds_min() -> vec3<i32> {
+fn $self.volume.bounds_min() -> vec3<i32> {
     return vec3<i32>(atomicLoad(&$self.head[0]), atomicLoad(&$self.head[1]), atomicLoad(&$self.head[2]));
 }
-fn $self.bounds_max() -> vec3<i32> {
+fn $self.volume.bounds_max() -> vec3<i32> {
     return vec3<i32>(atomicLoad(&$self.head[3]), atomicLoad(&$self.head[4]), atomicLoad(&$self.head[5]));
 }
-fn $self.material(cell: vec3<i32>) -> u32 {
-    if (any(cell < $self.bounds_min()) || any(cell >= $self.bounds_max())) { return 0u; }
+fn $self.volume.material(cell: vec3<i32>) -> u32 {
+    if (any(cell < $self.volume.bounds_min()) || any(cell >= $self.volume.bounds_max())) { return 0u; }
     let room = arrayLength(&$self.state);
     var s = $self.hash(cell) & (room - 1u);
     for (var probe = 0u; probe < room; probe++) {

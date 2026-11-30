@@ -24,14 +24,14 @@ pub trait Heightfield {
 pub type Value = Arc<dyn Heightfield + Send + Sync>;
 
 /// A port carrying a heightfield. In WGSL a heightfield provides
-/// `fn $self.bounds_min() -> vec2<i32>`, `fn $self.bounds_max() -> vec2<i32>` (x, z; max
-/// exclusive) and `fn $self.column(x: i32, z: i32) -> Column` (material 0: no column there).
+/// `fn $self.PORT.bounds_min() -> vec2<i32>`, `fn $self.PORT.bounds_max() -> vec2<i32>` (x, z; max
+/// exclusive) and `fn $self.PORT.column(x: i32, z: i32) -> Column` (material 0: no column there).
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).code(
         "wgsl",
         "struct Column { bottom: i32, top: i32, material: u32 }\n\
-         // A heightfield provides: fn $self.bounds_min() -> vec2<i32>, fn $self.bounds_max() -> vec2<i32>\n\
-         // (x, z; max exclusive; empty when any max <= min), fn $self.column(x: i32, z: i32) -> Column\n\
+         // A heightfield provides: fn $self.PORT.bounds_min() -> vec2<i32>, fn $self.PORT.bounds_max() -> vec2<i32>\n\
+         // (x, z; max exclusive; empty when any max <= min), fn $self.PORT.column(x: i32, z: i32) -> Column\n\
          // (material 0: no column)\n",
     )
 }

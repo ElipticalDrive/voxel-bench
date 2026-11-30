@@ -98,3 +98,13 @@ fn tilted_camera_projected_is_close() {
 fn tilted_camera_refused_when_exact() {
     share(&[("cam", "ty", 4.0), ("cam", "shift", 0.0)]);
 }
+
+/// The volume the top surface fills, read on the GPU (by a walk compiled there, next to the
+/// heightfield in the same node's code): the same image as the reference walk's on the CPU.
+#[test]
+fn filled_volume_on_the_gpu_matches_reference() {
+    for knobs in [&[][..], &[("cam", "x", 30.0), ("cam", "y", 2.5), ("cam", "z", -6.0), ("cam", "ty", 2.5)][..]] {
+        let Some(s) = share_of("columns-filled-gpu.graph", "columns-reference.graph", knobs) else { return };
+        assert_eq!(s, 1.0, "{knobs:?}: {:.3} % equal", 100.0 * s);
+    }
+}

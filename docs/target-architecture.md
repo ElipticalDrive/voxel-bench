@@ -156,6 +156,10 @@ needed so far.
   finite set of items, or open arguments such as a ray. A grid or item function can be stored
   in a buffer or run inside its reader; an open one can only be called, compiled into its
   caller. There is no separate kind of "code" edge.
+- An edge type is an interface, not one piece of data (user, 2026-11-29). One node may give
+  several outputs, of several types, from one state; what no edge uses is optimised out at
+  compilation. **◇** Each API names a node's functions per output, so two of its types may
+  name the same function.
 - **◇** A type has one meaning. If a consumer would have to ask who produced a value, there are
   two types.
 - **◇** A type is stated as what any future producer must provide, never as what today's one

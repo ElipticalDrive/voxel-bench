@@ -78,7 +78,7 @@ impl RayQuery for Walk {
 
 /// The same walk in WGSL.
 const WGSL: &str = "
-fn $self.cast(ray: Ray, tmax: f32) -> Hit {
+fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
     var miss: Hit;
     let lo = $volume.bounds_min();
     let hi = $volume.bounds_max();

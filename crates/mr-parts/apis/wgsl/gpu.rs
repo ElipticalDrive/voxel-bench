@@ -393,10 +393,11 @@ enum Kind {
     Raster(wgpu::ComputePipeline, wgpu::RenderPipeline),
 }
 
-/// Rewrites every `$HEAD.NAME` in `src` to `resolve(HEAD, NAME)`.
+/// Rewrites every `$HEAD.NAME` in `src` to what `resolve(HEAD, NAME, SUB)` gives, where `SUB`
+/// is the word after a following `.`, if any; `resolve` says whether it took `.SUB` too.
 pub fn rewrite(
     src: &str,
-    mut resolve: impl FnMut(&str, &str) -> Result<String, String>,
+    mut resolve: impl FnMut(&str, &str, Option<&str>) -> Result<(String, bool), String>,
 ) -> Result<String, String> {
     let word = |s: &str| {
         s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -416,8 +417,14 @@ pub fn rewrite(
         if h == 0 || n == 0 {
             return Err(format!("`${head}.` is not `$HEAD.NAME`"));
         }
-        out.push_str(&resolve(head, &after[..n])?);
-        rest = &after[n..];
+        let (name, after) = after.split_at(n);
+        let sub = after.strip_prefix('.').map(|s| &s[..word(s)]).filter(|s| !s.is_empty());
+        let (text, took) = resolve(head, name, sub)?;
+        out.push_str(&text);
+        rest = match (took, sub) {
+            (true, Some(sub)) => &after[1 + sub.len()..],
+            _ => after,
+        };
     }
     out.push_str(rest);
     Ok(out)
@@ -429,10 +436,13 @@ mod tests {
 
     #[test]
     fn names_are_rewritten() {
-        let r = rewrite("fn $self.f() { $a.g($bind.0); }", |h, n| {
-            Ok(format!("<{h}:{n}>"))
+        let r = rewrite("fn $self.f() { $a.g($bind.0); $self.o.h(); $self.v.x; }", |h, n, s| {
+            Ok(match (n, s) {
+                ("o", Some(s)) => (format!("<{h}:{n}:{s}>"), true),
+                _ => (format!("<{h}:{n}>"), false),
+            })
         });
-        assert_eq!(r.unwrap(), "fn <self:f>() { <a:g>(<bind:0>); }");
-        assert!(rewrite("$self f", |_, _| Ok(String::new())).is_err());
+        assert_eq!(r.unwrap(), "fn <self:f>() { <a:g>(<bind:0>); <self:o:h>(); <self:v>.x; }");
+        assert!(rewrite("$self f", |_, _, _| Ok((String::new(), false))).is_err());
     }
 }
