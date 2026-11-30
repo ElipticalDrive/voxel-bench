@@ -1,0 +1,73 @@
+//! A generator of cameras for the checks of components: each frame a pinhole camera at a random
+//! place within `distance` cells of the origin (now and then inside the world), looking at a
+//! random point within 4 cells of it, with a field of view of 30 to 90 degrees and, one frame in
+//! four, a lens shift. `seed` chooses all of it.
+use std::sync::Arc;
+
+use crate::edges::camera::{self, PINHOLE_WGSL, Pinhole};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Write};
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ x >> 16
+}
+
+struct Node {
+    seed: u32,
+    distance: f32,
+    frame: u32,
+    camera: Arc<Pinhole>,
+}
+
+impl Node {
+    fn pose(&self) -> Pinhole {
+        let s = hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9));
+        let r = |i: u32| (hash(s ^ i) >> 8) as f32 / (1u32 << 24) as f32;
+        let (z, phi) = (2.0 * r(0) - 1.0, std::f32::consts::TAU * r(1));
+        let ring = (1.0 - z * z).max(0.0).sqrt();
+        let far = self.distance * (0.2 + 0.8 * r(2));
+        let eye = [ring * phi.cos() * far, z * far, ring * phi.sin() * far];
+        let target = [3, 4, 5].map(|i| 8.0 * r(i) - 4.0);
+        let shift = if r(6) < 0.25 { 2.0 * r(7) - 1.0 } else { 0.0 };
+        Pinhole::looking(eye, target, 30.0 + 60.0 * r(8), shift)
+    }
+}
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.camera = Arc::new(self.pose());
+        self.frame += 1;
+        io.put::<camera::Value>(0, self.camera.clone());
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.camera.words()]
+    }
+}
+
+pub fn component() -> Component {
+    let knob = |name, default, doc| KnobDecl { name, default, doc };
+    Component {
+        doc: "Random pinhole cameras around the origin, a new one each frame.",
+        inputs: vec![],
+        outputs: vec![camera::port("camera")],
+        knobs: vec![knob("seed", 1.0, "which cameras"), knob("distance", 30.0, "eyes within this many cells of the origin")],
+        functions: vec![FnDecl {
+            name: "camera",
+            domain: Domain::Open,
+            reads: vec![],
+            writes: vec![Write::Output { port: 0, how: Out::Callable }],
+            pure: true,
+            apis: vec!["scalar", "wgsl"],
+        }],
+        new: |k| {
+            let mut n = Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, frame: 0, camera: Arc::new(Pinhole::looking([1.0; 3], [0.0; 3], 60.0, 0.0)) };
+            n.camera = Arc::new(n.pose());
+            Box::new(n)
+        },
+        code: vec![("wgsl", PINHOLE_WGSL)],
+        role: mr_core::Role::Generator,
+    }
+}

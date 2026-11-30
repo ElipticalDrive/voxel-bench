@@ -3,8 +3,8 @@
 //! types of its inputs and outputs, port names aside. The check builds one graph: generators
 //! (or references fed by generators, or, failing those, any component fed so) make the inputs,
 //! which the component and the reference both read; each stored output of the two is compared
-//! element by element, and each open output is first turned into stored values by a probe of
-//! its type, placed with the node it probes. The result is a degree of ideal-ness: the share
+//! element by element, and each open output (or stored one whose type has a probe) is first
+//! turned into stored values by a probe of its type, placed with the node it probes. The result is a degree of ideal-ness: the share
 //! of elements equal over sampled seeds and frames, never pass or fail.
 use std::any::TypeId;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -275,18 +275,18 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         base.nodes.push(node("c", name, c, None, None, seed));
     }
     base.nodes.push(node("r", reference, r, None, None, seed));
-    // Outputs: stored ones directly, open ones through a probe at each node.
+    // Outputs: through a probe of their type at each node where the library has one (open
+    // ones must have one; a stored type's probe judges what its contract leaves free, such as
+    // order), stored ones without a probe directly.
     for (o, port) in c.outputs.iter().enumerate() {
         let ro = r.outputs[paired(&c.outputs, o, &r.outputs)].name;
-        if port.stored.is_some() {
+        let probe = components(lib).into_iter().find(|(_, p)| p.role == Role::Probe && p.inputs.len() == 1 && p.inputs[0].ty == port.ty);
+        if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
             base.outputs.push((format!("{}~reference", port.name), End { node: "r".into(), port: ro.into() }));
             continue;
         }
-        let (probe, pc) = components(lib)
-            .into_iter()
-            .find(|(_, p)| p.role == Role::Probe && p.inputs.len() == 1 && p.inputs[0].ty == port.ty)
-            .ok_or(format!("no probe of {}", port.ty_name))?;
+        let (probe, pc) = probe.ok_or(format!("no probe of {}", port.ty_name))?;
         for (who, from, kernel, api) in [("c", port.name, kernel, Some(place.api)), ("r", ro, None, None)] {
             let id = format!("probe_{who}_{o}");
             base.nodes.push(node(&id, probe, &pc, kernel, api, seed));

@@ -3,7 +3,7 @@
 //! world can be seen (faces hidden behind others may be included); a face appears at most once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Port, Screen, Stored};
+use mr_core::{ApiType, Element, Port, Screen, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Face {
@@ -58,6 +58,40 @@ fn download(words: &[u32], _: Screen, _: Option<mr_core::Value>) -> mr_core::Val
         })
         .collect();
     Box::new(Arc::new(faces) as Value)
+}
+
+/// What a probe of faces finds along one ray: the nearest face turned towards it (t as bits,
+/// the face, 0 for none) and how many times the set holds that face (1 by the contract).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sample {
+    pub t: f32,
+    pub cell: [i32; 3],
+    pub normal: [i8; 3],
+    pub material: u32,
+    pub copies: u32,
+}
+
+const SAMPLE_WGSL: &str = "struct FaceSample { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32, copies: u32 }\n";
+
+impl Element for Sample {
+    const WORDS: usize = 9;
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "FaceSample", decls: SAMPLE_WGSL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        let [x, y, z] = self.cell.map(|c| c as u32);
+        let [a, b, c] = self.normal.map(|n| n as i32 as u32);
+        out.extend([self.t.to_bits(), x, y, z, a, b, c, self.material, self.copies]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Sample {
+            t: f32::from_bits(w[0]),
+            cell: [w[1] as i32, w[2] as i32, w[3] as i32],
+            normal: [w[4] as i32 as i8, w[5] as i32 as i8, w[6] as i32 as i8],
+            material: w[7],
+            copies: w[8],
+        }
+    }
 }
 
 pub fn observers() -> Vec<mr_core::Observer> {
