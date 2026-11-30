@@ -19,7 +19,9 @@ const USAGE: &str = "usage:
   --unfused (anywhere)                         compile with fusion off
   --wait-builds (anywhere)                     build fused code before the first frame (default:
                                                run at once unfused, fused code swapped in when built;
-                                               `time` always waits for it before timing)";
+                                               `time` always waits for it before timing)
+  --swap-checks=N (anywhere)                   frames on which fused code is compared with the
+                                               unfused before it replaces it (default 1; 0: none)";
 
 /// Whether `--unfused` was given.
 fn unfused() -> bool {
@@ -31,11 +33,19 @@ fn wait_builds() -> bool {
     std::env::args().any(|a| a == "--wait-builds")
 }
 
+/// `--swap-checks=N`, if given.
+fn swap_checks() -> Result<Option<u32>, String> {
+    std::env::args()
+        .find_map(|a| a.strip_prefix("--swap-checks=").map(str::to_string))
+        .map(|n| n.parse().map_err(|_| format!("bad `--swap-checks={n}`")))
+        .transpose()
+}
+
 /// The `NODE.KNOB=VALUE` arguments.
 fn knobs() -> Result<Vec<(String, String, f64)>, String> {
     std::env::args()
         .skip(1)
-        .filter(|a| a.contains('='))
+        .filter(|a| a.contains('=') && !a.starts_with("--"))
         .map(|a| {
             let (k, v) = a.split_once('=').unwrap();
             let (node, knob) = k.split_once('.').ok_or(format!("`{a}` is not NODE.KNOB=VALUE"))?;
@@ -69,6 +79,7 @@ fn compile(path: &str) -> Result<(Graph, Program), String> {
     let program = Program::compile_with(&graph, &mr_parts::library(), Options {
         fuse: !unfused(),
         builds: if wait_builds() { Builds::Wait } else { Builds::Background },
+        swap_checks: swap_checks()?.unwrap_or(Options::default().swap_checks),
     }).map_err(|errs| {
         format!(
             "{path} is invalid:\n{}",
@@ -169,6 +180,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 waits = program.waits();
             });
             println!("  {waits} device waits per frame; calls: {}", program.calls().join(" "));
+            for c in program.swap_checks() {
+                match &c.equal {
+                    Ok(share) => println!("  fused {} against unfused before the swap: {:.4} % equal ({} frames)", c.function, share * 100.0, c.frames),
+                    Err(why) => println!("  fused {} not compared before the swap: {why}", c.function),
+                }
+            }
         }
         Some("yardstick") if args.len() >= 2 => {
             use mr_yardsticks::{GpuSpine, Grid, Pose, cpu_frame, image};
@@ -209,7 +226,7 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--unfused" && a != "--wait-builds" && !a.contains('=')).collect();
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--") && !a.contains('=')).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

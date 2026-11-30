@@ -9,7 +9,7 @@ pub mod math;
 pub mod model;
 
 pub use backend::{ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode, Reach};
-pub use compile::{Builds, EdgeHow, EdgeShown, Invalid, Options, Program};
+pub use compile::{Builds, EdgeHow, EdgeShown, Invalid, Options, Program, SwapCheck};
 pub use graph::Graph;
 pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};

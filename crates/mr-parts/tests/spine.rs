@@ -246,7 +246,9 @@ fn a_kernel_on_one_device_drives_itself() {
     for (c, _) in &lib.components {
         let mut g = spine.clone();
         g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
-        let Ok(mut p) = Program::compile(&g, &lib) else {
+        // The fused form from the first frame: no frames of the dynamic form or checks.
+        let wait = Options { builds: Builds::Wait, ..Options::default() };
+        let Ok(mut p) = Program::compile_with(&g, &lib, wait) else {
             continue;
         };
         tried += 1;
@@ -318,25 +320,35 @@ fn fusion_off_and_on_agree() {
         assert_eq!(!fused.contains(&"prim.hits".to_string()), fuses, "{what}: {fused:?}");
         assert_eq!(fused.len() + fuses as usize, unfused.len(), "{what}");
         // Built in the background (the default): the dynamic form runs until the fused one is
-        // swapped in; a knob changed meanwhile builds it again with the new value.
-        let mut p = Program::compile(&g, &lib).unwrap();
-        assert_eq!((p.calls(), p.building()), (unfused.clone(), fuses), "{what}");
+        // built, compared with it on one frame (shown), and swapped in; a knob changed
+        // meanwhile builds it again with the new value. With no check it swaps at once.
         let low = &views(&graph("spine-reference.graph"))[1];
         let low_reference = frames(low);
         let mut images = vec![];
-        for f in 0..2 {
-            for (k, v) in &low.nodes.iter().find(|n| n.id == "cam").unwrap().knobs {
-                p.set_knob("cam", k, *v).unwrap();
+        for checks in [1, 0] {
+            let options = Options { swap_checks: checks, ..Options::default() };
+            let mut p = Program::compile_with(&g, &lib, options).unwrap();
+            assert_eq!((p.calls(), p.building()), (unfused.clone(), fuses), "{what}");
+            for f in 0..2 {
+                for (k, v) in &low.nodes.iter().find(|n| n.id == "cam").unwrap().knobs {
+                    p.set_knob("cam", k, *v).unwrap();
+                }
+                if f == 1 {
+                    p.finish_builds();
+                    let swapped = if checks == 0 { fused.clone() } else { unfused.clone() };
+                    assert_eq!(p.calls(), swapped, "{what}, {checks} checks");
+                    assert!(p.build_failures().is_empty(), "{what}: {:?}", p.build_failures());
+                }
+                images.push(p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1);
             }
-            if f == 1 {
-                p.finish_builds();
-                assert_eq!((p.calls(), p.building()), (fused.clone(), false), "{what}");
-                assert!(p.build_failures().is_empty(), "{what}: {:?}", p.build_failures());
-            }
-            images.push(p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1);
+            assert_eq!((p.calls(), p.building()), (fused.clone(), false), "{what}, {checks} checks");
+            let shown: Vec<_> = p.swap_checks().iter().map(|c| (c.function.as_str(), c.frames, c.equal.clone())).collect();
+            let expected = if checks == 0 { vec![] } else { vec![("shade.colour", 1, Ok(1.0))] };
+            assert_eq!(shown, expected, "{what}");
         }
+        let low_reference = [low_reference.clone(), low_reference].concat();
         for (f, image) in images.iter().enumerate() {
-            assert_eq!(image.matching(&low_reference[f]), 1.0, "{what}, built in the background, frame {f}");
+            assert_eq!(image.matching(&low_reference[f]), 1.0, "{what}, built in the background, frame {} of run {}", f % 2, f / 2);
         }
         for (view, reference) in views(&g).iter().zip(views(&graph("spine-reference.graph"))) {
             let reference = frames(&reference);

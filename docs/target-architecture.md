@@ -232,6 +232,10 @@ needed so far.
   dynamic form, and the fused form replaces it between two frames when every build is ready; a
   failed build is shown and the dynamic form runs on. Waiting for the builds before the first
   frame is the other choice.
+- Before the swap, the fused code is run beside the dynamic form and their outputs compared,
+  the result shown; how many comparisons are made before the swap is a lever the operator
+  controls, none included (user, 2026-11-29). **◇** One by default; a difference is shown,
+  not refused.
 - No fusion is written for a particular pair of components.
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.

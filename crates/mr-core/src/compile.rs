@@ -183,6 +183,30 @@ pub struct Program {
     build_failures: Vec<Invalid>,
     /// Counts knob changes, so a build begun before one is not swapped in.
     knob_changes: u64,
+    /// The fused form built, being compared with the dynamic form before it replaces it.
+    checking: Option<Checking>,
+    swap_checks: u32,
+    checks: Vec<SwapCheck>,
+}
+
+/// The fused form, built, and the frames left to compare it on.
+struct Checking {
+    form: Form,
+    made: Made,
+    left: u32,
+}
+
+/// How a fused function's outputs compared with the dynamic form's on the frames checked
+/// before the swap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwapCheck {
+    /// `node.function`.
+    pub function: String,
+    /// Frames compared.
+    pub frames: u32,
+    /// The smallest share of output elements (pixels, items) equal in one frame, 0 to 1;
+    /// `None` when not compared (and why).
+    pub equal: Result<f64, String>,
 }
 
 /// What a frame runs: the reads fused, the functions in order, the slots the host reads.
@@ -251,6 +275,10 @@ pub struct Options {
     pub fuse: bool,
     /// When fused code is built ([`Builds`]).
     pub builds: Builds,
+    /// With [`Builds::Background`]: on how many frames the fused functions are run beside the
+    /// dynamic form and their outputs compared ([`Program::swap_checks`]) before the fused form
+    /// replaces it (0: swapped unchecked). A difference is shown, not refused.
+    pub swap_checks: u32,
 }
 
 /// When the code fusion asks for is built. Either way the outputs are those of the same graph;
@@ -302,6 +330,7 @@ impl Default for Options {
         Options {
             fuse: true,
             builds: Builds::Background,
+            swap_checks: 1,
         }
     }
 }
@@ -653,6 +682,9 @@ impl Program {
             pending: None,
             build_failures: vec![],
             knob_changes: 0,
+            checking: None,
+            swap_checks: options.swap_checks,
+            checks: vec![],
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
@@ -690,24 +722,115 @@ impl Program {
                 continue;
             }
             match made {
-                Ok(made) => {
-                    self.built.extend(made);
-                    self.plan.inline = p.form.inline;
-                    self.schedule = p.form.schedule;
-                    self.host_reads = p.form.host_reads;
+                Ok(made) if self.swap_checks > 0 => {
+                    self.checks.clear();
+                    self.checking = Some(Checking { form: p.form, made, left: self.swap_checks });
                 }
+                Ok(made) => self.swap(p.form, made),
                 Err(failed) => self.build_failures = failed,
             }
         }
     }
 
-    /// Whether the fused form is still being built (the dynamic form runs meanwhile).
-    pub fn building(&self) -> bool {
-        self.pending.is_some()
+    /// Runs the fused form from now on.
+    fn swap(&mut self, form: Form, made: Made) {
+        self.built.extend(made);
+        self.plan.inline = form.inline;
+        self.schedule = form.schedule;
+        self.host_reads = form.host_reads;
     }
 
-    /// Waits for the fused form's builds and runs it from the next frame (does nothing if
-    /// none is being built).
+    /// After a frame of the dynamic form, runs each fused function again on what that frame
+    /// stored, built fused, and compares its outputs with the dynamic form's (whose values are
+    /// put back). A function writing state is not run twice, so not compared. Swaps when the
+    /// last frame to check is done.
+    fn check_fused(&mut self, screen: Screen) {
+        let Some(mut c) = self.checking.take() else { return };
+        let mut made = std::mem::take(&mut c.made);
+        for ((n, f, e), b) in &mut made {
+            let (n, f, e) = (*n, *f, *e);
+            let decl = &self.plan.nodes[n].decl.functions[f];
+            let name = self.plan.name(n, f);
+            let k = match self.checks.iter().position(|x| x.function == name) {
+                Some(k) => k,
+                None => {
+                    self.checks.push(SwapCheck { function: name, frames: 0, equal: Ok(1.0) });
+                    self.checks.len() - 1
+                }
+            };
+            if decl.writes_state() || self.exec[n].len() != 1 {
+                self.checks[k].equal = Err("writes state or is split: not run twice".into());
+                continue;
+            }
+            let outs: Vec<usize> = (0..self.plan.nodes[n].slots.len())
+                .filter(|&p| decl.writes_output(p))
+                .map(|p| self.plan.nodes[n].slots[p])
+                .collect();
+            if let Some(&slot) = outs.iter().find(|&&s| self.plan.ports[s].stored.is_none()) {
+                self.checks[k].equal = Err(format!("output slot {slot} has no stored form to compare"));
+                continue;
+            }
+            let dynamic_words: Vec<Vec<u32>> = outs.iter().map(|&s| self.words_of(s)).collect();
+            let kept: Vec<Slot> = outs.iter().map(|&s| std::mem::take(&mut self.slots[s])).collect();
+            let old = self.built.insert((n, f, e), std::mem::replace(b, (Box::new(()), vec![])));
+            self.run_on(n, f, e, screen, [0, screen.h]);
+            *b = match old {
+                Some(old) => self.built.insert((n, f, e), old),
+                None => self.built.remove(&(n, f, e)),
+            }
+            .expect("put in above");
+            let mut share = 1.0f64;
+            for (j, &s) in outs.iter().enumerate() {
+                let fused = self.words_of(s);
+                let per = self.plan.ports[s].stored.expect("checked").words.max(1);
+                let (a, d) = (fused.chunks(per), dynamic_words[j].chunks(per));
+                let total = a.len().max(d.len()).max(1);
+                let equal = a.zip(d).filter(|(x, y)| x == y).count();
+                share = share.min(equal as f64 / total as f64);
+            }
+            for (&s, slot) in outs.iter().zip(kept) {
+                self.slots[s] = slot;
+            }
+            let x = &mut self.checks[k];
+            x.frames += 1;
+            if let Ok(min) = &mut x.equal {
+                *min = min.min(share);
+            }
+        }
+        c.made = made;
+        c.left -= 1;
+        if c.left == 0 {
+            self.swap(c.form, c.made);
+        } else {
+            self.checking = Some(c);
+        }
+    }
+
+    /// Slot `slot`'s value this frame in its stored form (read back from a device if held
+    /// there only).
+    fn words_of(&mut self, slot: usize) -> Vec<u32> {
+        let stored = self.plan.ports[slot].stored.expect("a stored form");
+        if let Some(v) = &self.slots[slot].native {
+            return (stored.upload)(v);
+        }
+        let (e, buf, count) = self.slots[slot].held.first().cloned().expect("the slot was written");
+        self.download(e, &buf, count * stored.words)
+    }
+
+    /// How the fused functions compared with the dynamic form before the swap (empty when no
+    /// check was made, or not yet).
+    pub fn swap_checks(&self) -> &[SwapCheck] {
+        &self.checks
+    }
+
+    /// Whether the fused form is still being built or checked (the dynamic form runs
+    /// meanwhile).
+    pub fn building(&self) -> bool {
+        self.pending.is_some() || self.checking.is_some()
+    }
+
+    /// Waits for the fused form's builds; it runs from the next frame, or after the frames
+    /// that check it ([`Options::swap_checks`]). Does nothing if none is being built.
     pub fn finish_builds(&mut self) {
         self.take_builds(true);
     }
@@ -756,6 +879,9 @@ impl Program {
                 self.split_call(n, f, screen);
             }
         }
+        if self.checking.is_some() {
+            self.check_fused(screen);
+        }
         let outputs: Vec<(String, usize, Show)> = self.outputs.clone();
         outputs
             .into_iter()
@@ -796,6 +922,11 @@ impl Program {
         self.dynamic[n] = (p.decl.new)(&p.knobs);
         self.states[n].copies.clear();
         self.states[n].stale = false;
+        // A fused form built or being checked holds code made with the old value: built again.
+        if let Some(c) = self.checking.take() {
+            let keys = c.made.iter().map(|(k, _)| *k).collect();
+            self.build_later(c.form, keys);
+        }
         let keys: Vec<(usize, usize, usize)> = self.built.keys().copied().collect();
         let mut rebuild = HashSet::new();
         for e in keys.iter().map(|k| k.2) {
