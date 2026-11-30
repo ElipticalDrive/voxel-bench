@@ -7,7 +7,7 @@
 //! component checks.
 use std::fs;
 
-use mr_core::{Graph, Image, Program, Screen};
+use mr_core::{Builds, Graph, Image, Options, Program, Screen};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 160, h: 100 };
@@ -135,23 +135,37 @@ fn tilted_camera_projected_is_close() {
 }
 
 /// The same camera in exact mode, outside the region it accepts, on the CPU and on the GPU
-/// (skipped where `gpu` cannot be opened): refused openly, the frame failing with a failure
-/// naming the march and why, never an image.
+/// (skipped where `gpu` cannot be opened), unfused and fused (the fused code built before the
+/// first frame): refused openly, the frame failing with a failure naming the march and why,
+/// never an image; the graph compiled anew with its level camera runs.
 #[test]
 fn tilted_camera_refused_when_exact() {
+    let unfused = Options { fuse: false, ..Options::default() };
+    let fused = Options { builds: Builds::Wait, ..Options::default() };
     for name in ["columns.graph", "columns-gpu.graph"] {
-        let g = set(&graph(name), &[("cam", "ty", 4.0), ("cam", "shift", 0.0)]);
-        let mut p = match Program::compile(&g, &mr_parts::library()) {
-            Ok(p) => p,
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
-                eprintln!("SKIPPED: {e:?}");
-                continue;
-            }
-            Err(e) => panic!("{e:?}"),
-        };
-        let failure = p.frame(SCREEN).expect_err(&format!("{name}: a tilted camera gave an image in exact mode"));
-        eprintln!("{name}: {failure}");
-        assert!(failure.at.starts_with("march") && failure.reason.contains("not in one vertical plane"), "{name}: {failure}");
+        let mut first = None;
+        for options in [unfused, fused] {
+            let tilted = set(&graph(name), &[("cam", "ty", 4.0), ("cam", "shift", 0.0)]);
+            let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options) {
+                Ok(p) => p,
+                Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                    eprintln!("SKIPPED: {e:?}");
+                    continue;
+                }
+                Err(e) => panic!("{e:?}"),
+            };
+            assert!(!p.building() && p.build_failures().is_empty());
+            let failure = p.frame(SCREEN).expect_err(&format!("{name}: a tilted camera gave an image in exact mode"));
+            eprintln!("{name}, fuse {}: {failure}", options.fuse);
+            assert!(failure.at.starts_with("march") && failure.reason.contains("not in one vertical plane"), "{name}: {failure}");
+            assert_eq!(p.frame(SCREEN).err().as_ref(), Some(&failure), "{name}: the program did not stay failed");
+            // Which refused column the GPU's calls leave marked is not fixed.
+            let said = (failure.at, failure.reason.replace(|c: char| c.is_ascii_digit(), ""));
+            assert_eq!(first.get_or_insert_with(|| said.clone()), &said, "{name}: fused refuses differently");
+
+            let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).unwrap();
+            level.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, level camera: {f}"));
+        }
     }
 }
 
