@@ -1,0 +1,101 @@
+//! Faces drawn into the screen: each face is intersected exactly with the ray of every pixel
+//! the camera bounds it to, and the nearest hit per pixel wins (a scatter). Back faces are
+//! skipped. Nothing hit: `Hit::MISS`.
+use std::sync::Arc;
+
+use crate::edges::{
+    camera::{self, Camera},
+    faces::{self, Face},
+    field::{self, Field},
+    ray_query::Hit,
+};
+use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Screen, Write};
+
+struct Node {
+    tmax: f32,
+}
+
+/// Where the ray through `px` meets `face` from its front, if within `tmax`.
+#[inline]
+fn meet(cam: &dyn Camera, face: &Face, px: [u32; 2], screen: Screen, tmax: f32) -> Option<Hit> {
+    let a = face.axis();
+    let n = face.normal[a] as f32;
+    let ray = cam.ray(px, screen);
+    let d = ray.dir[a];
+    if d * n >= 0.0 {
+        return None;
+    }
+    let plane = (face.cell[a] + (n > 0.0) as i32) as f32;
+    let t = (plane - ray.origin[a]) / d;
+    if !(0.0..=tmax).contains(&t) {
+        return None;
+    }
+    for b in [(a + 1) % 3, (a + 2) % 3] {
+        let p = ray.origin[b] + t * ray.dir[b];
+        let lo = face.cell[b] as f32;
+        if !(lo..=lo + 1.0).contains(&p) {
+            return None;
+        }
+    }
+    Some(Hit { t, cell: face.cell, normal: face.normal, material: face.material })
+}
+
+/// The face's four corners.
+fn corners(face: &Face) -> [[f32; 3]; 4] {
+    let a = face.axis();
+    let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+    let base = face.cell.map(|v| v as f32);
+    let plane = base[a] + (face.normal[a] > 0) as i32 as f32;
+    [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|[u, v]| {
+        let mut p = base;
+        p[a] = plane;
+        p[b] += u;
+        p[c] += v;
+        p
+    })
+}
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let cam: &camera::Value = io.input(0);
+        let faces: &faces::Value = io.input(1);
+        let screen = io.screen;
+        let size = screen.w as usize * screen.h as usize;
+        let mut near = vec![f32::INFINITY; size];
+        let mut values = vec![Hit::MISS; size];
+        for face in faces.iter() {
+            let [x0, y0, x1, y1] = cam.bounds(&corners(face), screen);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = y as usize * screen.w as usize + x as usize;
+                    if let Some(hit) = meet(&**cam, face, [x, y], screen, self.tmax)
+                        && hit.t < near[i]
+                    {
+                        near[i] = hit.t;
+                        values[i] = hit;
+                    }
+                }
+            }
+        }
+        io.put::<field::Value<Hit>>(0, Arc::new(Field { screen, values }));
+    }
+}
+
+pub fn component() -> Component {
+    Component {
+        doc: "The nearest front face hit through each pixel, faces scattered into the screen.",
+        inputs: vec![camera::port("camera"), faces::port("faces")],
+        outputs: vec![field::port::<Hit>("hits")],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go" }],
+        functions: vec![FnDecl {
+            name: "hits",
+            domain: Domain::Items { input: 1 },
+            reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
+            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest) }],
+            pure: true,
+            apis: vec!["scalar"],
+        }],
+        new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
+        code: vec![],
+    }
+}

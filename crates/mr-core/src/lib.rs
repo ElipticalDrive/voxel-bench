@@ -15,7 +15,7 @@ pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Component, Domain, DynNode, Element, FnDecl, Group, Io, KnobDecl, Knobs, Library,
-    Need, Observer, Out, Port, Read, Stored, Value, Write,
+    Combine, Need, Observer, Out, Port, Read, Stored, Value, Write,
 };
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only

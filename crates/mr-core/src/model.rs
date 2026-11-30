@@ -194,6 +194,19 @@ pub enum Out {
     Emit,
     /// A value of open functions that readers call.
     Callable,
+    /// Values written at any indices of the output (a grid such as a screen field), any number
+    /// per call, several landing on one index combined as stated. The domain need not be the
+    /// output's: a function over items may scatter into the screen.
+    Scatter(Combine),
+}
+
+/// How a scatter combines the values landing on one index. The list grows when a technique
+/// needs more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combine {
+    /// Each value comes with a distance; the nearest wins (ties: any of them). An index
+    /// nothing lands on holds what the function states as empty.
+    Nearest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

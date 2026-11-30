@@ -46,13 +46,17 @@ fn views(g: &Graph) -> Vec<Graph> {
 }
 
 fn assert_matches(g: &Graph, what: &str) {
+    assert_matches_with(g, what, Options::default());
+}
+
+fn assert_matches_with(g: &Graph, what: &str, options: Options) {
     for (v, (view, reference)) in views(g)
         .iter()
         .zip(views(&graph("spine-reference.graph")))
         .enumerate()
     {
         let reference = frames(&reference);
-        for (f, image) in frames(view).iter().enumerate() {
+        for (f, image) in frames_with(view, options).iter().enumerate() {
             let share = image.matching(&reference[f]);
             assert_eq!(
                 share,
@@ -67,6 +71,15 @@ fn assert_matches(g: &Graph, what: &str) {
 #[test]
 fn spine_matches_reference() {
     assert_matches(&graph("spine.graph"), "spine.graph");
+}
+
+/// Another shape with the spine's answer: the world's faces scattered into the screen, the
+/// nearest winning per pixel, fused (as the rules decide) and with fusion off.
+#[test]
+fn scattered_faces_match_reference() {
+    let g = graph("faces.graph");
+    assert_matches(&g, "faces.graph");
+    assert_matches_with(&g, "faces.graph unfused", Options { fuse: false, ..Options::default() });
 }
 
 #[test]

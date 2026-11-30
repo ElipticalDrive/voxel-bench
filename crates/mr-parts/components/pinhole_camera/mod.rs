@@ -22,6 +22,26 @@ impl Camera for Pinhole {
         let dir = math::add(self.forward, math::add(math::scale(self.right, u), math::scale(self.up, v)));
         Ray { origin: self.eye, dir: math::normalize(dir) }
     }
+    fn bounds(&self, points: &[Vec3], screen: Screen) -> [u32; 4] {
+        let (w, h) = (screen.w as f32, screen.h as f32);
+        let aspect = w / h;
+        let [mut x0, mut y0, mut x1, mut y1] = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for &p in points {
+            let d = math::sub(p, self.eye);
+            let z = math::dot(d, self.forward);
+            if z <= 0.0 {
+                // Behind the eye: the projection does not bound it.
+                return [0, 0, screen.w, screen.h];
+            }
+            // Inverse of `ray`: the pixel whose centre's ray passes through `p`.
+            let x = (math::dot(d, self.right) / z / (self.half * aspect) + 1.0) / 2.0 * w - 0.5;
+            let y = (1.0 - math::dot(d, self.up) / z / self.half) / 2.0 * h - 0.5;
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        // A pixel of margin on each side for rounding.
+        let clamp = |v: f32, hi: u32| v.clamp(0.0, hi as f32) as u32;
+        [clamp(x0.floor() - 1.0, screen.w), clamp(y0.floor() - 1.0, screen.h), clamp(x1.ceil() + 2.0, screen.w), clamp(y1.ceil() + 2.0, screen.h)]
+    }
 }
 
 /// The same, in WGSL; its one binding holds eye, forward, right, up and tan(fov / 2).
