@@ -25,8 +25,11 @@
 //! marked `apart` never is, and an unmarked edge is fused where the rules allow. The compiled
 //! program shows how every edge came out and why ([`crate::Program::edges`]).
 //!
-//! Every edge carries its value within the frame; other timings come with the step that needs
-//! them.
+//! Every edge carries its value within the frame. An edge marked `iterated` closes a cycle
+//! within the frame: the input it binds takes its other edge's value in the first round and
+//! this edge's value, written in the round before, in each round after; the system repeats the
+//! functions of the cycle until the edge carries nothing (see [`crate::Program`]). Other
+//! timings come with the step that needs them.
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeSpec {
@@ -60,6 +63,8 @@ pub struct EdgeSpec {
     pub to: End,
     /// `Some(true)`: marked `fuse`; `Some(false)`: marked `apart`; `None`: the rules decide.
     pub fuse: Option<bool>,
+    /// Marked `iterated`: its value reaches the input in the next round of the frame.
+    pub iterated: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -136,20 +141,21 @@ impl Graph {
                     from: end(from, line)?,
                     to: end(to, line)?,
                     fuse: match mark {
-                        [] => None,
+                        [] | ["iterated"] => None,
                         ["fuse"] => Some(true),
                         ["apart"] => Some(false),
                         _ => {
                             return Err(format!(
-                                "line {line}: an edge ends with `fuse`, `apart` or nothing"
+                                "line {line}: an edge ends with `fuse`, `apart`, `iterated` or nothing"
                             ));
                         }
                     },
+                    iterated: mark == ["iterated"],
                 }),
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart]` or `output NAME = A.out`"
+                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated]` or `output NAME = A.out`"
                     ));
                 }
             }

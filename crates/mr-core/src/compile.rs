@@ -4,7 +4,7 @@
 //!
 //! The order is the general rule: a function runs after the writers of what it reads (the
 //! producers of its inputs; within a node, the functions writing the state it reads). A cycle
-//! of such dependencies, which no timing breaks yet, makes the graph invalid.
+//! of such dependencies that no iterated edge breaks makes the graph invalid.
 //!
 //! Placement: a node's functions run on its back end. An open function runs where its caller
 //! does, compiled into it, so its provider needs code for the caller's API; its state reaches
@@ -27,6 +27,13 @@
 //! reader and output; a writer whose every read is fused is not run. The graph decides per
 //! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
 //!
+//! Rounds: an edge marked `iterated` closes a cycle in the frame. Its body (the functions on
+//! a path from a reader of the input it binds to the writer of its value) runs as one block,
+//! repeated: the input takes its first value from its other edge, then the value the round
+//! before wrote, until a round writes no items. An output of the body read after it holds
+//! every round's value joined (emitted items one after the other, a unique scatter each index
+//! from the round that wrote it).
+//!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
 use std::collections::{HashMap, HashSet};
@@ -37,10 +44,14 @@ use crate::{
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
     graph::{End, Graph},
     image::Image,
-    model::{Access, Bound, Domain, Need, Out, Read, Write},
+    model::{Access, Bound, Combine, Domain, Need, Out, Read, Write},
 };
 
 type Node = PlanNode;
+/// A function of a node: (node, function).
+type Call = (usize, usize);
+/// The functions in the order they run, and the body of each iterated edge's cycle.
+type Ordered = (Vec<Call>, Vec<HashSet<Call>>);
 
 /// Why a graph cannot run, attached to the node or edge at fault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +155,26 @@ struct NodeState {
     stale: bool,
 }
 
+/// An edge marked `iterated`, while compiling: the input it binds (node, input) and the slot
+/// it carries.
+struct Iterated {
+    at: String,
+    input: (usize, usize),
+    slot: usize,
+}
+
+/// A cycle closed by an iterated edge, run in rounds: its body (functions run as one block of
+/// the schedule), the input it feeds from the second round on, that input's first value and
+/// the value fed, and the outputs of the body read after it, with how each joins its rounds.
+#[derive(Clone)]
+struct Rounds {
+    body: HashSet<(usize, usize)>,
+    input: (usize, usize),
+    first: usize,
+    fed: usize,
+    collect: Vec<(usize, Out)>,
+}
+
 /// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
 pub struct Program {
     plan: Plan,
@@ -153,6 +184,8 @@ pub struct Program {
     engines: Vec<Engine>,
     /// (node, function) in the order they run each frame.
     schedule: Vec<(usize, usize)>,
+    /// The cycles run in rounds; their bodies are blocks of the schedule.
+    rounds: Vec<Rounds>,
     /// Open functions whose callable value a native caller reads, with the caller's engine;
     /// the others are only compiled into callers.
     native_open: HashMap<(usize, usize), usize>,
@@ -324,6 +357,8 @@ pub enum EdgeHow {
     CompiledIn,
     /// An open function, called through its value at run time (a native caller).
     Called,
+    /// Marked `iterated`: stored, read in the next round of its cycle.
+    Iterated,
 }
 
 /// An edge of the graph (`from -> to`, as written) and how it came out.
@@ -340,6 +375,7 @@ impl std::fmt::Display for EdgeShown {
             EdgeHow::Stored(why) => write!(f, "{}: stored ({why})", self.edge),
             EdgeHow::CompiledIn => write!(f, "{}: compiled into its caller", self.edge),
             EdgeHow::Called => write!(f, "{}: called at run time", self.edge),
+            EdgeHow::Iterated => write!(f, "{}: iterated, read in the next round", self.edge),
         }
     }
 }
@@ -504,6 +540,8 @@ impl Program {
             return Err(errors);
         }
 
+        // Edges marked `iterated`, bound apart from the rest (see `Iterated`).
+        let mut iterated: Vec<Iterated> = vec![];
         // Per edge of the graph, the input it binds (node, input), once bound.
         let mut ends: Vec<Option<(usize, usize)>> = vec![None; graph.edges.len()];
         for (k, edge) in graph.edges.iter().enumerate() {
@@ -530,11 +568,34 @@ impl Program {
                         edge.from, out.ty_name, edge.to, inp.ty_name
                     ),
                 ));
+            } else if edge.iterated {
+                if iterated.iter().any(|it: &Iterated| it.input == to) {
+                    errors.push(invalid(&at, format!("{} already has an iterated edge", edge.to)));
+                } else {
+                    iterated.push(Iterated {
+                        at,
+                        input: to,
+                        slot: nodes[from.0].slots[from.1],
+                    });
+                    ends[k] = Some(to);
+                }
             } else if nodes[to.0].bound[to.1].is_some() {
                 errors.push(invalid(&at, format!("{} is already bound", edge.to)));
             } else {
                 nodes[to.0].bound[to.1] = Some(nodes[from.0].slots[from.1]);
                 ends[k] = Some(to);
+            }
+        }
+        for it in &iterated {
+            let (n, i) = it.input;
+            if nodes[n].bound[i].is_none() {
+                errors.push(invalid(
+                    &it.at,
+                    format!(
+                        "{}.{} has no value for the first round: bind it by an edge that is not iterated too",
+                        nodes[n].id, nodes[n].decl.inputs[i].name
+                    ),
+                ));
             }
         }
         for n in &nodes {
@@ -599,7 +660,8 @@ impl Program {
         if !errors.is_empty() {
             return Err(errors);
         }
-        let mut schedule = order(&plan.nodes, &plan.writer)?;
+        let (mut schedule, bodies) = order(&plan.nodes, &plan.writer, &iterated)?;
+        let rounds = rounds_of(&plan, &engines, &exec, &iterated, bodies, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
             .iter()
@@ -717,6 +779,7 @@ impl Program {
             exec,
             engines,
             schedule: form.schedule,
+            rounds,
             native_open,
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
             last: (0..slot_count).map(|_| Slot::default()).collect(),
@@ -923,16 +986,55 @@ impl Program {
             *l = std::mem::take(s);
         }
         self.waits = 0;
-        let all = [0, screen.h];
+        let len = self.schedule.len();
+        let in_rounds = |p: &Program, i: usize| p.rounds.iter().position(|r| r.body.contains(&p.schedule[i]));
         let mut i = 0;
-        while i < self.schedule.len() {
+        while i < len {
+            let start = i;
+            match in_rounds(self, i) {
+                Some(k) => {
+                    while i < len && in_rounds(self, i) == Some(k) {
+                        i += 1;
+                    }
+                    self.run_rounds(k, start..i, screen);
+                }
+                None => {
+                    while i < len && in_rounds(self, i).is_none() {
+                        i += 1;
+                    }
+                    self.run_span(start..i, screen);
+                }
+            }
+        }
+        if self.checking.is_some() {
+            self.check_fused(screen);
+        }
+        let outputs: Vec<(String, usize, Show)> = self.outputs.clone();
+        outputs
+            .into_iter()
+            .map(|(name, slot, show)| {
+                self.bring_native(slot, screen);
+                let value = self.slots[slot]
+                    .native
+                    .as_ref()
+                    .expect("an output was not produced");
+                (name, show(value))
+            })
+            .collect()
+    }
+
+    /// Runs the functions of `span` of the schedule once, in order.
+    fn run_span(&mut self, span: std::ops::Range<usize>, screen: Screen) {
+        let all = [0, screen.h];
+        let mut i = span.start;
+        while i < span.end {
             let (n, f) = self.schedule[i];
             i += 1;
             if let Some(e) = self.unit_engine(n, f) {
                 // An open function no native caller reads does nothing here (it is compiled
                 // into its callers), so it does not end the unit.
                 let mut calls = vec![(n, f)];
-                while i < self.schedule.len() {
+                while i < span.end {
                     let (m, g) = self.schedule[i];
                     if self.unit_engine(m, g) == Some(e) {
                         calls.push((m, g));
@@ -953,21 +1055,51 @@ impl Program {
                 self.split_call(n, f, screen);
             }
         }
-        if self.checking.is_some() {
-            self.check_fused(screen);
+    }
+
+    /// Runs the block `span` of the schedule, a cycle closed by an iterated edge, in rounds:
+    /// the input it feeds takes its first value, then what the round before fed it, until a
+    /// round feeds nothing; each output read after the rounds joins every round's value
+    /// (emitted items one after the other, unique scatters each index from the round writing
+    /// it), through its stored form.
+    fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>, screen: Screen) {
+        let (n, i) = self.rounds[k].input;
+        let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
+        loop {
+            self.run_span(span.clone(), screen);
+            let words_of = |p: &Program, slot: usize| {
+                let stored = p.plan.ports[slot].stored.expect("checked: a stored form");
+                let words = p.slots[slot].native.as_ref().map(|v| (stored.upload)(v)).unwrap_or_default();
+                (words, stored.words)
+            };
+            for c in 0..self.rounds[k].collect.len() {
+                let (slot, how) = self.rounds[k].collect[c];
+                let (words, size) = words_of(self, slot);
+                match (how, joined.entry(slot)) {
+                    (Out::Emit, entry) => entry.or_default().extend(words),
+                    (_, std::collections::hash_map::Entry::Vacant(v)) => {
+                        v.insert(words);
+                    }
+                    (_, std::collections::hash_map::Entry::Occupied(mut o)) => {
+                        let acc = o.get_mut();
+                        assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
+                        for (a, w) in acc.chunks_mut(size).zip(words.chunks(size)) {
+                            if a.iter().all(|&x| x == 0) {
+                                a.copy_from_slice(w);
+                            }
+                        }
+                    }
+                }
+            }
+            if words_of(self, self.rounds[k].fed).0.is_empty() {
+                break;
+            }
+            self.plan.nodes[n].bound[i] = Some(self.rounds[k].fed);
         }
-        let outputs: Vec<(String, usize, Show)> = self.outputs.clone();
-        outputs
-            .into_iter()
-            .map(|(name, slot, show)| {
-                self.bring_native(slot, screen);
-                let value = self.slots[slot]
-                    .native
-                    .as_ref()
-                    .expect("an output was not produced");
-                (name, show(value))
-            })
-            .collect()
+        self.plan.nodes[n].bound[i] = Some(self.rounds[k].first);
+        for (slot, words) in joined {
+            self.host_value(slot, words, screen);
+        }
     }
 
     /// Sets knob `knob` of node `node` to `value`, live: the node is made anew from its knobs
@@ -2110,7 +2242,9 @@ fn edge_report(
                     how: Access::Calls,
                 }
             });
-            let how = if let Some(reason) = why.get(&(n, input)) {
+            let how = if e.iterated {
+                EdgeHow::Iterated
+            } else if let Some(reason) = why.get(&(n, input)) {
                 EdgeHow::Stored(reason.clone())
             } else if inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {
                 EdgeHow::Fused
@@ -2150,10 +2284,102 @@ fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
 }
 
 /// Orders every (node, function) after the writers of what it reads; graph order breaks ties.
+/// What each cycle run in rounds joins after its rounds, refusing what it cannot run yet.
+fn rounds_of(
+    plan: &Plan,
+    engines: &[Engine],
+    exec: &[Vec<usize>],
+    iterated: &[Iterated],
+    bodies: Vec<HashSet<(usize, usize)>>,
+    outputs: &[(String, usize, Show)],
+) -> Result<Vec<Rounds>, Vec<Invalid>> {
+    let mut errors = vec![];
+    let mut all = vec![];
+    let how_written = |n: usize, f: usize, p: usize| {
+        plan.nodes[n].decl.functions[f].writes.iter().find_map(|w| match *w {
+            Write::Output { port, how } if port == p => Some(how),
+            _ => None,
+        })
+    };
+    for (it, body) in iterated.iter().zip(bodies) {
+        let port = &plan.ports[it.slot];
+        let (wn, wf) = plan.writer[&it.slot];
+        let p = plan.nodes[wn].slots.iter().position(|&s| s == it.slot).expect("its writer's");
+        if how_written(wn, wf, p) != Some(Out::Emit) || port.stored.is_none() {
+            errors.push(invalid(
+                &it.at,
+                format!("not yet: an iterated edge carrying other than emitted items with a stored form ({})", port.ty_name),
+            ));
+        }
+        for &(n, _) in &body {
+            for &e in &exec[n] {
+                if !engines[e].facts.native {
+                    errors.push(invalid(
+                        &plan.nodes[n].id,
+                        format!("not yet: rounds of an iterated edge on {}", engines[e].on()),
+                    ));
+                }
+            }
+        }
+        // The body's outputs read after its rounds: by functions outside it, or the system.
+        let mut read_after: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
+        for (m, node) in plan.nodes.iter().enumerate() {
+            for (g, decl) in node.decl.functions.iter().enumerate() {
+                if body.contains(&(m, g)) {
+                    continue;
+                }
+                read_after.extend(
+                    node.bound
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, _)| decl.reads_input(i))
+                        .filter_map(|(_, s)| *s),
+                );
+            }
+        }
+        let mut collect = vec![];
+        let mut written: Vec<&(usize, usize)> = body.iter().collect();
+        written.sort();
+        for &(n, f) in written {
+            for (p, &slot) in plan.nodes[n].slots.iter().enumerate() {
+                let Some(how) = how_written(n, f, p) else { continue };
+                if !read_after.contains(&slot) {
+                    continue;
+                }
+                match how {
+                    Out::Emit | Out::Scatter(Combine::Unique) if plan.ports[slot].stored.is_some() => {
+                        collect.push((slot, how))
+                    }
+                    _ => errors.push(invalid(
+                        format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),
+                        format!(
+                            "not yet: read after the rounds of {}, and only emitted items and unique scatters with a stored form join their rounds",
+                            it.at
+                        ),
+                    )),
+                }
+            }
+        }
+        all.push(Rounds {
+            body,
+            input: it.input,
+            first: plan.nodes[it.input.0].bound[it.input.1].expect("checked: bound"),
+            fed: it.slot,
+            collect,
+        });
+    }
+    if errors.is_empty() { Ok(all) } else { Err(errors) }
+}
+
+/// Orders every function after what it reads (see the module's documentation). Each iterated
+/// edge closes a cycle: its body (every function on a path from a reader of the input it binds
+/// to the writer of its value) runs as one block, after everything any of it depends on and
+/// before everything depending on any of it. Returns the order and each edge's body.
 fn order(
     nodes: &[Node],
     writer_of_slot: &HashMap<usize, (usize, usize)>,
-) -> Result<Vec<(usize, usize)>, Vec<Invalid>> {
+    iterated: &[Iterated],
+) -> Result<Ordered, Vec<Invalid>> {
     let mut ids = vec![];
     let mut index = HashMap::new();
     for (n, node) in nodes.iter().enumerate() {
@@ -2183,6 +2409,76 @@ fn order(
             }
         }
     }
+    let reach = |from: &[usize], links: &[Vec<usize>]| {
+        let mut seen: HashSet<usize> = from.iter().copied().collect();
+        let mut todo = from.to_vec();
+        while let Some(i) = todo.pop() {
+            for &j in &links[i] {
+                if seen.insert(j) {
+                    todo.push(j);
+                }
+            }
+        }
+        seen
+    };
+    let mut errors = vec![];
+    let mut bodies: Vec<HashSet<usize>> = vec![];
+    for it in iterated {
+        let mut before: Vec<Vec<usize>> = vec![vec![]; ids.len()];
+        for (me, deps) in after.iter().enumerate() {
+            for &d in deps {
+                before[d].push(me);
+            }
+        }
+        let (n, i) = it.input;
+        let readers: Vec<usize> = (0..nodes[n].decl.functions.len())
+            .filter(|&f| nodes[n].decl.functions[f].reads_input(i))
+            .map(|f| index[&(n, f)])
+            .collect();
+        let writer = index[&writer_of_slot[&it.slot]];
+        let down = reach(&readers, &before);
+        let up = reach(&[writer], &after);
+        let body: HashSet<usize> = down.intersection(&up).copied().collect();
+        if let Some(&r) = readers.iter().find(|r| !body.contains(r)) {
+            errors.push(invalid(
+                &it.at,
+                format!(
+                    "it closes no cycle: `{}` reads the input and does not lead to `{}.{}`, which writes the value",
+                    nodes[n].decl.functions[ids[r].1].name,
+                    nodes[ids[writer].0].id,
+                    nodes[ids[writer].0].decl.functions[ids[writer].1].name
+                ),
+            ));
+            continue;
+        }
+        if bodies.iter().any(|b| !b.is_disjoint(&body)) {
+            errors.push(invalid(&it.at, "not yet: cycles of iterated edges sharing functions"));
+            continue;
+        }
+        // The block runs as one: whatever any of it depends on comes before all of it, and
+        // whatever depends on any of it comes after all of it.
+        let outside_deps: HashSet<usize> = body
+            .iter()
+            .flat_map(|&b| after[b].iter().copied())
+            .filter(|d| !body.contains(d))
+            .collect();
+        for &b in &body {
+            after[b].extend(outside_deps.iter().copied());
+        }
+        for (me, deps) in after.iter_mut().enumerate() {
+            if !body.contains(&me) && deps.iter().any(|d| body.contains(d)) {
+                deps.extend(body.iter().copied());
+            }
+        }
+        bodies.push(body);
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    for deps in &mut after {
+        deps.sort_unstable();
+        deps.dedup();
+    }
     let mut waiting: Vec<usize> = after.iter().map(Vec::len).collect();
     let mut before: Vec<Vec<usize>> = vec![vec![]; ids.len()];
     for (me, deps) in after.iter().enumerate() {
@@ -2194,7 +2490,7 @@ fn order(
     let mut ready: Vec<usize> = (0..ids.len()).filter(|&i| waiting[i] == 0).collect();
     while let Some(&i) = ready.iter().min() {
         ready.retain(|&r| r != i);
-        out.push(ids[i]);
+        out.push(i);
         for &b in &before[i] {
             waiting[b] -= 1;
             if waiting[b] == 0 {
@@ -2217,7 +2513,18 @@ fn order(
             "a cycle with no timing to break it",
         )]);
     }
-    Ok(out)
+    // Make each block contiguous: what lies between its first and last function depends on
+    // none of it and none of it depends on that (the constraints above), so it moves after.
+    for body in &bodies {
+        let first = out.iter().position(|i| body.contains(i)).expect("a body is not empty");
+        let (inside, rest): (Vec<usize>, Vec<usize>) =
+            out[first..].iter().partition(|i| body.contains(i));
+        out.truncate(first);
+        out.extend(inside);
+        out.extend(rest);
+    }
+    let named = |set: &HashSet<usize>| set.iter().map(|&i| ids[i]).collect();
+    Ok((out.into_iter().map(|i| ids[i]).collect(), bodies.iter().map(named).collect()))
 }
 
 #[cfg(test)]
@@ -2356,9 +2663,127 @@ mod tests {
         }
     }
 
+    /// Sets of numbers, stored one word each.
+    type Set = Vec<u32>;
+    fn set_port(name: &'static str) -> Port {
+        fn upload(v: &Value) -> Vec<u32> {
+            v.downcast_ref::<Set>().unwrap().clone()
+        }
+        fn download(w: &[u32], _: Screen, _: Option<Value>) -> Value {
+            Box::new(w.to_vec())
+        }
+        Port::of::<Set>(name).stored(crate::Stored {
+            words: 1,
+            types: &[],
+            shared: None,
+            upload,
+            download,
+            grid: None,
+        })
+    }
+
+    /// Work creating work: each number above 1 is split into two halves for the next round;
+    /// ones are done.
+    struct Halve;
+    impl DynNode for Halve {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let (mut next, mut done) = (vec![], vec![]);
+            for &n in io.input::<Set>(0) {
+                if n > 1 {
+                    next.extend([n / 2, n - n / 2]);
+                } else {
+                    done.push(n);
+                }
+            }
+            io.put(0, next);
+            io.put(1, done);
+        }
+    }
+
+    fn halve() -> Component {
+        Component {
+            doc: "",
+            inputs: vec![set_port("in")],
+            outputs: vec![set_port("next"), set_port("done")],
+            knobs: vec![],
+            functions: vec![FnDecl {
+                name: "f",
+                domain: crate::Domain::Items { input: 0 },
+                reads: vec![Read::Input {
+                    input: 0,
+                    how: Access::AtOwn,
+                }],
+                writes: vec![
+                    Write::Output {
+                        port: 0,
+                        how: Out::Emit,
+                    },
+                    Write::Output {
+                        port: 1,
+                        how: Out::Emit,
+                    },
+                ],
+                pure: true,
+                apis: vec!["native"],
+            }],
+            new: |_| Box::new(Halve),
+            code: vec![],
+        }
+    }
+
+    struct Seeds;
+    impl DynNode for Seeds {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            io.put::<Set>(0, vec![5, 3]);
+        }
+    }
+
+    struct Count;
+    impl DynNode for Count {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            io.put(0, io.input::<Set>(0).len() as u32);
+        }
+    }
+
+    fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
+        Component {
+            doc: "",
+            inputs: if input { vec![set_port("in")] } else { vec![] },
+            outputs: vec![if input {
+                Port::of::<u32>("out")
+            } else {
+                set_port("out")
+            }],
+            knobs: vec![],
+            functions: vec![FnDecl {
+                name: "f",
+                domain: crate::Domain::Once,
+                reads: if input {
+                    vec![Read::Input {
+                        input: 0,
+                        how: Access::AtAny,
+                    }]
+                } else {
+                    vec![]
+                },
+                writes: vec![Write::Output {
+                    port: 0,
+                    how: if input { Out::One } else { Out::Emit },
+                }],
+                pure: true,
+                apis: vec!["native"],
+            }],
+            new,
+            code: vec![],
+        }
+    }
+
     fn lib() -> Library {
         Library {
             components: vec![
+                ("halve", halve),
+                ("seeds", || set_node(false, |_| Box::new(Seeds))),
+                ("count", || set_node(true, |_| Box::new(Count))),
                 ("sum", sum),
                 ("source", || component(false, Port::of::<u32>("out"))),
                 ("double", || component(true, Port::of::<u32>("out"))),
@@ -2415,6 +2840,31 @@ mod tests {
     fn a_chain_runs_in_dependency_order_whatever_the_file_order() {
         let p = compile("node b = double\nnode a = source\nedge a.out -> b.in\n").unwrap();
         assert_eq!(p.schedule, vec![(1, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
+        let g = "node s = seeds\nnode h = halve\nnode c = count\nedge s.out -> h.in\n\
+                 edge h.done -> c.in\n";
+        let rounds = format!("{g}edge h.next -> h.in iterated\n");
+        // 5 and 3 split down to ones: eight, gathered over the rounds.
+        assert_eq!(run(&rounds, "c"), 8);
+        // Without the iterated edge, one round: nothing is done yet.
+        assert_eq!(run(g, "c"), 0);
+        // Read after the rounds, the fed value joins them too (the last round's is empty).
+        let fed = format!("{rounds}node d = count\nedge h.next -> d.in\n");
+        assert_eq!(run(&fed, "d"), 4 + 6 + 2);
+        assert_eq!(
+            reasons("node h = halve\nnode c = count\nedge h.done -> c.in\nedge h.next -> h.in iterated\n"),
+            [
+                "h.next -> h.in: h.in has no value for the first round: bind it by an edge that is not iterated too",
+                "h: needs input `in`, which is not connected"
+            ]
+        );
+        let r = reasons(&format!("{g}node t = seeds\nedge t.out -> h.in iterated\n"));
+        assert_eq!(r, ["t.out -> h.in: it closes no cycle: `f` reads the input and does not lead to `t.f`, which writes the value"]);
+        let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in\nedge b.out -> b.in iterated\n");
+        assert!(r[0].starts_with("b.out -> b.in: not yet: an iterated edge carrying other than emitted items"), "{r:?}");
     }
 
     #[test]

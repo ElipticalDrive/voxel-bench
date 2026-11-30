@@ -207,7 +207,15 @@ needed so far.
   field: one element per pixel); the API gives every index the empty value first and combines
   what lands, so a scattering function may run several times per call and writes nothing else.
 - **◇** Work that creates work (a tile split into smaller tiles) is returned to the caller,
-  which decides whether to call again.
+  which decides whether to call again. In a graph: the node emits the new work into an output
+  bound back to its input by an edge marked `iterated`; that input takes its other edge's
+  value in the first round and the value the round before wrote in each round after. The
+  system repeats the functions of the cycle (those on a path from the input's readers to the
+  value's writer) as one block until the iterated edge carries no items. An output of the
+  cycle read after it holds every round's value joined: emitted items one after the other, a
+  unique scatter each index from the round that wrote it. Each round ends (calls are
+  bounded); that the rounds end is the component's to ensure (tiles shrink to a pixel). Not
+  yet: other iterated values, other joins, rounds on an API holding words.
 - Every node runs on the devices of the kernel it is in. It chooses its API (how it
   interfaces with that kernel's hardware) and, when the kernel has several devices, which of
   them it runs on. A component has an implementation for each API it supports; an API is
