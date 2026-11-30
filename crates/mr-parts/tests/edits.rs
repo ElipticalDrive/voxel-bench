@@ -41,7 +41,7 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
     Some(
         (0..FRAMES)
             .map(|_| {
-                p.frame(SCREEN)
+                p.frame(SCREEN).unwrap()
                     .into_iter()
                     .find(|(n, _)| n == "image")
                     .unwrap()

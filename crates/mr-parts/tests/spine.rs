@@ -26,7 +26,7 @@ fn frames_with(g: &Graph, options: Options) -> Vec<Image> {
         Program::compile_with(g, &mr_parts::library(), options).unwrap_or_else(|e| panic!("{e:?}"));
     (0..2)
         .map(|_| {
-            p.frame(SCREEN)
+            p.frame(SCREEN).unwrap()
                 .into_iter()
                 .find(|(n, _)| n == "image")
                 .unwrap()
@@ -339,7 +339,7 @@ fn a_kernel_on_one_device_drives_itself() {
             continue;
         };
         tried += 1;
-        let waits: Vec<usize> = (0..3).map(|_| (p.frame(SCREEN), p.waits()).1).collect();
+        let waits: Vec<usize> = (0..3).map(|_| (p.frame(SCREEN).unwrap(), p.waits()).1).collect();
         eprintln!("store {c}: waits per frame {waits:?}");
         assert!(
             waits[1..].iter().all(|&w| w == 1),
@@ -373,12 +373,12 @@ fn knobs_change_live() {
             }
             Err(e) => panic!("{what}: {e:?}"),
         };
-        p.frame(SCREEN);
+        p.frame(SCREEN).unwrap();
         for (k, v) in low {
             p.set_knob("cam", k, v).unwrap();
         }
         let image = p
-            .frame(SCREEN)
+            .frame(SCREEN).unwrap()
             .into_iter()
             .find(|(n, _)| n == "image")
             .unwrap()
@@ -386,7 +386,7 @@ fn knobs_change_live() {
         assert_eq!(image.matching(reference), 1.0, "{what}: camera moved live");
         // A knob whose value the world's code holds: rebuilt, and the program still runs.
         p.set_knob("world", "size", 40.0).unwrap();
-        p.frame(SCREEN);
+        p.frame(SCREEN).unwrap();
         assert!(p.set_knob("cam", "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
     }
 }
@@ -472,7 +472,7 @@ fn fusion_off_and_on_agree() {
                     );
                 }
                 images.push(
-                    p.frame(SCREEN)
+                    p.frame(SCREEN).unwrap()
                         .into_iter()
                         .find(|(n, _)| n == "image")
                         .unwrap()

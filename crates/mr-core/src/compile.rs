@@ -66,6 +66,32 @@ impl std::fmt::Display for Invalid {
     }
 }
 
+/// A frame that failed (a crash in a node's call or in the system itself): where, and why.
+/// Defined behaviour: the program lives on and keeps giving this failure for every later
+/// frame, since its state may be half-written; compiling the graph again starts it anew.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// Where it failed: the node the system was calling into, the calls running
+    /// (`node.function`), or "the system".
+    pub at: String,
+    pub reason: String,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.at, self.reason)
+    }
+}
+
+/// The message a panic carried.
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
 /// A slot of the run's device configuration and the APIs (indices into the library's) that
 /// can run on it.
 struct DeviceSlot {
@@ -223,6 +249,13 @@ pub struct Program {
     checking: Option<Checking>,
     swap_checks: u32,
     checks: Vec<SwapCheck>,
+    /// The calls running now (node, function), so a crash names them.
+    running: Vec<(usize, usize)>,
+    /// The node the system is calling into now outside its functions (its words, growth),
+    /// so a crash there names it.
+    inside: Option<usize>,
+    /// Why a frame failed; every later frame gives it again.
+    failed: Option<Failure>,
 }
 
 /// A program dropped while its fused form is being built waits for the build: a build left
@@ -801,6 +834,9 @@ impl Program {
             checking: None,
             swap_checks: options.swap_checks,
             checks: vec![],
+            running: vec![],
+            inside: None,
+            failed: None,
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
@@ -831,12 +867,7 @@ impl Program {
     fn take_builds(&mut self, wait: bool) {
         while let Some(p) = self.pending.take_if(|p| wait || p.thread.is_finished()) {
             let made = p.thread.join().unwrap_or_else(|panic| {
-                let why = panic
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_default();
-                Err(vec![invalid("the fused build", format!("panicked: {why}"))])
+                Err(vec![invalid("the fused build", format!("panicked: {}", panic_text(&*panic)))])
             });
             if p.knob_changes != self.knob_changes {
                 self.build_later(p.form, p.keys);
@@ -981,35 +1012,78 @@ impl Program {
         &self.build_failures
     }
 
-    /// Makes one frame and returns the system's outputs.
-    pub fn frame(&mut self, screen: Screen) -> Vec<(String, Image)> {
-        self.run(screen);
-        let outputs = self.outputs.clone();
-        outputs
-            .into_iter()
-            .filter_map(|(name, slot, show)| {
-                let show = show?;
-                self.bring_native(slot, screen);
-                let value = self.slots[slot].native.as_ref().expect("an output was not produced");
-                Some((name, show(value)))
-            })
-            .collect()
+    /// Makes one frame and returns the system's outputs, or why the frame failed.
+    pub fn frame(&mut self, screen: Screen) -> Result<Vec<(String, Image)>, Failure> {
+        self.contained(|p| {
+            p.run(screen);
+            let outputs = p.outputs.clone();
+            outputs
+                .into_iter()
+                .filter_map(|(name, slot, show)| {
+                    let show = show?;
+                    p.bring_native(slot, screen);
+                    let value = p.slots[slot].native.as_ref().expect("an output was not produced");
+                    Some((name, show(value)))
+                })
+                .collect()
+        })
     }
 
     /// Runs one frame and gives every output that has a stored form in it: its words and the
-    /// words of one element.
-    pub fn frame_stored(&mut self, screen: Screen) -> Vec<(String, Vec<u32>, usize)> {
-        self.run(screen);
-        let outputs = self.outputs.clone();
-        outputs
-            .into_iter()
-            .filter_map(|(name, slot, _)| {
-                let stored = self.plan.ports[slot].stored?;
-                self.bring_native(slot, screen);
-                let value = self.slots[slot].native.as_ref().expect("an output was not produced");
-                Some((name, (stored.upload)(value), stored.words))
-            })
-            .collect()
+    /// words of one element; or why the frame failed.
+    pub fn frame_stored(&mut self, screen: Screen) -> Result<Vec<(String, Vec<u32>, usize)>, Failure> {
+        self.contained(|p| {
+            p.run(screen);
+            let outputs = p.outputs.clone();
+            outputs
+                .into_iter()
+                .filter_map(|(name, slot, _)| {
+                    let stored = p.plan.ports[slot].stored?;
+                    p.bring_native(slot, screen);
+                    let value = p.slots[slot].native.as_ref().expect("an output was not produced");
+                    Some((name, (stored.upload)(value), stored.words))
+                })
+                .collect()
+        })
+    }
+
+    /// Why a frame failed, if one did: every later frame gives the same failure.
+    pub fn failure(&self) -> Option<&Failure> {
+        self.failed.as_ref()
+    }
+
+    /// Runs `frame` with a crash in it contained: it becomes this program's failure, naming
+    /// the calls running then (or the system), and the program lives on, failed.
+    fn contained<T>(&mut self, frame: impl FnOnce(&mut Self) -> T) -> Result<T, Failure> {
+        if let Some(f) = &self.failed {
+            return Err(f.clone());
+        }
+        self.running.clear();
+        self.inside = None;
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame(&mut *self)));
+        out.map_err(|panic| {
+            let running = self
+                .running
+                .iter()
+                .map(|&(n, f)| {
+                    let node = &self.plan.nodes[n];
+                    format!("{}.{}", node.id, node.decl.functions[f].name)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let at = match (self.inside, running.is_empty()) {
+                (Some(m), true) => self.plan.nodes[m].id.clone(),
+                (Some(m), false) => format!("{} (during {running})", self.plan.nodes[m].id),
+                (None, false) => running,
+                (None, true) => "the system".to_string(),
+            };
+            let failure = Failure {
+                at,
+                reason: format!("panicked: {}", panic_text(&*panic)),
+            };
+            self.failed = Some(failure.clone());
+            failure
+        })
     }
 
     /// Runs one frame: every function of the schedule.
@@ -1066,17 +1140,22 @@ impl Program {
                     }
                     i += 1;
                 }
+                self.running = calls.clone();
                 self.unit(e, &calls, screen, all);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 if let Some(&caller) = self.native_open.get(&(n, f)) {
+                    self.running = vec![(n, f)];
                     self.take_back(n);
                     self.native_call(n, f, caller, screen, all);
                 }
             } else if let [e] = self.exec[n][..] {
+                self.running = vec![(n, f)];
                 self.run_on(n, f, e, screen, all);
             } else {
+                self.running = vec![(n, f)];
                 self.split_call(n, f, screen);
             }
+            self.running.clear();
         }
     }
 
@@ -1375,7 +1454,9 @@ impl Program {
             .iter()
             .map(|(buf, w)| self.download(owner, buf, *w))
             .collect();
+        self.inside = Some(n);
         self.dynamic[n].take_words(words);
+        self.inside = None;
     }
 
     /// Makes the Rust value of `slot` from its stored form if only that is there.
@@ -1448,6 +1529,7 @@ impl Program {
     /// changed, or once where `e` owns its state.
     fn state_on(&mut self, e: usize, m: usize) {
         let owned = self.states[m].owner == Some(e);
+        self.inside = Some(m);
         let version = if owned {
             0
         } else {
@@ -1463,6 +1545,7 @@ impl Program {
                 .collect();
             copy.version = Some(version);
         }
+        self.inside = None;
     }
 
     /// Runs `calls` (functions of nodes, none open) on engine `e`, which holds words, as one
@@ -1591,7 +1674,9 @@ impl Program {
                         backend.download(buf, *words)
                     })
                 };
+                self.inside = Some(n);
                 let more = self.dynamic[n].grow(&mut read);
+                self.inside = None;
                 self.waits += waited;
                 if let Some(more) = more {
                     let backend = &self.engines[e].backend;
@@ -2879,7 +2964,7 @@ mod tests {
     /// The value of node `id`'s first output after one frame.
     fn run(text: &str, id: &str) -> u32 {
         let mut p = compile(text).unwrap_or_else(|e| panic!("{e:?}"));
-        p.frame(Screen { w: 1, h: 1 });
+        p.frame(Screen { w: 1, h: 1 }).unwrap();
         let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
         let slot = p.plan.nodes[n].slots[0];
         *p.slots[slot]

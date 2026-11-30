@@ -58,15 +58,16 @@ fn knobs() -> Result<Vec<(String, String, f64)>, String> {
 }
 
 /// Times `frame` after three unmeasured calls and prints the median and best per frame.
-fn time(what: &str, frames: usize, mut frame: impl FnMut()) {
-    (0..3).for_each(|_| frame());
-    let mut ms: Vec<f64> = (0..frames.max(1))
-        .map(|_| {
-            let t = Instant::now();
-            frame();
-            t.elapsed().as_secs_f64() * 1e3
-        })
-        .collect();
+fn time(what: &str, frames: usize, mut frame: impl FnMut() -> Result<(), String>) -> Result<(), String> {
+    for _ in 0..3 {
+        frame()?;
+    }
+    let mut ms = vec![];
+    for _ in 0..frames.max(1) {
+        let t = Instant::now();
+        frame()?;
+        ms.push(t.elapsed().as_secs_f64() * 1e3);
+    }
     ms.sort_by(f64::total_cmp);
     println!(
         "{what}: median {:.3} ms, best {:.3} ms over {} frames",
@@ -74,6 +75,7 @@ fn time(what: &str, frames: usize, mut frame: impl FnMut()) {
         ms[0],
         ms.len()
     );
+    Ok(())
 }
 
 fn frames(arg: Option<&String>) -> Result<usize, String> {
@@ -126,7 +128,7 @@ fn how(h: &EdgeHow) -> String {
 }
 
 fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
-    Ok(compile(path)?.1.frame(screen))
+    compile(path)?.1.frame(screen).map_err(|f| format!("{path}: {f}"))
 }
 
 /// Says why fused code could not be built, if it could not (the program runs on unfused).
@@ -200,9 +202,10 @@ fn run(args: &[String]) -> Result<(), String> {
             failures(&program);
             let mut waits = 0;
             time(&args[1], frames(args.get(3))?, || {
-                program.frame(s);
+                program.frame(s).map_err(|f| format!("{}: {f}", args[1]))?;
                 waits = program.waits();
-            });
+                Ok(())
+            })?;
             println!(
                 "  {waits} device waits per frame; calls: {}",
                 program.calls().join(" ")
@@ -236,13 +239,15 @@ fn run(args: &[String]) -> Result<(), String> {
                 "cpu" => time("yardstick cpu", n, || {
                     cpu_frame(&grid, Pose::default(), s, 1000.0, &mut colours);
                     image(s, &colours);
-                }),
+                    Ok(())
+                })?,
                 "gpu" => {
                     let g = GpuSpine::new(&grid, Pose::default(), s, 1000.0)?;
                     time("yardstick gpu", n, || {
                         g.frame(&mut colours);
                         image(s, &colours);
-                    });
+                        Ok(())
+                    })?;
                 }
                 "gpu-compute" => {
                     let g = GpuSpine::new(&grid, Pose::default(), s, 1000.0)?;

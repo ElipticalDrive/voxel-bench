@@ -35,7 +35,7 @@ fn frames(g: &Graph, count: usize) -> Vec<Image> {
         Err(e) => panic!("{e:?}"),
     };
     (0..count)
-        .map(|_| p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1)
+        .map(|_| p.frame(SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
         .collect()
 }
 

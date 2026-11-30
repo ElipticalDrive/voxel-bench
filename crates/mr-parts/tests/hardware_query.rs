@@ -42,7 +42,7 @@ fn frames(g: &Graph, screen: Screen, count: usize) -> Option<Vec<Image>> {
     };
     Some(
         (0..count)
-            .map(|_| p.frame(screen).into_iter().find(|(n, _)| n == "image").unwrap().1)
+            .map(|_| p.frame(screen).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
             .collect(),
     )
 }

@@ -157,7 +157,21 @@ impl Viewer {
                 self.error = Some(e);
             }
         }
-        let outputs = self.program.frame(self.screen);
+        // A failed frame is shown in the title; the window lives on with the last image.
+        let outputs = match self.program.frame(self.screen) {
+            Ok(outputs) => outputs,
+            Err(f) => {
+                let f = format!("failed: {f}");
+                if self.error.as_deref() != Some(&f) {
+                    eprintln!("{f}");
+                    if let Some((window, _)) = &self.window {
+                        window.set_title(&f);
+                    }
+                    self.error = Some(f);
+                }
+                return;
+            }
+        };
         self.output %= outputs.len().max(1);
         let Some((name, image)) = outputs.get(self.output) else {
             return;

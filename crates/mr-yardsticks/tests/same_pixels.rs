@@ -13,8 +13,8 @@ fn graph_image(name: &str, size: i32, screen: Screen) -> Image {
     let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
     let mut p = Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
     p.set_knob("world", "size", size as f64).unwrap();
-    p.frame(screen);
-    p.frame(screen)
+    p.frame(screen).unwrap();
+    p.frame(screen).unwrap()
         .into_iter()
         .find(|(n, _)| n == "image")
         .unwrap()

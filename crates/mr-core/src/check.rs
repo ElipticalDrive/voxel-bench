@@ -9,7 +9,6 @@
 //! of elements equal over sampled seeds and frames, never pass or fail.
 use std::any::TypeId;
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{
     Component, Library, Need, Options, Program, Role, Screen,
@@ -419,8 +418,9 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             return Err(refusals.first().cloned().unwrap_or_else(|| "no graph to try".into()));
         };
         for frame in 0..sampling.frames {
-            let outputs = catch_unwind(AssertUnwindSafe(|| p.frame_stored(sampling.screen)))
-                .map_err(|e| format!("seed {seed}, frame {frame}: a run failed: {}", panic_text(&e)))?;
+            let outputs = p
+                .frame_stored(sampling.screen)
+                .map_err(|f| format!("seed {seed}, frame {frame}: a run failed: {f}"))?;
             for (out, words, size) in &outputs {
                 let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == format!("{out}~reference")) else { continue };
                 let (a, b) = (words.chunks(*size), theirs.chunks(*size));
@@ -458,8 +458,4 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         }
     }
     Ok(ideal)
-}
-
-fn panic_text(e: &Box<dyn std::any::Any + Send>) -> String {
-    e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
 }
