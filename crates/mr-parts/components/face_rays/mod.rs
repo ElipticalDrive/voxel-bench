@@ -1,6 +1,8 @@
 //! The reference of faces seen through a camera: each pixel's camera ray met with every face
 //! of the set from its front, up to 1000 along it; the nearest kept, of equal t the first by
 //! the faces' shared order; a miss where none is met.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -50,5 +52,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

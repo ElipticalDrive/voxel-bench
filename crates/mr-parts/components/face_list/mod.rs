@@ -1,5 +1,7 @@
 //! The reference face set: the world's cells kept from its changes, and every side of a
 //! solid cell whose neighbour there is empty, found by looking at every cell.
+mod known;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -54,5 +56,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node::default()),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

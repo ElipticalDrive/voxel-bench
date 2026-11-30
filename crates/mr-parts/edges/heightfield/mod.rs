@@ -81,3 +81,37 @@ impl Element for Sample {
         Sample { at: [w[0] as i32, w[1] as i32], bottom: w[2] as i32, top: w[3] as i32, material: w[4], stray: w[5] }
     }
 }
+
+/// For known answers: a heightfield of given columns within given bounds.
+pub struct Given {
+    pub bounds: ([i32; 2], [i32; 2]),
+    pub columns: Vec<([i32; 2], Column)>,
+}
+
+impl Heightfield for Given {
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        self.bounds
+    }
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        self.columns.iter().find(|(at, _)| *at == [x, z]).map(|(_, c)| *c)
+    }
+}
+
+/// For known answers: (x, z) asked with the column expected there (`None`: none); the bounds
+/// must hold every column (they may be larger).
+pub fn answers(asked: Vec<([i32; 2], Option<Column>)>) -> mr_core::known::Expect {
+    mr_core::known::Expect::asked(move |h: &Value| {
+        let (lo, hi) = h.bounds();
+        let mut differ = vec![];
+        for &(at, want) in &asked {
+            let got = h.column(at[0], at[1]);
+            if got != want {
+                differ.push(format!("column {at:?}: {got:?}, expected {want:?}"));
+            }
+            if want.is_some() && !(0..2).all(|a| lo[a] <= at[a] && at[a] < hi[a]) {
+                differ.push(format!("column {at:?} outside the bounds {lo:?}..{hi:?}"));
+            }
+        }
+        differ
+    })
+}

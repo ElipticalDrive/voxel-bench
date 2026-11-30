@@ -2,6 +2,8 @@
 //! by looking at every cell of its (x, z) (lowest to highest, of the highest cell's material),
 //! the bounds by looking at every cell. Gives the heightfield and the volume it fills. Simple
 //! enough to trust.
+mod known;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -108,5 +110,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node(Arc::default())),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

@@ -122,3 +122,13 @@ impl Element for Sample {
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]
 }
+
+/// For known answers: the set expected, in any order, each face once.
+pub fn answers(mut want: Vec<Face>) -> mr_core::known::Expect {
+    want.sort_by_key(tie_key);
+    mr_core::known::Expect::asked(move |set: &Value| {
+        let mut got = set.to_vec();
+        got.sort_by_key(tie_key);
+        if got == want { vec![] } else { vec![format!("{got:?}, expected {want:?}")] }
+    })
+}

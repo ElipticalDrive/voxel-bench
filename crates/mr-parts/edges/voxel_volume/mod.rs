@@ -53,3 +53,37 @@ impl Element for Sample {
         Sample { cell: [w[0] as i32, w[1] as i32, w[2] as i32], material: w[3], stray: w[4] }
     }
 }
+
+/// For known answers: a volume of given cells within given bounds.
+pub struct Given {
+    pub bounds: ([i32; 3], [i32; 3]),
+    pub cells: Vec<([i32; 3], u16)>,
+}
+
+impl VoxelVolume for Given {
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        self.bounds
+    }
+    fn material(&self, cell: [i32; 3]) -> u16 {
+        self.cells.iter().find(|(c, _)| *c == cell).map_or(0, |(_, m)| *m)
+    }
+}
+
+/// For known answers: cells asked with the material expected of each; the bounds must hold
+/// every non-empty one (they may be larger).
+pub fn answers(asked: Vec<([i32; 3], u16)>) -> mr_core::known::Expect {
+    mr_core::known::Expect::asked(move |v: &Value| {
+        let (lo, hi) = v.bounds();
+        let mut differ = vec![];
+        for &(cell, want) in &asked {
+            let got = v.material(cell);
+            if got != want {
+                differ.push(format!("cell {cell:?}: material {got}, expected {want}"));
+            }
+            if want != 0 && !(0..3).all(|a| lo[a] <= cell[a] && cell[a] < hi[a]) {
+                differ.push(format!("cell {cell:?} outside the bounds {lo:?}..{hi:?}"));
+            }
+        }
+        differ
+    })
+}

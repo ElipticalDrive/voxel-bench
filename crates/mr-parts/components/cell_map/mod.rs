@@ -1,5 +1,7 @@
 //! The reference storage: every non-empty cell in an ordered map, its bounds found by looking
 //! at every cell. Simple enough to trust.
+mod known;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -77,5 +79,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node(Arc::default())),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

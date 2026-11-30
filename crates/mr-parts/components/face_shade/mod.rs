@@ -93,5 +93,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{colour}"))],
         role: mr_core::Role::Technique,
+        known: mr_core::known::none,
     }
 }

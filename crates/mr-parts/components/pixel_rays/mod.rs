@@ -1,5 +1,7 @@
 //! The reference of primary rays: each pixel's camera ray asked of the query, up to 1000
 //! along it; a miss where nothing is met.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -38,5 +40,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

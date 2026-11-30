@@ -106,6 +106,7 @@ impl Arrival {
             new: made_by_the_system,
             code: vec![],
             role: Role::Technique,
+            known: crate::known::none,
         }
     }
 

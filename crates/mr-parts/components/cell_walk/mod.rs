@@ -1,5 +1,7 @@
 //! The reference query over changes: the non-empty cells kept in (z, y, x) order, each ray
 //! through the edge type's shared reference walk (the nearest box along the ray).
+mod known;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -67,5 +69,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node::default()),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

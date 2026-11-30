@@ -1,5 +1,7 @@
 //! The reference of shading hits: a colour per material, scaled by the side the face looks
 //! to (up and none 1, sideways along x 0.8, along z 0.65, down 0.45); sky on a miss.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -54,5 +56,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

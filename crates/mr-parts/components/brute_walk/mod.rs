@@ -1,5 +1,7 @@
 //! A reference walk: tests the ray against every non-empty cell's box and keeps the nearest
 //! (the edge type's shared reference walk).
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -54,5 +56,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

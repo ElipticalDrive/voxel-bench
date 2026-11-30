@@ -302,6 +302,9 @@ pub struct Component {
     /// What the checks of components use it for, beyond rendering (every component may be
     /// used in any graph).
     pub role: Role,
+    /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
+    /// through them; others give [`crate::known::none`].
+    pub known: fn() -> Vec<crate::known::Known>,
 }
 
 /// What the checks of components ([`crate::check`]) use a component for. A component's type is
@@ -312,8 +315,8 @@ pub struct Component {
 pub enum Role {
     /// A technique: checked against its type's reference.
     Technique,
-    /// Its type's reference: written for clarity, trusted through tests with known answers;
-    /// it may also stand in for its outputs' types as an input of another check.
+    /// Its type's reference: written for clarity, trusted through its known answers
+    /// ([`Component::known`]) before anything is scored against it; it may also stand in for its outputs' types as an input of another check.
     Reference,
     /// Makes sampled values of its outputs' types for the checks: no input it needs; a knob
     /// `seed`, if declared, chooses the sample, and every frame may give new values.

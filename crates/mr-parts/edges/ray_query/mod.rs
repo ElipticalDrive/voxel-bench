@@ -95,3 +95,16 @@ pub type Value = Arc<dyn RayQuery + Send + Sync>;
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]
 }
+
+/// For known answers: rays asked with their `tmax` and the hit expected of each (`None`: none).
+pub fn answers(asked: Vec<(Ray, f32, Option<Hit>)>) -> mr_core::known::Expect {
+    mr_core::known::Expect::asked(move |q: &Value| {
+        asked
+            .iter()
+            .filter_map(|(ray, tmax, want)| {
+                let got = q.cast(ray, *tmax);
+                (got != *want).then(|| format!("{ray:?} up to {tmax}: {got:?}, expected {want:?}"))
+            })
+            .collect()
+    })
+}

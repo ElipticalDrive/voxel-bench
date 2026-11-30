@@ -1,0 +1,129 @@
+//! Known answers: tiny inputs written by hand, as values of a component's input edge types,
+//! with the outputs expected of it, derived by hand. A reference is trusted through them before
+//! anything is scored against it ([`crate::check`]); a new node type's reference arrives with
+//! its own. The node itself is run on them, alone, never a graph: made with its knobs'
+//! defaults, each frame every function called once in the dynamic form (those writing state
+//! first, otherwise in declared order; a screen function over the whole frame).
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::{Component, Io, Knobs, Screen, Value};
+
+/// One hand-checked case: frames run in order on one node.
+pub struct Known {
+    /// What the case exercises, for reports.
+    pub name: &'static str,
+    pub screen: Screen,
+    pub frames: Vec<Frame>,
+}
+
+/// One frame of a case: a value per input (`None`: not connected) and per output what is
+/// expected of it (`None`: not looked at in this frame).
+pub struct Frame {
+    pub inputs: Vec<Option<Value>>,
+    pub expect: Vec<Option<Expect>>,
+}
+
+/// What an output must be.
+pub enum Expect {
+    /// For a stored type: this value, word for word in the type's stored form.
+    Stored(Value),
+    /// For any type: questions put to the value, with their answers; gives what differed (a
+    /// type of open functions is known by what its functions answer; a type whose contract
+    /// leaves something free, such as a set's order, asks only what it fixes).
+    Asked(Questions),
+}
+
+/// Questions put to an output's value: what differed from their answers.
+pub type Questions = Box<dyn Fn(&Value) -> Vec<String>>;
+
+impl Expect {
+    /// A value of a stored type.
+    pub fn stored<T: Any + Send + Sync>(value: T) -> Expect {
+        Expect::Stored(Box::new(value))
+    }
+    /// Questions put to a value of carried type `T`.
+    pub fn asked<T: Any>(questions: impl Fn(&T) -> Vec<String> + 'static) -> Expect {
+        Expect::Asked(Box::new(move |v| match v.downcast_ref::<T>() {
+            Some(v) => questions(v),
+            None => vec![format!("the output is not a {}", std::any::type_name::<T>())],
+        }))
+    }
+}
+
+/// An input's value in a frame.
+pub fn given<T: Any + Send + Sync>(value: T) -> Option<Value> {
+    Some(Box::new(value))
+}
+
+/// For a component without known answers.
+pub fn none() -> Vec<Known> {
+    vec![]
+}
+
+/// Runs one case on a node of `c`: what differed from the expected outputs, or that the
+/// node failed, else nothing.
+pub fn run(c: &Component, known: &Known) -> Result<(), String> {
+    let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect() };
+    let mut order: Vec<usize> = (0..c.functions.len()).collect();
+    order.sort_by_key(|&f| !c.functions[f].writes_state());
+    let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(&knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
+    for (k, frame) in known.frames.iter().enumerate() {
+        let at = |what: String| format!("{}, frame {k}: {what}", known.name);
+        if frame.inputs.len() != c.inputs.len() || frame.expect.len() != c.outputs.len() {
+            return Err(at(format!("{} inputs and {} outputs given, the node has {} and {}", frame.inputs.len(), frame.expect.len(), c.inputs.len(), c.outputs.len())));
+        }
+        let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
+        for &f in &order {
+            let mut io = Io { inputs: frame.inputs.iter().map(Option::as_ref).collect(), outputs: (0..c.outputs.len()).map(|_| None).collect(), screen: known.screen, rows: [0, known.screen.h] };
+            catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| at(format!("`{}` panicked: {}", c.functions[f].name, said(&p))))?;
+            for (p, v) in io.outputs.into_iter().enumerate() {
+                if let Some(v) = v {
+                    if !c.functions[f].writes_output(p) {
+                        return Err(at(format!("`{}` wrote output {p}, which it does not declare", c.functions[f].name)));
+                    }
+                    outputs[p] = Some(v);
+                }
+            }
+        }
+        for (p, expect) in frame.expect.iter().enumerate() {
+            let Some(expect) = expect else { continue };
+            let port = &c.outputs[p];
+            let Some(got) = &outputs[p] else { return Err(at(format!("output `{}` was not written", port.name))) };
+            let differ = match expect {
+                Expect::Stored(want) => {
+                    let Some(stored) = port.stored else { return Err(at(format!("output `{}` has no stored form: ask it", port.name))) };
+                    let (a, b) = ((stored.upload)(got), (stored.upload)(want));
+                    let (a, b) = (a.chunks(stored.words), b.chunks(stored.words));
+                    let mut differ: Vec<String> = a.clone().zip(b.clone()).enumerate().filter(|(_, (x, y))| x != y).map(|(i, (x, y))| format!("element {i}: {x:?}, expected {y:?}")).collect();
+                    if a.len() != b.len() {
+                        differ.push(format!("{} elements, expected {}", a.len(), b.len()));
+                    }
+                    differ
+                }
+                Expect::Asked(questions) => catch_unwind(AssertUnwindSafe(|| questions(got))).map_err(|p| at(format!("asking `{}` panicked: {}", port.name, said(&p))))?,
+            };
+            if !differ.is_empty() {
+                return Err(at(format!("output `{}`: {}", port.name, differ.join("; "))));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs every known answer of `c`: how many passed, or why it is not trusted (it has none, or
+/// one failed).
+pub fn trust(c: &Component) -> Result<usize, String> {
+    let all = catch_unwind(c.known).map_err(|p| format!("giving its known answers panicked: {}", said(&p)))?;
+    if all.is_empty() {
+        return Err("no known answers".into());
+    }
+    for k in &all {
+        run(c, k).map_err(|e| format!("known answer failed: {e}"))?;
+    }
+    Ok(all.len())
+}
+
+fn said(p: &Box<dyn Any + Send>) -> String {
+    p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "a panic".into())
+}

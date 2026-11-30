@@ -137,3 +137,12 @@ impl Pinhole {
         floats.iter().chain([&self.half, &self.shift]).map(|f| f.to_bits()).collect()
     }
 }
+
+/// For known answers: a camera of given rays, one per pixel, row by row.
+pub struct Rays(pub Vec<Ray>);
+
+impl Camera for Rays {
+    fn ray(&self, px: [u32; 2], screen: Screen) -> Ray {
+        self.0[(px[1] * screen.w + px[0]) as usize]
+    }
+}

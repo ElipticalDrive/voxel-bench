@@ -3029,6 +3029,7 @@ mod tests {
             new: |_| Box::new(Num(0)),
             code: vec![],
             role: crate::Role::Technique,
+            known: crate::known::none,
         }
     }
 
@@ -3069,6 +3070,7 @@ mod tests {
             new: |_| Box::new(Sum),
             code: vec![],
             role: crate::Role::Technique,
+            known: crate::known::none,
         }
     }
 
@@ -3138,6 +3140,7 @@ mod tests {
             new: |_| Box::new(Halve),
             code: vec![],
             role: crate::Role::Technique,
+            known: crate::known::none,
         }
     }
 
@@ -3186,6 +3189,7 @@ mod tests {
             new,
             code: vec![],
             role: crate::Role::Technique,
+            known: crate::known::none,
         }
     }
 

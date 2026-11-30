@@ -109,5 +109,6 @@ pub fn component() -> Component {
         },
         code: vec![],
         role: mr_core::Role::Generator,
+        known: mr_core::known::none,
     }
 }

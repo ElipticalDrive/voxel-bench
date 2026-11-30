@@ -1,5 +1,7 @@
 //! The reference heightfield query: every cell of every column, in (z, y, x) order, through
 //! the edge type's shared reference walk (the nearest box along the ray).
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -43,5 +45,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

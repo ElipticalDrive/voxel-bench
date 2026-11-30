@@ -7,6 +7,7 @@ pub mod check;
 pub mod compile;
 pub mod graph;
 pub mod image;
+pub mod known;
 pub mod math;
 pub mod model;
 pub mod renderer;

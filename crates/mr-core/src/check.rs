@@ -6,7 +6,9 @@
 //! the reference both read; each stored output of the two is compared
 //! element by element, and each open output (or stored one whose type has a probe) is first
 //! turned into stored values by a probe of its type, placed with the node it probes. The result is a degree of ideal-ness: the share
-//! of elements equal over sampled seeds and frames, never pass or fail.
+//! of elements equal over sampled seeds and frames, never pass or fail. A reference is first
+//! trusted through its known answers ([`crate::known`]); one with none, or one failing, is
+//! untrusted, and nothing is scored against it.
 use std::any::TypeId;
 use std::collections::HashMap;
 
@@ -360,13 +362,18 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     Ok(all)
 }
 
-/// Checks component `name` against its type's reference at every placement its code offers.
+/// Checks component `name` against its type's reference at every placement its code offers,
+/// once the reference's known answers passed (else one score saying why it is untrusted).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     let Some(reference) = reference_of(lib, &c) else {
         return vec![Score { component: name.into(), reference: "-".into(), placement: "-".into(), outcome: Err("no reference of its type".into()) }];
     };
     let r = lib.component(reference).expect("listed");
+    // Nothing is scored against a reference before its known answers passed in this run.
+    if let Err(e) = crate::known::trust(&r) {
+        return vec![Score { component: name.into(), reference: reference.into(), placement: "-".into(), outcome: Err(format!("its reference is untrusted: {e}")) }];
+    }
     placements(lib, &c)
         .into_iter()
         .map(|place| Score {

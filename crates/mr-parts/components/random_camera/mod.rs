@@ -72,5 +72,6 @@ pub fn component() -> Component {
         },
         code: vec![("wgsl", PINHOLE_WGSL)],
         role: mr_core::Role::Generator,
+        known: mr_core::known::none,
     }
 }

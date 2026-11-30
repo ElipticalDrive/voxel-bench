@@ -1,6 +1,8 @@
 //! The reference of a heightfield seen through a camera: each pixel's camera ray through the
 //! shared reference walk over every cell of every column (in (z, y, x) order), up to 1000
 //! along it; a miss where nothing is met.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -41,5 +43,6 @@ pub fn component() -> Component {
         new: |_| Box::new(Node),
         code: vec![],
         role: mr_core::Role::Reference,
+        known: known::answers,
     }
 }

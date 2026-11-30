@@ -1,10 +1,95 @@
 //! Every technique of the library against its type's reference (`mr_core::check`), at every
-//! placement its code offers, on sampled inputs. Names no component: they are found by their
-//! types and roles.
+//! placement its code offers, on sampled inputs, once the reference passed its known answers
+//! (`mr_core::known`). Names no component: they are found by their types and roles.
 use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, check_all, reference_of};
+use mr_core::known::{Known, trust};
 use mr_core::{Component, Domain, DynNode, Io, Knobs, Library, Role};
+
+/// The library's references, found by role.
+fn references(lib: &Library) -> Vec<&'static str> {
+    lib.components.iter().filter(|(_, c)| c().role == Role::Reference).map(|(n, _)| *n).collect()
+}
+
+/// Every reference passes its hand-checked known answers; one with none is untrusted, a
+/// failure of the library.
+#[test]
+fn every_reference_passes_its_known_answers() {
+    let lib = mr_parts::library();
+    let names = references(&lib);
+    assert!(!names.is_empty());
+    let mut failed = vec![];
+    for name in names {
+        match trust(&lib.component(name).unwrap()) {
+            Ok(n) => println!("{name}: {n} known answers passed"),
+            Err(e) => failed.push(format!("{name} is untrusted: {e}")),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The reference whose known answers are planted wrong, and how.
+static WRONG: Mutex<Option<(&'static str, bool)>> = Mutex::new(None);
+
+/// The planted reference's known answers: with `rotate`, its own with each case's expected
+/// outputs moved to the next case (its inputs kept, frames paired in order as far as both
+/// go), so every case expects what another world gives; without, none.
+fn wrong_answers() -> Vec<Known> {
+    let (name, rotate) = WRONG.lock().unwrap().expect("a reference to plant answers in");
+    if !rotate {
+        return vec![];
+    }
+    let mut cases = (mr_parts::library().component(name).unwrap().known)();
+    let mut expects: Vec<Vec<_>> = cases.iter_mut().map(|k| k.frames.iter_mut().map(|f| std::mem::take(&mut f.expect)).collect()).collect();
+    expects.rotate_left(1);
+    for (k, expect) in cases.iter_mut().zip(expects) {
+        let n = k.frames.len().min(expect.len());
+        k.frames.truncate(n);
+        for (f, e) in k.frames.iter_mut().zip(expect) {
+            f.expect = e;
+        }
+    }
+    cases
+}
+
+fn wrong() -> Component {
+    let (name, _) = WRONG.lock().unwrap().expect("a reference to plant answers in");
+    Component { known: wrong_answers, ..mr_parts::library().component(name).unwrap() }
+}
+
+/// The order is enforced: each reference with its expected outputs planted wrong (another
+/// case's), or with no known answers, is untrusted, and nothing is scored against it: checking
+/// the reference itself, or a technique of its type, gives no score.
+#[test]
+fn an_untrusted_reference_scores_nothing() {
+    let lib = mr_parts::library();
+    for name in references(&lib) {
+        let r = lib.component(name).unwrap();
+        assert!((r.known)().len() >= 2, "{name}: two known answers at least, so that one can be planted in another");
+        let techniques: Vec<&str> = lib
+            .components
+            .iter()
+            .filter(|(_, c)| c().role == Role::Technique && reference_of(&lib, &c()) == Some(name))
+            .map(|(n, _)| *n)
+            .collect();
+        for rotate in [true, false] {
+            *WRONG.lock().unwrap() = Some((name, rotate));
+            let mut planted = lib.clone();
+            planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = wrong;
+            let e = trust(&planted.component(name).unwrap()).expect_err(&format!("{name}'s planted answers (rotated: {rotate}) passed"));
+            println!("{name} (rotated: {rotate}): {e}");
+            for c in std::iter::once(name).chain(techniques.iter().copied()) {
+                let scores = check(&planted, c, &Sampling::default());
+                assert!(
+                    scores.iter().all(|s| s.outcome.as_ref().is_err_and(|e| e.contains("untrusted"))),
+                    "{c} was scored against the untrusted {name}: {:?}",
+                    scores.iter().map(ToString::to_string).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
 
 /// Every technique with a reference of its type is scored at one placement at least (others
 /// refused only where a device cannot be opened); scores are printed, not graded.
@@ -31,8 +116,7 @@ fn every_technique_scores_against_its_reference() {
 #[test]
 fn references_match_themselves() {
     let lib = mr_parts::library();
-    let references: Vec<&str> =
-        lib.components.iter().filter(|(_, c)| c().role == Role::Reference).map(|(n, _)| *n).collect();
+    let references = references(&lib);
     assert!(!references.is_empty());
     for name in references {
         for s in check(&lib, name, &Sampling::default()) {
