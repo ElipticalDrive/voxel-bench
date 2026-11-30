@@ -21,32 +21,66 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
     g
 }
 
-/// Two frames of the image (the world arrives on the first).
-fn frames(g: &Graph) -> Vec<Image> {
-    let mut p = Program::compile(g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
-    (0..2).map(|_| p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1).collect()
+/// Two frames of the image (the world arrives on the first), or `None` where the graph's
+/// devices cannot be opened.
+fn frames(g: &Graph) -> Option<Vec<Image>> {
+    let mut p = match Program::compile(g, &mr_parts::library()) {
+        Ok(p) => p,
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            eprintln!("SKIPPED: {e:?}");
+            return None;
+        }
+        Err(e) => panic!("{e:?}"),
+    };
+    Some((0..2).map(|_| p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
 }
 
-/// The share of pixels equal to the reference, worst of both frames.
+/// The share of pixels of graph `name` equal to graph `against`, worst of both frames.
+fn share_of(name: &str, against: &str, knobs: &[(&str, &str, f64)]) -> Option<f64> {
+    let reference = frames(&set(&graph(against), knobs))?;
+    let images = frames(&set(&graph(name), knobs))?;
+    Some(images.iter().zip(&reference).map(|(a, b)| a.matching(b)).fold(1.0, f64::min))
+}
+
 fn share(knobs: &[(&str, &str, f64)]) -> f64 {
-    let reference = frames(&set(&graph("columns-reference.graph"), knobs));
-    let images = frames(&set(&graph("columns.graph"), knobs));
-    images.iter().zip(&reference).map(|(a, b)| a.matching(b)).fold(1.0, f64::min)
+    share_of("columns.graph", "columns-reference.graph", knobs).unwrap()
 }
 
 /// Level cameras (looking down and up by lens shift, high and low), both ways of treating
 /// tilted cameras: exactly the reference.
 #[test]
 fn level_columns_match_reference() {
+    level_columns_of("columns.graph");
+}
+
+/// The same with the march and shading on the GPU (skipped where `gpu` cannot be opened).
+#[test]
+fn level_columns_on_the_gpu_match_reference() {
+    level_columns_of("columns-gpu.graph");
+}
+
+fn level_columns_of(name: &str) {
     let views: [&[(&str, &str, f64)]; 2] =
         [&[], &[("cam", "x", 30.0), ("cam", "y", 2.5), ("cam", "z", -6.0), ("cam", "ty", 2.5), ("cam", "shift", 0.2)]];
     for (v, view) in views.iter().enumerate() {
         for tilt in [0.0, 1.0] {
             let knobs: Vec<_> = view.iter().copied().chain([("march", "tilt", tilt)]).collect();
-            let s = share(&knobs);
-            assert_eq!(s, 1.0, "view {v}, tilt {tilt}: {:.3} % equal", 100.0 * s);
+            let Some(s) = share_of(name, "columns-reference.graph", &knobs) else { return };
+            assert_eq!(s, 1.0, "{name}, view {v}, tilt {tilt}: {:.3} % equal", 100.0 * s);
         }
     }
+}
+
+/// A tilted camera projected on the GPU: the same image as on the CPU; refused in exact mode
+/// (a GPU call cannot stop): its columns are misses, so far from the reference.
+#[test]
+fn tilted_camera_on_the_gpu() {
+    let tilted = [("cam", "ty", 4.0), ("cam", "shift", 0.0)];
+    let projected: Vec<_> = tilted.iter().copied().chain([("march", "tilt", 1.0)]).collect();
+    let Some(s) = share_of("columns-gpu.graph", "columns.graph", &projected) else { return };
+    assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
+    let s = share_of("columns-gpu.graph", "columns-reference.graph", &tilted).unwrap();
+    assert!(s < 0.9, "exact: {:.3} % equal to the reference", 100.0 * s);
 }
 
 /// A camera looking down by turning (its screen columns converge): projected, the image is

@@ -27,7 +27,9 @@
 //!   on one index the nearest is kept, among equally near ones that of the lowest item; an
 //!   index nothing lands on holds the element's zero value. The function runs three times per
 //!   call (keeping the nearest distance, then the lowest item, then writing), so it must be
-//!   pure and scatter the same values each time.
+//!   pure and scatter the same values each time. From a function that declares it scatters
+//!   there uniquely (each index written by at most one call, once), it writes the value at
+//!   once and `distance` is ignored.
 //!
 //! A screen function `NAME` is `fn $self.NAME(px: vec2<u32>, screen: vec2<u32>, ...) -> E`:
 //! after the pixel and the frame size, one argument per input it reads at its own index (in
@@ -41,7 +43,9 @@
 //! pixels the item covers (`x0, y0, x1, y1`, the last two excluded) and
 //! `fn $self.NAME_at(i: u32, count: u32, screen: vec2<u32>, ..., px: vec2<u32>)` runs once per
 //! pixel covered, for every item in parallel (arguments as for `NAME`, then the pixel). The
-//! covers are computed first, then the items drawn over them.
+//! covers are computed first, then the items drawn over them. A grid function `NAME` (once
+//! per index of a grid the frame sizes) is `fn $self.NAME(i: u32, count: u32, screen:
+//! vec2<u32>)`: the index, the grid's size and the frame size; it scatters.
 //! A once function `NAME` is `fn $self.NAME()`, run by one invocation;
 //! it reads no stored input, writes state and emits. An open function has the name and
 //! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
@@ -86,12 +90,18 @@ struct Shader {
     raster: Option<[usize; 2]>,
 }
 
-/// The bindings of a scatter: the output grid (with its element's words) and those the back
-/// end fills itself: the pass number, the nearest distance and the lowest item per index.
+/// The bindings of a scatter: the output grid (with its element's words) and, with nearest
+/// wins, those the back end fills itself: the pass number, the nearest distance and the lowest
+/// item per index.
 #[derive(Clone, Copy)]
 struct Scatter {
     out: usize,
     words: usize,
+    nearest: Option<Nearest>,
+}
+
+#[derive(Clone, Copy)]
+struct Nearest {
     pass: usize,
     keys: usize,
     win: usize,
@@ -115,19 +125,20 @@ impl Backend for Wgsl {
             .writes
             .iter()
             .all(|w| matches!(w, Write::State | Write::Output { how: Out::Emit, .. }));
-        let scatter = matches!(decl.domain, Domain::Items { .. })
-            && matches!(decl.writes[..], [Write::Output { how: Out::Scatter(Combine::Nearest), .. }]);
-        if scatter && !decl.pure {
+        let indexed = matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. });
+        let scatter = indexed && matches!(decl.writes[..], [Write::Output { how: Out::Scatter(_), .. }]);
+        let nearest = matches!(decl.writes[..], [Write::Output { how: Out::Scatter(Combine::Nearest), .. }]);
+        if scatter && nearest && !decl.pure {
             return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
         }
-        let items = matches!(decl.domain, Domain::Items { .. }) && state_or_emit || scatter;
+        let items = indexed && state_or_emit || scatter;
         let reads_stored = decl
             .reads
             .iter()
             .any(|r| matches!(r, Read::Input { how, .. } if *how != Access::Calls));
         let once = decl.domain == Domain::Once && state_or_emit && !reads_stored;
         if !screen && !items && !once {
-            return Err("not yet in wgsl: only screen functions writing one value per pixel and reading no state, items functions writing state and emitting items or scattering with nearest wins, and once functions writing state and emitting with no stored input".into());
+            return Err("not yet in wgsl: only screen functions writing one value per pixel and reading no state, items and grid functions writing state and emitting items or scattering, and once functions writing state and emitting with no stored input".into());
         }
         let gathers = decl.reads.iter().any(|r| {
             matches!(r, Read::Input { input, how: Access::AtAny } if plan.nodes[n].bound[*input].is_some())
@@ -145,7 +156,7 @@ impl Backend for Wgsl {
             .enumerate()
             .map(|(i, b)| {
                 matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_))
-                    || scatter.is_some_and(|s| i == s.keys || i == s.win)
+                    || scatter.and_then(|s| s.nearest).is_some_and(|s| i == s.keys || i == s.win)
                     || raster.is_some_and(|r| i == r[0])
             })
             .collect();
@@ -243,11 +254,15 @@ impl Backend for Wgsl {
         let Some(s) = shader.scatter else {
             return go(binds.iter().enumerate().map(|(i, b)| b.map_or(sys_or(i), buffer)).collect());
         };
-        // A scatter: the grid emptied, then three passes (nearest distance, lowest item among
-        // the nearest, write) over fresh, zeroed words of the grid's size.
+        // A scatter: the grid emptied, then, unique, one pass, or, nearest wins, three passes
+        // (nearest distance, lowest item among the nearest, write) over fresh, zeroed words of
+        // the grid's size.
         let out = buffer(binds[s.out].expect("the grid is bound"));
         let len = (out.size() / 4) as usize / s.words;
         self.0.clear(out);
+        let Some(s) = s.nearest else {
+            return go(binds.iter().enumerate().map(|(i, b)| b.map_or(sys_or(i), buffer)).collect());
+        };
         let (keys, win) = (self.0.output(len), self.0.output(len));
         for pass in 0..3u32 {
             let pass_buf = self.0.upload(&[pass]);
@@ -505,6 +520,24 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     for w in &decl.writes {
         if let Write::Output {
             port,
+            how: Out::Scatter(Combine::Unique),
+        } = *w
+        {
+            let slot = node.slots[port];
+            let element = element(&ports[slot]);
+            let out = bind(Bind::Output(slot), &mut binds);
+            let words = ports[slot].stored.expect("placement checked").words;
+            scatter = Some(Scatter { out, words, nearest: None });
+            entry += &format!(
+                "@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{element}>;\n\
+                 var<private> sys_item: u32;\n\
+                 fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
+                 \x20   if (index < arrayLength(&sys_grid{port})) {{ sys_grid{port}[index] = e; }}\n\
+                 }}\n"
+            );
+        }
+        if let Write::Output {
+            port,
             how: Out::Scatter(Combine::Nearest),
         } = *w
         {
@@ -515,7 +548,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             let keys = bind(Bind::System, &mut binds);
             let win = bind(Bind::System, &mut binds);
             let words = ports[slot].stored.expect("placement checked").words;
-            scatter = Some(Scatter { out, words, pass, keys, win });
+            scatter = Some(Scatter { out, words, nearest: Some(Nearest { pass, keys, win }) });
             entry += &format!(
                 "@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{element}>;\n\
                  @group(0) @binding({pass}) var<storage, read> sys_pass: u32;\n\
@@ -550,7 +583,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
         return Ok((src, binds, None, None));
     }
-    let items = matches!(decl.domain, Domain::Items { .. });
+    let items = matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. });
     let raster = items
         && nodes[n].decl.code(API).is_some_and(|c| c.contains(&format!("$self.{}_cover", decl.name)));
     if raster {

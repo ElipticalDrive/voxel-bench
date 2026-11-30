@@ -48,11 +48,32 @@ impl VoxelVolume for Surface {
     }
 }
 
+/// The heightfield's functions in WGSL. Bindings: min x, min z, size x, size z; per column
+/// (x fastest) its bottom, top and material (0: none).
+const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 4>;
+@group(0) @binding($bind.1) var<storage, read_write> $self.columns: array<u32>;
+fn $self.bounds_min() -> vec2<i32> {
+    return vec2<i32>($self.box[0], $self.box[1]);
+}
+fn $self.bounds_max() -> vec2<i32> {
+    return vec2<i32>($self.box[0] + $self.box[2], $self.box[1] + $self.box[3]);
+}
+fn $self.column(x: i32, z: i32) -> Column {
+    let l = vec2<i32>(x, z) - $self.bounds_min();
+    if (any(l < vec2<i32>(0)) || l.x >= $self.box[2] || l.y >= $self.box[3]) { return Column(0, 0, 0u); }
+    let k = 3u * u32(l.y * $self.box[2] + l.x);
+    return Column(i32($self.columns[k]), i32($self.columns[k + 1u]), $self.columns[k + 2u]);
+}
+";
+
 #[derive(Default)]
 struct Node {
     /// Non-empty cells per (x, z), by height.
     cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
     surface: Arc<Surface>,
+    /// How many times the surface was rebuilt.
+    version: u64,
 }
 
 impl Node {
@@ -75,6 +96,7 @@ impl Node {
             }
         }
         self.surface = Arc::new(s);
+        self.version += 1;
     }
 }
 
@@ -104,16 +126,29 @@ impl DynNode for Node {
             _ => io.put::<voxel_volume::Value>(1, self.surface.clone()),
         }
     }
+    fn words_version(&self) -> u64 {
+        self.version
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let s = &self.surface;
+        let header = [s.min[0], s.min[1], s.size[0], s.size[1]].map(|v| v as u32).to_vec();
+        let columns = s
+            .columns
+            .iter()
+            .flat_map(|c| c.map_or([0; 3], |c| [c.bottom as u32, c.top as u32, c.material as u32]))
+            .collect();
+        vec![header, columns]
+    }
 }
 
 pub fn component() -> Component {
-    let open = |name, port| FnDecl {
+    let open = |name, port, apis| FnDecl {
         name,
         domain: Domain::Open,
         reads: vec![Read::State],
         writes: vec![Write::Output { port, how: Out::Callable }],
         pure: true,
-        apis: vec!["scalar"],
+        apis,
     };
     Component {
         doc: "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
@@ -129,10 +164,10 @@ pub fn component() -> Component {
                 pure: true,
                 apis: vec!["scalar"],
             },
-            open("heightfield", 0),
-            open("filled", 1),
+            open("heightfield", 0, vec!["scalar", "wgsl"]),
+            open("filled", 1, vec!["scalar"]),
         ],
         new: |_| Box::<Node>::default(),
-        code: vec![],
+        code: vec![("wgsl", WGSL)],
     }
 }

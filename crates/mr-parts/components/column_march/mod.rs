@@ -201,6 +201,190 @@ impl Node {
     }
 }
 
+/// The same in WGSL, one call per screen column. The column's pixels going each way along the
+/// ground line are walked in chunks of `$self.CHUNK` (a call's memory is fixed), each chunk with
+/// its own walk; a pixel's hit is the same as in one walk of all. A column refused in exact mode
+/// is written as misses (nothing can stop a GPU call).
+const WGSL: &str = "
+const $self.CHUNK: u32 = 32u;
+const $self.FAR: f32 = 1.0e30;
+fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> Hit {
+    let lo = vec3<f32>(f32(x), f32(col.bottom), f32(z));
+    let hi = vec3<f32>(f32(x) + 1.0, f32(col.top) + 1.0, f32(z) + 1.0);
+    var t0 = 0.0;
+    var t1 = tmax;
+    var axis = -1;
+    for (var a = 0; a < 3; a++) {
+        let o = r.origin[a];
+        let d = r.dir[a];
+        if (d == 0.0) {
+            if (o < lo[a] || o >= hi[a]) { return Hit(0.0, 0, 0, 0, 0, 0, 0, 0u); }
+            continue;
+        }
+        let ta = (lo[a] - o) / d;
+        let tb = (hi[a] - o) / d;
+        var near = tb;
+        var far = ta;
+        if (ta < tb) { near = ta; far = tb; }
+        if (near > t0) { t0 = near; axis = a; }
+        t1 = min(t1, far);
+    }
+    if (t0 > t1) { return Hit(0.0, 0, 0, 0, 0, 0, 0, 0u); }
+    var n = vec3<i32>(0);
+    var y = clamp(i32(floor(r.origin.y)), col.bottom, col.top);
+    if (axis >= 0) {
+        n[axis] = select(1, -1, r.dir[axis] > 0.0);
+        if (axis == 1) {
+            y = select(col.bottom, col.top, r.dir.y < 0.0);
+        } else {
+            y = clamp(i32(floor(r.origin.y + t0 * r.dir.y)), col.bottom, col.top);
+        }
+    }
+    return Hit(t0, x, y, z, n.x, n.y, n.z, col.material);
+}
+// The ray through pixel (c, y), projected into the plane through o0 along g if asked.
+fn $self.ray(c: u32, y: u32, screen: vec2<u32>, o0: vec3<f32>, g: vec2<f32>) -> Ray {
+    var r = $camera.ray(vec2<u32>(c, y), screen);
+    if ($knob.tilt >= 0.5) {
+        let n = vec2<f32>(-g.y, g.x);
+        let off = dot(r.origin.xz - o0.xz, n);
+        let along = dot(r.dir.xz, g);
+        r.origin.x -= off * n.x;
+        r.origin.z -= off * n.y;
+        let d = vec3<f32>(g.x * along, r.dir.y, g.y * along);
+        r.dir = d / sqrt(dot(d, d));
+    }
+    return r;
+}
+fn $self.hits(c: u32, count: u32, screen: vec2<u32>) {
+    let h = screen.y;
+    let tmax = f32($knob.tmax);
+    // The ground direction of the column's plane: that of its most horizontal ray.
+    var widest = vec3<f32>(0.0);
+    var flat = -1.0;
+    for (var y = 0u; y < h; y++) {
+        let d = $camera.ray(vec2<u32>(c, y), screen).dir;
+        let f = length(d.xz);
+        if (f >= flat) { flat = f; widest = d; }
+    }
+    var g = vec2<f32>(1.0, 0.0);
+    if (flat > 0.0) { g = widest.xz / flat; }
+    let n = vec2<f32>(-g.y, g.x);
+    let o0 = $camera.ray(vec2<u32>(c, 0u), screen).origin;
+    if ($knob.tilt < 0.5) {
+        let room = 1.0e-4 * (1.0 + abs(o0.x) + abs(o0.y) + abs(o0.z));
+        for (var y = 0u; y < h; y++) {
+            let r = $camera.ray(vec2<u32>(c, y), screen);
+            if (abs(dot(r.dir.xz, n)) > 1.0e-4 || abs(dot(r.origin.xz - o0.xz, n)) > room) {
+                for (var k = 0u; k < h; k++) {
+                    $scatter.hits(k * screen.x + c, 0.0, Hit(0.0, 0, 0, 0, 0, 0, 0, 0u));
+                }
+                return;
+            }
+        }
+    }
+    let bmin = $heightfield.bounds_min();
+    let bmax = $heightfield.bounds_max();
+    for (var way = 0u; way < 2u; way++) {
+        let gw = select(g, -g, way == 1u);
+        // Whether pixel y goes this way; where along the line the first of them starts.
+        var first = $self.FAR;
+        for (var y = 0u; y < h; y++) {
+            let r = $self.ray(c, y, screen, o0, g);
+            if ((dot(r.dir.xz, g) >= 0.0) == (way == 0u)) { first = min(first, dot(r.origin.xz - o0.xz, gw)); }
+        }
+        var next_y = 0u;
+        while (next_y < h) {
+            var rays: array<Ray, $self.CHUNK>;
+            var ys: array<u32, $self.CHUNK>;
+            var best: array<Hit, $self.CHUNK>;
+            var at: array<f32, $self.CHUNK>;
+            var live: array<bool, $self.CHUNK>;
+            var m = 0u;
+            while (next_y < h && m < $self.CHUNK) {
+                let r = $self.ray(c, next_y, screen, o0, g);
+                if ((dot(r.dir.xz, g) >= 0.0) == (way == 0u)) {
+                    rays[m] = r;
+                    ys[m] = next_y;
+                    best[m] = Hit(0.0, 0, 0, 0, 0, 0, 0, 0u);
+                    live[m] = true;
+                    m++;
+                }
+                next_y++;
+            }
+            var left = m;
+            // The part of the line over the heightfield's box (a cell of margin each side).
+            var a = first;
+            var b = $self.FAR;
+            var none = any(bmax <= bmin);
+            for (var k = 0; k < 2; k++) {
+                let l = f32(bmin[k]) - 1.0;
+                let hk = f32(bmax[k]) + 1.0;
+                let p = o0.xz[k];
+                if (gw[k] == 0.0) {
+                    if (p < l || p > hk) { none = true; }
+                    continue;
+                }
+                let ta = (l - p) / gw[k];
+                let tb = (hk - p) / gw[k];
+                a = max(a, min(ta, tb));
+                b = min(b, max(ta, tb));
+            }
+            if (a > b) { none = true; }
+            if (!none) {
+                let q = o0.xz + gw * a;
+                var cell = vec2<i32>(floor(q));
+                let step = select(vec2<i32>(-1), vec2<i32>(1), gw > vec2<f32>(0.0));
+                var next = vec2<f32>($self.FAR);
+                var delta = vec2<f32>($self.FAR);
+                for (var k = 0; k < 2; k++) {
+                    if (gw[k] != 0.0) {
+                        next[k] = a + (f32(cell[k]) + select(0.0, 1.0, gw[k] > 0.0) - q[k]) / gw[k];
+                        delta[k] = 1.0 / abs(gw[k]);
+                    }
+                }
+                var s = a;
+                while (s <= b && left > 0u) {
+                    // A hit more than two cells behind the line's entry here cannot be beaten.
+                    for (var k = 0u; k < m; k++) {
+                        if (live[k] && best[k].material != 0u && at[k] < s - 2.0) {
+                            $scatter.hits(ys[k] * screen.x + c, 0.0, best[k]);
+                            live[k] = false;
+                            left--;
+                        }
+                    }
+                    if (left == 0u) { break; }
+                    for (var dz = -1; dz <= 1; dz++) {
+                        for (var dx = -1; dx <= 1; dx++) {
+                            let x = cell.x + dx;
+                            let z = cell.y + dz;
+                            let col = $heightfield.column(x, z);
+                            if (col.material == 0u) { continue; }
+                            for (var k = 0u; k < m; k++) {
+                                if (!live[k]) { continue; }
+                                let hit = $self.meet(rays[k], x, z, col, tmax);
+                                if (hit.material != 0u && (best[k].material == 0u || hit.t < best[k].t)) {
+                                    best[k] = hit;
+                                    at[k] = dot(rays[k].origin.xz + hit.t * rays[k].dir.xz - o0.xz, gw);
+                                }
+                            }
+                        }
+                    }
+                    var axis = 1;
+                    if (next.x < next.y) { axis = 0; }
+                    s = next[axis];
+                    cell[axis] += step[axis];
+                    next[axis] += delta[axis];
+                }
+            }
+            for (var k = 0u; k < m; k++) {
+                if (live[k]) { $scatter.hits(ys[k] * screen.x + c, 0.0, best[k]); }
+            }
+        }
+    }
+}
+";
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
@@ -240,9 +424,9 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique) }],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5 }),
-        code: vec![],
+        code: vec![("wgsl", WGSL)],
     }
 }
