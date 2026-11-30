@@ -4,4 +4,4 @@
 # With it, two builds of unrelated changes measured within noise, and fps sat between the
 # unaligned builds' readings. A plain `RUSTFLAGS` environment variable replaces this.
 [build]
-rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=5"]
+rustflags = ["-C", "prefer-dynamic", "-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=5"]

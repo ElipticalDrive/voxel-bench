@@ -11,3 +11,7 @@ workspace = true
 mr-core.workspace = true
 pollster.workspace = true
 wgpu.workspace = true
+
+[lib]
+# A Rust dylib: generated builds link against this same compiled library and are loaded at run time.
+crate-type = ["dylib"]

@@ -265,7 +265,9 @@ needed so far.
   written, **except** where performance or another rule here makes it necessary.
 - **◇** To start, node functions are written in Rust and WGSL and our machinery generates the
   control around them, looking inside functions only when a measured gap demands it.
-- Builds are made for the user's machine and cached. **◇** A new build's ideal-ness is measured
+- Builds are made for the user's machine and cached. A build of native code is loaded into the running
+  program and replaces the dynamic form there, without a restart (user, 2026-11-29): the core and
+  the parts are themselves shared libraries, and the build is linked against those very files. **◇** A new build's ideal-ness is measured
   and shown before it replaces the old one.
 
 ### Kernels

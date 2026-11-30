@@ -6,3 +6,7 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[lib]
+# A Rust dylib: generated builds link against this same compiled library and are loaded at run time.
+crate-type = ["dylib"]
