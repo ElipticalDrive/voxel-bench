@@ -203,13 +203,17 @@ struct StateCopy {
 
 /// Where a node's state lives. With an owner (a back end holding words where its
 /// state-writing functions run), the owner's copy is the state: uploaded once, then replaced
-/// only when it grows. Without, the node itself holds it and copies follow its words.
+/// only when it grows; a copy on another back end holding words follows it through the host.
+/// Without, the node itself holds it and copies follow its words.
 #[derive(Default)]
 struct NodeState {
     owner: Option<usize>,
     copies: HashMap<usize, StateCopy>,
     /// With an owner: the owner's copy changed since the node last took its words back.
     stale: bool,
+    /// With an owner: how many times its state-writing functions ran there (the version the
+    /// copies on other back ends follow).
+    changes: u64,
 }
 
 /// An edge marked `iterated`, while compiling: the input it binds (node, input) and the slot
@@ -861,6 +865,7 @@ impl Program {
                 .then_some(exec[n][0]),
                 copies: HashMap::new(),
                 stale: false,
+                changes: 0,
             })
             .collect();
         let native_open = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
@@ -1793,8 +1798,29 @@ impl Program {
     }
 
     /// Makes node `m`'s state current as words on engine `e`: from its words when they
-    /// changed, or once where `e` owns its state.
+    /// changed, or once where `e` owns its state; where another engine owns it, from the
+    /// owner's copy through the host (one wait) whenever the owner's functions changed it
+    /// since.
     fn state_on(&mut self, e: usize, m: usize) {
+        if let Some(o) = self.states[m].owner
+            && o != e
+        {
+            self.state_on(o, m);
+            let version = self.states[m].changes;
+            if self.states[m].copies.get(&e).and_then(|c| c.version) == Some(version) {
+                return;
+            }
+            let from = self.states[m].copies[&o].buffers.clone();
+            let mut words: Vec<Vec<u32>> = from.iter().map(|_| vec![]).collect();
+            self.waits += 1;
+            let refs: Vec<(&Buf, usize)> = from.iter().map(|(b, w)| (b, *w)).collect();
+            self.engines[o].backend.read(&refs, &mut words);
+            let backend = &self.engines[e].backend;
+            let copy = self.states[m].copies.entry(e).or_default();
+            copy.buffers = words.iter().map(|w| (backend.upload(w), w.len())).collect();
+            copy.version = Some(version);
+            return;
+        }
         let owned = self.states[m].owner == Some(e);
         self.inside = Some(m);
         let version = if owned {
@@ -1825,6 +1851,15 @@ impl Program {
         for &(n, f) in calls {
             if self.plan.nodes[n].decl.functions[f].writes_state() && !writers.contains(&n) {
                 writers.push(n);
+            }
+        }
+        // Every state the unit binds made current here first, so none crosses from another
+        // engine (a wait) between its calls.
+        for &(n, f) in calls {
+            for b in self.built[&(n, f, e)].1.clone() {
+                if let Bind::State(m, _) = b {
+                    self.state_on(e, m);
+                }
             }
         }
         // A slot the unit reads as it holds a value already and writes (a value fed back to
@@ -1960,6 +1995,7 @@ impl Program {
             let mut grown = vec![];
             for &n in &writers {
                 self.states[n].stale = true;
+                self.states[n].changes += 1;
                 let mut waited = 0;
                 let backend = &self.engines[e].backend;
                 let copy = &self.states[n].copies[&e];
@@ -2375,26 +2411,22 @@ fn place(
             if native {
                 native_open.insert((n, f), e);
             }
-            // Called elsewhere than where its state lives: a native caller gets the state
-            // back as words when the node can take them.
+            // Called elsewhere than where its state lives: a caller holding words gets the
+            // owner's words through the host (see `Program::state_on`), a native caller gets
+            // them back as the node's state when the node can take them.
             if let Some(owner) = states[n].owner
                 && owner != e
-                && !(native && dynamic[n].takes_words())
+                && native
+                && !dynamic[n].takes_words()
             {
-                let reason = if native {
+                errors.push(invalid(
+                    plan.name(n, f),
                     format!(
                         "called in {}, its node's state lives in {}, and the node cannot take its words back",
                         engine.on(),
                         engines[owner].on()
-                    )
-                } else {
-                    format!(
-                        "not yet: called in {}, and its node's state lives in {}",
-                        engine.on(),
-                        engines[owner].on()
-                    )
-                };
-                errors.push(invalid(plan.name(n, f), reason));
+                    ),
+                ));
                 continue;
             }
         } else if !native {

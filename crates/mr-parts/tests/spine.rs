@@ -5,8 +5,11 @@
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
 use std::fs;
+use std::sync::OnceLock;
 
-use mr_core::{Builds, Graph, Image, Options, Program, Screen};
+use mr_core::{
+    ApiType, Builds, Component, Graph, Image, Library, Options, Program, Screen,
+};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 160, h: 100 };
@@ -22,8 +25,11 @@ fn frames(g: &Graph) -> Vec<Image> {
 }
 
 fn frames_with(g: &Graph, options: Options) -> Vec<Image> {
-    let mut p =
-        Program::compile_with(g, &mr_parts::library(), options).unwrap_or_else(|e| panic!("{e:?}"));
+    frames_in(&mr_parts::library(), g, options)
+}
+
+fn frames_in(lib: &Library, g: &Graph, options: Options) -> Vec<Image> {
+    let mut p = Program::compile_with(g, lib, options).unwrap_or_else(|e| panic!("{e:?}"));
     (0..2)
         .map(|_| {
             p.frame(SCREEN).unwrap()
@@ -53,13 +59,17 @@ fn assert_matches(g: &Graph, what: &str) {
 }
 
 fn assert_matches_with(g: &Graph, what: &str, options: Options) {
+    assert_matches_in(&mr_parts::library(), g, what, options);
+}
+
+fn assert_matches_in(lib: &Library, g: &Graph, what: &str, options: Options) {
     for (v, (view, reference)) in views(g)
         .iter()
         .zip(views(&graph("spine-reference.graph")))
         .enumerate()
     {
         let reference = frames(&reference);
-        for (f, image) in frames_with(view, options).iter().enumerate() {
+        for (f, image) in frames_in(lib, view, options).iter().enumerate() {
             let share = image.matching(&reference[f]);
             assert_eq!(
                 share,
@@ -191,7 +201,7 @@ fn every_placement_matches_reference() {
                             (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
                                 || e.reason.contains("has no stored form to cross")
                                 || e.reason.contains("cannot take its words back")
-                                || e.reason.starts_with("not yet"),
+                                || e.reason.starts_with("not yet in "),
                             "{name} on the GPU: {on_gpu:?}: {e}"
                         );
                     }
@@ -265,7 +275,7 @@ fn nodes_split_across_devices_match_reference() {
                                     && e.reason.ends_with("` code"))
                                 || e.reason.contains("has no stored form")
                                 || e.reason.contains("cannot take its words back")
-                                || e.reason.starts_with("not yet"),
+                                || e.reason.starts_with("not yet in "),
                             "{c} as store: {what:?}: {e}"
                         );
                     }
@@ -275,6 +285,181 @@ fn nodes_split_across_devices_match_reference() {
     }
     eprintln!("{valid} split placements valid and matching, {refused} refused");
     assert!(valid >= 4);
+}
+
+/// The API given twice, and the components of the library given twice (see [`twice`]).
+type MakeComponent = fn() -> Component;
+
+static TWICE: OnceLock<(&'static str, &'static str, Vec<MakeComponent>)> = OnceLock::new();
+
+/// Component `I` of the library, with the code it has for the API given twice as its code for
+/// the other name too.
+fn alias<const I: usize>() -> Component {
+    let (from, to, made) = TWICE.get().expect("set by twice");
+    let mut c = made[I]();
+    let code = |code: &mut Vec<(&'static str, &'static str)>| {
+        if let Some(&(_, x)) = code.iter().find(|(a, _)| a == from) {
+            code.push((to, x));
+        }
+    };
+    code(&mut c.code);
+    for f in &mut c.functions {
+        if f.apis.contains(from) {
+            f.apis.push(to);
+        }
+    }
+    for p in c.inputs.iter_mut().chain(&mut c.outputs) {
+        code(&mut p.code);
+        if let Some(stored) = &mut p.stored
+            && let Some(t) = stored.types.iter().find(|t| t.api == *from)
+        {
+            let mut types = stored.types.to_vec();
+            types.push(ApiType { api: to, ..*t });
+            stored.types = Box::leak(types.into_boxed_slice());
+        }
+    }
+    c
+}
+
+macro_rules! aliases {
+    ($($i:literal)*) => { [$(alias::<$i> as MakeComponent),*] };
+}
+const ALIASES: [MakeComponent; 64] = aliases!(
+    0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+    32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61
+    62 63
+);
+
+/// The library with its first API holding words given a second time under another name, every
+/// part's code for the one being its code for the other: a device it reaches then has two
+/// engines holding words. With that name.
+fn twice() -> (Library, &'static str) {
+    let mut lib = mr_parts::library();
+    let (from, decl) = lib
+        .apis
+        .iter()
+        .find(|(_, d)| !d.facts.native)
+        .map(|(n, d)| (*n, d.clone()))
+        .expect("an API holding words");
+    let to: &'static str = Box::leak(format!("{from}-again").into_boxed_str());
+    let (_, _, made) = TWICE.get_or_init(|| (from, to, lib.components.iter().map(|c| c.1).collect()));
+    assert!(made.len() <= ALIASES.len(), "more components than aliases");
+    for (i, c) in lib.components.iter_mut().enumerate() {
+        c.1 = ALIASES[i];
+    }
+    lib.apis.push((TWICE.get().unwrap().1, decl));
+    (lib, TWICE.get().unwrap().1)
+}
+
+/// The spine in a kernel on `gpu` with its API holding words given twice (two engines on that
+/// device), every node having code for it placed in either, the others in the default kernel,
+/// with every storage that fits: each valid placement matches the reference, an open function
+/// called in one engine reading its node's state written in the other (copied across through
+/// the host whenever it changed) among them; an invalid one may only lack code or a stored
+/// form. Skipped where `gpu` cannot be opened.
+#[test]
+fn every_placement_over_two_engines_holding_words_matches_reference() {
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &mr_parts::library()) {
+        assert!(
+            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            "{e:?}"
+        );
+        eprintln!("SKIPPED: {e:?}");
+        return;
+    }
+    let (lib, again) = twice();
+    let from = TWICE.get().unwrap().0;
+    let mut spine = graph("spine.graph");
+    spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    let (mut valid, mut across) = (0, 0);
+    for (c, _) in &lib.components {
+        let mut base = spine.clone();
+        base.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+        if Program::compile(&base, &lib).is_err() {
+            continue;
+        }
+        let held: Vec<bool> = base
+            .nodes
+            .iter()
+            .map(|n| {
+                let decl = lib.component(&n.component).unwrap();
+                decl.functions.iter().all(|f| f.apis.contains(&from))
+            })
+            .collect();
+        let movable: Vec<usize> = (0..held.len()).filter(|&i| held[i]).collect();
+        for mask in 0..1u32 << movable.len() {
+            let mut g = base.clone();
+            for (j, &i) in movable.iter().enumerate() {
+                let node = &mut g.nodes[i];
+                node.kernel = Some("gpu".into());
+                node.api = Some(if mask >> j & 1 == 1 { again } else { from }.into());
+            }
+            let what: Vec<String> = g
+                .nodes
+                .iter()
+                .map(|n| format!("{} ({}) in {:?}", n.id, n.component, n.api))
+                .collect();
+            match Program::compile(&g, &lib) {
+                Ok(_) => {
+                    valid += 1;
+                    // The rays call the walk, which calls the store's open function: it runs
+                    // where the rays run.
+                    let store = g.nodes.iter().find(|n| n.id == "store").unwrap();
+                    let prim = g.nodes.iter().find(|n| n.id == "prim").unwrap();
+                    if store.api.is_some() && prim.api.is_some() && store.api != prim.api {
+                        across += 1;
+                    }
+                    assert_matches_in(&lib, &g, &format!("{what:?}"), Options::default());
+                }
+                Err(errs) => {
+                    for e in errs {
+                        assert!(
+                            (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
+                                || e.reason.contains("has no stored form"),
+                            "{what:?}: {e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{valid} placements valid and matching, {across} with the store and the rays in different engines");
+    assert!(across >= 1);
+}
+
+/// The same with the world edited every frame after the first, the whole spine on `gpu` and the
+/// rays in the other engine (so the store's open function, called by the walk they call, runs
+/// there): the store's state, changed by each frame's edits, reaches them anew each frame, every frame matching the reference given the same edits. Skipped where
+/// `gpu` cannot be opened.
+#[test]
+fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
+    if Program::compile(&graph("spine-all-gpu.graph"), &mr_parts::library()).is_err() {
+        eprintln!("SKIPPED: `gpu` cannot be opened");
+        return;
+    }
+    let (lib, again) = twice();
+    let edited = |name: &str| {
+        let mut g = graph(name);
+        let world = g.nodes.iter_mut().find(|n| n.id == "world").unwrap();
+        world.knobs.push(("edits".into(), 24.0));
+        g
+    };
+    let mut g = edited("spine-all-gpu.graph");
+    let from = TWICE.get().unwrap().0;
+    for n in &mut g.nodes {
+        n.api = Some(if n.id == "prim" { again } else { from }.into());
+    }
+    let run = |g: &Graph, lib: &Library| {
+        let mut p = Program::compile(g, lib).unwrap_or_else(|e| panic!("{e:?}"));
+        (0..4)
+            .map(|_| p.frame(SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
+            .collect::<Vec<_>>()
+    };
+    let reference = run(&edited("spine-reference.graph"), &mr_parts::library());
+    assert!(reference[1].matching(&reference[3]) < 0.99, "the edits left the image as it was");
+    for (f, (a, b)) in run(&g, &lib).iter().zip(&reference).enumerate() {
+        assert_eq!(a.matching(b), 1.0, "frame {f}");
+    }
 }
 
 /// A node may choose its API; one no device of its kernel supports is refused for that alone.
