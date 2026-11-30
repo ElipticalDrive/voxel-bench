@@ -6,14 +6,16 @@
 //! the reference both read; each stored output of the two is compared
 //! element by element, and each open output (or stored one whose type has a probe) is first
 //! turned into stored values by a probe of its type, placed with the node it probes. The result is a degree of ideal-ness: the share
-//! of elements equal over sampled seeds and frames, never pass or fail. A reference is first
+//! of elements equal over sampled seeds and frames and, for the others, their differences in
+//! the type's own measure ([`crate::Element::MEASURE`]: kinds such as a wrong cell told apart
+//! from rounding steps, how many of each and how far), never pass or fail, no tolerance. A reference is first
 //! trusted through its known answers ([`crate::known`]); one with none, or one failing, is
 //! untrusted, and nothing is scored against it.
 use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    Component, Library, Need, Options, Program, Role, Screen,
+    Component, Difference, Library, Measure, Need, Options, Program, Role, Screen, Stored,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -51,10 +53,8 @@ pub struct Ideal {
     pub total: usize,
     /// Where the first difference was: output, seed, frame and element.
     pub first_difference: Option<String>,
-    /// Per output and word of its element: how many elements differed there, and the worst
-    /// difference, the words read as signed integers (for floats of one sign, in units in the
-    /// last place).
-    pub words: Vec<(String, Vec<(usize, u32)>)>,
+    /// Per output: how its elements compared.
+    pub outputs: Vec<Compared>,
     /// Only the open functions ran at the placement (the node could not be placed there
     /// whole); its other functions ran where the compiler put them.
     pub open_only: bool,
@@ -69,6 +69,135 @@ impl Ideal {
     }
 }
 
+/// The kind of difference of an element one side has and the other has not.
+pub const MISSING: &str = "missing";
+
+/// How one output's elements compared with the reference's, over every seed and frame: how
+/// many are equal, and the others' differences in the measure its type states. Elements whose
+/// words differ but which the measure finds no difference in count as equal; a type stating no
+/// measure is compared for equality only.
+#[derive(Clone, Debug)]
+pub struct Compared {
+    pub output: String,
+    measure: Option<Measure>,
+    words: usize,
+    pub equal: usize,
+    pub total: usize,
+    /// The differences found, per kind in the order first met.
+    pub kinds: Vec<Kind>,
+}
+
+/// The differences of one kind: how many elements differ so, and for a kind counted in steps
+/// how far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kind {
+    pub name: &'static str,
+    pub count: usize,
+    /// For a kind counted in steps, how many differ by a number of steps with `k` significant
+    /// bits, at index `k`: 0 steps, 1, 2 to 3, 4 to 7, and so on; empty for other kinds.
+    pub steps: Vec<usize>,
+    pub largest: Option<u64>,
+}
+
+impl Compared {
+    /// An output of the stored type `stored`, nothing compared yet.
+    pub fn new(output: &str, stored: &Stored) -> Compared {
+        Compared { output: output.into(), measure: stored.measure, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![] }
+    }
+
+    /// Whether its type states a measure.
+    pub fn measured(&self) -> bool {
+        self.measure.is_some()
+    }
+
+    /// The differences of kind `name` found, if any.
+    pub fn kind(&self, name: &str) -> Option<&Kind> {
+        self.kinds.iter().find(|k| k.name == name)
+    }
+
+    /// Compares one frame's elements, `ours` against `theirs`; gives the index of the first
+    /// that differs, if any.
+    pub fn add(&mut self, ours: &[u32], theirs: &[u32]) -> Option<usize> {
+        let (a, b) = (ours.chunks(self.words), theirs.chunks(self.words));
+        let (both, n) = (a.len().min(b.len()), a.len().max(b.len()));
+        let mut first = None;
+        let mut equal = 0;
+        for (i, (x, y)) in a.zip(b).enumerate() {
+            let differences = match self.measure {
+                _ if x == y => vec![],
+                Some(m) => m(x, y),
+                None => vec![Difference { kind: "unequal", steps: None }],
+            };
+            if differences.is_empty() {
+                equal += 1;
+                continue;
+            }
+            first.get_or_insert(i);
+            for d in differences {
+                self.note(d);
+            }
+        }
+        for i in both..n {
+            first.get_or_insert(i);
+            self.note(Difference { kind: MISSING, steps: None });
+        }
+        self.equal += equal;
+        self.total += n;
+        first
+    }
+
+    fn note(&mut self, d: Difference) {
+        let k = match self.kinds.iter().position(|k| k.name == d.kind) {
+            Some(k) => k,
+            None => {
+                self.kinds.push(Kind { name: d.kind, count: 0, steps: vec![], largest: None });
+                self.kinds.len() - 1
+            }
+        };
+        let kind = &mut self.kinds[k];
+        kind.count += 1;
+        if let Some(steps) = d.steps {
+            let bits = (u64::BITS - steps.leading_zeros()) as usize;
+            if kind.steps.len() <= bits {
+                kind.steps.resize(bits + 1, 0);
+            }
+            kind.steps[bits] += 1;
+            kind.largest = Some(kind.largest.map_or(steps, |l| l.max(steps)));
+        }
+    }
+}
+
+impl std::fmt::Display for Compared {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}: ", self.output)?;
+        if !self.measured() {
+            return write!(f, "equality only, {} of {} differ", self.total - self.equal, self.total);
+        }
+        if self.kinds.is_empty() {
+            return write!(f, "all {} equal", self.total);
+        }
+        let kinds: Vec<String> = self
+            .kinds
+            .iter()
+            .map(|k| {
+                let Some(largest) = k.largest else { return format!("{} {}", k.name, k.count) };
+                let by: Vec<String> = k
+                    .steps
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| **n > 0)
+                    .map(|(bits, n)| match bits {
+                        0 | 1 => format!("{n} by {bits}"),
+                        _ => format!("{n} by {}-{}", 1u64 << (bits - 1), (1u64 << bits) - 1),
+                    })
+                    .collect();
+                format!("{} {} ({} steps; largest {largest})", k.name, k.count, by.join(", "))
+            })
+            .collect();
+        write!(f, "{} of {} differ: {}", self.total - self.equal, self.total, kinds.join(", "))
+    }
+}
+
 impl std::fmt::Display for Score {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "{} vs {} ({}): ", self.component, self.reference, self.placement)?;
@@ -78,16 +207,8 @@ impl std::fmt::Display for Score {
                     write!(f, "open functions only, ")?;
                 }
                 write!(f, "{:.4} % ({} of {})", 100.0 * i.fraction(), i.equal, i.total)?;
-                for (out, words) in &i.words {
-                    let differ: Vec<String> = words
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (n, _))| *n > 0)
-                        .map(|(k, (n, worst))| format!("word {k}: {n} differ, worst {worst}"))
-                        .collect();
-                    if !differ.is_empty() {
-                        write!(f, "; {out}: {}", differ.join(", "))?;
-                    }
+                for c in i.outputs.iter().filter(|c| c.equal < c.total || !c.measured()) {
+                    write!(f, "; {c}")?;
                 }
                 if let Some(d) = &i.first_difference {
                     write!(f, "; first difference {d}")?;
@@ -430,39 +551,27 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             let outputs = p
                 .frame_stored(sampling.screen)
                 .map_err(|f| format!("seed {seed}, frame {frame}: a run failed: {f}"))?;
-            for (out, words, size) in &outputs {
+            for (out, words, stored) in &outputs {
                 let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == format!("{out}~reference")) else { continue };
-                let (a, b) = (words.chunks(*size), theirs.chunks(*size));
-                let n = a.len().max(b.len());
-                let at = match ideal.words.iter().position(|(o, _)| o == out) {
+                let at = match ideal.outputs.iter().position(|c| c.output == *out) {
                     Some(k) => k,
                     None => {
-                        ideal.words.push((out.clone(), vec![(0, 0); *size]));
-                        ideal.words.len() - 1
+                        ideal.outputs.push(Compared::new(out, stored));
+                        ideal.outputs.len() - 1
                     }
                 };
-                let mut equal = 0;
-                for (i, (x, y)) in a.zip(b).enumerate() {
-                    if x == y {
-                        equal += 1;
-                        continue;
-                    }
-                    if ideal.first_difference.is_none() {
-                        ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}, element {i}: {x:?} vs {y:?}"));
-                    }
-                    for (k, (p, q)) in x.iter().zip(y).enumerate() {
-                        if p != q {
-                            let w = &mut ideal.words[at].1[k];
-                            w.0 += 1;
-                            w.1 = w.1.max((*p as i32).abs_diff(*q as i32));
-                        }
-                    }
+                let c = &mut ideal.outputs[at];
+                let (equal, total) = (c.equal, c.total);
+                let first = c.add(words, theirs);
+                if let Some(i) = first
+                    && ideal.first_difference.is_none()
+                {
+                    let size = stored.words.max(1);
+                    let element = |w: &Vec<u32>| w.chunks(size).nth(i).map_or("none".into(), |e| format!("{e:?}"));
+                    ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}, element {i}: {} vs {}", element(words), element(theirs)));
                 }
-                if equal < n && ideal.first_difference.is_none() {
-                    ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}: {} elements vs {}", words.len() / size, theirs.len() / size));
-                }
-                ideal.equal += equal;
-                ideal.total += n;
+                ideal.equal += c.equal - equal;
+                ideal.total += c.total - total;
             }
         }
     }

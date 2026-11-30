@@ -2,7 +2,7 @@
 //! outside the bounds is empty.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Element, Port};
+use mr_core::{ApiType, Difference, Element, Port};
 
 pub trait VoxelVolume {
     /// A box holding every non-empty cell, perhaps larger (a tighter box only saves work):
@@ -52,6 +52,14 @@ impl Element for Sample {
     fn read(w: &[u32]) -> Self {
         Sample { cell: [w[0] as i32, w[1] as i32, w[2] as i32], material: w[3], stray: w[4] }
     }
+    /// Another cell asked, a wrong material, a stray told apart.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        [("wrong place", a.cell != b.cell), ("wrong material", a.material != b.material), ("stray", a.stray != b.stray)]
+            .into_iter()
+            .filter(|(_, differ)| *differ)
+            .map(|(kind, _)| Difference { kind, steps: None })
+            .collect()
+    });
 }
 
 /// For known answers: a volume of given cells within given bounds.

@@ -1201,9 +1201,9 @@ impl Program {
         })
     }
 
-    /// Runs one frame and gives every output that has a stored form in it: its words and the
-    /// words of one element; or why the frame failed.
-    pub fn frame_stored(&mut self, screen: Screen) -> Result<Vec<(String, Vec<u32>, usize)>, Failure> {
+    /// Runs one frame and gives every output that has a stored form in it: its words and its
+    /// type's stored form (words of one element, measure); or why the frame failed.
+    pub fn frame_stored(&mut self, screen: Screen) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
         self.feed_producers(screen);
         self.contained(|p| {
             p.run(screen);
@@ -1214,7 +1214,7 @@ impl Program {
                     let stored = p.plan.ports[slot].stored?;
                     p.bring_native(slot, screen);
                     let value = p.slots[slot].native.as_ref().expect("an output was not produced");
-                    Some((name, (stored.upload)(value), stored.words))
+                    Some((name, (stored.upload)(value), stored))
                 })
                 .collect()
         })
@@ -3090,6 +3090,7 @@ mod tests {
             upload,
             download,
             grid: None,
+            measure: None,
         })
     }
 

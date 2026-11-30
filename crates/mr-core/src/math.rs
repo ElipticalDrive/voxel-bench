@@ -47,6 +47,17 @@ impl Ray {
 /// A linear colour, nominally 0..1 per channel.
 pub type Rgb = [f32; 3];
 
+/// How many rounding steps apart two floats are: the representable floats between them, plus
+/// one (0 for the same bits; +0 and -0 are one step apart).
+pub fn rounding_steps(a: f32, b: f32) -> u64 {
+    // Floats in the order of their values as unsigned integers: negative ones flipped.
+    let ordered = |x: f32| {
+        let b = x.to_bits();
+        if b >> 31 == 1 { !b } else { b | 1 << 31 }
+    };
+    ordered(a).abs_diff(ordered(b)) as u64
+}
+
 /// The size of the frame being made: the domain of every screen-sized function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Screen {
@@ -74,4 +85,13 @@ impl crate::Element for Rgb {
     fn read(w: &[u32]) -> Self {
         [0, 1, 2].map(|i| f32::from_bits(w[i]))
     }
+    /// Per channel, its rounding steps.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<crate::Difference>> = Some(|a, b| {
+        ["red", "green", "blue"]
+            .into_iter()
+            .zip(a.iter().zip(b))
+            .filter(|(_, (x, y))| x.to_bits() != y.to_bits())
+            .map(|(kind, (x, y))| crate::Difference { kind, steps: Some(rounding_steps(*x, *y)) })
+            .collect()
+    });
 }

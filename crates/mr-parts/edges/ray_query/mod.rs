@@ -1,7 +1,7 @@
 //! A ray query: asked along a ray, answers with the first hit.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Element, Port, Ray};
+use mr_core::{ApiType, Difference, Element, Port, Ray, math::rounding_steps};
 
 /// Where a ray first meets the world. A hit's material is never 0 (empty): stored, a `Hit`
 /// with material 0 means nothing was hit ([`Hit::MISS`]).
@@ -44,6 +44,21 @@ impl Element for Hit {
             material: w[7] as u16,
         }
     }
+    /// A wrong cell (another cell or material, or a hit for a miss); else the normal entered,
+    /// and t in rounding steps.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        if a.cell != b.cell || a.material != b.material {
+            return vec![Difference { kind: "wrong cell", steps: None }];
+        }
+        let mut out = vec![];
+        if a.normal != b.normal {
+            out.push(Difference { kind: "normal", steps: None });
+        }
+        if a.t.to_bits() != b.t.to_bits() {
+            out.push(Difference { kind: "t", steps: Some(rounding_steps(a.t, b.t)) });
+        }
+        out
+    });
 }
 
 /// A port carrying a ray query.

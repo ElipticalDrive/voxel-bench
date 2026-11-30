@@ -2,7 +2,7 @@
 //! per column.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Element, Port};
+use mr_core::{ApiType, Difference, Element, Port};
 
 /// One column: the cells `bottom..=top` at its (x, z) are solid, all of `material` (never 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,15 @@ impl Element for Sample {
     fn read(w: &[u32]) -> Self {
         Sample { at: [w[0] as i32, w[1] as i32], bottom: w[2] as i32, top: w[3] as i32, material: w[4], stray: w[5] }
     }
+    /// Another place asked, a wrong column (bottom, top or material), a stray told apart.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        let column = |s: &Self| (s.bottom, s.top, s.material);
+        [("wrong place", a.at != b.at), ("wrong column", column(a) != column(b)), ("stray", a.stray != b.stray)]
+            .into_iter()
+            .filter(|(_, differ)| *differ)
+            .map(|(kind, _)| Difference { kind, steps: None })
+            .collect()
+    });
 }
 
 /// For known answers: a heightfield of given columns within given bounds.

@@ -3,7 +3,7 @@
 //! world can be seen (faces hidden behind others may be included); a face appears at most once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Element, Port, Screen, Stored};
+use mr_core::{ApiType, Difference, Element, Port, Screen, Stored, math::rounding_steps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Face {
@@ -56,7 +56,7 @@ const WGSL: &str = "struct Face { cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, n
 /// A port carrying faces; stored, one `Face` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, grid: None })
+    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, grid: None, measure: None })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {
@@ -117,6 +117,20 @@ impl Element for Sample {
             copies: w[8],
         }
     }
+    /// A wrong face (another face or material, or one found for none), else t in rounding
+    /// steps; and the copies held.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        let mut out = vec![];
+        if (a.cell, a.normal, a.material) != (b.cell, b.normal, b.material) {
+            out.push(Difference { kind: "wrong face", steps: None });
+        } else if a.t.to_bits() != b.t.to_bits() {
+            out.push(Difference { kind: "t", steps: Some(rounding_steps(a.t, b.t)) });
+        }
+        if a.copies != b.copies {
+            out.push(Difference { kind: "copies", steps: None });
+        }
+        out
+    });
 }
 
 pub fn observers() -> Vec<mr_core::Observer> {

@@ -46,6 +46,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         upload: upload::<T>,
         download: download::<T>,
         grid: Some(|s| s.w as usize * s.h as usize),
+        measure: mr_core::measure_of::<T>(),
     })
 }
 

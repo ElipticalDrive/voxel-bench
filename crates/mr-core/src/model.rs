@@ -114,6 +114,30 @@ pub trait Element: Sized + Send + Sync + 'static {
     fn write(&self, out: &mut Vec<u32>);
     /// As [`Element::write`]: `#[inline]`.
     fn read(words: &[u32]) -> Self;
+    /// The type's own measure of how two of its elements differ (see [`Difference`]), stated
+    /// with the type; `None`: compared for equality only.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = None;
+}
+
+/// One way two elements of a type differ, in the type's own measure: a kind the type names
+/// (a wrong cell, a channel of a colour) and, for a kind counted in steps (rounding steps of a
+/// float, see [`crate::math::rounding_steps`]), how many apart. No threshold goes with it:
+/// the check reports how many differ in each kind and how far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Difference {
+    pub kind: &'static str,
+    pub steps: Option<u64>,
+}
+
+/// A stored type's measure over two elements' words: their differences, empty when equal.
+pub type Measure = fn(&[u32], &[u32]) -> Vec<Difference>;
+
+/// The [`Measure`] of an [`Element`] type that states one, for its stored form.
+pub fn measure_of<T: Element>() -> Option<Measure> {
+    fn words<T: Element>(a: &[u32], b: &[u32]) -> Vec<Difference> {
+        T::MEASURE.map_or(vec![], |m| m(&T::read(a), &T::read(b)))
+    }
+    T::MEASURE.map(|_| words::<T> as Measure)
 }
 
 /// A stored type: values as an array of one element of `words` words per index, written once
@@ -133,6 +157,9 @@ pub struct Stored {
     /// For a type a function may scatter into ([`Out::Scatter`]): the number of elements its
     /// grid holds for a frame of this size. `None`: not a grid.
     pub grid: Option<fn(Screen) -> usize>,
+    /// The type's own measure of difference between two elements; `None`: compared for
+    /// equality only.
+    pub measure: Option<Measure>,
 }
 
 impl Stored {

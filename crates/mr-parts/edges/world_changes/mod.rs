@@ -20,7 +20,7 @@ const WGSL: &str = "struct Change { cx: i32, cy: i32, cz: i32, material: u32 }\n
 /// A port carrying world changes; stored, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, grid: None })
+    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, grid: None, measure: None })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

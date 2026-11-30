@@ -20,8 +20,8 @@ pub use graph::Graph;
 pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};
 pub use model::{
-    Access, ApiType, AsAny, Combine, Component, Domain, DynNode, Element, FnDecl, Group, Io,
-    KnobDecl, Knobs, Library, Need, Observer, Out, Port, Read, Role, Stored, Value, Write,
+    Access, ApiType, AsAny, Combine, Component, Difference, Domain, DynNode, Element, FnDecl, Group, Io,
+    KnobDecl, Knobs, Library, Measure, Need, Observer, Out, Port, Read, Role, Stored, Value, Write, measure_of,
 };
 pub use renderer::{Isolated, Knob, Renderer, Reply, Shot};
 pub use worker::Worker;

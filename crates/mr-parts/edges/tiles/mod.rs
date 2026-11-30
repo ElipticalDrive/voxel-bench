@@ -26,7 +26,7 @@ const WGSL: &str = "struct Tile { x0: u32, y0: u32, x1: u32, y1: u32 }\n";
 /// A port carrying tiles; stored, one `Tile` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Tile", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, grid: None })
+    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, grid: None, measure: None })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {
