@@ -1,0 +1,148 @@
+//! Messages over a connection: what the system sends between processes (or, later, through
+//! anything that carries bytes) is put into a message field by field and sent with its
+//! length; the other side takes the fields out in the same order. Little-endian; names no
+//! type of the library: a value goes as the words of its stored form.
+use std::io::{self, Read, Write};
+
+/// A message being written.
+#[derive(Default)]
+pub struct Out {
+    bytes: Vec<u8>,
+}
+
+impl Out {
+    pub fn new() -> Out {
+        Out::default()
+    }
+
+    pub fn u32(mut self, v: u32) -> Out {
+        self.bytes.extend(v.to_le_bytes());
+        self
+    }
+
+    pub fn u64(mut self, v: u64) -> Out {
+        self.bytes.extend(v.to_le_bytes());
+        self
+    }
+
+    pub fn f64(self, v: f64) -> Out {
+        self.u64(v.to_bits())
+    }
+
+    pub fn bytes(mut self, v: &[u8]) -> Out {
+        self = self.u64(v.len() as u64);
+        self.bytes.extend(v);
+        self
+    }
+
+    pub fn str(self, v: &str) -> Out {
+        self.bytes(v.as_bytes())
+    }
+
+    /// Words, such as a stored form's.
+    pub fn words(mut self, v: &[u32]) -> Out {
+        self = self.u64(v.len() as u64);
+        self.bytes.extend(v.iter().flat_map(|w| w.to_le_bytes()));
+        self
+    }
+
+    /// Sends the message: its length, then its bytes.
+    pub fn send(&self, to: &mut impl Write) -> io::Result<()> {
+        to.write_all(&(self.bytes.len() as u64).to_le_bytes())?;
+        to.write_all(&self.bytes)?;
+        to.flush()
+    }
+}
+
+/// A message received, its fields taken out in the order they were put in.
+pub struct In {
+    bytes: Vec<u8>,
+    at: usize,
+}
+
+fn malformed(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("malformed message: {what}"))
+}
+
+impl In {
+    /// Waits for the next message.
+    pub fn receive(from: &mut impl Read) -> io::Result<In> {
+        let mut len = [0; 8];
+        from.read_exact(&mut len)?;
+        let len = usize::try_from(u64::from_le_bytes(len)).map_err(|_| malformed("its length"))?;
+        let mut bytes = vec![];
+        from.take(len as u64).read_to_end(&mut bytes)?;
+        if bytes.len() != len {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(In { bytes, at: 0 })
+    }
+
+    fn take(&mut self, n: usize) -> io::Result<&[u8]> {
+        let end = self.at.checked_add(n).filter(|&e| e <= self.bytes.len());
+        let end = end.ok_or_else(|| malformed("it ended early"))?;
+        let taken = &self.bytes[self.at..end];
+        self.at = end;
+        Ok(taken)
+    }
+
+    pub fn u32(&mut self) -> io::Result<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    pub fn u64(&mut self) -> io::Result<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    pub fn f64(&mut self) -> io::Result<f64> {
+        Ok(f64::from_bits(self.u64()?))
+    }
+
+    fn len(&mut self, size: usize) -> io::Result<usize> {
+        let n = usize::try_from(self.u64()?).map_err(|_| malformed("a length"))?;
+        n.checked_mul(size).ok_or_else(|| malformed("a length"))
+    }
+
+    pub fn bytes(&mut self) -> io::Result<Vec<u8>> {
+        let n = self.len(1)?;
+        Ok(self.take(n)?.to_vec())
+    }
+
+    pub fn str(&mut self) -> io::Result<String> {
+        String::from_utf8(self.bytes()?).map_err(|_| malformed("a string"))
+    }
+
+    pub fn words(&mut self) -> io::Result<Vec<u32>> {
+        let n = self.len(4)?;
+        Ok(self
+            .take(n)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&w| u32::from_le_bytes(w))
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fields_come_out_as_put_in() {
+        let mut line = vec![];
+        let out = Out::new().u32(7).f64(-0.5).str("é").words(&[1, u32::MAX]).bytes(&[9]);
+        out.send(&mut line).unwrap();
+        Out::new().u64(3).send(&mut line).unwrap();
+        let mut from = &line[..];
+        let mut m = In::receive(&mut from).unwrap();
+        assert_eq!(m.u32().unwrap(), 7);
+        assert_eq!(m.f64().unwrap(), -0.5);
+        assert_eq!(m.str().unwrap(), "é");
+        assert_eq!(m.words().unwrap(), [1, u32::MAX]);
+        assert_eq!(m.bytes().unwrap(), [9]);
+        assert!(m.u32().is_err(), "past its end");
+        assert_eq!(In::receive(&mut from).unwrap().u64().unwrap(), 3);
+        assert!(In::receive(&mut from).is_err(), "no more");
+    }
+}

@@ -4,7 +4,8 @@
 //! The pose is the knobs `x y z` (eye) and `tx ty tz` (a point looked at) of one node per graph:
 //! the node named (after the size on the command line), or else the only node whose component
 //! has all six. They are set live ([`Program::set_knob`]) before each frame; nothing else
-//! about the node is known. Each graph runs in a [`Renderer`] (a thread of its own), all flown
+//! about the node is known. Each graph runs in a renderer isolated by a thread of its own or a
+//! worker process ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
 //! when its output is, the others going on.
 use std::{
@@ -14,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, Image, Library, Renderer, Reply, Screen};
+use mr_core::{Graph, Image, Isolated, Library, Reply, Screen, Shot};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -106,13 +107,9 @@ impl Pose {
     }
 }
 
-/// What a renderer gives for one frame: the outputs or its failure, a knob refused, the
-/// device waits the frame took.
-type Shot = (Result<Vec<(String, Image)>, Failure>, Option<String>, usize);
-
 /// One graph flown: its renderer, the node posed, the frame asked for and the last given.
 struct View {
-    renderer: Renderer,
+    renderer: Box<dyn Isolated>,
     node: String,
     asked: Option<Reply<Shot>>,
     outputs: Vec<(String, Image)>,
@@ -191,10 +188,10 @@ impl Viewer {
         for (v, view) in self.views.iter_mut().enumerate() {
             if let Some(answer) = view.asked.as_ref().and_then(Reply::ready) {
                 view.asked = None;
-                match answer.and_then(|(frame, refused, waits)| {
-                    view.waits = waits;
-                    view.error = refused;
-                    frame
+                match answer.and_then(|shot| {
+                    view.waits = shot.waits;
+                    view.error = shot.refused.last().cloned();
+                    shot.outputs
                 }) {
                     Ok(outputs) => {
                         view.outputs = outputs;
@@ -211,16 +208,8 @@ impl Viewer {
             }
             if view.asked.is_none() && !view.failed {
                 let node = view.node.clone();
-                view.asked = Some(view.renderer.ask(move |program| {
-                    let mut refused = None;
-                    for (k, v) in POSE.iter().zip(knobs) {
-                        if let Err(e) = program.set_knob(&node, k, v) {
-                            refused = Some(e);
-                        }
-                    }
-                    let frame = program.frame(screen);
-                    (frame, refused, program.waits())
-                }));
+                let knobs = POSE.iter().zip(knobs).map(|(k, v)| (node.clone(), k.to_string(), v));
+                view.asked = Some(view.renderer.shoot(knobs.collect(), Some(screen)));
             }
         }
         fresh
@@ -398,7 +387,7 @@ impl ApplicationHandler for Viewer {
 
 /// Opens a window flying each graph's renderer at `screen`, flying node `fly` or each graph's
 /// only posed node; returns when it is closed.
-pub fn fly(flown: Vec<(Graph, Renderer)>, screen: Screen, fly: Option<&str>) -> Result<(), String> {
+pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&str>) -> Result<(), String> {
     let lib = mr_parts::library();
     let mut views = vec![];
     let mut pose = None;
@@ -421,7 +410,7 @@ pub fn fly(flown: Vec<(Graph, Renderer)>, screen: Screen, fly: Option<&str>) -> 
     let pose = pose.ok_or("no graph to fly")?;
     // Made before the window opens: a graph that cannot be is said at once, and when none
     // can be, there is nothing to fly.
-    let made: Vec<_> = views.iter().map(|v| v.renderer.ask(|_| ())).collect();
+    let made: Vec<_> = views.iter().map(|v| v.renderer.shoot(vec![], None)).collect();
     for (view, made) in views.iter_mut().zip(made) {
         if let Err(f) = made.wait() {
             let f = format!("{}: {f}", view.renderer.name());

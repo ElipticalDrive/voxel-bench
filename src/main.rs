@@ -3,7 +3,7 @@ mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use mr_core::{Builds, EdgeHow, Graph, Image, Options, Program, Renderer, Screen};
+use mr_core::{Builds, EdgeHow, Graph, Image, Isolated, Options, Program, Renderer, Screen, Worker, worker};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
@@ -28,11 +28,36 @@ const USAGE: &str = "usage:
                                                run at once unfused, fused code swapped in when built;
                                                `time` always waits for it before timing)
   --swap-checks=N (anywhere)                   frames on which fused code is compared with the
-                                               unfused before it replaces it (default 1; 0: none)";
+                                               unfused before it replaces it (default 1; 0: none)
+  --process (anywhere)                         run and fly: each graph in a worker process of its
+                                               own instead of a thread (survives any crash there,
+                                               an abort or a segfault too; costs the world made
+                                               again there and every frame sent over a local
+                                               connection)";
 
 /// Whether `--unfused` was given.
 fn unfused() -> bool {
     std::env::args().any(|a| a == "--unfused")
+}
+
+/// Whether `--process` was given.
+fn process() -> bool {
+    std::env::args().any(|a| a == "--process")
+}
+
+/// A renderer of the graph at `path`, isolated by a worker process (`--process`: this program
+/// run again as `worker GRAPH` with the same options and knobs) or by a thread.
+fn isolated(path: &str) -> Result<Box<dyn Isolated>, String> {
+    if !process() {
+        let p = path.to_string();
+        return Ok(Box::new(Renderer::start(path, move || compile(&p).map(|(_, program)| program))));
+    }
+    let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+    let mut command = std::process::Command::new(me);
+    command.arg("worker").arg(path).stdout(std::process::Stdio::null());
+    // The options and knobs given here, for the worker's compilation.
+    command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process"));
+    Ok(Box::new(Worker::start(path, command)))
 }
 
 /// Whether `--wait-builds` was given.
@@ -218,28 +243,20 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
                 Ok(())
             };
-            if let [path] = paths {
+            if let ([path], false) = (paths, process()) {
                 saved(out, frame(path, s)?)?;
                 return Ok(());
             }
-            // Side by side: every renderer started (compiling on its own thread) before any
-            // is waited for.
-            let renderers: Vec<Renderer> = paths
-                .iter()
-                .map(|p| {
-                    let path = p.clone();
-                    Renderer::start(p, move || compile(&path).map(|(_, program)| program))
-                })
-                .collect();
-            let replies: Vec<_> = renderers
-                .iter()
-                .map(|r| r.ask(move |p| p.frame(s)))
-                .collect();
+            // Side by side (or one in a worker process): every renderer started (compiling on
+            // its own thread or in its own process) before any is waited for.
+            let renderers = paths.iter().map(|p| isolated(p)).collect::<Result<Vec<_>, _>>()?;
+            let replies: Vec<_> = renderers.iter().map(|r| r.shoot(vec![], Some(s))).collect();
             let mut failed = vec![];
+            let one = paths.len() == 1;
             for ((r, reply), stem) in renderers.iter().zip(replies).zip(stems(paths)) {
-                match reply.wait().and_then(|frame| frame) {
+                match reply.wait().and_then(|shot| shot.outputs) {
                     Ok(outputs) => {
-                        let dir = out.join(stem);
+                        let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                         saved(&dir, outputs)?;
                     }
@@ -252,6 +269,11 @@ fn run(args: &[String]) -> Result<(), String> {
             if !failed.is_empty() {
                 return Err(format!("failed: {}", failed.join(", ")));
             }
+        }
+        // This program run as a worker process (`--process`): serves the graph's renderer.
+        Some("worker") if args.len() == 2 && worker::asked_to_serve() => {
+            let path = args[1].clone();
+            worker::serve(move || compile(&path).map(|(_, program)| program))?;
         }
         Some("show") if args.len() >= 2 => {
             let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
@@ -280,10 +302,7 @@ fn run(args: &[String]) -> Result<(), String> {
             for path in paths {
                 let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
                 let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-                let p = path.clone();
-                let renderer =
-                    Renderer::start(path, move || compile(&p).map(|(_, program)| program));
-                flown.push((graph, renderer));
+                flown.push((graph, isolated(path)?));
             }
             eprintln!("{}", window::KEYS);
             window::fly(
