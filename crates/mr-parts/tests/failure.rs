@@ -1,7 +1,8 @@
 //! Failure is defined: every kind of failure, injected, is shown and leaves the program (or
 //! its caller) running. A crash injected into any node of a graph, on the CPU and on the GPU,
-//! fails that frame naming the node; the program lives on, giving the same failure for every
-//! later frame, and the graph compiled again runs. Code that does not build is refused at
+//! fails that frame naming the node (a panic reads `panicked: ...`, a native refusal by
+//! `mr_core::refuse` reads `refused: ...` and prints nothing); the program lives on, giving
+//! the same failure for every later frame, and the graph compiled again runs. Code that does not build is refused at
 //! compilation, or, built in the background for the fused form, shown while the dynamic form
 //! runs on. Through a wrapped API: a fused build that fails or panics, a crash in the
 //! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
@@ -35,12 +36,17 @@ fn graph(name: &str) -> Graph {
 static WRAPPED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
 /// Set: the wrapped node crashes the next time the system calls into it.
 static ARMED: AtomicBool = AtomicBool::new(false);
+/// Set: armed, the wrapped node refuses (`mr_core::refuse`) instead of panicking.
+static REFUSES: AtomicBool = AtomicBool::new(false);
 /// Whether it did.
 static CRASHED: AtomicBool = AtomicBool::new(false);
 
 fn crash_if_armed() {
     if ARMED.load(Ordering::SeqCst) {
         CRASHED.store(true, Ordering::SeqCst);
+        if REFUSES.load(Ordering::SeqCst) {
+            mr_core::refuse("injected refusal");
+        }
         panic!("injected crash");
     }
 }
@@ -118,30 +124,47 @@ fn a_crash_in_any_node_leaves_the_program_running() {
             lib.components.push(("crashing", crashing));
             let mut with = g.clone();
             with.nodes[i].component = "crashing".into();
-            let Some(mut p) = compile(&with, &lib) else { return };
-            ARMED.store(false, Ordering::SeqCst);
-            p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {}: unarmed: {f}", node.id));
-            CRASHED.store(false, Ordering::SeqCst);
-            ARMED.store(true, Ordering::SeqCst);
-            let second = p.frame(SCREEN);
-            ARMED.store(false, Ordering::SeqCst);
-            if !CRASHED.load(Ordering::SeqCst) {
-                // Not called into during a frame (its functions compiled into its callers).
-                second.unwrap_or_else(|f| panic!("{name}, {}: failed uncrashed: {f}", node.id));
-                continue;
-            }
-            crashed += 1;
-            let failure = second.expect_err("a crash gave a frame");
-            println!("{name}, crash in {}: {failure}", node.id);
-            assert!(failure.reason.contains("injected crash"), "{failure}");
-            assert!(failure.at.split(['.', ' ']).next() == Some(node.id.as_str()), "{failure}");
-            assert_eq!(p.frame(SCREEN).expect_err("a failed program ran"), failure);
-            assert_eq!(p.failure(), Some(&failure));
-            let mut again = compile(&g, &mr_parts::library()).unwrap();
-            for _ in 0..2 {
-                again.frame(SCREEN).unwrap_or_else(|f| panic!("{name} after a crash in {}: {f}", node.id));
+            // A crash, then the same node refusing natively.
+            for refuses in [false, true] {
+                let Some(mut p) = compile(&with, &lib) else { return };
+                REFUSES.store(refuses, Ordering::SeqCst);
+                ARMED.store(false, Ordering::SeqCst);
+                p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {}: unarmed: {f}", node.id));
+                CRASHED.store(false, Ordering::SeqCst);
+                // A refusal prints nothing: the panic hook is not run.
+                let hooked = std::sync::Arc::new(AtomicBool::new(false));
+                let flag = hooked.clone();
+                let previous = std::panic::take_hook();
+                std::panic::set_hook(Box::new(move |_| flag.store(true, Ordering::SeqCst)));
+                ARMED.store(true, Ordering::SeqCst);
+                let second = p.frame(SCREEN);
+                ARMED.store(false, Ordering::SeqCst);
+                std::panic::set_hook(previous);
+                if !CRASHED.load(Ordering::SeqCst) {
+                    // Not called into during a frame (its functions compiled into its callers).
+                    second.unwrap_or_else(|f| panic!("{name}, {}: failed uncrashed: {f}", node.id));
+                    continue;
+                }
+                crashed += 1;
+                let failure = second.expect_err("a crash gave a frame");
+                let kind = if refuses { "refusal" } else { "crash" };
+                println!("{name}, {kind} in {}: {failure}", node.id);
+                if refuses {
+                    assert_eq!(failure.reason, "refused: injected refusal", "{failure}");
+                    assert!(!hooked.load(Ordering::SeqCst), "{name}, {}: a refusal ran the panic hook", node.id);
+                } else {
+                    assert!(failure.reason.starts_with("panicked: ") && failure.reason.contains("injected crash"), "{failure}");
+                }
+                assert!(failure.at.split(['.', ' ']).next() == Some(node.id.as_str()), "{failure}");
+                assert_eq!(p.frame(SCREEN).expect_err("a failed program ran"), failure);
+                assert_eq!(p.failure(), Some(&failure));
+                let mut again = compile(&g, &mr_parts::library()).unwrap();
+                for _ in 0..2 {
+                    again.frame(SCREEN).unwrap_or_else(|f| panic!("{name} after a {kind} in {}: {f}", node.id));
+                }
             }
         }
+        REFUSES.store(false, Ordering::SeqCst);
         assert!(crashed > 0, "{name}: no node was called into");
     }
 }

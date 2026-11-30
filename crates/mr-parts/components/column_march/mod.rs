@@ -110,7 +110,7 @@ impl Node {
                 r.dir = d.map(|v| (v / l) as f32);
             }
         } else if camera::off_plane(&rays).is_some() {
-            panic!("{}", refusal(c));
+            mr_core::refuse(refusal(c));
         }
         // Rays going forward along the ground line, and those going back (and straight up or
         // down: either), each walked their own way.

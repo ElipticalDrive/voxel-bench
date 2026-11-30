@@ -136,12 +136,14 @@ fn tilted_camera_projected_is_close() {
 
 /// The same camera in exact mode, outside the region it accepts, on the CPU and on the GPU
 /// (skipped where `gpu` cannot be opened), unfused and fused (the fused code built before the
-/// first frame): refused openly, the frame failing with a failure naming the march and why,
-/// never an image; the graph compiled anew with its level camera runs.
+/// first frame): refused openly, the frame failing with a failure naming the march and
+/// `refused: ` with the same reason on both APIs (apart from the column's number), never an
+/// image; the graph compiled anew with its level camera runs.
 #[test]
 fn tilted_camera_refused_when_exact() {
     let unfused = Options { fuse: false, ..Options::default() };
     let fused = Options { builds: Builds::Wait, ..Options::default() };
+    let mut reasons = vec![];
     for name in ["columns.graph", "columns-gpu.graph"] {
         let mut first = None;
         for options in [unfused, fused] {
@@ -157,16 +159,25 @@ fn tilted_camera_refused_when_exact() {
             assert!(!p.building() && p.build_failures().is_empty());
             let failure = p.frame(SCREEN).expect_err(&format!("{name}: a tilted camera gave an image in exact mode"));
             eprintln!("{name}, fuse {}: {failure}", options.fuse);
-            assert!(failure.at.starts_with("march") && failure.reason.contains("not in one vertical plane"), "{name}: {failure}");
+            assert!(
+                failure.at.starts_with("march")
+                    && failure.reason.starts_with("refused: ")
+                    && failure.reason.contains("not in one vertical plane"),
+                "{name}: {failure}"
+            );
             assert_eq!(p.frame(SCREEN).err().as_ref(), Some(&failure), "{name}: the program did not stay failed");
-            // Which refused column the GPU's calls leave marked is not fixed.
+            // Which refused column is named is not fixed (the GPU's calls run at once).
             let said = (failure.at, failure.reason.replace(|c: char| c.is_ascii_digit(), ""));
             assert_eq!(first.get_or_insert_with(|| said.clone()), &said, "{name}: fused refuses differently");
+            reasons.push(said.1);
 
             let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).unwrap();
             level.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, level camera: {f}"));
         }
     }
+    // The CPU's and the GPU's reason: the same text apart from the column's number.
+    reasons.dedup();
+    assert!(reasons.len() == 1, "the APIs refuse differently: {reasons:?}");
 }
 
 /// The volume the top surface fills, read on the GPU (by a walk compiled there, next to the

@@ -97,9 +97,19 @@ impl std::fmt::Display for Failure {
 }
 
 /// The message a panic carried.
-/// A node's refusal read at a unit's end ([`crate::DynNode::refused`]), carried out of the
-/// frame as a contained crash is.
+/// A node's refusal of an input, carried out of the frame as a contained crash is (by
+/// [`refuse`]), read there as `refused: REASON`.
 struct Refusal(String);
+
+/// For a node's native code (any form it runs in: the node's own calls, unfused, or fused into
+/// a generated build): refuses an input outside what the node accepts, with `reason`, and
+/// never returns. The frame fails as a crash does, naming the node the system was calling into
+/// (or the calls running), with the reason `refused: REASON`, the very text a refusal marked
+/// by code in an API holding words gives ([`crate::DynNode::refused`]); the program stays
+/// failed. Nothing is printed: the panic hook is not run. A plain panic stays `panicked: ...`.
+pub fn refuse(reason: impl Into<String>) -> ! {
+    std::panic::resume_unwind(Box::new(Refusal(reason.into())))
+}
 
 pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     panic
@@ -1939,7 +1949,7 @@ impl Program {
                 };
                 self.inside = Some(n);
                 if let Some(reason) = self.dynamic[n].refused(&mut read) {
-                    std::panic::panic_any(Refusal(reason));
+                    refuse(reason);
                 }
                 self.inside = None;
             }

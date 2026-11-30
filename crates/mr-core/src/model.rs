@@ -470,13 +470,15 @@ pub trait DynNode: Send + AsAny {
     }
     /// For a node whose code runs in an API holding words and may refuse an input outside what
     /// it accepts (code cannot stop there): the bindings its code marks a refusal in. The
-    /// system reads them with the unit's other checks, in the same wait.
+    /// system reads them with the unit's other checks, in the same wait. Native code refuses
+    /// by [`crate::refuse`] instead, where it meets the input; both read alike.
     fn refusal_reads(&self) -> Vec<usize> {
         vec![]
     }
     /// Given the bindings [`DynNode::refusal_reads`] names as the unit left them (`read(K)`):
     /// why the node refused, if its code marked a refusal. The frame then fails, naming the
-    /// node and this reason, and the program stays failed.
+    /// node and `refused: REASON` (the text [`crate::refuse`] gives native code), and the
+    /// program stays failed.
     fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
         let _ = read;
         None
