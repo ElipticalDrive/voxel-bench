@@ -14,12 +14,24 @@
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
 //! `module_path!()`, each name a `pub` `#[inline]` function there; `#[inline]` lets the build
 //! compile it into its caller):
-//! - a component: per function over the screen it names, `fn NAME(node: &Node, px: [u32; 2],
-//!   screen: Screen, ARGS) -> E`, its node's Rust object first; ARGS one per input it reads, in
-//!   input order: `&E` (the value at its own index) for a read at its own index, the carried
-//!   value `&V` otherwise; `Option` of either for an input that need not be connected;
-//! - an edge type: `at(&V, px: [u32; 2]) -> &E`, the value at a pixel, and `collect(screen,
-//!   rows: [u32; 2], impl FnMut([u32; 2]) -> E) -> V`, a value written over rows.
+//! - a component: per function over a grid it names, `fn NAME(node, INDEX, ARGS, WRITES) -> E`,
+//!   one rule per fact it states:
+//!   - its node's Rust object first, `&Node`, or `&mut Node` if it writes state;
+//!   - INDEX: over the screen `px: [u32; 2], screen: Screen`; over a grid `i: u32, count: u32,
+//!     screen: Screen` (its index and the grid's size);
+//!   - ARGS one per input it reads, in input order: `&E` (the value at its own index) for a
+//!     read at its own index, the carried value `&V` otherwise; `Option` of either for an
+//!     input that need not be connected;
+//!   - its first write of one value at its own index is the value returned (`()` if none);
+//!     WRITES one per other output write, in write order: `&mut Vec<E>` it pushes onto (one
+//!     value at its own index: exactly one per call; emitted items: any number), `&mut
+//!     Vec<(u32, f32, E)>` for a scatter (index, distance, value; the nearest wins, among
+//!     equally near ones the first pushed, the first call first);
+//! - an edge type: `at(&V, INDEX) -> &E`, the value at an index (`px` over the screen, `i` over
+//!   a grid); `collect(screen, [first, end], impl FnMut(INDEX) -> E) -> V`, a value written over
+//!   those rows (the screen) or indices (a grid, items emitted), `f` called once per index in
+//!   order, row by row; `scattered(screen, impl FnMut(u32) -> Option<E>) -> V`, a scatter's
+//!   value, `f` giving what landed on each index of its grid (none: the type's empty value).
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -27,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Bind, Built, Domain, DynNode, Group, Invalid, Io, Need, Out, Plan, Reach,
+    Access, ApiDecl, ApiFacts, Backend, Bind, Built, Combine, Domain, DynNode, Group, Invalid, Io, Need, Out, Plan, Reach,
     Read, Write,
 };
 
@@ -60,65 +72,83 @@ fn port_fn(plan: &Plan, slot: usize, name: &str) -> Result<String, String> {
     item(code, name).ok_or(format!("type `{}` states no scalar `{name}`", port.ty_name))
 }
 
-/// Why function `f` of node `n` cannot be built together, if it cannot.
-fn buildable(plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+/// Why function `f` of node `n` cannot be built together, if it cannot: what the build needs
+/// that its parts do not state. `reader`: the function built, whose writes the build makes
+/// (a writer computed in place writes only its one returned value); `fused`: the slot of a read
+/// asked to be fused, not yet in [`Plan::inline`].
+fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>) -> Result<(), String> {
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
     element(plan, n, f)?;
-    if decl.domain != Domain::Screen || decl.writes_state() {
-        return Err(format!("`{}` is not a function over the screen writing only outputs", plan.name(n, f)));
+    if !matches!(decl.domain, Domain::Screen | Domain::Grid { .. }) {
+        return Err(format!("`{}` is not a function over a grid", plan.name(n, f)));
     }
     for r in &decl.reads {
         if let Read::Input { input, how: Access::AtOwn } = *r
             && let Some(slot) = node.bound[input]
+            && !plan.inline.contains(&(n, f, input))
+            && fused != Some(slot)
         {
             port_fn(plan, slot, "at")?;
         }
     }
+    if !reader {
+        return Ok(());
+    }
+    for w in &decl.writes {
+        let Write::Output { port, how } = *w else { continue };
+        let slot = node.slots[port];
+        match how {
+            Out::One | Out::Emit => port_fn(plan, slot, "collect")?,
+            Out::Scatter(_) => port_fn(plan, slot, "scattered")?,
+            Out::Callable => {
+                return Err(format!(
+                    "`{}` writes a value of open functions, which only its node's own object hands over",
+                    plan.name(n, f)
+                ));
+            }
+        };
+    }
     Ok(())
 }
 
-/// The output function `f` of node `n` writes, if exactly one, written one value at its own index.
-fn one_output(plan: &Plan, n: usize, f: usize) -> Result<usize, String> {
-    match plan.nodes[n].decl.functions[f].writes[..] {
-        [Write::Output { port, how: Out::One }] => Ok(port),
-        _ => Err(format!("`{}` writes other than one value at its own index (not yet)", plan.name(n, f))),
-    }
-}
-
 /// Rust source of the build of function `f` of node `n`, and what its bindings are bound to.
+/// Made from the function's facts, one rule per fact: its domain gives the loop and the index
+/// passed, each read its argument (a fused one computed in place by its writer's element
+/// function, called first), each write its argument and how its value is made after the loop.
 fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String> {
     struct Gen<'p> {
         plan: &'p Plan,
         binds: Vec<Bind>,
         pre: String,
+        /// The index arguments of every call: `px, screen` or `i, count, screen`.
+        index: &'static str,
+        /// The variable an edge type's `at` is given.
+        at: &'static str,
+        /// Locals made so far in the loop's body.
+        locals: usize,
     }
     impl Gen<'_> {
         /// The variable holding what `b` binds, declared once.
-        fn var(&mut self, b: Bind, optional: bool) -> String {
+        fn var(&mut self, b: Bind, get: &str) -> String {
             let k = match self.binds.iter().position(|x| *x == b) {
                 Some(k) => k,
                 None => {
                     self.binds.push(b);
                     let k = self.binds.len() - 1;
-                    let get = match (b, optional) {
-                        (Bind::State(..), _) => "node",
-                        (_, false) => "input",
-                        (_, true) => "input_if",
-                    };
                     writeln!(self.pre, "    let b{k} = g.{get}({k});").unwrap();
                     k
                 }
             };
             format!("b{k}")
         }
-        /// The expression giving function `f` of node `n`'s value at `px`.
-        fn call(&mut self, n: usize, f: usize) -> Result<String, String> {
-            buildable(self.plan, n, f)?;
+        /// The arguments of function `f` of node `n` after its node and index, one per input
+        /// it reads; a fused read's value made by a statement pushed onto `body` first.
+        fn args(&mut self, n: usize, f: usize, body: &mut String) -> Result<Vec<String>, String> {
             let plan = self.plan;
             let node = &plan.nodes[n];
             let decl = &node.decl.functions[f];
-            let mut args = vec![self.var(Bind::State(n, 0), false), "px".into(), "screen".into()];
+            let mut args = vec![];
             for (input, port) in node.decl.inputs.iter().enumerate() {
                 let Some(how) = decl.reads.iter().find_map(|r| match *r {
                     Read::Input { input: i, how } if i == input => Some(how),
@@ -131,30 +161,112 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     args.push("None".into());
                     continue;
                 };
+                let get = if optional { "input_if" } else { "input" };
                 args.push(if plan.inline.contains(&(n, f, input)) {
                     let (p, g) = plan.writer[&slot];
-                    let value = self.call(p, g)?;
+                    let value = self.value(p, g, body)?;
                     if optional { format!("Some(&{value})") } else { format!("&{value}") }
                 } else if how == Access::AtOwn {
                     let at = port_fn(plan, slot, "at")?;
-                    let v = self.var(Bind::Input(slot), optional);
-                    if optional { format!("{v}.map(|v| {at}(v, px))") } else { format!("{at}({v}, px)") }
+                    let v = self.var(Bind::Input(slot), get);
+                    let i = self.at;
+                    if optional { format!("{v}.map(|v| {at}(v, {i}))") } else { format!("{at}({v}, {i})") }
                 } else {
-                    self.var(Bind::Input(slot), optional)
+                    self.var(Bind::Input(slot), get)
                 });
             }
-            Ok(format!("{}({})", element(plan, n, f)?, args.join(", ")))
+            Ok(args)
+        }
+        /// A local holding the value writer function `f` of node `n` gives at the index,
+        /// made by statements pushed onto `body`.
+        fn value(&mut self, n: usize, f: usize, body: &mut String) -> Result<String, String> {
+            buildable(self.plan, n, f, false, None)?;
+            let node = self.var(Bind::State(n, 0), "node");
+            let args = self.args(n, f, body)?;
+            let k = self.locals;
+            self.locals += 1;
+            let call = element(self.plan, n, f)?;
+            let (index, args) = (self.index, args.iter().map(|a| format!(", {a}")).collect::<String>());
+            writeln!(body, "        let a{k} = {call}(&*{node}, {index}{args});").unwrap();
+            Ok(format!("a{k}"))
         }
     }
-    let port = one_output(plan, n, f)?;
-    let slot = plan.nodes[n].slots[port];
-    let collect = port_fn(plan, slot, "collect")?;
-    let mut w = Gen { plan, binds: vec![], pre: String::new() };
-    let value = w.call(n, f)?;
-    w.binds.push(Bind::Output(slot));
-    let out = w.binds.len() - 1;
+    buildable(plan, n, f, true, None)?;
+    let node = &plan.nodes[n];
+    let decl = &node.decl.functions[f];
+    let screen = decl.domain == Domain::Screen;
+    let mut w = Gen {
+        plan,
+        binds: vec![],
+        pre: String::new(),
+        index: if screen { "px, screen" } else { "i, count, screen" },
+        at: if screen { "px" } else { "i" },
+        locals: 0,
+    };
+    let me = w.var(Bind::State(n, 0), if decl.writes_state() { "node_mut" } else { "node" });
+    let me = if decl.writes_state() { format!("&mut *{me}") } else { format!("&*{me}") };
+    let mut body = String::new();
+    let mut args = w.args(n, f, &mut body)?;
+    // Per output write: the list it gathers into (`oK`), and how its value is made after.
+    let returned = decl.writes.iter().position(|x| matches!(x, Write::Output { how: Out::One, .. }));
+    let mut lists = String::new();
+    let mut after = String::new();
+    for (k, x) in decl.writes.iter().enumerate() {
+        let Write::Output { port, how } = *x else { continue };
+        let slot = node.slots[port];
+        writeln!(lists, "    let mut o{k} = Vec::new();").unwrap();
+        if Some(k) != returned {
+            args.push(format!("&mut o{k}"));
+        }
+        w.binds.push(Bind::Output(slot));
+        let b = w.binds.len() - 1;
+        let name = &node.decl.outputs[port].name;
+        let value = match how {
+            Out::One | Out::Emit => {
+                let collect = port_fn(plan, slot, "collect")?;
+                let range = match how {
+                    Out::Emit => format!("[0, o{k}.len() as u32]"),
+                    _ if screen => "rows".into(),
+                    _ => "[0, count]".into(),
+                };
+                format!(
+                    "{{\n        let range = {range};\n        let mut o = o{k}.into_iter();\n        \
+                     {collect}(screen, range, |_| o.next().expect(\"`{name}`: one value per call\"))\n    }}"
+                )
+            }
+            Out::Scatter(combine) => {
+                let scattered = port_fn(plan, slot, "scattered")?;
+                let wins = match combine {
+                    Combine::Nearest => "landed[k].as_ref().is_none_or(|(e, _)| d < *e)",
+                    Combine::Unique => "true",
+                };
+                format!(
+                    "{{\n        let mut landed = Vec::new();\n        for (k, d, v) in o{k} {{\n            \
+                     let k = k as usize;\n            if landed.len() <= k {{\n                \
+                     landed.resize_with(k + 1, || None);\n            }}\n            \
+                     if {wins} {{\n                landed[k] = Some((d, v));\n            }}\n        }}\n        \
+                     {scattered}(screen, |k| landed.get_mut(k as usize).and_then(Option::take).map(|(_, v)| v))\n    }}"
+                )
+            }
+            Out::Callable => unreachable!("refused by `buildable`"),
+        };
+        writeln!(after, "    g.put({b}, {value});").unwrap();
+    }
+    let call = element(plan, n, f)?;
+    let args: String = args.iter().map(|a| format!(", {a}")).collect();
+    let keep = match returned {
+        Some(k) => format!("o{k}.push(value);"),
+        None => "let () = value;".into(),
+    };
+    writeln!(body, "        let value = {call}({me}, {}{args});\n        {keep}", w.index).unwrap();
+    let looped = if screen {
+        format!("    for y in rows[0]..rows[1] {{\n    for x in 0..screen.w {{\n        let px = [x, y];\n{body}    }}\n    }}\n")
+    } else {
+        format!("    for i in 0..count {{\n{body}    }}\n")
+    };
     let text = format!(
-        "// Built for `{}`.\n#[unsafe(no_mangle)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    let (screen, rows) = (g.screen, g.rows);\n{}    let value = {collect}(screen, rows, |px| {value});\n    g.put({out}, value);\n}}\n",
+        "// Built for `{}`.\n#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
+         let (screen, rows, count) = (g.screen, g.rows, g.count);\n{}{lists}{looped}{after}}}\n",
         plan.name(n, f),
         w.pre
     );
@@ -395,10 +507,13 @@ impl Backend for Scalar {
         node.call(f, io);
     }
     fn can_fuse(&self, plan: &Plan, (n, f): (usize, usize), (p, g): (usize, usize)) -> Result<(), String> {
-        buildable(plan, n, f)?;
-        buildable(plan, p, g)?;
-        let port = one_output(plan, n, f)?;
-        port_fn(plan, plan.nodes[n].slots[port], "collect").map(|_| ())
+        // The slot the reader reads in place: the one the writer writes.
+        let shared = plan.nodes[p].decl.functions[g].writes.iter().find_map(|w| match *w {
+            Write::Output { port, .. } => Some(plan.nodes[p].slots[port]),
+            Write::State => None,
+        });
+        buildable(plan, n, f, true, shared)?;
+        buildable(plan, p, g, false, None)
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         let fail = |reason: String| Invalid { at: plan.name(n, f), reason };

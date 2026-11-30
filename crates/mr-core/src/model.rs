@@ -429,10 +429,14 @@ impl Component {
 /// built code calling the component's own functions with it). Every type has it.
 pub trait AsAny {
     fn as_any(&self) -> &dyn Any;
+    fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
 impl<T: Any> AsAny for T {
     fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
 }
@@ -539,38 +543,44 @@ impl Io<'_> {
 
 /// What code a native API built sees when it runs: what its bindings are bound to (by the
 /// [`crate::Bind`]s its build returned, in order), places for the outputs it writes, the frame
-/// size and the rows a screen function covers.
+/// size, the rows a screen function covers and the size of a grid function's grid.
 pub struct Group<'a> {
     pub(crate) binds: Vec<Bound<'a>>,
     pub screen: Screen,
     /// As [`Io::rows`].
     pub rows: [u32; 2],
+    /// The number of indices of a function over a grid ([`crate::Domain::Grid`]), else 0.
+    pub count: u32,
 }
 
 pub(crate) enum Bound<'a> {
-    Node(&'a dyn Any),
+    Node(&'a mut dyn Any),
     Input(Option<&'a Value>),
     Output(Option<Value>),
     Other,
 }
 
-impl Group<'_> {
-    /// The Rust object of the node bound at `k` ([`crate::Bind::State`]).
-    pub fn node<T: Any>(&self, k: usize) -> &T {
-        match self.binds[k] {
+impl<'a> Group<'a> {
+    /// The Rust object of the node bound at `k` ([`crate::Bind::State`]), taken once.
+    pub fn node<T: Any>(&mut self, k: usize) -> &'a T {
+        self.node_mut(k)
+    }
+    /// The Rust object of the node bound at `k`, to write its state; taken once.
+    pub fn node_mut<T: Any>(&mut self, k: usize) -> &'a mut T {
+        match std::mem::replace(&mut self.binds[k], Bound::Other) {
             Bound::Node(n) => n
-                .downcast_ref()
+                .downcast_mut()
                 .unwrap_or_else(|| panic!("binding {k} is not a {}", std::any::type_name::<T>())),
-            _ => panic!("binding {k} is not a node"),
+            _ => panic!("binding {k} is not a node, or was taken"),
         }
     }
     /// The value bound at `k` ([`crate::Bind::Input`]).
-    pub fn input<T: Any>(&self, k: usize) -> &T {
+    pub fn input<T: Any>(&self, k: usize) -> &'a T {
         self.input_if(k)
             .unwrap_or_else(|| panic!("binding {k} has no value this frame"))
     }
     /// The value bound at `k` if its input is connected.
-    pub fn input_if<T: Any>(&self, k: usize) -> Option<&T> {
+    pub fn input_if<T: Any>(&self, k: usize) -> Option<&'a T> {
         match self.binds[k] {
             Bound::Input(v) => v.map(|v| {
                 v.downcast_ref().unwrap_or_else(|| {

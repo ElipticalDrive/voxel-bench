@@ -4,3 +4,7 @@
 //! and components and edge types name the APIs they have code for.
 
 include!(concat!(env!("OUT_DIR"), "/parts.rs"));
+
+#[cfg(feature = "planted")]
+#[doc(hidden)]
+pub mod planted;

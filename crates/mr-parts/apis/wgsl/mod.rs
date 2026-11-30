@@ -362,7 +362,13 @@ fn own_reads(
             let (p, g) = plan.writer[&slot];
             todo.push(p);
             let inner = own_reads(plan, p, g, todo, binds, entry);
-            args += &format!(", n{p}_{}(px, screen{inner})", plan.nodes[p].decl.functions[g].name);
+            // Over the same grid as its reader: called with the same index.
+            let head = if plan.nodes[p].decl.functions[g].domain == Domain::Screen {
+                "px, screen"
+            } else {
+                "i, count, sys_screen.zw"
+            };
+            args += &format!(", n{p}_{}({head}{inner})", plan.nodes[p].decl.functions[g].name);
             continue;
         }
         let b = binds.iter().position(|x| *x == Bind::Input(slot)).unwrap_or_else(|| {

@@ -1643,12 +1643,21 @@ impl Program {
                 self.bring_native(slot, screen);
             }
         }
+        let count = match self.plan.nodes[n].decl.functions[f].domain {
+            Domain::Grid { extent } => extent(screen) as u32,
+            _ => 0,
+        };
+        // Each node is bound once at most (a build binds what it needs once).
+        let mut objects: Vec<Option<&mut Box<dyn DynNode>>> =
+            self.dynamic.iter_mut().map(Some).collect();
         let mut group = Group {
             binds: binds
                 .iter()
                 .map(|b| match *b {
                     // Through the trait object, not the box: the node's own type.
-                    Bind::State(m, _) => Bound::Node(crate::AsAny::as_any(&*self.dynamic[m])),
+                    Bind::State(m, _) => Bound::Node(crate::AsAny::as_any_mut(
+                        &mut **objects[m].take().expect("a node bound once"),
+                    )),
                     Bind::Input(slot) => Bound::Input(self.slots[slot].native.as_ref()),
                     Bind::Output(_) => Bound::Output(None),
                     _ => Bound::Other,
@@ -1656,6 +1665,7 @@ impl Program {
                 .collect(),
             screen,
             rows,
+            count,
         };
         self.engines[e]
             .backend
@@ -2670,11 +2680,8 @@ fn fusions(
                     Some("fusion is off".to_string())
                 } else if marks.get(&(n, input)) == Some(&false) {
                     Some("marked `apart`".to_string())
-                } else if decl.domain != Domain::Screen {
-                    Some(format!(
-                        "`{}` is not a function over the screen",
-                        plan.name(n, f)
-                    ))
+                } else if !matches!(decl.domain, Domain::Screen | Domain::Grid { .. }) {
+                    Some(format!("`{}` is not a function over a grid", plan.name(n, f)))
                 } else if exec[n].len() != 1 || exec[p] != exec[n] {
                     Some("reader and writer do not run on the same one back end".to_string())
                 } else if !engines[exec[n][0]].facts.fuses {
@@ -2682,9 +2689,9 @@ fn fusions(
                         "API `{}` cannot compile code together",
                         engines[exec[n][0]].api
                     ))
-                } else if w.domain != Domain::Screen {
+                } else if w.domain != decl.domain {
                     Some(format!(
-                        "the writer `{}` is not a function over the screen",
+                        "the writer `{}` is not over the same grid",
                         plan.name(p, g)
                     ))
                 } else if !w.pure {

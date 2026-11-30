@@ -6,12 +6,18 @@
 //! index and scattering uniquely into two grids beside a nearest-wins scatter; a screen
 //! function reading and writing state and an input at any index, writing one value at its own
 //! index and emitting; a once function reading that state and an input at any index.
+//!
+//! The same kinds of readers fed through a pure writer of one value over the same grid (the
+//! node objects and their scalar code planted in the library, `mr_parts::planted`), the edge
+//! marked `fuse`: compiled fused and built by the scalar API, every output they write equal to
+//! the graph's with the edges marked `apart`, a planted mismatch caught, a swap check passing.
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Options, Out, Port, Program,
-    Read, Role, Screen, Stored, Value, Write,
+    Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, Options, Out, Port,
+    Program, Read, Role, Screen, Stored, Value, Write,
 };
+use mr_parts::planted;
 
 const SCREEN: Screen = Screen { w: 16, h: 12 };
 const A: usize = 50;
@@ -35,6 +41,15 @@ fn download(w: &[u32], _: Screen, _: Option<Value>) -> Value {
 
 /// A list of words: one `u32` per element, a grid of one per pixel.
 fn list(name: &'static str) -> Port {
+    stored(name).code(apis().0, planted::grid::CODE)
+}
+
+/// A list of words over the screen, row by row.
+fn frame(name: &'static str) -> Port {
+    stored(name).code(apis().0, planted::frame::CODE)
+}
+
+fn stored(name: &'static str) -> Port {
     Port::of::<Vec<u32>>(name).stored(Stored {
         words: 1,
         types: {
@@ -266,6 +281,84 @@ fn paint() -> Component {
     )
 }
 
+/// A planted component in the native API only, with scalar code `code`.
+fn native(inputs: Vec<Port>, outputs: Vec<Port>, mut functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, code: &'static str) -> Component {
+    for f in &mut functions {
+        f.apis = vec![apis().0];
+    }
+    Component { code: vec![(apis().0, code)], ..component(inputs, outputs, functions, new, "") }
+}
+
+fn ramp() -> Component {
+    let f = decl("ramp", Domain::Screen, vec![], vec![out(0, Out::One)]);
+    native(vec![], vec![frame("v")], vec![f], |_| Box::new(planted::Ramp), planted::RAMP)
+}
+
+fn ramp_grid() -> Component {
+    let f = decl("ramp_grid", Domain::Grid { extent: planted::extent }, vec![], vec![out(0, Out::One)]);
+    native(vec![], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), planted::RAMP_GRID)
+}
+
+fn split_with(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
+    native(
+        vec![frame("v")],
+        vec![frame("lo"), frame("hi"), list("big")],
+        vec![decl(
+            "split",
+            Domain::Screen,
+            vec![at(0, Access::AtOwn)],
+            vec![out(0, Out::One), out(1, Out::One), out(2, Out::Emit)],
+        )],
+        new,
+        planted::SPLIT,
+    )
+}
+
+fn split() -> Component {
+    split_with(|_| Box::new(planted::Split { skew: 0 }))
+}
+
+fn skewed() -> Component {
+    split_with(|_| Box::new(planted::Split { skew: 1 }))
+}
+
+fn tally() -> Component {
+    native(
+        vec![frame("v"), list("b")],
+        vec![frame("out"), list("odd"), list("total")],
+        vec![
+            decl(
+                "tally",
+                Domain::Screen,
+                vec![at(0, Access::AtOwn), at(1, Access::AtAny), Read::State],
+                vec![out(0, Out::One), Write::State, out(1, Out::Emit)],
+            ),
+            decl("total", Domain::Once, vec![Read::State], vec![out(2, Out::One)]),
+        ],
+        |_| Box::new(planted::Tally { base: 5, odd: 0 }),
+        planted::TALLY,
+    )
+}
+
+fn spread() -> Component {
+    native(
+        vec![list("v"), list("b")],
+        vec![list("u1"), list("u2"), list("near")],
+        vec![decl(
+            "spread",
+            Domain::Grid { extent: planted::extent },
+            vec![at(0, Access::AtOwn), at(1, Access::AtAny)],
+            vec![
+                out(0, Out::Scatter(Combine::Unique)),
+                out(1, Out::Scatter(Combine::Unique)),
+                out(2, Out::Scatter(Combine::Nearest)),
+            ],
+        )],
+        |_| Box::new(planted::Spread),
+        planted::SPREAD,
+    )
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
@@ -275,6 +368,12 @@ fn library() -> mr_core::Library {
         ("gather", gather),
         ("scatters", scatters),
         ("paint", paint),
+        ("ramp", ramp),
+        ("ramp_grid", ramp_grid),
+        ("split", split),
+        ("skewed", skewed),
+        ("tally", tally),
+        ("spread", spread),
     ]);
     lib
 }
@@ -315,7 +414,7 @@ fn outputs(p: &mut Program) -> Vec<(String, Vec<u32>)> {
         .map(|(n, w, _)| (n, w))
         .collect();
     for (n, w) in &mut got {
-        if n == "big" || n == "odd" {
+        if ["big", "odd", "sbig", "todd"].contains(&n.as_str()) {
             w.sort();
         }
     }
@@ -344,5 +443,72 @@ fn every_shape_runs_in_wgsl_as_on_the_cpu() {
             assert_eq!(c, g, "{n} (b gathered: {gathered})");
         }
         assert_eq!(cpu, gpu);
+    }
+}
+
+/// The readers fed through pure writers over the same grid, the edges from the writers marked
+/// `mark`; the screen reader writing several values is `split` (or another of its shape).
+fn fused_graph(mark: &str, split: &str) -> Graph {
+    let mut text = format!(
+        "node s = seed\nnode r = ramp\nnode rg = ramp_grid\nnode sp = {split}\nnode t = tally\nnode d = spread\n\
+         edge r.v -> sp.v {mark}\nedge r.v -> t.v {mark}\nedge rg.v -> d.v {mark}\n\
+         edge s.b -> t.b\nedge s.b -> d.b\n"
+    );
+    for (name, end) in [
+        ("lo", "sp.lo"),
+        ("hi", "sp.hi"),
+        ("sbig", "sp.big"),
+        ("tout", "t.out"),
+        ("todd", "t.odd"),
+        ("total", "t.total"),
+        ("u1", "d.u1"),
+        ("u2", "d.u2"),
+        ("near", "d.near"),
+    ] {
+        text += &format!("output {name} = {end}\n");
+    }
+    Graph::parse(&text).unwrap()
+}
+
+/// Two frames of `g` fused (built before the first frame) against `g` with every edge apart:
+/// equal, or the first output that differs.
+fn fused_against_apart(lib: &mr_core::Library, split: &str) -> Result<(), String> {
+    let wait = Options { builds: Builds::Wait, ..Options::default() };
+    let mut fused = Program::compile_with(&fused_graph("fuse", split), lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let marked: Vec<&EdgeHow> = fused.edges().iter().filter(|e| ["r.v", "rg.v"].iter().any(|w| e.edge.starts_with(w))).map(|e| &e.how).collect();
+    assert_eq!(marked, [&EdgeHow::Fused; 3], "{:?}", fused.edges());
+    let mut built: Vec<&str> = fused.builds().iter().map(|b| b.function.as_str()).collect();
+    built.sort();
+    assert_eq!(built, ["d.spread", "sp.split", "t.tally"]);
+    let mut apart = Program::compile(&fused_graph("apart", split), lib).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(apart.builds().is_empty());
+    for frame in 0..2 {
+        let (f, a) = (outputs(&mut fused), outputs(&mut apart));
+        assert_eq!(f.len(), 9);
+        if let Some(((n, x), (_, y))) = f.iter().zip(&a).find(|(x, y)| x != y) {
+            return Err(format!("frame {frame}: `{n}` fused {x:?}, apart {y:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
+    let lib = library();
+    fused_against_apart(&lib, "split").unwrap();
+    // A planted mismatch: the element function of `skewed` differs from its node's object.
+    let err = fused_against_apart(&lib, "skewed").expect_err("the mismatch is caught");
+    assert!(err.contains("`lo`"), "{err}");
+    // Built in the background: compared with the dynamic form on one frame, then swapped in.
+    let options = Options { swap_checks: 1, ..Options::default() };
+    let mut p = Program::compile_with(&fused_graph("fuse", "split"), &lib, options).unwrap();
+    outputs(&mut p);
+    p.finish_builds();
+    assert!(p.build_failures().is_empty(), "{:?}", p.build_failures());
+    outputs(&mut p);
+    outputs(&mut p);
+    let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.as_str(), c.equal.clone())).collect();
+    for f in ["sp.split", "d.spread"] {
+        assert!(checks.contains(&(f, Ok(1.0))), "{f}: {checks:?}");
     }
 }

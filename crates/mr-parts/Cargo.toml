@@ -17,6 +17,11 @@ wgpu.workspace = true
 # A Rust dylib: generated builds link against this same compiled library and are loaded at run time.
 crate-type = ["dylib"]
 
+[features]
+# Shapes planted by the crate's own tests, compiled into the library so built code can call them.
+planted = []
+
 [dev-dependencies]
+mr-parts = { path = ".", features = ["planted"] }
 # The shader translator wgpu uses (the workspace's patched copy), to validate shaders without a GPU.
 naga = { version = "30", features = ["wgsl-in", "spv-out"] }
