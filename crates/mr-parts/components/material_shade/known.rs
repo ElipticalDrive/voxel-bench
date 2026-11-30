@@ -1,6 +1,8 @@
-//! Known answers, derived by hand from the contract: sky (0.55, 0.7, 0.9) on a miss; else the
-//! colour of the material (1 to 5 from the table, any other grey 0.7) times the light of the
-//! side the face looks to (up 1, x 0.8, z 0.65, down 0.45), each product an f32 one.
+//! Known answers, derived by hand: sky (0.55, 0.7, 0.9) on a miss; else the colour of the
+//! material (1 to 5 from the table, any other grey 0.7) times the light of the side the face
+//! looks to (up 1, x 0.8, z 0.65, down 0.45), each product an f32 one. The colours and lights
+//! are stated nowhere but in this reference itself (no edge type or document states them), so
+//! these cases check the arithmetic and the choice of entry, not the values of the table.
 use std::sync::Arc;
 
 use crate::edges::{
