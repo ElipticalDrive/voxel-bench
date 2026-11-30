@@ -415,6 +415,16 @@ essential (precision, layout, a trade-off), is not redundant.
   fail.
 - Testing measures exist to catch compiler bugs that a continuous score could otherwise
   hide.
+- Correctness is tested per node, not per graph: each node type has a reference node, and a
+  fuzzer or generator compares every component of that type with it (user, 2026-11-29).
+- **◇** A node type is what a node takes and gives: its inputs' and outputs' edge types and its
+  functions' facts, never its port names. The generator makes inputs of those types (worlds and
+  their changes, cameras, rays, frame sizes), runs both nodes, and compares their outputs:
+  stored values element by element, open functions by calling both with generated arguments.
+  The result is a degree of ideal-ness like any other, so a component that is lossy by design
+  (a top surface filling overhangs, a coarser level of detail) scores lower against its type's
+  reference instead of failing someone else's. A component whose type differs from every
+  existing one comes with that type's reference node.
 
 ## The editor
 
