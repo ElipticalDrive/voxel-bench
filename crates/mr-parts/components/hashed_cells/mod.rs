@@ -74,7 +74,7 @@ fn $self.include(c: vec3<i32>) {
     atomicMax(&$self.head[4], c.y + 1);
     atomicMax(&$self.head[5], c.z + 1);
 }
-fn $self.update(i: u32, count: u32, ch: Change) {
+fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
     let cell = vec3<i32>(ch.cx, ch.cy, ch.cz);
     let room = arrayLength(&$self.state);
     var s = $self.hash(cell) & (room - 1u);

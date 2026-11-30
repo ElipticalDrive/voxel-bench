@@ -81,7 +81,7 @@ const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 6>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.cells: array<u32>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.need: array<atomic<i32>, 6>;
-fn $self.update(i: u32, count: u32, ch: Change) {
+fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
     let cell = vec3<i32>(ch.cx, ch.cy, ch.cz);
     let size = vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
     let l = cell - $self.bounds_min();

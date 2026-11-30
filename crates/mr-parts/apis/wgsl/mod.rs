@@ -20,14 +20,21 @@
 //!   form), from a function that declares it emits there; items land in any order, and
 //!   emitting more than the room given runs the call again with more room, from the node's
 //!   state as it was before the call.
+//! - `$scatter.PORT(index, distance, value)`: puts `value` (the element of output `PORT`'s
+//!   stored form) at `index` of that output's grid (`index: u32`, `distance: f32`, at least 0),
+//!   from a function that declares it scatters there with nearest wins: of the values landing
+//!   on one index the nearest is kept, among equally near ones that of the lowest item; an
+//!   index nothing lands on holds the element's zero value. The function runs three times per
+//!   call (keeping the nearest distance, then the lowest item, then writing), so it must be
+//!   pure and scatter the same values each time.
 //!
 //! A screen function `NAME` is `fn $self.NAME(px: vec2<u32>, screen: vec2<u32>, ...) -> E`:
 //! after the pixel and the frame size, one argument per input it reads at its own index (in
 //! the order of its reads), each the element of that input's stored form (its zero value when
 //! the input is not connected); `E` is its output's element. An items function `NAME` is
-//! `fn $self.NAME(i: u32, count: u32, ...)`: the item's index and the number of items, then one
-//! argument per input it reads at its own index (the item's element); it writes the node's
-//! state and emits items. A once function `NAME` is `fn $self.NAME()`, run by one invocation;
+//! `fn $self.NAME(i: u32, count: u32, screen: vec2<u32>, ...)`: the item's index, the number of
+//! items and the frame size, then one argument per input it reads at its own index (the item's
+//! element); it writes the node's state and emits items, or scatters. A once function `NAME` is `fn $self.NAME()`, run by one invocation;
 //! it reads no stored input, writes state and emits. An open function has the name and
 //! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
 //! the types its nodes' ports carry.
@@ -38,8 +45,8 @@ use std::sync::Arc;
 
 use gpu::{Gpu, Groups, Held, Pipeline};
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Domain, Invalid, Out, Plan,
-    Port, Reach, Read, Write,
+    Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Combine, Domain, Invalid, Out,
+    Plan, Port, Reach, Read, Screen, Write,
 };
 
 /// This API's name, as components name it.
@@ -62,6 +69,23 @@ fn element(p: &Port) -> &'static str {
 
 struct Wgsl(Arc<Gpu>);
 
+/// A built function: its pipeline and, for a scatter, where its bindings are.
+struct Shader {
+    pipeline: Pipeline,
+    scatter: Option<Scatter>,
+}
+
+/// The bindings of a scatter: the output grid (with its element's words) and those the back
+/// end fills itself: the pass number, the nearest distance and the lowest item per index.
+#[derive(Clone, Copy)]
+struct Scatter {
+    out: usize,
+    words: usize,
+    pass: usize,
+    keys: usize,
+    win: usize,
+}
+
 fn held(b: &Buf) -> &Held {
     b.downcast_ref().expect("a buffer of this back end")
 }
@@ -80,14 +104,19 @@ impl Backend for Wgsl {
             .writes
             .iter()
             .all(|w| matches!(w, Write::State | Write::Output { how: Out::Emit, .. }));
-        let items = matches!(decl.domain, Domain::Items { .. }) && state_or_emit;
+        let scatter = matches!(decl.domain, Domain::Items { .. })
+            && matches!(decl.writes[..], [Write::Output { how: Out::Scatter(Combine::Nearest), .. }]);
+        if scatter && !decl.pure {
+            return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
+        }
+        let items = matches!(decl.domain, Domain::Items { .. }) && state_or_emit || scatter;
         let reads_stored = decl
             .reads
             .iter()
             .any(|r| matches!(r, Read::Input { how, .. } if *how != Access::Calls));
         let once = decl.domain == Domain::Once && state_or_emit && !reads_stored;
         if !screen && !items && !once {
-            return Err("not yet in wgsl: only screen functions writing one value per pixel and reading no state, items functions writing state and emitting items, and once functions doing so with no stored input".into());
+            return Err("not yet in wgsl: only screen functions writing one value per pixel and reading no state, items functions writing state and emitting items or scattering with nearest wins, and once functions writing state and emitting with no stored input".into());
         }
         let gathers = decl.reads.iter().any(|r| {
             matches!(r, Read::Input { input, how: Access::AtAny } if plan.nodes[n].bound[*input].is_some())
@@ -99,15 +128,19 @@ impl Backend for Wgsl {
     }
 
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        let (src, binds) = shader(plan, n, f)?;
+        let (src, binds, scatter) = shader(plan, n, f)?;
         let writable: Vec<bool> = binds
             .iter()
-            .map(|b| matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_)))
+            .enumerate()
+            .map(|(i, b)| {
+                matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_))
+                    || scatter.is_some_and(|s| i == s.keys || i == s.win)
+            })
             .collect();
         let pipeline = self.0.pipeline(&src, &writable).map_err(|e| {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
         })?;
-        Ok((Box::new(pipeline), binds))
+        Ok((Box::new(Shader { pipeline, scatter }), binds))
     }
 
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
@@ -117,31 +150,60 @@ impl Backend for Wgsl {
             })
     }
 
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>) {
-        let pipeline: &Pipeline = built.downcast_ref().expect("built by this back end");
-        if let Calls::Counted(count, room) = calls {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: Screen) {
+        let shader: &Shader = built.downcast_ref().expect("built by this back end");
+        let (sys, run_groups) = match calls {
             // The count stays on the device: it turns into the system words and workgroups
             // there, with no wait.
-            let (sys, groups) = self.0.counted(buffer(count), room);
-            let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
-            return self.0.dispatch(pipeline, &refs, Groups::Indirect(&groups));
-        }
-        let (groups, sys) = match calls {
+            Calls::Counted(count, room) => {
+                let (sys, groups) = self.0.counted(buffer(count), room, [screen.w, screen.h]);
+                (sys, Err(groups))
+            }
             Calls::Items(count) => {
                 // Workgroups of 64 in rows of at most 65535 groups; the system words hold the
-                // number of items and the calls per row.
+                // number of items, the calls per row and the frame size.
                 let gx = count.div_ceil(64).min(65535) as u32;
                 let gy = count.div_ceil(64 * gx as usize) as u32;
-                ([gx, gy], [count as u32, gx * 64, 0, 0])
+                (self.0.upload(&[count as u32, gx * 64, screen.w, screen.h]), Ok([gx, gy]))
             }
-            Calls::Once => ([1, 1], [1, 1, 0, 0]),
+            Calls::Once => (self.0.upload(&[1, 1, screen.w, screen.h]), Ok([1, 1])),
             // The frame's size and the rows covered.
-            Calls::Pixels(s, [a, b]) => ([s.w.div_ceil(8), (b - a).div_ceil(8)], [s.w, s.h, a, b]),
-            Calls::Counted(..) => unreachable!("run above"),
+            Calls::Pixels([a, b]) => (
+                self.0.upload(&[screen.w, screen.h, a, b]),
+                Ok([screen.w.div_ceil(8), (b - a).div_ceil(8)]),
+            ),
         };
-        let sys = self.0.upload(&sys);
-        let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
-        self.0.dispatch(pipeline, &refs, Groups::Fixed(groups));
+        fn groups(g: &Result<[u32; 2], wgpu::Buffer>) -> Groups<'_> {
+            match g {
+                Ok(g) => Groups::Fixed(*g),
+                Err(b) => Groups::Indirect(b),
+            }
+        }
+        let Some(s) = shader.scatter else {
+            let refs: Vec<&wgpu::Buffer> = binds.iter().map(|b| b.map_or(&sys, buffer)).collect();
+            return self.0.dispatch(&shader.pipeline, &refs, groups(&run_groups));
+        };
+        // A scatter: the grid emptied, then three passes (nearest distance, lowest item among
+        // the nearest, write) over fresh, zeroed words of the grid's size.
+        let out = buffer(binds[s.out].expect("the grid is bound"));
+        let len = (out.size() / 4) as usize / s.words;
+        self.0.clear(out);
+        let (keys, win) = (self.0.output(len), self.0.output(len));
+        for pass in 0..3u32 {
+            let pass_buf = self.0.upload(&[pass]);
+            let refs: Vec<&wgpu::Buffer> = binds
+                .iter()
+                .enumerate()
+                .map(|(i, b)| match b {
+                    Some(b) => buffer(b),
+                    None if i == s.pass => &pass_buf,
+                    None if i == s.keys => &keys,
+                    None if i == s.win => &win,
+                    None => &sys,
+                })
+                .collect();
+            self.0.dispatch(&shader.pipeline, &refs, groups(&run_groups));
+        }
     }
 
     fn upload(&self, words: &[u32]) -> Buf {
@@ -222,8 +284,9 @@ fn own_reads(
 }
 
 /// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
-/// compiled in, around a generated entry over its domain. Returns it with its bindings.
-fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invalid> {
+/// compiled in, around a generated entry over its domain. Returns it with its bindings and,
+/// for a scatter, where the scatter's are.
+fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>, Option<Scatter>), Invalid> {
     let (nodes, writer, ports) = (&plan.nodes, &plan.writer, &plan.ports);
     let mut binds = vec![];
     let mut decls: Vec<&str> = vec![];
@@ -240,6 +303,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
     let mut included = HashSet::new();
     // Every (node, output) whose `$emit.PORT` some included code names.
     let mut emit_names: Vec<(usize, usize)> = vec![];
+    // Every (node, output) whose `$scatter.PORT` some included code names.
+    let mut scatter_names: Vec<(usize, usize)> = vec![];
     while let Some(m) = todo.pop() {
         if !included.insert(m) {
             continue;
@@ -299,6 +364,23 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
                 }
                 Ok(format!("n{m}_emit_{p}"))
             }
+            "scatter" => {
+                let p = node
+                    .decl
+                    .outputs
+                    .iter()
+                    .position(|p| p.name == name)
+                    .ok_or(format!("`$scatter.{name}`: no output `{name}`"))?;
+                if node.decl.outputs[p].stored.and_then(|s| s.element(API)).is_none() {
+                    return Err(format!(
+                        "`$scatter.{name}`: its type has no stored form on the GPU"
+                    ));
+                }
+                if !scatter_names.contains(&(m, p)) {
+                    scatter_names.push((m, p));
+                }
+                Ok(format!("n{m}_scatter_{p}"))
+            }
             port => {
                 let i = node
                     .decl
@@ -354,29 +436,74 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
             entry += &format!("fn n{m}_emit_{p}(e: {element}) {{}}\n");
         }
     }
+    // What this function scatters goes to the grid it is given, in three passes (see the
+    // module's documentation); the scatters other code names discard.
+    let mut scatter = None;
+    for w in &decl.writes {
+        if let Write::Output {
+            port,
+            how: Out::Scatter(Combine::Nearest),
+        } = *w
+        {
+            let slot = node.slots[port];
+            let element = element(&ports[slot]);
+            let out = bind(Bind::Output(slot), &mut binds);
+            let pass = bind(Bind::System, &mut binds);
+            let keys = bind(Bind::System, &mut binds);
+            let win = bind(Bind::System, &mut binds);
+            let words = ports[slot].stored.expect("placement checked").words;
+            scatter = Some(Scatter { out, words, pass, keys, win });
+            entry += &format!(
+                "@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{element}>;\n\
+                 @group(0) @binding({pass}) var<storage, read> sys_pass: u32;\n\
+                 @group(0) @binding({keys}) var<storage, read_write> sys_keys: array<atomic<u32>>;\n\
+                 @group(0) @binding({win}) var<storage, read_write> sys_win: array<atomic<u32>>;\n\
+                 var<private> sys_item: u32;\n\
+                 fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
+                 \x20   if (index >= arrayLength(&sys_grid{port})) {{ return; }}\n\
+                 \x20   let key = 0xffffffffu - bitcast<u32>(max(distance, 0.0));\n\
+                 \x20   if (sys_pass == 0u) {{ atomicMax(&sys_keys[index], key); return; }}\n\
+                 \x20   if (atomicLoad(&sys_keys[index]) != key) {{ return; }}\n\
+                 \x20   let me = 0xffffffffu - sys_item;\n\
+                 \x20   if (sys_pass == 1u) {{ atomicMax(&sys_win[index], me); return; }}\n\
+                 \x20   if (atomicLoad(&sys_win[index]) == me) {{ sys_grid{port}[index] = e; }}\n\
+                 }}\n"
+            );
+        }
+    }
+    for &(m, p) in &scatter_names {
+        let here = m == n
+            && decl.writes.iter().any(|w| matches!(*w, Write::Output { port, how: Out::Scatter(_) } if port == p));
+        if !here {
+            let element = element(&nodes[m].decl.outputs[p]);
+            entry += &format!("fn n{m}_scatter_{p}(index: u32, distance: f32, e: {element}) {{}}\n");
+        }
+    }
     if decl.domain == Domain::Once {
         entry += &format!(
             "@compute @workgroup_size(1)\nfn main() {{\n    n{n}_{}();\n}}\n",
             decl.name
         );
         let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-        return Ok((src, binds));
+        return Ok((src, binds, None));
     }
     let items = matches!(decl.domain, Domain::Items { .. });
     if items {
-        // `sys_screen` holds the number of items and the calls per row of workgroups.
+        // `sys_screen` holds the number of items, the calls per row of workgroups and the
+        // frame size.
+        let item = if scatter.is_some() { "sys_item = i;\n    " } else { "" };
         entry += &format!(
             "@compute @workgroup_size(64)\n\
              fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
              \x20   let count = sys_screen.x;\n\
              \x20   let i = g.y * sys_screen.y + g.x;\n\
              \x20   if (i >= count) {{ return; }}\n\
-             \x20   n{n}_{}(i, count{args});\n\
+             \x20   {item}n{n}_{}(i, count, sys_screen.zw{args});\n\
              }}\n",
             decl.name
         );
         let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-        return Ok((src, binds));
+        return Ok((src, binds, scatter));
     }
     let Write::Output { port, .. } = decl.writes[0] else {
         unreachable!("placement checked")
@@ -397,5 +524,5 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), Invali
         decl.name
     );
     let src = format!("{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-    Ok((src, binds))
+    Ok((src, binds, None))
 }

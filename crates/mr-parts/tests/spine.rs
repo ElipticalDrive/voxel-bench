@@ -82,6 +82,19 @@ fn scattered_faces_match_reference() {
     assert_matches_with(&g, "faces.graph unfused", Options { fuse: false, ..Options::default() });
 }
 
+/// The same with the raster and shading on the GPU (skipped where `gpu` cannot be opened).
+#[test]
+fn scattered_faces_on_the_gpu_match_reference() {
+    let g = graph("faces-gpu.graph");
+    if let Err(e) = Program::compile(&g, &mr_parts::library()) {
+        assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+        eprintln!("SKIPPED: {e:?}");
+        return;
+    }
+    assert_matches(&g, "faces-gpu.graph");
+    assert_matches_with(&g, "faces-gpu.graph unfused", Options { fuse: false, ..Options::default() });
+}
+
 #[test]
 fn every_storage_and_walk_that_fits_matches_reference() {
     let lib = mr_parts::library();
@@ -100,11 +113,11 @@ fn every_storage_and_walk_that_fits_matches_reference() {
     }
 }
 
-/// Every placement of the spine's nodes in the default kernel and a kernel on the device
-/// `gpu`, with every storage that fits: each valid one matches the reference; an invalid one
-/// may only lack code for its back end, carry a type with no stored form across back ends, or
-/// ask for what a back end does not run yet. Skipped, saying so, where that device cannot be
-/// opened.
+/// Every placement of the nodes of the spine and of the faces graph in the default kernel and a
+/// kernel on the device `gpu`, with every storage that fits a node `store`: each valid one
+/// matches the reference; an invalid one may only lack code for its back end, carry a type with
+/// no stored form across back ends, or ask for what a back end does not run yet. Skipped,
+/// saying so, where that device cannot be opened.
 #[test]
 fn every_placement_matches_reference() {
     let lib = mr_parts::library();
@@ -113,51 +126,56 @@ fn every_placement_matches_reference() {
         eprintln!("SKIPPED: {e:?}");
         return;
     }
-    let mut spine = graph("spine.graph");
-    spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
-    let n = spine.nodes.len();
-    let (mut valid, mut lacking) = (0, 0);
-    let storages: Vec<Graph> = lib
-        .components
-        .iter()
-        .map(|(c, _)| {
-            let mut g = spine.clone();
-            g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
-            g
-        })
-        .filter(|g| Program::compile(g, &lib).is_ok())
-        .collect();
-    for (spine, mask) in storages.iter().flat_map(|g| (0..1u32 << n).map(move |m| (g, m))) {
-        let mut g = spine.clone();
-        for (i, node) in g.nodes.iter_mut().enumerate() {
-            node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
-        }
-        let on_gpu: Vec<String> = g
-            .nodes
-            .iter()
-            .filter(|n| n.kernel.is_some())
-            .map(|n| format!("{} ({})", n.id, n.component))
-            .collect();
-        match Program::compile(&g, &lib) {
-            Ok(_) => {
-                valid += 1;
-                assert_matches(&g, &format!("on the GPU: {on_gpu:?}"));
+    for name in ["spine.graph", "faces.graph"] {
+        let mut base = graph(name);
+        base.kernels.push(("gpu".into(), vec!["gpu".into()]));
+        let n = base.nodes.len();
+        let (mut valid, mut lacking) = (0, 0);
+        let variants: Vec<Graph> = match base.nodes.iter().position(|n| n.id == "store") {
+            Some(store) => lib
+                .components
+                .iter()
+                .map(|(c, _)| {
+                    let mut g = base.clone();
+                    g.nodes[store].component = c.to_string();
+                    g
+                })
+                .filter(|g| Program::compile(g, &lib).is_ok())
+                .collect(),
+            None => vec![base],
+        };
+        for (variant, mask) in variants.iter().flat_map(|g| (0..1u32 << n).map(move |m| (g, m))) {
+            let mut g = variant.clone();
+            for (i, node) in g.nodes.iter_mut().enumerate() {
+                node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
             }
-            Err(errs) => {
-                lacking += 1;
-                for e in errs {
-                    assert!(
-                        e.reason.contains("has no `wgsl` code")
-                            || e.reason.contains("has no stored form to cross")
-                            || e.reason.starts_with("not yet"),
-                        "on the GPU: {on_gpu:?}: {e}"
-                    );
+            let on_gpu: Vec<String> = g
+                .nodes
+                .iter()
+                .filter(|n| n.kernel.is_some())
+                .map(|n| format!("{} ({})", n.id, n.component))
+                .collect();
+            match Program::compile(&g, &lib) {
+                Ok(_) => {
+                    valid += 1;
+                    assert_matches(&g, &format!("{name} on the GPU: {on_gpu:?}"));
+                }
+                Err(errs) => {
+                    lacking += 1;
+                    for e in errs {
+                        assert!(
+                            e.reason.contains("has no `wgsl` code")
+                                || e.reason.contains("has no stored form to cross")
+                                || e.reason.starts_with("not yet"),
+                            "{name} on the GPU: {on_gpu:?}: {e}"
+                        );
+                    }
                 }
             }
         }
+        eprintln!("{name}: {valid} placements valid and matching, {lacking} lacking code or a stored form");
+        assert!(valid >= 2, "{name}");
     }
-    eprintln!("{valid} placements valid and matching, {lacking} lacking code or a stored form");
-    assert!(valid >= 2);
 }
 
 /// Nodes split across both devices of a kernel of two (each device running a share of the

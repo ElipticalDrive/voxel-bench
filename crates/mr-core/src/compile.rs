@@ -1354,6 +1354,15 @@ impl Program {
         let binds = self.built[&(n, f, e)].1.clone();
         let decl = &self.plan.nodes[n].decl.functions[f];
         let domain = decl.domain;
+        // The slots it scatters into: grids, filled even when nothing lands.
+        let scattered: Vec<usize> = decl
+            .writes
+            .iter()
+            .filter_map(|w| match *w {
+                Write::Output { port, how: Out::Scatter(_) } => Some(self.plan.nodes[n].slots[port]),
+                _ => None,
+            })
+            .collect();
         let mut on_device = None;
         let count = match domain {
             Domain::Items { input } => {
@@ -1369,7 +1378,7 @@ impl Program {
             Domain::Once => 1,
             _ => screen.w as usize * (rows[1] - rows[0]) as usize,
         };
-        if count == 0 {
+        if count == 0 && scattered.is_empty() {
             // Nothing to call: what it emits is no items.
             for b in &binds {
                 if let Bind::Emit(slot) = *b {
@@ -1403,12 +1412,19 @@ impl Program {
                     Some(h.1.clone())
                 }
                 Bind::Output(slot) => {
-                    let words = self.plan.ports[slot].stored.expect("checked").words;
-                    let buf = match self.spare(slot, e, count) {
-                        Some(buf) => buf,
-                        None => self.engines[e].backend.alloc(count * words),
+                    let stored = self.plan.ports[slot].stored.expect("checked");
+                    // A scatter fills its type's grid; any other output holds one per call.
+                    let scatters = scattered.contains(&slot);
+                    let len = match (scatters, stored.grid) {
+                        (true, Some(grid)) => grid(screen),
+                        (true, None) => panic!("{} scatters into a type that is no grid", self.plan.nodes[n].id),
+                        (false, _) => count,
                     };
-                    out = Some((slot, buf.clone()));
+                    let buf = match self.spare(slot, e, len) {
+                        Some(buf) => buf,
+                        None => self.engines[e].backend.alloc(len * stored.words),
+                    };
+                    out = Some((slot, buf.clone(), len, scatters));
                     Some(buf)
                 }
                 Bind::Emit(slot) => {
@@ -1433,13 +1449,15 @@ impl Program {
             (Some(c), _) => Calls::Counted(&c.counter, c.room),
             (None, Domain::Items { .. }) => Calls::Items(count),
             (None, Domain::Once) => Calls::Once,
-            (None, _) => Calls::Pixels(screen, rows),
+            (None, _) => Calls::Pixels(rows),
         };
-        self.engines[e].backend.run(&self.built[&(n, f, e)].0, &refs, calls);
-        if let Some((slot, buf)) = out {
-            self.slots[slot].held = vec![(e, buf, count)];
+        self.engines[e].backend.run(&self.built[&(n, f, e)].0, &refs, calls, screen);
+        if let Some((slot, buf, len, scatters)) = out {
+            self.slots[slot].held = vec![(e, buf, len)];
             // One output per item: as many as the items counted on the device.
-            if let Some(c) = on_device {
+            if let Some(c) = on_device
+                && !scatters
+            {
                 counted.insert(slot, c);
             }
         }

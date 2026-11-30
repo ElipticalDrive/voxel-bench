@@ -116,6 +116,9 @@ pub struct Stored {
     /// The value from its stored form; `reuse`, when given, is an earlier value of the same
     /// port that nothing else holds, whose memory it may fill instead of allocating.
     pub download: fn(words: &[u32], screen: Screen, reuse: Option<Value>) -> Value,
+    /// For a type a function may scatter into ([`Out::Scatter`]): the number of elements its
+    /// grid holds for a frame of this size. `None`: not a grid.
+    pub grid: Option<fn(Screen) -> usize>,
 }
 
 impl Stored {

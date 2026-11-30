@@ -55,6 +55,39 @@ fn corners(face: &Face) -> [[f32; 3]; 4] {
     })
 }
 
+/// The same in WGSL, one call per face.
+const WGSL: &str = "
+fn $self.hits(i: u32, count: u32, screen: vec2<u32>, face: Face) {
+    let cell = vec3<i32>(face.cx, face.cy, face.cz);
+    let normal = vec3<i32>(face.nx, face.ny, face.nz);
+    var a = 0u;
+    if (normal.y != 0) { a = 1u; } else if (normal.z != 0) { a = 2u; }
+    let b = (a + 1u) % 3u;
+    let c = (a + 2u) % 3u;
+    let n = f32(normal[a]);
+    let plane = f32(cell[a] + select(0, 1, n > 0.0));
+    var lo = vec3<f32>(cell);
+    var hi = lo + vec3<f32>(1.0);
+    lo[a] = plane;
+    hi[a] = plane;
+    let tmax = f32($knob.tmax);
+    let r = $camera.bounds(lo, hi, screen);
+    for (var y = r.y; y < r.w; y++) {
+        for (var x = r.x; x < r.z; x++) {
+            let ray = $camera.ray(vec2<u32>(x, y), screen);
+            let d = ray.dir[a];
+            if (d * n >= 0.0) { continue; }
+            let t = (plane - ray.origin[a]) / d;
+            if (!(t >= 0.0 && t <= tmax)) { continue; }
+            let pb = ray.origin[b] + t * ray.dir[b];
+            let pc = ray.origin[c] + t * ray.dir[c];
+            if (!(pb >= lo[b] && pb <= hi[b] && pc >= lo[c] && pc <= hi[c])) { continue; }
+            $scatter.hits(y * screen.x + x, t, Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, face.material));
+        }
+    }
+}
+";
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
@@ -93,9 +126,9 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest) }],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
-        code: vec![],
+        code: vec![("wgsl", WGSL)],
     }
 }

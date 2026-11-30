@@ -59,6 +59,34 @@ fn $self.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let dir = forward + (right * u + up * v);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
 }
+fn $self.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
+    let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
+    let forward = vec3<f32>($self.p[3], $self.p[4], $self.p[5]);
+    let right = vec3<f32>($self.p[6], $self.p[7], $self.p[8]);
+    let up = vec3<f32>($self.p[9], $self.p[10], $self.p[11]);
+    let half = $self.p[12];
+    let size = vec2<f32>(screen);
+    let aspect = size.x / size.y;
+    var a = vec2<f32>(3.0e38);
+    var b = vec2<f32>(-3.0e38);
+    for (var k = 0u; k < 8u; k++) {
+        let p = select(lo, hi, vec3<bool>((k & 1u) != 0u, (k & 2u) != 0u, (k & 4u) != 0u));
+        let d = p - eye;
+        let z = dot(d, forward);
+        if (z <= 0.0) {
+            // Behind the eye: the projection does not bound it.
+            return vec4<u32>(0u, 0u, screen);
+        }
+        let x = (dot(d, right) / z / (half * aspect) + 1.0) / 2.0 * size.x - 0.5;
+        let y = (1.0 - dot(d, up) / z / half) / 2.0 * size.y - 0.5;
+        a = min(a, vec2<f32>(x, y));
+        b = max(b, vec2<f32>(x, y));
+    }
+    // A pixel of margin on each side for rounding.
+    let lo_px = clamp(floor(a) - 1.0, vec2<f32>(0.0), size);
+    let hi_px = clamp(ceil(b) + 2.0, vec2<f32>(0.0), size);
+    return vec4<u32>(vec2<u32>(lo_px), vec2<u32>(hi_px));
+}
 ";
 
 struct Node(Arc<Pinhole>);

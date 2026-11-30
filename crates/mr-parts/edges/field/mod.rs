@@ -35,7 +35,8 @@ impl<T> Field<T> {
 /// What a field edge of value type `T` carries.
 pub type Value<T> = Arc<Field<T>>;
 
-/// A port carrying fields of `T`; stored, an array of `T`'s element, row by row. Scalar code
+/// A port carrying fields of `T`; stored, an array of `T`'s element, row by row; a grid of one
+/// element per pixel for a scatter. Scalar code
 /// built together reads it with [`at`] and writes it with [`collect`].
 pub fn port<T: Element>(name: &'static str) -> Port {
     Port::of::<Value<T>>(name).code("scalar", concat!(module_path!(), "::{at, collect}")).stored(Stored {
@@ -44,6 +45,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         shared: T::SHARED,
         upload: upload::<T>,
         download: download::<T>,
+        grid: Some(|s| s.w as usize * s.h as usize),
     })
 }
 

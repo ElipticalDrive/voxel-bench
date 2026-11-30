@@ -63,9 +63,9 @@ pub struct ApiDecl {
 /// What one run of a function covers, for a back end that runs it.
 #[derive(Clone, Copy)]
 pub enum Calls<'a> {
-    /// The pixels of rows `.1[0]...1[1]` of a frame of size `.0` (all its rows unless the node
-    /// is split across devices); the output holds one value per pixel of those rows.
-    Pixels(Screen, [u32; 2]),
+    /// The pixels of rows `.0[0]...0[1]` of the frame (all its rows unless the node is split
+    /// across devices); the output holds one value per pixel of those rows.
+    Pixels([u32; 2]),
     Items(usize),
     /// As many items as the first word of buffer `.0` says, at most `.1`: a count the device
     /// wrote and reads itself, with no wait for the host.
@@ -131,9 +131,10 @@ pub trait Backend: Send + Sync {
         let _ = (built, group);
         unreachable!("only a back end of a native API that fuses builds code it calls")
     }
-    /// Runs a built function with its bindings in order (`None` for [`Bind::System`]).
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>) {
-        let _ = (built, binds, calls);
+    /// Runs a built function with its bindings in order (`None` for [`Bind::System`]), in a
+    /// frame of size `screen`.
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: Screen) {
+        let _ = (built, binds, calls, screen);
         unreachable!("only a back end of an API that is not native runs built code")
     }
     /// A buffer holding `words` (zero words allowed).

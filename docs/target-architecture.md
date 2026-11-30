@@ -199,6 +199,9 @@ needed so far.
   writes (its own state, one value at its own index, a scatter with a combine such as unique or
   nearest-wins, or items emitted); whether it is pure; and its device and API pairs. The list
   may grow when a technique needs more.
+- **◇** A scatter writes into a grid whose size its edge type states for the frame (a screen
+  field: one element per pixel); the API gives every index the empty value first and combines
+  what lands, so a scattering function may run several times per call and writes nothing else.
 - **◇** Work that creates work (a tile split into smaller tiles) is returned to the caller,
   which decides whether to call again.
 - Every node runs on the devices of the kernel it is in. It chooses its API (how it
