@@ -168,5 +168,6 @@ pub fn component() -> Component {
         }],
         new: |k: &Knobs| Box::new(Node { size: (k.get("size") as i32).max(10), edits: k.get("edits").max(0.0) as u32, frame: 0 }),
         code: vec![("wgsl", WGSL)],
+        role: mr_core::Role::Technique,
     }
 }

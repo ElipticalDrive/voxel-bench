@@ -79,5 +79,6 @@ pub fn component() -> Component {
         }],
         new: |_| Box::new(Node),
         code: vec![],
+        role: mr_core::Role::Reference,
     }
 }

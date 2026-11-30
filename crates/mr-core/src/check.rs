@@ -1,0 +1,412 @@
+//! Checks of components, each against the reference of its type, through the compiler like
+//! any graph (so code of every API is checked where it runs). A component's type is the edge
+//! types of its inputs and outputs, port names aside. The check builds one graph: generators
+//! (or references fed by generators, or, failing those, any component fed so) make the inputs,
+//! which the component and the reference both read; each stored output of the two is compared
+//! element by element, and each open output is first turned into stored values by a probe of
+//! its type, placed with the node it probes. The result is a degree of ideal-ness: the share
+//! of elements equal over sampled seeds and frames, never pass or fail.
+use std::any::TypeId;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::{
+    Component, Library, Need, Options, Program, Role, Screen,
+    graph::{EdgeSpec, End, Graph, NodeSpec},
+};
+
+/// What a check samples: each seed is set on every node declaring a knob `seed`, and the
+/// graph runs `frames` frames of `screen` (a probe's sample count is the frame's pixels).
+#[derive(Clone, Debug)]
+pub struct Sampling {
+    pub seeds: Vec<u32>,
+    pub frames: usize,
+    pub screen: Screen,
+}
+
+impl Default for Sampling {
+    fn default() -> Sampling {
+        Sampling { seeds: vec![1, 2, 3], frames: 4, screen: Screen { w: 32, h: 32 } }
+    }
+}
+
+/// One component checked at one placement.
+#[derive(Clone, Debug)]
+pub struct Score {
+    pub component: String,
+    pub reference: String,
+    /// The API and device it ran on.
+    pub placement: String,
+    /// Its ideal-ness, or why it could not be checked there (no graph of it compiles, or a
+    /// run failed).
+    pub outcome: Result<Ideal, String>,
+}
+
+/// How near a component came to its reference.
+#[derive(Clone, Debug, Default)]
+pub struct Ideal {
+    pub equal: usize,
+    pub total: usize,
+    /// Where the first difference was: output, seed, frame and element.
+    pub first_difference: Option<String>,
+    /// Per output and word of its element: how many elements differed there, and the worst
+    /// difference, the words read as signed integers (for floats of one sign, in units in the
+    /// last place).
+    pub words: Vec<(String, Vec<(usize, u32)>)>,
+}
+
+impl Ideal {
+    /// The share of elements equal to the reference's, 1 when nothing was compared.
+    pub fn fraction(&self) -> f64 {
+        if self.total == 0 { 1.0 } else { self.equal as f64 / self.total as f64 }
+    }
+}
+
+impl std::fmt::Display for Score {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} vs {} ({}): ", self.component, self.reference, self.placement)?;
+        match &self.outcome {
+            Ok(i) => {
+                write!(f, "{:.4} % ({} of {})", 100.0 * i.fraction(), i.equal, i.total)?;
+                for (out, words) in &i.words {
+                    let differ: Vec<String> = words
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (n, _))| *n > 0)
+                        .map(|(k, (n, worst))| format!("word {k}: {n} differ, worst {worst}"))
+                        .collect();
+                    if !differ.is_empty() {
+                        write!(f, "; {out}: {}", differ.join(", "))?;
+                    }
+                }
+                if let Some(d) = &i.first_difference {
+                    write!(f, "; first difference {d}")?;
+                }
+                Ok(())
+            }
+            Err(e) => write!(f, "not checked: {e}"),
+        }
+    }
+}
+
+/// A component's type: its inputs' and outputs' carried types, each sorted.
+fn kind(c: &Component) -> (Vec<TypeId>, Vec<TypeId>) {
+    let sorted = |ports: &[crate::Port]| {
+        let mut t: Vec<TypeId> = ports.iter().map(|p| p.ty).collect();
+        t.sort();
+        t
+    };
+    (sorted(&c.inputs), sorted(&c.outputs))
+}
+
+/// The port of `to` that pairs with port `i` of `from`: the k-th of its type in both.
+fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
+    let ty = from[i].ty;
+    let k = from[..i].iter().filter(|p| p.ty == ty).count();
+    to.iter().enumerate().filter(|(_, p)| p.ty == ty).nth(k).expect("same type, same ports").0
+}
+
+/// Every component of the library with its name.
+fn components(lib: &Library) -> Vec<(&'static str, Component)> {
+    lib.components.iter().map(|(n, f)| (*n, f())).collect()
+}
+
+/// The reference of `c`'s type, if the library has one.
+pub fn reference_of(lib: &Library, c: &Component) -> Option<&'static str> {
+    components(lib).into_iter().find(|(_, r)| r.role == Role::Reference && kind(r) == kind(c)).map(|(n, _)| n)
+}
+
+/// Checks every technique of the library whose type has a reference, at every placement its
+/// code offers; and lists the techniques no reference covers.
+pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
+    let mut scores = vec![];
+    let mut uncovered = vec![];
+    for (name, c) in components(lib) {
+        if c.role != Role::Technique {
+            continue;
+        }
+        if reference_of(lib, &c).is_some() {
+            scores.extend(check(lib, name, sampling));
+        } else {
+            uncovered.push(name);
+        }
+    }
+    (scores, uncovered)
+}
+
+/// A node with the knobs it gets: `seed` where declared.
+fn node(id: &str, component: &str, c: &Component, kernel: Option<&str>, api: Option<&str>, seed: u32) -> NodeSpec {
+    NodeSpec {
+        id: id.into(),
+        component: component.into(),
+        knobs: c.knobs.iter().filter(|k| k.name == "seed").map(|k| (k.name.into(), seed as f64)).collect(),
+        kernel: kernel.map(Into::into),
+        api: api.map(Into::into),
+        on: vec![],
+    }
+}
+
+fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
+    EdgeSpec {
+        from: End { node: from.0.into(), port: from.1.into() },
+        to: End { node: to.0.into(), port: to.1.into() },
+        fuse: None,
+        iterated: false,
+    }
+}
+
+/// Where a check puts the component: a kernel (`None`: the default one) and an API.
+#[derive(Clone)]
+struct Place {
+    kernel: Option<(String, String)>,
+    api: &'static str,
+    shown: String,
+}
+
+/// Every placement `c`'s code offers: each API it has code for, on each device that API
+/// reaches.
+fn placements(lib: &Library, c: &Component) -> Vec<Place> {
+    let mut apis: Vec<&'static str> = vec![];
+    for f in &c.functions {
+        for a in &f.apis {
+            if !apis.contains(a) {
+                apis.push(a);
+            }
+        }
+    }
+    let mut out = vec![];
+    for (name, decl) in &lib.apis {
+        if !apis.contains(name) {
+            continue;
+        }
+        for reach in (decl.reaches)() {
+            let kernel = (!reach.host).then(|| (format!("k_{}", reach.device), reach.device.to_string()));
+            out.push(Place { kernel, api: name, shown: format!("{name} on {}", reach.device) });
+        }
+    }
+    out
+}
+
+/// Adds to `g` a provider of values of type `ty` (generators first, then references, at most
+/// `depth` deep), its inputs provided the same way; gives its node and port.
+fn provide_simple(lib: &Library, g: &mut Graph, ty: TypeId, depth: usize, seed: u32) -> Option<(String, &'static str)> {
+    if depth == 0 {
+        return None;
+    }
+    for role in [Role::Generator, Role::Reference] {
+        for (name, c) in components(lib) {
+            if c.role != role {
+                continue;
+            }
+            let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
+            let mark = g.clone();
+            if let Some(id) = add_fed(lib, g, name, &c, None, None, depth, seed) {
+                return Some((id, c.outputs[p].name));
+            }
+            *g = mark;
+        }
+    }
+    None
+}
+
+/// Adds node `component` to `g`, each input it needs fed by [`provide_simple`]; its id.
+#[allow(clippy::too_many_arguments)]
+fn add_fed(lib: &Library, g: &mut Graph, component: &str, c: &Component, kernel: Option<&str>, api: Option<&str>, depth: usize, seed: u32) -> Option<String> {
+    let id = format!("n{}", g.nodes.len());
+    g.nodes.push(node(&id, component, c, kernel, api, seed));
+    for input in &c.inputs {
+        match provide_simple(lib, g, input.ty, depth - 1, seed) {
+            Some((from, port)) => g.edges.push(edge((&from, port), (&id, input.name))),
+            None if input.need == Need::Always => return None,
+            None => {}
+        }
+    }
+    Some(id)
+}
+
+/// Every way of providing `ty` to a node at `place`, as graphs to try in order: generators and
+/// references on the default kernel, then any component on the default kernel or at `place`.
+fn providers(lib: &Library, ty: TypeId, place: &Place, seed: u32) -> Vec<(Graph, String, &'static str)> {
+    let mut out = vec![];
+    let mut g = Graph::default();
+    if let Some((id, port)) = provide_simple(lib, &mut g, ty, 3, seed) {
+        out.push((g, id, port));
+    }
+    for (name, c) in components(lib) {
+        let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
+        if c.role == Role::Probe {
+            continue;
+        }
+        let mut at: Vec<(Option<&str>, Option<&str>)> = vec![(None, None)];
+        if let Some((k, _)) = &place.kernel {
+            at.push((Some(k), Some(place.api)));
+        } else {
+            at.push((None, Some(place.api)));
+        }
+        for (kernel, api) in at {
+            let mut g = Graph::default();
+            if let Some(id) = add_fed(lib, &mut g, name, &c, kernel, api, 3, seed) {
+                out.push((g, id, c.outputs[p].name));
+            }
+        }
+    }
+    out
+}
+
+/// The graphs comparing `name` (node `c`) with `reference` (node `r`) at `place` for one seed,
+/// in the order to try; outputs named `PORT` and `PORT~reference`.
+fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32) -> Result<Vec<Graph>, String> {
+    let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
+    let mut base = Graph::default();
+    if let Some((k, d)) = &place.kernel {
+        base.kernels.push((k.clone(), vec![d.clone()]));
+    }
+    base.nodes.push(node("c", name, c, kernel, Some(place.api), seed));
+    base.nodes.push(node("r", reference, r, None, None, seed));
+    // Outputs: stored ones directly, open ones through a probe at each node.
+    for (o, port) in c.outputs.iter().enumerate() {
+        let ro = r.outputs[paired(&c.outputs, o, &r.outputs)].name;
+        if port.stored.is_some() {
+            base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
+            base.outputs.push((format!("{}~reference", port.name), End { node: "r".into(), port: ro.into() }));
+            continue;
+        }
+        let (probe, pc) = components(lib)
+            .into_iter()
+            .find(|(_, p)| p.role == Role::Probe && p.inputs.len() == 1 && p.inputs[0].ty == port.ty)
+            .ok_or(format!("no probe of {}", port.ty_name))?;
+        for (who, from, kernel, api) in [("c", port.name, kernel, Some(place.api)), ("r", ro, None, None)] {
+            let id = format!("probe_{who}_{o}");
+            base.nodes.push(node(&id, probe, &pc, kernel, api, seed));
+            base.edges.push(edge((who, from), (&id, pc.inputs[0].name)));
+            for out in &pc.outputs {
+                let shown = if who == "c" { format!("{}.{}", port.name, out.name) } else { format!("{}.{}~reference", port.name, out.name) };
+                base.outputs.push((shown, End { node: id.clone(), port: out.name.into() }));
+            }
+        }
+    }
+    // Inputs: each fed once, read by both; every way of feeding them tried in turn.
+    let mut all = vec![base];
+    for (i, input) in c.inputs.iter().enumerate() {
+        let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
+        let ways = providers(lib, input.ty, place, seed);
+        if ways.is_empty() {
+            if input.need == Need::Always {
+                return Err(format!("nothing provides {}", input.ty_name));
+            }
+            continue;
+        }
+        let mut next = vec![];
+        for g in &all {
+            for (k, (way, id, port)) in ways.iter().enumerate() {
+                let mut g = g.clone();
+                let prefix = format!("i{i}w{k}_");
+                let renamed = |s: &str| format!("{prefix}{s}");
+                for n in &way.nodes {
+                    let mut n = n.clone();
+                    n.id = renamed(&n.id);
+                    g.nodes.push(n);
+                }
+                for e in &way.edges {
+                    let mut e = e.clone();
+                    e.from.node = renamed(&e.from.node);
+                    e.to.node = renamed(&e.to.node);
+                    g.edges.push(e);
+                }
+                g.edges.push(edge((&renamed(id), port), ("c", input.name)));
+                g.edges.push(edge((&renamed(id), port), ("r", ri)));
+                next.push(g);
+            }
+        }
+        all = next;
+    }
+    Ok(all)
+}
+
+/// Checks component `name` against its type's reference at every placement its code offers.
+pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
+    let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
+    let Some(reference) = reference_of(lib, &c) else {
+        return vec![Score { component: name.into(), reference: "-".into(), placement: "-".into(), outcome: Err("no reference of its type".into()) }];
+    };
+    let r = lib.component(reference).expect("listed");
+    placements(lib, &c)
+        .into_iter()
+        .map(|place| Score {
+            component: name.into(),
+            reference: reference.into(),
+            placement: place.shown.clone(),
+            outcome: check_at(lib, name, &c, reference, &r, &place, sampling),
+        })
+        .collect()
+}
+
+fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling) -> Result<Ideal, String> {
+    let options = Options { fuse: false, ..Options::default() };
+    let mut ideal = Ideal::default();
+    // The way of feeding found for the first seed is kept for the others.
+    let mut way = None;
+    for &seed in &sampling.seeds {
+        let candidates = graphs(lib, name, c, reference, r, place, seed)?;
+        let mut refusals = vec![];
+        let mut program = None;
+        for (k, g) in candidates.iter().enumerate() {
+            if way.is_some_and(|w| w != k) {
+                continue;
+            }
+            match Program::compile_with(g, lib, options) {
+                Ok(p) => {
+                    way = Some(k);
+                    program = Some(p);
+                    break;
+                }
+                Err(e) => refusals.push(e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")),
+            }
+        }
+        let Some(mut p) = program else {
+            return Err(refusals.first().cloned().unwrap_or_else(|| "no graph to try".into()));
+        };
+        for frame in 0..sampling.frames {
+            let outputs = catch_unwind(AssertUnwindSafe(|| p.frame_stored(sampling.screen)))
+                .map_err(|e| format!("seed {seed}, frame {frame}: a run failed: {}", panic_text(&e)))?;
+            for (out, words, size) in &outputs {
+                let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == format!("{out}~reference")) else { continue };
+                let (a, b) = (words.chunks(*size), theirs.chunks(*size));
+                let n = a.len().max(b.len());
+                let at = match ideal.words.iter().position(|(o, _)| o == out) {
+                    Some(k) => k,
+                    None => {
+                        ideal.words.push((out.clone(), vec![(0, 0); *size]));
+                        ideal.words.len() - 1
+                    }
+                };
+                let mut equal = 0;
+                for (i, (x, y)) in a.zip(b).enumerate() {
+                    if x == y {
+                        equal += 1;
+                        continue;
+                    }
+                    if ideal.first_difference.is_none() {
+                        ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}, element {i}: {x:?} vs {y:?}"));
+                    }
+                    for (k, (p, q)) in x.iter().zip(y).enumerate() {
+                        if p != q {
+                            let w = &mut ideal.words[at].1[k];
+                            w.0 += 1;
+                            w.1 = w.1.max((*p as i32).abs_diff(*q as i32));
+                        }
+                    }
+                }
+                if equal < n && ideal.first_difference.is_none() {
+                    ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}: {} elements vs {}", words.len() / size, theirs.len() / size));
+                }
+                ideal.equal += equal;
+                ideal.total += n;
+            }
+        }
+    }
+    Ok(ideal)
+}
+
+fn panic_text(e: &Box<dyn std::any::Any + Send>) -> String {
+    e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+}

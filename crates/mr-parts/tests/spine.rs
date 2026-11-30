@@ -202,6 +202,7 @@ fn every_placement_matches_reference() {
                         assert!(
                             (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
                                 || e.reason.contains("has no stored form to cross")
+                                || e.reason.contains("cannot take its words back")
                                 || e.reason.starts_with("not yet"),
                             "{name} on the GPU: {on_gpu:?}: {e}"
                         );
@@ -275,6 +276,7 @@ fn nodes_split_across_devices_match_reference() {
                                 || (e.reason.contains("and has no `")
                                     && e.reason.ends_with("` code"))
                                 || e.reason.contains("has no stored form")
+                                || e.reason.contains("cannot take its words back")
                                 || e.reason.starts_with("not yet"),
                             "{c} as store: {what:?}: {e}"
                         );

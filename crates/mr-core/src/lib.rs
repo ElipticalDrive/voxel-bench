@@ -2,6 +2,7 @@
 //! names no component and no edge type; what it needs to know of one, the part declares.
 
 pub mod backend;
+pub mod check;
 pub mod compile;
 pub mod graph;
 pub mod image;
@@ -15,7 +16,7 @@ pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Combine, Component, Domain, DynNode, Element, FnDecl, Group, Io,
-    KnobDecl, Knobs, Library, Need, Observer, Out, Port, Read, Stored, Value, Write,
+    KnobDecl, Knobs, Library, Need, Observer, Out, Port, Read, Role, Stored, Value, Write,
 };
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only

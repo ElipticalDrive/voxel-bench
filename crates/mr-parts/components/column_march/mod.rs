@@ -428,5 +428,6 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5 }),
         code: vec![("wgsl", WGSL)],
+        role: mr_core::Role::Technique,
     }
 }

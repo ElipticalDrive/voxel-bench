@@ -202,7 +202,7 @@ pub struct Program {
     /// reads it back in the wait that checks the unit's end.
     host_reads: HashSet<usize>,
     /// The system's outputs: name, slot, how to show it.
-    outputs: Vec<(String, usize, Show)>,
+    outputs: Vec<(String, usize, Option<Show>)>,
     built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
     states: Vec<NodeState>,
     /// Per slot written by emission in an API that cannot allocate while it runs, the room its
@@ -615,10 +615,11 @@ impl Program {
             match find(&nodes, e, true) {
                 Ok((n, p)) => {
                     let port = &nodes[n].decl.outputs[p];
-                    match lib.observers.iter().find(|o| o.ty == port.ty) {
-                        Some(o) => outputs.push((name.clone(), nodes[n].slots[p], o.image)),
-                        None => errors.push(invalid(e, format!("mismatched types: output `{name}` is an image, and nothing shows {} as one", port.ty_name))),
+                    let show = lib.observers.iter().find(|o| o.ty == port.ty).map(|o| o.image);
+                    if show.is_none() && port.stored.is_none() {
+                        errors.push(invalid(e, format!("mismatched types: output `{name}` is neither shown as an image nor stored: nothing shows {} as one, and it has no stored form", port.ty_name)));
                     }
+                    outputs.push((name.clone(), nodes[n].slots[p], show));
                     for &x in &exec[n] {
                         let engine = &engines[x];
                         if !engine.facts.native && port.stored.is_none() {
@@ -982,6 +983,37 @@ impl Program {
 
     /// Makes one frame and returns the system's outputs.
     pub fn frame(&mut self, screen: Screen) -> Vec<(String, Image)> {
+        self.run(screen);
+        let outputs = self.outputs.clone();
+        outputs
+            .into_iter()
+            .filter_map(|(name, slot, show)| {
+                let show = show?;
+                self.bring_native(slot, screen);
+                let value = self.slots[slot].native.as_ref().expect("an output was not produced");
+                Some((name, show(value)))
+            })
+            .collect()
+    }
+
+    /// Runs one frame and gives every output that has a stored form in it: its words and the
+    /// words of one element.
+    pub fn frame_stored(&mut self, screen: Screen) -> Vec<(String, Vec<u32>, usize)> {
+        self.run(screen);
+        let outputs = self.outputs.clone();
+        outputs
+            .into_iter()
+            .filter_map(|(name, slot, _)| {
+                let stored = self.plan.ports[slot].stored?;
+                self.bring_native(slot, screen);
+                let value = self.slots[slot].native.as_ref().expect("an output was not produced");
+                Some((name, (stored.upload)(value), stored.words))
+            })
+            .collect()
+    }
+
+    /// Runs one frame: every function of the schedule.
+    fn run(&mut self, screen: Screen) {
         self.take_builds(false);
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
@@ -1012,18 +1044,6 @@ impl Program {
         if self.checking.is_some() {
             self.check_fused(screen);
         }
-        let outputs: Vec<(String, usize, Show)> = self.outputs.clone();
-        outputs
-            .into_iter()
-            .map(|(name, slot, show)| {
-                self.bring_native(slot, screen);
-                let value = self.slots[slot]
-                    .native
-                    .as_ref()
-                    .expect("an output was not produced");
-                (name, show(value))
-            })
-            .collect()
     }
 
     /// Runs the functions of `span` of the schedule once, in order.
@@ -2158,7 +2178,7 @@ fn host_reads(
     engines: &[Engine],
     schedule: &[(usize, usize)],
     native_open: &HashMap<(usize, usize), usize>,
-    outputs: &[(String, usize, Show)],
+    outputs: &[(String, usize, Option<Show>)],
     rounds: &[Rounds],
 ) -> HashSet<usize> {
     let mut reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
@@ -2346,7 +2366,7 @@ fn rounds_of(
     plan: &Plan,
     iterated: &[Iterated],
     bodies: Vec<HashSet<(usize, usize)>>,
-    outputs: &[(String, usize, Show)],
+    outputs: &[(String, usize, Option<Show>)],
 ) -> Result<Vec<Rounds>, Vec<Invalid>> {
     let mut errors = vec![];
     let mut all = vec![];
@@ -2666,6 +2686,7 @@ mod tests {
             }],
             new: |_| Box::new(Num(0)),
             code: vec![],
+            role: crate::Role::Technique,
         }
     }
 
@@ -2705,6 +2726,7 @@ mod tests {
             }],
             new: |_| Box::new(Sum),
             code: vec![],
+            role: crate::Role::Technique,
         }
     }
 
@@ -2773,6 +2795,7 @@ mod tests {
             }],
             new: |_| Box::new(Halve),
             code: vec![],
+            role: crate::Role::Technique,
         }
     }
 
@@ -2820,6 +2843,7 @@ mod tests {
             }],
             new,
             code: vec![],
+            role: crate::Role::Technique,
         }
     }
 
@@ -2933,7 +2957,7 @@ mod tests {
         assert_eq!(r, ["a.f, b.f: a cycle with no timing to break it"]);
         let r = reasons("node a = source\noutput image = a.out\n");
         assert!(
-            r[0].starts_with("a.out: mismatched types: output `image` is an image"),
+            r[0].starts_with("a.out: mismatched types: output `image` is neither shown as an image nor stored"),
             "{r:?}"
         );
     }

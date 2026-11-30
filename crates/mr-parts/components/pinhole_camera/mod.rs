@@ -141,5 +141,6 @@ pub fn component() -> Component {
         }],
         new,
         code: vec![("wgsl", WGSL)],
+        role: mr_core::Role::Technique,
     }
 }

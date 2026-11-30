@@ -289,6 +289,30 @@ pub struct Component {
     /// Per API whose code is text, the code of the functions whose `apis` name it, in the form
     /// that API's part describes.
     pub code: Vec<(&'static str, &'static str)>,
+    /// What the checks of components use it for, beyond rendering (every component may be
+    /// used in any graph).
+    pub role: Role,
+}
+
+/// What the checks of components ([`crate::check`]) use a component for. A component's type is
+/// the edge types of its inputs and outputs (port names aside); the checks compare each
+/// component with a reference of its type, on inputs generators make, open outputs turned into
+/// stored values by probes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// A technique: checked against its type's reference.
+    Technique,
+    /// Its type's reference: written for clarity, trusted through tests with known answers;
+    /// it may also stand in for its outputs' types as an input of another check.
+    Reference,
+    /// Makes sampled values of its outputs' types for the checks: no input it needs; a knob
+    /// `seed`, if declared, chooses the sample, and every frame may give new values.
+    Generator,
+    /// Turns the value on its one input (a type of open functions) into stored values by
+    /// calling it at sampled points, the same points for the same knobs and frame size (a
+    /// knob `seed`, if declared, chooses them). Placed with the component it probes, so it
+    /// has code in every API it is offered for.
+    Probe,
 }
 
 impl Component {

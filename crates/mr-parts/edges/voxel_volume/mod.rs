@@ -2,7 +2,7 @@
 //! outside the bounds is empty.
 use std::sync::Arc;
 
-use mr_core::Port;
+use mr_core::{ApiType, Element, Port};
 
 pub trait VoxelVolume {
     /// The smallest box holding every non-empty cell: `(min, max)`, max exclusive. Empty when
@@ -25,4 +25,27 @@ pub fn port(name: &'static str) -> Port {
 
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]
+}
+
+/// What a volume says of one cell, as a probe stores it: the cell and its material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sample {
+    pub cell: [i32; 3],
+    pub material: u32,
+}
+
+const SAMPLE_WGSL: &str = "struct VolumeSample { cx: i32, cy: i32, cz: i32, material: u32 }\n";
+
+impl Element for Sample {
+    const WORDS: usize = 4;
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "VolumeSample", decls: SAMPLE_WGSL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.extend(self.cell.map(|c| c as u32));
+        out.push(self.material);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Sample { cell: [w[0] as i32, w[1] as i32, w[2] as i32], material: w[3] }
+    }
 }

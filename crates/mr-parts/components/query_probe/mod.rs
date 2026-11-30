@@ -1,0 +1,115 @@
+//! A probe of ray queries for the checks of components: one ray per pixel, its hit stored.
+//! Origins and targets are random points of the box `range` cells each side of the origin, on a
+//! grid of 1/64 of a cell (so they are exact in every API, and some lie on cell faces); one ray
+//! in eight has one direction component zero, one in four a short `tmax` (else 1000). `seed`
+//! chooses the rays.
+use std::sync::Arc;
+
+use crate::edges::{
+    field::{self, Field},
+    ray_query::{self, Hit},
+};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ x >> 16
+}
+
+/// Ray `i` and its `tmax`.
+fn ray(i: u32, seed: u32, range: u32) -> (Ray, f32) {
+    let s = hash(seed);
+    let r = |k: u32| hash(s ^ (8 * i + k));
+    let point = |k: u32| [0, 1, 2].map(|a| (r(k + a) % (128 * range)) as f32 * (1.0 / 64.0) - range as f32);
+    let (origin, target) = (point(0), point(3));
+    let mut dir = [0, 1, 2].map(|a| target[a] - origin[a]);
+    let pick = r(6);
+    if pick.is_multiple_of(8) {
+        dir[(pick / 8 % 3) as usize] = 0.0;
+    }
+    if dir == [0.0; 3] {
+        dir[1] = 1.0;
+    }
+    let p = r(7);
+    let tmax = if p.is_multiple_of(4) { (p / 4 % (64 * range)) as f32 * (1.0 / 64.0) } else { 1000.0 };
+    (Ray { origin, dir }, tmax)
+}
+
+const WGSL: &str = "
+fn $self.hash(x0: u32) -> u32 {
+    var x = x0;
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16u);
+}
+fn $self.r(s: u32, i: u32, k: u32) -> u32 {
+    return $self.hash(s ^ (8u * i + k));
+}
+fn $self.point(s: u32, i: u32, k: u32, range: u32) -> vec3<f32> {
+    let u = vec3<u32>($self.r(s, i, k), $self.r(s, i, k + 1u), $self.r(s, i, k + 2u)) % (128u * range);
+    return vec3<f32>(u) * (1.0 / 64.0) - vec3<f32>(f32(range));
+}
+fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> Hit {
+    let i = px.y * screen.x + px.x;
+    let range = u32($knob.range);
+    let s = $self.hash(u32($knob.seed));
+    let origin = $self.point(s, i, 0u, range);
+    var dir = $self.point(s, i, 3u, range) - origin;
+    let pick = $self.r(s, i, 6u);
+    if (pick % 8u == 0u) {
+        dir[pick / 8u % 3u] = 0.0;
+    }
+    if (all(dir == vec3<f32>(0.0))) {
+        dir.y = 1.0;
+    }
+    let p = $self.r(s, i, 7u);
+    var tmax = 1000.0;
+    if (p % 4u == 0u) {
+        tmax = f32(p / 4u % (64u * range)) * (1.0 / 64.0);
+    }
+    return $query.cast(Ray(origin, dir), tmax);
+}
+";
+
+struct Node {
+    seed: u32,
+    range: u32,
+}
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let q: &ray_query::Value = io.input(0);
+        let w = io.screen.w;
+        let out = Field::from_fn(io.screen, io.rows, |px| {
+            let (ray, tmax) = ray(px[1] * w + px[0], self.seed, self.range);
+            q.cast(&ray, tmax).unwrap_or(Hit::MISS)
+        });
+        io.put::<field::Value<Hit>>(0, Arc::new(out));
+    }
+}
+
+pub fn component() -> Component {
+    let knob = |name, default, doc| KnobDecl { name, default, doc };
+    Component {
+        doc: "Samples a ray query: the hits of random rays.",
+        inputs: vec![ray_query::port("query")],
+        outputs: vec![field::port::<Hit>("hits")],
+        knobs: vec![knob("seed", 1.0, "which rays"), knob("range", 12.0, "rays start and aim within this many cells of the origin")],
+        functions: vec![FnDecl {
+            name: "hits",
+            domain: Domain::Screen,
+            reads: vec![Read::Input { input: 0, how: Access::Calls }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: vec!["scalar", "wgsl"],
+        }],
+        new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1) }),
+        code: vec![("wgsl", WGSL)],
+        role: mr_core::Role::Probe,
+    }
+}

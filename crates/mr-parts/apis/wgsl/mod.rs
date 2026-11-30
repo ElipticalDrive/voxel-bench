@@ -61,6 +61,8 @@
 //! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
 //! the types its nodes' ports carry.
 mod gpu;
+#[cfg(test)]
+mod naga_patches;
 
 use std::collections::HashSet;
 use std::sync::Arc;

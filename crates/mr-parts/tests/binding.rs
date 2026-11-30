@@ -19,6 +19,9 @@ const PARTS: &str = "crates/mr-parts";
 const SKIP: &[&str] = &[
     ".git", "target", "notes", ".agent", ".claude", ".idea", "runs", "plans",
 ];
+/// Code of the tree that is not ours: third-party crates, patched copies (vendor/README.md).
+/// Copied with the tree (it builds from them), never scanned.
+const THIRD_PARTY: &[&str] = &["vendor"];
 /// Not code: documentation, graphs (which may name components), lock files, licences, images.
 const NOT_CODE: &[&str] = &["md", "graph", "lock", "ppm", "png", "txt"];
 
@@ -45,7 +48,7 @@ fn parts(root: &Path) -> Vec<(&'static str, String, PathBuf)> {
 fn files(dir: &Path, top: bool, out: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).unwrap().flatten() {
         let (path, name) = (e.path(), e.file_name().into_string().unwrap_or_default());
-        if top && SKIP.contains(&name.as_str()) || path.ends_with("tests/fixtures") {
+        if top && (SKIP.contains(&name.as_str()) || THIRD_PARTY.contains(&name.as_str())) || path.ends_with("tests/fixtures") {
             continue;
         }
         if path.is_dir() {
