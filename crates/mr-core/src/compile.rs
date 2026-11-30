@@ -102,7 +102,7 @@ struct Engine {
     device: &'static str,
     api: &'static str,
     facts: ApiFacts,
-    backend: Box<dyn Backend>,
+    backend: Arc<dyn Backend>,
 }
 
 impl Engine {
@@ -177,6 +177,43 @@ pub struct Program {
     waits: usize,
     /// Every edge of the graph, in its order, and how it came out.
     edges: Vec<EdgeShown>,
+    /// The fused form being built in the background, while the dynamic form runs.
+    pending: Option<Pending>,
+    /// Why the fused form could not be built (the dynamic form runs on).
+    build_failures: Vec<Invalid>,
+    /// Counts knob changes, so a build begun before one is not swapped in.
+    knob_changes: u64,
+}
+
+/// What a frame runs: the reads fused, the functions in order, the slots the host reads.
+struct Form {
+    inline: HashSet<(usize, usize, usize)>,
+    schedule: Vec<(usize, usize)>,
+    host_reads: HashSet<usize>,
+}
+
+type Made = Vec<((usize, usize, usize), (Built, Vec<Bind>))>;
+
+/// The fused form and the builds it waits for, made on a thread of their own.
+struct Pending {
+    form: Form,
+    keys: Vec<(usize, usize, usize)>,
+    knob_changes: u64,
+    thread: std::thread::JoinHandle<Result<Made, Vec<Invalid>>>,
+}
+
+/// Builds `keys` (node, function, engine) of `plan` on a thread of its own.
+fn build_apart(plan: Plan, backends: Vec<Arc<dyn Backend>>, keys: Vec<(usize, usize, usize)>) -> std::thread::JoinHandle<Result<Made, Vec<Invalid>>> {
+    std::thread::spawn(move || {
+        let (mut done, mut failed) = (vec![], vec![]);
+        for (n, f, e) in keys {
+            match backends[e].build(&plan, n, f) {
+                Ok(b) => done.push(((n, f, e), b)),
+                Err(err) => failed.push(err),
+            }
+        }
+        if failed.is_empty() { Ok(done) } else { Err(failed) }
+    })
 }
 
 /// A count of items a unit's call wrote on the device, for the unit's later calls: the counter
@@ -212,6 +249,21 @@ pub struct Options {
     /// stored, whatever the graph's edges ask: the dynamic form fused builds are checked
     /// against.
     pub fuse: bool,
+    /// When fused code is built ([`Builds`]).
+    pub builds: Builds,
+}
+
+/// When the code fusion asks for is built. Either way the outputs are those of the same graph;
+/// only when the fused form starts running differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Builds {
+    /// In the background: the graph runs at once in its dynamic form (fusion's reads stored),
+    /// and the fused form replaces it between two frames when every build is ready
+    /// ([`Program::building`], [`Program::finish_builds`]). A build that fails leaves the
+    /// dynamic form running, the failure shown ([`Program::build_failures`]).
+    Background,
+    /// Before [`Program::compile`] returns, which fails if a build does.
+    Wait,
 }
 
 /// How an edge of the graph came out of compilation.
@@ -247,7 +299,10 @@ impl std::fmt::Display for EdgeShown {
 
 impl Default for Options {
     fn default() -> Options {
-        Options { fuse: true }
+        Options {
+            fuse: true,
+            builds: Builds::Background,
+        }
     }
 }
 
@@ -354,7 +409,7 @@ impl Program {
                                 device,
                                 api: api_name,
                                 facts: api.facts,
-                                backend,
+                                backend: Arc::from(backend),
                             });
                             parts.push(engines.len() - 1);
                         }
@@ -516,11 +571,13 @@ impl Program {
         if !errors.is_empty() {
             return Err(errors);
         }
+        // The dynamic form: every function run, every output stored.
+        let full = schedule.clone();
         if options.fuse {
-            plan.inline = inline;
+            plan.inline = inline.clone();
             let needed = needed(&plan, outputs.iter().map(|o| o.1));
-            let fused: HashSet<usize> = plan
-                .inline
+            plan.inline = HashSet::new();
+            let fused: HashSet<usize> = inline
                 .iter()
                 .map(|&(n, _, i)| plan.nodes[n].bound[i].expect("a fused read is bound"))
                 .collect();
@@ -535,60 +592,134 @@ impl Program {
                 !(slots.iter().any(|s| fused.contains(s)) && slots.iter().all(|s| !needed.contains(s)))
             });
         }
-
+        // What a function needs built on engine `e`: code of an API that is not native, or of
+        // one that is, for a function with fused reads.
+        let wants = |inline: &HashSet<(usize, usize, usize)>, n: usize, f: usize, e: usize| {
+            let fused = inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
+            (!engines[e].facts.native || fused) && plan.nodes[n].decl.functions[f].domain != Domain::Open
+        };
+        let keys = |inline: &HashSet<(usize, usize, usize)>, schedule: &[(usize, usize)]| -> Vec<(usize, usize, usize)> {
+            schedule
+                .iter()
+                .flat_map(|&(n, f)| exec[n].iter().map(move |&e| (n, f, e)))
+                .filter(|&(n, f, e)| wants(inline, n, f, e))
+                .collect()
+        };
+        let reads = |schedule: &[(usize, usize)]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs);
+        let fused_keys: Vec<(usize, usize, usize)> = keys(&inline, &schedule)
+            .into_iter()
+            .filter(|&(n, f, _)| inline.iter().any(|&(m, g, _)| (m, g) == (n, f)))
+            .collect();
+        let later = options.builds == Builds::Background && !fused_keys.is_empty();
+        let (now, form, pending) = if later {
+            // Run at once in the dynamic form; the fused one is built apart.
+            let form = Form { inline: inline.clone(), host_reads: reads(&schedule), schedule };
+            let pending = (form, fused_keys);
+            (keys(&HashSet::new(), &full), Form { inline: HashSet::new(), host_reads: reads(&full), schedule: full }, Some(pending))
+        } else {
+            let inline = if options.fuse { inline } else { HashSet::new() };
+            (keys(&inline, &schedule), Form { host_reads: reads(&schedule), inline, schedule }, None)
+        };
+        plan.inline = form.inline.clone();
         let mut built = HashMap::new();
-        for &(n, f) in &schedule {
-            for &e in &exec[n] {
-                let engine = &engines[e];
-                let fused = plan.inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
-                if (!engine.facts.native || fused) && plan.nodes[n].decl.functions[f].domain != Domain::Open {
-                    match engine.backend.build(&plan, n, f) {
-                        Ok(b) => {
-                            built.insert((n, f, e), b);
-                        }
-                        Err(e) => errors.push(e),
-                    }
+        for (n, f, e) in now {
+            match engines[e].backend.build(&plan, n, f) {
+                Ok(b) => {
+                    built.insert((n, f, e), b);
                 }
+                Err(e) => errors.push(e),
             }
         }
         if !errors.is_empty() {
             return Err(errors);
         }
-        let mut host_reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
-        for &(n, f) in schedule.iter().chain(native_open.keys()) {
-            if exec[n].len() > 1 || exec[n].iter().any(|&e| engines[e].facts.native) {
-                for r in &plan.nodes[n].decl.functions[f].reads {
-                    if let Read::Input { input, how } = *r
-                        && how != Access::Calls
-                        && let Some(slot) = plan.nodes[n].bound[input]
-                    {
-                        host_reads.insert(slot);
-                    }
-                }
-            }
-        }
-        Ok(Program {
+        let mut program = Program {
             plan,
             dynamic,
             exec,
             engines,
-            schedule,
+            schedule: form.schedule,
             native_open,
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
             last: (0..slot_count).map(|_| Slot::default()).collect(),
             scratch: vec![vec![]; slot_count],
-            host_reads,
+            host_reads: form.host_reads,
             outputs,
             built,
             states,
             emit_room: HashMap::new(),
             waits: 0,
             edges,
-        })
+            pending: None,
+            build_failures: vec![],
+            knob_changes: 0,
+        };
+        if let Some((form, keys)) = pending {
+            program.build_later(form, keys);
+        }
+        Ok(program)
+    }
+
+    /// Starts building `keys` for `form` apart, with the knobs as they are now.
+    fn build_later(&mut self, form: Form, keys: Vec<(usize, usize, usize)>) {
+        let plan = Plan {
+            nodes: self.plan.nodes.clone(),
+            writer: self.plan.writer.clone(),
+            ports: self.plan.ports.clone(),
+            inline: form.inline.clone(),
+        };
+        let backends = self.engines.iter().map(|e| e.backend.clone()).collect();
+        let thread = build_apart(plan, backends, keys.clone());
+        self.pending = Some(Pending { form, keys, knob_changes: self.knob_changes, thread });
+    }
+
+    /// Swaps in the fused form if its builds are done (or, with `wait`, once they are). A
+    /// build begun before a knob changed is begun again.
+    fn take_builds(&mut self, wait: bool) {
+        while let Some(p) = self.pending.take_if(|p| wait || p.thread.is_finished()) {
+            let made = p.thread.join().unwrap_or_else(|panic| {
+                let why = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                Err(vec![invalid("the fused build", format!("panicked: {why}"))])
+            });
+            if p.knob_changes != self.knob_changes {
+                self.build_later(p.form, p.keys);
+                continue;
+            }
+            match made {
+                Ok(made) => {
+                    self.built.extend(made);
+                    self.plan.inline = p.form.inline;
+                    self.schedule = p.form.schedule;
+                    self.host_reads = p.form.host_reads;
+                }
+                Err(failed) => self.build_failures = failed,
+            }
+        }
+    }
+
+    /// Whether the fused form is still being built (the dynamic form runs meanwhile).
+    pub fn building(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Waits for the fused form's builds and runs it from the next frame (does nothing if
+    /// none is being built).
+    pub fn finish_builds(&mut self) {
+        self.take_builds(true);
+    }
+
+    /// Why the fused form could not be built, if it could not; the dynamic form runs on.
+    pub fn build_failures(&self) -> &[Invalid] {
+        &self.build_failures
     }
 
     /// Makes one frame and returns the system's outputs.
     pub fn frame(&mut self, screen: Screen) -> Vec<(String, Image)> {
+        self.take_builds(false);
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
         for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
@@ -661,6 +792,7 @@ impl Program {
             return Ok(());
         }
         k.1 = value;
+        self.knob_changes += 1;
         self.dynamic[n] = (p.decl.new)(&p.knobs);
         self.states[n].copies.clear();
         self.states[n].stale = false;
@@ -1555,6 +1687,32 @@ fn check_declaration(c: &crate::Component) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The slots whose value the host reads when `schedule` runs: the outputs, and what native
+/// or split functions read stored.
+fn host_reads(
+    plan: &Plan,
+    exec: &[Vec<usize>],
+    engines: &[Engine],
+    schedule: &[(usize, usize)],
+    native_open: &HashMap<(usize, usize), usize>,
+    outputs: &[(String, usize, Show)],
+) -> HashSet<usize> {
+    let mut reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
+    for &(n, f) in schedule.iter().chain(native_open.keys()) {
+        if exec[n].len() > 1 || exec[n].iter().any(|&e| engines[e].facts.native) {
+            for r in &plan.nodes[n].decl.functions[f].reads {
+                if let Read::Input { input, how } = *r
+                    && how != Access::Calls
+                    && let Some(slot) = plan.nodes[n].bound[input]
+                {
+                    reads.insert(slot);
+                }
+            }
+        }
+    }
+    reads
 }
 
 /// Why read (node, input) is not fused, for a read at its own index the rule refuses.

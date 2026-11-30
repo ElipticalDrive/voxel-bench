@@ -220,6 +220,18 @@ needed so far.
 - **◇** The system decides what is called, when, in what order and where results are held.
 - The compiled program may erase, merge or reorder across node boundaries as long as the
   system's outputs for its inputs are unchanged.
+- The graph keeps its logical purity under the strict rules of this document up to
+  compilation. Compilation is the only place where the rules may be bent, and only as long as
+  correctness is guaranteed (user, 2026-11-29).
+- Any technique that does not significantly affect the deterministic functions of a graph's
+  execution (fusion, when and how code is built, caching, the order and placement of work the
+  system chooses, and the like) is taken during compilation as an optional feature that the
+  user can control if they wish (user, 2026-11-29). **◇** Each such option has a default, and
+  turning it off still runs every valid graph.
+- **◇** Fused code is built in the background by default: the graph runs at once in its
+  dynamic form, and the fused form replaces it between two frames when every build is ready; a
+  failed build is shown and the dynamic form runs on. Waiting for the builds before the first
+  frame is the other choice.
 - No fusion is written for a particular pair of components.
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.

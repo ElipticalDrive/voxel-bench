@@ -3,7 +3,7 @@ mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use mr_core::{EdgeHow, Graph, Image, Options, Program, Screen};
+use mr_core::{Builds, EdgeHow, Graph, Image, Options, Program, Screen};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
@@ -16,11 +16,19 @@ const USAGE: &str = "usage:
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
   NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size)
-  --unfused (anywhere)                         compile with fusion off";
+  --unfused (anywhere)                         compile with fusion off
+  --wait-builds (anywhere)                     build fused code before the first frame (default:
+                                               run at once unfused, fused code swapped in when built;
+                                               `time` always waits for it before timing)";
 
 /// Whether `--unfused` was given.
 fn unfused() -> bool {
     std::env::args().any(|a| a == "--unfused")
+}
+
+/// Whether `--wait-builds` was given.
+fn wait_builds() -> bool {
+    std::env::args().any(|a| a == "--wait-builds")
 }
 
 /// The `NODE.KNOB=VALUE` arguments.
@@ -58,7 +66,10 @@ fn frames(arg: Option<&String>) -> Result<usize, String> {
 fn compile(path: &str) -> Result<(Graph, Program), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-    let program = Program::compile_with(&graph, &mr_parts::library(), Options { fuse: !unfused() }).map_err(|errs| {
+    let program = Program::compile_with(&graph, &mr_parts::library(), Options {
+        fuse: !unfused(),
+        builds: if wait_builds() { Builds::Wait } else { Builds::Background },
+    }).map_err(|errs| {
         format!(
             "{path} is invalid:\n{}",
             errs.iter()
@@ -86,6 +97,13 @@ fn how(h: &EdgeHow) -> String {
 
 fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
     Ok(compile(path)?.1.frame(screen))
+}
+
+/// Says why fused code could not be built, if it could not (the program runs on unfused).
+fn failures(program: &Program) {
+    for f in program.build_failures() {
+        eprintln!("fused build failed, running unfused: {f}");
+    }
 }
 
 fn screen(arg: Option<&String>) -> Result<Screen, String> {
@@ -143,6 +161,8 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("time") if args.len() >= 2 => {
             let s = screen(args.get(2))?;
             let (_, mut program) = compile(&args[1])?;
+            program.finish_builds();
+            failures(&program);
             let mut waits = 0;
             time(&args[1], frames(args.get(3))?, || {
                 program.frame(s);
@@ -189,7 +209,7 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--unfused" && !a.contains('=')).collect();
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--unfused" && a != "--wait-builds" && !a.contains('=')).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

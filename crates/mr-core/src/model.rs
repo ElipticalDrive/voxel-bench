@@ -237,6 +237,7 @@ impl FnDecl {
 
 /// A component as it declares itself: everything the system knows of it. Its name is its
 /// directory's, given by the library.
+#[derive(Clone)]
 pub struct Component {
     pub doc: &'static str,
     pub inputs: Vec<Port>,

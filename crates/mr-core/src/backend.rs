@@ -170,6 +170,7 @@ pub trait Backend: Send + Sync {
 }
 
 /// A node as the compiler has placed it, for back ends building its code.
+#[derive(Clone)]
 pub struct PlanNode {
     pub id: String,
     pub decl: Component,

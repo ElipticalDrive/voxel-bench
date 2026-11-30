@@ -4,7 +4,7 @@
 //! storage or walk is tested by adding its directory, with no change here.
 use std::fs;
 
-use mr_core::{Graph, Image, Options, Program, Screen};
+use mr_core::{Builds, Graph, Image, Options, Program, Screen};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 160, h: 100 };
@@ -303,8 +303,9 @@ fn fusion_off_and_on_agree() {
         ("all on the GPU", all_gpu, true),
     ];
     for (what, g, fuses) in cases {
-        let off = Options { fuse: false };
-        let (fused, unfused) = match (Program::compile(&g, &lib), Program::compile_with(&g, &lib, off)) {
+        let off = Options { fuse: false, ..Options::default() };
+        let wait = Options { builds: Builds::Wait, ..Options::default() };
+        let (fused, unfused) = match (Program::compile_with(&g, &lib, wait), Program::compile_with(&g, &lib, off)) {
             (Ok(a), Ok(b)) => (a.calls(), b.calls()),
             (Err(e), _) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
                 eprintln!("SKIPPED {what}: {e:?}");
@@ -316,6 +317,27 @@ fn fusion_off_and_on_agree() {
         assert!(unfused.contains(&"prim.hits".to_string()), "{what}");
         assert_eq!(!fused.contains(&"prim.hits".to_string()), fuses, "{what}: {fused:?}");
         assert_eq!(fused.len() + fuses as usize, unfused.len(), "{what}");
+        // Built in the background (the default): the dynamic form runs until the fused one is
+        // swapped in; a knob changed meanwhile builds it again with the new value.
+        let mut p = Program::compile(&g, &lib).unwrap();
+        assert_eq!((p.calls(), p.building()), (unfused.clone(), fuses), "{what}");
+        let low = &views(&graph("spine-reference.graph"))[1];
+        let low_reference = frames(low);
+        let mut images = vec![];
+        for f in 0..2 {
+            for (k, v) in &low.nodes.iter().find(|n| n.id == "cam").unwrap().knobs {
+                p.set_knob("cam", k, *v).unwrap();
+            }
+            if f == 1 {
+                p.finish_builds();
+                assert_eq!((p.calls(), p.building()), (fused.clone(), false), "{what}");
+                assert!(p.build_failures().is_empty(), "{what}: {:?}", p.build_failures());
+            }
+            images.push(p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1);
+        }
+        for (f, image) in images.iter().enumerate() {
+            assert_eq!(image.matching(&low_reference[f]), 1.0, "{what}, built in the background, frame {f}");
+        }
         for (view, reference) in views(&g).iter().zip(views(&graph("spine-reference.graph"))) {
             let reference = frames(&reference);
             let (a, b) = (frames(view), frames_with(view, off));
@@ -351,7 +373,7 @@ fn the_graph_marks_fusion_per_edge() {
     assert!(refused.iter().any(|e| e.reason.contains("open function")), "{refused:?}");
     let p = Program::compile(&graph("spine.graph"), &lib).unwrap();
     assert_eq!(how(&p, "prim.camera"), EdgeHow::Called);
-    let off = Options { fuse: false };
+    let off = Options { fuse: false, ..Options::default() };
     let p = Program::compile_with(&marked("spine.graph", "shade.hits", true), &lib, off).unwrap();
     assert_eq!(how(&p, "shade.hits"), EdgeHow::Stored("fusion is off".into()));
     // On the GPU the rule fuses; `apart` keeps it stored, `fuse` agrees.
