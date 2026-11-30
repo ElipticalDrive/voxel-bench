@@ -40,6 +40,31 @@ fn quarters(t: &Tile) -> impl Iterator<Item = Tile> {
         .filter(|q| q.x0 < q.x1 && q.y0 < q.y1)
 }
 
+/// The same in WGSL, one call per tile; children land in any order.
+const WGSL: &str = "
+fn $self.quarter(q: Tile) {
+    if (q.x0 < q.x1 && q.y0 < q.y1) { $emit.children(q); }
+}
+fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
+    let lo = $volume.bounds_min();
+    let hi = $volume.bounds_max();
+    var seen = vec4<u32>(0u);
+    if (all(hi > lo)) { seen = $camera.bounds(vec3<f32>(lo), vec3<f32>(hi), screen); }
+    let c = Tile(max(t.x0, seen.x), max(t.y0, seen.y), min(t.x1, seen.z), min(t.y1, seen.w));
+    if (c.x0 >= c.x1 || c.y0 >= c.y1) { return; }
+    if (c.x1 - c.x0 == 1u && c.y1 - c.y0 == 1u) {
+        let hit = $query.cast($camera.ray(vec2<u32>(c.x0, c.y0), screen), f32($knob.tmax));
+        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, hit);
+        return;
+    }
+    let m = vec2<u32>((c.x0 + c.x1 + 1u) / 2u, (c.y0 + c.y1 + 1u) / 2u);
+    $self.quarter(Tile(c.x0, c.y0, m.x, m.y));
+    $self.quarter(Tile(c.x0, m.y, m.x, c.y1));
+    $self.quarter(Tile(m.x, c.y0, c.x1, m.y));
+    $self.quarter(Tile(m.x, m.y, c.x1, c.y1));
+}
+";
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
@@ -84,9 +109,9 @@ pub fn component() -> Component {
                 Write::Output { port: 1, how: Out::Scatter(Combine::Unique) },
             ],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
-        code: vec![],
+        code: vec![("wgsl", WGSL)],
     }
 }

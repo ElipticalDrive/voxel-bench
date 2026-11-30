@@ -1,6 +1,7 @@
 //! Work that creates work: quadtree discovery, whose tiles come back to it round by round over
 //! an iterated edge, against the spine's reference, for several seed tile sizes (one pixel: no
-//! round after the first), views and a world edited every frame.
+//! round after the first), views and a world edited every frame; on the CPU and with the
+//! rounds on the GPU (skipped where `gpu` cannot be opened).
 use std::fs;
 
 use mr_core::{Graph, Image, Program, Screen};
@@ -23,8 +24,16 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
     g
 }
 
+/// `count` frames of `g`, or none where a device it needs cannot be opened.
 fn frames(g: &Graph, count: usize) -> Vec<Image> {
-    let mut p = Program::compile(g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = match Program::compile(g, &mr_parts::library()) {
+        Ok(p) => p,
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            eprintln!("SKIPPED: {e:?}");
+            return vec![];
+        }
+        Err(e) => panic!("{e:?}"),
+    };
     (0..count)
         .map(|_| p.frame(SCREEN).into_iter().find(|(n, _)| n == "image").unwrap().1)
         .collect()
@@ -32,9 +41,11 @@ fn frames(g: &Graph, count: usize) -> Vec<Image> {
 
 fn assert_equal(knobs: &[(&str, &str, f64)], count: usize) {
     let reference = frames(&set(&graph("spine-reference.graph"), knobs), count);
-    let images = frames(&set(&graph("discover.graph"), knobs), count);
-    for (k, (a, b)) in images.iter().zip(&reference).enumerate() {
-        assert_eq!(a.matching(b), 1.0, "frame {k}, knobs {knobs:?}");
+    for name in ["discover.graph", "discover-gpu.graph"] {
+        let images = frames(&set(&graph(name), knobs), count);
+        for (k, (a, b)) in images.iter().zip(&reference).enumerate() {
+            assert_eq!(a.matching(b), 1.0, "{name}, frame {k}, knobs {knobs:?}");
+        }
     }
 }
 

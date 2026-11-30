@@ -214,8 +214,10 @@ needed so far.
   value's writer) as one block until the iterated edge carries no items. An output of the
   cycle read after it holds every round's value joined: emitted items one after the other, a
   unique scatter each index from the round that wrote it. Each round ends (calls are
-  bounded); that the rounds end is the component's to ensure (tiles shrink to a pixel). Not
-  yet: other iterated values, other joins, rounds on an API holding words.
+  bounded); that the rounds end is the component's to ensure (tiles shrink to a pixel). On an
+  API holding words, each round's count is known at its end check (one wait per round) and
+  the join is made through the stored forms. Not yet: other iterated values, other joins,
+  rounds and joins kept on the device.
 - Every node runs on the devices of the kernel it is in. It chooses its API (how it
   interfaces with that kernel's hardware) and, when the kernel has several devices, which of
   them it runs on. A component has an implementation for each API it supports; an API is

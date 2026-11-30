@@ -129,19 +129,29 @@ impl Backend for Wgsl {
             .iter()
             .all(|w| matches!(w, Write::State | Write::Output { how: Out::Emit, .. }));
         let indexed = matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. });
-        let scatter = indexed && matches!(decl.writes[..], [Write::Output { how: Out::Scatter(_), .. }]);
+        // Nearest wins runs the function three times, so it scatters and writes nothing else;
+        // a unique scatter is one pass, and may go with state and emitted items.
         let nearest = matches!(decl.writes[..], [Write::Output { how: Out::Scatter(Combine::Nearest), .. }]);
-        if scatter && nearest && !decl.pure {
+        if indexed && nearest && !decl.pure {
             return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
         }
-        let items = indexed && state_or_emit || scatter;
+        let uniques = decl
+            .writes
+            .iter()
+            .filter(|w| matches!(w, Write::Output { how: Out::Scatter(Combine::Unique), .. }))
+            .count();
+        let one_pass = uniques <= 1
+            && decl.writes.iter().all(|w| {
+                matches!(w, Write::State | Write::Output { how: Out::Emit | Out::Scatter(Combine::Unique), .. })
+            });
+        let items = indexed && (one_pass || nearest);
         let reads_stored = decl
             .reads
             .iter()
             .any(|r| matches!(r, Read::Input { how, .. } if *how != Access::Calls));
         let once = decl.domain == Domain::Once && state_or_emit && !reads_stored;
         if !screen && !items && !once {
-            return Err("not yet in wgsl: only screen functions writing one value per pixel and reading no state, items and grid functions writing state and emitting items or scattering, and once functions writing state and emitting with no stored input".into());
+            return Err("not yet in wgsl: only screen functions writing one value per pixel and reading no state, items and grid functions writing state, emitting items and scattering uniquely (into one grid) or scattering nearest-wins alone, and once functions writing state and emitting with no stored input".into());
         }
         let gathers = decl.reads.iter().any(|r| {
             matches!(r, Read::Input { input, how: Access::AtAny } if plan.nodes[n].bound[*input].is_some())

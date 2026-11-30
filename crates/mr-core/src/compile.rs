@@ -126,12 +126,15 @@ impl Engine {
 /// Shows a value as an image.
 type Show = fn(&Value) -> Image;
 
+/// A slot's stored form on an engine: (engine, buffer, number of elements).
+type Held = (usize, Buf, usize);
+
 /// What a slot holds this frame: the Rust value, its stored form on back ends holding words
 /// (with its number of elements), or both.
 #[derive(Default)]
 struct Slot {
     native: Option<Value>,
-    held: Vec<(usize, Buf, usize)>,
+    held: Vec<Held>,
 }
 
 /// A node's state as words on one back end, and the version of its words they hold.
@@ -661,7 +664,7 @@ impl Program {
             return Err(errors);
         }
         let (mut schedule, bodies) = order(&plan.nodes, &plan.writer, &iterated)?;
-        let rounds = rounds_of(&plan, &engines, &exec, &iterated, bodies, &outputs)?;
+        let rounds = rounds_of(&plan, &iterated, bodies, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
             .iter()
@@ -724,7 +727,7 @@ impl Program {
                 .collect()
         };
         let reads = |schedule: &[(usize, usize)]| {
-            host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs)
+            host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds)
         };
         let fused_keys: Vec<(usize, usize, usize)> = keys(&inline, &schedule)
             .into_iter()
@@ -1067,14 +1070,13 @@ impl Program {
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
         loop {
             self.run_span(span.clone(), screen);
-            let words_of = |p: &Program, slot: usize| {
-                let stored = p.plan.ports[slot].stored.expect("checked: a stored form");
-                let words = p.slots[slot].native.as_ref().map(|v| (stored.upload)(v)).unwrap_or_default();
-                (words, stored.words)
-            };
             for c in 0..self.rounds[k].collect.len() {
                 let (slot, how) = self.rounds[k].collect[c];
-                let (words, size) = words_of(self, slot);
+                // Read back at the round's end check where held as words (a host read).
+                self.bring_native(slot, screen);
+                let stored = self.plan.ports[slot].stored.expect("checked: a stored form");
+                let size = stored.words;
+                let words = (stored.upload)(self.slots[slot].native.as_ref().expect("brought"));
                 match (how, joined.entry(slot)) {
                     (Out::Emit, entry) => entry.or_default().extend(words),
                     (_, std::collections::hash_map::Entry::Vacant(v)) => {
@@ -1091,14 +1093,30 @@ impl Program {
                     }
                 }
             }
-            if words_of(self, self.rounds[k].fed).0.is_empty() {
+            if self.is_empty(self.rounds[k].fed) {
                 break;
             }
             self.plan.nodes[n].bound[i] = Some(self.rounds[k].fed);
         }
         self.plan.nodes[n].bound[i] = Some(self.rounds[k].first);
         for (slot, words) in joined {
+            // The joined value replaces every form of the last round's.
+            self.slots[slot].held.clear();
             self.host_value(slot, words, screen);
+        }
+    }
+
+    /// Whether the items in `slot` are none: by the count of its value held as words (known
+    /// after its unit's end check), else of its Rust value through its stored form.
+    fn is_empty(&self, slot: usize) -> bool {
+        let s = &self.slots[slot];
+        match (&s.native, s.held.first()) {
+            (Some(v), _) => {
+                let stored = self.plan.ports[slot].stored.expect("checked: a stored form");
+                (stored.upload)(v).is_empty()
+            }
+            (None, Some(h)) => h.2 == 0,
+            (None, None) => panic!("the iterated value was not produced"),
         }
     }
 
@@ -1286,10 +1304,8 @@ impl Program {
             })
             .collect();
         for (slot, v) in outs {
-            self.slots[slot].native =
-                Some(v.unwrap_or_else(|| {
-                    panic!("{} did not write slot {slot}", self.plan.name(n, f))
-                }));
+            let v = v.unwrap_or_else(|| panic!("{} did not write slot {slot}", self.plan.name(n, f)));
+            self.slots[slot] = Slot { native: Some(v), held: vec![] };
         }
     }
 
@@ -1317,7 +1333,8 @@ impl Program {
                     node.id,
                     node.decl.functions[f].name
                 );
-                self.slots[node.slots[p]].native = Some(v);
+                // A value written replaces every form of the slot's last one (a round's).
+                self.slots[node.slots[p]] = Slot { native: Some(v), held: vec![] };
             }
         }
     }
@@ -1440,7 +1457,34 @@ impl Program {
                 writers.push(n);
             }
         }
+        // A slot the unit reads as it holds a value already and writes (a value fed back to
+        // the next round) is read as it was before the unit when the unit runs again.
+        let nodes = &self.plan.nodes;
+        let mut both: Vec<usize> = calls
+            .iter()
+            .flat_map(|&(n, f)| {
+                (0..nodes[n].slots.len())
+                    .filter(move |&p| nodes[n].decl.functions[f].writes_output(p))
+                    .map(move |p| nodes[n].slots[p])
+            })
+            .filter(|&slot| {
+                calls.iter().any(|&(m, g)| {
+                    let other = &nodes[m];
+                    (0..other.bound.len()).any(|i| other.bound[i] == Some(slot) && other.decl.functions[g].reads_input(i))
+                })
+            })
+            .collect();
+        both.dedup();
+        both.retain(|&s| self.slots[s].native.is_some() || !self.slots[s].held.is_empty());
+        let mut fed: Vec<(usize, Vec<Held>)> = vec![];
+        for slot in both {
+            self.put_on(e, slot);
+            fed.push((slot, self.slots[slot].held.clone()));
+        }
         loop {
+            for (slot, held) in &fed {
+                self.slots[*slot] = Slot { native: None, held: held.clone() };
+            }
             let start: Vec<Vec<(Buf, usize)>> = writers
                 .iter()
                 .map(|&n| {
@@ -1615,11 +1659,18 @@ impl Program {
             for b in &binds {
                 if let Bind::Emit(slot) = *b {
                     let buf = self.engines[e].backend.alloc(1);
-                    self.slots[slot].held = vec![(e, buf, 0)];
+                    self.slots[slot] = Slot { native: None, held: vec![(e, buf, 0)] };
                 }
             }
             return;
         }
+        // Built code binds the slots bound when it was built: an iterated input, rebound to the
+        // value fed after the first round, is bound to that value instead of its first one.
+        let fed = self
+            .rounds
+            .iter()
+            .find(|r| r.input.0 == n && self.plan.nodes[n].bound[r.input.1] == Some(r.fed))
+            .map(|r| (r.first, r.fed));
         let mut out = None;
         let mut emitted: Vec<(usize, Buf, usize)> = vec![];
         let mut owned: Vec<Option<Buf>> = vec![];
@@ -1642,6 +1693,10 @@ impl Program {
                     )
                 }
                 Bind::Input(slot) => {
+                    let slot = match fed {
+                        Some((first, fed)) if first == slot => fed,
+                        _ => slot,
+                    };
                     self.put_on(e, slot);
                     let h = self.slots[slot].held.iter().find(|h| h.0 == e).unwrap();
                     Some(h.1.clone())
@@ -1679,7 +1734,7 @@ impl Program {
                         .find(|x| x.0 == slot)
                         .expect("emit first")
                         .clone();
-                    self.slots[slot].held = vec![(e, items, room)];
+                    self.slots[slot] = Slot { native: None, held: vec![(e, items, room)] };
                     counted.insert(
                         slot,
                         Counted {
@@ -1704,7 +1759,7 @@ impl Program {
             .backend
             .run(&self.built[&(n, f, e)].0, &refs, calls, screen);
         if let Some((slot, buf, len, scatters)) = out {
-            self.slots[slot].held = vec![(e, buf, len)];
+            self.slots[slot] = Slot { native: None, held: vec![(e, buf, len)] };
             // One output per item: as many as the items counted on the device.
             if let Some(c) = on_device
                 && !scatters
@@ -2104,8 +2159,11 @@ fn host_reads(
     schedule: &[(usize, usize)],
     native_open: &HashMap<(usize, usize), usize>,
     outputs: &[(String, usize, Show)],
+    rounds: &[Rounds],
 ) -> HashSet<usize> {
     let mut reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
+    // Joined after each round through the stored form.
+    reads.extend(rounds.iter().flat_map(|r| r.collect.iter().map(|c| c.0)));
     for &(n, f) in schedule.iter().chain(native_open.keys()) {
         if exec[n].len() > 1 || exec[n].iter().any(|&e| engines[e].facts.native) {
             for r in &plan.nodes[n].decl.functions[f].reads {
@@ -2283,12 +2341,9 @@ fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
     needed
 }
 
-/// Orders every (node, function) after the writers of what it reads; graph order breaks ties.
 /// What each cycle run in rounds joins after its rounds, refusing what it cannot run yet.
 fn rounds_of(
     plan: &Plan,
-    engines: &[Engine],
-    exec: &[Vec<usize>],
     iterated: &[Iterated],
     bodies: Vec<HashSet<(usize, usize)>>,
     outputs: &[(String, usize, Show)],
@@ -2310,16 +2365,6 @@ fn rounds_of(
                 &it.at,
                 format!("not yet: an iterated edge carrying other than emitted items with a stored form ({})", port.ty_name),
             ));
-        }
-        for &(n, _) in &body {
-            for &e in &exec[n] {
-                if !engines[e].facts.native {
-                    errors.push(invalid(
-                        &plan.nodes[n].id,
-                        format!("not yet: rounds of an iterated edge on {}", engines[e].on()),
-                    ));
-                }
-            }
         }
         // The body's outputs read after its rounds: by functions outside it, or the system.
         let mut read_after: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
@@ -2932,3 +2977,4 @@ mod tests {
         );
     }
 }
+
