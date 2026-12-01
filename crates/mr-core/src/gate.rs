@@ -416,15 +416,16 @@ impl Expanded {
     pub(crate) fn show(&self, edges: &mut Vec<EdgeShown>) {
         for g in &self.edges {
             let last = g.pieces.last().expect("at least the edge into its input");
-            let how = edges.iter().find(|s| s.edge == *last).map(|s| s.how.clone());
+            let how = edges.iter().find(|s| s.edge == *last).map(|s| (s.how.clone(), s.replaces));
             let pieces: HashSet<&String> = g.pieces.iter().collect();
             edges.retain(|s| !pieces.contains(&s.edge));
-            if let Some(how) = how {
+            if let Some((how, replaces)) = how {
                 edges.push(EdgeShown {
                     edge: g.shown.clone(),
                     how,
                     gates: g.gates.clone(),
                     forced: g.forced.clone(),
+                    replaces,
                 });
             }
         }

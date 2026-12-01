@@ -326,6 +326,8 @@ pub struct Program {
     producers: Vec<Producer>,
     /// The producers whose values this program's arriving nodes hand on.
     feeds: Vec<Feed>,
+    /// What the frame gives the producers reading it, and the slots of the outputs it gives.
+    gives: Option<(asynchronous::Gives, Vec<(String, usize)>)>,
     /// The knobs set since compilation ([`Program::knobs_set`]).
     knobs_set: Vec<Knob>,
     /// The library it was compiled with, for naming types.
@@ -594,11 +596,17 @@ pub struct EdgeShown {
     /// For a gated in-frame edge when [`Options::gates_async`] is on: made asynchronous, or
     /// why it could not be.
     pub forced: Option<Result<(), String>>,
+    /// An asynchronous edge from the frame into a producer: when `waiting` values wait
+    /// untaken, the frame's newest replaces the oldest, counted ([`Program::replaced`]).
+    pub replaces: bool,
 }
 
 impl std::fmt::Display for EdgeShown {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         self.how_shown(f)?;
+        if self.replaces {
+            write!(f, "; {REPLACES}")?;
+        }
         for g in &self.gates {
             write!(f, "; through {g}")?;
         }
@@ -609,6 +617,10 @@ impl std::fmt::Display for EdgeShown {
         }
     }
 }
+
+/// What an asynchronous edge from the frame into a producer does with values left untaken.
+pub const REPLACES: &str =
+    "from the frame: when `waiting` values wait untaken, its newest replaces the oldest, the number replaced counted";
 
 impl EdgeShown {
     fn how_shown(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -663,13 +675,34 @@ impl Program {
                 gated.rename(&mut errors);
                 errors
             };
-            let split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs).map_err(said)?;
+            let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs).map_err(said)?;
             let mut program =
                 Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs)
                     .map_err(said)?;
+            let gives = split.gives.take();
             program.producers = split.start(lib, options, &gated.gates, inputs).map_err(said)?;
             for p in &program.producers {
                 program.edges.extend(p.edges.iter().cloned());
+            }
+            if let Some(gives) = gives {
+                // The outputs it gives are no outputs of the graph.
+                let names: HashSet<&String> = gives.names().collect();
+                let (given, outputs) = program.outputs.drain(..).partition(|(n, _)| names.contains(n));
+                program.outputs = outputs;
+                let given: Vec<(String, usize)> = given;
+                let from_frame: HashSet<String> = gated
+                    .graph
+                    .edges
+                    .iter()
+                    .filter(|e| {
+                        e.asynchronous && gives.gives(&e.from.node) && program.producers.iter().any(|p| p.has(&e.to.node))
+                    })
+                    .map(|e| format!("{} -> {}", e.from, e.to))
+                    .collect();
+                for e in program.edges.iter_mut().filter(|e| from_frame.contains(&e.edge)) {
+                    e.replaces = true;
+                }
+                program.gives = Some((gives, given));
             }
             gated.show(&mut program.edges);
             in_graph_order(&mut program.edges, graph);
@@ -1157,6 +1190,7 @@ impl Program {
             failed: None,
             producers: vec![],
             feeds: asynchronous::feeds(arrivals),
+            gives: None,
             knobs_set: vec![],
             lib: lib.clone(),
         };
@@ -1556,6 +1590,7 @@ impl Program {
         self.feed_producers();
         self.contained(|p| {
             p.run();
+            p.give();
             let outputs = p.outputs.clone();
             outputs
                 .into_iter()
@@ -1576,6 +1611,7 @@ impl Program {
         self.feed_producers();
         self.contained(|p| {
             p.run();
+            p.give();
             let outputs = p.outputs.clone();
             outputs
                 .into_iter()
@@ -1587,6 +1623,28 @@ impl Program {
                 })
                 .collect()
         })
+    }
+
+    /// After a frame: what it gives the producers reading it joins what waits for them.
+    fn give(&mut self) {
+        let Some((gives, given)) = self.gives.take() else { return };
+        let mut words: HashMap<&str, Vec<u32>> = HashMap::new();
+        for (name, slot) in &given {
+            let stored = self.plan.ports[*slot].stored.expect("checked: an asynchronous edge is stored");
+            self.bring_native(*slot);
+            let value = self.slots[*slot].native.as_ref().expect("a given output was not produced");
+            words.insert(name, (stored.upload)(value));
+        }
+        gives.give(|n| words.remove(n).expect("every given output is kept"));
+        self.gives = Some((gives, given));
+    }
+
+    /// Per source node in the frame read by a producer, the most values a producer reading it
+    /// never took because the frame's newer value replaced them as they waited.
+    pub fn replaced(&self) -> Vec<(String, u64)> {
+        let mut all = self.gives.as_ref().map_or(vec![], |(g, _)| g.replaced());
+        all.sort();
+        all
     }
 
     /// Tells every producer this program reads that it runs; a producer that failed
@@ -1602,6 +1660,7 @@ impl Program {
     /// so far (each in one frame; a frame in which none arrived holds the empty value).
     pub fn arrived(&self) -> Vec<(String, u64)> {
         let mut all: Vec<(String, u64)> = self.producers.iter().flat_map(|p| p.arrived()).collect();
+        all.extend(self.gives.iter().flat_map(|(g, _)| g.arrived()));
         all.sort();
         all
     }
@@ -3383,6 +3442,7 @@ fn edge_report(
                 how,
                 gates: vec![],
                 forced: None,
+                replaces: false,
             }
         })
         .collect()

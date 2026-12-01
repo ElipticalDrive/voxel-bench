@@ -64,7 +64,8 @@ fn classify(reason: &str) -> Result<&'static str, Option<String>> {
     LASTING.iter().find(|(_, starts)| starts.iter().any(|s| reason.starts_with(s))).map(|(r, _)| *r).ok_or(None)
 }
 
-/// One frame's outputs (name, words, stored form) and the values arrived on asynchronous edges.
+/// One frame's outputs (name, words, stored form), the values arrived on asynchronous edges
+/// and those the frame replaced untaken (named `replaced NODE`).
 type Frame = (Vec<(String, Vec<u32>, Stored)>, Vec<(String, u64)>);
 
 /// Runs `p` over [`SIZES`]: every frame, or the failure that stopped it.
@@ -73,7 +74,8 @@ fn run(p: &mut Program) -> Result<Vec<Frame>, String> {
     for screen in SIZES {
         for _ in 0..FRAMES {
             let out = frame_stored(p, screen).map_err(|f| f.to_string())?;
-            frames.push((out, p.arrived()));
+            let replaced = p.replaced().into_iter().map(|(n, k)| (format!("replaced {n}"), k));
+            frames.push((out, p.arrived().into_iter().chain(replaced).collect()));
         }
     }
     Ok(frames)
@@ -226,6 +228,8 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         t.fused,
         t.builds,
     );
+    // The frame read by a producer runs (it once was a gap).
+    assert!(!t.gaps.keys().any(|g| g.contains("in the frame and read by a producer")), "{gaps:?}");
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
 }
 

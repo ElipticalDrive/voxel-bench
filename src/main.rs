@@ -486,6 +486,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 match edges.next_if(|_| code.trim_start().starts_with("edge ")) {
                     Some(e) => {
                         let mut said = how(&e.how);
+                        if e.replaces {
+                            said += &format!("; {}", mr_core::REPLACES);
+                        }
                         for g in &e.gates {
                             said += &format!("; through {g}");
                         }

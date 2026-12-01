@@ -27,14 +27,18 @@
 //! and dropping it stops them all. An input node in a producer's part is set by the caller as in the frame; the
 //! value reaches the producer's next run.
 //!
+//! Where the frame is the source and a producer the reader, the frame never waits: after each
+//! frame its value joins those waiting for the producer, and when as many as the edge's knob
+//! lets wait are waiting untaken, the frame's newest value replaces the oldest of them; how
+//! many were replaced is counted ([`Program::replaced`]). With `waiting=inf` none is.
+//!
 //! The input taking an asynchronous edge must declare it ([`crate::Port::asynchronous`]);
 //! binding one to any other is a type mismatch. A producer that fails gives its failure to the
 //! parts reading it (their programs fail, as for a crash in them), and so on to the frame. A
 //! knob of a producer's node, at any depth, is changed on that producer's thread, between two
 //! of its runs; the values already waiting still arrive.
 //!
-//! Not yet: an asynchronous edge carrying an open value or a type with no stored form, and
-//! one from the frame read by a producer (the frame never waits for it to take a value).
+//! Not yet: an asynchronous edge carrying an open value or a type with no stored form.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -110,6 +114,8 @@ struct Queue {
     most: Option<u64>,
     /// How many the part took so far.
     taken: u64,
+    /// How many were replaced untaken by a newer value (only where the frame gives them).
+    replaced: u64,
     /// The value the part took when its run started, until its arriving node hands it on.
     held: Option<Vec<Vec<u32>>>,
     /// The part reading it is a producer the producer reaches back through asynchronous edges:
@@ -135,6 +141,82 @@ struct Shared {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Line> {
         self.line.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Per source node, the values every part reading it took so far.
+    fn arrived(&self) -> Vec<(String, u64)> {
+        self.per_node(|q| q.taken, u64::min)
+    }
+
+    /// Per source node with any queue, `of` each queue joined over the parts reading it by
+    /// `join`; nodes at zero left out.
+    fn per_node(&self, of: impl Fn(&Queue) -> u64, join: impl Fn(u64, u64) -> u64) -> Vec<(String, u64)> {
+        let line = self.lock();
+        let mut per: HashMap<&str, u64> = HashMap::new();
+        for ((node, _), queue) in &line.queues {
+            let k = per.entry(node).or_insert(of(queue));
+            *k = join(*k, of(queue));
+        }
+        per.into_iter().filter(|&(_, k)| k > 0).map(|(n, k)| (n.to_string(), k)).collect()
+    }
+}
+
+/// The frame as the producer of the producers reading it: what its runs give them.
+pub(crate) struct Gives {
+    shared: Arc<Shared>,
+    /// Its source nodes read by producers: id, the names its outputs read so have among the
+    /// frame's outputs ([`given_name`]), the producers reading it.
+    sources: Vec<Given>,
+}
+
+/// The name under which the frame's program keeps output `port` of `node` that a producer
+/// reads: no name of the graph's outputs, which are words.
+pub(crate) fn given_name(node: &str, port: &str) -> String {
+    format!("given {node}.{port}")
+}
+
+impl Gives {
+    /// Whether `node` is one of its sources.
+    pub(crate) fn gives(&self, node: &str) -> bool {
+        self.sources.iter().any(|(n, ..)| n == node)
+    }
+
+    /// The names of the frame's outputs it gives.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
+        self.sources.iter().flat_map(|(_, names, _)| names)
+    }
+
+    /// After a frame: per source, the stored form of each output it gives (by name) joins the
+    /// values waiting for each producer reading it; where as many as may wait are waiting, it
+    /// replaces the oldest, counted. The frame never waits.
+    pub(crate) fn give(&self, mut words: impl FnMut(&str) -> Vec<u32>) {
+        let values: Vec<Vec<Vec<u32>>> = self
+            .sources
+            .iter()
+            .map(|(_, names, _)| names.iter().map(|n| words(n)).collect())
+            .collect();
+        let mut line = self.shared.lock();
+        for ((node, _, readers), value) in self.sources.iter().zip(values) {
+            for r in readers {
+                let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the frame's gives");
+                if !queue.has_room() {
+                    queue.values.pop_front();
+                    queue.replaced += 1;
+                }
+                queue.values.push_back(value.clone());
+            }
+        }
+        self.shared.wake.notify_all();
+    }
+
+    /// Per source node, the values every producer reading it took so far.
+    pub(crate) fn arrived(&self) -> Vec<(String, u64)> {
+        self.shared.arrived()
+    }
+
+    /// Per source node, the most values any producer reading it lost, replaced untaken.
+    pub(crate) fn replaced(&self) -> Vec<(String, u64)> {
+        self.shared.per_node(|q| q.replaced, u64::max)
     }
 }
 
@@ -279,17 +361,7 @@ impl Producer {
 
     /// Per source node, the values every part reading it took so far.
     pub(crate) fn arrived(&self) -> Vec<(String, u64)> {
-        let line = self.shared.lock();
-        let mut taken: HashMap<&str, u64> = HashMap::new();
-        for ((node, _), queue) in &line.queues {
-            let least = taken.entry(node).or_insert(queue.taken);
-            *least = (*least).min(queue.taken);
-        }
-        taken
-            .into_iter()
-            .filter(|&(_, k)| k > 0)
-            .map(|(n, k)| (n.to_string(), k))
-            .collect()
+        self.shared.arrived()
     }
 
     /// Changes a knob of one of its nodes, between two of its runs.
@@ -362,6 +434,8 @@ pub(crate) struct Split {
     /// The frame's graph: the sources of the producers it reads replaced by arriving nodes.
     pub(crate) frame: Graph,
     pub(crate) arrivals: Vec<Arrival>,
+    /// What the frame gives the producers reading it, if any does.
+    pub(crate) gives: Option<Gives>,
     parts: Vec<Part>,
 }
 
@@ -378,6 +452,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     let unsplit = || Split {
         frame: graph.clone(),
         arrivals: vec![],
+        gives: None,
         parts: vec![],
     };
     if !graph.edges.iter().any(|e| e.asynchronous) {
@@ -500,18 +575,6 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // An edge whose source's program reads it is a late edge of that program, its value kept
     // across a change of size; it stays in the program's graph.
     taken.retain(|&(_, rf, rt, ..)| reader(rf) != reader(rt));
-    for &(i, rf, ..) in &taken {
-        if reader(rf).is_none() {
-            let e = &graph.edges[i];
-            errors.push(invalid(
-                format!("{} -> {}", e.from, e.to),
-                format!(
-                    "not yet: {} is in the frame and read by a producer (the frame cannot wait for a producer to take a value)",
-                    e.from.node
-                ),
-            ));
-        }
-    }
     // A producer reaching back to itself through the producers reading it.
     let reads: Vec<(usize, usize)> = taken
         .iter()
@@ -531,15 +594,17 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     if !errors.is_empty() {
         return Err(errors);
     }
-    // Per producer, its sources: their ports, how each is written, the parts reading them.
-    let mut producers: Vec<Vec<Source>> = roots.iter().map(|_| vec![]).collect();
+    // Per producer, its sources: their ports, how each is written, the parts reading them;
+    // last the frame's sources read by producers.
+    let the_frame = roots.len();
+    let mut producers: Vec<Vec<Source>> = (0..=the_frame).map(|_| vec![]).collect();
     for (i, rf, rt, out, how, most) in taken {
         let e = &graph.edges[i];
         let in_cycle = match (reader(rf), reader(rt)) {
             (Some(a), Some(b)) => reaches(b, a),
             _ => false,
         };
-        let sources = &mut producers[reader(rf).expect("a producer")];
+        let sources = &mut producers[reader(rf).unwrap_or(the_frame)];
         let s = match sources.iter().position(|(n, ..)| *n == e.from.node) {
             Some(s) => s,
             None => {
@@ -573,7 +638,21 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         ..Graph::default()
     };
     let mut frame_arrivals = vec![];
-    let mut parts: Vec<Part> = producers
+    let frame_shared: Arc<Shared> = Arc::default();
+    let gives = (!producers[the_frame].is_empty()).then(|| Gives {
+        shared: frame_shared.clone(),
+        sources: producers[the_frame]
+            .iter()
+            .map(|(n, ports, _, readers)| {
+                (
+                    n.clone(),
+                    ports.iter().map(|p| given_name(n, p.name)).collect(),
+                    readers.iter().map(|&(r, ..)| r).collect(),
+                )
+            })
+            .collect(),
+    });
+    let mut parts: Vec<Part> = producers[..the_frame]
         .iter()
         .map(|sources| Part {
             graph: Graph {
@@ -601,22 +680,25 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         }
     }
     for (k, sources) in producers.into_iter().enumerate() {
-        let shared = parts[k].shared.clone();
+        let shared = if k == the_frame { frame_shared.clone() } else { parts[k].shared.clone() };
         for (node, ports, outs, readers) in sources {
             for p in &ports {
-                parts[k].graph.outputs.push((
-                    format!("{node}.{}", p.name),
-                    End {
-                        node: node.clone(),
-                        port: p.name.into(),
-                    },
-                ));
+                let end = End {
+                    node: node.clone(),
+                    port: p.name.into(),
+                };
+                if k == the_frame {
+                    frame.outputs.push((given_name(&node, p.name), end));
+                } else {
+                    parts[k].graph.outputs.push((format!("{node}.{}", p.name), end));
+                }
             }
             for (r, most, in_cycle) in readers {
                 let queue = Queue {
                     values: VecDeque::new(),
                     most,
                     taken: 0,
+                    replaced: 0,
                     held: None,
                     in_cycle,
                     started: false,
@@ -658,6 +740,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     Ok(Split {
         frame,
         arrivals: frame_arrivals,
+        gives,
         parts,
     })
 }

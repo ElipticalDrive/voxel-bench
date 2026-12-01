@@ -23,6 +23,9 @@
 //! empty value in its first, each value once, oldest first; with no frame taking, the
 //! producer the frame reads finishes as many as may wait and stops, and so does the other.
 //! An input node read by a producer: the value the caller sets reaches every later run.
+//! A slow producer reading the frame's value never holds the frame: with one value let wait it
+//! sees them in order with gaps, each given value replaced (counted), taken or waiting; with
+//! any number every value once in order, none replaced; what it gives reaches the frame.
 //!
 //! How many finished values may wait on an edge is its knob `waiting`: with no frame taking
 //! them, the producer finishes exactly that many (one by default) and waits, and any number
@@ -1141,4 +1144,82 @@ fn an_input_read_by_a_producer_reaches_its_later_runs() {
     let got = LOGS.lock().unwrap()[0].clone();
     assert!(got.len() > from && got[from..].iter().all(|v| *v == [7, 8]), "from run {from}: {got:?}");
     assert!(p.set_input("nobody", vec![]).is_err());
+}
+
+/// What `counts` says of node `node` (0 when it says nothing).
+fn of(counts: &[(String, u64)], node: &str) -> u64 {
+    counts.iter().find(|(n, _)| n == node).map_or(0, |c| c.1)
+}
+
+/// The numbers a reader got in the runs that got any, each run one number.
+fn numbers_got(log: usize) -> Vec<u32> {
+    LOGS.lock().unwrap()[log].iter().filter(|v| !v.is_empty()).map(|v| {
+        assert_eq!(v.len(), 1, "{v:?}");
+        v[0]
+    }).collect()
+}
+
+/// The frame's source `src` (1, 2, 3, ... a frame) read by a slow producer `q` (`delay` ms a
+/// run) over an edge on which `waiting` may wait; `q`'s value read back by the frame's `g`.
+fn from_the_frame(waiting: &str, delay: u64) -> Program {
+    let mut p = planted(&format!(
+        "node src = number\nnode q = note log=0 delay={delay}\nnode g = note log=1\n\
+         edge src.out -> q.in async waiting={waiting}\nedge q.out -> g.in async waiting={waiting}\n\
+         output s = src.out\noutput g = g.out\n"
+    ), 2);
+    let shown = p.edges().iter().find(|e| e.edge == "src.out -> q.in").unwrap().clone();
+    assert!(shown.replaces && shown.to_string().contains(mr_core::REPLACES), "{shown}");
+    assert!(!p.edges().iter().find(|e| e.edge == "q.out -> g.in").unwrap().replaces);
+    assert_eq!(p.outputs().iter().map(|o| o.0.as_str()).collect::<Vec<_>>(), ["s", "g"]);
+    frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    p
+}
+
+#[test]
+fn a_producer_reading_the_frame_never_holds_it_and_replaced_values_are_counted() {
+    let _serial = serial();
+    // One may wait: the producer, ten times slower than needed, sees values in order with
+    // gaps, the frame never held; every value given was replaced, taken or waits.
+    let mut p = from_the_frame("1", 100);
+    let start = Instant::now();
+    let mut given = 1;
+    for _ in 0..30 {
+        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        given += 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(start.elapsed() < Duration::from_millis(1500), "the frame was held: {:?}", start.elapsed());
+    let (replaced, taken) = (of(&p.replaced(), "src"), of(&p.arrived(), "src"));
+    assert!(replaced > 0 && taken > 0, "replaced {replaced}, taken {taken}");
+    assert!(replaced + taken <= given && given - replaced - taken <= 1, "replaced {replaced} + taken {taken} vs given {given}");
+    let got = numbers_got(0);
+    assert!(got.windows(2).all(|w| w[0] < w[1]) && got.len() < given as usize, "{got:?}");
+    // What the producer gave reaches the frame.
+    while numbers_got(1).is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(30), "nothing came back");
+        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let back = numbers_got(1);
+    assert!(back.windows(2).all(|w| w[0] < w[1]) && back.iter().all(|v| numbers_got(0).contains(v)), "{back:?}");
+    println!("waiting=1: {} of {given} given taken, {replaced} replaced; came back {back:?}", got.len());
+    drop(p);
+
+    // Any number may wait: every value once in order, none replaced.
+    let mut p = from_the_frame("inf", 5);
+    for _ in 0..29 {
+        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    }
+    let start = Instant::now();
+    while numbers_got(0).len() < 30 {
+        assert!(start.elapsed() < Duration::from_secs(30), "stopped at {:?}", numbers_got(0));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(numbers_got(0), (1..=30).collect::<Vec<u32>>());
+    assert_eq!((of(&p.replaced(), "src"), of(&p.arrived(), "src")), (0, 30));
+    while numbers_got(1).len() < 30 {
+        assert!(start.elapsed() < Duration::from_secs(30), "came back {:?}", numbers_got(1));
+        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    }
+    assert_eq!(numbers_got(1)[..30], (1..=30).collect::<Vec<u32>>());
 }
