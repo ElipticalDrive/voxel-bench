@@ -262,6 +262,7 @@ G18b o:11-30 must all e: Edge | setting(queue(e))             -- a knob of the e
 
 G18c o:11-30 is "where the source of an asynchronous edge is joined to the graph's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
 G18d o:11-30 is "on a cycle of asynchronous edges only, a reading producer has taken a value when it starts its next run; its first run reads the empty value"
+G18e o:11-30 is "where the frame is the source and a producer the reader, when queue(e) values wait untaken the frame's newest value replaces the oldest of them; the number replaced is shown"   -- [G17b] and [G18b] both stand
 
 ## Edge types
 enum Domain = Once | Grid | Items | Open | ..

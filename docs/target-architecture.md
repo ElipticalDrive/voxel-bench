@@ -213,6 +213,12 @@ arrives: in this frame (possibly iterated), from the previous frame, or asynchro
     value when it starts its next run (a queue of one inside the cycle), and its first run
     reads the empty value; so such cycles exist without waiting on themselves for ever
     (owner, 2026-11-30).
+  - Where the frame is the source and a producer the reader, both earlier rules stand: the
+    frame never waits, and the edge's knob bounds how many values wait. So when that many
+    wait untaken, the frame's newest value replaces the oldest of them; the number replaced
+    is shown, never silent. With the knob unbounded none is replaced, at the cost of memory
+    (owner, 2026-11-30, accepting the proposal on condition that it follows from the rest
+    without contrivance: it is what the two rules leave).
 
 ## Edge types
 
