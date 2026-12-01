@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use mr_core::graph::GateSpec;
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{
@@ -47,12 +47,14 @@ fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The graph with 24 edits a frame on node `world`.
 fn graph(name: &str) -> Graph {
-    let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
-    let world = g.nodes.iter_mut().find(|n| n.id == "world").unwrap();
-    world.knobs.push(("edits".into(), 24.0));
-    g
+    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
+}
+
+/// `p` fed the test world with 24 edits a frame.
+fn edited(mut p: Fed) -> Fed {
+    p.feeder.set("world", "edits", 24.0).unwrap();
+    p
 }
 
 fn options() -> Options {
@@ -63,18 +65,18 @@ fn options() -> Options {
 }
 
 /// `g` compiled; `None` where its devices cannot be opened here.
-fn compile_with(g: &Graph, lib: &Library, o: Options) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
-    match Program::compile_with(g, lib, o) {
+fn compile_with(g: &Graph, lib: &Library, o: Options) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
+    match Program::compile_with(g, lib, o).map(Fed::new).map(edited) {
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
         made => Some(made),
     }
 }
 
-fn compile(g: &Graph, lib: &Library) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
+fn compile(g: &Graph, lib: &Library) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
     compile_with(g, lib, options())
 }
 
-fn shot(p: &mut Program) -> Vec<Image> {
+fn shot(p: &mut Fed) -> Vec<Image> {
     frame(p, SCREEN)
         .unwrap_or_else(|f| panic!("{f}"))
         .into_iter()
@@ -82,7 +84,7 @@ fn shot(p: &mut Program) -> Vec<Image> {
         .collect()
 }
 
-fn frames(p: &mut Program) -> Vec<Vec<Image>> {
+fn frames(p: &mut Fed) -> Vec<Vec<Image>> {
     (0..FRAMES).map(|_| shot(p)).collect()
 }
 
@@ -174,7 +176,7 @@ fn spine() -> (Graph, usize, Vec<Vec<Image>>) {
 }
 
 /// Each frame's time and the bytes the relays passed in it.
-fn timed(p: &mut Program) -> (Vec<Vec<Image>>, Vec<(Duration, u64)>) {
+fn timed(p: &mut Fed) -> (Vec<Vec<Image>>, Vec<(Duration, u64)>) {
     let mut out = vec![];
     let mut times = vec![];
     for _ in 0..FRAMES {
@@ -353,7 +355,7 @@ fn counted() -> Component {
 }
 
 /// Every output of each frame, in its stored form.
-fn stored_frames(p: &mut Program) -> Vec<Vec<(String, Vec<u32>)>> {
+fn stored_frames(p: &mut Fed) -> Vec<Vec<(String, Vec<u32>)>> {
     (0..FRAMES)
         .map(|_| {
             let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
@@ -433,7 +435,7 @@ fn gates_are_written_on_edges() {
     assert_eq!(e.gates, [gate(&[("latency", 5.0)]), gate(&[("bandwidth", 3.0), ("piece", 500.0)])]);
     assert_eq!(e.gates[0].knob("bandwidth"), Some(0.0), "the default");
     let lib = mr_parts::library();
-    let p = Program::compile_with(&g, &lib, options()).unwrap();
+    let p = Program::compile_with(&g, &lib, options()).map(Fed::new).unwrap();
     let report = p.edges().iter().find(|r| r.edge == shown(e)).unwrap().to_string();
     assert!(
         report.contains("waiting=2")
@@ -451,7 +453,7 @@ fn gates_are_written_on_edges() {
         ("fuse gate", "a gated edge is never fused"),
     ] {
         let g = Graph::parse(&text.replace(" async", &format!(" {bad}"))).unwrap();
-        let e = Program::compile_with(&g, &lib, options()).err().unwrap();
+        let e = Program::compile_with(&g, &lib, options()).map(Fed::new).err().unwrap();
         assert!(e.iter().any(|e| e.reason.contains(why)), "{bad}: {e:?}");
     }
 }
@@ -459,7 +461,7 @@ fn gates_are_written_on_edges() {
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -467,7 +469,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()
@@ -542,7 +544,7 @@ fn through_pass(gates: Vec<GateSpec>) -> (Graph, Library) {
 }
 
 /// Each frame's words of the output `crossed`, the image's words, and the frame's time.
-fn crossed(p: &mut Program) -> Vec<(Vec<u32>, Vec<u32>, Duration)> {
+fn crossed(p: &mut Fed) -> Vec<(Vec<u32>, Vec<u32>, Duration)> {
     (0..FRAMES)
         .map(|_| {
             let start = Instant::now();

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    view,
+    camera_data,
     field::{self, Field},
     heightfield::{self, Heightfield, Sample},
 };
@@ -70,12 +70,12 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a heightfield: the columns at random places, and any outside its bounds.",
-        inputs: vec![heightfield::port("heightfield"), view::port("view")],
+        inputs: vec![heightfield::port("heightfield"), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("samples")],
         knobs: vec![knob("seed", 1.0, "which places"), knob("range", 12.0, "places sampled within this many cells of the origin")],
         functions: vec![FnDecl {
             name: "samples",
-            domain: Domain::Grid(Extent { input: 1, shape: view::pixels }),
+            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

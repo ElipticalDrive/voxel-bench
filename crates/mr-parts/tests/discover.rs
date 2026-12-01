@@ -4,7 +4,7 @@
 //! rounds on the GPU (skipped where `gpu` cannot be opened).
 use std::fs;
 
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use mr_core::{Graph, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -20,16 +20,17 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
     for &(node, knob, value) in knobs {
         if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
             n.knobs.push((knob.into(), value));
-        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node) {
+        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node && i.name != "world") {
             i.fields.push((knob.into(), value));
         }
     }
     g
 }
 
-/// `count` frames of `g`, or none where a device it needs cannot be opened.
-fn frames(g: &Graph, count: usize) -> Vec<Image> {
-    let mut p = match Program::compile(g, &mr_parts::library()) {
+/// `count` frames of `g`, with the settings among `knobs` of the world fed to its input, or none
+/// where a device it needs cannot be opened.
+fn frames(g: &Graph, knobs: &[(&str, &str, f64)], count: usize) -> Vec<Image> {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
         Ok(p) => p,
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
             eprintln!("SKIPPED: {e:?}");
@@ -37,15 +38,20 @@ fn frames(g: &Graph, count: usize) -> Vec<Image> {
         }
         Err(e) => panic!("{e:?}"),
     };
+    for &(node, setting, value) in knobs {
+        if p.feeder.feeds(node) {
+            p.feeder.set(node, setting, value).unwrap();
+        }
+    }
     (0..count)
         .map(|_| frame(&mut p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
         .collect()
 }
 
 fn assert_equal(knobs: &[(&str, &str, f64)], count: usize) {
-    let reference = frames(&set(&graph("spine-reference.graph"), knobs), count);
+    let reference = frames(&set(&graph("spine-reference.graph"), knobs), knobs, count);
     for name in ["discover.graph", "discover-gpu.graph"] {
-        let images = frames(&set(&graph(name), knobs), count);
+        let images = frames(&set(&graph(name), knobs), knobs, count);
         for (k, (a, b)) in images.iter().zip(&reference).enumerate() {
             assert_eq!(a.matching(b), 1.0, "{name}, frame {k}, knobs {knobs:?}");
         }
@@ -77,7 +83,7 @@ fn discovery_follows_world_edits() {
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -85,7 +91,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()

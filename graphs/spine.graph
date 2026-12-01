@@ -2,12 +2,12 @@
 input view : View w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-node world = test_world
+input world : Arc<Vec<Change>>
 node store = dense_grid
 node walk = dda
 node prim = primary
 node shade = face_shade
-edge world.changes -> store.changes
+edge world -> store.changes
 edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query

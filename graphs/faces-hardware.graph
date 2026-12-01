@@ -4,11 +4,11 @@ kernel gpu = gpu
 input view : View w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-node world = test_world
+input world : Arc<Vec<Change>>
 node exposed = exposed_faces
 node raster = hardware_face_raster in gpu
 node shade = face_shade in gpu
-edge world.changes -> exposed.changes
+edge world -> exposed.changes
 edge cam.camera -> raster.camera
 edge exposed.faces -> raster.faces
 edge raster.hits -> shade.hits

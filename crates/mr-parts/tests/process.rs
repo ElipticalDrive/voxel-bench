@@ -8,7 +8,7 @@
 //! cannot compile shows why and may be tried again. The workers are this test binary run again
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the graph.
-use mr_parts::image::Image;
+use mr_parts::{Feeder, image::Image};
 use std::{
     env, fs,
     path::PathBuf,
@@ -234,7 +234,7 @@ fn a_dying_worker_leaves_the_rest_going_on() {
 }
 
 /// The directory whose files make a `triggered` worker fail: `panic` and `kill` (its node
-/// `world` then crashes when called), `invalid` (its graph then does not compile).
+/// `prim` then crashes when called), `invalid` (its graph then does not compile).
 const TRIGGERS: &str = "MR_PROCESS_TRIGGERS";
 
 fn trigger(name: &str) -> bool {
@@ -292,14 +292,14 @@ fn triggered_component() -> Component {
     }
 }
 
-/// The graph `source` says, its node `world` triggered, compiled unfused.
+/// The graph `source` says, its node `prim` triggered, compiled unfused.
 fn triggered(source: &str) -> Result<Program, String> {
     let (mut g, mut lib) = (Graph::parse(source)?, mr_parts::library());
-    let world = g.nodes.iter().position(|n| n.id == "world").unwrap();
-    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[world].component).unwrap().1;
+    let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
+    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1;
     INNER.get_or_init(|| make);
     lib.components.push(("triggered", triggered_component));
-    g.nodes[world].component = if trigger("invalid") { "no_such_component" } else { "triggered" }.into();
+    g.nodes[at].component = if trigger("invalid") { "no_such_component" } else { "triggered" }.into();
     let unfused = Options {
         fuse: false,
         ..Options::default()
@@ -343,12 +343,11 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         }
         (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
-    let first: Knob = ("world".into(), "edits".into(), 24.0);
+    let first: Knob = ("prim".into(), "tmax".into(), 35.0);
     let second: Knob = ("cam".into(), "fov".into(), 50.0);
     let one = fresh(std::slice::from_ref(&first));
     let both = fresh(&[first.clone(), second.clone()]);
     assert_ne!(one[0], both[0], "the second knob does not show");
-    assert_ne!(one[0], one[FRAMES - 1], "no state shows");
 
     let beside = start(name);
     let alone = frames(&beside);
@@ -413,29 +412,40 @@ fn alone_next(name: &str, before: usize) -> Frames {
 /// shows, as images.
 #[allow(dead_code)]
 fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
+    // A failed program refuses inputs; its frame says why. The whole world each frame (as a
+    // program compiled anew is given first).
     let _ = mr_parts::set_size(p, s);
+    let _ = Feeder::of(p).feed(p);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
 fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
+    // A failed program refuses inputs; its frame says why. The whole world each frame (as a
+    // program compiled anew is given first).
     let _ = mr_parts::set_size(p, s);
+    let _ = Feeder::of(p).feed(p);
     p.frame_stored()
 }
 
-/// The frame's size, given to each graph's camera data (theirs alike: the spine's).
+/// The frame's size, given to each graph's camera data, and the whole world to its world input
+/// (theirs alike: the spine's), as a program compiled anew is given first.
 #[allow(dead_code)]
 fn sized() -> Vec<(String, Vec<u32>)> {
-    mr_parts::sized(&graph("spine.graph"), SCREEN).unwrap()
+    let g = graph("spine.graph");
+    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let mut all = mr_parts::sized(&g, SCREEN).unwrap();
+    all.extend(Feeder::new(&inputs).values());
+    all
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output.
 #[allow(dead_code)]
 fn outputs_at(p: &mut Program, s: [u32; 2]) -> Result<Vec<mr_core::compile::Output>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
+    // A failed program refuses inputs; its frame says why. The whole world each frame (as a
+    // program compiled anew is given first).
     let _ = mr_parts::set_size(p, s);
+    let _ = Feeder::of(p).feed(p);
     p.frame()
 }

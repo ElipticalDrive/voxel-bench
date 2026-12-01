@@ -1,14 +1,14 @@
-# The spine with its world streamed: the world source is a producer on a thread of its own,
+# The spine with its world streamed: the world input is a producer on a thread of its own,
 # each of its values (the world, then edits) reaching the storage in the frame it arrives.
 input view : View w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-node world = test_world edits=24
+input world : Arc<Vec<Change>>
 node store = dense_grid
 node walk = dda
 node prim = primary
 node shade = face_shade
-edge world.changes -> store.changes async
+edge world -> store.changes async
 edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query

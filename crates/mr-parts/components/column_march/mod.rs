@@ -16,7 +16,7 @@ use crate::edges::{
     field::{self, Field},
     heightfield::{self, Column, Heightfield},
     ray_query::Hit,
-    view::{self, View},
+    camera_data::{self, View},
 };
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Write};
 
@@ -419,7 +419,7 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
-        inputs: vec![camera::port("camera").within(camera::LEVEL, &[("tilt", 0.0)]), heightfield::port("heightfield"), view::port("view")],
+        inputs: vec![camera::port("camera").within(camera::LEVEL, &[("tilt", 0.0)]), heightfield::port("heightfield"), camera_data::port("view")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
@@ -432,13 +432,13 @@ pub fn component() -> Component {
         ],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: view::columns }),
+            domain: Domain::Grid(Extent { input: 2, shape: camera_data::columns }),
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },
                 Read::Input { input: 1, how: Access::Calls },
                 Read::Input { input: 2, how: Access::AtAny },
             ],
-            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: view::pixels }) }],
+            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: camera_data::pixels }) }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],

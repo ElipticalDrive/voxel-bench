@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    view,
+    camera_data,
     camera::{self, Camera},
     field::{self, Field},
     ray_query::{self, Hit, RayQuery},
@@ -43,12 +43,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "The first hit along the camera's ray through each pixel.",
-        inputs: vec![camera::port("camera"), ray_query::port("query"), view::port("view")],
+        inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: view::pixels }),
+            domain: Domain::Grid(Extent { input: 2, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

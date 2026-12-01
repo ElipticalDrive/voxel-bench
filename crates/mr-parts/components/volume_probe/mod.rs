@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    view,
+    camera_data,
     field::{self, Field},
     voxel_volume::{self, Sample, VoxelVolume},
 };
@@ -67,12 +67,12 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a voxel volume: the materials of random cells, and any outside its bounds.",
-        inputs: vec![voxel_volume::port("volume"), view::port("view")],
+        inputs: vec![voxel_volume::port("volume"), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("samples")],
         knobs: vec![knob("seed", 1.0, "which cells"), knob("range", 12.0, "cells sampled within this many of the origin")],
         functions: vec![FnDecl {
             name: "samples",
-            domain: Domain::Grid(Extent { input: 1, shape: view::pixels }),
+            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

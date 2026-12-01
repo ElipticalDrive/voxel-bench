@@ -6,7 +6,7 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
-    view,
+    camera_data,
     camera,
     faces::{self, Face},
     field::{self, Field},
@@ -39,12 +39,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: the nearest front face along each pixel's camera ray.",
-        inputs: vec![camera::port("camera"), faces::port("faces"), view::port("view")],
+        inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: view::pixels }),
+            domain: Domain::Grid(Extent { input: 2, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

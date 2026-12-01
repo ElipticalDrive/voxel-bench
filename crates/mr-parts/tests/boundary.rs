@@ -1,7 +1,7 @@
 //! The boundary: input nodes set by the caller, output nodes handed to it. Names no part: a
 //! planted pass-through component is made for each stored type of the library; the graphs
 //! with a pose are read from `graphs/` and their input found by what the program says of it.
-use mr_parts::image::Image;
+use mr_parts::{Fed, Feeder, image::Image};
 use std::{
     env,
     process::{Command, Stdio},
@@ -172,8 +172,8 @@ fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
     let mut text = g.clone();
     let f = input::stored_type(&lib, &g.inputs[0].ty).unwrap().stored.unwrap().fields[0];
     text.inputs[0].fields.push((f.name.into(), 3.0));
-    let mut given = Program::compile_with(&text, &lib, wait).unwrap();
-    let mut set = Program::compile_with(&g, &lib, wait).unwrap();
+    let mut given = Fed::new(Program::compile_with(&text, &lib, wait).unwrap());
+    let mut set = Fed::new(Program::compile_with(&g, &lib, wait).unwrap());
     let before = set.builds().len();
     let unmoved = frame(&mut set, SCREEN).unwrap();
     set.set_input(&name, words.clone()).unwrap();
@@ -213,11 +213,19 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     let mut command = Command::new(env::current_exe().unwrap());
     command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
     let process = Worker::start("process", command, &text);
-    let size = mr_parts::sized(&Graph::parse(&text).unwrap(), SCREEN).unwrap();
+    let g = Graph::parse(&text).unwrap();
+    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    // The worlds fed to each, alike.
+    let (mut fed_thread, mut fed_process) = (Feeder::new(&inputs), Feeder::new(&inputs));
+    let mut size = mr_parts::sized(&g, SCREEN).unwrap();
+    size.extend(fed_thread.values());
     let unmoved = thread.shoot_with(vec![], size.clone(), true).wait().unwrap().outputs.unwrap();
+    fed_process.values();
     let _ = process.shoot_with(vec![], size, true).wait().unwrap();
     for k in 0..3 {
-        let inputs = if k == 0 { vec![(name.clone(), words.clone())] } else { vec![] };
+        let mut inputs = if k == 0 { vec![(name.clone(), words.clone())] } else { vec![] };
+        inputs.extend(fed_thread.values());
+        assert_eq!(inputs.last(), fed_process.values().last());
         let a = thread.shoot_with(vec![], inputs.clone(), true).wait().unwrap();
         let b = process.shoot_with(vec![], inputs, true).wait().unwrap();
         assert!(a.refused.is_empty() && b.refused.is_empty(), "{:?} {:?}", a.refused, b.refused);
@@ -237,14 +245,14 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
     let spine = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
     let text = "input big : View w=40 h=30\ninput small : View w=16 h=8\n\
                 node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
-                node world = test_world\nnode store = dense_grid\n\
-                node walk = dda\nedge world.changes -> store.changes\nedge store.volume -> walk.volume\n\
+                input world : Arc<Vec<Change>>\nnode store = dense_grid\n\
+                node walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
                 node prim_big = primary\nnode shade_big = face_shade\nnode prim_small = primary\nnode shade_small = face_shade\n\
                 edge cam_big.camera -> prim_big.camera\nedge walk.query -> prim_big.query\nedge prim_big.hits -> shade_big.hits\n\
                 edge cam_small.camera -> prim_small.camera\nedge walk.query -> prim_small.query\nedge prim_small.hits -> shade_small.hits\n\
                 edge big -> prim_big.view\nedge big -> shade_big.view\nedge small -> prim_small.view\nedge small -> shade_small.view\n\
                 output big_image = shade_big.colour\noutput small_image = shade_small.colour\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = Fed::new(Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}")));
     for fused in p.edges().iter().filter(|e| e.edge.contains(".hits")) {
         assert_eq!(fused.how, mr_core::EdgeHow::Fused, "{fused}");
     }
@@ -254,7 +262,7 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
             let o = out.iter().find(|o| o.name == name).unwrap();
             assert_eq!(o.extent, Some([w, h]), "{name}");
             assert_eq!(o.words.len(), (w * h * 3) as usize, "{name}");
-            let mut alone = Program::compile(&Graph::parse(&spine).unwrap(), &lib).unwrap();
+            let mut alone = Fed::new(Program::compile(&Graph::parse(&spine).unwrap(), &lib).unwrap());
             mr_parts::set_size(&mut alone, [w, h]).unwrap();
             alone.frame().unwrap();
             let theirs = alone.frame().unwrap().into_iter().find(|o| o.name == "image").unwrap();
@@ -263,10 +271,63 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
     }
 }
 
+/// A PPM image (P6, 8-bit) kept in `tests/fixtures/`: width, height, pixels.
+fn kept(name: &str) -> (u32, u32, Vec<[u8; 3]>) {
+    let bytes = std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut fields = vec![];
+    let mut at = 0;
+    while fields.len() < 4 {
+        while bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        let start = at;
+        while !bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        fields.push(String::from_utf8(bytes[start..at].to_vec()).unwrap());
+    }
+    assert_eq!((fields[0].as_str(), fields[3].as_str()), ("P6", "255"), "{name}");
+    let pixels = bytes[at + 1..].as_chunks::<3>().0.to_vec();
+    (fields[1].parse().unwrap(), fields[2].parse().unwrap(), pixels)
+}
+
+/// The world given through spine.graph's input by the program (the test world, 24 edits a
+/// frame after the first) equals the world the graph's own world node made before the world
+/// became an input: four frames at 64x40, pixel for pixel the frames kept from then
+/// (`tests/fixtures/world/`); the edits change the image.
+#[test]
+fn a_world_given_through_the_input_equals_the_node_it_replaced() {
+    let mut p = Fed::new(Program::compile(&graph("spine.graph"), &mr_parts::library()).unwrap());
+    p.feeder.set("world", "edits", 24.0).unwrap();
+    let mut images = vec![];
+    for k in 0..4 {
+        let image = frame(&mut p, [64, 40]).unwrap().remove(0).1;
+        let (w, h, rgb) = kept(&format!("world/spine-edits-{k}.ppm"));
+        assert_eq!((image.w, image.h), (w, h), "frame {k}");
+        assert!(image.rgb == rgb, "frame {k}: {} of the pixels kept", image.matching(&Image { w, h, rgb: rgb.clone() }));
+        images.push(image);
+    }
+    assert!(images[0].rgb != images[3].rgb, "the edits left the image as it was");
+}
+
+/// The camera data's size changed between frames: each frame is a grid of the size it was
+/// given and the same pixels as a program given that size from its first frame.
+#[test]
+fn the_size_changes_between_frames() {
+    let lib = mr_parts::library();
+    let mut p = Fed::new(Program::compile(&graph("spine.graph"), &lib).unwrap());
+    for s in [[40, 30], [16, 8], [16, 8], [40, 30], [7, 5]] {
+        let got = frame(&mut p, s).unwrap().remove(0).1;
+        assert_eq!([got.w, got.h], s);
+        let mut fresh = Fed::new(Program::compile(&graph("spine.graph"), &lib).unwrap());
+        assert!(frame(&mut fresh, s).unwrap().remove(0).1 == got, "at {s:?}");
+    }
+}
+
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -274,7 +335,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()

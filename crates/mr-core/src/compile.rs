@@ -1038,9 +1038,10 @@ impl Program {
                     )),
                 }
             }
-            dynamic.push(match (input, arrival, gate) {
-                (Some(i), _, _) => i.giver(),
-                (_, Some(a), _) => a.receiver(),
+            // As the declaration: an input node a producer reads arrives here as its values.
+            dynamic.push(match (arrival, input, gate) {
+                (Some(a), _, _) => a.receiver(),
+                (_, Some(i), _) => i.giver(),
                 (_, _, Some(g)) => match g.crossing() {
                     Ok(node) => node,
                     Err(e) => {
@@ -2333,8 +2334,12 @@ impl Program {
     pub fn inputs(&self) -> Vec<(String, String)> {
         let mut all = vec![];
         for (n, d) in self.dynamic.iter().enumerate() {
-            if let Some(g) = d.as_any().downcast_ref::<crate::input::Giver>() {
-                all.push((self.plan.nodes[n].id.clone(), g.ty.clone()));
+            let id = &self.plan.nodes[n].id;
+            // An input node a producer reads is the producer's: here it stands for its values.
+            if let Some(g) = d.as_any().downcast_ref::<crate::input::Giver>()
+                && !self.producers.iter().any(|p| p.has(id))
+            {
+                all.push((id.clone(), g.ty.clone()));
             }
         }
         all.extend(self.producers.iter().flat_map(|p| p.inputs.iter().cloned()));

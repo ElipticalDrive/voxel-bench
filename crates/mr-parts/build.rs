@@ -2,8 +2,8 @@
 //! `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
 //! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; an edge
 //! type's may have `pub fn observers() -> Vec<crate::Observer>` and
-//! `pub fn viewpoints() -> Vec<crate::Viewpoint>` and `pub fn dimensions() ->
-//! Vec<crate::Dimensions>`; an API's has
+//! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() ->
+//! Vec<crate::Dimensions>` and `pub fn worlds() -> Vec<crate::World>`; an API's has
 //! `pub fn api() -> mr_core::ApiDecl`.
 use std::{env, fmt::Write as _, fs, path::Path};
 
@@ -17,6 +17,7 @@ fn main() {
     let mut apis = String::new();
     let mut viewpoints = String::new();
     let mut dimensions = String::new();
+    let mut worlds = String::new();
     for (dir, kind) in [
         ("edges", "EdgeType"),
         ("components", "Component"),
@@ -70,6 +71,9 @@ fn main() {
                     if fs::read_to_string(&path).unwrap_or_default().contains("pub fn dimensions()") {
                         writeln!(dimensions, "    all.extend(edges::{name}::dimensions());").unwrap();
                     }
+                    if fs::read_to_string(&path).unwrap_or_default().contains("pub fn worlds()") {
+                        writeln!(worlds, "    all.extend(edges::{name}::worlds());").unwrap();
+                    }
                     if fs::read_to_string(&path).unwrap_or_default().contains("pub fn viewpoints()") {
                         writeln!(viewpoints, "    all.extend(edges::{name}::viewpoints());").unwrap();
                     }
@@ -89,6 +93,7 @@ fn main() {
     .unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to give its values as a width and height.\npub fn dimensions() -> Vec<Dimensions> {{\n    let mut all = vec![];\n{dimensions}    all\n}}").unwrap();
+    writeln!(code, "/// Every world an edge type offers to feed its input nodes with.\npub fn worlds() -> Vec<World> {{\n    let mut all = vec![];\n{worlds}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to steer its values as a viewpoint.\npub fn viewpoints() -> Vec<Viewpoint> {{\n    let mut all = vec![];\n{viewpoints}    all\n}}").unwrap();
     fs::write(
         Path::new(&env::var("OUT_DIR").unwrap()).join("parts.rs"),

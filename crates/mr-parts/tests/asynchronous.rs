@@ -22,7 +22,9 @@
 //! hanging: each run of a producer takes the oldest value of the other not yet taken, the
 //! empty value in its first, each value once, oldest first; with no frame taking, the
 //! producer the frame reads finishes as many as may wait and stops, and so does the other.
-//! An input node read by a producer: the value the caller sets reaches every later run.
+//! An input node read by a producer: the value the caller sets reaches every later run. The
+//! world input of spine-async.graph streams to the storage. Elsewhere the graphs' world input is
+//! made a planted node `world` standing in for a loader of the test world (24 edits a value).
 //! A slow producer reading the frame's value never holds the frame: with one value let wait it
 //! sees them in order with gaps, each given value replaced (counted), taken or waiting; with
 //! any number every value once in order, none replaced; what it gives reaches the frame.
@@ -91,11 +93,73 @@ fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The graph with 24 edits a frame on node `world`.
+/// The type of the planted stream's output: the graphs' world input's.
+static STREAM: Mutex<Option<(String, Port)>> = Mutex::new(None);
+
+/// A planted source standing in for a loader of the world: each run the next value of the
+/// world this program feeds an input of its type with ([`mr_parts::Feeder`]), the whole world
+/// first, then `edits` cells a value. (An input node streamed gives the value its caller set
+/// last, each run: values set between two runs are not each produced; see
+/// [`an_input_node_streams_to_its_reader`].)
+struct Stream {
+    feeder: mr_parts::Feeder,
+    stored: Stored,
+}
+
+impl DynNode for Stream {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let words = self.feeder.values().remove(0).1;
+        io.put_value(0, (self.stored.download)(&words, None));
+    }
+}
+
+fn stream() -> Component {
+    let (_, port) = STREAM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().expect("the stream's type");
+    Component {
+        doc: "The test world's values, one a run.",
+        inputs: vec![],
+        outputs: vec![Port { name: "changes", ..port }],
+        knobs: vec![KnobDecl { name: "edits", default: 0.0, doc: "cells changed each value after the first", modes: &[] }],
+        functions: vec![FnDecl {
+            name: "changes",
+            domain: Domain::Once,
+            reads: vec![],
+            writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
+            pure: true,
+            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+        }],
+        new: |k: &Knobs| {
+            let (ty, port) = STREAM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().expect("the stream's type");
+            let mut feeder = mr_parts::Feeder::new(&[("world".into(), ty)]);
+            feeder.set("world", "edits", k.get("edits")).unwrap();
+            Box::new(Stream { feeder, stored: port.stored.expect("a stored form") })
+        },
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+/// The library with the planted stream, of the type of spine.graph's world input.
+fn library() -> Library {
+    let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap()).unwrap();
+    let ty = g.inputs.iter().find(|i| i.name == "world").unwrap().ty.clone();
+    *STREAM.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((ty.clone(), mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap()));
+    let mut lib = mr_parts::library();
+    lib.components.push(("stream", stream));
+    lib
+}
+
+/// The graph with its world input made node `world`, the planted stream, giving 24 edits a
+/// value.
 fn graph(name: &str) -> Graph {
     let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
-    let world = g.nodes.iter_mut().find(|n| n.id == "world").unwrap();
-    world.knobs.push(("edits".into(), 24.0));
+    let w = g.inputs.iter().position(|i| i.name == "world").unwrap();
+    g.inputs.remove(w);
+    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], kernel: None, api: None, on: vec![] });
+    for e in g.edges.iter_mut().filter(|e| e.from.node == "world") {
+        e.from.port = "changes".into();
+    }
     g
 }
 
@@ -132,7 +196,7 @@ fn arrived(p: &Program) -> u64 {
 #[test]
 fn an_asynchronous_edge_streams_from_its_producer() {
     let _serial = serial();
-    let lib = mr_parts::library();
+    let lib = library();
     for name in NAMES {
         let g = graph(name);
         let Some(plain) = compile(&g, &lib) else {
@@ -248,7 +312,7 @@ fn slowed() -> Component {
 /// spine.graph with its world source wrapped and its edge made asynchronous.
 fn wrapped_spine() -> (Graph, Library) {
     let mut g = graph("spine.graph");
-    let mut lib = mr_parts::library();
+    let mut lib = library();
     let w = g.nodes.iter().position(|n| n.id == "world").unwrap();
     let make = lib
         .components
@@ -336,7 +400,7 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
 fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
     let _serial = serial();
     // The world, shown too, and read asynchronously: the frames of the edge marked late.
-    let lib = mr_parts::library();
+    let lib = library();
     let mut g = graph("spine.graph");
     let k = g.edges.iter().position(|e| e.from.node == "world").unwrap();
     g.outputs.push(("world".into(), g.edges[k].from.clone()));
@@ -356,7 +420,7 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
              edge src.out -> f.in {timing}\n"
         )
     };
-    let mut lib = mr_parts::library();
+    let mut lib = library();
     lib.components.extend([("number", number as fn() -> Component), ("note", note)]);
     let other = [40, 30];
     let sizes = [SCREEN, SCREEN, SCREEN, other, other, SCREEN];
@@ -482,7 +546,7 @@ fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
     let _serial = serial();
     for name in NAMES {
         let g = graph(name);
-        let mut lib = mr_parts::library();
+        let mut lib = library();
         let Some(plain) = compile(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
             continue;
@@ -615,7 +679,7 @@ fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
 #[test]
 fn a_producer_reading_itself_runs() {
     let _serial = serial();
-    let mut lib = mr_parts::library();
+    let mut lib = library();
     let (mut g, world, [to_relay, _]) = relayed(&graph("spine.graph"), &mut lib);
     // The relay reads what it gives, and the frame reads it too.
     g.edges[to_relay].from = g.edges[world].from.clone();
@@ -645,7 +709,7 @@ fn runs_stop_at_with(runs: impl Fn() -> u64, want: impl Fn() -> u64, what: &str)
 
 /// The empty world's image and the plain graph's first `n` frames.
 fn plain_frames(n: usize) -> (Image, Vec<Image>) {
-    let lib = mr_parts::library();
+    let lib = library();
     let g = graph("spine.graph");
     let mut late = g.clone();
     let world = late.edges.iter().position(|e| e.from.node == "world").unwrap();
@@ -803,7 +867,7 @@ fn once(
     let reads = (0..inputs.len())
         .map(|input| Read::Input { input, how: Access::AtAny })
         .collect();
-    let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    let native = library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
     Component {
         doc: "A planted node.",
         inputs,
@@ -860,7 +924,7 @@ fn fanned(waiting: [Option<f64>; 4], slow: u64) -> Program {
         let w = w.map_or(String::new(), |w| format!(" waiting={w}"));
         text += &format!("edge {e} async{w}\n");
     }
-    let mut lib = mr_parts::library();
+    let mut lib = library();
     lib.components.extend([("number", number as fn() -> Component), ("note", note)]);
     *LOGS.lock().unwrap() = vec![vec![]; 4];
     SOURCE_RUNS.store(0, Ordering::SeqCst);
@@ -959,15 +1023,15 @@ fn a_slow_producer_reading_a_source_never_holds_the_frame_up() {
 #[test]
 fn a_knob_an_edge_does_not_have_is_refused() {
     let _serial = serial();
-    let lib = mr_parts::library();
+    let lib = library();
     let text = fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
-    let edge = "edge world.changes -> store.changes";
+    let edge = "edge world -> store.changes";
     let refused = |with: &str, says: &str| {
         let g = Graph::parse(&text.replace(edge, &format!("{edge} {with}"))).unwrap();
         let e = compile(&g, &lib).unwrap().err().unwrap_or_else(|| panic!("`{with}` compiled"));
         println!("{with}: {}", e[0]);
         assert!(
-            e.iter().any(|e| e.at == "world.changes -> store.changes" && e.reason.contains(says)),
+            e.iter().any(|e| e.at.ends_with("-> store.changes") && e.reason.contains(says)),
             "{with}: {e:?}"
         );
     };
@@ -978,7 +1042,8 @@ fn a_knob_an_edge_does_not_have_is_refused() {
     for value in ["0", "-1", "1.5", "nan", "-inf"] {
         refused(&format!("async waiting={value}"), "a whole number from 1, or inf");
     }
-    let parsed = |with: &str| Graph::parse(&format!("{edge} {with}"));
+    let input = text.lines().find(|l| l.starts_with("input world ")).unwrap();
+    let parsed = |with: &str| Graph::parse(&format!("{input}\n{edge} {with}"));
     assert_eq!(
         parsed("async waiting=inf").unwrap().edges[0].knobs,
         [("waiting".to_string(), f64::INFINITY)]
@@ -989,6 +1054,41 @@ fn a_knob_an_edge_does_not_have_is_refused() {
     // Set, it is taken, and the program runs.
     let g = Graph::parse(&text.replace(edge, &format!("{edge} async waiting=2"))).unwrap();
     image(&mut compile(&g, &lib).unwrap().unwrap());
+}
+
+/// spine-async.graph: its world input streamed to the storage, the program setting the whole
+/// world each frame (values set between two runs of the input's producer give one value, the
+/// last). Each frame shows no world or the whole world, the whole world from the frame it first
+/// shows on, and the whole world once two values arrived (the second made after the first
+/// frame set the world).
+#[test]
+fn an_input_node_streams_to_its_reader() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let parse = |n: &str| Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{n}")).unwrap()).unwrap();
+    let whole = |p: &mut Program, f: &mut mr_parts::Feeder| {
+        f.restart();
+        f.feed(p).unwrap();
+        image(p)
+    };
+    let mut plain = compile(&parse("spine.graph"), &lib).unwrap().unwrap();
+    let empty = image(&mut compile(&parse("spine.graph"), &lib).unwrap().unwrap());
+    let mut fed = mr_parts::Feeder::of(&plain);
+    let world = whole(&mut plain, &mut fed);
+    assert!(world.rgb != empty.rgb);
+    let mut p = compile(&parse("spine-async.graph"), &lib).unwrap().unwrap();
+    assert!(p.edges().iter().any(|e| e.edge == "world.value -> store.changes" && e.how == ONE_WAITS), "{:?}", p.edges());
+    let mut fed = mr_parts::Feeder::of(&p);
+    let (mut shown, mut frames, start) = (false, 0, Instant::now());
+    while !(shown && arrived(&p) >= 2) {
+        assert!(start.elapsed() < Duration::from_secs(60), "the world never arrived");
+        let before = arrived(&p);
+        let got = whole(&mut p, &mut fed);
+        assert!(got.rgb == world.rgb || (!shown && before < 2 && got.rgb == empty.rgb), "frame {frames}: neither the world nor none: {} values, {} / {} equal", arrived(&p), got.matching(&world), got.matching(&empty));
+        shown |= got.rgb == world.rgb;
+        frames += 1;
+    }
+    println!("spine-async.graph: the world in {frames} frames");
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
@@ -1035,7 +1135,7 @@ fn tick() -> Component {
 
 /// `text` compiled with the planted nodes, `logs` logs made.
 fn planted(text: &str, logs: usize) -> Program {
-    let mut lib = mr_parts::library();
+    let mut lib = library();
     lib.components.extend([("number", number as fn() -> Component), ("note", note), ("tick", tick)]);
     *LOGS.lock().unwrap() = vec![vec![]; logs];
     compile(&Graph::parse(text).unwrap(), &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"))

@@ -7,7 +7,7 @@
 //! component checks.
 use std::fs;
 
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use mr_core::{Builds, Graph, Options, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -32,7 +32,7 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
 /// Two frames of the image (the world arrives on the first), or `None` where the graph's
 /// devices cannot be opened.
 fn frames(g: &Graph) -> Option<Vec<Image>> {
-    let mut p = match Program::compile(g, &mr_parts::library()) {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
         Ok(p) => p,
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
             eprintln!("SKIPPED: {e:?}");
@@ -151,7 +151,7 @@ fn tilted_camera_refused_when_exact() {
         let mut first = None;
         for options in [unfused, fused] {
             let tilted = set(&graph(name), &[("view", "ty", 4.0), ("cam", "shift", 0.0)]);
-            let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options) {
+            let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options).map(Fed::new) {
                 Ok(p) => p,
                 Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
                     eprintln!("SKIPPED: {e:?}");
@@ -174,7 +174,7 @@ fn tilted_camera_refused_when_exact() {
             assert_eq!(first.get_or_insert_with(|| said.clone()), &said, "{name}: fused refuses differently");
             reasons.push(said.1);
 
-            let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).unwrap();
+            let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).map(Fed::new).unwrap();
             frame(&mut level, SCREEN).unwrap_or_else(|f| panic!("{name}, level camera: {f}"));
         }
     }
@@ -209,7 +209,7 @@ fn heightfield_march_matches_reference() {
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -217,7 +217,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()

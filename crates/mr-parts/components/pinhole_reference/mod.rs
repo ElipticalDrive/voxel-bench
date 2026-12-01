@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
-    view::{self, View},
+    camera_data::{self, View},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Ray, Read, Write};
 
@@ -80,7 +80,7 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Reference of cameras made of camera data's pose: a pinhole at the eye looking at the target.",
-        inputs: vec![view::port("view")],
+        inputs: vec![camera_data::port("view")],
         outputs: vec![camera::port("camera")],
         knobs: vec![
             knob("fov", 60.0, "vertical field of view, degrees"),

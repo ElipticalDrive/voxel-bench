@@ -4,12 +4,12 @@ kernel gpu = gpu
 input view : View w=320 h=200 ty=20
 node cam = pinhole_camera shift=-0.8
 edge view -> cam.view
-node world = test_world
+input world : Arc<Vec<Change>>
 node surface = top_surface
 node walk = height_march in gpu
 node prim = primary in gpu
 node shade = face_shade in gpu
-edge world.changes -> surface.changes
+edge world -> surface.changes
 edge surface.heightfield -> walk.heightfield
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query

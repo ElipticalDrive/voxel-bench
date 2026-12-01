@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    view,
+    camera_data,
     field::{self, Field},
     ray_query::Hit,
 };
@@ -81,12 +81,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Colour from the material, darkened by the face's direction; sky on a miss.",
-        inputs: vec![field::port::<Hit>("hits"), view::port("view")],
+        inputs: vec![field::port::<Hit>("hits"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "colour",
-            domain: Domain::Grid(Extent { input: 1, shape: view::pixels }),
+            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

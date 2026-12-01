@@ -4,13 +4,13 @@ kernel g = gpu
 input view : View w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-node world = test_world
+input world : Arc<Vec<Change>>
 node store = dense_grid in g
 node walk = dda in g
 node seed = screen_tiles
 node disc = quadtree_discover in g
 node shade = face_shade in g
-edge world.changes -> store.changes
+edge world -> store.changes
 edge store.volume -> walk.volume
 edge store.volume -> disc.volume
 edge cam.camera -> disc.camera

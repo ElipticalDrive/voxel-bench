@@ -10,7 +10,7 @@ use crate::edges::{
     ray_query::Hit,
 };
 use mr_core::known::{Expect, Frame, Known, given};
-use crate::edges::view::View;
+use crate::edges::camera_data::View;
 use crate::image::Rgb;
 
 fn hit(material: u16, normal: [i8; 3]) -> Hit {

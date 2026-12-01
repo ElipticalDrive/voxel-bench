@@ -8,7 +8,7 @@ use crate::edges::{
     ray_query::{self, Hit, RayQuery},
 };
 use mr_core::known::{Expect, Frame, Known, given};
-use crate::edges::view::View;
+use crate::edges::camera_data::View;
 use mr_core::Ray;
 
 /// A query knowing two things: along +z a cell at t = 4, along +x one at t = 2000; nothing else.

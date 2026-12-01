@@ -6,7 +6,7 @@
 //! (`tests/references.rs`); a graph is configured only by its nodes' knobs, as a user would.
 use std::fs;
 
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use mr_core::{Graph, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -18,20 +18,20 @@ fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
 }
 
-/// `g` with `EDITS` edits a frame on node `world` and these knobs set by node id.
+/// `g` with these knobs set by node id.
 fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
     let mut g = g.clone();
-    let edits = [("world", "edits", EDITS)];
-    for &(node, knob, value) in edits.iter().chain(knobs) {
+    for &(node, knob, value) in knobs {
         let n = g.nodes.iter_mut().find(|n| n.id == node).unwrap();
         n.knobs.push((knob.into(), value));
     }
     g
 }
 
-/// `FRAMES` frames of the image with edits, or `None` where the graph's devices cannot be opened.
+/// `FRAMES` frames of the image with `EDITS` edits a frame of the world fed to it, or `None`
+/// where the graph's devices cannot be opened.
 fn frames(g: &Graph) -> Option<Vec<Image>> {
-    let mut p = match Program::compile(g, &mr_parts::library()) {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
         Ok(p) => p,
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
             eprintln!("SKIPPED: {e:?}");
@@ -39,6 +39,7 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
         }
         Err(e) => panic!("{e:?}"),
     };
+    p.feeder.set("world", "edits", EDITS).unwrap();
     Some(
         (0..FRAMES)
             .map(|_| {
@@ -119,7 +120,7 @@ fn top_surface_follows_edits() {
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -127,7 +128,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()

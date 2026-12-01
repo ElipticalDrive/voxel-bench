@@ -5,7 +5,9 @@
 //! (after the size on the command line), or else the only input whose type an edge type offers
 //! to steer as a viewpoint ([`mr_parts::Viewpoint`], found by type). It is set as the input's
 //! fields' value before each frame ([`mr_core::Program::set_input`]); nothing else about the graph is
-//! known. The frame's size is given the same way to each input whose type an edge type offers
+//! known. The worlds this program feeds its input nodes of world changes with
+//! ([`mr_parts::Feeder`]) are given each frame: the whole world first, then its edits, and the
+//! whole world again after a restart. The frame's size is given the same way to each input whose type an edge type offers
 //! to give as a width and height ([`mr_parts::Dimensions`]): the size on the command line,
 //! then the window's size whenever it changes. Each graph runs in a renderer isolated by a thread of its own or a
 //! worker process ([`Isolated`]), all flown
@@ -20,7 +22,7 @@ use std::{
 };
 
 use mr_core::{Failure, Graph, Isolated, Library, Reply, Shot, compile::Output, input};
-use mr_parts::{Dimensions, Viewpoint, image::Image};
+use mr_parts::{Dimensions, Feeder, Viewpoint, image::Image};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -107,6 +109,8 @@ struct View {
     sizes: Vec<(String, Dimensions)>,
     /// Each input node's type and value in the graph, the fields set each frame set over it.
     values: Vec<(String, mr_core::Port, Vec<u32>)>,
+    /// The worlds fed to its input nodes, each frame.
+    feeder: Feeder,
     asked: Option<Reply<Shot>>,
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
     restarting: Option<Reply<Vec<String>>>,
@@ -225,6 +229,7 @@ impl Viewer {
         // A frame still asked for is of the program being dropped.
         view.asked = None;
         view.restarting = Some(view.renderer.restart());
+        view.feeder.restart();
         view.pace.restart();
         view.error = Some(said);
         view.failed = false;
@@ -277,7 +282,10 @@ impl Viewer {
                     fields.extend(view.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
                 }
                 let inputs = match view.given(fields) {
-                    Ok(inputs) => inputs,
+                    Ok(mut inputs) => {
+                        inputs.extend(view.feeder.values());
+                        inputs
+                    }
                     Err(e) => {
                         view.error = Some(e);
                         continue;
@@ -480,12 +488,12 @@ impl ApplicationHandler for Viewer {
 /// Opens a window flying each graph's renderer at frames of `size` (each graph's own when
 /// `None`) until the window is resized, then of the window's size, flying input `fly` or each
 /// graph's only steered input; returns when it is closed.
-pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: Option<&str>) -> Result<(), String> {
+pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]>, fly: Option<&str>) -> Result<(), String> {
     let lib = mr_parts::library();
     let (cap, want) = crate::paced::rates()?;
     let mut views = vec![];
     let mut pose = None;
-    for (graph, renderer) in flown {
+    for (graph, renderer, feeder) in flown {
         let (input, steer) =
             flown_input(&graph, &lib, fly).map_err(|e| format!("{}: {e}", renderer.name()))?;
         if pose.is_none() {
@@ -505,6 +513,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: 
             steer,
             sizes: mr_parts::dimensioned(&inputs),
             values,
+            feeder,
             asked: None,
             restarting: None,
             outputs: vec![],

@@ -1,7 +1,7 @@
 //! Known answers, derived by hand with the default field of view, 60 degrees: half the image
 //! plane's height at distance 1 is tan 30° = 1/√3. Looking along +z (y up) the camera's right is
 //! -x (forward × up) and its up +y.
-use crate::edges::{camera, view::View};
+use crate::edges::{camera, camera_data::View};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::Ray;
 

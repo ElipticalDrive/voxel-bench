@@ -8,7 +8,7 @@
 //! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
 //! change whose code does not build (refused) or that crashes (the program failed). Names no
 //! component and no API: each node's component and each API of the library is wrapped in turn.
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -94,12 +94,12 @@ fn crashing() -> Component {
 
 /// `g` compiled unfused (so every native call goes through the nodes), or `None` where its
 /// devices cannot be opened.
-fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Program> {
+fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
     let options = Options {
         fuse: false,
         ..Options::default()
     };
-    match Program::compile_with(g, lib, options) {
+    match Program::compile_with(g, lib, options).map(Fed::new) {
         Ok(p) => Some(p),
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
             eprintln!("SKIPPED: {e:?}");
@@ -188,7 +188,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
     let mut skipped = false;
     for name in GRAPH_NAMES {
         let g = graph(name);
-        let Ok(mut clean) = Program::compile(&g, &mr_parts::library()) else {
+        let Ok(mut clean) = Program::compile(&g, &mr_parts::library()).map(Fed::new) else {
             skipped = true;
             continue;
         };
@@ -205,7 +205,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
                 let mut with = g.clone();
                 with.nodes[n].component = "broken".into();
                 let api = make().code[i].0;
-                let mut p = match Program::compile(&with, &lib) {
+                let mut p = match Program::compile(&with, &lib).map(Fed::new) {
                     Err(e) => {
                         println!("{name}, {} {api} code broken: refused: {}", node.id, e[0].at);
                         assert!(e.iter().all(|e| !e.reason.contains("panicked")), "{e:?}");
@@ -408,7 +408,7 @@ fn injected_failures_leave_the_program_running() {
 
             // A crash in the compiler: compilation refused, naming it.
             set_mode(Mode::OffersPanics);
-            let crashed = Program::compile(&g, &lib);
+            let crashed = Program::compile(&g, &lib).map(Fed::new);
             set_mode(Mode::Nothing);
             if let Err(e) = crashed {
                 println!("{name}, {api}: compiler crash: {}", e[0]);
@@ -419,7 +419,7 @@ fn injected_failures_leave_the_program_running() {
             // A fused build failing or crashing: shown, the dynamic form running on.
             for m in [Mode::FusedBuildFails, Mode::FusedBuildPanics] {
                 set_mode(m);
-                let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{name}, {api}, {m:?}: {e:?}"));
+                let mut p = Program::compile(&g, &lib).map(Fed::new).unwrap_or_else(|e| panic!("{name}, {api}, {m:?}: {e:?}"));
                 p.finish_builds();
                 let image = frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {api}, {m:?}: {f}"));
                 set_mode(Mode::Nothing);
@@ -521,14 +521,14 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                     set_mode(if differs { Mode::FusedBuildDiffers } else { Mode::Nothing });
                     DIFFERING.store(0, Ordering::SeqCst);
                     let options = Options { builds, swap_checks: checks, ..Options::default() };
-                    let mut p = match Program::compile_with(&g, &lib, options) {
+                    let mut p = match Program::compile_with(&g, &lib, options).map(Fed::new) {
                         Ok(p) => p,
                         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => continue,
                         Err(e) => panic!("{what}: {e:?}"),
                     };
                     p.finish_builds();
                     let built = DIFFERING.load(Ordering::SeqCst);
-                    let mut assert_checked = |p: &mut Program, when: &str| {
+                    let mut assert_checked = |p: &mut Fed, when: &str| {
                         for _ in 0..2 {
                             frame(p, SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
                         }
@@ -571,7 +571,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -579,7 +579,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()

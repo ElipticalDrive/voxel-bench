@@ -9,7 +9,7 @@
 //! is named.
 use std::fs;
 
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use mr_core::{Builds, EdgeHow, Graph, Options, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -23,12 +23,14 @@ const NAMES: [&str; 5] = [
     "faces-gpu.graph",
 ];
 
-/// The graph with 24 edits a frame on node `world`.
 fn graph(name: &str) -> Graph {
-    let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
-    let world = g.nodes.iter_mut().find(|n| n.id == "world").unwrap();
-    world.knobs.push(("edits".into(), 24.0));
-    g
+    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
+}
+
+/// `p` fed the test world with 24 edits a frame.
+fn edited(mut p: Fed) -> Fed {
+    p.feeder.set("world", "edits", 24.0).unwrap();
+    p
 }
 
 fn options(fuse: bool) -> Options {
@@ -40,14 +42,14 @@ fn options(fuse: bool) -> Options {
 }
 
 /// `g` compiled; `None` where its devices cannot be opened here.
-fn compile(g: &Graph, fuse: bool) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
-    match Program::compile_with(g, &mr_parts::library(), options(fuse)) {
+fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
+    match Program::compile_with(g, &mr_parts::library(), options(fuse)).map(Fed::new).map(edited) {
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
         made => Some(made),
     }
 }
 
-fn frames(p: &mut Program, screen: [u32; 2], n: usize) -> Vec<Image> {
+fn frames(p: &mut Fed, screen: [u32; 2], n: usize) -> Vec<Image> {
     (0..n).map(|_| frame(p, screen).unwrap().remove(0).1).collect()
 }
 
@@ -81,9 +83,10 @@ fn a_late_edge_carries_the_previous_frame() {
                 assert_eq!(shown.how, EdgeHow::Late, "{name}, {edge}");
                 carried += 1;
                 let got = frames(&mut p, SCREEN, FRAMES);
-                // An input node's value, never set here, is the same every frame: carried a
-                // frame late it changes nothing after the first.
-                let same = g.inputs.iter().any(|i| i.name == g.edges[k].from.node);
+                // An input node's value not fed a world, never set here, is the same every
+                // frame: carried a frame late it changes nothing after the first.
+                let from = &g.edges[k].from.node;
+                let same = g.inputs.iter().any(|i| i.name == *from) && !p.feeder.feeds(from);
                 for i in 1..FRAMES {
                     let equal = got[i].matching(&plain[if same { i } else { i - 1 }]);
                     assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as the frame before", 100.0 * equal);
@@ -128,7 +131,7 @@ fn a_cycle_needs_a_timing() {
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -136,7 +139,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()

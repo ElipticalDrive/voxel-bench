@@ -11,7 +11,7 @@
 //! be removed alone, an unknown key removing nothing and a loaded build refused; cleared, the
 //! cache is empty and the next run builds anew. The cache is seen across processes: the test
 //! runs itself as a child process for each step. Names no component and no API of the parts.
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,9 +88,9 @@ fn text(name: &str) -> String {
     fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()
 }
 
-fn compile(text: &str, options: Options) -> Result<Program, String> {
+fn compile(text: &str, options: Options) -> Result<Fed, String> {
     let graph = Graph::parse(text).unwrap();
-    Program::compile_with(&graph, &library(), options).map_err(|e| format!("{e:?}"))
+    Program::compile_with(&graph, &library(), options).map(Fed::new).map_err(|e| format!("{e:?}"))
 }
 
 fn options(fuse: bool, builds: Builds) -> Options {
@@ -129,7 +129,7 @@ fn every_build_is_listed_with_its_cost() {
     };
     let at_compile = p.builds().len();
     assert!(at_compile > 0 && p.builds().iter().all(|b| b.when == BuildWhen::Compile && b.how.is_ok()));
-    p.set_knob("world", "size", 24.0).unwrap();
+    p.set_knob("prim", "tmax", 500.0).unwrap();
     let knob: Vec<_> = p.builds()[at_compile..].iter().collect();
     assert!(!knob.is_empty() && knob.iter().all(|b| b.when == BuildWhen::Knob && b.how.is_ok()), "{knob:?}");
     frame(&mut p, SCREEN).unwrap();
@@ -495,7 +495,7 @@ fn single_builds_are_listed_and_removed(lib: &Path) {
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
@@ -503,7 +503,7 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()

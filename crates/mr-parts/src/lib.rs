@@ -29,6 +29,23 @@ pub struct Dimensions {
     pub fields: [&'static str; 2],
 }
 
+/// A world an edge type offers to feed input nodes of its type with, value by value, as the
+/// program around a graph does (a graph makes no world of its own); found by type
+/// (`worlds()` in the edge type's `mod.rs`).
+#[derive(Clone, Copy)]
+pub struct World {
+    pub ty: std::any::TypeId,
+    pub doc: &'static str,
+    /// Its settings: name, default, what it is.
+    pub settings: &'static [(&'static str, f64, &'static str)],
+    /// The feed of these settings' values (in `settings`' order): each call, the next value
+    /// in its stored form.
+    pub new: fn(&[f64]) -> Feed,
+}
+
+/// A world's values one by one, each in its stored form.
+pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;
+
 /// The input nodes among `inputs` (name, type as [`mr_core::input::type_name`] names it) whose
 /// type an edge type offers [`Dimensions`] of, with them.
 pub fn dimensioned(inputs: &[(String, String)]) -> Vec<(String, Dimensions)> {
@@ -87,7 +104,10 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
     outputs.iter().filter_map(|o| Some((o.name.clone(), show(o, extent)?))).collect()
 }
 
+pub mod feed;
 pub mod image;
+
+pub use feed::{Fed, Feeder};
 
 /// A way to show values of one stored type as an image, given in their stored form with the
 /// extent of the grid they were written over; edge types offer them (`observers()` in their

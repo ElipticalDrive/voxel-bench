@@ -8,12 +8,12 @@ use mr_yardsticks::{GpuSpine, Grid, Pose, Screen, cpu_frame, image};
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const TMAX: f32 = 1000.0;
 
-/// The graph's pixels on its second frame of `screen` (its camera data's size), with the world of
-/// floor edge `size`.
+/// The graph's pixels on its second frame of `screen` (its camera data's size), with the test
+/// world of floor edge `size` fed to its world input.
 fn graph_image(name: &str, size: i32, screen: Screen) -> Vec<[u8; 3]> {
     let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
-    let mut p = Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
-    p.set_knob("world", "size", size as f64).unwrap();
+    let mut p = mr_parts::Fed::new(Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}")));
+    p.feeder.set("world", "size", size as f64).unwrap();
     mr_parts::set_size(&mut p, [screen.w, screen.h]).unwrap();
     p.frame().unwrap();
     let out = p.frame().unwrap().into_iter().find(|o| o.name == "image").unwrap();

@@ -1,7 +1,7 @@
 //! A generator of camera data for the checks of components: an output of `w` by `h`, and each
 //! frame an eye at a random place within `distance` cells of the origin, looking at a random
 //! point within 4 cells of it, never straight up or down. `seed` chooses the poses.
-use crate::edges::view::{self, View};
+use crate::edges::camera_data::{self, View};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Write};
 
 fn hash(mut x: u32) -> u32 {
@@ -49,7 +49,7 @@ pub fn component() -> Component {
     Component {
         doc: "Camera data of random poses around the origin, a new one each frame.",
         inputs: vec![],
-        outputs: vec![view::port("view")],
+        outputs: vec![camera_data::port("view")],
         knobs: vec![
             knob("seed", 1.0, "which poses"),
             knob("distance", 30.0, "eyes within this many cells of the origin"),

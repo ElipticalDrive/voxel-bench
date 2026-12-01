@@ -12,7 +12,7 @@ use crate::edges::{
     ray_query::Hit,
 };
 use mr_core::known::{Expect, Frame, Known, given};
-use crate::edges::view::View;
+use crate::edges::camera_data::View;
 use mr_core::Ray;
 
 fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit>) -> Known {

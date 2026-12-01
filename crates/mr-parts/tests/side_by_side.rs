@@ -7,7 +7,7 @@
 //! thread died; a restart that cannot compile shows why and may be tried again, a knob it
 //! refuses is kept for the next, and a healthy renderer restarted starts over. Names no
 //! component: a crash is injected by wrapping a node's component found from the graph.
-use mr_parts::image::Image;
+use mr_parts::{Feeder, image::Image};
 use std::collections::HashSet;
 use std::fs;
 use std::sync::OnceLock;
@@ -152,7 +152,7 @@ fn one_failing_leaves_the_others_going_on() {
 
 /// Set: the failing node panics when called.
 static CALL_PANICS: AtomicBool = AtomicBool::new(false);
-/// Set: the failing node panics when made with its `edits` knob set (as a restart sets it).
+/// Set: the failing node panics when made with its `tmax` knob lowered (as a restart sets it).
 static KNOB_PANICS: AtomicBool = AtomicBool::new(false);
 /// What the next making of the restarted renderer's program meets ([`SOUND`] and on).
 static MAKING: AtomicU8 = AtomicU8::new(SOUND);
@@ -203,7 +203,7 @@ fn failing() -> Component {
     Component {
         new: |k| {
             assert!(
-                !(KNOB_PANICS.load(Ordering::SeqCst) && k.get("edits") != 0.0),
+                !(KNOB_PANICS.load(Ordering::SeqCst) && k.get("tmax") < 100.0),
                 "injected crash in a knob change"
             );
             Failing((INNER.get().unwrap()().new)(k)).boxed()
@@ -218,17 +218,17 @@ impl Failing {
     }
 }
 
-/// spine.graph with its node `world` failing when told to, compiled unfused as [`MAKING`]
+/// spine.graph with its node `prim` failing when told to, compiled unfused as [`MAKING`]
 /// says.
 fn failing_spine() -> Result<Program, String> {
     let (mut g, mut lib) = (graph("spine.graph"), mr_parts::library());
-    let world = g.nodes.iter().position(|n| n.id == "world").unwrap();
-    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[world].component).unwrap().1;
+    let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
+    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1;
     INNER.get_or_init(|| make);
     lib.components.push(("failing", failing));
-    g.nodes[world].component = "failing".into();
+    g.nodes[at].component = "failing".into();
     match MAKING.load(Ordering::SeqCst) {
-        INVALID => g.nodes[world].component = "no_such_component".into(),
+        INVALID => g.nodes[at].component = "no_such_component".into(),
         PANICS => panic!("injected crash while making"),
         RENAMED => {
             for n in g.nodes.iter_mut().filter(|n| n.id == "cam") {
@@ -280,7 +280,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let knobs: Vec<Knob> = vec![("world".into(), "edits".into(), 24.0), ("cam".into(), "fov".into(), 50.0)];
+    let knobs: Vec<Knob> = vec![("prim".into(), "tmax".into(), 35.0), ("cam".into(), "fov".into(), 50.0)];
     let (expected, plain) = {
         let mut p = failing_spine().unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
@@ -292,7 +292,6 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         (expected, plain)
     };
     assert_ne!(expected[0], plain[0], "the knobs do not show");
-    assert_ne!(expected[0], expected[FRAMES - 1], "no state shows");
 
     let mut r = Renderer::start("restarted", failing_spine);
     // One knob set by a shot (with one refused, which is not kept), one by work handed over.
@@ -377,29 +376,40 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 /// shows, as images.
 #[allow(dead_code)]
 fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
+    // A failed program refuses inputs; its frame says why. The whole world each frame (as a
+    // program compiled anew is given first).
     let _ = mr_parts::set_size(p, s);
+    let _ = Feeder::of(p).feed(p);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
 #[allow(dead_code)]
 fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
+    // A failed program refuses inputs; its frame says why. The whole world each frame (as a
+    // program compiled anew is given first).
     let _ = mr_parts::set_size(p, s);
+    let _ = Feeder::of(p).feed(p);
     p.frame_stored()
 }
 
-/// The frame's size, given to each graph's camera data (theirs alike: the spine's).
+/// The frame's size, given to each graph's camera data, and the whole world to its world input
+/// (theirs alike: the spine's), as a program compiled anew is given first.
 #[allow(dead_code)]
 fn sized() -> Vec<(String, Vec<u32>)> {
-    mr_parts::sized(&graph("spine.graph"), SCREEN).unwrap()
+    let g = graph("spine.graph");
+    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let mut all = mr_parts::sized(&g, SCREEN).unwrap();
+    all.extend(Feeder::new(&inputs).values());
+    all
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output.
 #[allow(dead_code)]
 fn outputs_at(p: &mut Program, s: [u32; 2]) -> Result<Vec<mr_core::compile::Output>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
+    // A failed program refuses inputs; its frame says why. The whole world each frame (as a
+    // program compiled anew is given first).
     let _ = mr_parts::set_size(p, s);
+    let _ = Feeder::of(p).feed(p);
     p.frame()
 }

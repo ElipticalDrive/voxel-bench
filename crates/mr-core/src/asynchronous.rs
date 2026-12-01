@@ -377,8 +377,9 @@ pub(crate) struct Producer {
 }
 
 impl Producer {
+    /// Whether `node` is one of its nodes or input nodes.
     pub(crate) fn has(&self, node: &str) -> bool {
-        self.nodes.contains(node)
+        self.nodes.contains(node) || self.inputs.iter().any(|(n, _)| n == node)
     }
 
     /// Per source node, the values every part reading it took so far.
@@ -862,6 +863,7 @@ fn start(
         .map(|n| n.id.clone())
         .filter(|id| !arrivals.iter().any(|a| a.node == *id))
         .collect();
+    let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();
     let name = format!(
         "producer of {}",
         sources
@@ -905,12 +907,13 @@ fn start(
         })
         .map_err(|e| vec![invalid(&name, format!("its thread could not start: {e}"))])?;
     match compiled.recv() {
+        // Its own input nodes, not the arriving ones.
         Ok(Ok((edges, inputs))) => Ok(Producer {
+            inputs: inputs.into_iter().filter(|(n, _)| !arriving.contains(n)).collect(),
             nodes,
             shared,
             thread: Some(thread),
             edges,
-            inputs,
         }),
         Ok(Err(e)) => {
             let _ = thread.join();

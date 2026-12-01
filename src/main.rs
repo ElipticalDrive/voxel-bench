@@ -9,7 +9,7 @@ use mr_core::{
     remove_kept,
     worker,
 };
-use mr_parts::image::Image;
+use mr_parts::{Fed, Feeder, image::Image};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
@@ -46,7 +46,10 @@ const USAGE: &str = "usage:
                                                key: nothing is removed); no key: removes all
   NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size);
                                                INPUT.FIELD=VALUE sets a field of an input node's
-                                               value
+                                               value; INPUT.SETTING=VALUE a setting of the world
+                                               this program feeds an input node of world changes
+                                               with (the test world: size, edits per frame, seed;
+                                               e.g. world.size=48 world.edits=24)
   WxH                                          the frame's size, given to each input node of a
                                                type that gives a width and height (default: the
                                                graph's own)
@@ -276,13 +279,33 @@ fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), String> {
     })?;
     let mut program = program;
     let inputs: Vec<String> = program.inputs().into_iter().map(|(name, _)| name).collect();
+    let fed = Feeder::of(&program);
     for (node, knob, v) in knobs()? {
-        match inputs.contains(&node) {
-            true => program.set_input_field(&node, &knob, v)?,
-            false => program.set_knob(&node, &knob, v)?,
+        match (fed.feeds(&node), inputs.contains(&node)) {
+            // The world's settings are the feeder's (see `feeder`).
+            (true, _) => {}
+            (false, true) => program.set_input_field(&node, &knob, v)?,
+            (false, false) => program.set_knob(&node, &knob, v)?,
         }
     }
     Ok((graph, program))
+}
+
+/// The worlds fed to the input nodes `inputs` (name, type), with the settings given
+/// (`INPUT.SETTING=VALUE`).
+fn feeder(inputs: &[(String, String)]) -> Result<Feeder, String> {
+    let mut fed = Feeder::new(inputs);
+    for (node, setting, v) in knobs()? {
+        if fed.feeds(&node) {
+            fed.set(&node, &setting, v)?;
+        }
+    }
+    Ok(fed)
+}
+
+/// The input nodes of `graph`: name and type.
+fn inputs_of(graph: &Graph) -> Vec<(String, String)> {
+    graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
 }
 
 /// How an edge came out, as `show` writes it on the graph.
@@ -310,13 +333,14 @@ fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<(String, Vec<u32>)> {
     mr_parts::sized(&graph, [w, h]).unwrap_or_default()
 }
 
-/// Compiles the graph at `path` and gives its size inputs `size`.
-fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Program, String> {
+/// Compiles the graph at `path`, gives its size inputs `size`, and feeds its world inputs.
+fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Fed, String> {
     let (_, mut program) = compile(path)?;
     if let Some(size) = size {
         mr_parts::set_size(&mut program, size)?;
     }
-    Ok(program)
+    let feeder = feeder(&program.inputs())?;
+    Ok(Fed { program, feeder })
 }
 
 fn frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
@@ -451,7 +475,14 @@ fn run(args: &[String]) -> Result<(), String> {
                 .iter()
                 .map(|p| isolated(p, read(p)))
                 .collect::<Result<Vec<_>, String>>()?;
-            let replies: Vec<_> = renderers.iter().zip(paths).map(|(r, p)| r.shoot_with(vec![], sized(p, s), true)).collect();
+            let mut replies = vec![];
+            for (r, p) in renderers.iter().zip(paths) {
+                let mut inputs = sized(p, s);
+                if let Ok(graph) = read(p).and_then(|t| Graph::parse(&t)) {
+                    inputs.extend(feeder(&inputs_of(&graph))?.values());
+                }
+                replies.push(r.shoot_with(vec![], inputs, true));
+            }
             let mut failed = vec![];
             let one = paths.len() == 1;
             for ((r, reply), stem) in renderers.iter().zip(replies).zip(stems(paths)) {
@@ -527,7 +558,8 @@ fn run(args: &[String]) -> Result<(), String> {
             for path in paths {
                 let text = read(path)?;
                 let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-                flown.push((graph, isolated(path, Ok(text))?));
+                let fed = feeder(&inputs_of(&graph))?;
+                flown.push((graph, isolated(path, Ok(text))?, fed));
             }
             eprintln!("{}", window::KEYS);
             window::fly(
