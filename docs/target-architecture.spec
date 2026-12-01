@@ -212,13 +212,17 @@ G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
 G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of the output node"
-G8  p  must   all x | x in "camera, time, lights, the world and its changes" => via_boundary(x)
-G8a p  never  some x, n: Node | reaches(x, n) and not via_boundary(x)
+G8  o:11-30 must   all x | x in "camera, time, lights, the world and its changes" => via_boundary(x)
+G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
+G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
+G8c o:11-30 must "the world keeps the data of what it ideally looks like (material colours, sky, lights), itself or in an entity it owns; a shading node's contract is to render that accurately"
+G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes that need it: nothing provides their inputs"
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
               -- the program's way of talking to the renderer, in the graph's own representation
 G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
 G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
-G9c o:11-30 must "a frame's size is a value arriving at an input node like any other"   -- to the renderer just a knob
+G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
+G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
 G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
 G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it"
@@ -234,6 +238,9 @@ G12 o  default all e: Edge | timing(e) = InFrame
 G13 o  is     timing(e) = Iterated => [N9]
 G14 o:11-30 is all e: Edge, f: Frame | timing(e) = Late =>
                 value(dst(e), f) = (if first(f) or resized(f) then empty(type(e)) else at_end(src(e), prev(f)))
+G14a o:11-30 is "last frame's value of an open function is the function over its node's state as it stood at the end of the frame before"   -- a copy paid only where the state is written before the caller runs
+G14b o:11-30 must "the empty value of an open type is stated by the edge type, as code per API"
+G14c o:11-30 must all e: Edge | "type(src(e)) states no empty value, or has neither it nor a stored form" and timing(e) in "Late, Async" => refuses(Compiler, e)   -- TypeMismatch [L4]
 G15 o  is     timing(e) = Async <=> "the arrival cannot be known at compile time relative to frames"
               -- loading from disk or the network, a slow rebuild
 G15a o must   all e: Edge | timing(e) = Async => takes_async(dst(e))      -- only certain nodes; storage nodes among them
@@ -252,6 +259,9 @@ G17d o:11-30 must all e: Edge | fails(producer(e)) => fails(compiled(g))   -- wi
 G18 o:11-30 must all e: Edge | "the producer starts its next value only once the frame took the last"
 G18a o:11-30 default all e: Edge | queue(e) = 0               -- one value ahead, nothing queues
 G18b o:11-30 must all e: Edge | setting(queue(e))             -- a knob of the edge: memory is the user's to control
+
+G18c o:11-30 is "where the source of an asynchronous edge is joined to the graph's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
+G18d o:11-30 is "on a cycle of asynchronous edges only, a reading producer has taken a value when it starts its next run; its first run reads the empty value"
 
 ## Edge types
 enum Domain = Once | Grid | Items | Open | ..
@@ -364,7 +374,8 @@ N7  p  must   all f: Function, t: EdgeType, k: Frame | writes(f, Scatter) and "f
               -- a screen field: one element per pixel
 N7a p  must   all f: Function | writes(f, Scatter) => "the API gives every index the empty value first and combines what lands"
 N7b p  may    all f: Function | writes(f, Scatter) => "f runs several times per call"
-N7c p  never  some f: Function, w: Write | writes(f, Scatter) and writes(f, w) and w != Scatter
+N7c o:11-30 never "a function whose scatter's API runs it several times per call writes anything but scatters"   -- any other scatter may sit beside other writes
+N7d o:11-30 is "a once-a-frame function has no index: it reads the whole of an input; 'at its own index' stated on one is a mismatch of facts"
 
 # Work that creates work
 N8  o  must   all n: Node | emits_work(n) => "the work is returned to the caller, which decides whether to call again"
@@ -372,7 +383,9 @@ N9  p  is     all e: Edge | timing(e) = Iterated => "node(src(e)) emits the new 
 N9a p  must   all e: Edge, k: Nat | timing(e) = Iterated =>
                 round_value(dst(e), k) = (if k = 0 then value(other_edge(dst(e)), f) else written(e, k - 1))
 N9b p  must   all e: Edge | timing(e) = Iterated => "the system repeats, as one block until e carries no items," cycle(e)
-N10 p  must   all o: Output, k: Nat | "o is an output of the cycle read after it" => value(o, f) = joined_value(o, k)
+N9c o:11-30 must all e: Edge | timing(e) = Iterated and "e carries other than a set of items" => refuses(Compiler, e)   -- TypeMismatch [L4]
+N9d o:11-30 is "cycles of iterated edges sharing a function are one block, repeated until none of its iterated edges carries items; each fed input takes its own edge's value of the round before, empty when that round wrote none"
+N10 o:11-30 must   all o: Output, k: Nat | "o is an output of the cycle read after it" => value(o, f) = joined_value(o, k)
               -- emitted items one after the other; a unique scatter: each index from the round that wrote it
 N11 p  must   "each round ends" and "that the rounds end is the component's to ensure"   -- tiles shrink to a pixel
 N12 o:11-30 may  on_device_rounds(x) only when correct(x)
@@ -540,6 +553,7 @@ C16b o:11-29 must all b: Build | linked_against_running(b)    -- the core and th
 C17 o:11-30 default all b: Build | instruction_set(b) = "the machine's own"   -- a compile option, on
 C17a o:11-30 default kept_limit("builds on disk") = "4 GB"
 C17b o:11-30 must setting(kept_limit("builds on disk")) and "a command clears old builds"
+C17c o:11-30 must "the limit is one for all builds on disk, whichever API keeps them; single builds can be deleted by a user who wants more control"
 C18 o:11-30 must all a: Api | driver_caches(a) => not keeps_cache(a)
 
 ## Speed
@@ -606,6 +620,7 @@ Q8  o:11-30 is all n: Node | node_type(n) = ("the edge types of inputs(n)", "the
 Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
 Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"
+Q9c p  must "a node whose type only its own technique has is checked the same way: its reference is the simplest node of that type; what the rounds leave when run to the end is compared; corner cases by the stated policy [Q15] and by the component's other implementations against its CPU one"
 Q10 o:11-30 must all r: Reference, x | scored_against(x, r) => hand_checked(r) and before(hand_checked(r), scored_against(x, r))
               -- hand-checked tiny worlds with known answers
 Q11 p  must   "the generator makes inputs of the type's edge types, runs both nodes and compares their outputs: stored values element by element, open functions by calling both with generated arguments"
@@ -631,6 +646,8 @@ Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what 
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
                 and guaranteed_correct(ReferenceRenderer) and "trusted through tests on small worlds with known answers"
+Q18x o:11-30 is "the same inputs are the pipeline's input nodes: the check feeds the pipeline and the reference renderer through them"   -- [Q16]
+Q18y o:11-30 may "the pipeline check is turned off"             -- the slow reference renderer slows a switch of pipelines
 Q19 o  must   decides(User, wanted(User))                  -- at run time: "60 fps" = one frame exactly every 16.666.. ms
 Q20 o  must   judged_per_circumstance(Renderer)              -- judging one once is not a fair test
 Q21 o  must   sampled(Graph)                                  -- not every graph can be verified by enumeration
@@ -677,6 +694,9 @@ I1a o  must   all e: Edge | gated(e) => serialized("what crosses e") and "latenc
 I2  o  must   all g: Gate | through_network_stack(g) and not platform_specific(g)
               -- a local server and a local client actually run and talk over real connections, on any platform
 I2a p  must   "latency, bandwidth and loss are applied by a relay of the bench's own between them" and not needs_admin("the relay")
+I2b o:11-30 must "a gate really serializes everything sent through, sends it to itself through a local server and a local client, and deserializes it: a network with a loss emulator on it"
+I2c o:11-30 must "a lost piece leaves a hole of zeros; a type's encoding and decoding must work with those zeros"
+I2d p  may   "a knob of the gate chooses resending instead; jitter and reordering are added as wanted"
 I3  o  never  some t: EdgeType | loss_safeguard(t)
 I3a o  may    all r, s | not shared_server(r, s)             -- renderers need not share a server side
 I4  o:11-30 must all e: Edge | gated(e) => "timing(e) is unchanged"
@@ -754,4 +774,3 @@ K6  p  never  counted_by_cases("progress")                    -- never by cases 
 
 ## Open questions
 X2  o  open   "what the word role names: the groups for people [O14], or what the checks use a component for"
-X5  o  open   "how a node whose type only its own technique has (a discovery round) is checked"   -- [Q9b]

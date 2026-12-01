@@ -152,16 +152,23 @@ hostile to other instruction sets or platforms without a technical reason.
   are used for; everything beyond the boundary is the editor's to decide (owner, 2026-11-30).
 - The final frame is still the graph's business before it leaves: post-processing and
   analysis happen inside the graph, ahead of the output node (owner, 2026-11-30).
-- **◇** Camera, time, lights, the world and its changes enter through the boundary, and
-  nothing reaches a node by another route.
+- Camera, time, lights, the world and its changes enter through the boundary, and nothing
+  reaches a node by another route. A graph cannot and should not generate its own world: the
+  world and the camera data are inputs to the renderer (owner, 2026-11-30).
+- The world keeps the data of what it ideally looks like (the colours of its materials, its
+  sky, its lights), itself or in an entity it owns; it is a shading node's contract to
+  render that accurately. A world may hold whatever kinds of data it wants; where it lacks
+  some, the nodes that need them cannot be supported, since nothing provides their inputs
+  (owner, 2026-11-30).
 - Input nodes are the program's way of talking to the renderer, in the graph's own
   representation. Each is typed, and its value is set by the caller of the renderer.
   Compilation may reduce the distinction to a much lower-level interface (owner, 2026-11-30).
   **◇** An input node carries a plain value (a pose, a size, a time, a set of world changes);
   the nodes behind it make of it what they like (a camera node makes rays of a pose).
-- The frame's size arrives at an input node like any other value: to the renderer it is just
-  a knob. The screen is no domain of the core, only a grid sized by that input (owner,
-  2026-11-30). **◇** So the core knows no image, colour or screen.
+- The size of the display output is a knob, and it belongs to the camera, being a
+  description of the rendered output: it arrives with the camera data at its input node.
+  Changing it may require a rebuild. The screen is no domain of the core, only a grid sized
+  by that value (owner, 2026-11-30). **◇** So the core knows no image, colour or screen.
 - An output node carries any stored type (a field of colour, a field of hits, a set of
   items); the program outside decides how to show or save it (owner, 2026-11-30).
 - **◇** What counts as an output: the image, state that affects later images, and whatever the
@@ -176,6 +183,13 @@ arrives: in this frame (possibly iterated), from the previous frame, or asynchro
 - *From the previous frame*: the edge carries the value its output held at the end of the
   frame before; in the first frame, and after the frame's size changes, the input takes the
   empty value of its type (no items, a grid of empty elements) (owner, 2026-11-30).
+  - Last frame's value of an open function is the function over its node's state as it stood
+    at the end of the frame before; the system keeps that state, paying a copy only where
+    the state is written before the caller runs (owner, 2026-11-30).
+  - The empty value of an open type is stated by the edge type, as code per API (a query:
+    every ray misses; a volume: no cell). A type that states none, or has neither it nor a
+    stored form, cannot be carried late or asynchronously: a type mismatch, not a gap
+    (owner, 2026-11-30).
 - *Asynchronous*: an edge whose arrival cannot be known at compile time relative to frames
   (loading from disk or the network, a slow rebuild). Only certain nodes can take one in,
   storage nodes among them. The node sees nothing different in the input itself; it is invoked
@@ -192,6 +206,13 @@ arrives: in this frame (possibly iterated), from the previous frame, or asynchro
   - The producer starts its next value only once the frame took the last, so by default it is
     one value ahead and nothing queues. How many values may wait is a knob of the edge: the
     use of memory is the user's to control (owner, 2026-11-30).
+  - Where the source of an asynchronous edge is joined to the graph's outputs, the frame
+    itself is the producer: each value it finishes reaches the input in the next frame (as
+    over a late edge, without the reset on a change of size) (owner, 2026-11-30).
+  - On a cycle made only of asynchronous edges, a reading producer counts as having taken a
+    value when it starts its next run (a queue of one inside the cycle), and its first run
+    reads the empty value; so such cycles exist without waiting on themselves for ever
+    (owner, 2026-11-30).
 
 ## Edge types
 
@@ -278,7 +299,11 @@ and API pairs. The list may grow when a technique needs more.
 
 - **◇** A scatter writes into a grid whose size its edge type states for the frame (a screen
   field: one element per pixel); the API gives every index the empty value first and combines
-  what lands, so a scattering function may run several times per call and writes nothing else.
+  what lands. A scatter whose API runs the function several times per call writes nothing
+  but scatters; any other scatter may sit beside other writes (owner, 2026-11-30).
+- A once-a-frame function has no index: it reads the whole of an input (and may index it by
+  a counter of its own, an abstraction compilation removes); "at its own index" stated on
+  one is a mismatch of facts (owner, 2026-11-30).
 
 **Work that creates work** (a tile split into smaller tiles) is returned to the caller, which
 decides whether to call again.
@@ -288,8 +313,15 @@ decides whether to call again.
   value the round before wrote in each round after. The system repeats the functions of the
   cycle (those on a path from the input's readers to the value's writer) as one block until
   the iterated edge carries no items.
-- **◇** An output of the cycle read after it holds every round's value joined: emitted items
-  one after the other, a unique scatter each index from the round that wrote it.
+- An iterated edge carries a set of items; anything else on one is a type mismatch (owner,
+  2026-11-30).
+- Cycles of iterated edges that share a function are one block, repeated until none of its
+  iterated edges carries items; each fed input takes its own edge's value of the round
+  before, empty when that round wrote none (owner, 2026-11-30).
+- An output of the cycle read after it holds every round's value joined, by the write's own
+  combine: emitted items one after the other, a unique scatter each index from the round
+  that wrote it, a nearest-wins scatter the nearest over all rounds; one value at its own
+  index and state are the last round's (owner, 2026-11-30).
 - **◇** Each round ends (calls are bounded); that the rounds end is the component's to ensure
   (tiles shrink to a pixel).
 - Keeping the rounds and their joins on a device that holds the values, with no wait between
@@ -436,7 +468,9 @@ such as a coprocessor.
   those very files.
 - A build for the machine uses the machine's own instruction set, as a compile option that is
   on by default. The builds kept on disk have a size limit the user sets (4 GB by default),
-  and a command clears old ones (owner, 2026-11-30).
+  and a command clears them (owner, 2026-11-30). The limit is one for all builds on disk,
+  whichever API keeps them; single builds can be deleted by a user who wants more control
+  (owner, 2026-11-30).
 - An API whose driver already caches compiled code keeps no cache of the bench's own (owner,
   2026-11-30).
 
@@ -490,6 +524,12 @@ is checked at compile time.
 - Every node type gets a reference, trivial ones too: it states the type's contract,
   symbolically and functionally (owner, 2026-11-30). A component whose type differs from
   every existing one comes with that type's reference node.
+- **◇** A node whose type only its own technique has (a discovery round) is checked the same
+  way: its reference is the simplest node of that type, and where one round's choices are
+  the node's own, what the rounds leave when run to the end is compared. Corner cases such
+  a reference cannot state are covered by the technique's stated policy, and by comparing
+  the component's other implementations with its CPU one (the owner left the choice open,
+  2026-11-30).
 - A reference node is trusted through hand-checked tiny worlds with known answers, before
   anything is scored against it (owner, 2026-11-30).
 - **◇** The generator makes inputs of the type's edge types (worlds and their changes, cameras,
@@ -526,6 +566,10 @@ is checked at compile time.
   a model of the speed, timing and consistency requested.
 - The reference renderer is a graph like any other, made of CPU scalar reference components,
   trusted through tests on small worlds with known answers.
+- The same inputs for both are the pipeline's input nodes: the check feeds the pipeline and
+  the reference renderer through them and never reaches into the graph. The check can be
+  turned off, since running the slow reference renderer slows a switch of pipelines (owner,
+  2026-11-30).
 - What is requested is set at run time by what the user asks of the software: "60 fps", say,
   which naturally means perfect consistency, one frame exactly every 16.666... ms.
 - These judgements are made per circumstance. Renderers perform differently in different
@@ -568,6 +612,13 @@ is checked at compile time.
   administrator rights.
 - There are no per-type safeguards against what loss does. Renderers need not share a server
   side.
+- A gate is, for all intents and purposes, a network with a loss emulator on it: everything
+  sent through is really serialized, sent to itself through a local server and a local
+  client, and deserialized, by standard network programming. A lost piece leaves a hole of
+  zeros; a type's encoding and decoding may do what they please, but must work with those
+  zeros (owner, 2026-11-30). **◇** A knob of the gate chooses resending instead (the piece
+  arrives late, as over a reliable connection); further knobs (jitter, reordering) are added
+  as wanted.
 - A gate keeps its edge's timing: an in-frame edge waits for what crosses, so the gate's
   latency is added to the frame; an asynchronous edge does not wait. Where possible, something
   that would normally be in frame can be forced asynchronous, as an option (owner,
@@ -636,4 +687,3 @@ is checked at compile time.
 
 - What the word *role* names: the groups for people of the vocabulary, or what the checks use
   a component for.
-- How a node whose type only its own technique has (a discovery round) is checked.
