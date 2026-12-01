@@ -1,0 +1,175 @@
+//! Rays against every triangle of a mesh, brute force (Möller and Trumbore: the ray's
+//! barycentric coordinates in each triangle, edges included), the nearest kept, of equally near
+//! ones the first listed. A hit names the triangle's cell and its axis-aligned normal as the
+//! edge type of triangles states them. The triangles are kept as the node's state, given to the
+//! device as words.
+use std::sync::Arc;
+
+use crate::edges::{
+    ray_query::{self, Hit, RayQuery},
+    triangles::{self, Triangle},
+};
+use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, Out, Ray, Read, Write};
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+struct Mesh(triangles::Value);
+
+impl RayQuery for Mesh {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+        let (o, d) = (ray.origin, ray.dir);
+        let mut best: Option<Hit> = None;
+        for tri in self.0.iter() {
+            let [a, b, c] = tri.corners;
+            let (e1, e2) = (sub(b, a), sub(c, a));
+            let p = cross(d, e2);
+            let det = dot(e1, p);
+            if det == 0.0 {
+                continue;
+            }
+            let inv = 1.0 / det;
+            let s = sub(o, a);
+            let u = dot(s, p) * inv;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let q = cross(s, e1);
+            let v = dot(d, q) * inv;
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            let t = dot(e2, q) * inv;
+            if !(t >= 0.0 && t <= tmax) || best.is_some_and(|h| h.t <= t) {
+                continue;
+            }
+            let n = cross(e1, e2).map(f64::from);
+            let normal = triangles::hit_normal(n, det > 0.0);
+            best = Some(Hit { t, cell: tri.cell(), normal, material: tri.material });
+        }
+        best
+    }
+}
+
+/// The same in WGSL. Binding 0: the triangles, ten words each (their stored form).
+const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.tris: array<u32>;
+
+fn $self.corner(k: u32, c: u32) -> vec3<f32> {
+    let w = 10u * k + 3u * c;
+    return vec3<f32>(bitcast<f32>($self.tris[w]), bitcast<f32>($self.tris[w + 1u]), bitcast<f32>($self.tris[w + 2u]));
+}
+
+fn $self.cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+fn $self.dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
+    var best: Hit;
+    let o = ray.origin;
+    let d = ray.dir;
+    let count = $len.0 / 10u;
+    for (var k = 0u; k < count; k++) {
+        let a = $self.corner(k, 0u);
+        let e1 = $self.corner(k, 1u) - a;
+        let e2 = $self.corner(k, 2u) - a;
+        let p = $self.cross(d, e2);
+        let det = $self.dot(e1, p);
+        if (det == 0.0) { continue; }
+        let inv = 1.0 / det;
+        let s = o - a;
+        let u = $self.dot(s, p) * inv;
+        if (u < 0.0 || u > 1.0) { continue; }
+        let q = $self.cross(s, e1);
+        let v = $self.dot(d, q) * inv;
+        if (v < 0.0 || u + v > 1.0) { continue; }
+        let t = $self.dot(e2, q) * inv;
+        if (!(t >= 0.0 && t <= tmax) || (best.material != 0u && best.t <= t)) { continue; }
+        let n = $self.cross(e1, e2);
+        var axis = 0;
+        for (var i = 1; i < 3; i++) {
+            if (abs(n[i]) > abs(n[axis])) { axis = i; }
+        }
+        var normal = vec3<i32>(0);
+        normal[axis] = select(-1, 1, (n[axis] > 0.0) == (det > 0.0));
+        let cell = vec3<i32>(floor(a));
+        best = Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, $self.tris[10u * k + 9u]);
+    }
+    return best;
+}
+";
+
+#[derive(Default)]
+struct Node {
+    tris: triangles::Value,
+    /// How many times the triangles changed.
+    version: u64,
+}
+
+impl DynNode for Node {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            let tris: &triangles::Value = io.input(0);
+            if **tris != *self.tris {
+                self.tris = tris.clone();
+                self.version += 1;
+            }
+        } else {
+            io.put::<ray_query::Value>(0, Arc::new(Mesh(self.tris.clone())));
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.version
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let mut out = vec![];
+        for t in self.tris.iter() {
+            Triangle::write(t, &mut out);
+        }
+        vec![out]
+    }
+}
+
+pub fn component() -> Component {
+    Component {
+        doc: "The nearest of a mesh's triangles along the ray, every triangle tried.",
+        inputs: vec![triangles::port("triangles")],
+        outputs: vec![ray_query::port("query")],
+        knobs: vec![],
+        functions: vec![
+            FnDecl {
+                name: "update",
+                domain: Domain::Once,
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+                writes: vec![Write::State],
+                pure: true,
+                apis: vec!["scalar"],
+            },
+            FnDecl {
+                name: "query",
+                domain: Domain::Open,
+                reads: vec![Read::State],
+                writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                pure: true,
+                apis: vec!["scalar", "wgsl"],
+            },
+        ],
+        new: |_| Box::new(Node::default()),
+        code: vec![("wgsl", WGSL)],
+        role: mr_core::Role::Technique,
+        known: mr_core::known::none,
+    }
+}

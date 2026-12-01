@@ -1,0 +1,26 @@
+# The spine plus a mesh: the mesh's triangles enter through an input node (here one triangle;
+# a caller sets any mesh), are asked by a brute-force triangle query, and its query is joined
+# with the voxel walk's, nearest hit wins; primary rays and shading ask the joined query.
+input view : Pose
+input size : Size w=320 h=200
+input mesh : Arc<Vec<Triangle>> ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
+node cam = pinhole_camera
+edge view -> cam.pose
+node world = test_world
+node store = dense_grid
+node walk = dda
+node tris = triangle_query
+node join = query_join
+node prim = primary
+node shade = face_shade
+edge world.changes -> store.changes
+edge store.volume -> walk.volume
+edge mesh -> tris.triangles
+edge walk.query -> join.first
+edge tris.query -> join.second
+edge cam.camera -> prim.camera
+edge join.query -> prim.query
+edge prim.hits -> shade.hits
+edge size -> prim.size
+edge size -> shade.size
+output image = shade.colour
