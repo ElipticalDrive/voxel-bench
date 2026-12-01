@@ -672,6 +672,10 @@ is checked at compile time.
 - Support is inferred from the graph itself, per view output: as if an output's very type
   held a flag for every feature it supports, so that the set can be traced through the graph
   to each output. Two outputs of one graph may support different sets (owner, 2026-11-30).
+- A node that two outputs ask for a feature both ways (one with it, one without) is made
+  twice, once each way, when it holds no state. A node holding state is refused then, with
+  the reason: two copies of a state are not what the graph says, and the user splits the
+  graph (owner, 2026-12-01).
 - The features are presented as knobs on the graph's output.
 - The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
   the functions and outputs that exist only with it (proposal accepted by the owner,
