@@ -4,10 +4,14 @@
 //! outputs of one graph support different sets, traced through the carrying node; a feature
 //! asked where no node on the path gives it is refused naming them; left out, the input is not
 //! bound (its input node dropped) and the function writing only the output existing with it is
-//! never called. With the library: the spine lit and unlit differ, each equal to the reference
-//! renderer given the same output knob, on the CPU and the GPU; unlit, no built source holds
-//! the lit code or the lights, no edge or input node binds them; `multirenderer show` lists
-//! each output's supported and left-out features.
+//! never called. A node two outputs ask for a feature both ways is made once per way (a second
+//! planted feature `gleam` for more than one), each output equal to the graph showing it alone,
+//! a node asked one way shared; holding state, it is refused with the reason. With the
+//! library: the spine lit and unlit differ, each equal to the reference renderer given the same
+//! output knob, on the CPU and the GPU, and as two outputs of one graph each equal to it alone;
+//! unlit, no built source holds the lit code or the lights, no edge or input node binds them;
+//! `multirenderer show` lists each output's supported and left-out features and the copies it
+//! reads.
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -19,6 +23,7 @@ use mr_core::{
 use mr_parts::{Fed, pipeline::Checked};
 
 const SHINE: Feature = Feature { name: "shine", doc: "planted" };
+const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
 const SIZE: [u32; 2] = [64, 40];
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 
@@ -97,6 +102,16 @@ impl DynNode for Shiny {
     }
 }
 
+/// Its input `x`, plus `glow` made with `shine`, plus `gleam` made with `gleam`.
+struct Both(bool, bool);
+impl DynNode for Both {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glow = if self.0 { first(io, 1) } else { 0 };
+        let gleam = if self.1 { first(io, 2) } else { 0 };
+        io.put(0, Words(vec![first(io, 0) + glow + gleam]));
+    }
+}
+
 /// Its input as it is.
 struct Same;
 impl DynNode for Same {
@@ -126,6 +141,22 @@ fn shiny() -> Component {
         Box::new(Shiny(k.with(SHINE.name)))
     })
 }
+fn both() -> Component {
+    planted(
+        vec![words("x"), words("glow").only_with(SHINE), words("gleam").only_with(GLEAM)],
+        vec![words("out")],
+        vec![once("paint", &[0, 1, 2], &[0])],
+        |k| Box::new(Both(k.with(SHINE.name), k.with(GLEAM.name))),
+    )
+}
+/// Shiny, its function also reading and writing its own state.
+fn kept() -> Component {
+    let mut f = once("paint", &[0, 1], &[0]);
+    f.reads.push(Read::State);
+    f.writes.push(Write::State);
+    f.pure = false;
+    planted(vec![words("x"), words("glow").only_with(SHINE)], vec![words("out")], vec![f], |k| Box::new(Shiny(k.with(SHINE.name))))
+}
 fn pass() -> Component {
     planted(vec![words("x")], vec![words("out").carries("x")], vec![once("pass", &[0], &[0])], |_| Box::new(Same))
 }
@@ -149,6 +180,8 @@ fn library() -> Library {
         ("pass", pass),
         ("block", block),
         ("extra", extra),
+        ("both", both),
+        ("kept", kept),
     ]);
     lib
 }
@@ -199,9 +232,80 @@ fn a_feature_asked_where_unsupported_is_refused_naming_the_path() {
     assert!(e.contains("does not support `glitter`") && e.contains("`q.out` carries `p.out` carries `s.out`"), "{e}");
     let e = refused(&parse(&format!("{TWO}output a = q.out shine=2\n")), &lib);
     assert!(e.contains("0 (left out) or 1"), "{e}");
-    // One node asked with and without it.
-    let e = refused(&parse(&format!("{TWO}output a = q.out shine=0\noutput c = s.out\n")), &lib);
-    assert!(e.contains("s: not yet") && e.contains("output `c` with `shine` and output `a` without it"), "{e}");
+}
+
+/// Each output's first word of `text` compiled, its inputs among `given` set.
+fn shown(text: &str, given: &[(&str, u32)]) -> (Vec<(String, u32)>, Program) {
+    let mut p = compiled(&parse(text), &library()).unwrap();
+    for &(name, v) in given {
+        if p.inputs().iter().any(|(n, _)| n == name) {
+            p.set_input(name, vec![v]).unwrap();
+        }
+    }
+    (frame(&mut p), p)
+}
+
+/// How many calls of `p` are of function `f` of a copy of node `node` (`node` or `node with...`).
+fn calls_of(p: &Program, node: &str, f: &str) -> Vec<String> {
+    p.calls().into_iter().filter(|c| c.ends_with(&format!(".{f}")) && (c.starts_with(&format!("{node}.")) || c.starts_with(&format!("{node} ")))).collect()
+}
+
+#[test]
+fn a_node_asked_both_ways_is_made_once_per_way_each_output_as_alone() {
+    let _s = serial();
+    let g = [("g", 10)];
+    // `s`, `p` and `q` asked both ways down to the glow's input; `base` one way, shared; `b`
+    // (not carrying) reads the first copy.
+    let (both, p) = shown(&format!("{TWO}output a = q.out\noutput c = q.out shine=0\noutput b = b.out\n"), &g);
+    assert_eq!(both, [("a".to_string(), 11), ("c".to_string(), 1), ("b".to_string(), 11)]);
+    assert_eq!(shown(&format!("{TWO}output a = q.out\n"), &g).0, [("a".to_string(), 11)]);
+    assert_eq!(shown(&format!("{TWO}output c = q.out shine=0\n"), &g).0, [("c".to_string(), 1)]);
+    assert_eq!(calls_of(&p, "base", "make"), ["base.make"]);
+    assert_eq!(calls_of(&p, "s", "paint"), ["s with shine.paint", "s without shine.paint"], "{:?}", p.calls());
+    assert_eq!(calls_of(&p, "q", "pass").len(), 2, "{:?}", p.calls());
+    let f = p.features();
+    assert_eq!((f[0].copies.clone(), f[1].copies.clone()), (vec!["s with shine".into(), "p with shine".into(), "q with shine".into()], vec!["s without shine".into(), "p without shine".into(), "q without shine".into()]));
+    assert!(f[2].copies.is_empty(), "{f:?}");
+    // Asked both ways only at `s`: `p` and `q` made once.
+    let (out, p) = shown(&format!("{TWO}output a = q.out shine=0\noutput c = s.out\n"), &g);
+    assert_eq!(out, [("a".to_string(), 1), ("c".to_string(), 11)]);
+    assert_eq!(calls_of(&p, "s", "paint").len(), 2);
+    assert_eq!(calls_of(&p, "q", "pass"), ["q.pass"]);
+}
+
+#[test]
+fn a_node_holding_state_asked_both_ways_is_refused_with_the_reason() {
+    let _s = serial();
+    let g = "input g : Words\nnode base = base\nnode k = kept\nnode p = pass\nedge base.out -> k.x\nedge g -> k.glow\nedge k.out -> p.x\n";
+    let e = refused(&parse(&format!("{g}output a = p.out\noutput c = p.out shine=0\n")), &library());
+    assert!(e.contains("k: holds state, and output `a` asks it with `shine` while output `c` asks it without"), "{e}");
+    assert!(e.contains("two copies of a state are not what the graph says; split the graph") && !e.contains("p:"), "{e}");
+    // Asked one way, it is made once.
+    let (out, _) = shown(&format!("{g}output a = p.out\noutput c = p.out\n"), &[("g", 10)]);
+    assert_eq!(out, [("a".to_string(), 11), ("c".to_string(), 11)]);
+}
+
+#[test]
+fn two_features_over_four_outputs_make_a_copy_per_distinct_set() {
+    let _s = serial();
+    let g = "input g : Words\ninput h : Words\nnode base = base\nnode s = both\nnode p = pass\n\
+        edge base.out -> s.x\nedge g -> s.glow\nedge h -> s.gleam\nedge s.out -> p.x\n";
+    let given = [("g", 10), ("h", 300)];
+    let outputs = [("a", "", 311), ("b", " shine=0", 301), ("c", " gleam=0", 11), ("d", " gleam=1 shine=1", 311)];
+    let text: String = outputs.iter().map(|(o, k, _)| format!("output {o} = p.out{k}\n")).collect();
+    let (out, p) = shown(&format!("{g}{text}"), &given);
+    for ((o, k, v), got) in outputs.iter().zip(&out) {
+        assert_eq!(got, &(o.to_string(), *v));
+        assert_eq!(shown(&format!("{g}output {o} = p.out{k}\n"), &given).0, [(o.to_string(), *v)]);
+    }
+    assert_eq!(
+        calls_of(&p, "s", "paint"),
+        ["s with gleam, shine.paint", "s with gleam without shine.paint", "s with shine without gleam.paint"],
+        "{:?}",
+        p.calls()
+    );
+    assert_eq!(calls_of(&p, "base", "make").len(), 1);
+    assert_eq!(p.features()[0].copies, p.features()[3].copies);
 }
 
 #[test]
@@ -369,6 +473,41 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");
 }
 
+/// The spine with a second output unlit: `shade` made once per way, the rest shared; each output
+/// equal to the spine asked that way alone, on the CPU and the GPU.
+#[test]
+fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
+    let _s = serial();
+    for name in ["spine.graph", "spine-gpu.graph"] {
+        let text = std::fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap();
+        let mut program = match compiled(&parse(&format!("{text}output plain = shade.colour lighting=0\n")), &library()) {
+            Ok(p) => p,
+            Err(e) if e.contains("cannot be opened") => {
+                eprintln!("SKIPPED {name}: {e}");
+                continue;
+            }
+            Err(e) => panic!("{name}: {e}"),
+        };
+        mr_parts::set_size(&mut program, SIZE).unwrap();
+        let mut fed = Fed::new(program);
+        let mut out = vec![];
+        for _ in 0..2 {
+            out = fed.frame().unwrap();
+        }
+        let (lit, _, _) = rendered(name, None).unwrap();
+        let (unlit, _, _) = rendered(name, Some(0.0)).unwrap();
+        assert_eq!((out[0].name.as_str(), out[1].name.as_str()), ("image", "plain"));
+        assert!(out[0].words == lit && out[1].words == unlit && lit != unlit, "{name}");
+        if name == "spine.graph" {
+            let calls = fed.program.calls();
+            for shared in ["store.update", "walk.cast"] {
+                assert_eq!(calls.iter().filter(|c| *c == shared).count(), 1, "{calls:?}");
+            }
+            assert_eq!(calls.iter().filter(|c| c.starts_with("shade with lighting.") || c.starts_with("shade without lighting.")).count(), 2, "{calls:?}");
+        }
+    }
+}
+
 /// `multirenderer show` lists each output's supported and left-out features; built in the
 /// target directory the boundary tests build it in.
 #[test]
@@ -387,10 +526,13 @@ fn show_lists_each_outputs_features() {
     let path = dir.join("two.graph");
     let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
     std::fs::write(&path, format!("{text}output plain = shade.colour lighting=0\noutput hits = prim.hits\n")).unwrap();
-    // One node asked both ways is refused, said by `show`.
+    // One node asked both ways is made once per way, `show` naming the copies each output reads.
     let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).env_remove("LD_LIBRARY_PATH").output().unwrap();
-    let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
-    assert!(said.contains("not yet") && said.contains("lighting"), "{said}");
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("# output node image features: supported lighting; left out none; not supported none; reads the copy `shade with lighting` of a node made once per way it is asked"), "{said}");
+    assert!(said.contains("# output node plain features: supported lighting; left out lighting; not supported none; reads the copy `shade without lighting`"), "{said}");
+    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting\n"), "{said}");
     std::fs::write(&path, format!("{}output hits = prim.hits\n", text.replace("output image = shade.colour", "output image = shade.colour lighting=0"))).unwrap();
     let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).env_remove("LD_LIBRARY_PATH").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
