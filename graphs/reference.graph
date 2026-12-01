@@ -1,6 +1,6 @@
 # The reference renderer: reference components only (the camera, the cells kept from the world's
 # changes and each ray met with the nearest, each pixel's camera ray asked, a colour per
-# material). Its input and output nodes are the pipelines' it checks, by name and type: a
+# material under the world's lights). Its input and output nodes are the pipelines' it checks, by name and type: a
 # pipeline compiled is fed with it through them and its outputs compared with these.
 input view : View w=320 h=200
 node cam = pinhole_reference
@@ -14,5 +14,9 @@ edge cam.camera -> rays.camera
 edge cells.query -> rays.query
 edge view -> rays.view
 edge rays.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
 edge view -> shade.view
 output image = shade.colour
