@@ -16,6 +16,7 @@ use std::fs;
 use mr_core::graph::{End, GateSpec};
 use mr_core::compile::Output;
 use mr_core::{Builds, Graph, Invalid, Library, Options, Program, Role, Value};
+use mr_parts::Fed;
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SIZE: [u32; 2] = [48, 32];
@@ -23,28 +24,36 @@ const FRAMES: usize = 3;
 const NAMES: [&str; 4] = ["spine.graph", "spine-all-gpu.graph", "faces.graph", "discover.graph"];
 const SEEN: &str = "seen";
 
-/// The graph with `edits` cells changed a frame by node `world`.
-fn graph(name: &str, edits: f64) -> Graph {
-    let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
-    let world = g.nodes.iter_mut().find(|n| n.id == "world").unwrap();
-    world.knobs.push(("edits".into(), edits));
-    g
+std::thread_local! {
+    /// The cells changed a frame in the world fed to the programs this thread compiles next.
+    static EDITS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
-fn compile(g: &Graph, fuse: bool) -> Option<Result<Program, Vec<Invalid>>> {
+/// The graph, the world fed to it (by [`compile`]) changing `edits` cells a frame.
+fn graph(name: &str, edits: f64) -> Graph {
+    EDITS.with(|e| e.set(edits));
+    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
+}
+
+/// `g` compiled, its world input fed the test world with [`EDITS`] cells changed a frame.
+fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<Invalid>>> {
     let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
-    match Program::compile_with(g, &mr_parts::library(), options) {
+    let edited = |mut p: Fed| {
+        p.feeder.set("world", "edits", EDITS.with(|e| e.get())).unwrap();
+        p
+    };
+    match Program::compile_with(g, &mr_parts::library(), options).map(Fed::new).map(edited) {
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
         made => Some(made),
     }
 }
 
-fn frame(p: &mut Program) -> Vec<Output> {
+fn frame(p: &mut Fed) -> Vec<Output> {
     let _ = mr_parts::set_size(p, SIZE);
     p.frame().unwrap_or_else(|f| panic!("{f}"))
 }
 
-fn run(p: &mut Program, n: usize) -> Vec<Vec<Output>> {
+fn run(p: &mut Fed, n: usize) -> Vec<Vec<Output>> {
     (0..n).map(|_| frame(p)).collect()
 }
 

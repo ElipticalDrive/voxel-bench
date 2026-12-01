@@ -1,10 +1,9 @@
 # A mesh alone (spine-mesh.graph without the voxels): the camera, the triangles from an input
 # node asked by the brute-force triangle query, primary rays, shading.
-input view : Pose
-input size : Size w=320 h=200
+input view : View w=320 h=200
 input mesh : Arc<Vec<Triangle>> ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
 node cam = pinhole_camera
-edge view -> cam.pose
+edge view -> cam.view
 node tris = triangle_query
 node prim = primary
 node shade = face_shade
@@ -12,6 +11,6 @@ edge mesh -> tris.triangles
 edge cam.camera -> prim.camera
 edge tris.query -> prim.query
 edge prim.hits -> shade.hits
-edge size -> prim.size
-edge size -> shade.size
+edge view -> prim.view
+edge view -> shade.view
 output image = shade.colour

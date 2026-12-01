@@ -125,6 +125,18 @@ pub(crate) struct Input {
     given: Option<Vec<u32>>,
 }
 
+impl Input {
+    /// Its type's port.
+    pub(crate) fn port(&self) -> &Port {
+        &self.port
+    }
+
+    /// Its value as the text gives it (`None`: the type's empty value).
+    pub(crate) fn given(&self) -> Option<&Vec<u32>> {
+        self.given.as_ref()
+    }
+}
+
 /// Made only by the system, from an [`Input`].
 fn made_by_the_system(_: &crate::Knobs) -> Box<dyn DynNode> {
     unreachable!("an input node is made by the system")

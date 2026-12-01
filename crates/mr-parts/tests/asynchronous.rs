@@ -193,78 +193,91 @@ fn arrived(p: &Program) -> u64 {
         .map_or(0, |a| a.1)
 }
 
+/// A graph as its file gives it, its world input (no planted stream) fed the test world with 24
+/// edits a frame.
+fn fed(g: &Graph, lib: &Library) -> Option<Result<mr_parts::Fed, Vec<mr_core::Invalid>>> {
+    Some(compile(g, lib)?.map(|p| {
+        let mut p = mr_parts::Fed::new(p);
+        p.feeder.set("world", "edits", 24.0).unwrap();
+        p
+    }))
+}
+
+/// One frame of `p`, its world fed first: the first image.
+fn fed_image(p: &mut mr_parts::Fed) -> Image {
+    let _ = mr_parts::set_size(p, SCREEN);
+    let out = p.frame().unwrap_or_else(|f| panic!("{f}"));
+    mr_parts::images(&out, Some(SCREEN)).remove(0).1
+}
+
+/// Every edge of the graphs, their world an input the program feeds, marked asynchronous in
+/// turn: refused, produced by the frame (as the edge marked late), or streaming. The world's
+/// edge streams with any number waiting: each value the caller set reaches the storage in a
+/// frame of its own, so each frame shows the world as the plain graph did after as many values
+/// as have arrived, an empty world before the first, none replaced.
 #[test]
 fn an_asynchronous_edge_streams_from_its_producer() {
     let _serial = serial();
-    let lib = library();
+    let lib = mr_parts::library();
     for name in NAMES {
-        let g = graph(name);
-        let Some(plain) = compile(&g, &lib) else {
+        let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+        let Some(plain) = fed(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
             continue;
         };
         let mut plain = plain.unwrap();
-        let plain: Vec<Image> = (0..VALUES).map(|_| image(&mut plain)).collect();
+        let plain: Vec<Image> = (0..VALUES).map(|_| fed_image(&mut plain)).collect();
         let mut streamed = 0;
         for k in 0..g.edges.len() {
             let edge = format!("{} -> {}", g.edges[k].from, g.edges[k].to);
             let mut with = g.clone();
             with.edges[k].asynchronous = true;
             with.edges[k].fuse = None;
-            let mut p = match compile(&with, &lib).unwrap() {
+            // An input the caller feeds: any number of its values may wait.
+            let from_input = g.inputs.iter().any(|i| i.name == g.edges[k].from.node);
+            if from_input {
+                with.edges[k].knobs.push(("waiting".into(), f64::INFINITY));
+            }
+            let mut p = match fed(&with, &lib).unwrap() {
                 Ok(p) => p,
                 Err(e) => {
                     assert!(
-                        e.iter()
-                            .all(|e| e.reason.contains("does not take an asynchronous edge")
-                                || e.reason.starts_with("not yet")),
+                        e.iter().all(|e| e.reason.contains("does not take an asynchronous edge") || e.reason.starts_with("not yet")),
                         "{name}, {edge} async: {e:?}"
                     );
                     continue;
                 }
             };
             let shown = p.edges().iter().find(|e| e.edge == edge).unwrap();
-            assert_eq!(shown.how, ONE_WAITS, "{name}, {edge}");
-            // The world before any of the source's values: the same edge from the previous
-            // frame, in its first frame.
+            assert_eq!(shown.how, if from_input { EdgeHow::Asynchronous { waiting: None } } else { ONE_WAITS }, "{name}, {edge}");
+            // The world before any value: the same edge from the previous frame, in its first.
             let mut late = g.clone();
             late.edges[k].late = true;
             late.edges[k].fuse = None;
-            let mut late = compile(&late, &lib).unwrap().unwrap();
+            let mut late = fed(&late, &lib).unwrap().unwrap();
             if framed(&with, &with.edges[k].from.node) {
                 for f in 0..VALUES {
-                    assert!(image(&mut p).rgb == image(&mut late).rgb, "{name}, {edge}: frame {f} not the late edge's");
+                    assert!(fed_image(&mut p).rgb == fed_image(&mut late).rgb, "{name}, {edge}: frame {f} not the late edge's");
                 }
                 println!("{name}, {edge}: produced by the frame, as the edge marked late");
                 continue;
             }
-            let empty = image(&mut late);
+            let empty = fed_image(&mut late);
             let (mut frames, mut waited) = (0, 0);
             let start = Instant::now();
             while arrived(&p) < VALUES {
-                assert!(
-                    start.elapsed() < Duration::from_secs(60),
-                    "{name}, {edge}: values stopped arriving"
-                );
-                let shown = image(&mut p);
+                assert!(start.elapsed() < Duration::from_secs(60), "{name}, {edge}: values stopped arriving");
+                let shown = fed_image(&mut p);
                 let n = arrived(&p);
-                let want = if n == 0 {
-                    &empty
-                } else {
-                    &plain[n as usize - 1]
-                };
-                assert!(
-                    shown.rgb == want.rgb,
-                    "{name}, {edge}: frame {frames}, {n} values arrived"
-                );
+                let want = if n == 0 { &empty } else { &plain[n as usize - 1] };
+                assert!(shown.rgb == want.rgb, "{name}, {edge}: frame {frames}, {n} values arrived");
                 frames += 1;
                 if n == 0 {
                     waited += 1;
                 }
             }
-            println!(
-                "{name}, {edge}: {VALUES} values in {frames} frames ({waited} before the first)"
-            );
+            assert!(p.replaced().is_empty(), "{name}, {edge}: {:?} replaced", p.replaced());
+            println!("{name}, {edge}: {VALUES} values in {frames} frames ({waited} before the first)");
             streamed += 1;
         }
         assert!(streamed > 0, "{name}: no edge streams");
@@ -1056,39 +1069,42 @@ fn a_knob_an_edge_does_not_have_is_refused() {
     image(&mut compile(&g, &lib).unwrap().unwrap());
 }
 
-/// spine-async.graph: its world input streamed to the storage, the program setting the whole
-/// world each frame (values set between two runs of the input's producer give one value, the
-/// last). Each frame shows no world or the whole world, the whole world from the frame it first
-/// shows on, and the whole world once two values arrived (the second made after the first
-/// frame set the world).
+/// spine-async.graph: its world input streamed to the storage, any number of values waiting.
+/// The caller never waits: values set with no frame between all wait, none replaced, and each
+/// reaches a frame of its own, oldest first, so the frames are the plain graph's (24 edits a
+/// frame) after as many values as arrived. With one value let wait, the newest set replaces
+/// the oldest untaken, counted, and the frame takes the newest.
 #[test]
 fn an_input_node_streams_to_its_reader() {
     let _serial = serial();
     let lib = mr_parts::library();
     let parse = |n: &str| Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{n}")).unwrap()).unwrap();
-    let whole = |p: &mut Program, f: &mut mr_parts::Feeder| {
-        f.restart();
-        f.feed(p).unwrap();
-        image(p)
-    };
-    let mut plain = compile(&parse("spine.graph"), &lib).unwrap().unwrap();
-    let empty = image(&mut compile(&parse("spine.graph"), &lib).unwrap().unwrap());
-    let mut fed = mr_parts::Feeder::of(&plain);
-    let world = whole(&mut plain, &mut fed);
-    assert!(world.rgb != empty.rgb);
-    let mut p = compile(&parse("spine-async.graph"), &lib).unwrap().unwrap();
-    assert!(p.edges().iter().any(|e| e.edge == "world.value -> store.changes" && e.how == ONE_WAITS), "{:?}", p.edges());
-    let mut fed = mr_parts::Feeder::of(&p);
-    let (mut shown, mut frames, start) = (false, 0, Instant::now());
-    while !(shown && arrived(&p) >= 2) {
-        assert!(start.elapsed() < Duration::from_secs(60), "the world never arrived");
-        let before = arrived(&p);
-        let got = whole(&mut p, &mut fed);
-        assert!(got.rgb == world.rgb || (!shown && before < 2 && got.rgb == empty.rgb), "frame {frames}: neither the world nor none: {} values, {} / {} equal", arrived(&p), got.matching(&world), got.matching(&empty));
-        shown |= got.rgb == world.rgb;
-        frames += 1;
+    let mut plain = fed(&parse("spine.graph"), &lib).unwrap().unwrap();
+    let plain: Vec<Image> = (0..2 * VALUES).map(|_| fed_image(&mut plain)).collect();
+    let g = parse("spine-async.graph");
+    let mut p = fed(&g, &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(p.edges().iter().any(|e| e.edge == "world.value -> store.changes" && e.how == EdgeHow::Asynchronous { waiting: None }), "{:?}", p.edges());
+    // Values set with no frame between: all wait.
+    for _ in 0..VALUES {
+        p.feeder.feed(&mut p.program).unwrap();
     }
-    println!("spine-async.graph: the world in {frames} frames");
+    assert!(p.replaced().is_empty());
+    for f in 0..2 * VALUES as usize {
+        let got = fed_image(&mut p);
+        assert_eq!(arrived(&p), f as u64 + 1, "frame {f}: one value a frame");
+        assert!(got.rgb == plain[f].rgb, "frame {f}: not the plain graph's after {} values", f + 1);
+    }
+    assert!(p.replaced().is_empty());
+    // One may wait: three set, two replaced, the newest taken.
+    let mut one = g.clone();
+    one.edges.iter_mut().filter(|e| e.asynchronous).for_each(|e| e.knobs = vec![("waiting".into(), 1.0)]);
+    let mut p = fed(&one, &lib).unwrap().unwrap();
+    for _ in 0..3 {
+        p.feeder.feed(&mut p.program).unwrap();
+    }
+    assert_eq!(p.replaced(), [("world".to_string(), 2)]);
+    fed_image(&mut p);
+    assert_eq!(arrived(&p), 1);
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer

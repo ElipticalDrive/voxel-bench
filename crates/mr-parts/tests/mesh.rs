@@ -5,7 +5,7 @@
 //! input between frames moving in the image. Names no part: the graphs do.
 use std::fs;
 
-use mr_parts::image::Image;
+use mr_parts::{Fed, image::Image};
 use mr_core::{Graph, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -32,9 +32,9 @@ fn graph(name: &str, gpu: bool) -> Graph {
     Graph::parse(&text).unwrap()
 }
 
-/// The program of `g`, or `None` where its devices cannot be opened.
-fn program(g: &Graph) -> Option<Program> {
-    match Program::compile(g, &mr_parts::library()) {
+/// The program of `g`, or `None` where its devices cannot be opened. Its world input, if any, fed the test world.
+fn program(g: &Graph) -> Option<Fed> {
+    match Program::compile(g, &mr_parts::library()).map(Fed::new) {
         Ok(p) => Some(p),
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
             eprintln!("SKIPPED: {e:?}");
@@ -67,7 +67,7 @@ fn around(centre: [f32; 3], r: f32) -> Vec<u32> {
 
 /// One frame of `p` with its mesh set to `mesh`: the image and the hits (eight words each:
 /// t, cell, normal, material).
-fn frame(p: &mut Program, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
+fn frame(p: &mut Fed, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
     if let Some(m) = mesh {
         p.set_input("mesh", m.to_vec()).unwrap();
     }

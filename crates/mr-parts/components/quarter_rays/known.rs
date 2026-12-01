@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Rays},
     field::{self, Field},
-    frame_size::Size,
+    camera_data::View,
     ray_query::{self, Hit, RayQuery},
     tiles::{self, Tile},
 };
@@ -30,7 +30,7 @@ impl RayQuery for Three {
     }
 }
 
-const SIZE: Size = Size { w: 3, h: 2 };
+const SIZE: View = View { w: 3, h: 2, ..View::EMPTY };
 
 /// The pixels' rays, row by row: (0,0) +z, (1,0) +y, (2,0) +x, (0,1) -z, (1,1) +y, (2,1) +z;
 /// so each pixel, once cast, holds NEAR, UP, miss (FAR lies beyond 1000), miss, UP, NEAR.

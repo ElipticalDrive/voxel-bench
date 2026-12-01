@@ -9,7 +9,7 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
-    camera, frame_size,
+    camera, camera_data,
     field::{self, Field},
     ray_query::{self, Hit},
     tiles::{self, Tile},
@@ -60,7 +60,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: tiles quartered down to pixels, every pixel cast; no culling.",
-        inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), frame_size::port("size")],
+        inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
         outputs: vec![tiles::port("children"), field::port::<Hit>("hits")],
         knobs: vec![],
         functions: vec![FnDecl {
@@ -73,7 +73,7 @@ pub fn component() -> Component {
             ],
             writes: vec![
                 Write::Output { port: 0, how: Out::Emit },
-                Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: frame_size::pixels }) },
+                Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: camera_data::pixels }) },
             ],
             pure: true,
             apis: vec!["scalar"],

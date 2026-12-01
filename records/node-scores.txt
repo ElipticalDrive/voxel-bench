@@ -1,35 +1,33 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-column_march vs height_rays (scalar on cpu; tilt exact; camera level; fed by random_camera, surface_map, random_changes, fixed_size)	hits	12288/12288
-column_march vs height_rays (scalar on cpu; tilt project; fed by random_camera, surface_map, random_changes, fixed_size)	hits	3875/12288	wrong cell=4284	t=4129 largest 11496062 by 0,62,11,11,32,38,37,52,102,150,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	normal=398
-column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level; fed by random_camera, top_surface, random_changes, fixed_size)	hits	10481/12288	t=1807 largest 3 by 0,1585,222
-column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project; fed by random_camera, top_surface, random_changes, fixed_size)	hits	3767/12288	wrong cell=4284	t=4237 largest 11496062 by 0,134,48,13,30,41,33,52,103,149,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	normal=398
+column_march vs height_rays (scalar on cpu; tilt exact; camera level; fed by random_camera, surface_map, random_changes, random_pose)	hits	12288/12288
+column_march vs height_rays (scalar on cpu; tilt project; fed by random_camera, surface_map, random_changes, random_pose)	hits	3875/12288	wrong cell=4284	t=4129 largest 11496062 by 0,62,11,11,32,38,37,52,102,150,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	normal=398
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level; fed by random_camera, top_surface, random_changes, random_pose)	hits	10481/12288	t=1807 largest 3 by 0,1585,222
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project; fed by random_camera, top_surface, random_changes, random_pose)	hits	3767/12288	wrong cell=4284	t=4237 largest 11496062 by 0,134,48,13,30,41,33,52,103,149,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	normal=398
 dda vs brute_walk (scalar on cpu; fed by cell_map, random_changes)	query.hits	12234/12288	wrong cell=46	normal=8	t=8 largest 1 by 0,8
 dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by dense_grid, random_changes)	query.hits	9778/12288	t=2464 largest 2 by 0,2457,7	wrong cell=46	normal=8
 dense_grid vs cell_map (scalar on cpu; fed by random_changes)	volume.samples	12288/12288
 dense_grid vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	volume.samples	12288/12288
 exposed_faces vs face_list (scalar on cpu; update patch; fed by random_changes)	faces.samples	12288/12288
 exposed_faces vs face_list (scalar on cpu; update rebuild; fed by random_changes)	faces.samples	12288/12288
-face_raster vs face_rays (scalar on cpu; fed by random_camera, face_list, random_changes, fixed_size)	hits	12288/12288
-face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, face_list, random_changes, fixed_size)	hits	7622/12288	t=4666 largest 24 by 0,3877,775,12,1,1
-face_shade vs material_shade (scalar on cpu; fed by face_rays, random_camera, face_list, random_changes, fixed_size, fixed_size)	colour	12288/12288
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by face_rays, random_camera, face_list, random_changes, fixed_size, fixed_size)	colour	12288/12288
+face_raster vs face_rays (scalar on cpu; fed by random_camera, face_list, random_changes, random_pose)	hits	12288/12288
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, face_list, random_changes, random_pose)	hits	7622/12288	t=4666 largest 24 by 0,3877,775,12,1,1
+face_shade vs material_shade (scalar on cpu; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose)	colour	12288/12288
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose)	colour	12288/12288
 hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, face_list, random_changes, fixed_size)	hits	7598/12288	t=4690 largest 17 by 0,3865,813,10,1,1
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, face_list, random_changes, random_pose)	hits	7598/12288	t=4690 largest 17 by 0,3865,813,10,1,1
 hashed_cells vs cell_map (scalar on cpu; fed by random_changes)	volume.samples	12288/12288
 hashed_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	volume.samples	12288/12288
 height_march vs height_walk (scalar on cpu; fed by surface_map, random_changes)	query.hits	12157/12288	wrong cell=123	normal=8	t=8 largest 1 by 0,8
 height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by top_surface, random_changes)	query.hits	10055/12288	t=2110 largest 2 by 0,2103,7	wrong cell=123	normal=8
 pinhole_camera vs pinhole_reference (scalar on cpu; fed by random_pose)	camera.rays	740/12288	direction=11548 largest 3162 by 0,5586,3736,1165,588,169,111,67,20,58,36,10,2
 pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_pose)	camera.rays	1031/12288	direction=11257 largest 4125 by 0,6453,3177,810,418,130,109,53,33,58,14,0,1,1
-primary vs pixel_rays (scalar on cpu; fed by random_camera, brute_walk, cell_map, random_changes, fixed_size)	hits	12288/12288
-primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, triangle_query, random_triangles, fixed_size)	hits	8236/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1
-quadtree_discover vs quarter_rays (scalar on cpu; fed by random_camera, cell_map, random_changes, brute_walk, cell_map, random_changes, quarter_rays, random_camera, cell_map, random_changes, cell_walk, random_changes, screen_tiles, fixed_size, fixed_size, fixed_size)	hits	12288/12288
-quadtree_discover vs quarter_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, dense_grid, random_changes, triangle_query, random_triangles, quarter_rays, random_camera, cell_map, random_changes, cell_walk, random_changes, screen_tiles, fixed_size, fixed_size, fixed_size)	hits	8236/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1
+primary vs pixel_rays (scalar on cpu; fed by random_camera, brute_walk, cell_map, random_changes, random_pose)	hits	12288/12288
+primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, triangle_query, random_triangles, random_pose)	hits	8236/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1
+quadtree_discover vs quarter_rays (scalar on cpu; fed by random_camera, cell_map, random_changes, brute_walk, cell_map, random_changes, quarter_rays, random_camera, cell_map, random_changes, cell_walk, random_changes, screen_tiles, random_pose, random_pose, random_pose)	hits	12288/12288
+quadtree_discover vs quarter_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, dense_grid, random_changes, triangle_query, random_triangles, quarter_rays, random_camera, cell_map, random_changes, cell_walk, random_changes, screen_tiles, random_pose, random_pose, random_pose)	hits	8236/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1
 query_join vs nearest_of (scalar on cpu; fed by brute_walk, cell_map, random_changes, brute_walk, cell_map, random_changes)	query.hits	12288/12288
 query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	10178/12288	t=2110 largest 57 by 0,1442,559,73,25,9,2
-test_world vs changes_contract (scalar on cpu)	breaches	6237/6237
-test_world vs changes_contract (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	breaches	6237/6237
 top_surface vs surface_map (scalar on cpu; update patch; fed by random_changes)	heightfield.samples	12288/12288
 top_surface vs surface_map (scalar on cpu; update patch; fed by random_changes)	filled.samples	12288/12288
 top_surface vs surface_map (scalar on cpu; update rebuild; fed by random_changes)	heightfield.samples	12288/12288

@@ -1,5 +1,6 @@
-# The spine with its world streamed: the world input is a producer on a thread of its own,
-# each of its values (the world, then edits) reaching the storage in the frame it arrives.
+# The spine with its world streamed: each value the caller sets at the world input (the world,
+# then edits) waits for the storage and reaches it in a frame of its own; any number may wait,
+# so none is lost.
 input view : View w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
@@ -8,7 +9,7 @@ node store = dense_grid
 node walk = dda
 node prim = primary
 node shade = face_shade
-edge world -> store.changes async
+edge world -> store.changes async waiting=inf
 edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query

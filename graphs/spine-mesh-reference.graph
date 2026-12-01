@@ -1,18 +1,17 @@
 # The reference of spine-mesh.graph: the walk, the triangle query, the join, primary rays and
 # shading replaced by reference components.
-input view : Pose
-input size : Size w=320 h=200
+input view : View w=320 h=200
 input mesh : Arc<Vec<Triangle>> ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
 node cam = pinhole_camera
-edge view -> cam.pose
-node world = test_world
+edge view -> cam.view
+input world : Arc<Vec<Change>>
 node store = dense_grid
 node walk = brute_walk
 node tris = triangle_walk
 node join = nearest_of
 node prim = pixel_rays
 node shade = material_shade
-edge world.changes -> store.changes
+edge world -> store.changes
 edge store.volume -> walk.volume
 edge mesh -> tris.triangles
 edge walk.query -> join.first
@@ -20,6 +19,6 @@ edge tris.query -> join.second
 edge cam.camera -> prim.camera
 edge join.query -> prim.query
 edge prim.hits -> shade.hits
-edge size -> prim.size
-edge size -> shade.size
+edge view -> prim.view
+edge view -> shade.view
 output image = shade.colour

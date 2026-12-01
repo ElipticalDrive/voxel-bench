@@ -1906,10 +1906,12 @@ impl Program {
         self.gives = Some((gives, given));
     }
 
-    /// Per source node in the frame read by a producer, the most values a producer reading it
-    /// never took because the frame's newer value replaced them as they waited.
+    /// Per source node in the frame read by a producer, or input node alone on its side of an
+    /// asynchronous edge, the most values a part reading it never took because a newer value
+    /// (the frame's, the caller's) replaced them as they waited.
     pub fn replaced(&self) -> Vec<(String, u64)> {
         let mut all = self.gives.as_ref().map_or(vec![], |(g, _)| g.replaced());
+        all.extend(self.producers.iter().flat_map(|p| p.replaced()));
         all.sort();
         all
     }
@@ -2304,7 +2306,7 @@ impl Program {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
-        if let Some(p) = self.producers.iter().find(|p| p.has(name)) {
+        if let Some(p) = self.producers.iter_mut().find(|p| p.has(name)) {
             return p.set_input(name, words);
         }
         self.giver(name)?.set(words)
@@ -2317,7 +2319,7 @@ impl Program {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
-        if let Some(p) = self.producers.iter().find(|p| p.has(name)) {
+        if let Some(p) = self.producers.iter_mut().find(|p| p.has(name)) {
             return p.set_input_field(name, field, value);
         }
         let giver = self.giver(name)?;

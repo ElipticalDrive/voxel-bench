@@ -30,7 +30,10 @@
 //! Where the frame is the source and a producer the reader, the frame never waits: after each
 //! frame its value joins those waiting for the producer, and when as many as the edge's knob
 //! lets wait are waiting untaken, the frame's newest value replaces the oldest of them; how
-//! many were replaced is counted ([`Program::replaced`]). With `waiting=inf` none is.
+//! many were replaced is counted ([`Program::replaced`]). With `waiting=inf` none is. A part
+//! made only of input nodes runs nothing: the caller is its producer, each value it sets
+//! joining the values waiting for each part reading it in the same way, the caller never
+//! waiting.
 //!
 //! The input taking an asynchronous edge must declare it ([`crate::Port::asynchronous`]);
 //! binding one to any other is a type mismatch. A producer that fails gives its failure to the
@@ -374,6 +377,10 @@ pub(crate) struct Producer {
     pub(crate) edges: Vec<EdgeShown>,
     /// Its input nodes: name and type.
     pub(crate) inputs: Vec<(String, String)>,
+    /// A part made only of input nodes runs nothing: the caller's values are its values. Per
+    /// such input node, its type's port and its value now.
+    fed: HashMap<String, (Port, Vec<u32>)>,
+    sources: Vec<Given>,
 }
 
 impl Producer {
@@ -393,13 +400,53 @@ impl Producer {
     }
 
     /// Sets one of its input nodes ([`Program::set_input`]) from its next run on.
-    pub(crate) fn set_input(&self, node: &str, words: Vec<u32>) -> Result<(), String> {
+    pub(crate) fn set_input(&mut self, node: &str, words: Vec<u32>) -> Result<(), String> {
+        if self.fed.contains_key(node) {
+            return self.give(node, words);
+        }
         self.ask(node, Change::Input(node.into(), words))
+    }
+
+    /// A value the caller set at input node `node` of a part made only of input nodes: it joins
+    /// the values waiting for each part reading it, the caller never waiting; where as many as
+    /// may wait are waiting, it replaces the oldest, counted (as the frame gives its values).
+    fn give(&mut self, node: &str, words: Vec<u32>) -> Result<(), String> {
+        let (port, now) = self.fed.get_mut(node).expect("an input fed by the caller");
+        let stored = port.stored.expect("an input's type is stored");
+        if !words.len().is_multiple_of(stored.words) {
+            return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
+        }
+        *now = words.clone();
+        let mut line = self.shared.lock();
+        if let Some(f) = &line.failed {
+            return Err(f.to_string());
+        }
+        for (_, _, readers) in self.sources.iter().filter(|(n, ..)| n == node) {
+            for r in readers {
+                let queue = line.queues.get_mut(&(node.to_string(), *r)).expect("made with the producer");
+                if !queue.has_room() {
+                    queue.values.pop_front();
+                    queue.replaced += 1;
+                }
+                queue.values.push_back(vec![(words.clone(), None)]);
+            }
+        }
+        self.shared.wake.notify_all();
+        Ok(())
+    }
+
+    /// Per source node, the most values any part reading it lost, replaced untaken.
+    pub(crate) fn replaced(&self) -> Vec<(String, u64)> {
+        self.shared.per_node(|q| q.replaced, u64::max)
     }
 
     /// Sets a field of one of its input nodes ([`Program::set_input_field`]) from its next
     /// run on.
-    pub(crate) fn set_input_field(&self, node: &str, field: &str, value: f64) -> Result<(), String> {
+    pub(crate) fn set_input_field(&mut self, node: &str, field: &str, value: f64) -> Result<(), String> {
+        if let Some((port, now)) = self.fed.get(node) {
+            let words = crate::input::with_fields(port, Some(now.clone()), &[(field.to_string(), value)])?.expect("fields given");
+            return self.give(node, words);
+        }
         self.ask(node, Change::Field(node.into(), field.into(), value))
     }
 
@@ -864,6 +911,18 @@ fn start(
         .filter(|id| !arrivals.iter().any(|a| a.node == *id))
         .collect();
     let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();
+    // Made only of input nodes: nothing to run, the caller's values are its values.
+    let fed: HashMap<String, (Port, Vec<u32>)> = match graph.nodes.iter().all(|n| inputs.iter().any(|i| i.node == n.id)) {
+        true => inputs
+            .iter()
+            .filter(|i| nodes.contains(&i.node))
+            .map(|i| (i.node.clone(), (i.port().clone(), i.given().cloned().unwrap_or_else(|| crate::input::empty(i.port())))))
+            .collect(),
+        false => HashMap::new(),
+    };
+    let runs = fed.is_empty();
+    let given_names: HashSet<String> = inputs.iter().filter(|i| i.given().is_some()).map(|i| i.node.clone()).collect();
+    let given_sources = sources.clone();
     let name = format!(
         "producer of {}",
         sources
@@ -888,6 +947,11 @@ fn start(
                 )])
             });
             let mut program = match compiled {
+                Ok(p) if !runs => {
+                    // Nothing to run: the caller gives its values.
+                    let _ = tell.send(Ok((p.edges().to_vec(), p.inputs())));
+                    return;
+                }
                 Ok(p) => {
                     let _ = tell.send(Ok((p.edges().to_vec(), p.inputs())));
                     p
@@ -908,13 +972,23 @@ fn start(
         .map_err(|e| vec![invalid(&name, format!("its thread could not start: {e}"))])?;
     match compiled.recv() {
         // Its own input nodes, not the arriving ones.
-        Ok(Ok((edges, inputs))) => Ok(Producer {
-            inputs: inputs.into_iter().filter(|(n, _)| !arriving.contains(n)).collect(),
-            nodes,
-            shared,
-            thread: Some(thread),
-            edges,
-        }),
+        Ok(Ok((edges, inputs))) => {
+            let mut producer = Producer {
+                inputs: inputs.into_iter().filter(|(n, _)| !arriving.contains(n)).collect(),
+                nodes,
+                shared,
+                thread: Some(thread),
+                edges,
+                fed,
+                sources: given_sources,
+            };
+            // A value the text gives is the first.
+            let given: Vec<(String, Vec<u32>)> = producer.fed.iter().filter(|(n, _)| given_names.contains(n.as_str())).map(|(n, (_, w))| (n.clone(), w.clone())).collect();
+            for (n, w) in given {
+                producer.give(&n, w).map_err(|e| vec![invalid(&n, e)])?;
+            }
+            Ok(producer)
+        }
         Ok(Err(e)) => {
             let _ = thread.join();
             Err(e)
