@@ -2,7 +2,15 @@
 //! ray meets nothing (the sky), and the light falling on a face by the axis direction it faces
 //! (+x, -x, +y, -y, +z, -z), a factor of the face's colour (1: its colour as it is). A plain value
 //! set at an input node by the world; read from no words, all zeros (a black sky, no light).
-use mr_core::{ApiType, Difference, Field, Number, Port, Stored, Value, Vec3, math::rounding_steps};
+use mr_core::{ApiType, Difference, Feature, Field, Number, Port, Stored, Value, Vec3, math::rounding_steps};
+
+/// Lighting: the light falling on a face by its side, and the sky where a ray meets nothing.
+/// Without it a face shows its material's colour as it is and a miss is black; a port reading
+/// lights exists only with it.
+pub const LIGHTING: Feature = Feature {
+    name: "lighting",
+    doc: "light on each face by the side it faces, the sky on a miss; without it: material colours as they are, a miss black",
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lights {

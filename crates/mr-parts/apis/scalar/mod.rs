@@ -16,7 +16,8 @@
 //! removes the least recently used of them (`mr_core::trim_kept`).
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
-//! `module_path!()`, each name a `pub` `#[inline]` function there; `#[inline]` lets the build
+//! `module_path!()`, each name a `pub` `#[inline]` function there; lines `$with FEATURE`,
+//! `$else`, `$end` around it choose the module by the features the node is made with; `#[inline]` lets the build
 //! compile it into its caller):
 //! - a component: per function over a grid it names, `fn NAME(node, INDEX, ARGS, WRITES) -> E`,
 //!   one rule per fact it states:
@@ -65,11 +66,14 @@ fn item(code: Option<&str>, name: &str) -> Option<String> {
     names.split(',').map(str::trim).find(|n| *n == name).map(|n| format!("::{module}::{n}"))
 }
 
-/// The element function of function `f` of node `n`.
+/// The element function of function `f` of node `n` (its code's lines chosen by the features
+/// the node is made with: `$with FEATURE`, `$else`, `$end`, see [`mr_core::chosen`]).
 fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
-    let decl = &plan.nodes[n].decl;
-    let name = decl.functions[f].name;
-    item(decl.code("scalar"), name).ok_or(format!("`{}` states no scalar element function", plan.name(n, f)))
+    let node = &plan.nodes[n];
+    let name = node.decl.functions[f].name;
+    let code = node.decl.code("scalar").map(|c| mr_core::chosen(c, |_, _| true, |x| node.knobs.with(x))).transpose()?;
+    let code = code.as_deref().map(str::trim);
+    item(code, name).ok_or(format!("`{}` states no scalar element function", plan.name(n, f)))
 }
 
 /// Edge type function `name` (`at` or `collect`) of the type in `slot`.
@@ -691,6 +695,9 @@ fn compile(t: &Toolchain, text: &str, for_machine: bool, dir: &Path, key: u64) -
 impl Backend for Scalar {
     fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
         node.call(f, io);
+    }
+    fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
+        source(plan, n, f).ok().map(|(src, _)| src)
     }
     fn can_fuse(&self, plan: &Plan, (n, f): (usize, usize), (p, g): (usize, usize)) -> Result<(), String> {
         // The slot the reader reads in place: the one the writer writes.

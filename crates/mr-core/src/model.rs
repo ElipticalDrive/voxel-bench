@@ -42,6 +42,22 @@ pub struct Port {
     pub uses: Vec<(&'static str, Use)>,
     /// For a type of open functions: its empty value, if the type states one ([`Empty`]).
     pub empty: Option<Empty>,
+    /// The feature it exists only with, if any ([`Feature`]): an input not bound, an output
+    /// not written, a function writing only such outputs not built or called, where the
+    /// feature is off for the node.
+    pub only_with: Option<Feature>,
+    /// For an output: the inputs (by name) whose features it carries: it supports every
+    /// feature the value bound to one of them supports.
+    pub carries: Vec<&'static str>,
+}
+
+/// A feature of the rendered result (lighting, transparency, ...), declared by the library: a
+/// name and what it is. A port states it exists only with one ([`Port::only_with`]); which
+/// features a graph's output supports is traced from such facts ([`crate::features`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Feature {
+    pub name: &'static str,
+    pub doc: &'static str,
 }
 
 /// The empty value of a type of open functions, as the type states it from its contract (a
@@ -131,8 +147,16 @@ pub enum Use {
 
 /// `src` with each choice resolved: a line `$if INPUT.NAME` keeps the lines up to the matching
 /// `$else` (or `$end`) when `offered(INPUT, NAME)` and those after `$else` up to `$end`
-/// otherwise (choices nest); the marking lines and the code not chosen are left out.
+/// otherwise (choices nest); the marking lines and the code not chosen are left out. A line
+/// `$with FEATURE` chooses alike by whether the node is made with that feature: every feature
+/// here (see [`chosen`] for a node's).
 pub fn chosen_code(src: &str, offered: impl Fn(&str, &str) -> bool) -> Result<String, String> {
+    chosen(src, offered, |_| true)
+}
+
+/// [`chosen_code`], a line `$with FEATURE` choosing by `with(FEATURE)`: whether the node is
+/// made with it ([`Knobs::with`]).
+pub fn chosen(src: &str, offered: impl Fn(&str, &str) -> bool, with: impl Fn(&str) -> bool) -> Result<String, String> {
     let mut out = String::with_capacity(src.len());
     // Per open choice: whether its condition held, whether in its `$else` part.
     let mut open: Vec<(bool, bool)> = vec![];
@@ -141,6 +165,8 @@ pub fn chosen_code(src: &str, offered: impl Fn(&str, &str) -> bool) -> Result<St
         if let Some(cond) = t.strip_prefix("$if ") {
             let (input, name) = cond.trim().split_once('.').ok_or(format!("`{t}` is not `$if INPUT.NAME`"))?;
             open.push((offered(input, name), false));
+        } else if let Some(feature) = t.strip_prefix("$with ") {
+            open.push((with(feature.trim()), false));
         } else if t == "$else" {
             let last = open.last_mut().ok_or("`$else` without `$if`")?;
             if last.1 {
@@ -222,7 +248,20 @@ impl Port {
             offers: vec![],
             uses: vec![],
             empty: None,
+            only_with: None,
+            carries: vec![],
         }
+    }
+    /// A port that exists only with `feature` ([`Port::only_with`](field@Port::only_with)).
+    pub fn only_with(mut self, feature: Feature) -> Port {
+        self.only_with = Some(feature);
+        self
+    }
+    /// An output carrying the features of the input named `input`
+    /// ([`Port::carries`](field@Port::carries)).
+    pub fn carries(mut self, input: &'static str) -> Port {
+        self.carries.push(input);
+        self
     }
     /// States an optional function of the port's type (for the edge type's constructor).
     pub fn type_fn(mut self, f: TypeFn) -> Port {
@@ -447,9 +486,17 @@ pub struct Knobs {
     /// What else it is made with: per input (index), the optional functions of its type the
     /// node bound to it offers ([`Port::offers`]), known once the graph is bound.
     pub offered: Vec<(usize, &'static str)>,
+    /// The features (by name) it is made without, as traced from the graph's outputs
+    /// ([`crate::features`]); every other is with it. A node object chooses its code by them
+    /// when it is made, never while running.
+    pub without: Vec<&'static str>,
 }
 
 impl Knobs {
+    /// Whether the node is made with the feature named `feature`.
+    pub fn with(&self, feature: &str) -> bool {
+        !self.without.contains(&feature)
+    }
     /// Whether the node bound to input `input` offers the optional function `name`: a node
     /// object chooses its code by it when it is made, never while running.
     pub fn offered(&self, input: usize, name: &str) -> bool {

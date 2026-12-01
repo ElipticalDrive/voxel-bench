@@ -677,6 +677,16 @@ fn run(args: &[String]) -> Result<(), String> {
                 let shown = mr_parts::shown(&ty);
                 println!("# output node {name} : {ty}, {}", if shown { "shown as an image" } else { "not shown: no observer of its type" });
             }
+            let list = |l: &[&str]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
+            for f in program.features() {
+                println!(
+                    "# output node {} features: supported {}; left out {}; not supported {}",
+                    f.output,
+                    list(&f.supported),
+                    list(&f.left_out),
+                    list(&f.unsupported)
+                );
+            }
             program.finish_builds();
             builds(&program, "# ");
         }

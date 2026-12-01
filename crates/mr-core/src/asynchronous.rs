@@ -898,6 +898,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     let mut frame = Graph {
         kernels: graph.kernels.clone(),
         outputs: graph.outputs.clone(),
+        without: graph.without.clone(),
         ..Graph::default()
     };
     let mut frame_arrivals = vec![];
@@ -920,6 +921,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         .map(|sources| Part {
             graph: Graph {
                 kernels: graph.kernels.clone(),
+                without: graph.without.clone(),
                 ..Graph::default()
             },
             arrivals: vec![],

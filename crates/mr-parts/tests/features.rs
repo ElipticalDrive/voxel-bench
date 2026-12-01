@@ -1,0 +1,433 @@
+//! Features at no cost when unused, inferred per output. With planted parts and a planted
+//! feature `shine`: a node with an input existing only with it, a node carrying its input's
+//! features and one not, a node with an output (and so a function) existing only with it. Two
+//! outputs of one graph support different sets, traced through the carrying node; a feature
+//! asked where no node on the path gives it is refused naming them; left out, the input is not
+//! bound (its input node dropped) and the function writing only the output existing with it is
+//! never called. With the library: the spine lit and unlit differ, each equal to the reference
+//! renderer given the same output knob, on the CPU and the GPU; unlit, no built source holds
+//! the lit code or the lights, no edge or input node binds them; `multirenderer show` lists
+//! each output's supported and left-out features.
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use mr_core::{
+    Access, ApiDecl, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, Group,
+    Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Role, Stored, Value, Write,
+};
+use mr_parts::{Fed, pipeline::Checked};
+
+const SHINE: Feature = Feature { name: "shine", doc: "planted" };
+const SIZE: [u32; 2] = [64, 40];
+const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
+
+/// Calls of `extra.spark`.
+static SPARKS: AtomicU64 = AtomicU64::new(0);
+
+/// Tests here count `SPARKS` and record sources: one at a time.
+fn serial() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A planted value: a list of words.
+struct Words(Vec<u32>);
+
+fn upload(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Words>().expect("words").0.clone()
+}
+
+fn download(w: &[u32], _: Option<Value>) -> Value {
+    Box::new(Words(w.to_vec()))
+}
+
+fn words(name: &'static str) -> Port {
+    Port::of::<Words>(name).stored(Stored { words: 1, types: &[], shared: None, upload, download, measure: None, fields: &[] })
+}
+
+fn native(lib: &Library) -> &'static str {
+    lib.apis.iter().find(|(_, a)| a.facts.native).expect("a native API").0
+}
+
+/// The first word of input `i`, 0 when none.
+fn first(io: &Io, i: usize) -> u32 {
+    io.input::<Words>(i).0.first().copied().unwrap_or(0)
+}
+
+fn once(name: &'static str, reads: &[usize], writes: &[usize]) -> FnDecl {
+    FnDecl {
+        name,
+        domain: Domain::Once,
+        reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtAny }).collect(),
+        writes: writes.iter().map(|&port| Write::Output { port, how: Out::One }).collect(),
+        pure: true,
+        apis: vec![native(&mr_parts::library())],
+    }
+}
+
+fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
+    Component {
+        doc: "A planted part.",
+        inputs,
+        outputs,
+        knobs: vec![],
+        functions,
+        new,
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+/// Gives `[1]`.
+struct Base;
+impl DynNode for Base {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(vec![1]));
+    }
+}
+
+/// Its input `x`, plus its input `glow` when made with `shine`.
+struct Shiny(bool);
+impl DynNode for Shiny {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glow = if self.0 { first(io, 1) } else { 0 };
+        io.put(0, Words(vec![first(io, 0) + glow]));
+    }
+}
+
+/// Its input as it is.
+struct Same;
+impl DynNode for Same {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(vec![first(io, 0)]));
+    }
+}
+
+/// `main`: its input; `spark` (only with `shine`): 100 times it, counted.
+struct Extra;
+impl DynNode for Extra {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            io.put(0, Words(vec![first(io, 0)]));
+        } else {
+            SPARKS.fetch_add(1, Ordering::Relaxed);
+            io.put(1, Words(vec![100 * first(io, 0)]));
+        }
+    }
+}
+
+fn base() -> Component {
+    planted(vec![], vec![words("out")], vec![once("make", &[], &[0])], |_| Box::new(Base))
+}
+fn shiny() -> Component {
+    planted(vec![words("x"), words("glow").only_with(SHINE)], vec![words("out")], vec![once("paint", &[0, 1], &[0])], |k| {
+        Box::new(Shiny(k.with(SHINE.name)))
+    })
+}
+fn pass() -> Component {
+    planted(vec![words("x")], vec![words("out").carries("x")], vec![once("pass", &[0], &[0])], |_| Box::new(Same))
+}
+fn block() -> Component {
+    planted(vec![words("x")], vec![words("out")], vec![once("block", &[0], &[0])], |_| Box::new(Same))
+}
+fn extra() -> Component {
+    planted(
+        vec![words("x")],
+        vec![words("out"), words("sparkle").only_with(SHINE)],
+        vec![once("main", &[0], &[0]), once("spark", &[0], &[1])],
+        |_| Box::new(Extra),
+    )
+}
+
+fn library() -> Library {
+    let mut lib = recording();
+    lib.components.extend([
+        ("base", base as fn() -> Component),
+        ("shiny", shiny),
+        ("pass", pass),
+        ("block", block),
+        ("extra", extra),
+    ]);
+    lib
+}
+
+fn parse(text: &str) -> Graph {
+    Graph::parse(text).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
+    Program::compile_with(g, lib, Options { builds: Builds::Wait, ..Options::default() })
+        .map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+}
+
+fn refused(g: &Graph, lib: &Library) -> String {
+    compiled(g, lib).err().expect("refused")
+}
+
+/// Each output's first word, by name.
+fn frame(p: &mut Program) -> Vec<(String, u32)> {
+    p.frame().unwrap().into_iter().map(|o| (o.name, o.words.first().copied().unwrap_or(0))).collect()
+}
+
+/// Shiny glows from the input `g`; `a` shows it through a carrying node, `b` through one that
+/// carries nothing.
+const TWO: &str = "input g : Words\nnode base = base\nnode s = shiny\nnode p = pass\nnode q = pass\nnode b = block\n\
+    edge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\nedge p.out -> q.x\nedge s.out -> b.x\n";
+
+#[test]
+fn two_outputs_of_one_graph_support_different_sets() {
+    let _s = serial();
+    let lib = library();
+    let mut p = compiled(&parse(&format!("{TWO}output a = q.out\noutput b = b.out\n")), &lib).unwrap();
+    let f = p.features().to_vec();
+    assert_eq!((f[0].output.as_str(), f[0].supported.clone(), f[0].left_out.clone()), ("a", vec!["shine"], vec![]));
+    assert_eq!((f[1].output.as_str(), f[1].supported.clone()), ("b", vec![]));
+    assert!(f[1].unsupported.contains(&"shine") && !f[0].unsupported.contains(&"shine"), "{f:?}");
+    p.set_input("g", vec![10]).unwrap();
+    assert_eq!(frame(&mut p), [("a".to_string(), 11), ("b".to_string(), 11)]);
+}
+
+#[test]
+fn a_feature_asked_where_unsupported_is_refused_naming_the_path() {
+    let _s = serial();
+    let lib = library();
+    let e = refused(&parse(&format!("{TWO}output a = q.out\noutput b = b.out shine=0\n")), &lib);
+    assert!(e.contains("does not support `shine`") && e.contains("`b.out`, which neither gives nor carries it"), "{e}");
+    let e = refused(&parse(&format!("{TWO}output a = q.out glitter=1\n")), &lib);
+    assert!(e.contains("does not support `glitter`") && e.contains("`q.out` carries `p.out` carries `s.out`"), "{e}");
+    let e = refused(&parse(&format!("{TWO}output a = q.out shine=2\n")), &lib);
+    assert!(e.contains("0 (left out) or 1"), "{e}");
+    // One node asked with and without it.
+    let e = refused(&parse(&format!("{TWO}output a = q.out shine=0\noutput c = s.out\n")), &lib);
+    assert!(e.contains("s: not yet") && e.contains("output `c` with `shine` and output `a` without it"), "{e}");
+}
+
+#[test]
+fn left_out_its_input_is_not_bound() {
+    let _s = serial();
+    let lib = library();
+    let mut p = compiled(&parse(&format!("{TWO}output a = q.out shine=0\noutput b = b.out\n")), &lib).unwrap();
+    assert_eq!(p.features()[0].left_out, ["shine"]);
+    assert!(p.inputs().is_empty(), "the glow's input node is dropped: {:?}", p.inputs());
+    assert!(p.edges().iter().all(|e| !e.edge.contains("glow")), "{:?}", p.edges().iter().map(|e| &e.edge).collect::<Vec<_>>());
+    assert_eq!(frame(&mut p), [("a".to_string(), 1), ("b".to_string(), 1)]);
+}
+
+#[test]
+fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
+    let _s = serial();
+    let lib = library();
+    let g = "node base = base\nnode e = extra\nedge base.out -> e.x\n";
+    for (outputs, sparks) in [("output o = e.out\n", false), ("output o = e.out\noutput s = e.sparkle\n", true)] {
+        SPARKS.store(0, Ordering::Relaxed);
+        let mut p = compiled(&parse(&format!("{g}{outputs}")), &lib).unwrap();
+        let frames: Vec<_> = (0..3).map(|_| frame(&mut p)).collect();
+        assert_eq!(p.calls().contains(&"e.spark".to_string()), sparks, "{:?}", p.calls());
+        assert_eq!(SPARKS.load(Ordering::Relaxed), if sparks { 3 } else { 0 });
+        assert_eq!(frames[2][0], ("o".to_string(), 1));
+        if sparks {
+            assert_eq!(frames[2][1], ("s".to_string(), 100));
+        }
+    }
+    let e = refused(&parse(&format!("{g}output s = e.sparkle shine=0\n")), &lib);
+    assert!(e.contains("exists only with `shine`") && e.contains("cannot be left out"), "{e}");
+    let e = refused(&parse(&format!("{g}node p = pass\nedge e.sparkle -> p.x\noutput o = p.out shine=0\n")), &lib);
+    assert!(e.contains("p.x") && e.contains("exists only with `shine`"), "{e}");
+}
+
+// ---- Lighting, with the library: sources recorded by wrapping every API's back end.
+
+static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// An API's opening of a back end.
+type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
+
+static OPENS: OnceLock<Vec<Open>> = OnceLock::new();
+
+struct Recording(Box<dyn Backend>);
+
+impl Backend for Recording {
+    fn device_name(&self) -> String {
+        self.0.device_name()
+    }
+    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+        self.0.offers(plan, n, f)
+    }
+    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
+        self.0.can_fuse(plan, reader, writer)
+    }
+    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
+        if let Some(src) = self.0.source(plan, n, f) {
+            SOURCES.lock().unwrap().push(src);
+        }
+        self.0.build(plan, n, f)
+    }
+    fn build_note(&self, built: &Built) -> String {
+        self.0.build_note(built)
+    }
+    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
+        self.0.bakes_knobs(plan, n)
+    }
+    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+        self.0.call(node, f, io)
+    }
+    fn call_built(&self, built: &Built, group: &mut Group) {
+        self.0.call_built(built, group)
+    }
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
+        self.0.run(built, binds, calls, extent)
+    }
+    fn upload(&self, words: &[u32]) -> Buf {
+        self.0.upload(words)
+    }
+    fn alloc(&self, words: usize) -> Buf {
+        self.0.alloc(words)
+    }
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        self.0.copy(buf, words, into)
+    }
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        self.0.read(bufs, into)
+    }
+}
+
+fn open(k: usize, device: &str) -> Result<Box<dyn Backend>, String> {
+    Ok(Box::new(Recording(OPENS.get().expect("set")[k](device)?)))
+}
+
+/// The library, every API's back end recording the sources it builds.
+fn recording() -> Library {
+    let mut lib = mr_parts::library();
+    let opens: [Open; 4] =
+        [|d| open(0, d), |d| open(1, d), |d| open(2, d), |d| open(3, d)];
+    assert!(lib.apis.len() <= opens.len(), "more APIs than wrappers");
+    OPENS.get_or_init(|| lib.apis.iter().map(|(_, a)| a.open).collect());
+    for (k, (_, api)) in lib.apis.iter_mut().enumerate() {
+        *api = ApiDecl { open: opens[k], ..api.clone() };
+    }
+    lib
+}
+
+fn spine(name: &str, lighting: Option<f64>) -> Graph {
+    let mut g = parse(&std::fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap());
+    if let Some(v) = lighting {
+        g.set_output_knob("image", "lighting", v);
+    }
+    g
+}
+
+/// An image's words, the sources built for it, its program.
+type Rendered = (Vec<u32>, Vec<String>, Program);
+
+/// `name` with lighting set (or not), checked against the reference renderer for two frames:
+/// the image's words and the sources built; `None` where a device does not open here.
+fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
+    let g = spine(name, lighting);
+    SOURCES.lock().unwrap().clear();
+    let program = match compiled(&g, &library()) {
+        Ok(p) => p,
+        Err(e) if e.contains("cannot be opened") => {
+            eprintln!("SKIPPED {name}: {e}");
+            return None;
+        }
+        Err(e) => panic!("{name}: {e}"),
+    };
+    let sources = std::mem::take(&mut *SOURCES.lock().unwrap());
+    let reference = parse(&std::fs::read_to_string(format!("{GRAPHS}/reference.graph")).unwrap());
+    let mut c = Checked::new(Fed::new(program), &g, Some(&reference));
+    assert!(c.not_checked.is_none(), "{name}: {:?}", c.not_checked);
+    c.set_size(SIZE).unwrap();
+    let mut words = vec![];
+    for _ in 0..2 {
+        words = c.frame().unwrap().remove(0).words;
+    }
+    let check = c.check().unwrap();
+    assert!(check.compared.iter().all(|o| o.equal == o.total && o.total > 0), "{name} lighting {lighting:?}: {}", check.said());
+    Some((words, sources, c.pipeline.program))
+}
+
+#[test]
+fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
+    let _s = serial();
+    let (lit, lit_src, lit_p) = rendered("spine.graph", None).unwrap();
+    let (unlit, unlit_src, unlit_p) = rendered("spine.graph", Some(0.0)).unwrap();
+    assert_ne!(lit, unlit, "lit and unlit give the same image");
+    assert_eq!(rendered("spine.graph", Some(1.0)).unwrap().0, lit);
+    // Unlit: nothing binds the lights, no built source holds the lit code.
+    assert!(lit_p.inputs().iter().any(|(n, _)| n == "lighting"));
+    assert!(lit_p.edges().iter().any(|e| e.edge.contains(".lights")));
+    assert!(unlit_p.inputs().iter().all(|(n, _)| n != "lighting"), "{:?}", unlit_p.inputs());
+    assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".lights")));
+    assert_eq!(unlit_p.features()[0].left_out, ["lighting"]);
+    assert!(lit_src.iter().any(|s| s.contains("::lit::")), "the lit code built: {lit_src:?}");
+    assert!(!unlit_src.is_empty() && unlit_src.iter().all(|s| !s.contains("::lit::") && !s.contains("ights")), "{unlit_src:?}");
+    let Some((gpu_lit, gpu_lit_src, _)) = rendered("spine-gpu.graph", None) else { return };
+    let (gpu_unlit, gpu_unlit_src, _) = rendered("spine-gpu.graph", Some(0.0)).unwrap();
+    assert_eq!((gpu_lit, gpu_unlit), (lit, unlit), "GPU = CPU");
+    assert!(gpu_lit_src.iter().any(|s| s.contains("ights")), "the lights in the lit shader");
+    assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");
+}
+
+/// `multirenderer show` lists each output's supported and left-out features; built in the
+/// target directory the boundary tests build it in.
+#[test]
+fn show_lists_each_outputs_features() {
+    let target = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/boundary/build"));
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let built = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
+        .args(["build", "-q", "--bin", "multirenderer", "--profile", "verify", "--target-dir"])
+        .arg(&target)
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let dir = std::env::temp_dir().join(format!("mr-features-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("two.graph");
+    let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    std::fs::write(&path, format!("{text}output plain = shade.colour lighting=0\noutput hits = prim.hits\n")).unwrap();
+    // One node asked both ways is refused, said by `show`.
+    let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).env_remove("LD_LIBRARY_PATH").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("not yet") && said.contains("lighting"), "{said}");
+    std::fs::write(&path, format!("{}output hits = prim.hits\n", text.replace("output image = shade.colour", "output image = shade.colour lighting=0"))).unwrap();
+    let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).env_remove("LD_LIBRARY_PATH").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("# output node image features: supported lighting; left out lighting"), "{said}");
+    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting"), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each checked
+/// beside it: the reference given each graph's output knobs, both equal to it; unlit, the lights
+/// it is given are passed over.
+#[test]
+fn isolated_renderers_lit_and_unlit_are_checked_beside() {
+    let graphs = [spine("spine.graph", None), spine("spine.graph", Some(0.0))];
+    let renderers: Vec<mr_core::Renderer> = graphs
+        .iter()
+        .map(|g| {
+            let g = g.clone();
+            mr_core::Renderer::start("spine", move || compiled(&g, &mr_parts::library()))
+        })
+        .collect();
+    let reference = parse(&std::fs::read_to_string(format!("{GRAPHS}/reference.graph")).unwrap());
+    let given = |g: &Graph| {
+        let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        let mut v = mr_parts::sized(g, SIZE).unwrap();
+        v.extend(mr_parts::Feeder::new(&inputs).values());
+        v
+    };
+    let asked: Vec<(&dyn mr_core::Isolated, &Graph, Vec<mr_core::InputValue>)> =
+        renderers.iter().zip(&graphs).map(|(r, g)| (r as &dyn mr_core::Isolated, g, given(g))).collect();
+    let shown = mr_parts::pipeline::side_by_side(&asked, Some(&reference));
+    let mut images = vec![];
+    for (s, lit) in shown.iter().zip(["lit", "unlit"]) {
+        let check = s.check.as_ref().expect("on").as_ref().unwrap_or_else(|e| panic!("{lit}: {e}"));
+        assert!(check.frames == 1 && check.compared.iter().all(|o| o.equal == o.total && o.total > 0), "{lit}: {}", check.said());
+        images.push(s.outputs.as_ref().unwrap()[0].words.clone());
+    }
+    assert_ne!(images[0], images[1]);
+}

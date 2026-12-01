@@ -330,9 +330,12 @@ pub struct Program {
     arriving: Vec<Arriving>,
     /// Per node made again for arriving open functions, the slot of those functions.
     arrived_root: HashMap<usize, usize>,
-    /// Functions of nodes made again with only some of their component's functions, each with
-    /// its index among the component's own (by which the node object is called).
+    /// Functions of nodes made again with only some of their component's functions, or made
+    /// without a feature, each with its index among the component's own (by which the node
+    /// object is called).
     own_fn: HashMap<Call, usize>,
+    /// What each output node supports and leaves out ([`crate::features`]).
+    features: Vec<crate::features::Supported>,
     /// Open functions carried across gates ([`crossed_shadows`]).
     crossings: Vec<Crossed>,
     /// Per node made again for open functions that crossed (a gate, or from another program),
@@ -793,7 +796,8 @@ impl Program {
         old: Option<&mut Program>,
     ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (expanded, inputs) = &crate::input::expand(graph, lib)?;
+            let (featured, features) = crate::features::apply(graph, lib)?;
+            let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
             let gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
             let said = |mut errors: Vec<Invalid>| {
                 gated.rename(&mut errors);
@@ -843,6 +847,7 @@ impl Program {
             gated.show(&mut program.edges);
             in_graph_order(&mut program.edges, expanded);
             program.source = Some((graph.clone(), options));
+            program.features = features;
             Ok(program)
         }))
         .unwrap_or_else(|panic| {
@@ -986,6 +991,7 @@ impl Program {
         let mut exec = vec![];
         let mut engines: Vec<Engine> = reuse.to_vec();
         let mut slot_count = 0;
+        let mut feature_own: Vec<(Call, usize)> = vec![];
         for spec in &graph.nodes {
             if nodes.iter().any(|n| n.id == spec.id) {
                 errors.push(invalid(&spec.id, "a second node with this id"));
@@ -1016,6 +1022,10 @@ impl Program {
                 ));
                 continue;
             }
+            // As made without the features traced off for it: its node object is called by
+            // its component's own function indices.
+            let (decl, own) = crate::features::strip(decl, &graph.without(&spec.id));
+            feature_own.extend(own.iter().enumerate().filter(|&(f, &k)| f != k).map(|(f, &k)| ((nodes.len(), f), k)));
             let Some(kernel) = kernels.get(&spec.kernel.as_deref()) else {
                 errors.push(invalid(
                     &spec.id,
@@ -1067,6 +1077,7 @@ impl Program {
             let mut knobs = Knobs {
                 values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(),
                 offered: vec![],
+                without: graph.without(&spec.id),
             };
             for (name, value) in &spec.knobs {
                 match knobs.values.iter_mut().find(|(n, _)| n == name) {
@@ -1525,7 +1536,7 @@ impl Program {
             shadow_copy,
             frames_run: 0,
             empty_now: HashSet::new(),
-            own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).collect(),
+            own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
             crossings,
             given: HashMap::new(),
             arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
@@ -1538,6 +1549,7 @@ impl Program {
             hands_on: plan_gates,
             handles,
             source: None,
+            features: vec![],
             built,
             states,
             emit_room: HashMap::new(),
@@ -2621,6 +2633,12 @@ impl Program {
         let giver = self.giver(name)?;
         let words = crate::input::with_fields(&giver.port, giver.value.clone(), &[(field.to_string(), value)])?;
         giver.set(words.expect("fields given"))
+    }
+
+    /// Per output node, the features it supports, those left out and those of the library
+    /// nothing on its path gives ([`crate::features`]).
+    pub fn features(&self) -> &[crate::features::Supported] {
+        &self.features
     }
 
     /// The output nodes: name and type ([`crate::input::type_name`]).

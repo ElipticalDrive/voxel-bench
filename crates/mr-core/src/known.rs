@@ -74,7 +74,7 @@ fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
 /// Runs one case on a node of `c`: what differed from the expected outputs, or that the
 /// node failed, else nothing.
 pub fn run(c: &Component, known: &Known) -> Result<(), String> {
-    let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), offered: vec![] };
+    let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(&knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
@@ -136,7 +136,7 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
     if inputs.len() != c.inputs.len() {
         return Err(format!("{} inputs given, the node has {}", inputs.len(), c.inputs.len()));
     }
-    let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), offered: vec![] };
+    let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(&knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;

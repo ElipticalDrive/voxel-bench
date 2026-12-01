@@ -6,6 +6,7 @@ pub mod backend;
 pub mod check;
 pub mod sample;
 pub mod compile;
+pub mod features;
 pub mod gate;
 pub mod graph;
 pub mod guard;
@@ -26,9 +27,9 @@ pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Fai
 pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
-    Access, ApiType, AsAny, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, Element, Empty, Extent, FnDecl, Group, Io,
+    Access, ApiType, AsAny, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, Element, Empty, Extent, Feature, FnDecl, Group, Io,
     Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Role, Stored, TypeFn, Use, Value, Within, Write,
-    chosen_code, measure_of,
+    chosen, chosen_code, measure_of,
 };
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot};
 pub use worker::Worker;

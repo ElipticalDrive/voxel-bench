@@ -4,7 +4,9 @@
 //! each output of the pipeline is compared with the reference's output of the same name in its
 //! type's own measure ([`Compared`]): how many elements are equal and the others' kinds of
 //! difference, never pass or fail. Nothing inside either graph is looked at. The check can be
-//! turned off (no reference given): then the reference is neither compiled nor run.
+//! turned off (no reference given): then the reference is neither compiled nor run. The
+//! reference's outputs are given the knobs of the pipeline's of the same names: the features
+//! each is built with.
 //!
 //! A pipeline run where its program is out of reach (a renderer isolated by a thread or a
 //! worker process, several side by side, the one flown) is checked the same way from where it
@@ -137,6 +139,8 @@ impl Check {
                 i.fields = p.fields.clone();
             }
         }
+        // Each output's knobs (the features it is built with) as the pipeline's of that name.
+        reference.output_knobs = graph.output_knobs.iter().filter(|(o, _)| reference.outputs.iter().any(|(r, _)| r == o)).cloned().collect();
         let options = Options { fuse: false, ..Options::default() };
         Program::compile_with(&reference, &crate::library(), options).map_err(|errs| {
             let errs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
@@ -159,7 +163,15 @@ impl Check {
     /// Why not, when the reference does not compile or reads other inputs.
     pub fn beside(graph: &Graph, reference: &Graph) -> Result<Check, String> {
         let reference = Check::reference(graph, reference)?;
-        let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        // The input nodes the pipeline reads: those an edge reads once its features are traced
+        // (an input read only where a feature is left out is dropped, as any unread one).
+        let read = mr_core::features::apply(graph, &crate::library()).map_or_else(|_| graph.clone(), |(g, _)| g);
+        let inputs: Vec<(String, String)> = read
+            .inputs
+            .iter()
+            .filter(|i| read.edges.iter().any(|e| e.from.node == i.name))
+            .map(|i| (i.name.clone(), i.ty.clone()))
+            .collect();
         let differ = inputs_differ(&inputs, &reference);
         if !differ.is_empty() {
             return Err(format!("not checked: {}", differ.join("; ")));

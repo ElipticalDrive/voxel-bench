@@ -55,7 +55,8 @@
 //!   the number of its elements (0 when not connected).
 //! - lines `$if PORT.NAME`, `$else`, `$end`: code with and without the optional function
 //!   `NAME` of input `PORT`'s type, the one kept chosen by whether the node bound there offers
-//!   it ([`mr_core::chosen_code`]); the other is left out of the shader. Where a node calls
+//!   it ([`mr_core::chosen_code`]); the other is left out of the shader. Alike, a line `$with
+//!   FEATURE` chooses by whether the node is made with a feature ([`mr_core::chosen`]). Where a node calls
 //!   `$PORT.NAME` of an optional function its provider does not offer, the type's default is
 //!   compiled in as the provider's (its adapter where the node requires the function).
 //!   A cursor ([`mr_core::Cursor`]) is such a function: its provider names its own type
@@ -95,7 +96,7 @@ use std::sync::Arc;
 use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Out,
-    Plan, Port, Reach, Read, Use, Write, chosen_code,
+    Plan, Port, Reach, Read, Use, Write, chosen,
 };
 
 /// This API's name, as components name it.
@@ -574,7 +575,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             continue;
         }
         let node = &nodes[m];
-        for p in node.decl.inputs.iter().chain(&node.decl.outputs) {
+        // A port existing only with a feature the node is made without brings nothing.
+        let ports = node.decl.inputs.iter().chain(&node.decl.outputs);
+        for p in ports.filter(|p| p.only_with.is_none_or(|f| node.knobs.with(f.name))) {
             for d in p.decls(API) {
                 if !decls.contains(&d) {
                     decls.push(d);
@@ -585,7 +588,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let offered = |port: &str, name: &str| {
             node.decl.inputs.iter().position(|p| p.name == port).is_some_and(|i| node.knobs.offered(i, name))
         };
-        let src = chosen_code(src, offered).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        let src = chosen(src, offered, |f| node.knobs.with(f)).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
         let text = gpu::rewrite(&src, |head, name, sub| match head {
             // An open output's function: `$self.PORT.NAME`.
             "self" => Ok(match sub {

@@ -12,7 +12,9 @@
 //! trusted through its known answers ([`crate::known`]); one with none, or one failing, is
 //! untrusted, and nothing is scored against it. Every combination of the modes its knobs declare
 //! is checked ([`crate::KnobDecl::modes`]), each input sampled inside the regions it accepts in
-//! that mode ([`crate::Port::within`]) by providers stating they stay inside them. A node
+//! that mode ([`crate::Port::within`]) by providers stating they stay inside them; alike with
+//! and without each feature its ports exist only with ([`crate::features`]: without it, mode
+//! `without`, every output of the graph supporting it leaves it out). A node
 //! whose type lets it be iterated (an output of emitted items of an input's type it runs over
 //! as items) runs with that edge closed, it and its reference each to the end of their rounds,
 //! and what the rounds leave is compared.
@@ -541,7 +543,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     } else {
         base.nodes.push(node("c", name, c, None, None, seed));
     }
-    base.nodes[0].knobs.extend(modes.iter().map(|(k, m)| (k.to_string(), m.value)));
+    base.nodes[0].knobs.extend(knob_modes(c, modes));
     base.nodes.push(node("r", reference, r, None, None, seed));
     // Each node's own iterated edges closed: run to the end of the rounds, what they leave is
     // compared; the outputs fed back are each round's work, the node's own choice, not compared.
@@ -674,7 +676,7 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
                 g.kernels.push((k.clone(), vec![d.clone()]));
             }
             g.nodes.push(node("c", name, c, ck, ca, 0));
-            g.nodes[0].knobs.extend(modes.iter().map(|(k, m)| (k.to_string(), m.value)));
+            g.nodes[0].knobs.extend(knob_modes(c, modes));
             g.nodes.push(node("r", reference, r, rk, ra, 0));
             for (o, port) in c.outputs.iter().enumerate() {
                 g.edges.push(edge(("c", port.name), ("r", r.inputs[paired(&c.outputs, o, &r.inputs)].name)));
@@ -724,13 +726,43 @@ pub(crate) fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -
 }
 
 /// Every combination of the modes `c`'s knobs declare, one mode per such knob (one empty
-/// combination when none declares any).
+/// combination when none declares any); each with and without each feature a port of `c`
+/// exists only with (without: the feature's name, mode `without`; with: not named).
 fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     let mut sets = vec![vec![]];
     for k in c.knobs.iter().filter(|k| !k.modes.is_empty()) {
         sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| k.modes.iter().map(move |m| set.iter().copied().chain([(k.name, *m)]).collect())).collect();
     }
+    let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.only_with).map(|f| f.name).collect();
+    features.sort();
+    features.dedup();
+    for f in features {
+        const WITHOUT: Mode = Mode { value: 0.0, name: "without" };
+        sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| [set.clone(), set.into_iter().chain([(f, WITHOUT)]).collect()]).collect();
+    }
     sets
+}
+
+/// The knob settings among `modes` (the others are features left out).
+fn knob_modes(c: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64)> {
+    modes.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)).map(|(k, m)| (k.to_string(), m.value)).collect()
+}
+
+/// `g` with every feature among `modes` that is no knob of `c` left out at each output
+/// supporting it.
+fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g: Graph) -> Graph {
+    let off: Vec<&str> = modes.iter().filter(|(k, _)| !c.knobs.iter().any(|d| d.name == *k)).map(|(k, _)| *k).collect();
+    if off.is_empty() {
+        return g;
+    }
+    if let Ok((_, report)) = crate::features::apply(&g, lib) {
+        for s in report {
+            for f in s.supported.iter().filter(|f| off.contains(f)) {
+                g.set_output_knob(&s.output, f, 0.0);
+            }
+        }
+    }
+    g
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -754,7 +786,7 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             None => 0..candidates.len(),
         };
         for k in ks {
-            let g = &candidates.graph(k);
+            let g = &left_out(lib, c, modes, candidates.graph(k));
             match Program::compile_with(g, lib, options) {
                 Ok(p) => {
                     way = Some(k);

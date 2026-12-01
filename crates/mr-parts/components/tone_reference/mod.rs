@@ -35,7 +35,7 @@ pub fn component() -> Component {
     Component {
         doc: "Reference: each channel c >= 0 to c (1 + c / white²) / (1 + c), in f64.",
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("toned")],
+        outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", modes: &[] }],
         functions: vec![FnDecl {
             name: "toned",
