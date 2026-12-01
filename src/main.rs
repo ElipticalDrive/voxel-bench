@@ -74,6 +74,13 @@ const USAGE: &str = "usage:
                                                the rate wanted unless given
   --want=FPS (anywhere)                        time and fly: judge the run against that rate
                                                (fly: against the cap when not given)
+  --no-check (anywhere)                        run: the pipeline not checked against the reference
+                                               renderer (default: checked, its outputs compared
+                                               with the reference's, both fed the same values
+                                               through their input nodes; the comparison printed,
+                                               or why it was not made)
+  --reference=PATH (anywhere)                  run: the reference renderer's graph (default
+                                               graphs/reference.graph)
   --process (anywhere)                         run and fly: each graph in a worker process of its
                                                own instead of a thread (survives any crash there,
                                                an abort or a segfault too; costs the world made
@@ -88,6 +95,16 @@ fn unfused() -> bool {
 /// Whether `--gates-async` was given.
 fn gates_async() -> bool {
     std::env::args().any(|a| a == "--gates-async")
+}
+
+/// Whether `--no-check` was given.
+fn no_check() -> bool {
+    std::env::args().any(|a| a == "--no-check")
+}
+
+/// The reference renderer's graph: `--reference=PATH`, else `graphs/reference.graph`.
+fn reference() -> String {
+    std::env::args().find_map(|a| a.strip_prefix("--reference=").map(str::to_string)).unwrap_or("graphs/reference.graph".into())
 }
 
 /// Whether `--process` was given.
@@ -343,6 +360,44 @@ fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Fed, String> {
     Ok(Fed { program, feeder })
 }
 
+/// One frame of the graph at `path` (as [`frame`]), checked against the reference renderer
+/// unless `--no-check` was given: the check's result printed, or why it was not made.
+fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
+    let reference_path = reference();
+    let reference = match no_check() {
+        true => None,
+        false => match read(&reference_path).and_then(|t| Graph::parse(&t).map_err(|e| format!("{reference_path}: {e}"))) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("pipeline check: not made: {e}");
+                None
+            }
+        },
+    };
+    let (mut graph, program) = compile(path)?;
+    let feeder = feeder(&program.inputs())?;
+    // The input fields given (`INPUT.FIELD=VALUE`) in the graph too, which the reference's
+    // input nodes take their values from.
+    for (node, field, v) in knobs()? {
+        if let Some(i) = graph.inputs.iter_mut().find(|i| i.name == node && !feeder.feeds(&node)) {
+            i.fields.retain(|(f, _)| *f != field);
+            i.fields.push((field, v));
+        }
+    }
+    let mut checked = mr_parts::pipeline::Checked::new(Fed { program, feeder }, &graph, reference.as_ref());
+    if let Some(why) = &checked.not_checked {
+        eprintln!("pipeline check against {reference_path}: {why}");
+    }
+    if let Some(size) = size {
+        checked.set_size(size)?;
+    }
+    let outputs = checked.frame().map_err(|f| format!("{path}: {f}"))?;
+    if let Some(c) = checked.check() {
+        println!("pipeline check against {reference_path}: {}", c.said());
+    }
+    Ok(images(path, &outputs, size))
+}
+
 fn frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
     let outputs = compile_sized(path, size)?.frame().map_err(|f| format!("{path}: {f}"))?;
     Ok(images(path, &outputs, size))
@@ -466,8 +521,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 Ok(())
             };
             if let ([path], false) = (paths, process()) {
-                saved(out, frame(path, s)?)?;
+                saved(out, checked_frame(path, s)?)?;
                 return Ok(());
+            }
+            if !no_check() {
+                eprintln!("pipeline check: not made where renderers run side by side or in worker processes (not yet)");
             }
             // Side by side (or one in a worker process): every renderer started (compiling on
             // its own thread or in its own process) before any is waited for.
