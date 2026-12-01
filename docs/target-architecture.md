@@ -274,6 +274,13 @@ needed so far.
 - **◇** A query that only makes a structure faster (is this whole cube empty?) is an optional
   function of its type, with a default; the consumer's code is chosen at compile time from what
   its input offers. It is not a type of its own.
+- An edge type may state a capability function that not every provider gives. A consumer
+  states that it requires it; a graph binding it to a provider without it, and without an
+  adapter giving it, is refused with the reason (owner, 2026-12-01).
+- What a type tells that some providers must do extra work to give (the real orientation of
+  the surface a ray hit, for one) is paid for only where a consumer uses it: the work and
+  what carries it are removed at compilation from every pipeline that does not (owner,
+  2026-12-01).
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 

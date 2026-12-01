@@ -323,6 +323,8 @@ T13a o must   all a | adapter(a) => chosen_at_compile(a) and not chosen_at_run(a
 T14 p  must   all f: TypeFunction | "f only makes a structure faster" => optional_fn(f) and has_default(f)
               -- is this whole cube empty?; not a type of its own
 T14a p must   all i: Input | chosen_at_compile("the consumer's code, from what i offers")
+T14b o:12-01 may "an edge type states a capability function that not every provider gives; a consumer states that it requires it; a graph binding it to a provider without it, and without an adapter giving it, is refused with the reason"
+T14c o:12-01 must "what a type tells that some providers must do extra work to give (a hit's real surface orientation) is paid for only where a consumer uses it: the work and what carries it are removed at compilation from every pipeline that does not [P7]"
 T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
