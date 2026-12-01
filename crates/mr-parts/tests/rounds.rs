@@ -4,8 +4,10 @@
 //! Each kind of write read after the rounds joins as stated: emitted items one after the
 //! other, a unique scatter each index from the round that wrote it, one value at its own index
 //! and state the last round's (`tree`: items are ids of a binary tree, each emitting its two
-//! children while they fit the grid). A nearest-wins scatter read after the rounds is refused
-//! as not yet (the system holds no distances).
+//! children while they fit the grid). A nearest-wins scatter read after the rounds keeps the
+//! nearest over all rounds, through the keys its writer hands (`spot`, planted with scalar
+//! code: unfused, built by the scalar API, and in wgsl, each equal to a loop by hand); a node
+//! that does not hand them when asked fails the frame saying so.
 //!
 //! Cycles sharing functions run as one block until none of their iterated edges carries
 //! items (`step`: an item v emits v / 2 and v / 3, so every cycle shrinks to nothing): two
@@ -255,11 +257,67 @@ fn step() -> Component {
     )
 }
 
+fn lift() -> Component {
+    let f = decl("lift", Domain::Grid(flat(1)), vec![at(0, Access::AtOwn)], vec![out(0, Out::One)]);
+    let mut c = component(vec![list("m"), list("size")], vec![list("v")], vec![f], |_| Box::new(planted::Lift), LIFT);
+    c.code.push((apis().0, planted::LIFT));
+    c
+}
+
+const LIFT: &str = "
+fn $self.lift(px: vec2<u32>, extent: vec2<u32>, m: u32) -> u32 {
+    return m;
+}
+";
+
+fn spot() -> Component {
+    let f = decl(
+        "spot",
+        Domain::Grid(flat(1)),
+        vec![at(0, Access::AtOwn)],
+        vec![out(0, Out::Scatter(Combine::Nearest, flat(1)))],
+    );
+    let mut c = component(vec![list("v"), list("size")], vec![list("near")], vec![f], |_| Box::new(planted::Spot), SPOT);
+    c.code.push((apis().0, planted::SPOT));
+    c
+}
+
+/// As [`planted::spot`].
+const SPOT: &str = "
+fn $self.spot(px: vec2<u32>, extent: vec2<u32>, v: u32) {
+    if (v != 0u) {
+        $scatter.near(v % 8u, f32((v * 37u) % 61u) + f32(v) / 1024.0, v);
+    }
+}
+";
+
+/// Items over `in`, `grid` read at any index (only so that it is read first): `out` each item.
+struct Pass;
+
+impl DynNode for Pass {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let items: &Vec<u32> = io.input(0);
+        io.put(0, items.clone());
+    }
+}
+
+const PASS: &str = "
+fn $self.pass(i: u32, count: u32, area: vec2<u32>, v: u32) {
+    if ($count.grid == 0xffffffffu) { return; }
+    $emit.out(v);
+}
+";
+
+fn pass() -> Component {
+    let f = decl("pass", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn), at(1, Access::AtAny)], vec![out(0, Out::Emit)]);
+    component(vec![list("in"), list("grid")], vec![list("out")], vec![f], |_| Box::new(Pass), PASS)
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step)]);
+    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step), ("lift", lift), ("spot", spot), ("pass", pass)]);
     lib
 }
 
@@ -281,6 +339,11 @@ fn graph(text: &str, gpu: bool) -> Graph {
 /// on the GPU), on the CPU and, where a GPU opens, in wgsl: the CPU's, after asserting the
 /// GPU's equal.
 fn run(text: &str, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
+    run_with(text, frames, Options::default())
+}
+
+/// As [`run`], compiled with `options`.
+fn run_with(text: &str, frames: usize, options: Options) -> Vec<HashMap<String, Vec<u32>>> {
     let lib = library();
     let all = |p: &mut Program| -> Vec<HashMap<String, Vec<u32>>> {
         (0..frames)
@@ -288,7 +351,7 @@ fn run(text: &str, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
                 let got = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
                 got.into_iter()
                     .map(|(n, mut w, _)| {
-                        if n != "mark" {
+                        if !["mark", "near"].contains(&n.as_str()) {
                             w.sort();
                         }
                         (n, w)
@@ -297,8 +360,8 @@ fn run(text: &str, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
             })
             .collect()
     };
-    let cpu = all(&mut Program::compile(&graph(text, false), &lib).unwrap_or_else(|e| panic!("{e:?}")));
-    match Program::compile_with(&graph(text, true), &lib, Options::default()) {
+    let cpu = all(&mut Program::compile_with(&graph(text, false), &lib, options).unwrap_or_else(|e| panic!("{e:?}")));
+    match Program::compile_with(&graph(text, true), &lib, options) {
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => eprintln!("no GPU: wgsl skipped"),
         made => {
             let gpu = all(&mut made.unwrap_or_else(|e| panic!("{e:?}")));
@@ -343,12 +406,48 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
         assert_eq!(got["last"], sorted(last.clone()), "one value at its own index: the last round's");
         assert_eq!(got["total"], [calls * (k as u32 + 1)], "state: as the last round left it");
     }
+    // A node not handing its nearest-wins scatter's keys when asked fails the frame.
     let near = format!("{}output near = t.near\n", text.replace("= tree\n", "= tree_near\n"));
-    let r: Vec<String> = Program::compile(&graph(&near, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
-    assert_eq!(
-        r,
-        ["t.near: not yet: read after the rounds of t.next -> t.in: joining a nearest-wins scatter's rounds needs each index's distance, which the system does not hold"]
-    );
+    let mut p = Program::compile(&graph(&near, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
+    let failure = p.frame().expect_err("failed").to_string();
+    assert!(failure.contains("t did not hand the keys of its nearest-wins scatter `near`"), "{failure}");
+}
+
+#[test]
+fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_rounds() {
+    // Each round's marks lifted into a grid, spotted nearest-wins into `near`, which the
+    // work fed on reads: `spot` lies in the cycle.
+    let text = |mark: &str| {
+        format!(
+            "node s = seed\nnode t = tree\nnode l = lift\nnode p = spot\nnode g = pass\n\
+             edge s.root -> t.in\nedge s.size -> t.size\nedge s.size -> l.size\nedge s.size -> p.size\n\
+             edge t.mark -> l.m\nedge l.v -> p.v {mark}\nedge t.next -> g.in\nedge p.near -> g.grid\n\
+             edge g.out -> t.in iterated\noutput near = p.near\n"
+        )
+    };
+    // By hand: every round's marks, the nearest at each index over all of them.
+    let (mut items, mut best, mut near) = (vec![2u32], vec![None::<f32>; N as usize], vec![0u32; N as usize]);
+    let mut rounds = 0;
+    while !items.is_empty() {
+        rounds += 1;
+        let mut next = vec![];
+        for &v in &items {
+            let (kids, m, _) = tree_of(v, N);
+            next.extend(kids);
+            let (i, d) = planted::spot_of(m);
+            if best[i as usize].is_none_or(|b| d < b) {
+                best[i as usize] = Some(d);
+                near[i as usize] = m;
+            }
+        }
+        items = next;
+    }
+    assert!(rounds > 3);
+    assert_eq!(run(&text("apart"), 2), vec![HashMap::from([("near".to_string(), near.clone())]); 2], "unfused");
+    let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    let fused = Program::compile_with(&graph(&text("fuse"), false), &library(), wait).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(fused.edges().iter().any(|e| e.edge.starts_with("l.v") && e.how == mr_core::EdgeHow::Fused), "{:?}", fused.edges());
+    assert_eq!(run_with(&text("fuse"), 2, wait), vec![HashMap::from([("near".to_string(), near)]); 2], "built");
 }
 
 /// Where an input of the rule's loop comes from: the seed's items or a node's output (node,

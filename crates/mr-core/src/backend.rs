@@ -222,6 +222,17 @@ pub enum Bind {
     /// The number of elements in a slot's value (one word, read; for items counted on the
     /// device, their counter, which may exceed the room until the unit grows it).
     Length(usize),
+    /// The keys of a nearest-wins scatter into a slot: one word per index of its grid,
+    /// [`nearest_key`] of the distance that won there, 0 where nothing landed. Bound (filled
+    /// by the code, from zero) only where the system asks for them (the scatter read after
+    /// rounds it joins); otherwise unbound (`None`) and the back end keeps its own.
+    Keys(usize),
+}
+
+/// The key of a nearest-wins scatter's distance (at least 0): larger is nearer, never 0, so
+/// keys compare as the distances do, reversed ([`Bind::Keys`], [`crate::Io::put_keys`]).
+pub fn nearest_key(distance: f32) -> u32 {
+    u32::MAX - distance.max(0.0).to_bits()
 }
 
 /// A back end: one API opened on one device. Methods on words are used only for an API that

@@ -86,7 +86,7 @@ pub fn run(c: &Component, known: &Known) -> Result<(), String> {
         let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
         for &f in &order {
             let extent = extent(c, f, &frame.inputs);
-            let mut io = Io { inputs: frame.inputs.iter().map(Option::as_ref).collect(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]] };
+            let mut io = Io { inputs: frame.inputs.iter().map(Option::as_ref).collect(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![] };
             catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| at(format!("`{}` panicked: {}", c.functions[f].name, said(&p))))?;
             for (p, v) in io.outputs.into_iter().enumerate() {
                 if let Some(v) = v {

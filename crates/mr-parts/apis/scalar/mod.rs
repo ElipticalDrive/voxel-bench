@@ -30,7 +30,9 @@
 //!     WRITES one per other output write, in write order: `&mut Vec<E>` it pushes onto (one
 //!     value at its own index: exactly one per call; emitted items: any number), `&mut
 //!     Vec<(u32, f32, E)>` for a scatter (index, distance, value; the nearest wins, among
-//!     equally near ones the first pushed, the first call first);
+//!     equally near ones the first pushed, the first call first; where the system asks, the
+//!     built code hands it the distance that won at each index, `mr_core::Group::put_keys`;
+//!     a node's own `call` does so through `mr_core::Io::put_keys`);
 //! - an edge type: `at(&V, usize) -> &E`, the value at an index of a grid (row by row);
 //!   `collect([w, h], [first, end], impl FnMut([u32; 2]) -> E) -> V`, a value written over those
 //!   rows of a grid `w` wide (items emitted: `[n, 1]`, `[0, 1]`), `f` called once per index in
@@ -259,6 +261,22 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             Out::Scatter(combine, _) => {
                 grids += 1;
                 let scattered = port_fn(plan, slot, "scattered")?;
+                // A nearest-wins scatter's keys, handed where the system asks for them.
+                let keys = if combine == Combine::Nearest {
+                    w.binds.push(Bind::Keys(slot));
+                    let kb = w.binds.len() - 1;
+                    format!(
+                        "\n        if g.wants_keys({kb}) {{\n            \
+                         let [w, h] = g.extents[{grids}];\n            \
+                         let mut nearest = vec![None; w as usize * h as usize];\n            \
+                         for (k, l) in landed.iter().enumerate() {{\n                \
+                         if let (Some(d), Some((e, _))) = (nearest.get_mut(k), l) {{\n                    \
+                         *d = Some(*e);\n                }}\n            }}\n            \
+                         g.put_keys({kb}, &nearest);\n        }}"
+                    )
+                } else {
+                    String::new()
+                };
                 let wins = match combine {
                     Combine::Nearest => "landed[k].as_ref().is_none_or(|(e, _)| d < *e)",
                     Combine::Unique => "true",
@@ -267,13 +285,13 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     "{{\n        let mut landed = Vec::new();\n        for (k, d, v) in o{k} {{\n            \
                      let k = k as usize;\n            if landed.len() <= k {{\n                \
                      landed.resize_with(k + 1, || None);\n            }}\n            \
-                     if {wins} {{\n                landed[k] = Some((d, v));\n            }}\n        }}\n        \
+                     if {wins} {{\n                landed[k] = Some((d, v));\n            }}\n        }}{keys}\n        \
                      {scattered}(g.extents[{grids}], |k| landed.get_mut(k as usize).and_then(Option::take).map(|(_, v)| v))\n    }}"
                 )
             }
             Out::Callable => unreachable!("refused by `buildable`"),
         };
-        writeln!(after, "    g.put({b}, {value});").unwrap();
+        writeln!(after, "    let value = {value};\n    g.put({b}, value);").unwrap();
     }
     let call = element(plan, n, f)?;
     let args: String = args.iter().map(|a| format!(", {a}")).collect();

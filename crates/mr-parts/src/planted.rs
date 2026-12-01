@@ -1,4 +1,4 @@
-//! Shapes planted by this crate's tests (`tests/shapes.rs`), compiled into the library only
+//! Shapes planted by this crate's tests (`tests/shapes.rs`, `tests/rounds.rs`), compiled into the library only
 //! with the feature `planted` (the crate's own tests turn it on), so that code the scalar API
 //! builds can call them as it calls parts' code. Not parts: no directory, in no list of the
 //! library; the tests declare the components around these node objects.
@@ -221,6 +221,62 @@ impl DynNode for Spread {
         io.put(0, u1);
         io.put(1, u2);
         io.put(2, near);
+    }
+}
+
+/// Over a grid, `m` read at its own index: `v` = m (returned).
+pub struct Lift;
+
+pub const LIFT: &str = concat!(module_path!(), "::{lift}");
+
+#[inline]
+pub fn lift(_: &Lift, _: [u32; 2], _: [u32; 2], m: &u32) -> u32 {
+    *m
+}
+
+impl DynNode for Lift {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let m: &Vec<u32> = io.input(0);
+        io.put(0, m[..count(io.extent).min(m.len())].to_vec());
+    }
+}
+
+/// Where `spot` puts a nonzero `v`: index v % 8 at distance (37 v mod 61) + v / 1024 (no two
+/// values equally near).
+pub fn spot_of(v: u32) -> (u32, f32) {
+    (v % 8, ((v * 37) % 61) as f32 + v as f32 / 1024.0)
+}
+
+/// Over a grid, `v` read at its own index: each nonzero v into `near` at [`spot_of`], nearest
+/// wins; its keys handed where the system asks.
+pub struct Spot;
+
+pub const SPOT: &str = concat!(module_path!(), "::{spot}");
+
+#[inline]
+pub fn spot(_: &Spot, _: [u32; 2], _: [u32; 2], v: &u32, near: &mut Vec<(u32, f32, u32)>) {
+    if *v != 0 {
+        let (i, d) = spot_of(*v);
+        near.push((i, d, *v));
+    }
+}
+
+impl DynNode for Spot {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let count = count(io.extent);
+        let (mut near, mut best) = (vec![0; count], vec![None; count]);
+        for &v in v.iter().take(count).filter(|&&v| v != 0) {
+            let (i, d) = spot_of(v);
+            if best[i as usize].is_none_or(|b| d < b) {
+                best[i as usize] = Some(d);
+                near[i as usize] = v;
+            }
+        }
+        io.put(0, near);
+        if io.wants_keys(0) {
+            io.put_keys(0, &best);
+        }
     }
 }
 

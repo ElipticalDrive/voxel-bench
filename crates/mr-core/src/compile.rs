@@ -35,7 +35,9 @@
 //! a function are one block, repeated until none of its iterated edges carries items, each fed
 //! input taking its own edge's value. An output of the block read after it holds every
 //! round's value joined (emitted items one after the other, a unique scatter each index from
-//! the round that wrote it); one value at its own index and state are the last round's.
+//! the round that wrote it, a nearest-wins scatter the nearest over all rounds, by the keys
+//! its writer hands when asked, [`Bind::Keys`]); one value at its own index and state are the
+//! last round's.
 //!
 //! Late edges: an edge marked `late` binds its input to a slot of its own, given at the start
 //! of each frame the value its output (its source) held at the end of the frame before; the
@@ -256,6 +258,13 @@ struct Rounds {
     collect: Vec<(usize, Out)>,
 }
 
+/// A nearest-wins scatter's keys ([`Bind::Keys`]), handed by native code or held on an engine
+/// (engine, buffer, words).
+enum Keys {
+    Handed(Vec<u32>),
+    Held(usize, Buf, usize),
+}
+
 /// An input an iterated edge feeds: (node, input), its first value's slot and the slot fed.
 #[derive(Clone, Copy)]
 struct Fed {
@@ -275,6 +284,9 @@ pub struct Program {
     schedule: Vec<(usize, usize)>,
     /// The cycles run in rounds; their bodies are blocks of the schedule.
     rounds: Vec<Rounds>,
+    /// The keys of the nearest-wins scatters the rounds join, by slot, as the last run of its
+    /// writer handed them.
+    keys: HashMap<usize, Keys>,
     /// Open functions whose callable value a native caller reads, with the caller's engine;
     /// the others are only compiled into callers.
     native_open: HashMap<(usize, usize), usize>,
@@ -1166,6 +1178,7 @@ impl Program {
             engines,
             schedule: form.schedule,
             rounds,
+            keys: HashMap::new(),
             native_open,
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
             last: (0..slot_count).map(|_| Slot::default()).collect(),
@@ -1912,9 +1925,12 @@ impl Program {
     /// input fed takes its first value, then what its edge carried the round before, until no
     /// iterated edge carries items; each output read after the rounds joins every round's
     /// value (emitted items one after the other, unique scatters each index from the round
-    /// writing it), through its stored form; any other holds the last round's.
+    /// writing it, nearest-wins scatters the nearest by their keys, among equally near ones
+    /// the earlier round's), through its stored form; any other holds the last round's.
     fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>) {
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
+        // Per nearest-wins scatter: the values joined and the key each index holds.
+        let mut nearest: HashMap<usize, (Vec<u32>, Vec<u32>)> = HashMap::new();
         loop {
             self.run_span(span.clone());
             for c in 0..self.rounds[k].collect.len() {
@@ -1924,6 +1940,20 @@ impl Program {
                 let stored = self.plan.ports[slot].stored.expect("checked: a stored form");
                 let size = stored.words;
                 let words = (stored.upload)(self.slots[slot].native.as_ref().expect("brought"));
+                if let Out::Scatter(Combine::Nearest, _) = how {
+                    let mut keys = self.take_keys(slot);
+                    keys.resize(words.len() / size, 0);
+                    let (acc, best) = nearest.entry(slot).or_insert_with(|| (vec![0; words.len()], vec![0; keys.len()]));
+                    assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
+                    for (i, &k) in keys.iter().enumerate() {
+                        // Strictly nearer only: among equally near ones the earlier round's.
+                        if k > best[i] {
+                            best[i] = k;
+                            acc[i * size..(i + 1) * size].copy_from_slice(&words[i * size..(i + 1) * size]);
+                        }
+                    }
+                    continue;
+                }
                 match (how, joined.entry(slot)) {
                     (Out::Emit, entry) => entry.or_default().extend(words),
                     (_, std::collections::hash_map::Entry::Vacant(v)) => {
@@ -1951,10 +1981,26 @@ impl Program {
         for f in self.rounds[k].fed.clone() {
             self.plan.nodes[f.input.0].bound[f.input.1] = Some(f.first);
         }
+        joined.extend(nearest.into_iter().map(|(slot, (words, _))| (slot, words)));
         for (slot, words) in joined {
             // The joined value replaces every form of the last round's.
             self.slots[slot].held.clear();
             self.host_value(slot, words);
+        }
+    }
+
+    /// Whether the rounds ask for the keys of the nearest-wins scatter into `slot`.
+    fn keyed(&self, slot: usize) -> bool {
+        self.rounds.iter().any(|r| r.collect.iter().any(|&(s, how)| s == slot && matches!(how, Out::Scatter(Combine::Nearest, _))))
+    }
+
+    /// The keys the last run of `slot`'s writer handed, one per index of its grid.
+    fn take_keys(&mut self, slot: usize) -> Vec<u32> {
+        let (n, f) = self.plan.writer[&slot];
+        match self.keys.remove(&slot) {
+            Some(Keys::Handed(keys)) => keys,
+            Some(Keys::Held(e, buf, words)) => self.download(e, &buf, words),
+            None => panic!("{} handed no keys of its nearest-wins scatter, which rounds join", self.plan.name(n, f)),
         }
     }
 
@@ -2258,13 +2304,15 @@ impl Program {
             .into_iter()
             .filter_map(|(i, v)| Some((self.plan.nodes[n].bound[i]?, v)))
             .collect();
+        let wanted: Vec<bool> = binds.iter().map(|b| matches!(*b, Bind::Keys(s) if self.keyed(s))).collect();
         // Each node is bound once at most (a build binds what it needs once).
         let mut objects: Vec<Option<&mut Box<dyn DynNode>>> =
             self.dynamic.iter_mut().map(Some).collect();
         let mut group = Group {
             binds: binds
                 .iter()
-                .map(|b| match *b {
+                .enumerate()
+                .map(|(k, b)| match *b {
                     // Through the trait object, not the box: the node's own type.
                     Bind::State(m, _) => Bound::Node(crate::AsAny::as_any_mut(
                         &mut **objects[m].take().expect("a node bound once"),
@@ -2273,6 +2321,7 @@ impl Program {
                         fitted.iter().find(|x| x.0 == slot).map(|x| &x.1).or(self.slots[slot].native.as_ref()),
                     ),
                     Bind::Output(_) => Bound::Output(None),
+                    Bind::Keys(_) => Bound::Keys(wanted[k], None),
                     _ => Bound::Other,
                 })
                 .collect(),
@@ -2283,14 +2332,17 @@ impl Program {
         self.engines[e]
             .backend
             .call_built(&self.built[&(n, f, e)].0, &mut group);
-        let outs: Vec<(usize, Option<Value>)> = binds
-            .iter()
-            .zip(group.binds)
-            .filter_map(|(b, v)| match (b, v) {
-                (Bind::Output(slot), Bound::Output(v)) => Some((*slot, v)),
-                _ => None,
-            })
-            .collect();
+        let mut outs: Vec<(usize, Option<Value>)> = vec![];
+        for (b, v) in binds.iter().zip(group.binds) {
+            match (*b, v) {
+                (Bind::Output(slot), Bound::Output(v)) => outs.push((slot, v)),
+                (Bind::Keys(slot), Bound::Keys(true, keys)) => {
+                    let keys = keys.unwrap_or_else(|| panic!("{} did not hand the keys of its nearest-wins scatter", self.plan.name(n, f)));
+                    self.keys.insert(slot, Keys::Handed(keys));
+                }
+                _ => {}
+            }
+        }
         for (slot, v) in outs {
             let v = v.unwrap_or_else(|| panic!("{} did not write slot {slot}", self.plan.name(n, f)));
             self.slots[slot] = Slot { native: Some(v), ..Slot::default() };
@@ -2313,10 +2365,22 @@ impl Program {
             outputs: (0..node.slots.len()).map(|_| None).collect(),
             extent,
             rows,
+            keys_wanted: node.slots.iter().enumerate().map(|(p, &s)| {
+                matches!(node.decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
+                    Some(Write::Output { how: Out::Scatter(Combine::Nearest, _), .. })) && self.keyed(s)
+            }).collect(),
+            keys: (0..node.slots.len()).map(|_| None).collect(),
         };
         self.engines[e]
             .backend
             .call(self.dynamic[n].as_mut(), f, &mut io);
+        let wanted = std::mem::take(&mut io.keys_wanted);
+        for (p, keys) in std::mem::take(&mut io.keys).into_iter().enumerate() {
+            if wanted[p] {
+                let keys = keys.unwrap_or_else(|| panic!("{} did not hand the keys of its nearest-wins scatter `{}`", node.id, node.decl.outputs[p].name));
+                self.keys.insert(node.slots[p], Keys::Handed(keys));
+            }
+        }
         for (p, v) in io.outputs.into_iter().enumerate() {
             if let Some(v) = v {
                 assert!(
@@ -2798,6 +2862,13 @@ impl Program {
                         }
                     }
                 }
+                Bind::Keys(slot) if self.keyed(slot) => {
+                    let len = scattered.iter().find(|s| s.0 == slot).expect("a scatter's keys").1;
+                    let buf = self.engines[e].backend.alloc(len.max(1));
+                    self.keys.insert(slot, Keys::Held(e, buf.clone(), len));
+                    Some(buf)
+                }
+                Bind::Keys(_) => None,
                 Bind::Count(slot) => {
                     let buf = self.engines[e].backend.alloc(1);
                     let (_, items, room) = emitted
@@ -3542,14 +3613,11 @@ fn rounds_of(
                 let gap = match how {
                     // The last round's value is the one the slot holds.
                     Out::One => continue,
-                    Out::Emit | Out::Scatter(Combine::Unique, _) if plan.ports[slot].stored.is_some() => {
+                    Out::Emit | Out::Scatter(..) if plan.ports[slot].stored.is_some() => {
                         collect.push((slot, how));
                         continue;
                     }
-                    Out::Emit | Out::Scatter(Combine::Unique, _) => "joining its rounds needs a stored form".to_string(),
-                    Out::Scatter(Combine::Nearest, _) => {
-                        "joining a nearest-wins scatter's rounds needs each index's distance, which the system does not hold".to_string()
-                    }
+                    Out::Emit | Out::Scatter(..) => "joining its rounds needs a stored form".to_string(),
                     Out::Callable => "an open value".to_string(),
                 };
                 errors.push(invalid(

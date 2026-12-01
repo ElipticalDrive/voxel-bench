@@ -112,6 +112,9 @@ impl DynNode for Node {
             }
         }
         io.put::<field::Value<Hit>>(0, Arc::new(Field { values }));
+        if io.wants_keys(0) {
+            io.put_keys(0, &near.iter().map(|&t| t.is_finite().then_some(t)).collect::<Vec<_>>());
+        }
     }
 }
 

@@ -365,7 +365,10 @@ pub enum Out {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Combine {
     /// Each value comes with a distance; the nearest wins (ties: any of them). An index
-    /// nothing lands on holds what the function states as empty.
+    /// nothing lands on holds what the function states as empty. Where the system asks
+    /// ([`Io::wants_keys`], [`Group::wants_keys`]: the scatter is read after rounds it joins),
+    /// the function also hands it the distance that won at each index ([`Io::put_keys`]), as
+    /// the built code of every API does ([`crate::Bind::Keys`]).
     Nearest,
     /// Each index is written at most once (by one call, once); an index nothing lands on holds
     /// the empty value.
@@ -573,6 +576,10 @@ pub struct Io<'a> {
     /// Inputs read at its own index hold the whole grid (one element per index: an index past
     /// a value's end holds the empty element).
     pub rows: [u32; 2],
+    /// Per output, whether the system asks for its nearest-wins scatter's keys.
+    pub(crate) keys_wanted: Vec<bool>,
+    /// Per output, the keys handed.
+    pub(crate) keys: Vec<Option<Vec<u32>>>,
 }
 
 impl Io<'_> {
@@ -600,6 +607,21 @@ impl Io<'_> {
     pub fn put_value(&mut self, i: usize, value: Value) {
         self.outputs[i] = Some(value);
     }
+    /// Whether the system asks for the keys of output `i`, a nearest-wins scatter: then the
+    /// call must hand them ([`Io::put_keys`]), or it fails.
+    pub fn wants_keys(&self, i: usize) -> bool {
+        self.keys_wanted.get(i).copied().unwrap_or(false)
+    }
+    /// Hands the distance that won at each index of output `i`'s grid (`None` where nothing
+    /// landed; indices past the end none), when [`Io::wants_keys`].
+    pub fn put_keys(&mut self, i: usize, nearest: &[Option<f32>]) {
+        self.keys[i] = Some(keys_of(nearest));
+    }
+}
+
+/// The keys ([`crate::nearest_key`], 0 for none) of the distances that won.
+fn keys_of(nearest: &[Option<f32>]) -> Vec<u32> {
+    nearest.iter().map(|d| d.map_or(0, crate::nearest_key)).collect()
 }
 
 /// What code a native API built sees when it runs: what its bindings are bound to (by the
@@ -619,6 +641,8 @@ pub(crate) enum Bound<'a> {
     Node(&'a mut dyn Any),
     Input(Option<&'a Value>),
     Output(Option<Value>),
+    /// [`crate::Bind::Keys`]: whether asked for, and the keys handed.
+    Keys(bool, Option<Vec<u32>>),
     Other,
 }
 
@@ -657,6 +681,17 @@ impl<'a> Group<'a> {
         match &mut self.binds[k] {
             Bound::Output(v) => *v = Some(Box::new(value)),
             _ => panic!("binding {k} is not an output"),
+        }
+    }
+    /// Whether the system asks for the keys bound at `k` ([`crate::Bind::Keys`]).
+    pub fn wants_keys(&self, k: usize) -> bool {
+        matches!(self.binds[k], Bound::Keys(true, _))
+    }
+    /// Hands the keys bound at `k`, as [`Io::put_keys`].
+    pub fn put_keys(&mut self, k: usize, nearest: &[Option<f32>]) {
+        match &mut self.binds[k] {
+            Bound::Keys(_, v) => *v = Some(keys_of(nearest)),
+            _ => panic!("binding {k} is not keys"),
         }
     }
 }

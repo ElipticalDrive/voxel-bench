@@ -40,7 +40,9 @@
 //!   on one index the nearest is kept, among equally near ones that of the lowest item; an
 //!   index nothing lands on holds the element's zero value. The function runs three times per
 //!   call (keeping the nearest distance, then the lowest item, then writing), so it must be
-//!   pure and scatter the same values each time. From a function that declares it scatters
+//!   pure and scatter the same values each time. The nearest key per index is kept where the
+//!   system asks for it (`Bind::Keys`, `mr_core::nearest_key`), so rounds can join the
+//!   scatter. From a function that declares it scatters
 //!   there uniquely (each index written by at most one call, once), it writes the value at
 //!   once and `distance` is ignored (beside a nearest-wins scatter, in the last of its runs).
 //!   A function may scatter into several grids, each combined as it declares; beside a
@@ -123,7 +125,8 @@ struct Shader {
 }
 
 /// The bindings of a scatter: the output grid (with its element's words) and, with nearest
-/// wins, the two the back end fills itself: the nearest distance and the lowest item per index.
+/// wins, the nearest key (`Bind::Keys`: the system's buffer where it asks for them, else the
+/// back end's) and the lowest item per index (the back end's).
 #[derive(Clone, Copy)]
 struct Scatter {
     out: usize,
@@ -305,7 +308,13 @@ impl Backend for Wgsl {
             self.0.clear(out);
             if let Some(k) = s.nearest {
                 let len = held(binds[s.out].expect("the grid is bound")).words() / s.words;
-                fresh.extend(k.map(|k| (k, self.0.output(len))));
+                // Keys the system asks for are its own buffer, emptied here.
+                for k in k {
+                    match binds[k] {
+                        Some(b) => self.0.clear(buffer(b)),
+                        None => fresh.push((k, self.0.output(len))),
+                    }
+                }
             }
         }
         let Some(pass) = shader.pass else {
@@ -762,7 +771,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             );
             continue;
         }
-        let keys = bind(Bind::System, &mut binds);
+        let keys = bind(Bind::Keys(slot), &mut binds);
         let win = bind(Bind::System, &mut binds);
         scatters.push(Scatter { out, words, nearest: Some([keys, win]) });
         entry += &format!(
