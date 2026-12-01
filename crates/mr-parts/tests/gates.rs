@@ -11,8 +11,16 @@
 //! so. The iterated edge of discover.graph (on the CPU) and discover-gpu.graph gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
 //! frame takes at least each gate's latency once per round, a round's values crossing it, the
-//! empty one ending the rounds among them. The graph text names gates and their knobs; a knob a gate lacks is refused. Graphs are
-//! configured only by node ids; no component is named.
+//! empty one ending the rounds among them. The graph text names gates and their knobs; a knob a gate lacks is refused.
+//! Loss: the edge out of spine.graph's node `prim` led through a planted pass-through whose
+//! output is shown in its stored form: at loss 0 the plain frames; at loss 1 without resending
+//! the reader gets zeros of the value's length and the frame runs; at loss 0.5 with a seed the
+//! same holes every run, each piece's words either the plain run's or zeros, some of each;
+//! resending, the plain frames, later (at least three latencies a frame: pieces, notice, pieces
+//! again), the relays counting drops. Every edge of spine.graph gated at loss 0.3, in its frame
+//! and late, the world's asynchronous edge of spine-async.graph too, runs or fails contained;
+//! the iterated edge of discover.graph resending gives its plain frames. Graphs are configured
+//! only by node ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -20,7 +28,11 @@ use std::time::{Duration, Instant};
 
 use mr_parts::image::Image;
 use mr_core::graph::GateSpec;
-use mr_core::{Builds, Component, DynNode, EdgeHow, Graph, Io, Library, Options, Program, gate};
+use mr_core::graph::{End, NodeSpec};
+use mr_core::{
+    Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, Library, Options, Out, Port, Program, Read,
+    Role, Write, gate,
+};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [80, 50];
@@ -426,13 +438,16 @@ fn gates_are_written_on_edges() {
     assert!(
         report.contains("waiting=2")
             && report.contains("through gate latency=5 ms bandwidth=unlimited")
-            && report.contains("through gate latency=0 ms bandwidth=3 MB/s piece=500 bytes"),
+            && report.contains("through gate latency=0 ms bandwidth=3 MB/s piece=500 bytes loss=0 seed=0 resend=0"),
         "{report}"
     );
     for (bad, why) in [
         ("gate speed=3", "a gate has no knob `speed`"),
         ("gate latency=-1", "`latency` is milliseconds from 0"),
         ("gate piece=0.5", "`piece` is a whole number"),
+        ("gate loss=2", "`loss` is a share from 0 to 1"),
+        ("gate resend=0.5", "`resend` is 0 or 1"),
+        ("gate loss=1 resend=1", "never delivers"),
         ("fuse gate", "a gated edge is never fused"),
     ] {
         let g = Graph::parse(&text.replace(" async", &format!(" {bad}"))).unwrap();
@@ -456,4 +471,197 @@ fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, m
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()
+}
+
+/// The type the planted pass-through carries.
+static PASSED: Mutex<Option<Port>> = Mutex::new(None);
+
+/// A planted node reading its input whole and writing it again through the stored form.
+struct Pass;
+
+impl DynNode for Pass {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let stored = PASSED.lock().unwrap().clone().unwrap().stored.unwrap();
+        let words = (stored.upload)(io.value(0).expect("connected"));
+        io.put_value(0, (stored.download)(&words, None));
+    }
+}
+
+/// The planted pass-through of the type in [`PASSED`]: input `in`, output `out`.
+fn pass() -> Component {
+    let ty = PASSED.lock().unwrap().clone().expect("a type to pass");
+    let port = |name| Port { name, within: vec![], ..ty.clone() };
+    Component {
+        doc: "Passes its input on.",
+        inputs: vec![port("in")],
+        outputs: vec![port("out")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "pass",
+            domain: Domain::Once,
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+        }],
+        new: |_| Box::new(Pass),
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+/// spine.graph with the edge out of `prim` led through a planted pass-through (`pass`), its
+/// first part gated by `gates` and the pass-through's output shown as `crossed`; the library
+/// with the pass-through.
+fn through_pass(gates: Vec<GateSpec>) -> (Graph, Library) {
+    let mut lib = mr_parts::library();
+    let mut g = graph("spine.graph");
+    let k = g.edges.iter().position(|e| e.from.node == "prim").expect("an edge out of prim");
+    let from = g.edges[k].from.clone();
+    let spec = g.nodes.iter().find(|n| n.id == from.node).unwrap();
+    let ty = lib.component(&spec.component).unwrap().outputs.into_iter().find(|p| p.name == from.port).unwrap();
+    *PASSED.lock().unwrap() = Some(ty);
+    lib.components.push(("planted_pass", pass));
+    g.nodes.push(NodeSpec {
+        id: "pass".into(),
+        component: "planted_pass".into(),
+        knobs: vec![],
+        kernel: None,
+        api: None,
+        on: vec![],
+    });
+    let mut out = g.edges[k].clone();
+    out.from = End { node: "pass".into(), port: "out".into() };
+    g.edges[k].to = End { node: "pass".into(), port: "in".into() };
+    g.edges[k].gates = gates;
+    g.edges[k].fuse = None;
+    g.edges.push(out);
+    g.outputs.push(("crossed".into(), End { node: "pass".into(), port: "out".into() }));
+    (g, lib)
+}
+
+/// Each frame's words of the output `crossed`, the image's words, and the frame's time.
+fn crossed(p: &mut Program) -> Vec<(Vec<u32>, Vec<u32>, Duration)> {
+    (0..FRAMES)
+        .map(|_| {
+            let start = Instant::now();
+            let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            let t = start.elapsed();
+            let get = |want: bool| out.iter().find(|(n, ..)| (n == "crossed") == want).unwrap().1.clone();
+            (get(true), get(false), t)
+        })
+        .collect()
+}
+
+fn run_through(gates: Vec<GateSpec>) -> Vec<(Vec<u32>, Vec<u32>, Duration)> {
+    let (g, lib) = through_pass(gates);
+    crossed(&mut compile(&g, &lib).unwrap().unwrap())
+}
+
+#[test]
+fn a_lossy_gate_leaves_zeros_where_pieces_were_lost() {
+    let _serial = serial();
+    let plain = run_through(vec![]);
+    assert!(plain.iter().all(|(w, ..)| w.iter().any(|&x| x != 0)), "plain values hold something");
+    let same_as_plain = |got: &[(Vec<u32>, Vec<u32>, Duration)]| {
+        got.iter().zip(&plain).all(|(a, b)| a.0 == b.0 && a.1 == b.1)
+    };
+    // No loss: today's frames.
+    assert!(same_as_plain(&run_through(vec![gate(&[("loss", 0.0)])])), "loss 0");
+    // All lost: zeros of the value's length, and the frame runs on them.
+    let dropped = gate::dropped();
+    let all = run_through(vec![gate(&[("loss", 1.0)])]);
+    assert!(gate::dropped() > dropped, "nothing dropped");
+    for ((w, image, _), (pw, pimage, _)) in all.iter().zip(&plain) {
+        assert_eq!(w.len(), pw.len(), "the length travels");
+        assert!(w.iter().all(|&x| x == 0), "loss 1: not all zeros");
+        assert_ne!(image, pimage, "loss 1: the image as the plain one");
+    }
+    // Half lost, seeded: the same holes every run; each piece the plain run's or zeros.
+    let piece = 400;
+    let half = || run_through(vec![gate(&[("loss", 0.5), ("seed", 7.0), ("piece", piece as f64)])]);
+    let (one, two) = (half(), half());
+    assert!(one.iter().zip(&two).all(|(a, b)| a.0 == b.0 && a.1 == b.1), "holes differ between runs");
+    let (mut kept, mut lost) = (0, 0);
+    for ((w, ..), (pw, ..)) in one.iter().zip(&plain) {
+        assert_eq!(w.len(), pw.len());
+        for (got, want) in w.chunks(piece / 4).zip(pw.chunks(piece / 4)) {
+            if got.iter().all(|&x| x == 0) && want.iter().any(|&x| x != 0) {
+                lost += 1;
+            } else {
+                assert_eq!(got, want, "a piece neither arrived nor lost");
+                kept += 1;
+            }
+        }
+    }
+    assert!(kept > 0 && lost > 0, "pieces kept {kept}, lost {lost}");
+    println!("loss 0.5, seed 7: {kept} pieces kept, {lost} lost over {FRAMES} frames");
+    // Resending: complete, late.
+    let latency = 20.0;
+    let base = run_through(vec![gate(&[("latency", latency)])]);
+    let dropped = gate::dropped();
+    let resent = run_through(vec![gate(&[("latency", latency), ("loss", 0.5), ("resend", 1.0)])]);
+    assert!(gate::dropped() > dropped, "resending: nothing dropped");
+    assert!(same_as_plain(&resent), "resending: frames differ");
+    for (r, b) in resent.iter().zip(&base) {
+        assert!(r.2 >= Duration::from_secs_f64(3.0 * latency / 1e3), "resent in {:?}", r.2);
+        assert!(b.2 >= Duration::from_secs_f64(latency / 1e3), "without loss in {:?}", b.2);
+    }
+    let times = |v: &[(Vec<u32>, Vec<u32>, Duration)]| v.iter().map(|x| x.2).collect::<Vec<_>>();
+    println!("{latency} ms: without loss {:?}, resending at 0.5 {:?}", times(&base), times(&resent));
+}
+
+#[test]
+fn every_edge_at_loss_runs_or_fails_contained() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let lossy = || vec![gate(&[("loss", 0.3), ("seed", 3.0), ("piece", 64.0)])];
+    let g = graph("spine.graph");
+    let (mut ran, mut failed) = (0, vec![]);
+    for k in 0..g.edges.len() {
+        for late in [false, true] {
+            let edge = shown(&g.edges[k]);
+            let mut with = gated(&g, k, lossy());
+            with.edges[k].late |= late;
+            let mut p = match compile(&with, &lib).unwrap() {
+                Ok(p) => p,
+                Err(e) => {
+                    assert!(late || not_yet(&e), "{edge}: {e:?}");
+                    continue;
+                }
+            };
+            for _ in 0..FRAMES {
+                match frame(&mut p, SCREEN) {
+                    Ok(_) => ran += 1,
+                    Err(f) => {
+                        println!("{edge} (late {late}) at loss 0.3 failed, contained: {f}");
+                        failed.push(edge.clone());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    println!("spine at loss 0.3: {ran} frames ran; failed contained: {failed:?}");
+    assert!(ran > 0);
+    // The world's asynchronous edge: frames run while values arrive with holes.
+    let g = graph("spine-async.graph");
+    let k = g.edges.iter().position(|e| e.asynchronous).expect("an asynchronous edge");
+    let mut p = compile(&gated(&g, k, lossy()), &lib).unwrap().unwrap();
+    let start = Instant::now();
+    while arrived(&p) < 2 {
+        assert!(start.elapsed() < Duration::from_secs(60), "values stopped arriving");
+        if let Err(f) = frame(&mut p, SCREEN) {
+            println!("spine-async's world edge at loss 0.3 failed, contained: {f}");
+            break;
+        }
+    }
+    // The iterated edge, resending: its plain frames.
+    let g = graph("discover.graph");
+    let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
+    let want = frames(&mut compile(&g, &lib).unwrap().unwrap());
+    let resend = vec![gate(&[("loss", 0.5), ("resend", 1.0), ("piece", 64.0)])];
+    let mut p = compile(&gated(&g, k, resend), &lib).unwrap().unwrap();
+    assert!(same(&frames(&mut p), &want), "discover's iterated edge resending: frames differ");
 }

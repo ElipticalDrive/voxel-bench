@@ -12,9 +12,18 @@
 //! The connections are streams (TCP), not datagrams: over loopback, datagrams are dropped
 //! when a socket's buffer fills, which would be loss nobody asked for. Each piece is sent as
 //! one message saying which value it belongs to and where its bytes go, so the relay can later
-//! drop a piece as a lossy link would and the receiver knows which pieces of a value arrived.
-//! Loss itself is not built: what the bytes of a lost piece hold when the value is rebuilt is
-//! not stated yet.
+//! drop a piece as a lossy link would and the receiver knows which pieces of a value arrived;
+//! after a value's pieces its closing message says how many pieces and bytes it has. The
+//! relay drops a share of the pieces (knob `loss`), deciding each by a generator seeded by the
+//! knob `seed`, the value's number, the round it is sent in and its index, so the same pieces
+//! are lost every run; it never drops a closing message or a notice (the value's length
+//! travels reliably, as a header would). Without `resend` the receiver rebuilds the value with
+//! zeros where pieces are missing (a value none of whose pieces arrived is all zeros of its
+//! length) and hands it on: whatever the type's decoding makes of those bytes runs, and a
+//! decoding or a reader failing on them fails as any node does; nothing per type guards it.
+//! With `resend` the receiver sends the sender a notice of the missing pieces back through the
+//! relay (held back by the latency too) and the sender sends them again in a new round, until
+//! all arrived: the value complete, late.
 //!
 //! A gate stands in the compiled program as a node of the system's own on its edge (never
 //! fused away), its one function, once a frame, carrying the value across. Several gates on an
@@ -67,14 +76,40 @@ pub const KNOBS: &[KnobDecl] = &[
         doc: "the most bytes of a value one piece carries (a whole number from 1)",
         modes: &[],
     },
+    KnobDecl {
+        name: "loss",
+        default: 0.0,
+        doc: "the share of pieces the relay drops, from 0 to 1",
+        modes: &[],
+    },
+    KnobDecl {
+        name: "seed",
+        default: 0.0,
+        doc: "the seed of the generator deciding which pieces are dropped (a whole number from 0)",
+        modes: &[],
+    },
+    KnobDecl {
+        name: "resend",
+        default: 0.0,
+        doc: "1: a dropped piece is sent again on the receiver's notice, arriving late; 0: it leaves zeros",
+        modes: &[],
+    },
 ];
 
 /// Bytes every relay of this process has passed on, headers of the pieces included.
 static RELAYED: AtomicU64 = AtomicU64::new(0);
 
+/// Pieces every relay of this process has dropped.
+static DROPPED: AtomicU64 = AtomicU64::new(0);
+
 /// How many bytes the relays of all gates in this process have passed on so far.
 pub fn relayed() -> u64 {
     RELAYED.load(Ordering::SeqCst)
+}
+
+/// How many pieces the relays of all gates in this process have dropped so far.
+pub fn dropped() -> u64 {
+    DROPPED.load(Ordering::SeqCst)
 }
 
 /// A gate's knobs, as what it acts on.
@@ -84,6 +119,9 @@ struct Setting {
     /// `None`: unlimited.
     bytes_per_second: Option<f64>,
     piece: usize,
+    loss: f64,
+    seed: u64,
+    resend: bool,
 }
 
 impl Setting {
@@ -96,6 +134,7 @@ impl Setting {
         }
         let knob = |n| gate.knob(n).expect("declared");
         let (latency, bandwidth, piece) = (knob("latency"), knob("bandwidth"), knob("piece"));
+        let (loss, seed, resend) = (knob("loss"), knob("seed"), knob("resend"));
         if !(latency.is_finite() && latency >= 0.0) {
             return Err(format!("a gate's `latency` is milliseconds from 0, not {latency}"));
         }
@@ -107,10 +146,25 @@ impl Setting {
         if !(piece >= 1.0 && piece.fract() == 0.0 && piece <= u32::MAX as f64) {
             return Err(format!("a gate's `piece` is a whole number of bytes from 1, not {piece}"));
         }
+        if !(0.0..=1.0).contains(&loss) {
+            return Err(format!("a gate's `loss` is a share from 0 to 1, not {loss}"));
+        }
+        if !(seed >= 0.0 && seed.fract() == 0.0 && seed <= (1u64 << 53) as f64) {
+            return Err(format!("a gate's `seed` is a whole number from 0, not {seed}"));
+        }
+        if resend != 0.0 && resend != 1.0 {
+            return Err(format!("a gate's `resend` is 0 or 1, not {resend}"));
+        }
+        if resend == 1.0 && loss == 1.0 {
+            return Err("a gate resending with `loss=1` never delivers a value".into());
+        }
         Ok(Setting {
             latency: Duration::from_secs_f64(latency / 1e3),
             bytes_per_second: (bandwidth > 0.0).then_some(bandwidth * 1e6),
             piece: piece as usize,
+            loss,
+            seed: seed as u64,
+            resend: resend == 1.0,
         })
     }
 }
@@ -122,7 +176,7 @@ impl std::fmt::Display for Setting {
             Some(b) => write!(f, "{} MB/s", b / 1e6)?,
             None => write!(f, "unlimited")?,
         }
-        write!(f, " piece={} bytes", self.piece)
+        write!(f, " piece={} bytes loss={} seed={} resend={}", self.piece, self.loss, self.seed, u8::from(self.resend))
     }
 }
 
@@ -394,15 +448,27 @@ impl DynNode for Crossing {
     }
 }
 
-/// A sender and a receiver joined through a relay, each over a loopback connection of its own.
+/// A sender and a receiver joined through a relay, each over a loopback connection of its own;
+/// the receiver's notices go back to the sender through the relay over the same connections.
 struct Link {
     send: BufWriter<TcpStream>,
+    /// The sender's connection read: the receiver's notices, passed on by the relay.
+    notices: BufReader<TcpStream>,
     receive: BufReader<TcpStream>,
+    /// The receiver's connection written: its notices.
+    answer: BufWriter<TcpStream>,
     piece: usize,
+    resend: bool,
     /// How many values were sent: the number of the next.
     sent: u64,
     relay: Vec<JoinHandle<()>>,
 }
+
+/// A message carrying a piece of a value: kind, value no., round, index, count, total bytes,
+/// offset, bytes.
+const PIECE: u32 = 0;
+/// A message closing a value's round: kind, value no., round, count, total bytes.
+const END: u32 = 1;
 
 /// A connection made on loopback through `listener`, checked to come from `from`.
 fn connect(listener: &TcpListener) -> io::Result<(TcpStream, TcpStream)> {
@@ -417,64 +483,117 @@ fn connect(listener: &TcpListener) -> io::Result<(TcpStream, TcpStream)> {
     Ok((from, to))
 }
 
+fn thread(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name(name.into()).spawn(f)
+}
+
 impl Link {
     fn open(setting: Setting) -> io::Result<Link> {
         let relay_side = TcpListener::bind(("127.0.0.1", 0))?;
         let receiver_side = TcpListener::bind(("127.0.0.1", 0))?;
         let (send, inbound) = connect(&relay_side)?;
         let (outbound, receive) = connect(&receiver_side)?;
+        let (back_in, back_out) = (outbound.try_clone()?, inbound.try_clone()?);
+        let (notices, answer) = (send.try_clone()?, receive.try_clone()?);
         let (tell, held) = mpsc::channel();
-        let reader = std::thread::Builder::new()
-            .name("gate relay (in)".into())
-            .spawn(move || take_in(inbound, tell))?;
-        let writer = std::thread::Builder::new()
-            .name("gate relay (out)".into())
-            .spawn(move || pass_on(outbound, held, setting))?;
+        let relay = vec![
+            thread("gate relay (in)", move || take_in(inbound, tell, setting))?,
+            thread("gate relay (out)", move || pass_on(outbound, held, setting))?,
+            thread("gate relay (back)", move || pass_back(back_in, back_out, setting))?,
+        ];
         Ok(Link {
             send: BufWriter::new(send),
+            notices: BufReader::new(notices),
             receive: BufReader::new(receive),
+            answer: BufWriter::new(answer),
             piece: setting.piece,
+            resend: setting.resend,
             sent: 0,
-            relay: vec![reader, writer],
+            relay,
         })
     }
 
-    /// Sends `words` as pieces and waits until every piece of them arrived; the words rebuilt
-    /// from the bytes that did.
+    /// Sends `words` as pieces and receives what arrives of them, until the value's closing
+    /// message; with resending, the missing pieces asked for and sent again until all arrived.
+    /// The words rebuilt from the bytes that arrived, zeros where none did.
     fn cross(&mut self, words: &[u32]) -> io::Result<Vec<u32>> {
         let value = self.sent;
         self.sent += 1;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         let count = bytes.len().div_ceil(self.piece).max(1);
-        for (i, at) in (0..count).map(|i| (i, i * self.piece)) {
-            let piece = &bytes[at..(at + self.piece).min(bytes.len())];
+        let mut missing: Vec<u32> = (0..count as u32).collect();
+        // What the receiver knows of the value, from the messages that reached it: its count
+        // of pieces and bytes, the bytes, which pieces arrived.
+        let mut known: Option<(u32, u64)> = None;
+        let mut rebuilt = vec![];
+        let mut arrived = vec![];
+        for round in 0u32.. {
+            for &i in &missing {
+                let at = i as usize * self.piece;
+                let piece = &bytes[at..(at + self.piece).min(bytes.len())];
+                wire::Out::new()
+                    .u32(PIECE)
+                    .u64(value)
+                    .u32(round)
+                    .u32(i)
+                    .u32(count as u32)
+                    .u64(bytes.len() as u64)
+                    .u64(at as u64)
+                    .bytes(piece)
+                    .put(&mut self.send)?;
+            }
             wire::Out::new()
+                .u32(END)
                 .u64(value)
-                .u32(i as u32)
+                .u32(round)
                 .u32(count as u32)
                 .u64(bytes.len() as u64)
-                .u64(at as u64)
-                .bytes(piece)
                 .put(&mut self.send)?;
-        }
-        self.send.flush()?;
-        // Which pieces of the value arrived: all of them, until the relay can drop some.
-        let mut arrived = vec![false; count];
-        let mut rebuilt = vec![0u8; bytes.len()];
-        while arrived.contains(&false) {
-            let mut m = wire::In::receive(&mut self.receive)?;
-            let (of, i, n, total, at) = (m.u64()?, m.u32()?, m.u32()?, m.u64()?, m.u64()?);
-            let data = m.bytes()?;
-            if of < value {
-                continue; // a piece of a value given up on
+            self.send.flush()?;
+            // The receiver.
+            let strange = || io::Error::other("a message arrived that the sender did not send");
+            loop {
+                let mut m = wire::In::receive(&mut self.receive)?;
+                let (kind, of, r) = (m.u32()?, m.u64()?, m.u32()?);
+                if of < value {
+                    continue; // of a value given up on
+                }
+                let i = if kind == PIECE { Some(m.u32()?) } else { None };
+                let (n, total) = (m.u32()?, m.u64()?);
+                if of != value || r > round || *known.get_or_insert((n, total)) != (n, total) {
+                    return Err(strange());
+                }
+                if rebuilt.is_empty() && arrived.is_empty() {
+                    rebuilt = vec![0u8; usize::try_from(total).map_err(|_| strange())?];
+                    arrived = vec![false; n as usize];
+                }
+                match (kind, i) {
+                    (PIECE, Some(i)) => {
+                        let (at, data) = (m.u64()?, m.bytes()?);
+                        let end = usize::try_from(at).ok().and_then(|a| a.checked_add(data.len()));
+                        let Some(end) = end.filter(|&e| e <= rebuilt.len() && i < n) else {
+                            return Err(strange());
+                        };
+                        rebuilt[at as usize..end].copy_from_slice(&data);
+                        arrived[i as usize] = true;
+                    }
+                    (END, None) if r == round => break,
+                    (END, None) => {}
+                    _ => return Err(strange()),
+                }
             }
-            let fits = of == value && n as usize == count && total as usize == rebuilt.len();
-            let into = (at as usize).checked_add(data.len()).filter(|&end| end <= rebuilt.len());
-            let (true, Some(end)) = (fits && (i as usize) < count, into) else {
-                return Err(io::Error::other("a piece arrived that the sender did not send"));
-            };
-            rebuilt[at as usize..end].copy_from_slice(&data);
-            arrived[i as usize] = true;
+            let lost: Vec<u32> = (0..arrived.len() as u32).filter(|&i| !arrived[i as usize]).collect();
+            if lost.is_empty() || !self.resend {
+                break;
+            }
+            wire::Out::new().u64(value).u32(round).words(&lost).send(&mut self.answer)?;
+            // The sender, told.
+            let mut notice = wire::In::receive(&mut self.notices)?;
+            let (of, r, asked) = (notice.u64()?, notice.u32()?, notice.words()?);
+            if of != value || r != round || asked.iter().any(|&i| i as usize >= count) {
+                return Err(strange());
+            }
+            missing = asked;
         }
         Ok(rebuilt
             .as_chunks::<4>()
@@ -487,7 +606,7 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        // The relay ends when the sender's connection closes.
+        // The relay ends when the connections close.
         let _ = self.send.flush();
         let _ = self.send.get_ref().shutdown(Shutdown::Both);
         let _ = self.receive.get_ref().shutdown(Shutdown::Both);
@@ -497,50 +616,85 @@ impl Drop for Link {
     }
 }
 
-/// The relay's receiving side: each piece as it comes in, with when it came, whole (its
-/// length and bytes as sent), until the sender's connection closes.
-fn take_in(inbound: TcpStream, tell: mpsc::Sender<(Instant, Vec<u8>)>) {
+/// A number from 0 to 1, the same for the same seed, value, round and piece.
+fn chance(seed: u64, value: u64, round: u32, piece: u32) -> f64 {
+    let mix = |mut x: u64| {
+        // splitmix64's finalizer
+        x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    };
+    let x = [value, u64::from(round), u64::from(piece)].into_iter().fold(mix(seed), |h, v| mix(h ^ v));
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// The next message on a connection, whole (its length and bytes as sent); `None` once the
+/// connection closed.
+fn whole(from: &mut impl io::Read) -> Option<Vec<u8>> {
+    let mut len = [0; 8];
+    from.read_exact(&mut len).ok()?;
+    let n = u64::from_le_bytes(len);
+    let mut message = len.to_vec();
+    from.by_ref().take(n).read_to_end(&mut message).ok()?;
+    (message.len() as u64 == n + 8).then_some(message)
+}
+
+/// One message as the relay holds it: when it came, whether it is lost, its bytes as sent.
+type Held = (Instant, bool, Vec<u8>);
+
+/// The relay's receiving side: each message as it comes in, with when it came, whole (its
+/// length and bytes as sent), a piece decided lost or not, until the sender's connection
+/// closes.
+fn take_in(inbound: TcpStream, tell: mpsc::Sender<Held>, setting: Setting) {
     let mut inbound = BufReader::new(inbound);
     loop {
-        let mut len = [0; 8];
-        if inbound.read_exact(&mut len).is_err() {
+        let Some(piece) = whole(&mut inbound) else {
             return;
-        }
-        let n = u64::from_le_bytes(len);
-        let mut piece = len.to_vec();
-        if (&mut inbound).take(n).read_to_end(&mut piece).is_err() || piece.len() as u64 != n + 8 {
-            return;
-        }
-        if tell.send((Instant::now(), piece)).is_err() {
+        };
+        let word = |at: usize| piece.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+        let lost = match (word(8), piece.get(12..20), word(20), word(24)) {
+            (Some(PIECE), Some(value), Some(round), Some(i)) => {
+                let value = u64::from_le_bytes(value.try_into().unwrap());
+                chance(setting.seed, value, round, i) < setting.loss
+            }
+            _ => false,
+        };
+        if tell.send((Instant::now(), lost, piece)).is_err() {
             return;
         }
     }
 }
 
-/// The relay's sending side: each piece leaves once the link is free and it has gone through
-/// it at the bandwidth, and arrives after the latency more; the order kept.
-fn pass_on(outbound: TcpStream, held: mpsc::Receiver<(Instant, Vec<u8>)>, setting: Setting) {
+/// The relay's sending side: each message leaves once the link is free and it has gone through
+/// it at the bandwidth, and arrives after the latency more, the order kept; a lost piece takes
+/// its time on the link and is not passed on.
+fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting) {
     let mut outbound = BufWriter::new(outbound);
     let mut free = Instant::now();
     let mut next = held.recv().ok();
-    while let Some((came, piece)) = next {
+    while let Some((came, lost, piece)) = next {
         let start = came.max(free);
         free = match setting.bytes_per_second {
             Some(b) => start + Duration::from_secs_f64(piece.len() as f64 / b),
             None => start,
         };
-        let due = free + setting.latency;
-        let now = Instant::now();
-        if due > now {
-            if outbound.flush().is_err() {
+        if lost {
+            DROPPED.fetch_add(1, Ordering::SeqCst);
+        } else {
+            let due = free + setting.latency;
+            let now = Instant::now();
+            if due > now {
+                if outbound.flush().is_err() {
+                    return;
+                }
+                std::thread::sleep(due - now);
+            }
+            if outbound.write_all(&piece).is_err() {
                 return;
             }
-            std::thread::sleep(due - now);
+            RELAYED.fetch_add(piece.len() as u64, Ordering::SeqCst);
         }
-        if outbound.write_all(&piece).is_err() {
-            return;
-        }
-        RELAYED.fetch_add(piece.len() as u64, Ordering::SeqCst);
         next = match held.try_recv() {
             Ok(p) => Some(p),
             Err(mpsc::TryRecvError::Empty) => {
@@ -553,4 +707,19 @@ fn pass_on(outbound: TcpStream, held: mpsc::Receiver<(Instant, Vec<u8>)>, settin
         };
     }
     let _ = outbound.flush();
+}
+
+/// The relay's way back: each notice of the receiver held back by the latency and passed on to
+/// the sender (never dropped), until the receiver's connection closes.
+fn pass_back(from: TcpStream, to: TcpStream, setting: Setting) {
+    let (mut from, mut to) = (BufReader::new(from), to);
+    loop {
+        let Some(notice) = whole(&mut from) else {
+            return;
+        };
+        std::thread::sleep(setting.latency);
+        if to.write_all(&notice).is_err() {
+            return;
+        }
+    }
 }
