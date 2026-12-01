@@ -273,7 +273,7 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
     }
     p.set_knob("world", "edits", 3.0).unwrap();
     assert!(p.set_knob("world", "nothing", 1.0).is_err());
-    p.set_knob("cam", "x", 1.0).unwrap();
+    p.set_knob("cam", "fov", 50.0).unwrap();
     ARMED.store(true, Ordering::SeqCst);
     let start = Instant::now();
     let failure = loop {
@@ -289,7 +289,7 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
     assert!(failure.at.starts_with("world."), "{failure}");
     assert!(failure.reason.contains("injected crash"), "{failure}");
     assert_eq!(p.frame(SCREEN).unwrap_err(), failure);
-    assert!(p.set_knob("cam", "x", 2.0).is_err());
+    assert!(p.set_knob("cam", "fov", 40.0).is_err());
     // Compiled anew, it runs.
     let mut p = compile(&g, &lib).unwrap().unwrap();
     while arrived(&p) < 1 {
@@ -697,6 +697,7 @@ fn numbers(name: &'static str) -> Port {
         download: |w, _, _| Box::new(w.to_vec()),
         grid: None,
         measure: None,
+        fields: &[],
     })
 }
 

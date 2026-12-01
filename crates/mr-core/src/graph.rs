@@ -5,7 +5,9 @@
 //! # comment
 //! kernel k = dev
 //! kernel both = dev,dev1
-//! node cam = some_camera x=1 y=2.5
+//! input view : SomeType x=1 y=2.5
+//! node cam = some_camera fov=60
+//! edge view -> cam.pose
 //! node prim = primary in k
 //! node walk = some_walk in both api some_api on dev1
 //! edge cam.camera -> prim.camera
@@ -14,6 +16,15 @@
 //! edge walk.query -> prim.query gate latency=20 gate latency=5 bandwidth=12.5
 //! output image = shade.colour
 //! ```
+//!
+//! An input node (`input NAME : TYPE [field=value]...`) is the caller's way of talking to the
+//! renderer: a value of a stored type (named as [`crate::input::type_name`] says), set by
+//! whoever runs the program ([`crate::Program::set_input`]) and holding from the next frame
+//! until set again. Its one output, `NAME.value` (or just `NAME`), is bound by ordinary edges.
+//! Before it is set its value is what the text gives: the type's empty value (its stored form
+//! read from no words; a grid: zeros of the frame's size), each field given set in its first
+//! element ([`crate::Field`]). An input node nothing reads is dropped. An output node
+//! (`output NAME = A.out`) hands any stored value to the caller.
 //!
 //! A kernel is a domain of separate control living on one or more devices, named by the slots
 //! of the run's device configuration: `kernel NAME = DEVICE[,DEVICE...]`. A node without
@@ -137,20 +148,35 @@ impl EdgeSpec {
     }
 }
 
+/// An input node: its name, the name of its type and the fields its value is given with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputSpec {
+    pub name: String,
+    pub ty: String,
+    pub fields: Vec<(String, f64)>,
+}
+
+/// The name of an input node's one output.
+pub const INPUT_PORT: &str = "value";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Graph {
     /// Kernels by name, with their devices.
     pub kernels: Vec<(String, Vec<String>)>,
+    /// Input nodes, set by the program's caller.
+    pub inputs: Vec<InputSpec>,
     pub nodes: Vec<NodeSpec>,
     pub edges: Vec<EdgeSpec>,
     /// Named outputs of the system and the output ports they show.
     pub outputs: Vec<(String, End)>,
 }
 
+/// `node.port`; a bare name is an input node's output (see [`Graph::parse`]).
 fn end(s: &str, line: usize) -> Result<End, String> {
-    let (node, port) = s
-        .split_once('.')
-        .ok_or(format!("line {line}: `{s}` is not node.port"))?;
+    let (node, port) = s.split_once('.').unwrap_or((s, ""));
+    if node.is_empty() {
+        return Err(format!("line {line}: `{s}` is not node.port"));
+    }
     Ok(End {
         node: node.into(),
         port: port.into(),
@@ -184,6 +210,11 @@ impl Graph {
             }
             let words: Vec<&str> = l.split_whitespace().collect();
             match words.as_slice() {
+                ["input", name, ":", ty, rest @ ..] => g.inputs.push(InputSpec {
+                    name: name.to_string(),
+                    ty: ty.to_string(),
+                    fields: knobs(rest, line)?,
+                }),
                 ["kernel", name, "=", devices] => g.kernels.push((
                     name.to_string(),
                     devices.split(',').map(str::to_string).collect(),
@@ -251,9 +282,20 @@ impl Graph {
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [gate [knob=value]...]...` or `output NAME = A.out`"
+                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [gate [knob=value]...]...` or `output NAME = A.out`"
                     ));
                 }
+            }
+        }
+        // A bare name is an input node's output; anything else bare is not node.port.
+        let inputs: Vec<String> = g.inputs.iter().map(|i| i.name.clone()).collect();
+        let ends = g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).chain(g.outputs.iter_mut().map(|(_, e)| e));
+        for e in ends {
+            if e.port.is_empty() {
+                if !inputs.contains(&e.node) {
+                    return Err(format!("`{}` is not node.port, nor an input node", e.node));
+                }
+                e.port = INPUT_PORT.into();
             }
         }
         Ok(g)
@@ -264,6 +306,11 @@ impl Graph {
 impl std::fmt::Display for Graph {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let knobs = |f: &mut std::fmt::Formatter, ks: &[(String, f64)]| ks.iter().try_for_each(|(n, v)| write!(f, " {n}={v}"));
+        for i in &self.inputs {
+            write!(f, "input {} : {}", i.name, i.ty)?;
+            knobs(f, &i.fields)?;
+            writeln!(f)?;
+        }
         for (name, devices) in &self.kernels {
             writeln!(f, "kernel {name} = {}", devices.join(","))?;
         }

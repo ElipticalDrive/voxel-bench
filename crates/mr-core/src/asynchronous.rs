@@ -337,7 +337,7 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 
 /// Splits `graph` at its asynchronous edges (see the module's documentation); a graph with
 /// none is the frame's whole.
-pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate]) -> Result<Split, Vec<Invalid>> {
+pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Split, Vec<Invalid>> {
     let unsplit = || Split {
         frame: graph.clone(),
         arrivals: vec![],
@@ -388,9 +388,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate]) -> Result<Spli
             continue;
         };
         // A node of an unknown component is refused by the program it falls in.
-        let component = |n: &NodeSpec| match gates.iter().find(|g| g.node == n.id) {
-            Some(g) => Some(g.component(lib)),
-            None => lib.component(&n.component),
+        let component = |n: &NodeSpec| match (gates.iter().find(|g| g.node == n.id), inputs.iter().find(|i| i.node == n.id)) {
+            (Some(g), _) => Some(g.component(lib)),
+            (_, Some(i)) => Some(i.component(lib)),
+            _ => lib.component(&n.component),
         };
         let (Some(fc), Some(tc)) = (component(&graph.nodes[f]), component(&graph.nodes[t])) else {
             continue;
@@ -526,9 +527,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate]) -> Result<Spli
     let in_part = |e: &End| at(e).and_then(|n| part_of[n]);
     let mut frame = Graph {
         kernels: graph.kernels.clone(),
-        nodes: vec![],
-        edges: vec![],
         outputs: graph.outputs.clone(),
+        ..Graph::default()
     };
     let mut frame_arrivals = vec![];
     let mut parts: Vec<Part> = producers
@@ -554,6 +554,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate]) -> Result<Spli
         .collect();
     for (n, spec) in graph.nodes.iter().enumerate() {
         match part_of[n] {
+            Some(_) if inputs.iter().any(|i| i.node == spec.id) => errors.push(invalid(
+                &spec.id,
+                "not yet: an input node read by an asynchronous producer (only the frame's part reads inputs)",
+            )),
             Some(k) => parts[k].graph.nodes.push(spec.clone()),
             None => frame.nodes.push(spec.clone()),
         }
@@ -677,7 +681,7 @@ fn start(
         .name(name.clone())
         .spawn(move || {
             let compiled = catch_unwind(AssertUnwindSafe(|| {
-                Program::compile_unguarded(&graph, &lib, options, &arrivals, &gates)
+                Program::compile_unguarded(&graph, &lib, options, &arrivals, &gates, &[])
             }))
             .unwrap_or_else(|panic| {
                 Err(vec![invalid(

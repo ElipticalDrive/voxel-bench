@@ -1,10 +1,11 @@
 //! A minimal window to fly graphs in: one output at a time shown live, scaled to the window, and
 //! a pose flown by keys and mouse.
 //!
-//! The pose is the knobs `x y z` (eye) and `tx ty tz` (a point looked at) of one node per graph:
-//! the node named (after the size on the command line), or else the only node whose component
-//! has all six. They are set live ([`Program::set_knob`]) before each frame; nothing else
-//! about the node is known. Each graph runs in a renderer isolated by a thread of its own or a
+//! The pose is an eye and a point looked at, given to one input node per graph: the input named
+//! (after the size on the command line), or else the only input whose type an edge type offers
+//! to steer as a viewpoint ([`mr_parts::Viewpoint`], found by type). It is set as the input's
+//! value before each frame ([`mr_core::Program::set_input`]); nothing else about the graph is
+//! known. Each graph runs in a renderer isolated by a thread of its own or a
 //! worker process ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
 //! when its output is, the others going on. A failed one is asked nothing more until a key
@@ -16,7 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, Image, Isolated, Library, Reply, Screen, Shot};
+use mr_core::{Failure, Graph, Image, Isolated, Library, Reply, Screen, Shot, input};
+use mr_parts::Viewpoint;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -29,37 +31,31 @@ use winit::{
 /// A window's surface for drawing pixels.
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
-const POSE: [&str; 6] = ["x", "y", "z", "tx", "ty", "tz"];
-
 pub const KEYS: &str = "WASD move, Space/Q up and down, Shift faster, arrows or mouse drag look, \
                         Tab next output, R restart the shown graph's renderer, Esc quit";
 
 /// What a failure shown says to do about it.
 const RESTART: &str = "(R restarts it)";
 
-/// The node flown: the one named, or the only one with every pose knob.
-fn flown_node(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<String, String> {
-    if let Some(n) = named {
-        return Ok(n.to_string());
-    }
-    let posed: Vec<&str> = graph
-        .nodes
+/// The input flown and how its type is steered: the input named, or the only one whose type
+/// a viewpoint steers.
+fn flown_input(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<(String, Viewpoint), String> {
+    let all = mr_parts::viewpoints();
+    let steered: Vec<(String, Viewpoint)> = graph
+        .inputs
         .iter()
-        .filter(|n| {
-            lib.component(&n.component)
-                .is_some_and(|c| POSE.iter().all(|k| c.knobs.iter().any(|d| d.name == *k)))
+        .filter(|i| named.is_none_or(|n| n == i.name))
+        .filter_map(|i| {
+            let port = input::stored_type(lib, &i.ty).ok()?;
+            all.iter().find(|v| v.ty == port.ty).map(|v| (i.name.clone(), *v))
         })
-        .map(|n| n.id.as_str())
         .collect();
-    match posed[..] {
-        [one] => Ok(one.to_string()),
-        [] => Err(format!(
-            "no node has the knobs {POSE:?} to fly; name it after the size: fly GRAPH WxH NODE"
-        )),
-        _ => Err(format!(
-            "several nodes have the knobs {POSE:?} ({}); name it after the size: fly GRAPH WxH NODE",
-            posed.join(", ")
-        )),
+    let names: Vec<&str> = steered.iter().map(|(n, _)| n.as_str()).collect();
+    match (steered.len(), named) {
+        (1, _) => Ok(steered.into_iter().next().expect("one")),
+        (0, Some(n)) => Err(format!("no input node `{n}` of a type a viewpoint steers")),
+        (0, None) => Err("no input node of a type a viewpoint steers; name one after the size: fly GRAPH WxH INPUT".into()),
+        _ => Err(format!("several input nodes of types a viewpoint steers ({}); name one after the size: fly GRAPH WxH INPUT", names.join(", "))),
     }
 }
 
@@ -71,29 +67,16 @@ struct Pose {
 }
 
 impl Pose {
-    fn of(graph: &Graph, lib: &Library, node: &str) -> Result<Pose, String> {
-        let spec = graph
-            .nodes
-            .iter()
-            .find(|n| n.id == node)
-            .ok_or(format!("no node `{node}`"))?;
-        let decl = lib
-            .component(&spec.component)
-            .ok_or(format!("no component `{}`", spec.component))?;
-        let mut v = [0.0; 6];
-        for (i, k) in POSE.iter().enumerate() {
-            v[i] = spec
-                .knobs
-                .iter()
-                .find(|(n, _)| n == k)
-                .map(|(_, x)| *x)
-                .or(decl.knobs.iter().find(|d| d.name == *k).map(|d| d.default))
-                .ok_or(format!("`{node}` has no knob `{k}`"))?;
-        }
-        let d = [v[3] - v[0], v[4] - v[1], v[5] - v[2]];
+    /// The pose input `name` of `graph` has before it is set, steered by `steer`.
+    fn of(graph: &Graph, lib: &Library, name: &str, steer: &Viewpoint, screen: Screen) -> Result<Pose, String> {
+        let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
+        let port = input::stored_type(lib, &spec.ty)?;
+        let words = input::with_fields(&port, None, &spec.fields)?.unwrap_or_else(|| input::empty(&port, screen));
+        let (eye, target) = (steer.of)(&words);
+        let d = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
         let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
         Ok(Pose {
-            eye: [v[0], v[1], v[2]],
+            eye,
             yaw: d[2].atan2(d[0]),
             pitch: d[1].atan2(flat),
         })
@@ -104,17 +87,20 @@ impl Pose {
         [self.yaw.cos() * c, self.pitch.sin(), self.yaw.sin() * c]
     }
 
-    fn knobs(&self) -> [f64; 6] {
+    /// The eye and the point looked at.
+    fn look(&self) -> ([f64; 3], [f64; 3]) {
         let f = self.forward();
         let e = self.eye;
-        [e[0], e[1], e[2], e[0] + f[0], e[1] + f[1], e[2] + f[2]]
+        (e, [e[0] + f[0], e[1] + f[1], e[2] + f[2]])
     }
 }
 
-/// One graph flown: its renderer, the node posed, the frame asked for and the last given.
+/// One graph flown: its renderer, the input posed and how, the frame asked for and the last
+/// given.
 struct View {
     renderer: Box<dyn Isolated>,
-    node: String,
+    input: String,
+    steer: Viewpoint,
     asked: Option<Reply<Shot>>,
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
     restarting: Option<Reply<Vec<String>>>,
@@ -217,7 +203,7 @@ impl Viewer {
     /// Whether the shown view gave a new frame.
     fn collect(&mut self) -> bool {
         let (shown, _) = self.shown();
-        let (knobs, screen) = (self.pose.knobs(), self.screen);
+        let ((eye, target), screen) = (self.pose.look(), self.screen);
         let mut fresh = false;
         for (v, view) in self.views.iter_mut().enumerate() {
             if let Some(answer) = view.restarting.as_ref().and_then(Reply::ready) {
@@ -252,9 +238,8 @@ impl Viewer {
                 }
             }
             if view.asked.is_none() && view.restarting.is_none() && !view.failed {
-                let node = view.node.clone();
-                let knobs = POSE.iter().zip(knobs).map(|(k, v)| (node.clone(), k.to_string(), v));
-                view.asked = Some(view.renderer.shoot(knobs.collect(), Some(screen)));
+                let pose = (view.input.clone(), (view.steer.words)(eye, target));
+                view.asked = Some(view.renderer.shoot_with(vec![], vec![pose], Some(screen)));
             }
         }
         fresh
@@ -431,21 +416,22 @@ impl ApplicationHandler for Viewer {
     }
 }
 
-/// Opens a window flying each graph's renderer at `screen`, flying node `fly` or each graph's
-/// only posed node; returns when it is closed.
+/// Opens a window flying each graph's renderer at `screen`, flying input `fly` or each graph's
+/// only steered input; returns when it is closed.
 pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&str>) -> Result<(), String> {
     let lib = mr_parts::library();
     let mut views = vec![];
     let mut pose = None;
     for (graph, renderer) in flown {
-        let node =
-            flown_node(&graph, &lib, fly).map_err(|e| format!("{}: {e}", renderer.name()))?;
+        let (input, steer) =
+            flown_input(&graph, &lib, fly).map_err(|e| format!("{}: {e}", renderer.name()))?;
         if pose.is_none() {
-            pose = Some(Pose::of(&graph, &lib, &node)?);
+            pose = Some(Pose::of(&graph, &lib, &input, &steer, screen)?);
         }
         views.push(View {
             renderer,
-            node,
+            input,
+            steer,
             asked: None,
             restarting: None,
             outputs: vec![],

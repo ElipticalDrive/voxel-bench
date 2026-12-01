@@ -1,7 +1,9 @@
 # Faces drawn by the GPU's rasteriser, shading on the GPU too: the faces found on the CPU,
 # scattered into the screen there, nearest wins. Its reference is the spine's.
 kernel gpu = gpu
+input view : Pose
 node cam = pinhole_camera
+edge view -> cam.pose
 node world = test_world
 node exposed = exposed_faces
 node raster = hardware_face_raster in gpu

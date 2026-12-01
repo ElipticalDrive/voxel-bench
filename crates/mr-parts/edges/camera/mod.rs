@@ -1,7 +1,7 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
-use mr_core::{Port, Ray, Region, Screen, Vec3, math};
+use mr_core::{ApiType, Difference, Element, Port, Ray, Region, Screen, Vec3, math};
 
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left).
@@ -105,6 +105,39 @@ fn $self.breach(px: vec2<u32>, screen: vec2<u32>) -> u32 {
     return 0u;
 }
 ";
+
+/// One ray a camera gave, stored (for probes comparing cameras): origin, then direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample(pub Ray);
+
+impl Element for Sample {
+    const WORDS: usize = 6;
+    const TYPES: &'static [ApiType] = &[ApiType {
+        api: "wgsl",
+        name: "RaySample",
+        decls: "struct RaySample { ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32 }\n",
+    }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.extend(self.0.origin.iter().chain(&self.0.dir).map(|f| f.to_bits()));
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        let f = |i: usize| f32::from_bits(w[i]);
+        Sample(Ray { origin: [f(0), f(1), f(2)], dir: [f(3), f(4), f(5)] })
+    }
+    /// The origin and the direction, each in rounding steps (its furthest coordinate).
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        let far = |x: Vec3, y: Vec3| (0..3).map(|i| math::rounding_steps(x[i], y[i])).max().unwrap_or(0);
+        let mut out = vec![];
+        for (kind, x, y) in [("origin", a.0.origin, b.0.origin), ("direction", a.0.dir, b.0.dir)] {
+            if x.iter().zip(&y).any(|(p, q)| p.to_bits() != q.to_bits()) {
+                out.push(Difference { kind, steps: Some(far(x, y)) });
+            }
+        }
+        out
+    });
+}
 
 pub fn observers() -> Vec<mr_core::Observer> {
     vec![]

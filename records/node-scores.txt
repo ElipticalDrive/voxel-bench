@@ -20,8 +20,8 @@ hashed_cells vs cell_map (scalar on cpu)	volume.samples	12288/12288
 hashed_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.samples	12288/12288
 height_march vs height_walk (scalar on cpu)	query.hits	12157/12288	wrong cell=123	normal=8	t=8 largest 1 by 0,8
 height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	10055/12288	t=2110 largest 2 by 0,2103,7	wrong cell=123	normal=8
-pinhole_camera vs camera_contract (scalar on cpu)	breaches	12288/12288
-pinhole_camera vs camera_contract (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	breaches	12288/12288
+pinhole_camera vs pinhole_reference (scalar on cpu)	camera.rays	740/12288	direction=11548 largest 3162 by 0,5586,3736,1165,588,169,111,67,20,58,36,10,2
+pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	1031/12288	direction=11257 largest 4125 by 0,6453,3177,810,418,130,109,53,33,58,14,0,1,1
 primary vs pixel_rays (scalar on cpu)	hits	12288/12288
 primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	8075/12288	t=4213 largest 31 by 0,3500,695,13,2,3
 screen_tiles vs tiles_contract (scalar on cpu)	breaches	12/12

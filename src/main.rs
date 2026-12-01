@@ -17,7 +17,9 @@ const USAGE: &str = "usage:
   multirenderer show GRAPH                     the graph with how each edge compiled (fused or not,
                                                why) and what each build cost
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
-  multirenderer fly GRAPH... [WxH] [NODE]      a window showing the outputs live, flying NODE's pose
+  multirenderer fly GRAPH... [WxH] [INPUT]     a window showing the outputs live, flying the pose
+                                               of input node INPUT (default: the only input of a
+                                               type a viewpoint steers)
                                                (several graphs: each on a thread of its own, all
                                                flown together, Tab cycles through every output;
                                                R restarts the shown one: compiled anew, the
@@ -34,7 +36,12 @@ const USAGE: &str = "usage:
                                                their size (clear: removes them); they are kept
                                                under MR_BUILDS_LIMIT (bytes, or e.g. 500MB, 2GB;
                                                default 4GB), least recently used removed first
-  NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size)
+  NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size);
+                                               INPUT.FIELD=VALUE sets a field of an input node's
+                                               value
+  outputs                                      each output node shown by its type's observer is
+                                               saved or shown as an image; the others are named
+                                               as not shown
   --unfused (anywhere)                         compile with fusion off
   --wait-builds (anywhere)                     build fused code before the first frame (default:
                                                run at once unfused, fused code swapped in when built;
@@ -222,8 +229,12 @@ fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), String> {
         )
     })?;
     let mut program = program;
+    let inputs: Vec<String> = program.inputs().into_iter().map(|(name, _)| name).collect();
     for (node, knob, v) in knobs()? {
-        program.set_knob(&node, &knob, v)?;
+        match inputs.contains(&node) {
+            true => program.set_input_field(&node, &knob, v)?,
+            false => program.set_knob(&node, &knob, v)?,
+        }
     }
     Ok((graph, program))
 }
@@ -245,7 +256,19 @@ fn how(h: &EdgeHow) -> String {
 }
 
 fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
-    compile(path)?.1.frame(screen).map_err(|f| format!("{path}: {f}"))
+    let shown = compile(path)?.1.frame(screen).map_err(|f| format!("{path}: {f}"))?;
+    unshown(path, &shown);
+    Ok(shown)
+}
+
+/// Names the output nodes of the graph at `path` that no observer showed.
+fn unshown(path: &str, shown: &[(String, Image)]) {
+    let Ok(graph) = read(path).and_then(|t| Graph::parse(&t)) else {
+        return;
+    };
+    for (name, _) in graph.outputs.iter().filter(|(n, _)| !shown.iter().any(|(s, _)| s == n)) {
+        eprintln!("{path}: output `{name}` not shown: no observer of its type");
+    }
 }
 
 /// Says why fused code could not be built, if it could not (the program runs on unfused).
@@ -369,6 +392,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     Ok(outputs) => {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                        unshown(r.name(), &outputs);
                         saved(&dir, outputs)?;
                     }
                     Err(f) => {
@@ -407,6 +431,12 @@ fn run(args: &[String]) -> Result<(), String> {
                     }
                     None => println!("{line}"),
                 }
+            }
+            for (name, ty) in program.inputs() {
+                println!("# input node {name} : {ty}, set by the caller");
+            }
+            for (name, ty, shown) in program.outputs() {
+                println!("# output node {name} : {ty}, {}", if shown { "shown as an image" } else { "not shown: no observer of its type" });
             }
             program.finish_builds();
             builds(&program, "# ");

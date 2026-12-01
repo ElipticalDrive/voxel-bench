@@ -56,7 +56,7 @@ const WGSL: &str = "struct Face { cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, n
 /// A port carrying faces; stored, one `Face` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, grid: None, measure: None })
+    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, grid: None, measure: None, fields: &[] })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

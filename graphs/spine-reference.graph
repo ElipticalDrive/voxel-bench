@@ -1,5 +1,7 @@
 # The spine's reference: the same graph with the walk replaced by the brute-force reference walk.
+input view : Pose
 node cam = pinhole_camera
+edge view -> cam.pose
 node world = test_world
 node store = dense_grid
 node walk = brute_walk

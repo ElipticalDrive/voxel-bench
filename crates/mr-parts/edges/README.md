@@ -10,6 +10,11 @@ A stored form may state the type's own measure of difference between two element
 cell, rounding steps of a float) by which checks score techniques against references. Without
 one, elements are compared for equality only.
 
+A stored form may name fields (`Stored::fields`): the numbers a one-element value is given by in
+text, as an input node's value in a graph (`input NAME : TYPE x=1`) or on the command line. An
+edge type may also offer `pub fn viewpoints() -> Vec<crate::Viewpoint>`: how a fly window steers
+its values as an eye and a point looked at.
+
 An edge type may state regions of its values (`mr_core::Region`: a name and a test of a value,
 such as `camera::LEVEL`), which techniques accept and generators stay inside (`Port::within`);
 and its contract's test (a breach code per value, `mr_core::check::Breach`), which a `Contract`

@@ -1,6 +1,8 @@
 # Rasterised faces: the world's exposed faces scattered into the screen, nearest wins, then the
 # spine's shading. Its reference is the spine's.
+input view : Pose
 node cam = pinhole_camera
+edge view -> cam.pose
 node world = test_world
 node exposed = exposed_faces
 node raster = face_raster

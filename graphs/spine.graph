@@ -1,5 +1,7 @@
 # The spine: a camera and a world, one voxel storage, a walk, primary rays, shading.
+input view : Pose
 node cam = pinhole_camera
+edge view -> cam.pose
 node world = test_world
 node store = dense_grid
 node walk = dda

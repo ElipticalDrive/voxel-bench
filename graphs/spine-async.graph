@@ -1,6 +1,8 @@
 # The spine with its world streamed: the world source is a producer on a thread of its own,
 # each of its values (the world, then edits) reaching the storage in the frame it arrives.
+input view : Pose
 node cam = pinhole_camera
+edge view -> cam.pose
 node world = test_world edits=24
 node store = dense_grid
 node walk = dda

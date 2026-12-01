@@ -1,6 +1,7 @@
 //! Edges from the previous frame (`late`). Any one edge of a graph carrying a stored value,
 //! marked late, makes the graph show each frame what it showed the frame before (the world
-//! source changes cells every frame, nothing else changes): on the CPU, the GPU and across
+//! source changes cells every frame, nothing else changes; an input node's edge, whose value is the
+//! same every frame, shows the same frame): on the CPU, the GPU and across
 //! them, fused or not. The first frame, and the first after the screen changes, take the
 //! empty value of the type. An edge carrying an open value is refused ("not yet"). A cycle is
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
@@ -79,8 +80,11 @@ fn a_late_edge_carries_the_previous_frame() {
                 assert_eq!(shown.how, EdgeHow::Late, "{name}, {edge}");
                 carried += 1;
                 let got = frames(&mut p, SCREEN, FRAMES);
+                // An input node's value, never set here, is the same every frame: carried a
+                // frame late it changes nothing after the first.
+                let same = g.inputs.iter().any(|i| i.name == g.edges[k].from.node);
                 for i in 1..FRAMES {
-                    let equal = got[i].matching(&plain[i - 1]);
+                    let equal = got[i].matching(&plain[if same { i } else { i - 1 }]);
                     assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as the frame before", 100.0 * equal);
                 }
                 // The screen changed: the late input starts over empty, at the new size.

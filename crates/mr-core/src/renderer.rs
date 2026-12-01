@@ -31,6 +31,9 @@ use crate::{
 /// A knob to set: node, knob, value.
 pub type Knob = (String, String, f64);
 
+/// An input node's value to set: its name and the value in its type's stored form.
+pub type InputValue = (String, Vec<u32>);
+
 /// What one shot gives: the frame's outputs or why it failed (none when no frame was asked
 /// for), the knobs refused and why, the device waits the frame took.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +53,14 @@ pub trait Isolated {
     /// renderer's own failure if it has failed (or was never made), else the shot. Asking for
     /// no knobs and no frame tells whether it was made and, in the shot's outputs, whether its
     /// program has failed.
-    fn shoot(&self, knobs: Vec<Knob>, screen: Option<Screen>) -> Reply<Shot>;
+    fn shoot(&self, knobs: Vec<Knob>, screen: Option<Screen>) -> Reply<Shot> {
+        self.shoot_with(knobs, vec![], screen)
+    }
+
+    /// [`Isolated::shoot`], setting `inputs` after the knobs ([`Program::set_input`]); an input
+    /// refused is among the shot's refused. To a worker process the values cross in their
+    /// stored form. A restart starts the inputs again at what the graph gives.
+    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, screen: Option<Screen>) -> Reply<Shot>;
 
     /// Starts the renderer anew, after the work handed to it before, whether it failed or not:
     /// its program (and a thread or process that died) is dropped, the program is made again
@@ -63,11 +73,12 @@ pub trait Isolated {
 }
 
 /// The shot `shoot` asks for, taken on `program`.
-pub(crate) fn shoot(program: &mut Program, knobs: Vec<Knob>, screen: Option<Screen>) -> Shot {
-    let refused = knobs
+pub(crate) fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, screen: Option<Screen>) -> Shot {
+    let mut refused: Vec<String> = knobs
         .iter()
         .filter_map(|(node, knob, v)| program.set_knob(node, knob, *v).err())
         .collect();
+    refused.extend(inputs.into_iter().filter_map(|(name, words)| program.set_input(&name, words).err()));
     let outputs = match screen {
         Some(s) => program.frame(s),
         None => program.failure().map_or(Ok(vec![]), |f| Err(f.clone())),
@@ -281,8 +292,8 @@ impl Isolated for Renderer {
         &self.name
     }
 
-    fn shoot(&self, knobs: Vec<Knob>, screen: Option<Screen>) -> Reply<Shot> {
-        self.ask(move |p| shoot(p, knobs, screen))
+    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, screen: Option<Screen>) -> Reply<Shot> {
+        self.ask(move |p| shoot(p, knobs, inputs, screen))
     }
 
     /// On the renderer's thread, or on a new one if that died.

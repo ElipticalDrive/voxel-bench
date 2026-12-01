@@ -1,6 +1,8 @@
 # The whole spine in one GPU kernel: the world emitted, stored, walked and shaded on the device.
 kernel gpu = gpu
+input view : Pose
 node cam = pinhole_camera in gpu
+edge view -> cam.pose
 node world = test_world in gpu
 node store = dense_grid in gpu
 node walk = dda in gpu

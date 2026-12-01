@@ -68,6 +68,7 @@ fn stored(name: &'static str) -> Port {
         download,
         grid: Some(|s| (s.w * s.h) as usize),
         measure: None,
+        fields: &[],
     })
 }
 

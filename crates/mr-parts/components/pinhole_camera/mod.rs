@@ -1,52 +1,97 @@
-//! A pinhole camera at a position, looking at a target, with a vertical field of view. A source:
-//! its pose enters the system through its knobs.
+//! A pinhole camera at the pose it is given (an eye looking at a target), with a vertical field
+//! of view and a lens shift.
 use std::sync::Arc;
 
-use crate::edges::camera::{self, PINHOLE_WGSL, Pinhole};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Write};
+use crate::edges::{
+    camera::{self, PINHOLE_WGSL, Pinhole},
+    pose::{self, Pose},
+};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
-struct Node(Arc<Pinhole>);
+struct Node {
+    camera: Arc<Pinhole>,
+    fov: f32,
+    shift: f32,
+    version: u64,
+}
 
 impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        io.put::<camera::Value>(0, self.0.clone());
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            let p = io.input::<Pose>(0);
+            let aimed = Pinhole::looking(p.eye, p.target, self.fov, self.shift);
+            if aimed.words() != self.camera.words() {
+                self.camera = Arc::new(aimed);
+                self.version += 1;
+            }
+        } else {
+            io.put::<camera::Value>(0, self.camera.clone());
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.version
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        vec![self.0.words()]
+        vec![self.camera.words()]
     }
 }
 
 fn new(k: &Knobs) -> Box<dyn DynNode> {
-    let v = |a: &str, b: &str, c: &str| [k.get(a) as f32, k.get(b) as f32, k.get(c) as f32];
-    Box::new(Node(Arc::new(Pinhole::looking(v("x", "y", "z"), v("tx", "ty", "tz"), k.get("fov") as f32, k.get("shift") as f32))))
+    let (fov, shift) = (k.get("fov") as f32, k.get("shift") as f32);
+    let p = Pose::EMPTY;
+    Box::new(Node { camera: Arc::new(Pinhole::looking(p.eye, p.target, fov, shift)), fov, shift, version: 0 })
 }
+
+/// `aim` in WGSL: the pose made a camera as [`Pinhole::looking`] does, step by step the same;
+/// tan(fov / 2) and the shift stay as the node's words give them.
+const AIM_WGSL: &str = "
+fn $self.unit(v: vec3<f32>) -> vec3<f32> {
+    return v * (1.0 / sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+}
+fn $self.aim(pose: Pose) {
+    let eye = vec3<f32>(pose.x, pose.y, pose.z);
+    let forward = $self.unit(vec3<f32>(pose.tx, pose.ty, pose.tz) - eye);
+    let right = $self.unit(vec3<f32>(forward.y * 0.0 - forward.z * 1.0, forward.z * 0.0 - forward.x * 0.0, forward.x * 1.0 - forward.y * 0.0));
+    let up = vec3<f32>(right.y * forward.z - right.z * forward.y, right.z * forward.x - right.x * forward.z, right.x * forward.y - right.y * forward.x);
+    $self.p[0] = eye.x; $self.p[1] = eye.y; $self.p[2] = eye.z;
+    $self.p[3] = forward.x; $self.p[4] = forward.y; $self.p[5] = forward.z;
+    $self.p[6] = right.x; $self.p[7] = right.y; $self.p[8] = right.z;
+    $self.p[9] = up.x; $self.p[10] = up.y; $self.p[11] = up.z;
+}
+";
+
+static CODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{PINHOLE_WGSL}{AIM_WGSL}"));
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
-        doc: "A pinhole camera looking from (x, y, z) at (tx, ty, tz), its image shifted by `shift`; y is up.",
-        inputs: vec![],
+        doc: "A pinhole camera at the pose given, its image shifted by `shift`; y is up.",
+        inputs: vec![pose::port("pose")],
         outputs: vec![camera::port("camera")],
         knobs: vec![
-            knob("x", -10.0, "eye x"),
-            knob("y", 20.0, "eye y"),
-            knob("z", -10.0, "eye z"),
-            knob("tx", 16.0, "target x"),
-            knob("ty", 4.0, "target y"),
-            knob("tz", 16.0, "target z"),
             knob("fov", 60.0, "vertical field of view, degrees"),
             knob("shift", 0.0, "lens shift: the image moved up by this many half-heights (looking up or down with the eye kept level)"),
         ],
-        functions: vec![FnDecl {
-            name: "camera",
-            domain: Domain::Open,
-            reads: vec![],
-            writes: vec![Write::Output { port: 0, how: Out::Callable }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-        }],
+        functions: vec![
+            FnDecl {
+                name: "aim",
+                domain: Domain::Once,
+                reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+                writes: vec![Write::State],
+                pure: true,
+                apis: vec!["scalar", "wgsl"],
+            },
+            FnDecl {
+                name: "camera",
+                domain: Domain::Open,
+                reads: vec![Read::State],
+                writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                pure: true,
+                apis: vec!["scalar", "wgsl"],
+            },
+        ],
         new,
-        code: vec![("wgsl", PINHOLE_WGSL)],
+        code: vec![("wgsl", CODE.as_str())],
         role: mr_core::Role::Technique,
         known: mr_core::known::none,
     }

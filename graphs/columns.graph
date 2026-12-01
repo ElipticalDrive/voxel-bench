@@ -1,7 +1,9 @@
 # A column march: the world's top surface as a heightfield, marched once per screen column,
 # then the spine's shading. The camera is level, looking down by lens shift (exact). Its
 # reference: columns-reference.graph.
-node cam = pinhole_camera ty=20 shift=-0.8
+input view : Pose ty=20
+node cam = pinhole_camera shift=-0.8
+edge view -> cam.pose
 node world = test_world
 node surface = top_surface
 node march = column_march

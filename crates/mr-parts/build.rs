@@ -1,7 +1,8 @@
 //! Finds the library's parts: every directory under `components/`, `edges/` and `apis/` with a
 //! `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
 //! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; an edge
-//! type's has `pub fn observers() -> Vec<mr_core::Observer>` (often empty); an API's has
+//! type's has `pub fn observers() -> Vec<mr_core::Observer>` (often empty) and may have
+//! `pub fn viewpoints() -> Vec<crate::Viewpoint>`; an API's has
 //! `pub fn api() -> mr_core::ApiDecl`.
 use std::{env, fmt::Write as _, fs, path::Path};
 
@@ -13,6 +14,7 @@ fn main() {
     let mut components = String::new();
     let mut observers = String::new();
     let mut apis = String::new();
+    let mut viewpoints = String::new();
     for (dir, kind) in [
         ("edges", "EdgeType"),
         ("components", "Component"),
@@ -63,6 +65,9 @@ fn main() {
                 } else if dir == "apis" {
                     writeln!(apis, "            ({name:?}, apis::{name}::api()),").unwrap();
                 } else {
+                    if fs::read_to_string(&path).unwrap_or_default().contains("pub fn viewpoints()") {
+                        writeln!(viewpoints, "    all.extend(edges::{name}::viewpoints());").unwrap();
+                    }
                     writeln!(
                         observers,
                         "    observers.extend(edges::{name}::observers());"
@@ -79,6 +84,7 @@ fn main() {
         "/// The library the system uses: every component and API, and what every edge type offers.\npub fn library() -> mr_core::Library {{\n    let mut observers = vec![];\n{observers}    mr_core::Library {{\n        components: vec![\n{components}        ],\n        observers,\n        apis: vec![\n{apis}        ],\n    }}\n}}"
     )
     .unwrap();
+    writeln!(code, "/// Every way an edge type offers to steer its values as a viewpoint.\npub fn viewpoints() -> Vec<Viewpoint> {{\n    let mut all = vec![];\n{viewpoints}    all\n}}").unwrap();
     fs::write(
         Path::new(&env::var("OUT_DIR").unwrap()).join("parts.rs"),
         code,

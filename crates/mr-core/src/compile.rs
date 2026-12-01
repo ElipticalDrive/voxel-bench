@@ -305,6 +305,8 @@ pub struct Program {
     feeds: Vec<Feed>,
     /// The knobs set since compilation ([`Program::knobs_set`]).
     knobs_set: Vec<Knob>,
+    /// The library it was compiled with, for naming types.
+    lib: Library,
 }
 
 /// A program dropped while its fused form is being built waits for the build: a build left
@@ -622,14 +624,15 @@ impl Program {
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let gated = gate::expand(graph, lib, options.gates_async)?;
+            let (graph, inputs) = &crate::input::expand(graph, lib)?;
+            let gated = gate::expand(graph, lib, options.gates_async, inputs)?;
             let said = |mut errors: Vec<Invalid>| {
                 gated.rename(&mut errors);
                 errors
             };
-            let split = asynchronous::split(&gated.graph, lib, &gated.gates).map_err(said)?;
+            let split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs).map_err(said)?;
             let mut program =
-                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates)
+                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs)
                     .map_err(said)?;
             program.producers = split.start(lib, options, &gated.gates).map_err(said)?;
             for p in &program.producers {
@@ -650,6 +653,7 @@ impl Program {
         options: Options,
         arrivals: &[Arrival],
         gates: &[gate::Gate],
+        inputs: &[crate::input::Input],
     ) -> Result<Program, Vec<Invalid>> {
         let devices = Devices::of(lib);
         let mut errors = vec![];
@@ -695,9 +699,11 @@ impl Program {
             }
             let arrival = arrivals.iter().find(|a| a.node == spec.id);
             let gate = gates.iter().find(|g| g.node == spec.id);
+            let input = inputs.iter().find(|i| i.node == spec.id);
             let Some(decl) = arrival
                 .map(|a| a.component(lib))
                 .or_else(|| gate.map(|g| g.component(lib)))
+                .or_else(|| input.map(|i| i.component(lib)))
                 .or_else(|| lib.component(&spec.component))
             else {
                 errors.push(invalid(
@@ -776,9 +782,10 @@ impl Program {
                     )),
                 }
             }
-            dynamic.push(match (arrival, gate) {
-                (Some(a), _) => a.receiver(),
-                (_, Some(g)) => match g.crossing() {
+            dynamic.push(match (input, arrival, gate) {
+                (Some(i), _, _) => i.giver(),
+                (_, Some(a), _) => a.receiver(),
+                (_, _, Some(g)) => match g.crossing() {
                     Ok(node) => node,
                     Err(e) => {
                         errors.push(invalid(&spec.id, e));
@@ -1117,6 +1124,7 @@ impl Program {
             producers: vec![],
             feeds: asynchronous::feeds(arrivals),
             knobs_set: vec![],
+            lib: lib.clone(),
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
@@ -1768,6 +1776,52 @@ impl Program {
         self.knobs_set.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
         self.knobs_set.push((node.into(), knob.into(), value));
         Ok(())
+    }
+
+    /// Sets input node `name`'s value (in its type's stored form) from the next frame on, until
+    /// set again. Unlike a knob it remakes no node and builds nothing. Refused, with nothing
+    /// changed, when there is no such input (one nothing reads is dropped), when the words are
+    /// not whole elements of its type, or when the program has failed.
+    pub fn set_input(&mut self, name: &str, words: Vec<u32>) -> Result<(), String> {
+        if let Some(f) = &self.failed {
+            return Err(f.to_string());
+        }
+        self.giver(name)?.set(words)
+    }
+
+    /// Sets field `field` of input node `name`'s value (in its first element) to `value`, the
+    /// rest as it was ([`crate::Field`]); refused as [`Program::set_input`] is, or when the
+    /// type has no such field.
+    pub fn set_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
+        if let Some(f) = &self.failed {
+            return Err(f.to_string());
+        }
+        let giver = self.giver(name)?;
+        let words = crate::input::with_fields(&giver.port, giver.value.clone(), &[(field.to_string(), value)])?;
+        giver.set(words.expect("fields given"))
+    }
+
+    /// The output nodes: name, type ([`crate::input::type_name`]) and whether an observer of
+    /// the library shows it as an image ([`Program::frame`]).
+    pub fn outputs(&self) -> Vec<(String, String, bool)> {
+        self.outputs.iter().map(|(name, slot, show)| (name.clone(), crate::input::type_name(&self.lib, &self.plan.ports[*slot]), show.is_some())).collect()
+    }
+
+    /// The input nodes it reads: name and type ([`crate::input::type_name`]).
+    pub fn inputs(&self) -> Vec<(String, String)> {
+        let mut all = vec![];
+        for (n, d) in self.dynamic.iter().enumerate() {
+            if let Some(g) = d.as_any().downcast_ref::<crate::input::Giver>() {
+                all.push((self.plan.nodes[n].id.clone(), g.ty.clone()));
+            }
+        }
+        all
+    }
+
+    fn giver(&mut self, name: &str) -> Result<&mut crate::input::Giver, String> {
+        let n = self.plan.nodes.iter().position(|p| p.id == name);
+        n.and_then(|n| self.dynamic[n].as_any_mut().downcast_mut::<crate::input::Giver>())
+            .ok_or(format!("no input node `{name}`"))
     }
 
     /// The knobs [`Program::set_knob`] set since compilation, each once with its latest value,
@@ -3545,6 +3599,7 @@ mod tests {
             download,
             grid: None,
             measure: None,
+            fields: &[],
         })
     }
 

@@ -21,6 +21,8 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
     for &(node, knob, value) in knobs {
         if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
             n.knobs.push((knob.into(), value));
+        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node) {
+            i.fields.push((knob.into(), value));
         }
     }
     g
@@ -84,10 +86,10 @@ fn level_columns_of(name: &str) {
     let views: [&[(&str, &str, f64)]; 2] = [
         &[],
         &[
-            ("cam", "x", 30.0),
-            ("cam", "y", 2.5),
-            ("cam", "z", -6.0),
-            ("cam", "ty", 2.5),
+            ("view", "x", 30.0),
+            ("view", "y", 2.5),
+            ("view", "z", -6.0),
+            ("view", "ty", 2.5),
             ("cam", "shift", 0.2),
         ],
     ];
@@ -114,7 +116,7 @@ fn level_columns_of(name: &str) {
 /// A tilted camera projected on the GPU: the same image as on the CPU.
 #[test]
 fn tilted_camera_projected_on_the_gpu() {
-    let projected = [("cam", "ty", 4.0), ("cam", "shift", 0.0), ("march", "tilt", 1.0)];
+    let projected = [("view", "ty", 4.0), ("cam", "shift", 0.0), ("march", "tilt", 1.0)];
     let Some(s) = share_of("columns-gpu.graph", "columns.graph", &projected) else {
         return;
     };
@@ -126,7 +128,7 @@ fn tilted_camera_projected_on_the_gpu() {
 #[test]
 fn tilted_camera_projected_is_close() {
     let s = share(&[
-        ("cam", "ty", 4.0),
+        ("view", "ty", 4.0),
         ("cam", "shift", 0.0),
         ("march", "tilt", 1.0),
     ]);
@@ -147,7 +149,7 @@ fn tilted_camera_refused_when_exact() {
     for name in ["columns.graph", "columns-gpu.graph"] {
         let mut first = None;
         for options in [unfused, fused] {
-            let tilted = set(&graph(name), &[("cam", "ty", 4.0), ("cam", "shift", 0.0)]);
+            let tilted = set(&graph(name), &[("view", "ty", 4.0), ("cam", "shift", 0.0)]);
             let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options) {
                 Ok(p) => p,
                 Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {

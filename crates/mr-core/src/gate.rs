@@ -216,7 +216,7 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 /// `graph` with every gate a node of its own on its edge: `A.x -> B.y gate gate` becomes
 /// `A.x -> g1`, `g1 -> g2` (in this frame) and `g2 -> B.y` (the edge's own timing). With
 /// `force`, a gated in-frame edge into an input taking asynchronous edges becomes one.
-pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool) -> Result<Expanded, Vec<Invalid>> {
+pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate::input::Input]) -> Result<Expanded, Vec<Invalid>> {
     let mut out = Expanded {
         graph: Graph {
             edges: vec![],
@@ -228,7 +228,10 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool) -> Result<Expand
     let mut errors = vec![];
     let component = |end: &End| {
         let spec = graph.nodes.iter().find(|n| n.id == end.node)?;
-        lib.component(&spec.component)
+        match inputs.iter().find(|i| i.node == spec.id) {
+            Some(i) => Some(i.component(lib)),
+            None => lib.component(&spec.component),
+        }
     };
     for e in &graph.edges {
         // An edge whose ends are not known is refused when the graph compiles.

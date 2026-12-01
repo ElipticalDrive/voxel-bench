@@ -207,6 +207,47 @@ pub struct Stored {
     /// The type's own measure of difference between two elements; `None`: compared for
     /// equality only.
     pub measure: Option<Measure>,
+    /// The numbers a value of one element is given by in text, each one word of the element
+    /// ([`Field`]); empty: none (the value is given only whole, as words).
+    pub fields: &'static [Field],
+}
+
+/// One number of a stored type's element, named for text (an input node's value given in the
+/// graph or by its caller): the word it is, and how the number is written there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field {
+    pub name: &'static str,
+    pub word: usize,
+    pub number: Number,
+}
+
+/// How a number given in text is written as one word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Number {
+    /// The bits of an `f32`.
+    F32,
+    /// A whole number from 0.
+    U32,
+    /// A whole number, two's complement.
+    I32,
+}
+
+impl Field {
+    /// `value` as this field's word, or why it cannot be one.
+    pub fn word_of(&self, value: f64) -> Result<u32, String> {
+        let whole = |lo: f64, hi: f64| {
+            if value.fract() == 0.0 && (lo..=hi).contains(&value) {
+                Ok(())
+            } else {
+                Err(format!("field `{}`: {value} is not a whole number in {lo}..={hi}", self.name))
+            }
+        };
+        match self.number {
+            Number::F32 => Ok((value as f32).to_bits()),
+            Number::U32 => whole(0.0, u32::MAX as f64).map(|_| value as u32),
+            Number::I32 => whole(i32::MIN as f64, i32::MAX as f64).map(|_| value as i32 as u32),
+        }
+    }
 }
 
 impl Stored {

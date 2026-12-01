@@ -19,6 +19,8 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
     for &(node, knob, value) in knobs {
         if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
             n.knobs.push((knob.into(), value));
+        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node) {
+            i.fields.push((knob.into(), value));
         }
     }
     g
@@ -53,9 +55,9 @@ fn assert_equal(knobs: &[(&str, &str, f64)], count: usize) {
 fn discovery_matches_the_reference() {
     let views: [&[(&str, &str, f64)]; 3] = [
         &[],
-        &[("cam", "x", 40.0), ("cam", "y", 6.0), ("cam", "z", 45.0)],
+        &[("view", "x", 40.0), ("view", "y", 6.0), ("view", "z", 45.0)],
         // Looking away from the world: nothing in sight, no round after the first.
-        &[("cam", "tx", -100.0), ("cam", "ty", 20.0), ("cam", "tz", -100.0)],
+        &[("view", "tx", -100.0), ("view", "ty", 20.0), ("view", "tz", -100.0)],
     ];
     for view in views {
         for size in [1.0, 7.0, 64.0, 1000.0] {

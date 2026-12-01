@@ -30,7 +30,7 @@ use std::{
 use crate::{
     Image, Screen,
     compile::{Failure, Program},
-    renderer::{Isolated, Knob, Renderer, Reply, Shot, keep, lock},
+    renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot, keep, lock},
     wire::{In, Out},
 };
 
@@ -208,9 +208,9 @@ impl Isolated for Worker {
         &self.name
     }
 
-    fn shoot(&self, knobs: Vec<Knob>, screen: Option<Screen>) -> Reply<Shot> {
+    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, screen: Option<Screen>) -> Reply<Shot> {
         let (tell, answer) = channel();
-        let asked = asking(&knobs, screen);
+        let asked = asking(&knobs, &inputs, screen);
         self.hand(Box::new(move |link, from| {
             let _ = tell.send(ask(link, asked, &mut from.knobs));
         }));
@@ -227,7 +227,7 @@ impl Isolated for Worker {
         self.hand(Box::new(move |link, from| {
             kill(link);
             *link = connect(&mut from.command, &from.source);
-            let asked = asking(&from.knobs, None);
+            let asked = asking(&from.knobs, &[], None);
             // The outputs of a shot with no frame say whether the knobs failed the program.
             let restarted = ask(link, asked, &mut from.knobs)
                 .and_then(|shot| shot.outputs.map(|_| shot.refused));
@@ -258,21 +258,25 @@ fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
         .collect()
 }
 
-fn asking(knobs: &[Knob], screen: Option<Screen>) -> Out {
-    let m = knobs_out(Out::new(), knobs);
+fn asking(knobs: &[Knob], inputs: &[InputValue], screen: Option<Screen>) -> Out {
+    let mut m = knobs_out(Out::new(), knobs).u64(inputs.len() as u64);
+    for (name, words) in inputs {
+        m = m.str(name).words(words);
+    }
     match screen {
         Some(s) => m.u32(1).u32(s.w).u32(s.h),
         None => m.u32(0),
     }
 }
 
-fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Option<Screen>)> {
+fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, Option<Screen>)> {
     let knobs = knobs_in(m)?;
+    let inputs = (0..m.u64()?).map(|_| Ok((m.str()?, m.words()?))).collect::<io::Result<_>>()?;
     let screen = match m.u32()? {
         0 => None,
         _ => Some(Screen { w: m.u32()?, h: m.u32()? }),
     };
-    Ok((knobs, screen))
+    Ok((knobs, inputs, screen))
 }
 
 fn failed(m: Out, f: &Failure) -> Out {
@@ -354,11 +358,11 @@ pub fn serve(
     let renderer = Renderer::start("worker", move || make(&source));
     // A message that is not understood ends it: the caller is not what it expects.
     while let Ok(mut m) = In::receive(&mut stream) {
-        let Ok((knobs, screen)) = asked(&mut m) else {
+        let Ok((knobs, inputs, screen)) = asked(&mut m) else {
             break;
         };
         // The knobs first, and told before the frame is made: the process may die in it.
-        let knobbed = renderer.shoot(knobs, None).wait();
+        let knobbed = renderer.shoot_with(knobs, inputs, None).wait();
         let set = match &knobbed {
             Ok(_) => knobs_out(Out::new().u32(1), &renderer.knobs_set()),
             Err(_) => Out::new().u32(0),

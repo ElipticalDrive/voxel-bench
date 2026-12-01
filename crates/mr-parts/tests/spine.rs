@@ -44,8 +44,8 @@ fn frames_in(lib: &Library, g: &Graph, options: Options) -> Vec<Image> {
 /// The spine's views: the default camera and a low one looking across the floor.
 fn views(g: &Graph) -> Vec<Graph> {
     let mut low = g.clone();
-    let cam = low.nodes.iter_mut().find(|n| n.id == "cam").unwrap();
-    cam.knobs.extend([
+    let view = low.inputs.iter_mut().find(|i| i.name == "view").unwrap();
+    view.fields.extend([
         ("x".into(), 30.0),
         ("y".into(), 2.5),
         ("z".into(), -6.0),
@@ -558,7 +558,7 @@ fn knobs_change_live() {
         };
         p.frame(SCREEN).unwrap();
         for (k, v) in low {
-            p.set_knob("cam", k, v).unwrap();
+            p.set_input_field("view", k, v).unwrap();
         }
         let image = p
             .frame(SCREEN).unwrap()
@@ -637,9 +637,13 @@ fn fusion_off_and_on_agree() {
                 "{what}"
             );
             for f in 0..2 {
-                for (k, v) in &low.nodes.iter().find(|n| n.id == "cam").unwrap().knobs {
-                    p.set_knob("cam", k, *v).unwrap();
+                for (k, v) in &low.inputs.iter().find(|i| i.name == "view").unwrap().fields {
+                    p.set_input_field("view", k, *v).unwrap();
                 }
+                // A knob changed meanwhile, and back: built again with the value it ends at.
+                let knob = lib.component(&g.nodes.iter().find(|n| n.id == "cam").unwrap().component).unwrap().knobs[0].clone();
+                p.set_knob("cam", knob.name, knob.default + 1.0).unwrap();
+                p.set_knob("cam", knob.name, knob.default).unwrap();
                 if f == 1 {
                     p.finish_builds();
                     let swapped = if checks == 0 {

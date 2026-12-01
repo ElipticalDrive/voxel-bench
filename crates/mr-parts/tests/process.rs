@@ -346,7 +346,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect()
     };
     let first: Knob = ("world".into(), "edits".into(), 24.0);
-    let second: Knob = ("cam".into(), "x".into(), 3.0);
+    let second: Knob = ("cam".into(), "fov".into(), 50.0);
     let one = fresh(std::slice::from_ref(&first));
     let both = fresh(&[first.clone(), second.clone()]);
     assert_ne!(one[0], both[0], "the second knob does not show");

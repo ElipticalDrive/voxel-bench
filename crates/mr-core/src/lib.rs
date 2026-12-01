@@ -10,6 +10,7 @@ pub mod gate;
 pub mod graph;
 pub mod guard;
 pub mod image;
+pub mod input;
 pub mod known;
 pub mod math;
 pub mod model;
@@ -26,9 +27,9 @@ pub use image::Image;
 pub use math::{Ray, Rgb, Screen, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Combine, Component, Difference, Domain, DynNode, Element, FnDecl, Group, Io,
-    KnobDecl, Knobs, Library, Measure, Mode, Need, Observer, Out, Port, Read, Region, Role, Stored, Value, Within, Write, measure_of,
+    Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Observer, Out, Port, Read, Region, Role, Stored, Value, Within, Write, measure_of,
 };
-pub use renderer::{Isolated, Knob, Renderer, Reply, Shot};
+pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot};
 pub use worker::Worker;
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only

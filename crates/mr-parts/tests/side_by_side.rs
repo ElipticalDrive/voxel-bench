@@ -235,8 +235,8 @@ fn failing_spine() -> Result<Program, String> {
             for n in g.nodes.iter_mut().filter(|n| n.id == "cam") {
                 n.id = "eye".into();
             }
-            for e in g.edges.iter_mut().filter(|e| e.from.node == "cam") {
-                e.from.node = "eye".into();
+            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == "cam") {
+                end.node = "eye".into();
             }
         }
         _ => {}
@@ -281,7 +281,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let knobs: Vec<Knob> = vec![("world".into(), "edits".into(), 24.0), ("cam".into(), "x".into(), 3.0)];
+    let knobs: Vec<Knob> = vec![("world".into(), "edits".into(), 24.0), ("cam".into(), "fov".into(), 50.0)];
     let (expected, plain) = {
         let mut p = failing_spine().unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect();
@@ -302,7 +302,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         .wait()
         .unwrap();
     assert_eq!(shot.refused.len(), 1);
-    r.ask(|p| p.set_knob("cam", "x", 3.0)).wait().unwrap().unwrap();
+    r.ask(|p| p.set_knob("cam", "fov", 50.0)).wait().unwrap().unwrap();
     assert_eq!(frames(&r), expected);
 
     // A crash in a node: failed with the same failure until restarted.

@@ -1,6 +1,8 @@
 # The column march's reference: the reference walk over the voxel volume the same top surface
 # fills, with the same camera.
-node cam = pinhole_camera ty=20 shift=-0.8
+input view : Pose ty=20
+node cam = pinhole_camera shift=-0.8
+edge view -> cam.pose
 node world = test_world
 node surface = top_surface
 node walk = brute_walk

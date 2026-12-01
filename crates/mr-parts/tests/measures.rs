@@ -112,7 +112,7 @@ fn unmeasured_is_equality_only_and_missing_is_counted() {
     fn download(_: &[u32], _: Screen, _: Option<Value>) -> Value {
         Box::new(())
     }
-    let s = Stored { words: 2, types: &[], shared: None, upload, download, grid: None, measure: None };
+    let s = Stored { words: 2, types: &[], shared: None, upload, download, grid: None, measure: None, fields: &[] };
     let mut c = Compared::new("plain", &s);
     assert_eq!(c.add(&[1, 2, 3, 4, 5, 6], &[1, 2, 3, 5]), Some(1));
     println!("{c}");

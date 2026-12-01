@@ -1,0 +1,232 @@
+//! The boundary: input nodes set by the caller, output nodes handed to it. Names no part: a
+//! planted pass-through component is made for each stored type of the library; the graphs
+//! with a pose are read from `graphs/` and their input found by what the program says of it.
+use std::{
+    env,
+    process::{Command, Stdio},
+    sync::OnceLock,
+};
+
+use mr_core::{
+    Access, Builds, Component, Domain, DynNode, FnDecl, Graph, Io, Isolated, Library, Options, Out, Port, Program, Read,
+    Renderer, Role, Screen, Worker, Write, input, worker,
+};
+
+const SCREEN: Screen = Screen { w: 4, h: 3 };
+const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
+/// What a worker started by this test serves: a graph's text.
+const CHILD: &str = "MR_BOUNDARY_CHILD";
+
+fn graph(name: &str) -> Graph {
+    Graph::parse(&std::fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
+}
+
+/// Every stored type of the library, by name.
+fn types() -> &'static [(String, Port)] {
+    static TYPES: OnceLock<Vec<(String, Port)>> = OnceLock::new();
+    TYPES.get_or_init(|| input::stored_types(&mr_parts::library()))
+}
+
+/// A planted node reading its input whole and writing it again through the stored form.
+struct Pass(usize);
+
+impl DynNode for Pass {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let stored = types()[self.0].1.stored.unwrap();
+        let words = (stored.upload)(io.value(0).expect("connected"));
+        io.put_value(0, (stored.download)(&words, io.screen, None));
+    }
+}
+
+/// The planted pass-through of the `K`-th stored type: input `in`, output `out`.
+fn pass<const K: usize>() -> Component {
+    let port = |name| Port { name, ..types()[K].1.clone() };
+    Component {
+        doc: "Passes its input on.",
+        inputs: vec![port("in")],
+        outputs: vec![port("out")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "pass",
+            domain: Domain::Once,
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+        }],
+        new: |_| Box::new(Pass(K)),
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+const PASSES: [fn() -> Component; 16] = [
+    pass::<0>, pass::<1>, pass::<2>, pass::<3>, pass::<4>, pass::<5>, pass::<6>, pass::<7>,
+    pass::<8>, pass::<9>, pass::<10>, pass::<11>, pass::<12>, pass::<13>, pass::<14>, pass::<15>,
+];
+
+/// The library with a planted pass-through `pass_K` for each stored type.
+fn planted() -> Library {
+    assert!(types().len() <= PASSES.len(), "more stored types than planted passes");
+    let mut lib = mr_parts::library();
+    for (k, make) in PASSES.iter().enumerate().take(types().len()) {
+        lib.components.push((Box::leak(format!("pass_{k}").into_boxed_str()), *make));
+    }
+    lib
+}
+
+/// Words of a value of type `port` for a frame of `SCREEN`: three elements (a grid: the
+/// frame's), each word a small number by its place, `salt` choosing which.
+fn value(port: &Port, salt: u32) -> Vec<u32> {
+    let stored = port.stored.unwrap();
+    let n = stored.grid.map_or(3, |g| g(SCREEN)) * stored.words;
+    (0..n as u32).map(|i| (i * 7 + salt) % 5 + 1).collect()
+}
+
+/// The words of the one output of the frame `p` makes.
+fn output(p: &mut Program) -> Vec<u32> {
+    let mut out = p.frame_stored(SCREEN).unwrap();
+    assert_eq!(out.len(), 1);
+    out.remove(0).1
+}
+
+/// An input of each stored type, read by a planted node whose output is the graph's: unset it
+/// is the type's empty value; set by the caller, the next frame's output is it and holds; set
+/// again, the next frame changes. The output (of any stored type) is handed over as its stored
+/// words, shown as an image only where an observer of its type exists. A type with fields
+/// given in the text starts with them.
+#[test]
+fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
+    let lib = planted();
+    for (k, (name, port)) in types().iter().enumerate() {
+        let text = format!("input i : {name}\nnode p = pass_{k}\nedge i -> p.in\noutput o = p.out\n");
+        let mut p = Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(p.inputs(), vec![("i".to_string(), name.clone())], "{name}");
+        let shown = lib.observers.iter().any(|o| o.ty == port.ty);
+        assert_eq!(p.outputs(), vec![("o".to_string(), name.clone(), shown)], "{name}");
+        let empty = input::empty(port, SCREEN);
+        assert_eq!(output(&mut p), empty, "{name}: unset, the empty value");
+        let stored = port.stored.unwrap();
+        let canonical = |w: &[u32]| (stored.upload)(&(stored.download)(w, SCREEN, None));
+        let (a, b) = (value(port, 0), value(port, 3));
+        p.set_input("i", a.clone()).unwrap();
+        assert_eq!(output(&mut p), canonical(&a), "{name}: set, the next frame");
+        assert_eq!(output(&mut p), canonical(&a), "{name}: held");
+        p.set_input("i", b.clone()).unwrap();
+        assert_eq!(output(&mut p), canonical(&b), "{name}: set again");
+        if stored.words > 1 {
+            assert!(p.set_input("i", vec![0; stored.words + 1]).is_err(), "{name}: not whole elements");
+        }
+        assert!(p.set_input("nobody", a).is_err());
+        if let Some(f) = stored.fields.first() {
+            let given = format!("input i : {name} {}=3\nnode p = pass_{k}\nedge i.value -> p.in\noutput o = p.out\n", f.name);
+            let mut p = Program::compile(&Graph::parse(&given).unwrap(), &lib).unwrap();
+            let words = output(&mut p);
+            assert_eq!(words[f.word], f.word_of(3.0).unwrap(), "{name}: field given in the text");
+            p.set_input_field("i", f.name, 4.0).unwrap();
+            assert_eq!(output(&mut p)[f.word], f.word_of(4.0).unwrap(), "{name}: field set");
+        }
+    }
+}
+
+/// An input nothing reads is dropped; one bound to an input of another type is a type
+/// mismatch; one read by an output node directly hands its value over.
+#[test]
+fn unread_mismatched_and_shown_inputs() {
+    let lib = planted();
+    let (a, b) = (&types()[0].0, &types()[1].0);
+    let text = format!("input i : {a}\ninput unused : {b}\nnode p = pass_0\nedge i -> p.in\noutput o = p.out\n");
+    let mut p = Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap();
+    assert_eq!(p.inputs().len(), 1);
+    assert!(p.set_input("unused", vec![]).is_err());
+    let wrong = format!("input i : {b}\nnode p = pass_0\nedge i -> p.in\noutput o = p.out\n");
+    let errors = Program::compile(&Graph::parse(&wrong).unwrap(), &lib).err().expect("a mismatch compiled");
+    assert!(errors.iter().any(|e| e.reason.contains("mismatched types")), "{errors:?}");
+    let direct = format!("input i : {a}\noutput o = i\n");
+    let mut p = Program::compile(&Graph::parse(&direct).unwrap(), &lib).unwrap();
+    let words = value(&types()[0].1, 1);
+    p.set_input("i", words.clone()).unwrap();
+    let stored = types()[0].1.stored.unwrap();
+    assert_eq!(output(&mut p), (stored.upload)(&(stored.download)(&words, SCREEN, None)));
+    let unknown = "input i : NoSuchType\noutput o = i\n";
+    let errors = Program::compile(&Graph::parse(unknown).unwrap(), &lib).err().expect("an unknown type compiled");
+    assert!(errors.iter().any(|e| e.reason.contains("no stored type")), "{errors:?}");
+}
+
+/// The input of `g` (it has one) and the words of its value with its type's first field set
+/// to `v`, as the text would give it.
+fn moved(g: &Graph, lib: &Library, v: f64) -> (String, Vec<u32>) {
+    let [i] = &g.inputs[..] else { panic!("one input") };
+    let port = input::stored_type(lib, &i.ty).unwrap();
+    let f = port.stored.unwrap().fields[0];
+    (i.name.clone(), input::with_fields(&port, None, &[(f.name.to_string(), v)]).unwrap().unwrap())
+}
+
+/// The spine's pose given through its input by the caller equals the same pose given in the
+/// graph text, frame by frame; setting it builds nothing (fused code built before the first
+/// frame) and the next frame moves.
+#[test]
+fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
+    let lib = mr_parts::library();
+    let wait = Options { builds: Builds::Wait, ..Options::default() };
+    let g = graph("spine.graph");
+    let (name, words) = moved(&g, &lib, 3.0);
+    let mut text = g.clone();
+    let f = input::stored_type(&lib, &g.inputs[0].ty).unwrap().stored.unwrap().fields[0];
+    text.inputs[0].fields.push((f.name.into(), 3.0));
+    let mut given = Program::compile_with(&text, &lib, wait).unwrap();
+    let mut set = Program::compile_with(&g, &lib, wait).unwrap();
+    let before = set.builds().len();
+    let unmoved = set.frame(SCREEN).unwrap();
+    set.set_input(&name, words.clone()).unwrap();
+    for k in 0..3 {
+        let (a, b) = (given.frame(SCREEN).unwrap(), set.frame(SCREEN).unwrap());
+        assert_eq!(a, b, "frame {k}");
+        assert_ne!(b, unmoved, "frame {k}: the pose did not move");
+        set.set_input(&name, words.clone()).unwrap();
+    }
+    assert_eq!(set.builds().len(), before, "setting an input built something");
+}
+
+/// Serves a graph's text as a worker, when this test binary is run again as one.
+#[test]
+fn child() {
+    if env::var(CHILD).is_err() || !worker::asked_to_serve() {
+        return;
+    }
+    worker::serve(|text| {
+        let g = Graph::parse(text)?;
+        Program::compile(&g, &mr_parts::library()).map_err(|e| format!("{e:?}"))
+    })
+    .unwrap();
+}
+
+/// An input set on a renderer in a worker process (its value crossing in its stored form) and
+/// on one on a thread: equal frames, and the value shows.
+#[test]
+fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
+    let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let lib = mr_parts::library();
+    let (name, words) = moved(&Graph::parse(&text).unwrap(), &lib, 3.0);
+    let source = text.clone();
+    let thread = Renderer::start("thread", move || {
+        Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}"))
+    });
+    let mut command = Command::new(env::current_exe().unwrap());
+    command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
+    let process = Worker::start("process", command, &text);
+    let unmoved = thread.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs.unwrap();
+    let _ = process.shoot(vec![], Some(SCREEN)).wait().unwrap();
+    for k in 0..3 {
+        let inputs = if k == 0 { vec![(name.clone(), words.clone())] } else { vec![] };
+        let a = thread.shoot_with(vec![], inputs.clone(), Some(SCREEN)).wait().unwrap();
+        let b = process.shoot_with(vec![], inputs, Some(SCREEN)).wait().unwrap();
+        assert!(a.refused.is_empty() && b.refused.is_empty(), "{:?} {:?}", a.refused, b.refused);
+        let (a, b) = (a.outputs.unwrap(), b.outputs.unwrap());
+        assert_eq!(a, b, "frame {k}");
+        assert_ne!(a, unmoved, "frame {k}: the pose did not move");
+    }
+    let refused = thread.shoot_with(vec![], vec![("nobody".into(), vec![])], None).wait().unwrap();
+    assert_eq!(refused.refused.len(), 1);
+}

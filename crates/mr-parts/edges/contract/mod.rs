@@ -19,6 +19,7 @@ pub fn port(name: &'static str) -> Port {
         download,
         grid: None,
         measure: mr_core::measure_of::<Breach>(),
+        fields: &[],
     })
 }
 
