@@ -1,12 +1,15 @@
 //! Asynchronous edges (`async`), streaming from a source. Every edge of a graph marked
 //! asynchronous in turn: one into an input that does not declare it takes one is refused as a
-//! mismatch of types, one the system cannot run yet is refused saying so, and the world
+//! mismatch of types, one the system cannot run yet is refused saying so, one whose source is
+//! joined to the graph's outputs gives the frames of the same edge marked late, and the world
 //! source's edge streams: its producer runs on a thread of its own, and each frame shows the
 //! world as the plain graph showed it after as many of the source's values as have arrived
 //! (each value in one frame), an empty world before the first; on the CPU, the GPU and across.
 //! A slow producer never holds the frame up; a producer that crashes fails the program, naming
-//! its node; a knob of a producer's node is changed on its thread; a producer joined to the
-//! graph's outputs is refused.
+//! its node; a knob of a producer's node is changed on its thread. A source joined to the
+//! graph's outputs is produced by the frame: each frame's input is the value the source made
+//! in the frame before, the empty value in the first, as over the same edge marked late, a
+//! change of the frame's size too.
 //!
 //! A producer takes asynchronous edges as the frame does: with a planted node `relay` between
 //! the world source and its reader (taking what the reader takes, giving what the source gives),
@@ -14,8 +17,12 @@
 //! streams, the relay's producer reading the world's: each frame shows the world as the plain
 //! graph did after some number of the source's values, never fewer than before and never more
 //! than have arrived, an empty world before the first. The world's producer crashing fails the
-//! program naming its node, through the relay's; its knob reaches it; a cycle of producers
-//! through asynchronous edges only is refused saying so.
+//! program naming its node, through the relay's; its knob reaches it; the relay reading itself
+//! runs. A cycle of two planted producers `tick` and a tick feeding itself run without
+//! hanging: each run of a producer takes the oldest value of the other not yet taken, the
+//! empty value in its first, each value once, oldest first; with no frame taking, the
+//! producer the frame reads finishes as many as may wait and stops, and so does the other.
+//! An input node read by a producer: the value the caller sets reaches every later run.
 //!
 //! How many finished values may wait on an edge is its knob `waiting`: with no frame taking
 //! them, the producer finishes exactly that many (one by default) and waits, and any number
@@ -52,6 +59,25 @@ const NAMES: [&str; 7] = [
 
 /// An asynchronous edge as it comes out unless it says otherwise.
 const ONE_WAITS: EdgeHow = EdgeHow::Asynchronous { waiting: Some(1) };
+
+/// Whether `node` is joined to the outputs of `g` by edges that are not asynchronous.
+fn framed(g: &Graph, node: &str) -> bool {
+    let (mut seen, mut next) = (vec![node.to_string()], vec![node.to_string()]);
+    while let Some(n) = next.pop() {
+        if g.outputs.iter().any(|(_, e)| e.node == n) {
+            return true;
+        }
+        for e in g.edges.iter().filter(|e| !e.asynchronous) {
+            for (a, b) in [(&e.from.node, &e.to.node), (&e.to.node, &e.from.node)] {
+                if *a == n && !seen.contains(b) {
+                    seen.push(b.clone());
+                    next.push(b.clone());
+                }
+            }
+        }
+    }
+    false
+}
 
 /// The tests share the slowed node's state: one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -137,7 +163,15 @@ fn an_asynchronous_edge_streams_from_its_producer() {
             let mut late = g.clone();
             late.edges[k].late = true;
             late.edges[k].fuse = None;
-            let empty = image(&mut compile(&late, &lib).unwrap().unwrap());
+            let mut late = compile(&late, &lib).unwrap().unwrap();
+            if framed(&with, &with.edges[k].from.node) {
+                for f in 0..VALUES {
+                    assert!(image(&mut p).rgb == image(&mut late).rgb, "{name}, {edge}: frame {f} not the late edge's");
+                }
+                println!("{name}, {edge}: produced by the frame, as the edge marked late");
+                continue;
+            }
+            let empty = image(&mut late);
             let (mut frames, mut waited) = (0, 0);
             let start = Instant::now();
             while arrived(&p) < VALUES {
@@ -296,21 +330,48 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
 }
 
 #[test]
-fn a_producer_joined_to_the_outputs_is_refused() {
+fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
     let _serial = serial();
+    // The world, shown too, and read asynchronously: the frames of the edge marked late.
+    let lib = mr_parts::library();
     let mut g = graph("spine.graph");
     let k = g.edges.iter().position(|e| e.from.node == "world").unwrap();
-    g.edges[k].asynchronous = true;
     g.outputs.push(("world".into(), g.edges[k].from.clone()));
-    let e = compile(&g, &mr_parts::library())
-        .unwrap()
-        .err()
-        .expect("refused");
-    assert!(
-        e.iter()
-            .any(|e| e.reason.contains("joined to the graph's outputs")),
-        "{e:?}"
-    );
+    let (mut with, mut late) = (g.clone(), g);
+    with.edges[k].asynchronous = true;
+    late.edges[k].late = true;
+    let mut p = compile(&with, &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+    let mut late = compile(&late, &lib).unwrap().unwrap();
+    for f in 0..VALUES {
+        assert!(image(&mut p).rgb == image(&mut late).rgb, "frame {f}");
+    }
+    // A planted source: each frame's input is the value of the frame before, kept across a
+    // change of the frame's size, as over the late edge.
+    let text = |timing: &str| {
+        format!(
+            "node src = number\nnode f = note log=0\noutput s = src.out\noutput f = f.out\n\
+             edge src.out -> f.in {timing}\n"
+        )
+    };
+    let mut lib = mr_parts::library();
+    lib.components.extend([("number", number as fn() -> Component), ("note", note)]);
+    let other = [40, 30];
+    let sizes = [SCREEN, SCREEN, SCREEN, other, other, SCREEN];
+    let mut logs = vec![];
+    for timing in ["async", "late"] {
+        *LOGS.lock().unwrap() = vec![vec![]];
+        let mut p = compile(&Graph::parse(&text(timing)).unwrap(), &lib).unwrap().unwrap();
+        if timing == "async" {
+            assert_eq!(p.edges()[0].how, ONE_WAITS);
+        }
+        for s in sizes {
+            frame_stored(&mut p, s).unwrap_or_else(|f| panic!("{f}"));
+        }
+        logs.push(LOGS.lock().unwrap()[0].clone());
+    }
+    let none: Vec<u32> = vec![];
+    assert_eq!(logs[0], [none, vec![1], vec![2], vec![3], vec![4], vec![5]], "async");
+    assert_eq!(logs[0], logs[1], "as over the late edge");
 }
 
 /// The planted relay's ports: what it takes, what it gives and how it writes it; the native
@@ -460,6 +521,13 @@ fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
                     let e = p.edges().iter().find(|e| e.edge == edge).unwrap();
                     assert_eq!(e.how, ONE_WAITS, "{name}, {edge}");
                 }
+                if [a, b].iter().any(|&k| framed(&with, &with.edges[k].from.node)) {
+                    // Produced by the frame (late): shown in the test of single edges.
+                    for _ in 0..VALUES {
+                        image(&mut p);
+                    }
+                    continue;
+                }
                 // The source's values the frame shows: never fewer than before, never more
                 // than the relay took.
                 let (mut shows, mut frames) = (0, 0);
@@ -542,7 +610,7 @@ fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
 }
 
 #[test]
-fn a_cycle_of_producers_through_asynchronous_edges_only_is_refused() {
+fn a_producer_reading_itself_runs() {
     let _serial = serial();
     let mut lib = mr_parts::library();
     let (mut g, world, [to_relay, _]) = relayed(&graph("spine.graph"), &mut lib);
@@ -551,11 +619,10 @@ fn a_cycle_of_producers_through_asynchronous_edges_only_is_refused() {
     for e in &mut g.edges {
         e.asynchronous = e.from.node == "relay";
     }
-    let e = compile(&g, &lib).unwrap().err().expect("refused");
-    assert!(
-        e.iter().any(|e| e.reason.starts_with("not yet: a cycle of producers")),
-        "{e:?}"
-    );
+    let mut p = compile(&g, &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+    for _ in 0..VALUES {
+        image(&mut p);
+    }
 }
 
 /// Waits until `runs` is `want`, then sees that it stays so.
@@ -936,4 +1003,142 @@ fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, m
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()
+}
+
+/// Logs what it takes; gives `base` plus the number of its runs.
+struct Tick {
+    log: usize,
+    base: u32,
+    runs: u32,
+}
+
+impl DynNode for Tick {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        LOGS.lock().unwrap()[self.log].push(io.input::<Vec<u32>>(0).clone());
+        self.runs += 1;
+        io.put(0, vec![self.base + self.runs]);
+    }
+}
+
+fn tick() -> Component {
+    let knob = |name| KnobDecl { name, default: 0.0, doc: "", modes: &[] };
+    once(
+        vec![numbers("in").asynchronous()],
+        numbers("out"),
+        vec![knob("log"), knob("base")],
+        |k| Box::new(Tick { log: k.get("log") as usize, base: k.get("base") as u32, runs: 0 }),
+    )
+}
+
+/// `text` compiled with the planted nodes, `logs` logs made.
+fn planted(text: &str, logs: usize) -> Program {
+    let mut lib = mr_parts::library();
+    lib.components.extend([("number", number as fn() -> Component), ("note", note), ("tick", tick)]);
+    *LOGS.lock().unwrap() = vec![vec![]; logs];
+    compile(&Graph::parse(text).unwrap(), &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// What log `log` got in each run that got something: each one number, `base` + 1, + 2, ...
+fn each_once_in_order(log: usize, base: u32, what: &str) -> usize {
+    let got = LOGS.lock().unwrap()[log].clone();
+    let values: Vec<u32> = got.iter().filter(|v| !v.is_empty()).map(|v| {
+        assert_eq!(v.len(), 1, "{what}: {got:?}");
+        v[0]
+    }).collect();
+    assert!(values.iter().copied().eq(base + 1..=base + values.len() as u32), "{what}: {got:?}");
+    values.len()
+}
+
+/// Whether log `log` stays as long for a while.
+fn stays(log: usize) -> usize {
+    let before = logged(log);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(logged(log), before, "log {log} went on");
+    before
+}
+
+#[test]
+fn a_cycle_of_producers_runs_each_taking_the_others_values_once() {
+    let _serial = serial();
+    for waiting in [1, 3] {
+        let mut p = planted(&format!(
+            "node a = tick base=100 log=0\nnode b = tick base=200 log=1\nnode f = note log=2\n\
+             edge a.out -> b.in async waiting={waiting}\nedge b.out -> a.in async waiting={waiting}\n\
+             edge a.out -> f.in async waiting={waiting}\noutput f = f.out\n"
+        ), 3);
+        let start = Instant::now();
+        while each_once_in_order(0, 200, "a") < 10 || each_once_in_order(1, 100, "b") < 10 {
+            assert!(start.elapsed() < Duration::from_secs(60), "{waiting}: the cycle stopped");
+            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        }
+        for log in [0, 1] {
+            assert_eq!(LOGS.lock().unwrap()[log][0], Vec::<u32>::new(), "the first run reads empty");
+        }
+        // No frame taking: a finishes as many as may wait for the frame, and both stop.
+        let taken = each_once_in_order(2, 100, "f");
+        runs_stop_at_with(|| logged(0) as u64, || (taken + waiting) as u64, "a");
+        let b = stays(1);
+        assert!(b <= logged(0) + waiting + 1, "{waiting}: b ran {b} times, a {}", logged(0));
+        // Taken again, they go on.
+        let before = each_once_in_order(1, 100, "b");
+        while each_once_in_order(1, 100, "b") < before + 5 {
+            assert!(start.elapsed() < Duration::from_secs(60), "{waiting}: the cycle stopped");
+            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        }
+        each_once_in_order(0, 200, "a");
+        println!("waiting={waiting}: a took {}, b {}, the frame {} values, each once in order",
+            each_once_in_order(0, 200, "a"), each_once_in_order(1, 100, "b"), each_once_in_order(2, 100, "f"));
+    }
+}
+
+#[test]
+fn a_producer_feeding_itself_takes_each_of_its_values_in_its_next_run() {
+    let _serial = serial();
+    let mut p = planted(
+        "node s = tick base=300 log=0\nnode f = note log=1\n\
+         edge s.out -> s.in async\nedge s.out -> f.in async\noutput f = f.out\n",
+        2,
+    );
+    let start = Instant::now();
+    while logged(0) < 10 {
+        assert!(start.elapsed() < Duration::from_secs(60), "the producer stopped");
+        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    }
+    let got = LOGS.lock().unwrap()[0].clone();
+    assert!(got[0].is_empty(), "{got:?}");
+    assert!(got[1..].iter().enumerate().all(|(k, v)| *v == [301 + k as u32]), "{got:?}");
+    each_once_in_order(1, 300, "f");
+    // No frame taking: it stops as many runs ahead as may wait.
+    let taken = each_once_in_order(1, 300, "f");
+    runs_stop_at_with(|| logged(0) as u64, || taken as u64 + 1, "s");
+}
+
+#[test]
+fn an_input_read_by_a_producer_reaches_its_later_runs() {
+    let _serial = serial();
+    let mut p = planted(
+        "input k : Vec<u32>\nnode q = note log=0\nnode f = note log=1\n\
+         edge k -> q.in\nedge q.out -> f.in async\noutput f = f.out\n",
+        2,
+    );
+    assert_eq!(p.inputs(), [("k".to_string(), "Vec<u32>".to_string())]);
+    let frames = |p: &mut Program, n: usize| {
+        for _ in 0..n {
+            frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    frames(&mut p, 5);
+    assert!(LOGS.lock().unwrap()[0].iter().all(Vec::is_empty), "unset: empty");
+    p.set_input("k", vec![7, 8]).unwrap();
+    let from = logged(0);
+    let start = Instant::now();
+    while !LOGS.lock().unwrap()[1].contains(&vec![7, 8]) {
+        assert!(start.elapsed() < Duration::from_secs(30), "the value never reached the frame");
+        frames(&mut p, 1);
+    }
+    frames(&mut p, 5);
+    let got = LOGS.lock().unwrap()[0].clone();
+    assert!(got.len() > from && got[from..].iter().all(|v| *v == [7, 8]), "from run {from}: {got:?}");
+    assert!(p.set_input("nobody", vec![]).is_err());
 }

@@ -656,7 +656,7 @@ impl Program {
             let mut program =
                 Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs)
                     .map_err(said)?;
-            program.producers = split.start(lib, options, &gated.gates).map_err(said)?;
+            program.producers = split.start(lib, options, &gated.gates, inputs).map_err(said)?;
             for p in &program.producers {
                 program.edges.extend(p.edges.iter().cloned());
             }
@@ -886,7 +886,9 @@ impl Program {
                 }
             } else if nodes[to.0].bound[to.1].is_some() {
                 errors.push(invalid(&at, format!("{} is already bound", edge.to)));
-            } else if edge.late {
+            } else if edge.late
+                || (edge.asynchronous && !arrivals.iter().any(|a| a.node == edge.from.node))
+            {
                 let open = nodes[from.0].decl.functions.iter().any(|f| {
                     f.writes.contains(&Write::Output { port: from.1, how: Out::Callable })
                 });
@@ -1915,6 +1917,9 @@ impl Program {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
+        if let Some(p) = self.producers.iter().find(|p| p.has(name)) {
+            return p.set_input(name, words);
+        }
         self.giver(name)?.set(words)
     }
 
@@ -1924,6 +1929,9 @@ impl Program {
     pub fn set_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
+        }
+        if let Some(p) = self.producers.iter().find(|p| p.has(name)) {
+            return p.set_input_field(name, field, value);
         }
         let giver = self.giver(name)?;
         let words = crate::input::with_fields(&giver.port, giver.value.clone(), &[(field.to_string(), value)])?;
@@ -1943,6 +1951,7 @@ impl Program {
                 all.push((self.plan.nodes[n].id.clone(), g.ty.clone()));
             }
         }
+        all.extend(self.producers.iter().flat_map(|p| p.inputs.iter().cloned()));
         all
     }
 
