@@ -12,6 +12,12 @@
 //! marked `fuse`: compiled fused and built by the scalar API, every output they write equal to
 //! the graph's with the edges marked `apart`, a planted mismatch caught, a swap check passing.
 //! The grid reader and its writer also in wgsl on the GPU: fused, equal to apart and the CPU.
+//!
+//! Drawn functions (the raster form, on the hardware rasteriser), over stored items and over
+//! items counted on the device: a unique scatter beside state and items emitted beyond the
+//! first room, and a nearest-wins scatter beside a unique one, equal the CPU's over two
+//! frames; values at the function's own index are refused (the form runs per covered pixel),
+//! and state beside a nearest-wins scatter as not yet.
 use std::sync::OnceLock;
 
 use mr_core::{
@@ -399,6 +405,180 @@ fn spread_cpu() -> Component {
     )
 }
 
+/// Items over `a`, each emitted on: items counted where they were emitted.
+struct Hand;
+
+impl DynNode for Hand {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let a = io.input::<Vec<u32>>(0).clone();
+        io.put(0, a);
+    }
+}
+
+const HAND: &str = "
+fn $self.hand(i: u32, count: u32, screen: vec2<u32>, a: u32) { $emit.v(a); }
+";
+
+fn hand() -> Component {
+    let f = decl("hand", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn)], vec![out(0, Out::Emit)]);
+    component(vec![list("a")], vec![list("v")], vec![f], |_| Box::new(Hand), HAND)
+}
+
+/// The pixels (row by row) an item of value `v` covers: one or two of its own row of the
+/// screen's 2-pixel blocks, none from the 96th value on.
+fn covered(v: u32, screen: Screen) -> Vec<u32> {
+    if v >= 96 {
+        return vec![];
+    }
+    (0..1 + (v & 1)).map(|d| (v / 8) * screen.w + (v % 8) * 2 + d).collect()
+}
+
+const COVER: &str = "
+fn $self.draw_cover(i: u32, count: u32, screen: vec2<u32>, v: u32) -> vec4<u32> {
+    if (v >= 96u) { return vec4<u32>(0u); }
+    let x = (v % 8u) * 2u;
+    return vec4<u32>(x, v / 8u, x + 1u + (v & 1u), v / 8u + 1u);
+}
+";
+
+/// Drawn over items `v`, `b` read at any index. At each covered pixel k: `u[k]` = 100 v +
+/// b[k % |b|] + base (unique), 2k and 2k + 1 emitted into `odd`, and in the state the pixels
+/// counted and v added. Once: `total` = 1000 sum + pixels.
+struct Drawn {
+    base: u32,
+    pixels: u32,
+    sum: u32,
+}
+
+impl DynNode for Drawn {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        if function == 1 {
+            io.put(2, vec![1000 * self.sum + self.pixels]);
+            return;
+        }
+        let v: &Vec<u32> = io.input(0);
+        let b: &Vec<u32> = io.input(1);
+        let mut u = vec![0; (io.screen.w * io.screen.h) as usize];
+        let mut odd = vec![];
+        for &v in v {
+            for k in covered(v, io.screen) {
+                u[k as usize] = 100 * v + b[k as usize % b.len()] + self.base;
+                odd.extend([2 * k, 2 * k + 1]);
+                self.pixels += 1;
+                self.sum += v;
+            }
+        }
+        io.put(0, u);
+        io.put(1, odd);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.base, self.pixels, self.sum]]
+    }
+}
+
+const DRAWN: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.state: array<atomic<u32>>;
+fn $self.draw_at(i: u32, count: u32, screen: vec2<u32>, v: u32, px: vec2<u32>) {
+    let k = px.y * screen.x + px.x;
+    $scatter.u(k, 0.0, 100u * v + $any.b(k % $count.b) + atomicLoad(&$self.state[0]));
+    $emit.odd(2u * k);
+    $emit.odd(2u * k + 1u);
+    atomicAdd(&$self.state[1], 1u);
+    atomicAdd(&$self.state[2], v);
+}
+fn $self.total() -> u32 {
+    return 1000u * atomicLoad(&$self.state[2]) + atomicLoad(&$self.state[1]);
+}
+";
+
+/// `COVER` followed by `at`, as code that lives as long as the program.
+fn raster(at: &'static str) -> &'static str {
+    Box::leak(format!("{COVER}{at}").into_boxed_str())
+}
+
+fn drawn() -> Component {
+    component(
+        vec![list("v"), list("b")],
+        vec![list("u"), list("odd"), list("total")],
+        vec![
+            decl(
+                "draw",
+                Domain::Items { input: 0 },
+                vec![at(0, Access::AtOwn), at(1, Access::AtAny), Read::State],
+                vec![out(0, Out::Scatter(Combine::Unique)), Write::State, out(1, Out::Emit)],
+            ),
+            decl("total", Domain::Once, vec![Read::State], vec![out(2, Out::One)]),
+        ],
+        |_| Box::new(Drawn { base: 5, pixels: 0, sum: 0 }),
+        raster(DRAWN),
+    )
+}
+
+/// Drawn over items `v`. At each covered pixel k: `u[k]` = v + 1 (unique), and into
+/// `near[k / 4]` the value v + 1 at distance v, nearest wins.
+struct Near;
+
+impl DynNode for Near {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let count = (io.screen.w * io.screen.h) as usize;
+        let (mut u, mut near) = (vec![0; count], vec![0; count]);
+        let mut best = vec![u32::MAX; count];
+        for &v in v {
+            for k in covered(v, io.screen) {
+                u[k as usize] = v + 1;
+                let j = k as usize / 4;
+                if v < best[j] {
+                    best[j] = v;
+                    near[j] = v + 1;
+                }
+            }
+        }
+        io.put(0, u);
+        io.put(1, near);
+    }
+}
+
+const NEAR: &str = "
+fn $self.draw_at(i: u32, count: u32, screen: vec2<u32>, v: u32, px: vec2<u32>) {
+    let k = px.y * screen.x + px.x;
+    $scatter.u(k, 0.0, v + 1u);
+    $scatter.near(k / 4u, f32(v), v + 1u);
+}
+";
+
+fn drawn_near_writing(more: Option<Write>) -> Component {
+    let mut writes = vec![out(0, Out::Scatter(Combine::Unique)), out(1, Out::Scatter(Combine::Nearest))];
+    writes.extend(more);
+    let f = decl("draw", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn)], writes);
+    component(vec![list("v")], vec![list("u"), list("near")], vec![f], |_| Box::new(Near), raster(NEAR))
+}
+
+fn drawn_near() -> Component {
+    drawn_near_writing(None)
+}
+
+fn drawn_near_state() -> Component {
+    drawn_near_writing(Some(Write::State))
+}
+
+/// A drawn function writing `values` values at its own index.
+fn drawn_values(values: usize) -> Component {
+    let writes = (0..values).map(|p| out(p, Out::One)).collect();
+    let f = decl("draw", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn)], writes);
+    let outputs = [list("x"), list("y")].into_iter().take(values).collect();
+    let code = raster("fn $self.draw_at(i: u32, count: u32, screen: vec2<u32>, v: u32, px: vec2<u32>) {}\n");
+    component(vec![list("v")], outputs, vec![f], |_| Box::new(Hand), code)
+}
+
+fn drawn_one() -> Component {
+    drawn_values(1)
+}
+
+fn drawn_two() -> Component {
+    drawn_values(2)
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
@@ -415,6 +595,12 @@ fn library() -> mr_core::Library {
         ("tally", tally),
         ("spread", spread),
         ("spread_skewed", spread_skewed),
+        ("hand", hand),
+        ("drawn", drawn),
+        ("drawn_near", drawn_near),
+        ("drawn_near_state", drawn_near_state),
+        ("drawn_one", drawn_one),
+        ("drawn_two", drawn_two),
     ]);
     lib
 }
@@ -610,4 +796,70 @@ fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
     let skewed = outputs(&mut gpu("fuse", "spread_skewed").unwrap());
     let differs: Vec<&str> = skewed.iter().zip(&cpu).filter(|(g, c)| g != c).map(|(g, _)| g.0.as_str()).collect();
     assert_eq!(differs, ["u1"]);
+}
+
+/// The drawn functions over the seed's `a`, handed on as emitted items if `counted`, both in
+/// kernel `gpu` if `gpu`.
+fn drawn_graph(gpu: bool, counted: bool) -> Graph {
+    let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
+    let items = if counted { "h.v" } else { "s.a" };
+    let hand = if counted { format!("node h = hand{on}\nedge s.a -> h.a\n") } else { String::new() };
+    Graph::parse(&format!(
+        "{kernel}node s = seed\n{hand}node d = drawn{on}\nnode n = drawn_near{on}\n\
+         edge {items} -> d.v\nedge {items} -> n.v\nedge s.b -> d.b\n\
+         output u = d.u\noutput odd = d.odd\noutput total = d.total\n\
+         output nu = n.u\noutput near = n.near\n"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn drawn_functions_write_on_the_rasteriser_as_on_the_cpu() {
+    let lib = library();
+    for counted in [false, true] {
+        let mut cpu = Program::compile(&drawn_graph(false, counted), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut gpu = match Program::compile(&drawn_graph(true, counted), &lib) {
+            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                eprintln!("no GPU: skipped");
+                return;
+            }
+            made => made.unwrap_or_else(|e| panic!("{e:?}")),
+        };
+        for frame in 0..2 {
+            let (c, g) = (outputs(&mut cpu), outputs(&mut gpu));
+            assert_eq!(c.len(), 5);
+            let of = |n: &str| &c.iter().find(|o| o.0 == n).unwrap().1;
+            // More items than the first room, some pixels nothing covers, nearer items winning.
+            assert!(of("odd").len() > 64, "{}", of("odd").len());
+            assert!(of("u").contains(&0) && of("total")[0] > 0 && of("near") != of("nu"));
+            for ((n, x), (_, y)) in c.iter().zip(&g) {
+                assert_eq!(x, y, "frame {frame}, {n} (counted: {counted})");
+            }
+            assert_eq!(c, g);
+        }
+    }
+}
+
+#[test]
+fn what_a_drawn_function_cannot_write_is_refused() {
+    let lib = library();
+    for (component, says) in [
+        ("drawn_one", "no implementation in wgsl: its code is in the raster form"),
+        ("drawn_two", "no implementation in wgsl: its code is in the raster form"),
+        ("drawn_near_state", "not yet in wgsl: a nearest-wins scatter"),
+    ] {
+        let g = Graph::parse(&format!(
+            "kernel gpu = gpu\nnode s = seed\nnode d = {component} in gpu\nedge s.a -> d.v\n"
+        ))
+        .unwrap();
+        let e = match Program::compile(&g, &lib) {
+            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                eprintln!("no GPU: skipped");
+                return;
+            }
+            made => made.err().unwrap_or_else(|| panic!("{component} compiled")),
+        };
+        println!("{component}: {}", e[0]);
+        assert!(e.len() == 1 && e[0].at == "d.draw" && e[0].reason.starts_with(says), "{component}: {e:?}");
+    }
 }

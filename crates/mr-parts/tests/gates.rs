@@ -8,14 +8,20 @@
 //! which takes at least the latency, and each frame then shows the plain graph's world after
 //! as many values as arrived. With the option to make gated edges asynchronous, every in-frame
 //! edge gated is either made so (and streams) or reported with why not, the world's edge made
-//! so. The graph text names gates and their knobs; a knob a gate lacks is refused. Graphs are
+//! so. The iterated edge of discover.graph (on the CPU) and discover-gpu.graph gated: it stays
+//! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
+//! frame takes at least each gate's latency once per round, a round's values crossing it, the
+//! empty one ending the rounds among them. The graph text names gates and their knobs; a knob a gate lacks is refused. Graphs are
 //! configured only by node ids; no component is named.
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mr_core::graph::GateSpec;
-use mr_core::{Builds, EdgeHow, Graph, Image, Library, Options, Program, Screen, gate};
+use mr_core::{
+    Builds, Component, DynNode, EdgeHow, Graph, Image, Io, Library, Options, Program, Screen, gate,
+};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 80, h: 50 };
@@ -308,6 +314,101 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
     assert_eq!(report.forced, Some(Ok(())), "the world's edge: {report}");
     frame(&mut p);
     assert!(made > 0 && not > 0, "made {made}, not {not}");
+}
+
+/// How many calls the counted node's functions had: one a round.
+static ROUNDS: AtomicU64 = AtomicU64::new(0);
+/// The counted node's component.
+static COUNTED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
+
+struct Counted(Box<dyn DynNode>);
+
+impl DynNode for Counted {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        ROUNDS.fetch_add(1, Ordering::SeqCst);
+        self.0.call(function, io);
+    }
+}
+
+fn wrapped() -> Component {
+    COUNTED.lock().unwrap().expect("a component to wrap")()
+}
+
+fn counted() -> Component {
+    Component {
+        new: |k| Box::new(Counted((wrapped().new)(k))),
+        ..wrapped()
+    }
+}
+
+/// Every output of each frame, in its stored form.
+fn stored_frames(p: &mut Program) -> Vec<Vec<(String, Vec<u32>)>> {
+    (0..FRAMES)
+        .map(|_| {
+            let out = p.frame_stored(SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            out.into_iter().map(|(n, w, _)| (n, w)).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
+    let _serial = serial();
+    let mut lib = mr_parts::library();
+    let g = graph("discover.graph");
+    let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
+    let (edge, node) = (shown(&g.edges[k]), g.edges[k].to.node.clone());
+    // The same graph, the calls of the node taking the rounds counted, the items fed back
+    // read after the rounds too.
+    let mut with_items = g.clone();
+    with_items.outputs.push(("fed".into(), g.edges[k].from.clone()));
+    let mut count = with_items.clone();
+    let n = count.nodes.iter().position(|n| n.id == node).unwrap();
+    let make = lib.components.iter().find(|(c, _)| *c == count.nodes[n].component).unwrap().1;
+    *COUNTED.lock().unwrap() = Some(make);
+    lib.components.push(("counted", counted));
+    count.nodes[n].component = "counted".into();
+    let mut plain = compile(&count, &lib).unwrap().unwrap();
+    let mut rounds = vec![];
+    let want: Vec<_> = (0..FRAMES)
+        .map(|_| {
+            ROUNDS.store(0, Ordering::SeqCst);
+            let out = plain.frame_stored(SCREEN).unwrap();
+            rounds.push(ROUNDS.load(Ordering::SeqCst) as u32);
+            out.into_iter().map(|(n, w, _)| (n, w)).collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(rounds.iter().all(|&r| r >= 3), "rounds: {rounds:?}");
+    assert!(want[0].iter().any(|(n, w)| n == "fed" && !w.is_empty()));
+    // Without latency, then with it, once and twice on the edge.
+    for latencies in [vec![0.0], vec![30.0], vec![15.0, 20.0]] {
+        let gates: Vec<_> = latencies.iter().map(|&l| gate(&[("latency", l)])).collect();
+        let forcing = Options { gates_async: true, ..options() };
+        let with = gated(&with_items, k, gates.clone());
+        let mut p = compile_with(&with, &lib, forcing).unwrap().unwrap();
+        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        assert_eq!(report.how, EdgeHow::Iterated, "{report}");
+        assert_eq!((report.gates.len(), &report.forced), (latencies.len(), &None), "{report}");
+        assert_eq!(stored_frames(&mut p), want, "{edge} {latencies:?}: frames differ");
+        let latency = Duration::from_secs_f64(latencies.iter().sum::<f64>() / 1e3);
+        for name in ["discover.graph", "discover-gpu.graph"] {
+            let g = graph(name);
+            let Some(plain) = compile(&g, &lib) else {
+                eprintln!("SKIPPED: {name}");
+                continue;
+            };
+            let images = frames(&mut plain.unwrap());
+            let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
+            let mut p = compile(&gated(&g, k, gates.clone()), &lib).unwrap().unwrap();
+            let (out, times) = timed(&mut p);
+            assert!(same(&out, &images), "{name} {latencies:?}: frames differ");
+            for ((t, bytes), &r) in times.iter().zip(&rounds) {
+                assert!(*t >= latency * r, "{name} {latencies:?}: {r} rounds in {t:?}");
+                assert!(*bytes > 0, "{name}: the relay passed nothing");
+            }
+            println!("{name}, latencies {latencies:?} ms, rounds {rounds:?}: frames took {times:?}");
+        }
+    }
 }
 
 #[test]

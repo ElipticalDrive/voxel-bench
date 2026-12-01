@@ -20,7 +20,11 @@
 //! How many finished values may wait on an edge is its knob `waiting`: with no frame taking
 //! them, the producer finishes exactly that many (one by default) and waits, and any number
 //! with `inf`; every value then arrives once, oldest first; a producer reading a producer is
-//! bounded alike. A knob the edge's timing does not declare, and a value that is no such
+//! bounded alike. One output of a planted source read by two inputs of the frame and by a
+//! producer, whose output the frame reads: every reading part gets each value once, oldest
+//! first, both inputs of the frame the same in the same frame; the source finishes exactly as
+//! many as each part lets wait, the smallest bound of a part's edges holding; a slow reading
+//! producer never holds the frame. A knob the edge's timing does not declare, and a value that is no such
 //! number, are refused with the reason. Graphs are configured only by node ids; no component
 //! is named.
 use std::fs;
@@ -30,8 +34,8 @@ use std::time::{Duration, Instant};
 
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{
-    Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Image, Io, Library,
-    Options, Out, Port, Program, Read, Role, Screen, Stored, Write,
+    Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Image, Io, KnobDecl,
+    Knobs, Library, Options, Out, Port, Program, Read, Role, Screen, Stored, Write,
 };
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -558,13 +562,17 @@ fn a_cycle_of_producers_through_asynchronous_edges_only_is_refused() {
 
 /// Waits until `runs` is `want`, then sees that it stays so.
 fn runs_stop_at(runs: &AtomicU64, want: impl Fn() -> u64, what: &str) {
+    runs_stop_at_with(|| runs.load(Ordering::SeqCst), want, what);
+}
+
+fn runs_stop_at_with(runs: impl Fn() -> u64, want: impl Fn() -> u64, what: &str) {
     let start = Instant::now();
-    while runs.load(Ordering::SeqCst) < want() {
+    while runs() < want() {
         assert!(start.elapsed() < Duration::from_secs(30), "{what}: too few runs");
         std::thread::sleep(Duration::from_millis(1));
     }
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(runs.load(Ordering::SeqCst), want(), "{what}: runs went on");
+    assert_eq!(runs(), want(), "{what}: runs went on");
 }
 
 /// The empty world's image and the plain graph's first `n` frames.
@@ -675,6 +683,209 @@ fn a_producer_reading_a_producer_is_bounded_alike() {
         assert!(!next.is_empty(), "a value of the world was lost or out of order: {may_show:?}");
         may_show = next;
     }
+}
+
+/// Per planted reader (its knob `log`), what its input held in each of its runs.
+static LOGS: Mutex<Vec<Vec<Vec<u32>>>> = Mutex::new(Vec::new());
+
+fn numbers(name: &'static str) -> Port {
+    Port::of::<Vec<u32>>(name).stored(Stored {
+        words: 1,
+        types: &[],
+        shared: None,
+        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+        download: |w, _, _| Box::new(w.to_vec()),
+        grid: None,
+        measure: None,
+    })
+}
+
+/// Gives 1, 2, 3, ... one a run.
+struct Number(u32);
+
+impl DynNode for Number {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        SOURCE_RUNS.fetch_add(1, Ordering::SeqCst);
+        self.0 += 1;
+        io.put(0, vec![self.0]);
+    }
+}
+
+/// Hands on what it takes, logging it, after sleeping `delay` ms.
+struct Note {
+    log: usize,
+    delay: u64,
+}
+
+impl DynNode for Note {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let value = io.input::<Vec<u32>>(0).clone();
+        std::thread::sleep(Duration::from_millis(self.delay));
+        LOGS.lock().unwrap()[self.log].push(value.clone());
+        io.put(0, value);
+    }
+}
+
+fn once(
+    inputs: Vec<Port>,
+    output: Port,
+    knobs: Vec<KnobDecl>,
+    new: fn(&Knobs) -> Box<dyn DynNode>,
+) -> Component {
+    let reads = (0..inputs.len())
+        .map(|input| Read::Input { input, how: Access::AtAny })
+        .collect();
+    let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    Component {
+        doc: "A planted node.",
+        inputs,
+        outputs: vec![output],
+        knobs,
+        functions: vec![FnDecl {
+            name: "run",
+            domain: Domain::Once,
+            reads,
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
+            apis: native,
+        }],
+        new,
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+fn number() -> Component {
+    once(vec![], numbers("out"), vec![], |_| Box::new(Number(0)))
+}
+
+fn note() -> Component {
+    let knob = |name| KnobDecl { name, default: 0.0, doc: "", modes: &[] };
+    once(
+        vec![numbers("in").asynchronous()],
+        numbers("out"),
+        vec![knob("log"), knob("delay")],
+        |k| Box::new(Note { log: k.get("log") as usize, delay: k.get("delay") as u64 }),
+    )
+}
+
+/// The numbers a reader got, in the order it got them.
+fn got(log: usize) -> Vec<u32> {
+    LOGS.lock().unwrap()[log].concat()
+}
+
+fn logged(log: usize) -> usize {
+    LOGS.lock().unwrap()[log].len()
+}
+
+/// The source's output into `f` and `h` of the frame and into the producer `q`, which the
+/// frame reads through `g`; each edge saying how many may wait, in that order.
+fn fanned(waiting: [Option<f64>; 4], slow: u64) -> Program {
+    let edges = ["src.out -> f.in", "src.out -> h.in", "src.out -> q.in", "q.out -> g.in"];
+    let mut text = format!(
+        "node src = number\nnode f = note log=0\nnode h = note log=1\n\
+         node q = note log=2 delay={slow}\nnode g = note log=3\n\
+         output f = f.out\noutput h = h.out\noutput g = g.out\n"
+    );
+    for (e, w) in edges.iter().zip(waiting) {
+        let w = w.map_or(String::new(), |w| format!(" waiting={w}"));
+        text += &format!("edge {e} async{w}\n");
+    }
+    let mut lib = mr_parts::library();
+    lib.components.extend([("number", number as fn() -> Component), ("note", note)]);
+    *LOGS.lock().unwrap() = vec![vec![]; 4];
+    SOURCE_RUNS.store(0, Ordering::SeqCst);
+    compile(&Graph::parse(&text).unwrap(), &lib).unwrap().unwrap()
+}
+
+/// One frame's values of `f`, `h` and `g`.
+fn taken(p: &mut Program) -> [Vec<u32>; 3] {
+    let out = p.frame_stored(SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    ["f", "h", "g"].map(|n| out.iter().find(|o| o.0 == n).expect("an output").1.clone())
+}
+
+fn in_order(values: &[u32], what: &str) {
+    assert!(values.iter().copied().eq(1..=values.len() as u32), "{what}: {values:?}");
+}
+
+#[test]
+fn every_part_reading_a_source_gets_each_value_once_oldest_first() {
+    let _serial = serial();
+    const INF: Option<f64> = Some(f64::INFINITY);
+    let cases = [
+        [None; 4],
+        [Some(4.0), Some(2.0), Some(3.0), Some(2.0)],
+        [Some(2.0), Some(4.0), Some(5.0), None],
+        [INF, Some(3.0), Some(1.0), None],
+        [INF, INF, Some(2.0), Some(3.0)],
+    ];
+    for waiting in cases {
+        let most = |w: Option<f64>| w.unwrap_or(1.0);
+        let [f, h, q, g] = waiting.map(most);
+        let frame_most = f.min(h);
+        let mut p = fanned(waiting, 0);
+        let of = |p: &Program, node: &str| {
+            p.arrived().iter().find(|(n, _)| n == node).map_or(0, |a| a.1)
+        };
+        // The first frame gives the producers their size.
+        taken(&mut p);
+        let start = Instant::now();
+        while got(0).len() < 8 || got(2).len() < 8 || got(3).len() < 8 {
+            assert!(start.elapsed() < Duration::from_secs(60), "{waiting:?}: values stopped arriving");
+            // No frame taken: q finishes as many as may wait for the frame, then the source
+            // as many as the part furthest behind lets wait.
+            runs_stop_at_with(|| logged(2) as u64, || of(&p, "q") + g as u64, "the producer");
+            let (by_frame, by_q) = (got(0).len(), got(2).len());
+            let want = (by_frame as f64 + frame_most).min(by_q as f64 + q) as u64;
+            runs_stop_at(&SOURCE_RUNS, || want, "the source");
+            assert_eq!(of(&p, "src"), by_frame.min(by_q) as u64);
+            let q_taken = of(&p, "q") as usize;
+            let [in_f, in_h, in_g] = taken(&mut p);
+            assert_eq!(in_f, in_h, "{waiting:?}: one value per reading part");
+            // One waited for the frame: it takes the oldest. None did: nothing, unless one
+            // finished meanwhile.
+            let next = vec![by_frame as u32 + 1];
+            if want > by_frame as u64 {
+                assert_eq!(in_f, next, "{waiting:?}");
+            } else {
+                assert!(in_f.is_empty() || in_f == next, "{waiting:?}: {in_f:?}");
+            }
+            // The frame takes the producer's next value, whatever it held.
+            assert_eq!(of(&p, "q"), q_taken as u64 + 1, "{waiting:?}");
+            assert_eq!(in_g, LOGS.lock().unwrap()[2][q_taken], "{waiting:?}: q's value {q_taken}");
+        }
+        for (log, what) in ["f", "h", "q", "g"].into_iter().enumerate() {
+            in_order(&got(log), what);
+        }
+        println!(
+            "{waiting:?}: f got {}, q got {}, g got {} values, each once, oldest first",
+            got(0).len(),
+            got(2).len(),
+            got(3).len()
+        );
+    }
+}
+
+#[test]
+fn a_slow_producer_reading_a_source_never_holds_the_frame_up() {
+    let _serial = serial();
+    let mut p = fanned([None; 4], 300);
+    let start = Instant::now();
+    let mut between = 0;
+    while got(2).len() < 2 {
+        taken(&mut p);
+        assert!(start.elapsed() < Duration::from_secs(30), "no value reached the producer");
+    }
+    while got(2).len() < 3 {
+        taken(&mut p);
+        between += 1;
+    }
+    assert!(between >= 3, "frames waited for the producer: {between}");
+    for (log, what) in ["f", "h", "q", "g"].into_iter().enumerate() {
+        in_order(&got(log), what);
+    }
+    println!("{between} frames while the reading producer took one value");
 }
 
 #[test]

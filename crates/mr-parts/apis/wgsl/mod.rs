@@ -70,8 +70,9 @@
 //! pixels the item covers (`x0, y0, x1, y1`, the last two excluded) and
 //! `fn $self.NAME_at(i: u32, count: u32, screen: vec2<u32>, ..., px: vec2<u32>)` runs once per
 //! pixel covered, for every item in parallel (arguments as for `NAME`, then the pixel; it
-//! returns nothing). The covers are computed first, then the items drawn over them. An open
-//! function has the name and
+//! returns nothing). The covers are computed first, then the items drawn over them. A function
+//! in this form writes no value at its own index (an item has none or many such calls): the
+//! API implements none that does. An open function has the name and
 //! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
 //! the types its nodes' ports carry.
 mod gpu;
@@ -147,6 +148,11 @@ impl Backend for Wgsl {
                 _ => false,
             })
         };
+        // The raster form's calls are per pixel an item covers, and return nothing.
+        let one = |w: &Write| matches!(w, Write::Output { how: Out::One, .. });
+        if drawn(plan, n, f) && decl.writes.iter().any(one) {
+            return Err("no implementation in wgsl: its code is in the raster form, which runs once per pixel an item covers (none or many for an item) and returns nothing, so it cannot write one value at its own index".into());
+        }
         // Nearest wins runs the function three times per call (module doc): it must be pure,
         // and only scatters, which land the same each time, may go beside it.
         if scatters(Some(Combine::Nearest)) {
@@ -350,6 +356,14 @@ pub fn api() -> ApiDecl {
         open: |_| Ok(Box::new(Wgsl(Gpu::get()?))),
         cache: Cache::None("the GPU driver caches compiled code"),
     }
+}
+
+/// Whether the code of function `f` of node `n` is in the raster form.
+fn drawn(plan: &Plan, n: usize, f: usize) -> bool {
+    let node = &plan.nodes[n].decl;
+    let decl = &node.functions[f];
+    matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. })
+        && node.code(API).is_some_and(|c| c.contains(&format!("$self.{}_cover", decl.name)))
 }
 
 /// The arguments, after the pixel and frame size or the item and count, of a call of function
@@ -776,16 +790,14 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         }
     };
     let items = matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. });
-    let raster = items
-        && nodes[n].decl.code(API).is_some_and(|c| c.contains(&format!("$self.{name}_cover")));
-    let mut drawn = None;
-    if raster {
+    let mut covers = None;
+    if drawn(plan, n, f) {
         // The covers computed by a compute entry (one call per item, workgroups as below),
         // then one instance of two triangles per item over its cover; each fragment is a call
         // at its pixel. `sys_screen` as below.
         let r = bind(Bind::System, &mut binds);
         let rr = bind(Bind::System, &mut binds);
-        drawn = Some([r, rr]);
+        covers = Some([r, rr]);
         entry += &format!(
             "@group(0) @binding({r}) var<storage, read_write> sys_covers: array<vec4<u32>>;\n\
              @group(0) @binding({rr}) var<storage, read> sys_covered: array<vec4<u32>>;\n\
@@ -869,5 +881,5 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         (l, lens)
     });
     let src = format!("{enable}{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-    Ok(Assembled { src, binds, boxes, scatters, pass, raster: drawn, lens })
+    Ok(Assembled { src, binds, boxes, scatters, pass, raster: covers, lens })
 }
