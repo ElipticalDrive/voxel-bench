@@ -226,13 +226,13 @@ impl Backend for Wgsl {
             }
         }
         // Drawn: the covers computed (a buffer of four words per item, the most items the run
-        // can have), then one instance per item, as many as the system words' first word says.
+        // can have, room for one at least: a binding of them is never smaller), then one instance per item, as many as the system words' first word says.
         let covers = shader.raster.map(|_| {
             let most = match calls {
                 Calls::Items(count) | Calls::Counted(_, count) => count,
                 _ => unreachable!("only items functions are drawn"),
             };
-            self.0.output(4 * most)
+            self.0.output(4 * most.max(1))
         });
         let instances = shader.raster.map(|_| match calls {
             Calls::Items(count) => Ok(count as u32),

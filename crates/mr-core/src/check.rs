@@ -293,7 +293,7 @@ fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
 }
 
 /// Every component of the library with its name.
-fn components(lib: &Library) -> Vec<(&'static str, Component)> {
+pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
     lib.components.iter().map(|(n, f)| (*n, f())).collect()
 }
 
@@ -326,7 +326,7 @@ pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'stati
 }
 
 /// A node with the knobs it gets: `seed` where declared.
-fn node(id: &str, component: &str, c: &Component, kernel: Option<&str>, api: Option<&str>, seed: u32) -> NodeSpec {
+pub(crate) fn node(id: &str, component: &str, c: &Component, kernel: Option<&str>, api: Option<&str>, seed: u32) -> NodeSpec {
     NodeSpec {
         id: id.into(),
         component: component.into(),
@@ -337,7 +337,7 @@ fn node(id: &str, component: &str, c: &Component, kernel: Option<&str>, api: Opt
     }
 }
 
-fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
+pub(crate) fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
     EdgeSpec {
         from: End { node: from.0.into(), port: from.1.into() },
         to: End { node: to.0.into(), port: to.1.into() },
@@ -352,15 +352,15 @@ fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
 
 /// Where a check puts the component: a kernel (`None`: the default one) and an API.
 #[derive(Clone)]
-struct Place {
-    kernel: Option<(String, String)>,
-    api: &'static str,
+pub(crate) struct Place {
+    pub(crate) kernel: Option<(String, String)>,
+    pub(crate) api: &'static str,
     shown: String,
 }
 
 /// Every placement `c`'s code offers: each API it has code for, on each device that API
 /// reaches.
-fn placements(lib: &Library, c: &Component) -> Vec<Place> {
+pub(crate) fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     let mut apis: Vec<&'static str> = vec![];
     for f in &c.functions {
         for a in &f.apis {
@@ -400,7 +400,7 @@ fn providers(lib: &Library, ty: TypeId, inside: &[Region], place: &Place, depth:
 
 /// The knobs a provider's output `port` is set with to stay inside each of `inside`, or `None`
 /// when it states no way to stay inside one of them.
-fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(String, f64)>> {
+pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(String, f64)>> {
     let mut knobs = vec![];
     for r in inside {
         let w = port.within.iter().find(|w| w.region == *r)?;
@@ -626,7 +626,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
 
 /// The regions input `i` of `c` accepts only values inside, made with `modes` (other knobs at
 /// their defaults).
-fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -> Vec<Region> {
+pub(crate) fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -> Vec<Region> {
     let set: Vec<(&str, f64)> = modes.iter().map(|(k, m)| (*k, m.value)).collect();
     let default = |k: &str| c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default);
     c.inputs[i].within.iter().filter(|w| w.holds(&set, default)).map(|w| w.region).collect()

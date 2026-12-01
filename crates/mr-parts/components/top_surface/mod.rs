@@ -172,7 +172,10 @@ impl Node {
             _ => [i32::MAX, i32::MIN],
         };
         let s = Arc::make_mut(&mut self.surface);
-        for (k, c) in columns {
+        // A key outside the box has no column (else the box would have changed): a change
+        // clearing a cell already empty there writes nothing.
+        let inside = |k: [i32; 2]| (0..2).all(|a| (s.min[a]..s.min[a] + s.size[a]).contains(&k[a]));
+        for (k, c) in columns.into_iter().filter(|(k, _)| inside(*k)) {
             s.columns[((k[1] - s.min[1]) * s.size[0] + k[0] - s.min[0]) as usize] = c;
         }
         s.ys = ys;

@@ -1,0 +1,261 @@
+//! Graphs sampled from a library, for testing that every valid graph runs: components wired by
+//! the types of their ports alone, nothing known of any part beyond what it declares. From a
+//! seed the same graph comes every time.
+//!
+//! A graph grows from one component with a stored output, upstream and downstream in turns:
+//! each input a node needs (an optional one sometimes, one of each group of alternatives) is
+//! bound to an output of its type, an existing node's or a new node's, and a new node with an
+//! input taking an existing node's output is added reading it, until a size is reached (inputs
+//! left then are bound to existing nodes, or to new ones up to twice the size where needed, or
+//! stay unbound). Each node is placed in the default kernel or at an API its code offers on a
+//! device that API reaches here ([`crate::check`]'s placements), with a mode of each knob
+//! declaring modes; a new node feeding an input that accepts only a region is mostly set to
+//! stay inside it where it states how. An edge closing a cycle is mostly marked `late`, one not
+//! closing one sometimes `late`, or `async` where its input takes that; an input carrying
+//! emitted items is sometimes bound a second time by an `iterated` edge closing a cycle through
+//! its node. The graph shows some of its stored outputs, unread ones first.
+
+use crate::{
+    Component, Library, Mode, Need, Out, Write,
+    check::{components, edge, node, placements, regions, staying},
+    graph::{End, Graph},
+};
+
+/// At most this many nodes per graph.
+pub const NODES: usize = 6;
+
+/// A small deterministic generator (splitmix64).
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    /// A number below `n` (0 when `n` is 0).
+    fn below(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
+    }
+    /// True once in `n`.
+    fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+    fn pick<'a, T>(&mut self, of: &'a [T]) -> Option<&'a T> {
+        (!of.is_empty()).then(|| &of[self.below(of.len())])
+    }
+}
+
+/// A node being sampled: its component (index into the parts) and the modes it is made with.
+struct Made {
+    part: usize,
+    modes: Vec<(&'static str, Mode)>,
+}
+
+/// An input to bind (node, input) and the output (node, port) it must be bound to, if any.
+type Pending = (usize, usize, Option<(usize, usize)>);
+
+/// Whether output `port` of `c` carries emitted items.
+fn items(c: &Component, port: usize) -> bool {
+    c.functions.iter().any(|f| f.writes.contains(&Write::Output { port, how: Out::Emit }))
+}
+
+/// Whether node `from` leads to node `to` through the graph's edges (or is it).
+fn leads(g: &Graph, from: &str, to: &str) -> bool {
+    let mut seen = vec![from.to_string()];
+    let mut next = vec![from.to_string()];
+    while let Some(n) = next.pop() {
+        if n == to {
+            return true;
+        }
+        for e in g.edges.iter().filter(|e| e.from.node == n) {
+            if !seen.contains(&e.to.node) {
+                seen.push(e.to.node.clone());
+                next.push(e.to.node.clone());
+            }
+        }
+    }
+    false
+}
+
+/// The graph of `seed` over the components of `lib`.
+pub fn sample(lib: &Library, seed: u64) -> Graph {
+    let parts = components(lib);
+    let mut rng = Rng(seed);
+    let size = 2 + rng.below(NODES - 1);
+    let mut g = Graph::default();
+    let mut made: Vec<Made> = vec![];
+    // Inputs to bind, in the order met: (node, input, the output it must be bound to if any).
+    let mut pending: Vec<Pending> = vec![];
+
+    let place_node = |g: &mut Graph, made: &mut Vec<Made>, pending: &mut Vec<Pending>, rng: &mut Rng, part: usize| -> usize {
+        let (name, c) = &parts[part];
+        let k = made.len();
+        let id = format!("n{k}");
+        let modes: Vec<(&'static str, Mode)> = c.knobs.iter().filter_map(|d| rng.pick(d.modes).map(|m| (d.name, *m))).collect();
+        let places = placements(lib, c);
+        let at = rng.below(places.len() + 1).checked_sub(1).map(|i| &places[i]);
+        if let Some((k, d)) = at.and_then(|p| p.kernel.as_ref())
+            && !g.kernels.iter().any(|(n, _)| n == k)
+        {
+            g.kernels.push((k.clone(), vec![d.clone()]));
+        }
+        let kernel = at.and_then(|p| p.kernel.as_ref().map(|(k, _)| k.as_str()));
+        let mut n = node(&id, name, c, kernel, at.map(|p| p.api), rng.below(1 << 16) as u32);
+        n.knobs.extend(modes.iter().map(|(k, m)| (k.to_string(), m.value)));
+        g.nodes.push(n);
+        // The inputs it gets: every needed one, an optional one sometimes, one of each group.
+        let mut chosen: Vec<(&str, usize)> = vec![];
+        for input in &c.inputs {
+            if let Need::OneOf(group) = input.need
+                && !chosen.iter().any(|(g, _)| *g == group)
+            {
+                let of: Vec<usize> = c.inputs.iter().enumerate().filter(|(_, p)| p.need == input.need).map(|(j, _)| j).collect();
+                chosen.push((group, of[rng.below(of.len())]));
+            }
+        }
+        for (i, input) in c.inputs.iter().enumerate() {
+            let bind = match input.need {
+                Need::Always => true,
+                Need::Optional => rng.one_in(2),
+                // The group's chosen one, another of it sometimes.
+                Need::OneOf(group) => chosen.contains(&(group, i)) || rng.one_in(4),
+            };
+            if bind {
+                pending.push((k, i, None));
+            }
+        }
+        made.push(Made { part, modes });
+        k
+    };
+
+    // The first node: one with a stored output.
+    let starts: Vec<usize> = (0..parts.len()).filter(|&p| parts[p].1.outputs.iter().any(|o| o.stored.is_some())).collect();
+    let Some(&first) = rng.pick(&starts) else { return g };
+    place_node(&mut g, &mut made, &mut pending, &mut rng, first);
+
+    // Grown upstream (inputs bound) and downstream (a node reading an output added) in turns.
+    for _ in 0..4 * NODES {
+        while !pending.is_empty() {
+            let (k, i, given) = pending.remove(0);
+            let (ty, takes_async) = {
+                let input = &parts[made[k].part].1.inputs[i];
+                (input.ty, input.asynchronous)
+            };
+            let existing: Vec<(usize, usize)> = made
+                .iter()
+                .enumerate()
+                .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == ty).map(move |(o, _)| (n, o)))
+                .collect();
+            let new: Vec<usize> = (0..parts.len()).filter(|&p| parts[p].1.outputs.iter().any(|o| o.ty == ty)).collect();
+            // A needed input gets a new node past the size, up to twice it.
+            let needed = parts[made[k].part].1.inputs[i].need == Need::Always;
+            let room = made.len() < size || (needed && existing.is_empty() && made.len() < 2 * size);
+            let from = if let Some(from) = given {
+                from
+            } else if !existing.is_empty() && (new.is_empty() || !room || rng.one_in(3)) {
+                *rng.pick(&existing).unwrap()
+            } else if room && !new.is_empty() {
+                let part = *rng.pick(&new).unwrap();
+                let n = place_node(&mut g, &mut made, &mut pending, &mut rng, part);
+                let c = &parts[part].1;
+                let o = c.outputs.iter().position(|o| o.ty == ty).unwrap();
+                // Mostly stay inside the regions the input accepts, where the provider says how.
+                let inside = regions(&parts[made[k].part].1, &made[k].modes, i);
+                if !inside.is_empty()
+                    && !rng.one_in(4)
+                    && let Some(stay) = staying(&c.outputs[o], &inside)
+                {
+                    g.nodes[n].knobs.extend(stay);
+                }
+                (n, o)
+            } else {
+                continue;
+            };
+            let (src, dst) = (format!("n{}", from.0), format!("n{k}"));
+            let mut e = edge((&src, parts[made[from.0].part].1.outputs[from.1].name), (&dst, parts[made[k].part].1.inputs[i].name));
+            if leads(&g, &dst, &src) {
+                // A cycle: mostly broken by a late edge.
+                e.late = !rng.one_in(8);
+            } else if takes_async && rng.one_in(3) {
+                e.asynchronous = true;
+            } else {
+                e.late = rng.one_in(8);
+            }
+            g.edges.push(e);
+        }
+        if made.len() >= size || rng.one_in(4) {
+            break;
+        }
+        // Downstream: a new node with an input taking an existing output, bound to it.
+        let outs: Vec<(usize, usize)> = made.iter().enumerate().flat_map(|(n, m)| (0..parts[m.part].1.outputs.len()).map(move |o| (n, o))).collect();
+        let &(n, o) = rng.pick(&outs).unwrap();
+        let ty = parts[made[n].part].1.outputs[o].ty;
+        let readers: Vec<(usize, usize)> = (0..parts.len()).flat_map(|p| parts[p].1.inputs.iter().enumerate().filter(|(_, i)| i.ty == ty).map(move |(i, _)| (p, i))).collect();
+        let Some(&(part, i)) = rng.pick(&readers) else { continue };
+        let k = place_node(&mut g, &mut made, &mut pending, &mut rng, part);
+        pending.retain(|&(m, j, _)| (m, j) != (k, i));
+        pending.insert(0, (k, i, Some((n, o))));
+    }
+
+    // Inputs carrying items, sometimes bound again by an iterated edge closing a cycle.
+    for k in 0..made.len() {
+        let c = &parts[made[k].part].1;
+        for input in &c.inputs {
+            let dst = format!("n{k}");
+            let bound = g.edges.iter().any(|e| e.to.node == dst && e.to.port == input.name && !e.late && !e.asynchronous);
+            if !bound || !rng.one_in(2) {
+                continue;
+            }
+            let back: Vec<(usize, usize)> = made
+                .iter()
+                .enumerate()
+                .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == input.ty).map(move |(o, _)| (n, o)))
+                .filter(|&(n, o)| items(&parts[made[n].part].1, o) && leads(&g, &dst, &format!("n{n}")))
+                .collect();
+            if let Some(&(n, o)) = rng.pick(&back) {
+                let mut e = edge((&format!("n{n}"), parts[made[n].part].1.outputs[o].name), (&dst, input.name));
+                e.iterated = true;
+                g.edges.push(e);
+            }
+        }
+    }
+
+    // Outputs: some stored outputs, those nothing reads first.
+    let mut stored: Vec<(bool, End)> = vec![];
+    for (k, m) in made.iter().enumerate() {
+        for o in parts[m.part].1.outputs.iter().filter(|o| o.stored.is_some()) {
+            let end = End { node: format!("n{k}"), port: o.name.into() };
+            let read = g.edges.iter().any(|e| e.from == end);
+            stored.push((read, end));
+        }
+    }
+    stored.sort_by_key(|(read, _)| *read);
+    let unread = stored.iter().filter(|(read, _)| !read).count().max(1);
+    let count = (1 + rng.below(2)).min(stored.len());
+    let mut taken: Vec<End> = vec![];
+    while taken.len() < count {
+        let pool = if taken.len() < unread { &stored[..unread.min(stored.len())] } else { &stored[..] };
+        let (_, end) = rng.pick(pool).unwrap();
+        if !taken.contains(end) {
+            taken.push(end.clone());
+        } else if pool.iter().all(|(_, e)| taken.contains(e)) {
+            break;
+        }
+    }
+    for end in taken {
+        g.outputs.push((format!("{}_{}", end.node, end.port), end));
+    }
+    g
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_generator_is_deterministic() {
+        let (mut a, mut b) = (super::Rng(7), super::Rng(7));
+        assert!((0..100).all(|_| a.next() == b.next()));
+    }
+}

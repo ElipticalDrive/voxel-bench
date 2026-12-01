@@ -259,3 +259,49 @@ impl Graph {
         Ok(g)
     }
 }
+
+/// The text form [`Graph::parse`] reads back to the same graph.
+impl std::fmt::Display for Graph {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let knobs = |f: &mut std::fmt::Formatter, ks: &[(String, f64)]| ks.iter().try_for_each(|(n, v)| write!(f, " {n}={v}"));
+        for (name, devices) in &self.kernels {
+            writeln!(f, "kernel {name} = {}", devices.join(","))?;
+        }
+        for n in &self.nodes {
+            write!(f, "node {} = {}", n.id, n.component)?;
+            if let Some(k) = &n.kernel {
+                write!(f, " in {k}")?;
+            }
+            if let Some(a) = &n.api {
+                write!(f, " api {a}")?;
+            }
+            if !n.on.is_empty() {
+                write!(f, " on {}", n.on.join(","))?;
+            }
+            knobs(f, &n.knobs)?;
+            writeln!(f)?;
+        }
+        for e in &self.edges {
+            write!(f, "edge {} -> {}", e.from, e.to)?;
+            let mark = match e.fuse {
+                Some(true) => " fuse",
+                Some(false) => " apart",
+                None if e.iterated => " iterated",
+                None if e.late => " late",
+                None if e.asynchronous => " async",
+                None => "",
+            };
+            write!(f, "{mark}")?;
+            knobs(f, &e.knobs)?;
+            for g in &e.gates {
+                write!(f, " gate")?;
+                knobs(f, &g.knobs)?;
+            }
+            writeln!(f)?;
+        }
+        for (name, end) in &self.outputs {
+            writeln!(f, "output {name} = {end}")?;
+        }
+        Ok(())
+    }
+}

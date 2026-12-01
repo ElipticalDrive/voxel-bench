@@ -4,6 +4,7 @@
 mod asynchronous;
 pub mod backend;
 pub mod check;
+pub mod sample;
 pub mod compile;
 pub mod gate;
 pub mod graph;
