@@ -2060,13 +2060,23 @@ impl Program {
     fn carry_late(&mut self) {
         let mut late: Vec<(usize, usize)> = self.plan.late.iter().map(|(&l, &s)| (l, s)).collect();
         late.sort();
+        // Per source, the late slot given its value first: another late slot of the same source
+        // takes the same value (its stored form shared, its Rust value made again from words).
+        let mut given: HashMap<usize, usize> = HashMap::new();
         for (l, source) in late {
+            let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
+            if let Some(&first) = given.get(&source) {
+                let from = &self.slots[first];
+                let native = from.native.as_ref().map(|v| (stored.download)(&(stored.upload)(v), None));
+                self.slots[l] = Slot { native, held: from.held.clone(), extent: from.extent };
+                continue;
+            }
+            given.insert(source, l);
             let before = std::mem::take(&mut self.last[source]);
             if before.native.is_some() || !before.held.is_empty() {
                 self.slots[l] = before;
                 continue;
             }
-            let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
             self.slots[l] = Slot { native: Some((stored.download)(&[], None)), ..Slot::default() };
         }
     }

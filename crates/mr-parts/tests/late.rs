@@ -149,6 +149,46 @@ fn a_late_edge_carries_the_previous_frame() {
 }
 
 #[test]
+fn late_edges_from_one_output_each_carry_its_value() {
+    for name in NAMES {
+        let g = graph(name);
+        let Some(plain) = compile(&g, true) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        let plain = frames(&mut plain.unwrap(), SCREEN, FRAMES);
+        // Every output read by several edges: all of them late at once.
+        let mut shared = 0;
+        let mut sources: Vec<String> = g.edges.iter().map(|e| e.from.to_string()).collect();
+        sources.dedup();
+        sources.sort();
+        sources.dedup();
+        for from in sources {
+            let all: Vec<usize> = (0..g.edges.len()).filter(|&k| g.edges[k].from.to_string() == from).collect();
+            if all.len() < 2 {
+                continue;
+            }
+            let e = &g.edges[all[0]];
+            let mut late = g.clone();
+            for &k in &all {
+                late.edges[k].late = true;
+                late.edges[k].fuse = None;
+            }
+            let mut p = compile(&late, true).unwrap().unwrap_or_else(|e| panic!("{name}, {from} late: {e:?}"));
+            let got = frames(&mut p, SCREEN, FRAMES);
+            let same = !depends(&g, "world", &e.from.node);
+            for i in 1..FRAMES {
+                let equal = got[i].matching(&plain[if same { i } else { i - 1 }]);
+                assert!(equal == 1.0, "{name}, every edge from {from} late, frame {i}: {:.4} %", 100.0 * equal);
+            }
+            shared += 1;
+        }
+        assert!(shared > 0, "{name}: no output read by several edges");
+        println!("{name}: {shared} outputs read by several late edges, each edge its value");
+    }
+}
+
+#[test]
 fn a_cycle_needs_a_timing() {
     for name in ["discover.graph", "discover-gpu.graph"] {
         let g = graph(name);
