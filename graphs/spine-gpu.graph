@@ -2,6 +2,7 @@
 # on the CPU. The storage's open function is compiled into the GPU caller with its state.
 kernel gpu = gpu
 input view : Pose
+input size : Size w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.pose
 node world = test_world
@@ -14,4 +15,6 @@ edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
+edge size -> prim.size
+edge size -> shade.size
 output image = shade.colour

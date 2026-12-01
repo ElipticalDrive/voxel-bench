@@ -2,18 +2,19 @@
 use std::sync::Arc;
 
 use crate::edges::{
+    frame_size,
     camera::{self, Sample},
     field::{self, Field},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 struct Node;
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
-        let screen = io.screen;
-        let out = Field::from_fn(screen, io.rows, |px| Sample(cam.ray(px, screen)));
+        let screen = io.extent;
+        let out = Field::from_fn(io.extent, io.rows, |px| Sample(cam.ray(px, screen)));
         io.put::<field::Value<Sample>>(0, Arc::new(out));
     }
 }
@@ -28,12 +29,12 @@ fn $self.rays(px: vec2<u32>, screen: vec2<u32>) -> RaySample {
 pub fn component() -> Component {
     Component {
         doc: "Probe of cameras: the ray through every pixel.",
-        inputs: vec![camera::port("camera")],
+        inputs: vec![camera::port("camera"), frame_size::port("size")],
         outputs: vec![field::port::<Sample>("rays")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "rays",
-            domain: Domain::Screen,
+            domain: Domain::Grid(Extent { input: 1, shape: frame_size::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

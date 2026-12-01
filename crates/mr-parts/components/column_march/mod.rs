@@ -16,8 +16,9 @@ use crate::edges::{
     field::{self, Field},
     heightfield::{self, Column, Heightfield},
     ray_query::Hit,
+    frame_size::{self, Size},
 };
-use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Screen, Write};
+use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Write};
 
 struct Node {
     tmax: f32,
@@ -95,7 +96,7 @@ fn cells_along(p: [f64; 2], g: [f64; 2], start: f64, end: f64, mut visit: impl F
 
 impl Node {
     /// One screen column: its pixels' hits, top to bottom.
-    fn column(&self, cam: &dyn Camera, field: &dyn Heightfield, c: u32, screen: Screen, out: &mut [Hit]) {
+    fn column(&self, cam: &dyn Camera, field: &dyn Heightfield, c: u32, screen: [u32; 2], out: &mut [Hit]) {
         let mut rays = camera::column(cam, c, screen);
         let (g, o0) = camera::column_plane(&rays);
         let n = [-g[1], g[0]];
@@ -254,7 +255,9 @@ fn $self.ray(c: u32, y: u32, screen: vec2<u32>, o0: vec3<f32>, g: vec2<f32>) -> 
     }
     return r;
 }
-fn $self.hits(c: u32, count: u32, screen: vec2<u32>) {
+fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
+    let c = px.x;
+    let screen = $any.size(0u);
     let h = screen.y;
     let tmax = f32($knob.tmax);
     // The ground direction of the column's plane: that of its most horizontal ray.
@@ -385,18 +388,19 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let field: &heightfield::Value = io.input(1);
-        let screen = io.screen;
-        let (w, h) = (screen.w as usize, screen.h as usize);
+        let size: &Size = io.input(2);
+        let screen = [size.w, size.h];
+        let (w, h) = (screen[0] as usize, screen[1] as usize);
         let mut values = vec![Hit::MISS; w * h];
         let mut col = vec![Hit::MISS; h];
-        for c in 0..screen.w {
+        for c in 0..screen[0] {
             col.fill(Hit::MISS);
             self.column(&**cam, &**field, c, screen, &mut col);
             for (y, hit) in col.iter().enumerate() {
                 values[y * w + c as usize] = *hit;
             }
         }
-        io.put::<field::Value<Hit>>(0, Arc::new(Field { screen, values }));
+        io.put::<field::Value<Hit>>(0, Arc::new(Field { values }));
     }
     fn words(&self) -> Vec<Vec<u32>> {
         vec![vec![0]]
@@ -410,15 +414,11 @@ impl DynNode for Node {
     }
 }
 
-fn columns(screen: Screen) -> usize {
-    screen.w as usize
-}
-
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
-        inputs: vec![camera::port("camera").within(camera::LEVEL, &[("tilt", 0.0)]), heightfield::port("heightfield")],
+        inputs: vec![camera::port("camera").within(camera::LEVEL, &[("tilt", 0.0)]), heightfield::port("heightfield"), frame_size::port("size")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
@@ -431,9 +431,13 @@ pub fn component() -> Component {
         ],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Grid { extent: columns },
-            reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
-            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique) }],
+            domain: Domain::Grid(Extent { input: 2, shape: frame_size::columns }),
+            reads: vec![
+                Read::Input { input: 0, how: Access::Calls },
+                Read::Input { input: 1, how: Access::Calls },
+                Read::Input { input: 2, how: Access::AtAny },
+            ],
+            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: frame_size::pixels }) }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],

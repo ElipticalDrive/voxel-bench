@@ -5,11 +5,12 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
+    frame_size,
     camera,
     field::{self, Field},
     ray_query::{self, Hit},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 struct Node;
 
@@ -17,8 +18,8 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let query: &ray_query::Value = io.input(1);
-        let screen = io.screen;
-        let out = Field::from_fn(screen, io.rows, |px| query.cast(&cam.ray(px, screen), 1000.0).unwrap_or(Hit::MISS));
+        let screen = io.extent;
+        let out = Field::from_fn(io.extent, io.rows, |px| query.cast(&cam.ray(px, screen), 1000.0).unwrap_or(Hit::MISS));
         io.put::<field::Value<Hit>>(0, Arc::new(out));
     }
 }
@@ -26,12 +27,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: the query's answer along each pixel's camera ray.",
-        inputs: vec![camera::port("camera"), ray_query::port("query")],
+        inputs: vec![camera::port("camera"), ray_query::port("query"), frame_size::port("size")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Screen,
+            domain: Domain::Grid(Extent { input: 2, shape: frame_size::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

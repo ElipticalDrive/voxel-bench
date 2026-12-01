@@ -5,7 +5,9 @@
 //! (after the size on the command line), or else the only input whose type an edge type offers
 //! to steer as a viewpoint ([`mr_parts::Viewpoint`], found by type). It is set as the input's
 //! value before each frame ([`mr_core::Program::set_input`]); nothing else about the graph is
-//! known. Each graph runs in a renderer isolated by a thread of its own or a
+//! known. The frame's size is given the same way to each input whose type an edge type offers
+//! to give as a width and height ([`mr_parts::Dimensions`]): the size on the command line,
+//! then the window's size whenever it changes. Each graph runs in a renderer isolated by a thread of its own or a
 //! worker process ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
 //! when its output is, the others going on. A failed one is asked nothing more until a key
@@ -17,8 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, Image, Isolated, Library, Reply, Screen, Shot, input};
-use mr_parts::Viewpoint;
+use mr_core::{Failure, Graph, Isolated, Library, Reply, Shot, compile::Output, input};
+use mr_parts::{Dimensions, Viewpoint, image::Image};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -68,10 +70,10 @@ struct Pose {
 
 impl Pose {
     /// The pose input `name` of `graph` has before it is set, steered by `steer`.
-    fn of(graph: &Graph, lib: &Library, name: &str, steer: &Viewpoint, screen: Screen) -> Result<Pose, String> {
+    fn of(graph: &Graph, lib: &Library, name: &str, steer: &Viewpoint) -> Result<Pose, String> {
         let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
         let port = input::stored_type(lib, &spec.ty)?;
-        let words = input::with_fields(&port, None, &spec.fields)?.unwrap_or_else(|| input::empty(&port, screen));
+        let words = input::with_fields(&port, None, &spec.fields)?.unwrap_or_else(|| input::empty(&port));
         let (eye, target) = (steer.of)(&words);
         let d = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
         let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
@@ -101,10 +103,12 @@ struct View {
     renderer: Box<dyn Isolated>,
     input: String,
     steer: Viewpoint,
+    /// The inputs given the frame's size.
+    sizes: Vec<(String, Dimensions)>,
     asked: Option<Reply<Shot>>,
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
     restarting: Option<Reply<Vec<String>>>,
-    outputs: Vec<(String, Image)>,
+    outputs: Vec<Output>,
     /// A knob refused, a restart under way, or why the renderer failed (then it is asked
     /// nothing more until restarted).
     error: Option<String>,
@@ -125,7 +129,9 @@ impl View {
 struct Viewer {
     views: Vec<View>,
     pose: Pose,
-    screen: Screen,
+    /// The frame's size given to every graph: the command line's, then the window's; `None`:
+    /// each graph's own.
+    size: Option<[u32; 2]>,
     /// Which output is shown, counted over every view's outputs (a view with none counts one).
     output: usize,
     keys: HashSet<KeyCode>,
@@ -203,7 +209,7 @@ impl Viewer {
     /// Whether the shown view gave a new frame.
     fn collect(&mut self) -> bool {
         let (shown, _) = self.shown();
-        let ((eye, target), screen) = (self.pose.look(), self.screen);
+        let ((eye, target), size) = (self.pose.look(), self.size);
         let mut fresh = false;
         for (v, view) in self.views.iter_mut().enumerate() {
             if let Some(answer) = view.restarting.as_ref().and_then(Reply::ready) {
@@ -238,8 +244,11 @@ impl Viewer {
                 }
             }
             if view.asked.is_none() && view.restarting.is_none() && !view.failed {
-                let pose = (view.input.clone(), (view.steer.words)(eye, target));
-                view.asked = Some(view.renderer.shoot_with(vec![], vec![pose], Some(screen)));
+                let mut inputs = vec![(view.input.clone(), (view.steer.words)(eye, target))];
+                if let Some([w, h]) = size {
+                    inputs.extend(view.sizes.iter().map(|(name, d)| (name.clone(), (d.words)(w, h))));
+                }
+                view.asked = Some(view.renderer.shoot_with(vec![], inputs, true));
             }
         }
         fresh
@@ -263,7 +272,7 @@ impl Viewer {
             return fresh;
         };
         let name = view.renderer.name();
-        let Some((output, image)) = view.outputs.get(o) else {
+        let Some(output) = view.outputs.get(o) else {
             // Nothing to show yet, or it failed before its first frame: the title says which.
             window.set_title(
                 view.error
@@ -282,7 +291,11 @@ impl Viewer {
         let Ok(mut buffer) = surface.buffer_mut() else {
             return fresh;
         };
-        blit(image, &mut buffer, size.width, size.height);
+        let Some(image) = mr_parts::show(output, self.size) else {
+            window.set_title(&format!("{name}: {}: not shown (no observer of {}, or no grid)", output.name, output.ty));
+            return fresh;
+        };
+        blit(&image, &mut buffer, size.width, size.height);
         if buffer.present().is_ok() {
             self.presented += 1;
         }
@@ -296,8 +309,8 @@ impl Viewer {
                 .map(|e| format!(" | {e}"))
                 .unwrap_or_default();
             window.set_title(&format!(
-                "{name}: {output} {}x{} | {fps:.0} fps | {} device waits per frame{error}",
-                self.screen.w, self.screen.h, view.waits
+                "{name}: {} {}x{} | {fps:.0} fps | {} device waits per frame{error}",
+                output.name, image.w, image.h, view.waits
             ));
             self.shown = (now, 0);
         }
@@ -324,10 +337,10 @@ impl ApplicationHandler for Viewer {
         }
         let attrs = Window::default_attributes()
             .with_title("multirenderer")
-            .with_inner_size(LogicalSize::new(
-                self.screen.w.max(640) as f64,
-                self.screen.h.max(400) as f64,
-            ));
+            .with_inner_size(match self.size {
+                Some([w, h]) => LogicalSize::new(w as f64, h as f64),
+                None => LogicalSize::new(640.0, 400.0),
+            });
         let made = event_loop
             .create_window(attrs)
             .map_err(|e| e.to_string())
@@ -401,7 +414,12 @@ impl ApplicationHandler for Viewer {
                     event_loop.set_control_flow(ControlFlow::Poll);
                 }
             }
-            WindowEvent::Resized(_) => self.stale = true,
+            WindowEvent::Resized(size) => {
+                if size.width > 0 && size.height > 0 {
+                    self.size = Some([size.width, size.height]);
+                }
+                self.stale = true;
+            }
             _ => {}
         }
     }
@@ -416,9 +434,10 @@ impl ApplicationHandler for Viewer {
     }
 }
 
-/// Opens a window flying each graph's renderer at `screen`, flying input `fly` or each graph's
-/// only steered input; returns when it is closed.
-pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&str>) -> Result<(), String> {
+/// Opens a window flying each graph's renderer at frames of `size` (each graph's own when
+/// `None`) until the window is resized, then of the window's size, flying input `fly` or each
+/// graph's only steered input; returns when it is closed.
+pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: Option<&str>) -> Result<(), String> {
     let lib = mr_parts::library();
     let mut views = vec![];
     let mut pose = None;
@@ -426,12 +445,14 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&
         let (input, steer) =
             flown_input(&graph, &lib, fly).map_err(|e| format!("{}: {e}", renderer.name()))?;
         if pose.is_none() {
-            pose = Some(Pose::of(&graph, &lib, &input, &steer, screen)?);
+            pose = Some(Pose::of(&graph, &lib, &input, &steer)?);
         }
+        let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
         views.push(View {
             renderer,
             input,
             steer,
+            sizes: mr_parts::dimensioned(&inputs),
             asked: None,
             restarting: None,
             outputs: vec![],
@@ -443,7 +464,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&
     let pose = pose.ok_or("no graph to fly")?;
     // Made before the window opens: a graph that cannot be is said at once, and when none
     // can be, there is nothing to fly.
-    let made: Vec<_> = views.iter().map(|v| v.renderer.shoot(vec![], None)).collect();
+    let made: Vec<_> = views.iter().map(|v| v.renderer.shoot(vec![], false)).collect();
     for (view, made) in views.iter_mut().zip(made) {
         if let Err(f) = made.wait() {
             view.fail(&f);
@@ -458,7 +479,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&
     let mut viewer = Viewer {
         views,
         pose,
-        screen,
+        size,
         output: 0,
         keys: HashSet::new(),
         drag: None,

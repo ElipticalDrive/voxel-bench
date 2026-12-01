@@ -292,7 +292,7 @@ fn narrowed() -> Component {
         let (_, new, input, region, _) = NARROWED.lock().unwrap().expect("a technique to narrow");
         let drop = move |_: usize, io: &Io| {
             if let Some(v) = io.value(input) {
-                assert!((region.contains)(v, io.screen), "planted: a value of input {input} outside the region `{}`", region.name);
+                assert!((region.contains)(v), "planted: a value of input {input} outside the region `{}`", region.name);
             }
             false
         };
@@ -325,7 +325,7 @@ fn a_planted_region_is_respected() {
         .expect("a technique with an input some generator's region is of");
     let new = lib.component(name).unwrap().new;
     lib.components.push(("narrowed", narrowed));
-    let sampling = Sampling { seeds: vec![1], frames: 2, ..Sampling::default() };
+    let sampling = Sampling { seeds: vec![1], frames: 2 };
     for stated in [true, false] {
         *NARROWED.lock().unwrap() = Some((name, new, input, region, stated));
         let scores: Vec<_> = check(&lib, "narrowed", &sampling).into_iter().filter(|s| native(s.placement.split(' ').next().unwrap())).collect();
@@ -369,7 +369,6 @@ fn breaking() -> Component {
             let port = &contract.inputs[p];
             let (domain, how) = match port.stored {
                 None => (Domain::Open, Out::Callable),
-                Some(s) if s.grid.is_some() => (Domain::Once, Out::One),
                 Some(_) => (Domain::Once, Out::Emit),
             };
             FnDecl { name: "out", domain, reads: vec![], writes: vec![Write::Output { port: p, how }], pure: true, apis: vec![native] }
@@ -409,7 +408,7 @@ fn a_planted_contract_breach_is_caught() {
         *BREACHING.lock().unwrap() = Some((name, case));
         let mut planted = lib.clone();
         planted.components.push(("breaking", breaking));
-        let sampling = Sampling { seeds: vec![1], frames: 2, screen: cases[case].screen };
+        let sampling = Sampling { seeds: vec![1], frames: 2 };
         let scores = check(&planted, "breaking", &sampling);
         assert!(scores.iter().any(|s| s.outcome.is_ok()), "{name}: {:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
         for s in scores.iter().filter(|s| s.outcome.is_ok()) {

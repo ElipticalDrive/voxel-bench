@@ -51,9 +51,6 @@ pub fn port(name: &'static str) -> Port {
     )
 }
 
-pub fn observers() -> Vec<mr_core::Observer> {
-    vec![]
-}
 
 /// What a heightfield says of one (x, z), as a probe stores it: the place, its column (all 0
 /// when none), and 1 in `stray` if there is a column outside the bounds (which breaks the

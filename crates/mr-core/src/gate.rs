@@ -390,7 +390,7 @@ impl DynNode for Crossing {
             .link
             .cross(&words)
             .unwrap_or_else(|e| panic!("the gate's connection failed: {e}"));
-        io.outputs[0] = Some((self.stored.download)(&arrived, io.screen, None));
+        io.outputs[0] = Some((self.stored.download)(&arrived, None));
     }
 }
 

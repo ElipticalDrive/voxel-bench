@@ -14,11 +14,9 @@ fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<([i32; 3], u16)>) -> Frame {
 }
 
 pub fn answers() -> Vec<Known> {
-    let screen = mr_core::Screen { w: 1, h: 1 };
     vec![
         Known {
             name: "cells set, then one emptied and one changed",
-            screen,
             frames: vec![
                 // Set [0,0,0] to 1 and [2,1,0] to 4; [1,0,0] and [5,5,5] never set.
                 frame(vec![([0, 0, 0], 1), ([2, 1, 0], 4)], vec![([0, 0, 0], 1), ([2, 1, 0], 4), ([1, 0, 0], 0), ([5, 5, 5], 0)]),
@@ -28,7 +26,6 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "negative coordinates",
-            screen,
             // Only [-3,0,-1] set, to 5; its neighbours and the origin empty.
             frames: vec![frame(vec![([-3, 0, -1], 5)], vec![([-3, 0, -1], 5), ([0, 0, 0], 0), ([-3, 1, -1], 0)])],
         },

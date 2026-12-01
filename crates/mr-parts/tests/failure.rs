@@ -8,17 +8,15 @@
 //! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
 //! change whose code does not build (refused) or that crashes (the program failed). Names no
 //! component and no API: each node's component and each API of the library is wrapped in turn.
+use mr_parts::image::Image;
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use mr_core::{
-    ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, Graph, Group, Invalid, Io,
-    Options, Plan, Program, Screen,
-};
+use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, Graph, Group, Invalid, Io, Options, Plan, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 64, h: 48 };
+const SCREEN: [u32; 2] = [64, 48];
 const GRAPH_NAMES: [&str; 2] = ["spine.graph", "spine-all-gpu.graph"];
 
 /// The tests share the injection's state: one at a time.
@@ -129,7 +127,7 @@ fn a_crash_in_any_node_leaves_the_program_running() {
                 let Some(mut p) = compile(&with, &lib) else { return };
                 REFUSES.store(refuses, Ordering::SeqCst);
                 ARMED.store(false, Ordering::SeqCst);
-                p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {}: unarmed: {f}", node.id));
+                frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {}: unarmed: {f}", node.id));
                 CRASHED.store(false, Ordering::SeqCst);
                 // A refusal prints nothing: the panic hook is not run.
                 let hooked = std::sync::Arc::new(AtomicBool::new(false));
@@ -137,7 +135,7 @@ fn a_crash_in_any_node_leaves_the_program_running() {
                 let previous = std::panic::take_hook();
                 std::panic::set_hook(Box::new(move |_| flag.store(true, Ordering::SeqCst)));
                 ARMED.store(true, Ordering::SeqCst);
-                let second = p.frame(SCREEN);
+                let second = frame(&mut p, SCREEN);
                 ARMED.store(false, Ordering::SeqCst);
                 std::panic::set_hook(previous);
                 if !CRASHED.load(Ordering::SeqCst) {
@@ -156,11 +154,11 @@ fn a_crash_in_any_node_leaves_the_program_running() {
                     assert!(failure.reason.starts_with("panicked: ") && failure.reason.contains("injected crash"), "{failure}");
                 }
                 assert!(failure.at.split(['.', ' ']).next() == Some(node.id.as_str()), "{failure}");
-                assert_eq!(p.frame(SCREEN).expect_err("a failed program ran"), failure);
+                assert_eq!(frame(&mut p, SCREEN).expect_err("a failed program ran"), failure);
                 assert_eq!(p.failure(), Some(&failure));
                 let mut again = compile(&g, &mr_parts::library()).unwrap();
                 for _ in 0..2 {
-                    again.frame(SCREEN).unwrap_or_else(|f| panic!("{name} after a {kind} in {}: {f}", node.id));
+                    frame(&mut again, SCREEN).unwrap_or_else(|f| panic!("{name} after a {kind} in {}: {f}", node.id));
                 }
             }
         }
@@ -195,7 +193,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
             continue;
         };
         clean.finish_builds();
-        let expected: Vec<_> = (0..3).map(|_| clean.frame(SCREEN).unwrap()).collect();
+        let expected: Vec<_> = (0..3).map(|_| frame(&mut clean, SCREEN).unwrap()).collect();
         for (n, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
             let make = lib.components.iter().find(|(c, _)| *c == node.component).unwrap().1;
@@ -216,10 +214,10 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
                     }
                     Ok(p) => p,
                 };
-                let first = p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {} {api}: {f}", node.id));
+                let first = frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {} {api}: {f}", node.id));
                 p.finish_builds();
                 let rest: Vec<_> = (0..2)
-                    .map(|_| p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {} {api}: {f}", node.id)))
+                    .map(|_| frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {} {api}: {f}", node.id)))
                     .collect();
                 assert_eq!([first].into_iter().chain(rest).collect::<Vec<_>>(), expected, "{name}, {} {api}", node.id);
                 if let Some(f) = p.build_failures().first() {
@@ -290,9 +288,9 @@ static DIFFERING: AtomicUsize = AtomicUsize::new(0);
 /// A build that differs (see [`Mode::FusedBuildDiffers`]): the wrapped API's own.
 struct Differs(Built);
 
-/// The screen a differing build runs at.
-fn taller(screen: Screen) -> Screen {
-    Screen { h: screen.h * 2, ..screen }
+/// The grid a differing build runs over: twice as tall.
+fn taller(extent: [u32; 2]) -> [u32; 2] {
+    [extent[0], extent[1] * 2]
 }
 
 /// More words than any device holds in one buffer (2^62 bytes); asking allocates nothing.
@@ -342,21 +340,21 @@ impl Backend for Injecting {
     }
     fn call_built(&self, built: &Built, group: &mut Group) {
         if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
-            let screen = group.screen;
-            group.screen = taller(screen);
+            let extent = group.extent;
+            group.extent = taller(extent);
             self.0.call_built(b, group);
-            group.screen = screen;
+            group.extent = extent;
             return;
         }
         self.0.call_built(built, group)
     }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: Screen) {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: [u32; 2]) {
         if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
             return self.0.run(b, binds, calls, taller(screen));
         }
         match (mode(), calls) {
-            (Mode::BeyondDispatch, Calls::Pixels(rows)) => {
-                self.0.run(built, binds, Calls::Pixels(rows), Screen { w: 1 << 24, ..screen })
+            (Mode::BeyondDispatch, Calls::Grid { extent, rows }) => {
+                self.0.run(built, binds, Calls::Grid { extent: [1 << 24, extent[1]], rows }, [1 << 24, screen[1]])
             }
             (Mode::BeyondDispatch, Calls::Items(_)) => self.0.run(built, binds, Calls::Items(1 << 40), screen),
             _ => self.0.run(built, binds, calls, screen),
@@ -406,7 +404,7 @@ fn injected_failures_leave_the_program_running() {
             let api = lib.apis[a].0;
             set_mode(Mode::Nothing);
             let Some(mut clean) = compile(&g, &lib) else { continue };
-            let expected: Vec<_> = (0..2).map(|_| clean.frame(SCREEN).unwrap()).collect();
+            let expected: Vec<_> = (0..2).map(|_| frame(&mut clean, SCREEN).unwrap()).collect();
 
             // A crash in the compiler: compilation refused, naming it.
             set_mode(Mode::OffersPanics);
@@ -423,7 +421,7 @@ fn injected_failures_leave_the_program_running() {
                 set_mode(m);
                 let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{name}, {api}, {m:?}: {e:?}"));
                 p.finish_builds();
-                let image = p.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, {api}, {m:?}: {f}"));
+                let image = frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {api}, {m:?}: {f}"));
                 set_mode(Mode::Nothing);
                 if let Some(f) = p.build_failures().first() {
                     println!("{name}, {api}, {m:?}: {f}");
@@ -446,7 +444,7 @@ fn injected_failures_leave_the_program_running() {
             for (node, knob, value) in knobs {
                 let mut p = compile(&g, &lib).unwrap();
                 p.finish_builds();
-                p.frame(SCREEN).unwrap();
+                frame(&mut p, SCREEN).unwrap();
                 set_mode(Mode::BuildFails);
                 let refused = p.set_knob(&node, knob, value);
                 set_mode(Mode::Nothing);
@@ -454,7 +452,7 @@ fn injected_failures_leave_the_program_running() {
                 println!("{name}, {api}: knob change refused: {e}");
                 assert!(e.contains("injected"), "{e}");
                 assert!(p.failure().is_none());
-                assert_eq!(p.frame(SCREEN).unwrap(), expected[1], "{name}, {api}: the knob kept");
+                assert_eq!(frame(&mut p, SCREEN).unwrap(), expected[1], "{name}, {api}: the knob kept");
                 caught.push(Mode::BuildFails);
                 set_mode(Mode::BuildPanics);
                 let crashed = p.set_knob(&node, knob, value);
@@ -462,7 +460,7 @@ fn injected_failures_leave_the_program_running() {
                 println!("{name}, {api}: knob change crashed: {crashed:?}");
                 let failure = p.failure().expect("a crash in a knob change fails the program").clone();
                 assert!(failure.reason.contains("injected") && failure.at == node, "{failure}");
-                assert_eq!(p.frame(SCREEN).expect_err("a failed program ran"), failure);
+                assert_eq!(frame(&mut p, SCREEN).expect_err("a failed program ran"), failure);
                 assert!(p.set_knob(&node, knob, value + 1.0).is_err(), "a failed program took a knob");
                 caught.push(Mode::BuildPanics);
                 break;
@@ -473,15 +471,15 @@ fn injected_failures_leave_the_program_running() {
             for m in [Mode::BeyondSize, Mode::BeyondDispatch] {
                 let mut p = compile(&g, &lib).unwrap();
                 p.finish_builds();
-                p.frame(SCREEN).unwrap();
+                frame(&mut p, SCREEN).unwrap();
                 set_mode(m);
-                let frame = p.frame(SCREEN);
+                let got = frame(&mut p, SCREEN);
                 set_mode(Mode::Nothing);
-                let Err(failure) = frame else { continue };
+                let Err(failure) = got else { continue };
                 println!("{name}, {api}, {m:?}: {failure}");
-                assert_eq!(p.frame(SCREEN).expect_err("a failed program ran"), failure);
+                assert_eq!(frame(&mut p, SCREEN).expect_err("a failed program ran"), failure);
                 let mut again = compile(&g, &lib).unwrap();
-                assert_eq!(again.frame(SCREEN).unwrap(), expected[0], "{name}, {api}, {m:?}: compiled again");
+                assert_eq!(frame(&mut again, SCREEN).unwrap(), expected[0], "{name}, {api}, {m:?}: compiled again");
                 caught.push(m);
             }
         }
@@ -532,7 +530,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                     let built = DIFFERING.load(Ordering::SeqCst);
                     let mut assert_checked = |p: &mut Program, when: &str| {
                         for _ in 0..2 {
-                            p.frame(SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
+                            frame(p, SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
                         }
                         let got: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.frames, c.equal.clone())).collect();
                         println!("{what}, {when}: {got:?}");
@@ -568,4 +566,21 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
     set_mode(Mode::Nothing);
     BAKES.store(false, Ordering::SeqCst);
     assert!(shown >= 3, "a differing build shown {shown} times");
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

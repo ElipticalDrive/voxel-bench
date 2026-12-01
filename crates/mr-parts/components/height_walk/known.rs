@@ -17,7 +17,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
 
 fn case(name: &'static str, h: Given, asked: Vec<(Ray, f32, Option<Hit>)>) -> Known {
     let h: heightfield::Value = Arc::new(h);
-    Known { name, screen: mr_core::Screen { w: 1, h: 1 }, frames: vec![Frame { inputs: vec![given(h)], expect: vec![Some(ray_query::answers(asked))] }] }
+    Known { name, frames: vec![Frame { inputs: vec![given(h)], expect: vec![Some(ray_query::answers(asked))] }] }
 }
 
 pub fn answers() -> Vec<Known> {

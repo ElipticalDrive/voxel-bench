@@ -14,7 +14,7 @@
 //! edge prim.hits -> shade.hits fuse
 //! edge load.chunks -> store.changes async waiting=3
 //! edge walk.query -> prim.query gate latency=20 gate latency=5 bandwidth=12.5
-//! output image = shade.colour
+//! output shown = shade.out
 //! ```
 //!
 //! An input node (`input NAME : TYPE [field=value]...`) is the caller's way of talking to the
@@ -22,7 +22,7 @@
 //! whoever runs the program ([`crate::Program::set_input`]) and holding from the next frame
 //! until set again. Its one output, `NAME.value` (or just `NAME`), is bound by ordinary edges.
 //! Before it is set its value is what the text gives: the type's empty value (its stored form
-//! read from no words; a grid: zeros of the frame's size), each field given set in its first
+//! read from no words), each field given set in its first
 //! element ([`crate::Field`]). An input node nothing reads is dropped. An output node
 //! (`output NAME = A.out`) hands any stored value to the caller.
 //!
@@ -43,8 +43,8 @@
 //! this edge's value, written in the round before, in each round after; the system repeats the
 //! functions of the cycle until the edge carries nothing (see [`crate::Program`]). An edge
 //! marked `late` carries the value its output had at the end of the previous frame, so a cycle
-//! it closes runs once per frame; in the first frame (and after the screen changes) the input
-//! takes the empty value of its type. An edge marked `async` is asynchronous: its producer (the
+//! it closes runs once per frame; in the first frame the input takes the empty value of its
+//! type (a grid: also when its grid changes size). An edge marked `async` is asynchronous: its producer (the
 //! nodes joined to its source by other edges) runs on a thread of its own, at its own pace, and
 //! the input, which must declare it takes such an edge, holds each value the producer finished
 //! in one frame, the frame never waiting for it (see [`crate::Program`]).

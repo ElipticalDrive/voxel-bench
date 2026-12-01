@@ -3,17 +3,17 @@
 //! anything is scored against it ([`crate::check`]); a new node type's reference arrives with
 //! its own. The node itself is run on them, alone, never a graph: made with its knobs'
 //! defaults, each frame every function called once in the dynamic form (those writing state
-//! first, otherwise in declared order; a screen function over the whole frame).
+//! first, otherwise in declared order; a function over a grid over the whole grid its input
+//! states).
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::{Component, Io, Knobs, Screen, Value};
+use crate::{Component, Io, Knobs, Value};
 
 /// One hand-checked case: frames run in order on one node.
 pub struct Known {
     /// What the case exercises, for reports.
     pub name: &'static str,
-    pub screen: Screen,
     pub frames: Vec<Frame>,
 }
 
@@ -61,6 +61,16 @@ pub fn none() -> Vec<Known> {
     vec![]
 }
 
+/// The extent of the grid function `f` of `c` knows, stated from its inputs' values ([0, 0]
+/// when it states none or the input is not given).
+fn extent(c: &Component, f: usize, inputs: &[Option<Value>]) -> [u32; 2] {
+    let Some(e) = c.functions[f].known_extent() else { return [0, 0] };
+    match (inputs.get(e.input).and_then(Option::as_ref), c.inputs.get(e.input).and_then(|p| p.stored)) {
+        (Some(v), Some(stored)) => (e.shape)(&(stored.upload)(v)),
+        _ => [0, 0],
+    }
+}
+
 /// Runs one case on a node of `c`: what differed from the expected outputs, or that the
 /// node failed, else nothing.
 pub fn run(c: &Component, known: &Known) -> Result<(), String> {
@@ -75,7 +85,8 @@ pub fn run(c: &Component, known: &Known) -> Result<(), String> {
         }
         let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
         for &f in &order {
-            let mut io = Io { inputs: frame.inputs.iter().map(Option::as_ref).collect(), outputs: (0..c.outputs.len()).map(|_| None).collect(), screen: known.screen, rows: [0, known.screen.h] };
+            let extent = extent(c, f, &frame.inputs);
+            let mut io = Io { inputs: frame.inputs.iter().map(Option::as_ref).collect(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]] };
             catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| at(format!("`{}` panicked: {}", c.functions[f].name, said(&p))))?;
             for (p, v) in io.outputs.into_iter().enumerate() {
                 if let Some(v) = v {

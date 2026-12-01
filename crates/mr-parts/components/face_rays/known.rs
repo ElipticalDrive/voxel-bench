@@ -12,13 +12,14 @@ use crate::edges::{
     ray_query::Hit,
 };
 use mr_core::known::{Expect, Frame, Known, given};
-use mr_core::{Ray, Screen};
+use crate::edges::frame_size::Size;
+use mr_core::Ray;
 
-fn case(name: &'static str, screen: Screen, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit>) -> Known {
+fn case(name: &'static str, screen: Size, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit>) -> Known {
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: faces::Value = Arc::new(set);
-    let want: field::Value<Hit> = Arc::new(Field { screen, values: hits });
-    Known { name, screen, frames: vec![Frame { inputs: vec![given(cam), given(set)], expect: vec![Some(Expect::stored(want))] }] }
+    let want: field::Value<Hit> = Arc::new(Field { values: hits });
+    Known { name, frames: vec![Frame { inputs: vec![given(cam), given(set), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
 pub fn answers() -> Vec<Known> {
@@ -29,7 +30,7 @@ pub fn answers() -> Vec<Known> {
         // -z in z = 2000. All but F4 cover x, y 0..1; F4 covers x 5..6.
         case(
             "the nearer front face; a back face passed; beyond t = 1000",
-            Screen { w: 3, h: 1 },
+            Size { w: 3, h: 1 },
             vec![
                 // From z = -1 along +z: F3's back (passed), F1 at t = 3, F2 at t = 6: F1.
                 ray([0.5, 0.5, -1.0], [0.0, 0.0, 1.0]),
@@ -48,7 +49,7 @@ pub fn answers() -> Vec<Known> {
         // G1 [0,0,3] -x in x = 0, G2 [3,0,3] -x in x = 3, both covering y 0..1, z 3..4.
         case(
             "along x, the nearer of two",
-            Screen { w: 1, h: 1 },
+            Size { w: 1, h: 1 },
             // From x = -2 along +x at z = 3.5: G1 at t = 2, G2 at t = 5.
             vec![ray([-2.0, 0.5, 3.5], [1.0, 0.0, 0.0])],
             vec![face([3, 0, 3], [-1, 0, 0], 5), face([0, 0, 3], [-1, 0, 0], 2)],

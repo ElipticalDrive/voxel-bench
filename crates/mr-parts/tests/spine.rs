@@ -7,12 +7,11 @@
 use std::fs;
 use std::sync::OnceLock;
 
-use mr_core::{
-    ApiType, Builds, Component, Graph, Image, Library, Options, Program, Screen,
-};
+use mr_parts::image::Image;
+use mr_core::{ApiType, Builds, Component, Graph, Library, Options, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 160, h: 100 };
+const SCREEN: [u32; 2] = [160, 100];
 
 fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
@@ -32,7 +31,7 @@ fn frames_in(lib: &Library, g: &Graph, options: Options) -> Vec<Image> {
     let mut p = Program::compile_with(g, lib, options).unwrap_or_else(|e| panic!("{e:?}"));
     (0..2)
         .map(|_| {
-            p.frame(SCREEN).unwrap()
+            frame(&mut p, SCREEN).unwrap()
                 .into_iter()
                 .find(|(n, _)| n == "image")
                 .unwrap()
@@ -450,7 +449,7 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
     let run = |g: &Graph, lib: &Library| {
         let mut p = Program::compile(g, lib).unwrap_or_else(|e| panic!("{e:?}"));
         (0..4)
-            .map(|_| p.frame(SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
+            .map(|_| frame(&mut p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
             .collect::<Vec<_>>()
     };
     let reference = run(&edited("spine-reference.graph"), &mr_parts::library());
@@ -522,7 +521,7 @@ fn a_kernel_on_one_device_drives_itself() {
             continue;
         };
         tried += 1;
-        let waits: Vec<usize> = (0..3).map(|_| (p.frame(SCREEN).unwrap(), p.waits()).1).collect();
+        let waits: Vec<usize> = (0..3).map(|_| (frame(&mut p, SCREEN).unwrap(), p.waits()).1).collect();
         eprintln!("store {c}: waits per frame {waits:?}");
         assert!(
             waits[1..].iter().all(|&w| w == 1),
@@ -556,12 +555,11 @@ fn knobs_change_live() {
             }
             Err(e) => panic!("{what}: {e:?}"),
         };
-        p.frame(SCREEN).unwrap();
+        frame(&mut p, SCREEN).unwrap();
         for (k, v) in low {
             p.set_input_field("view", k, v).unwrap();
         }
-        let image = p
-            .frame(SCREEN).unwrap()
+        let image = frame(&mut p, SCREEN).unwrap()
             .into_iter()
             .find(|(n, _)| n == "image")
             .unwrap()
@@ -569,7 +567,7 @@ fn knobs_change_live() {
         assert_eq!(image.matching(reference), 1.0, "{what}: camera moved live");
         // A knob whose value the world's code holds: rebuilt, and the program still runs.
         p.set_knob("world", "size", 40.0).unwrap();
-        p.frame(SCREEN).unwrap();
+        frame(&mut p, SCREEN).unwrap();
         assert!(p.set_knob("cam", "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
     }
 }
@@ -659,7 +657,7 @@ fn fusion_off_and_on_agree() {
                     );
                 }
                 images.push(
-                    p.frame(SCREEN).unwrap()
+                    frame(&mut p, SCREEN).unwrap()
                         .into_iter()
                         .find(|(n, _)| n == "image")
                         .unwrap()
@@ -801,4 +799,21 @@ fn the_graph_marks_fusion_per_edge() {
             .any(|e| e.reason.contains("marked `fuse`") && e.reason.contains("same one back end")),
         "{refused:?}"
     );
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

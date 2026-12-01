@@ -3,6 +3,7 @@
 # columns-reference.graph.
 kernel gpu = gpu
 input view : Pose ty=20
+input size : Size w=320 h=200
 node cam = pinhole_camera shift=-0.8
 edge view -> cam.pose
 node world = test_world
@@ -13,4 +14,6 @@ edge world.changes -> surface.changes
 edge cam.camera -> march.camera
 edge surface.heightfield -> march.heightfield
 edge march.hits -> shade.hits
+edge size -> march.size
+edge size -> shade.size
 output image = shade.colour

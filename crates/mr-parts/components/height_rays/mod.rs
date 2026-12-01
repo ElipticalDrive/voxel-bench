@@ -6,12 +6,13 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
+    frame_size,
     camera,
     field::{self, Field},
     heightfield,
     ray_query::{self, Hit},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 struct Node;
 
@@ -20,8 +21,8 @@ impl DynNode for Node {
         let cam: &camera::Value = io.input(0);
         let h: &heightfield::Value = io.input(1);
         let cells = heightfield::cells(&**h);
-        let screen = io.screen;
-        let out = Field::from_fn(screen, io.rows, |px| ray_query::nearest_cell(&cells, &cam.ray(px, screen), 1000.0).unwrap_or(Hit::MISS));
+        let screen = io.extent;
+        let out = Field::from_fn(io.extent, io.rows, |px| ray_query::nearest_cell(&cells, &cam.ray(px, screen), 1000.0).unwrap_or(Hit::MISS));
         io.put::<field::Value<Hit>>(0, Arc::new(out));
     }
 }
@@ -29,12 +30,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: the nearest column cell along each pixel's camera ray.",
-        inputs: vec![camera::port("camera"), heightfield::port("heightfield")],
+        inputs: vec![camera::port("camera"), heightfield::port("heightfield"), frame_size::port("size")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Screen,
+            domain: Domain::Grid(Extent { input: 2, shape: frame_size::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

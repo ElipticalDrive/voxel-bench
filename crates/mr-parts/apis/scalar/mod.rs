@@ -20,8 +20,8 @@
 //! - a component: per function over a grid it names, `fn NAME(node, INDEX, ARGS, WRITES) -> E`,
 //!   one rule per fact it states:
 //!   - its node's Rust object first, `&Node`, or `&mut Node` if it writes state;
-//!   - INDEX: over the screen `px: [u32; 2], screen: Screen`; over a grid `i: u32, count: u32,
-//!     screen: Screen` (its index and the grid's size);
+//!   - INDEX: `px: [u32; 2], extent: [u32; 2]` (its index, column and row, and the grid's width
+//!     and height);
 //!   - ARGS one per input it reads, in input order: `&E` (the value at its own index) for a
 //!     read at its own index, the carried value `&V` otherwise; `Option` of either for an
 //!     input that need not be connected;
@@ -30,10 +30,10 @@
 //!     value at its own index: exactly one per call; emitted items: any number), `&mut
 //!     Vec<(u32, f32, E)>` for a scatter (index, distance, value; the nearest wins, among
 //!     equally near ones the first pushed, the first call first);
-//! - an edge type: `at(&V, INDEX) -> &E`, the value at an index (`px` over the screen, `i` over
-//!   a grid); `collect(screen, [first, end], impl FnMut(INDEX) -> E) -> V`, a value written over
-//!   those rows (the screen) or indices (a grid, items emitted), `f` called once per index in
-//!   order, row by row; `scattered(screen, impl FnMut(u32) -> Option<E>) -> V`, a scatter's
+//! - an edge type: `at(&V, usize) -> &E`, the value at an index of a grid (row by row);
+//!   `collect([w, h], [first, end], impl FnMut([u32; 2]) -> E) -> V`, a value written over those
+//!   rows of a grid `w` wide (items emitted: `[n, 1]`, `[0, 1]`), `f` called once per index in
+//!   order, row by row; `scattered([w, h], impl FnMut(u32) -> Option<E>) -> V`, a scatter's
 //!   value, `f` giving what landed on each index of its grid (none: the type's empty value).
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -84,7 +84,7 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
     element(plan, n, f)?;
-    if !matches!(decl.domain, Domain::Screen | Domain::Grid { .. }) {
+    if !matches!(decl.domain, Domain::Grid(_)) {
         return Err(format!("`{}` is not a function over a grid", plan.name(n, f)));
     }
     for r in &decl.reads {
@@ -104,7 +104,7 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         let slot = node.slots[port];
         match how {
             Out::One | Out::Emit => port_fn(plan, slot, "collect")?,
-            Out::Scatter(_) => port_fn(plan, slot, "scattered")?,
+            Out::Scatter(..) => port_fn(plan, slot, "scattered")?,
             Out::Callable => {
                 return Err(format!(
                     "`{}` writes a value of open functions, which only its node's own object hands over",
@@ -125,10 +125,6 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         plan: &'p Plan,
         binds: Vec<Bind>,
         pre: String,
-        /// The index arguments of every call: `px, screen` or `i, count, screen`.
-        index: &'static str,
-        /// The variable an edge type's `at` is given.
-        at: &'static str,
         /// Locals made so far in the loop's body.
         locals: usize,
     }
@@ -173,7 +169,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 } else if how == Access::AtOwn {
                     let at = port_fn(plan, slot, "at")?;
                     let v = self.var(Bind::Input(slot), get);
-                    let i = self.at;
+                    let i = "i";
                     if optional { format!("{v}.map(|v| {at}(v, {i}))") } else { format!("{at}({v}, {i})") }
                 } else {
                     self.var(Bind::Input(slot), get)
@@ -190,7 +186,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             let k = self.locals;
             self.locals += 1;
             let call = element(self.plan, n, f)?;
-            let (index, args) = (self.index, args.iter().map(|a| format!(", {a}")).collect::<String>());
+            let (index, args) = ("px, extent", args.iter().map(|a| format!(", {a}")).collect::<String>());
             writeln!(body, "        let a{k} = {call}(&*{node}, {index}{args});").unwrap();
             Ok(format!("a{k}"))
         }
@@ -198,15 +194,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     buildable(plan, n, f, true, None)?;
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
-    let screen = decl.domain == Domain::Screen;
-    let mut w = Gen {
-        plan,
-        binds: vec![],
-        pre: String::new(),
-        index: if screen { "px, screen" } else { "i, count, screen" },
-        at: if screen { "px" } else { "i" },
-        locals: 0,
-    };
+    let mut w = Gen { plan, binds: vec![], pre: String::new(), locals: 0 };
     let me = w.var(Bind::State(n, 0), if decl.writes_state() { "node_mut" } else { "node" });
     let me = if decl.writes_state() { format!("&mut *{me}") } else { format!("&*{me}") };
     let mut body = String::new();
@@ -215,6 +203,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     let returned = decl.writes.iter().position(|x| matches!(x, Write::Output { how: Out::One, .. }));
     let mut lists = String::new();
     let mut after = String::new();
+    // The grids it states after its own: each scatter's, in write order.
+    let mut grids = 0;
     for (k, x) in decl.writes.iter().enumerate() {
         let Write::Output { port, how } = *x else { continue };
         let slot = node.slots[port];
@@ -228,17 +218,17 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         let value = match how {
             Out::One | Out::Emit => {
                 let collect = port_fn(plan, slot, "collect")?;
-                let range = match how {
-                    Out::Emit => format!("[0, o{k}.len() as u32]"),
-                    _ if screen => "rows".into(),
-                    _ => "[0, count]".into(),
+                let (grid, range) = match how {
+                    Out::Emit => (format!("[o{k}.len() as u32, 1]"), "[0, 1]".to_string()),
+                    _ => ("extent".into(), "rows".into()),
                 };
                 format!(
-                    "{{\n        let range = {range};\n        let mut o = o{k}.into_iter();\n        \
-                     {collect}(screen, range, |_| o.next().expect(\"`{name}`: one value per call\"))\n    }}"
+                    "{{\n        let (grid, range) = ({grid}, {range});\n        let mut o = o{k}.into_iter();\n        \
+                     {collect}(grid, range, |_| o.next().expect(\"`{name}`: one value per call\"))\n    }}"
                 )
             }
-            Out::Scatter(combine) => {
+            Out::Scatter(combine, _) => {
+                grids += 1;
                 let scattered = port_fn(plan, slot, "scattered")?;
                 let wins = match combine {
                     Combine::Nearest => "landed[k].as_ref().is_none_or(|(e, _)| d < *e)",
@@ -249,7 +239,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                      let k = k as usize;\n            if landed.len() <= k {{\n                \
                      landed.resize_with(k + 1, || None);\n            }}\n            \
                      if {wins} {{\n                landed[k] = Some((d, v));\n            }}\n        }}\n        \
-                     {scattered}(screen, |k| landed.get_mut(k as usize).and_then(Option::take).map(|(_, v)| v))\n    }}"
+                     {scattered}(g.extents[{grids}], |k| landed.get_mut(k as usize).and_then(Option::take).map(|(_, v)| v))\n    }}"
                 )
             }
             Out::Callable => unreachable!("refused by `buildable`"),
@@ -262,15 +252,14 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         Some(k) => format!("o{k}.push(value);"),
         None => "let () = value;".into(),
     };
-    writeln!(body, "        let value = {call}({me}, {}{args});\n        {keep}", w.index).unwrap();
-    let looped = if screen {
-        format!("    for y in rows[0]..rows[1] {{\n    for x in 0..screen.w {{\n        let px = [x, y];\n{body}    }}\n    }}\n")
-    } else {
-        format!("    for i in 0..count {{\n{body}    }}\n")
-    };
+    writeln!(body, "        let value = {call}({me}, px, extent{args});\n        {keep}").unwrap();
+    let looped = format!(
+        "    for y in rows[0]..rows[1] {{\n    for x in 0..extent[0] {{\n        let px = [x, y];\n        \
+         let i = y as usize * extent[0] as usize + x as usize;\n{body}    }}\n    }}\n"
+    );
     let text = format!(
         "// Built for `{}`.\n#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
-         let (screen, rows, count) = (g.screen, g.rows, g.count);\n{}{lists}{looped}{after}}}\n",
+         let (extent, rows) = (g.extent, g.rows);\n{}{lists}{looped}{after}}}\n",
         plan.name(n, f),
         w.pre
     );

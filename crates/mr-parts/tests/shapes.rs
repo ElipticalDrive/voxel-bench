@@ -3,7 +3,7 @@
 //! reads and writes, and the GPU's results equal the CPU's (skipped without a GPU). An items
 //! function reading one input at its own index and an optional one at any index (connected
 //! and not), writing two values at its own index and emitting; a grid function reading at any
-//! index and scattering uniquely into two grids beside a nearest-wins scatter; a screen
+//! index and scattering uniquely into two grids beside a nearest-wins scatter; a frame
 //! function reading and writing state and an input at any index, writing one value at its own
 //! index and emitting; a once function reading that state and an input at any index.
 //!
@@ -20,13 +20,10 @@
 //! and state beside a nearest-wins scatter as not yet.
 use std::sync::OnceLock;
 
-use mr_core::{
-    Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, Options, Out, Port,
-    Program, Read, Role, Screen, Stored, Value, Write,
-};
+use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Role, Stored, Value, Write};
 use mr_parts::planted;
 
-const SCREEN: Screen = Screen { w: 16, h: 12 };
+const SCREEN: [u32; 2] = [16, 12];
 const A: usize = 50;
 const B: usize = 23;
 
@@ -42,16 +39,16 @@ fn upload(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Vec<u32>>().expect("a list").clone()
 }
 
-fn download(w: &[u32], _: Screen, _: Option<Value>) -> Value {
+fn download(w: &[u32], _: Option<Value>) -> Value {
     Box::new(w.to_vec())
 }
 
-/// A list of words: one `u32` per element, a grid of one per pixel.
+/// A list of words: one `u32` per element.
 fn list(name: &'static str) -> Port {
     stored(name).code(apis().0, planted::grid::CODE)
 }
 
-/// A list of words over the screen, row by row.
+/// A list of words over the frame, row by row.
 fn frame(name: &'static str) -> Port {
     stored(name).code(apis().0, planted::frame::CODE)
 }
@@ -66,7 +63,6 @@ fn stored(name: &'static str) -> Port {
         shared: None,
         upload,
         download,
-        grid: Some(|s| (s.w * s.h) as usize),
         measure: None,
         fields: &[],
     })
@@ -98,6 +94,16 @@ const fn out(port: usize, how: Out) -> Write {
     Write::Output { port, how }
 }
 
+/// The frame (one index per pixel, row by row) stated from input `input`, the seed's `size`.
+const fn frame_of(input: usize) -> Extent {
+    Extent { input, shape: planted::frame }
+}
+
+/// The flat grid (one row of one index per pixel) stated from input `input`.
+const fn flat_of(input: usize) -> Extent {
+    Extent { input, shape: planted::flat }
+}
+
 /// The two lists every shape reads.
 struct Seed;
 
@@ -105,13 +111,15 @@ impl DynNode for Seed {
     fn call(&mut self, _: usize, io: &mut Io) {
         io.put(0, (0..A as u32).map(|i| (i * 37 + 11) % 97).collect::<Vec<u32>>());
         io.put(1, (0..B as u32).map(|i| (i * 53 + 5) % 89).collect::<Vec<u32>>());
+        io.put(2, SCREEN.to_vec());
     }
 }
 
+/// The lists every shape reads and the frame's size (width, height) every grid is stated from.
 fn seed() -> Component {
-    let mut f = decl("seed", Domain::Once, vec![], vec![out(0, Out::One), out(1, Out::One)]);
+    let mut f = decl("seed", Domain::Once, vec![], vec![out(0, Out::One), out(1, Out::One), out(2, Out::One)]);
     f.apis = vec![apis().0];
-    component(vec![], vec![list("a"), list("b")], vec![f], |_| Box::new(Seed), "")
+    component(vec![], vec![list("a"), list("b"), list("size")], vec![f], |_| Box::new(Seed), "")
 }
 
 /// Items over `a`, `b` read at any index (optional): `out` = a + b[a % |b|], `twice` = 2 out,
@@ -134,7 +142,7 @@ impl DynNode for Gather {
 }
 
 const GATHER: &str = "
-fn $self.gather(i: u32, count: u32, screen: vec2<u32>, a: u32) -> u32 {
+fn $self.gather(i: u32, count: u32, area: vec2<u32>, a: u32) -> u32 {
     let n = $count.b;
     var k = 0u;
     if (n > 0u) { k = a % n; }
@@ -168,7 +176,7 @@ struct Scatters;
 impl DynNode for Scatters {
     fn call(&mut self, _: usize, io: &mut Io) {
         let b: &Vec<u32> = io.input(0);
-        let count = (io.screen.w * io.screen.h) as usize;
+        let count = (io.extent[0] * io.extent[1]) as usize;
         let mut u1 = vec![0; count];
         let mut u2 = vec![0; count];
         let mut near = vec![0; count];
@@ -189,7 +197,9 @@ impl DynNode for Scatters {
 }
 
 const SCATTERS: &str = "
-fn $self.scatter(i: u32, count: u32, screen: vec2<u32>) {
+fn $self.scatter(px: vec2<u32>, extent: vec2<u32>) {
+    let i = px.x;
+    let count = extent.x;
     let v = $any.b(i % $count.b);
     $scatter.u1(i, 0.0, v + 1u);
     $scatter.u2(count - 1u - i, 0.0, i + 1u);
@@ -199,16 +209,16 @@ fn $self.scatter(i: u32, count: u32, screen: vec2<u32>) {
 
 fn scatters() -> Component {
     component(
-        vec![list("b")],
+        vec![list("b"), list("size")],
         vec![list("u1"), list("u2"), list("near")],
         vec![decl(
             "scatter",
-            Domain::Grid { extent: |s| (s.w * s.h) as usize },
+            Domain::Grid(flat_of(1)),
             vec![at(0, Access::AtAny)],
             vec![
-                out(0, Out::Scatter(Combine::Unique)),
-                out(1, Out::Scatter(Combine::Unique)),
-                out(2, Out::Scatter(Combine::Nearest)),
+                out(0, Out::Scatter(Combine::Unique, flat_of(1))),
+                out(1, Out::Scatter(Combine::Unique, flat_of(1))),
+                out(2, Out::Scatter(Combine::Nearest, flat_of(1))),
             ],
         )],
         |_| Box::new(Scatters),
@@ -216,7 +226,7 @@ fn scatters() -> Component {
     )
 }
 
-/// State: a base (5) and a count. Over the screen: `out` = b[i % |b|] + base at pixel index i;
+/// State: a base (5) and a count. Over the frame: `out` = b[i % |b|] + base at pixel index i;
 /// odd ones emitted (their index) into `odd` and counted. Once: `total` = the count + |b| +
 /// b's last.
 struct Paint {
@@ -232,7 +242,7 @@ impl DynNode for Paint {
             io.put(2, vec![total]);
             return;
         }
-        let (w, rows) = (io.screen.w, io.rows);
+        let (w, rows) = (io.extent[0], io.rows);
         let mut o = vec![];
         let mut odd = vec![];
         for y in rows[0]..rows[1] {
@@ -256,8 +266,8 @@ impl DynNode for Paint {
 
 const PAINT: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.state: array<atomic<u32>>;
-fn $self.paint(px: vec2<u32>, screen: vec2<u32>) -> u32 {
-    let i = px.y * screen.x + px.x;
+fn $self.paint(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    let i = px.y * extent.x + px.x;
     let v = $any.b(i % $count.b) + atomicLoad(&$self.state[0]);
     if (v % 2u == 1u) {
         $emit.odd(i);
@@ -273,12 +283,12 @@ fn $self.total() -> u32 {
 
 fn paint() -> Component {
     component(
-        vec![list("b")],
+        vec![list("b"), list("size")],
         vec![list("out"), list("odd"), list("total")],
         vec![
             decl(
                 "paint",
-                Domain::Screen,
+                Domain::Grid(frame_of(1)),
                 vec![at(0, Access::AtAny), Read::State],
                 vec![out(0, Out::One), Write::State, out(1, Out::Emit)],
             ),
@@ -298,8 +308,8 @@ fn native(inputs: Vec<Port>, outputs: Vec<Port>, mut functions: Vec<FnDecl>, new
 }
 
 fn ramp() -> Component {
-    let f = decl("ramp", Domain::Screen, vec![], vec![out(0, Out::One)]);
-    native(vec![], vec![frame("v")], vec![f], |_| Box::new(planted::Ramp), planted::RAMP)
+    let f = decl("ramp", Domain::Grid(frame_of(0)), vec![], vec![out(0, Out::One)]);
+    native(vec![list("size")], vec![frame("v")], vec![f], |_| Box::new(planted::Ramp), planted::RAMP)
 }
 
 /// A planted component in both APIs, with scalar code `scalar` and wgsl code `wgsl`.
@@ -313,23 +323,23 @@ fn both(c: Component, wgsl: &'static str) -> Component {
 }
 
 const RAMP_GRID: &str = "
-fn $self.ramp_grid(i: u32, count: u32, screen: vec2<u32>) -> u32 {
-    return (i * 5u + 2u) % 53u;
+fn $self.ramp_grid(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    return (px.x * 5u + 2u) % 53u;
 }
 ";
 
 fn ramp_grid() -> Component {
-    let f = decl("ramp_grid", Domain::Grid { extent: planted::extent }, vec![], vec![out(0, Out::One)]);
-    both(native(vec![], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), planted::RAMP_GRID), RAMP_GRID)
+    let f = decl("ramp_grid", Domain::Grid(flat_of(0)), vec![], vec![out(0, Out::One)]);
+    both(native(vec![list("size")], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), planted::RAMP_GRID), RAMP_GRID)
 }
 
 fn split_with(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
     native(
-        vec![frame("v")],
+        vec![frame("v"), list("size")],
         vec![frame("lo"), frame("hi"), list("big")],
         vec![decl(
             "split",
-            Domain::Screen,
+            Domain::Grid(frame_of(1)),
             vec![at(0, Access::AtOwn)],
             vec![out(0, Out::One), out(1, Out::One), out(2, Out::Emit)],
         )],
@@ -348,12 +358,12 @@ fn skewed() -> Component {
 
 fn tally() -> Component {
     native(
-        vec![frame("v"), list("b")],
+        vec![frame("v"), list("b"), list("size")],
         vec![frame("out"), list("odd"), list("total")],
         vec![
             decl(
                 "tally",
-                Domain::Screen,
+                Domain::Grid(frame_of(2)),
                 vec![at(0, Access::AtOwn), at(1, Access::AtAny), Read::State],
                 vec![out(0, Out::One), Write::State, out(1, Out::Emit)],
             ),
@@ -366,7 +376,9 @@ fn tally() -> Component {
 
 /// The wgsl of `spread`; `SKEW` added to `u1` (a planted mismatch when not 0).
 const SPREAD: &str = "
-fn $self.spread(i: u32, count: u32, screen: vec2<u32>, v: u32) {
+fn $self.spread(px: vec2<u32>, extent: vec2<u32>, v: u32) {
+    let i = px.x;
+    let count = extent.x;
     $scatter.u1(i, 0.0, v + $any.b(i % $count.b) + SKEW);
     $scatter.u2(count - 1u - i, 0.0, i + 1u);
     $scatter.near(i / 4u, f32(v), v + 1u);
@@ -389,16 +401,16 @@ fn spread_skewed() -> Component {
 
 fn spread_cpu() -> Component {
     native(
-        vec![list("v"), list("b")],
+        vec![list("v"), list("b"), list("size")],
         vec![list("u1"), list("u2"), list("near")],
         vec![decl(
             "spread",
-            Domain::Grid { extent: planted::extent },
+            Domain::Grid(flat_of(2)),
             vec![at(0, Access::AtOwn), at(1, Access::AtAny)],
             vec![
-                out(0, Out::Scatter(Combine::Unique)),
-                out(1, Out::Scatter(Combine::Unique)),
-                out(2, Out::Scatter(Combine::Nearest)),
+                out(0, Out::Scatter(Combine::Unique, flat_of(2))),
+                out(1, Out::Scatter(Combine::Unique, flat_of(2))),
+                out(2, Out::Scatter(Combine::Nearest, flat_of(2))),
             ],
         )],
         |_| Box::new(planted::Spread),
@@ -417,7 +429,7 @@ impl DynNode for Hand {
 }
 
 const HAND: &str = "
-fn $self.hand(i: u32, count: u32, screen: vec2<u32>, a: u32) { $emit.v(a); }
+fn $self.hand(i: u32, count: u32, area: vec2<u32>, a: u32) { $emit.v(a); }
 ";
 
 fn hand() -> Component {
@@ -426,16 +438,16 @@ fn hand() -> Component {
 }
 
 /// The pixels (row by row) an item of value `v` covers: one or two of its own row of the
-/// screen's 2-pixel blocks, none from the 96th value on.
-fn covered(v: u32, screen: Screen) -> Vec<u32> {
+/// frame's 2-pixel blocks, none from the 96th value on.
+fn covered(v: u32, extent: [u32; 2]) -> Vec<u32> {
     if v >= 96 {
         return vec![];
     }
-    (0..1 + (v & 1)).map(|d| (v / 8) * screen.w + (v % 8) * 2 + d).collect()
+    (0..1 + (v & 1)).map(|d| (v / 8) * extent[0] + (v % 8) * 2 + d).collect()
 }
 
 const COVER: &str = "
-fn $self.draw_cover(i: u32, count: u32, screen: vec2<u32>, v: u32) -> vec4<u32> {
+fn $self.draw_cover(i: u32, count: u32, area: vec2<u32>, v: u32) -> vec4<u32> {
     if (v >= 96u) { return vec4<u32>(0u); }
     let x = (v % 8u) * 2u;
     return vec4<u32>(x, v / 8u, x + 1u + (v & 1u), v / 8u + 1u);
@@ -459,10 +471,10 @@ impl DynNode for Drawn {
         }
         let v: &Vec<u32> = io.input(0);
         let b: &Vec<u32> = io.input(1);
-        let mut u = vec![0; (io.screen.w * io.screen.h) as usize];
+        let mut u = vec![0; (io.extent[0] * io.extent[1]) as usize];
         let mut odd = vec![];
         for &v in v {
-            for k in covered(v, io.screen) {
+            for k in covered(v, io.extent) {
                 u[k as usize] = 100 * v + b[k as usize % b.len()] + self.base;
                 odd.extend([2 * k, 2 * k + 1]);
                 self.pixels += 1;
@@ -479,8 +491,8 @@ impl DynNode for Drawn {
 
 const DRAWN: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.state: array<atomic<u32>>;
-fn $self.draw_at(i: u32, count: u32, screen: vec2<u32>, v: u32, px: vec2<u32>) {
-    let k = px.y * screen.x + px.x;
+fn $self.draw_at(i: u32, count: u32, area: vec2<u32>, v: u32, px: vec2<u32>) {
+    let k = px.y * area.x + px.x;
     $scatter.u(k, 0.0, 100u * v + $any.b(k % $count.b) + atomicLoad(&$self.state[0]));
     $emit.odd(2u * k);
     $emit.odd(2u * k + 1u);
@@ -499,14 +511,14 @@ fn raster(at: &'static str) -> &'static str {
 
 fn drawn() -> Component {
     component(
-        vec![list("v"), list("b")],
+        vec![list("v"), list("b"), list("size")],
         vec![list("u"), list("odd"), list("total")],
         vec![
             decl(
                 "draw",
                 Domain::Items { input: 0 },
                 vec![at(0, Access::AtOwn), at(1, Access::AtAny), Read::State],
-                vec![out(0, Out::Scatter(Combine::Unique)), Write::State, out(1, Out::Emit)],
+                vec![out(0, Out::Scatter(Combine::Unique, frame_of(2))), Write::State, out(1, Out::Emit)],
             ),
             decl("total", Domain::Once, vec![Read::State], vec![out(2, Out::One)]),
         ],
@@ -522,11 +534,11 @@ struct Near;
 impl DynNode for Near {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v: &Vec<u32> = io.input(0);
-        let count = (io.screen.w * io.screen.h) as usize;
+        let count = (io.extent[0] * io.extent[1]) as usize;
         let (mut u, mut near) = (vec![0; count], vec![0; count]);
         let mut best = vec![u32::MAX; count];
         for &v in v {
-            for k in covered(v, io.screen) {
+            for k in covered(v, io.extent) {
                 u[k as usize] = v + 1;
                 let j = k as usize / 4;
                 if v < best[j] {
@@ -541,18 +553,18 @@ impl DynNode for Near {
 }
 
 const NEAR: &str = "
-fn $self.draw_at(i: u32, count: u32, screen: vec2<u32>, v: u32, px: vec2<u32>) {
-    let k = px.y * screen.x + px.x;
+fn $self.draw_at(i: u32, count: u32, area: vec2<u32>, v: u32, px: vec2<u32>) {
+    let k = px.y * area.x + px.x;
     $scatter.u(k, 0.0, v + 1u);
     $scatter.near(k / 4u, f32(v), v + 1u);
 }
 ";
 
 fn drawn_near_writing(more: Option<Write>) -> Component {
-    let mut writes = vec![out(0, Out::Scatter(Combine::Unique)), out(1, Out::Scatter(Combine::Nearest))];
+    let mut writes = vec![out(0, Out::Scatter(Combine::Unique, frame_of(1))), out(1, Out::Scatter(Combine::Nearest, frame_of(1)))];
     writes.extend(more);
     let f = decl("draw", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn)], writes);
-    component(vec![list("v")], vec![list("u"), list("near")], vec![f], |_| Box::new(Near), raster(NEAR))
+    component(vec![list("v"), list("size")], vec![list("u"), list("near")], vec![f], |_| Box::new(Near), raster(NEAR))
 }
 
 fn drawn_near() -> Component {
@@ -568,8 +580,8 @@ fn drawn_values(values: usize) -> Component {
     let writes = (0..values).map(|p| out(p, Out::One)).collect();
     let f = decl("draw", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn)], writes);
     let outputs = [list("x"), list("y")].into_iter().take(values).collect();
-    let code = raster("fn $self.draw_at(i: u32, count: u32, screen: vec2<u32>, v: u32, px: vec2<u32>) {}\n");
-    component(vec![list("v")], outputs, vec![f], |_| Box::new(Hand), code)
+    let code = raster("fn $self.draw_at(i: u32, count: u32, area: vec2<u32>, v: u32, px: vec2<u32>) {}\n");
+    component(vec![list("v"), list("size")], outputs, vec![f], |_| Box::new(Hand), code)
 }
 
 fn drawn_one() -> Component {
@@ -611,7 +623,7 @@ fn graph(gpu: bool, gathered: bool) -> Graph {
     let on = if gpu { " in gpu" } else { "" };
     let mut text = format!(
         "{}node s = seed\nnode g = gather{on}\nnode c = scatters{on}\nnode p = paint{on}\n\
-         edge s.a -> g.a\nedge s.b -> c.b\nedge s.b -> p.b\n",
+         edge s.a -> g.a\nedge s.b -> c.b\nedge s.b -> p.b\nedge s.size -> c.size\nedge s.size -> p.size\n",
         if gpu { "kernel gpu = gpu\n" } else { "" }
     );
     if gathered {
@@ -636,7 +648,7 @@ fn graph(gpu: bool, gathered: bool) -> Graph {
 /// Every output of one frame, emitted ones sorted (they land in any order).
 fn outputs(p: &mut Program) -> Vec<(String, Vec<u32>)> {
     let mut got: Vec<(String, Vec<u32>)> = p
-        .frame_stored(SCREEN)
+        .frame_stored()
         .unwrap_or_else(|f| panic!("{f}"))
         .into_iter()
         .map(|(n, w, _)| (n, w))
@@ -675,12 +687,13 @@ fn every_shape_runs_in_wgsl_as_on_the_cpu() {
 }
 
 /// The readers fed through pure writers over the same grid, the edges from the writers marked
-/// `mark`; the screen reader writing several values is `split` (or another of its shape).
+/// `mark`; the frame reader writing several values is `split` (or another of its shape).
 fn fused_graph(mark: &str, split: &str) -> Graph {
     let mut text = format!(
         "node s = seed\nnode r = ramp\nnode rg = ramp_grid\nnode sp = {split}\nnode t = tally\nnode d = spread\n\
          edge r.v -> sp.v {mark}\nedge r.v -> t.v {mark}\nedge rg.v -> d.v {mark}\n\
-         edge s.b -> t.b\nedge s.b -> d.b\n"
+         edge s.b -> t.b\nedge s.b -> d.b\n\
+         edge s.size -> r.size\nedge s.size -> rg.size\nedge s.size -> sp.size\nedge s.size -> t.size\nedge s.size -> d.size\n"
     );
     for (name, end) in [
         ("lo", "sp.lo"),
@@ -767,7 +780,7 @@ fn grid_graph(gpu: bool, mark: &str, spread: &str) -> Graph {
     let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
     Graph::parse(&format!(
         "{kernel}node s = seed\nnode rg = ramp_grid{on}\nnode d = {spread}{on}\n\
-         edge rg.v -> d.v {mark}\nedge s.b -> d.b\n\
+         edge rg.v -> d.v {mark}\nedge s.b -> d.b\nedge s.size -> rg.size\nedge s.size -> d.size\n\
          output u1 = d.u1\noutput u2 = d.u2\noutput near = d.near\n"
     ))
     .unwrap()
@@ -807,7 +820,7 @@ fn drawn_graph(gpu: bool, counted: bool) -> Graph {
     let hand = if counted { format!("node h = hand{on}\nedge s.a -> h.a\n") } else { String::new() };
     Graph::parse(&format!(
         "{kernel}node s = seed\n{hand}node d = drawn{on}\nnode n = drawn_near{on}\n\
-         edge {items} -> d.v\nedge {items} -> n.v\nedge s.b -> d.b\n\
+         edge {items} -> d.v\nedge {items} -> n.v\nedge s.b -> d.b\nedge s.size -> d.size\nedge s.size -> n.size\n\
          output u = d.u\noutput odd = d.odd\noutput total = d.total\n\
          output nu = n.u\noutput near = n.near\n"
     ))
@@ -850,7 +863,7 @@ fn what_a_drawn_function_cannot_write_is_refused() {
         ("drawn_near_state", "not yet in wgsl: a nearest-wins scatter"),
     ] {
         let g = Graph::parse(&format!(
-            "kernel gpu = gpu\nnode s = seed\nnode d = {component} in gpu\nedge s.a -> d.v\n"
+            "kernel gpu = gpu\nnode s = seed\nnode d = {component} in gpu\nedge s.a -> d.v\nedge s.size -> d.size\n"
         ))
         .unwrap();
         let e = match Program::compile(&g, &lib) {

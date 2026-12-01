@@ -4,6 +4,8 @@
 //!   an API by components and edge types, which state their code per API);
 //! - adding a component, or a new edge type with a component using it, is adding their
 //!   directories: a copy of the tree with only those added builds and lists them.
+//! - the core names no image, colour, screen or pixel: no word of its source, comments
+//!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
 //! "Names" means, outside comments: the string `"name"`, or `name` joined to a path by `::`.
 //! The fixture parts are read from `tests/fixtures/` by directory, so this file names none.
@@ -202,4 +204,36 @@ fn naming_a_part_outside_it_is_caught() {
     }
     let v = violations(&tree);
     assert_eq!(v.len(), 2 * added.len(), "{}", v.join("\n"));
+}
+
+/// The words the core never says (lower case), with what each would name.
+const NOT_IN_CORE: &[&str] = &["screen", "image", "colour", "color", "rgb", "pixel"];
+
+/// The places in the source files under `dir` saying one of [`NOT_IN_CORE`]: file, line, word.
+fn said_in(dir: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let mut all = vec![];
+    files(dir, false, &mut all);
+    for file in all.iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
+        for (n, line) in fs::read_to_string(file).unwrap_or_default().lines().enumerate() {
+            let lower = line.to_lowercase();
+            for w in NOT_IN_CORE.iter().filter(|w| lower.contains(*w)) {
+                out.push(format!("{}:{}: {w}", file.display(), n + 1));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_core_names_no_image_colour_screen_or_pixel() {
+    let core = root().join("crates/mr-core/src");
+    let said = said_in(&core);
+    assert!(said.is_empty(), "the core says:\n{}", said.join("\n"));
+    // Caught when said.
+    let planted = root().join("target/binding/core");
+    let _ = fs::remove_dir_all(&planted);
+    fs::create_dir_all(&planted).unwrap();
+    fs::write(planted.join("planted.rs"), "// the Screen of a frame\n").unwrap();
+    assert_eq!(said_in(&planted).len(), 1);
 }

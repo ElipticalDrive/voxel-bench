@@ -35,7 +35,7 @@ use std::{
 };
 
 use crate::{
-    Component, Domain, DynNode, FnDecl, Io, Library, Port, Role, Screen, Stored,
+    Component, Domain, DynNode, FnDecl, Io, Library, Port, Role, Stored,
     compile::{EdgeShown, Failure, Invalid, Options, Program, panic_text},
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
@@ -74,8 +74,8 @@ type Reader = Option<usize>;
 /// What a producer and the parts reading it share.
 #[derive(Default)]
 struct Line {
-    /// The frame's size, once the frame ran; the producer runs at the latest.
-    screen: Option<Screen>,
+    /// Whether the frame ran; the producer runs only from then.
+    started: bool,
     /// Per source node and part reading it, what waits for that part.
     queues: HashMap<(String, Reader), Queue>,
     knobs: VecDeque<KnobChange>,
@@ -116,11 +116,11 @@ impl Shared {
 pub(crate) struct Feed(Arc<Shared>);
 
 impl Feed {
-    /// Gives the producer the size its reader runs at; its failure, if it failed.
-    pub(crate) fn frame(&self, screen: Screen) -> Option<Failure> {
+    /// Tells the producer its reader runs; its failure, if it failed.
+    pub(crate) fn frame(&self) -> Option<Failure> {
         let mut line = self.0.lock();
-        if line.screen != Some(screen) {
-            line.screen = Some(screen);
+        if !line.started {
+            line.started = true;
             self.0.wake.notify_all();
         }
         line.failed.clone()
@@ -223,21 +223,8 @@ impl DynNode for Receiver {
             value
         };
         for (i, stored) in self.stored.iter().enumerate() {
-            let size = stored.grid.map(|g| g(io.screen) * stored.words);
-            // A grid made for another size of frame does not fit this one: empty.
-            let value = arrived
-                .as_ref()
-                .map(|a| &a[i])
-                .filter(|w| size.is_none_or(|s| w.len() == s));
-            let empty;
-            let words = match value {
-                Some(w) => w,
-                None => {
-                    empty = vec![0; size.unwrap_or(0)];
-                    &empty
-                }
-            };
-            io.outputs[i] = Some((stored.download)(words, io.screen, None));
+            let words = arrived.as_ref().map_or(&[][..], |a| &a[i][..]);
+            io.outputs[i] = Some((stored.download)(words, None));
         }
     }
 }
@@ -743,13 +730,12 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
             return;
         }
         let room = line.queues.values().all(Queue::has_room);
-        let ready = line.failed.is_none() && line.screen.is_some() && room;
-        let Some(screen) = line.screen.filter(|_| ready) else {
+        if line.failed.is_some() || !line.started || !room {
             line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
             continue;
-        };
+        }
         drop(line);
-        let out = program.frame_stored(screen);
+        let out = program.frame_stored();
         line = shared.lock();
         match out {
             Ok(values) => {

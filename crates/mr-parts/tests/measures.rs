@@ -6,7 +6,7 @@
 use std::any::TypeId;
 
 use mr_core::check::{Compared, MISSING};
-use mr_core::{Screen, Stored, Value};
+use mr_core::{Stored, Value};
 
 /// Every stored type of the library's ports that states a measure, once, with its name.
 fn measured() -> Vec<(&'static str, Stored)> {
@@ -109,10 +109,10 @@ fn unmeasured_is_equality_only_and_missing_is_counted() {
     fn upload(_: &Value) -> Vec<u32> {
         vec![]
     }
-    fn download(_: &[u32], _: Screen, _: Option<Value>) -> Value {
+    fn download(_: &[u32], _: Option<Value>) -> Value {
         Box::new(())
     }
-    let s = Stored { words: 2, types: &[], shared: None, upload, download, grid: None, measure: None, fields: &[] };
+    let s = Stored { words: 2, types: &[], shared: None, upload, download, measure: None, fields: &[] };
     let mut c = Compared::new("plain", &s);
     assert_eq!(c.add(&[1, 2, 3, 4, 5, 6], &[1, 2, 3, 5]), Some(1));
     println!("{c}");

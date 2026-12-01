@@ -3,7 +3,6 @@
 //! system holds no list of types or components; it compares what parts declare.
 use std::any::{Any, TypeId};
 
-use crate::{Screen, image::Image};
 
 /// A value on an edge, as the system holds it. Its concrete type is the port's carried type.
 pub type Value = Box<dyn Any + Send + Sync>;
@@ -36,7 +35,7 @@ pub struct Port {
 }
 
 /// A region of the values of one edge type, stated by the edge type: a name for reports and a
-/// test of a value (for a frame of a given size). A technique states the regions of inputs it
+/// test of a value. A technique states the regions of inputs it
 /// accepts ([`Port::within`]); a generator states the regions it can be asked to stay inside,
 /// and how.
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +44,7 @@ pub struct Region {
     /// The carried type of the values it is a region of.
     pub ty: fn() -> TypeId,
     /// Whether a value lies inside.
-    pub contains: fn(&Value, Screen) -> bool,
+    pub contains: fn(&Value) -> bool,
 }
 
 impl PartialEq for Region {
@@ -167,7 +166,7 @@ pub trait Element: Sized + Send + Sync + 'static {
 }
 
 /// One way two elements of a type differ, in the type's own measure: a kind the type names
-/// (a wrong cell, a channel of a colour) and, for a kind counted in steps (rounding steps of a
+/// (a wrong cell, a component of a vector) and, for a kind counted in steps (rounding steps of a
 /// float, see [`crate::math::rounding_steps`]), how many apart. No threshold goes with it:
 /// the check reports how many differ in each kind and how far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,10 +199,7 @@ pub struct Stored {
     pub upload: fn(&Value) -> Vec<u32>,
     /// The value from its stored form; `reuse`, when given, is an earlier value of the same
     /// port that nothing else holds, whose memory it may fill instead of allocating.
-    pub download: fn(words: &[u32], screen: Screen, reuse: Option<Value>) -> Value,
-    /// For a type a function may scatter into ([`Out::Scatter`]): the number of elements its
-    /// grid holds for a frame of this size. `None`: not a grid.
-    pub grid: Option<fn(Screen) -> usize>,
+    pub download: fn(words: &[u32], reuse: Option<Value>) -> Value,
     /// The type's own measure of difference between two elements; `None`: compared for
     /// equality only.
     pub measure: Option<Measure>,
@@ -297,36 +293,39 @@ impl Knobs {
     }
 }
 
-/// What one call of a function covers.
+/// The extent of a grid, stated from a value: input `input` of the function's node, whose
+/// stored words `shape` turns into the grid's width and height (its indices run row by row,
+/// `width * height` of them). The value's edge type states the shapes it gives. Two grids
+/// stated from the same value by the same shape are the same grid. The system reads the
+/// value before the function runs, as it reads any input the function reads.
 #[derive(Clone, Copy, Debug)]
+pub struct Extent {
+    pub input: usize,
+    pub shape: fn(&[u32]) -> [u32; 2],
+}
+
+impl PartialEq for Extent {
+    fn eq(&self, other: &Extent) -> bool {
+        self.input == other.input && std::ptr::fn_addr_eq(self.shape, other.shape)
+    }
+}
+
+impl Eq for Extent {}
+
+/// What one call of a function covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
     /// Once per frame.
     Once,
-    /// Once per pixel of the frame.
-    Screen,
     /// Once per item of the set an input carries (its index).
     Items { input: usize },
-    /// Once per index of a grid whose size the frame decides (`extent`, e.g. one per column of
-    /// the screen). Calls are told their index and the grid's size.
-    Grid { extent: fn(Screen) -> usize },
+    /// Once per index of a grid whose extent a value states. Calls are told their index (column
+    /// and row) and the grid's width and height.
+    Grid(Extent),
     /// Called with any argument by whoever reads the output (a ray, a cell). In the dynamic
     /// form the node hands over, once per frame, a value whose functions readers call.
     Open,
 }
-
-impl PartialEq for Domain {
-    fn eq(&self, other: &Domain) -> bool {
-        match (self, other) {
-            (Domain::Items { input: a }, Domain::Items { input: b }) => a == b,
-            (Domain::Grid { extent: a }, Domain::Grid { extent: b }) => {
-                std::ptr::fn_addr_eq(*a, *b)
-            }
-            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
-        }
-    }
-}
-
-impl Eq for Domain {}
 
 /// How a function reads one of its inputs or the node's own state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,10 +353,10 @@ pub enum Out {
     Emit,
     /// A value of open functions that readers call.
     Callable,
-    /// Values written at any indices of the output (a grid such as a screen field), any number
-    /// per call, several landing on one index combined as stated. The domain need not be the
-    /// output's: a function over items may scatter into the screen.
-    Scatter(Combine),
+    /// Values written at any indices of the output, a grid of the extent stated, any number per
+    /// call, several landing on one index combined as stated. The domain need not be the
+    /// output's: a function over items may scatter into a grid.
+    Scatter(Combine, Extent),
 }
 
 /// How a scatter combines the values landing on one index. The list grows when a technique
@@ -399,10 +398,27 @@ impl FnDecl {
     pub fn reads_state(&self) -> bool {
         self.reads.contains(&Read::State)
     }
+    /// Whether it reads input `input`: by a read it states, or as the value its grid's extent
+    /// or a scatter's grid's extent is stated from.
     pub fn reads_input(&self, input: usize) -> bool {
-        self.reads
-            .iter()
-            .any(|r| matches!(r, Read::Input { input: i, .. } if *i == input))
+        self.reads.iter().any(|r| matches!(r, Read::Input { input: i, .. } if *i == input))
+            || self.extents().any(|e| e.input == input)
+    }
+    /// The extents it states: its own grid's, then each scatter's, in write order.
+    pub fn extents(&self) -> impl Iterator<Item = Extent> + '_ {
+        let own = match self.domain {
+            Domain::Grid(e) => Some(e),
+            _ => None,
+        };
+        own.into_iter().chain(self.writes.iter().filter_map(|w| match w {
+            Write::Output { how: Out::Scatter(_, e), .. } => Some(*e),
+            _ => None,
+        }))
+    }
+    /// The extent of the grid a call knows ([`Io::extent`]): its own grid's, else the grid of
+    /// its first scatter.
+    pub fn known_extent(&self) -> Option<Extent> {
+        self.extents().next()
     }
     pub fn writes_output(&self, port: usize) -> bool {
         self.writes
@@ -542,16 +558,19 @@ pub trait DynNode: Send + AsAny {
     }
 }
 
-/// What a call sees: the values bound to its inputs, places for its outputs, the frame size
-/// and, for a screen function, the rows it covers.
+/// What a call sees: the values bound to its inputs, places for its outputs, the extent of the
+/// grid it knows and, for a function over a grid, the rows of it it covers.
 pub struct Io<'a> {
     pub(crate) inputs: Vec<Option<&'a Value>>,
     pub(crate) outputs: Vec<Option<Value>>,
-    pub screen: Screen,
-    /// The rows a screen function covers, first and one past the last: all of the frame's
-    /// unless its node is split across devices. It writes one value per pixel of these rows,
-    /// row by row, and the system joins the shares through the output's stored form. Inputs
-    /// read at its own index hold the whole frame.
+    /// Width and height of the grid the call knows ([`FnDecl::known_extent`]): a function over
+    /// a grid its own; any other the grid it scatters into first; `[0, 0]` for none.
+    pub extent: [u32; 2],
+    /// The rows of its grid a function over a grid covers, first and one past the last: all of
+    /// them unless its node is split across devices. It writes one value per index of these
+    /// rows, row by row, and the system joins the shares through the output's stored form.
+    /// Inputs read at its own index hold the whole grid (one element per index: an index past
+    /// a value's end holds the empty element).
     pub rows: [u32; 2],
 }
 
@@ -583,15 +602,16 @@ impl Io<'_> {
 }
 
 /// What code a native API built sees when it runs: what its bindings are bound to (by the
-/// [`crate::Bind`]s its build returned, in order), places for the outputs it writes, the frame
-/// size, the rows a screen function covers and the size of a grid function's grid.
+/// [`crate::Bind`]s its build returned, in order), places for the outputs it writes, and the
+/// grid it covers.
 pub struct Group<'a> {
     pub(crate) binds: Vec<Bound<'a>>,
-    pub screen: Screen,
+    /// As [`Io::extent`].
+    pub extent: [u32; 2],
+    /// Width and height of every grid the function states ([`FnDecl::extents`]), in order.
+    pub extents: Vec<[u32; 2]>,
     /// As [`Io::rows`].
     pub rows: [u32; 2],
-    /// The number of indices of a function over a grid ([`crate::Domain::Grid`]), else 0.
-    pub count: u32,
 }
 
 pub(crate) enum Bound<'a> {
@@ -640,38 +660,13 @@ impl<'a> Group<'a> {
     }
 }
 
-/// A way to show values of one carried type as an image; edge types offer them.
-#[derive(Clone)]
-pub struct Observer {
-    pub ty: TypeId,
-    pub image: fn(&Value) -> Image,
-}
-
-/// Makes an [`Observer`] for values of type `$t` from a `fn(&$t) -> Image`.
-#[macro_export]
-macro_rules! observer {
-    ($t:ty, $f:expr) => {
-        $crate::Observer {
-            ty: ::std::any::TypeId::of::<$t>(),
-            image: |v: &$crate::Value| {
-                ($f)(
-                    v.downcast_ref::<$t>()
-                        .expect("observer applied to its own type"),
-                )
-            },
-        }
-    };
-}
-
 /// Gives a component's declaration.
 pub type MakeComponent = fn() -> Component;
 
-/// The parts the system may use: components and APIs by name, and the observers edge types
-/// offer.
+/// The parts the system may use: components and APIs by name.
 #[derive(Clone)]
 pub struct Library {
     pub components: Vec<(&'static str, MakeComponent)>,
-    pub observers: Vec<Observer>,
     pub apis: Vec<(&'static str, crate::ApiDecl)>,
 }
 

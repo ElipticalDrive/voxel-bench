@@ -1,8 +1,8 @@
 //! Faces drawn into the screen by the GPU's rasteriser: each face is drawn over the pixels the
 //! camera bounds it to, every pixel's ray is met with the face exactly, and the nearest hit per
 //! pixel wins (a scatter). Back faces are skipped. Nothing hit: `Hit::MISS`.
-use crate::edges::{camera, faces, field, ray_query::Hit};
-use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
+use crate::edges::{camera, faces, field, frame_size, ray_query::Hit};
+use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node;
 
@@ -56,14 +56,14 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "The nearest front face hit through each pixel, faces drawn by the GPU's rasteriser.",
-        inputs: vec![camera::port("camera"), faces::port("faces")],
+        inputs: vec![camera::port("camera"), faces::port("faces"), frame_size::port("size")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "hits",
             domain: Domain::Items { input: 1 },
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest) }],
+            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 2, shape: frame_size::pixels }) }],
             pure: true,
             apis: vec!["wgsl"],
         }],

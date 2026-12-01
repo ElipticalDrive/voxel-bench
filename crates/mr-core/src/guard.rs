@@ -280,6 +280,16 @@ impl Records {
             }
         }
     }
+
+    /// Drops every record whose key none of `judged` has (no check gives its score any more);
+    /// gives the keys dropped.
+    pub fn drop_unjudged(&mut self, judged: &[Judged]) -> Vec<String> {
+        let gone: Vec<String> = self.0.keys().filter(|k| !judged.iter().any(|j| &j.key == *k)).cloned().collect();
+        for k in &gone {
+            self.0.remove(k);
+        }
+        gone
+    }
 }
 
 /// The failures among scores judged: each worse one, shown.

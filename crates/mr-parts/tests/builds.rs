@@ -9,15 +9,16 @@
 //! builds are removed, never one the process loaded; cleared, the cache is empty and the next
 //! run builds anew. The cache is seen across processes: the test runs itself as a child
 //! process for each step. Names no component and no API.
+use mr_parts::image::Image;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use mr_core::{BuildWhen, Builds, Cache, Graph, KEPT_LIMIT, Kept, Options, Program, Screen};
+use mr_core::{BuildWhen, Builds, Cache, Graph, KEPT_LIMIT, Kept, Options, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 64, h: 48 };
+const SCREEN: [u32; 2] = [64, 48];
 /// The CPU graph whose fused build the cache is tested with, and one on the GPU.
 const CPU: &str = "spine.graph";
 const GPU: &str = "spine-all-gpu.graph";
@@ -40,9 +41,9 @@ fn options(fuse: bool, builds: Builds) -> Options {
 fn every_build_is_listed_with_its_cost() {
     // In the background: listed once taken in, the fused form's builds among them.
     let mut p = compile(&text(CPU), options(true, Builds::Background)).unwrap();
-    p.frame(SCREEN).unwrap();
+    frame(&mut p, SCREEN).unwrap();
     p.finish_builds();
-    p.frame(SCREEN).unwrap();
+    frame(&mut p, SCREEN).unwrap();
     let background: Vec<_> = p.builds().iter().filter(|b| b.when == BuildWhen::Background).collect();
     assert!(!background.is_empty(), "no background build listed: {:?}", p.builds());
     for b in p.builds() {
@@ -72,7 +73,7 @@ fn every_build_is_listed_with_its_cost() {
     p.set_knob("world", "size", 24.0).unwrap();
     let knob: Vec<_> = p.builds()[at_compile..].iter().collect();
     assert!(!knob.is_empty() && knob.iter().all(|b| b.when == BuildWhen::Knob && b.how.is_ok()), "{knob:?}");
-    p.frame(SCREEN).unwrap();
+    frame(&mut p, SCREEN).unwrap();
 }
 
 /// Runs this test as a child process doing `what`; returns what it printed.
@@ -118,7 +119,7 @@ fn child_builds(for_machine: bool) {
     }
     let mut plain = compile(&text(CPU), options(false, Builds::Wait)).unwrap();
     for _ in 0..3 {
-        let (a, b) = (fused.frame(SCREEN).unwrap(), plain.frame(SCREEN).unwrap());
+        let (a, b) = (frame(&mut fused, SCREEN).unwrap(), frame(&mut plain, SCREEN).unwrap());
         for ((name, x), (_, y)) in a.iter().zip(&b) {
             assert_eq!(x.matching(y), 1.0, "{name}: fused differs from unfused");
         }
@@ -175,9 +176,9 @@ fn child_replaced() {
     };
     assert!(refused.contains("replaced on disk"), "{refused}");
     let mut p = compile(&renamed, options(true, Builds::Background)).unwrap();
-    p.frame(SCREEN).unwrap();
+    frame(&mut p, SCREEN).unwrap();
     p.finish_builds();
-    p.frame(SCREEN).unwrap();
+    frame(&mut p, SCREEN).unwrap();
     let failed = p.build_failures();
     assert!(!failed.is_empty() && failed[0].reason.contains("replaced on disk"), "{failed:?}");
     println!("REFUSED {}", failed[0].reason.lines().next().unwrap());
@@ -358,4 +359,21 @@ fn the_cache_stays_under_its_limit_and_is_cleared(lib: &Path) {
     let out = child("builds");
     assert!(notes(&out).iter().all(|n| n.contains("compiled by rustc") && !n.contains("unusable")), "{out}");
     assert!(lib.is_file());
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

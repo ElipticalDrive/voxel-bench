@@ -8,7 +8,23 @@
 mod gpu;
 
 pub use gpu::GpuSpine;
-use mr_core::{Image, Rgb, Screen, Vec3, math};
+use mr_core::{Vec3, math};
+
+/// A linear colour, nominally 0..1 per channel.
+pub type Rgb = Vec3;
+
+/// The size of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Screen {
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Screen {
+    pub fn pixels(self) -> usize {
+        self.w as usize * self.h as usize
+    }
+}
 
 /// The spine's camera knobs: eye, target, vertical field of view in degrees.
 #[derive(Clone, Copy, Debug)]
@@ -128,14 +144,11 @@ impl Grid {
     }
 }
 
-/// The 8-bit image of a frame of colours, rounded as the system shows a field of colours.
-pub fn image(screen: Screen, colours: &[Rgb]) -> Image {
+/// The 8-bit pixels of a frame of colours, row by row, rounded as the bench shows a field of
+/// colours.
+pub fn image(colours: &[Rgb]) -> Vec<[u8; 3]> {
     let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    Image {
-        w: screen.w,
-        h: screen.h,
-        rgb: colours.iter().map(|c| c.map(byte)).collect(),
-    }
+    colours.iter().map(|c| c.map(byte)).collect()
 }
 
 /// One frame by hand on the CPU: one thread, one loop over the pixels.

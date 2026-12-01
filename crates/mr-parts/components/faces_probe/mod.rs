@@ -8,10 +8,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::edges::{
+    frame_size,
     faces::{self, Face, Sample},
     field::{self, Field},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -70,8 +71,8 @@ impl DynNode for Node {
         if faces.is_empty() {
             (lo, hi) = ([0.0; 3], [1.0; 3]);
         }
-        let w = io.screen.w;
-        let out = Field::from_fn(io.screen, io.rows, |px| sample(faces, &copies, lo, hi, px[1] * w + px[0], self.seed));
+        let w = io.extent[0];
+        let out = Field::from_fn(io.extent, io.rows, |px| sample(faces, &copies, lo, hi, px[1] * w + px[0], self.seed));
         io.put::<field::Value<Sample>>(0, Arc::new(out));
     }
 }
@@ -79,12 +80,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Samples a face set by rays from outside it: the nearest face each meets, and its copies.",
-        inputs: vec![faces::port("faces")],
+        inputs: vec![faces::port("faces"), frame_size::port("size")],
         outputs: vec![field::port::<Sample>("samples")],
         knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays", modes: &[] }],
         functions: vec![FnDecl {
             name: "samples",
-            domain: Domain::Screen,
+            domain: Domain::Grid(Extent { input: 1, shape: frame_size::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

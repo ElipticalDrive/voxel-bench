@@ -1,6 +1,7 @@
 # A heightfield march: one ray per pixel, each stepped column by column over the world's top
 # surface, then the spine's shading. Any camera. Its reference: columns-reference.graph.
 input view : Pose ty=20
+input size : Size w=320 h=200
 node cam = pinhole_camera shift=-0.8
 edge view -> cam.pose
 node world = test_world
@@ -13,4 +14,6 @@ edge surface.heightfield -> walk.heightfield
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
+edge size -> prim.size
+edge size -> shade.size
 output image = shade.colour

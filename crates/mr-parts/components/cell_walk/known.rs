@@ -21,13 +21,11 @@ fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit>)>) -> 
 }
 
 pub fn answers() -> Vec<Known> {
-    let screen = mr_core::Screen { w: 1, h: 1 };
     // The ray from z = -2 along +z at x, y = 0.5.
     let along_z = ray([0.5, 0.5, -2.0], [0.0, 0.0, 1.0]);
     vec![
         Known {
             name: "edits applied: a cell removed, a material changed, nothing changed",
-            screen,
             frames: vec![
                 // A [0,0,0] (1) and B [0,0,3] (2): A's face z = 0 at t = 2 comes first.
                 frame(vec![([0, 0, 0], 1), ([0, 0, 3], 2)], vec![(along_z, 100.0, Some(Hit { t: 2.0, cell: [0, 0, 0], normal: [0, 0, -1], material: 1 }))]),
@@ -41,7 +39,6 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "the nearer along x either way; a miss",
-            screen,
             // C [2,0,0] (3) and D [4,0,0] (1) on the x axis at y, z 0..1.
             frames: vec![frame(
                 vec![([2, 0, 0], 3), ([4, 0, 0], 1)],

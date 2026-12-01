@@ -1,6 +1,6 @@
 //! A pose: where a viewer stands and the point it looks at, once a frame (y up). A plain value:
 //! the nodes reading it make of it what they like (a camera makes rays of it).
-use mr_core::{ApiType, Field, Number, Port, Screen, Stored, Value};
+use mr_core::{ApiType, Field, Number, Port, Stored, Value};
 
 /// What a pose edge carries.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,19 +48,16 @@ fn upload(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Pose>().expect("a pose").words()
 }
 
-fn download(words: &[u32], _: Screen, _: Option<Value>) -> Value {
+fn download(words: &[u32], _: Option<Value>) -> Value {
     Box::new(Pose::of(words))
 }
 
 /// A port carrying a pose: one element of six words (fields `x y z` the eye, `tx ty tz` the
 /// target); in WGSL a `Pose` with those fields.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Pose>(name).stored(Stored { words: 6, types: TYPES, shared: None, upload, download, grid: None, measure: None, fields: FIELDS })
+    Port::of::<Pose>(name).stored(Stored { words: 6, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
 }
 
-pub fn observers() -> Vec<mr_core::Observer> {
-    vec![]
-}
 
 /// A fly window steers a pose as eye and target.
 pub fn viewpoints() -> Vec<crate::Viewpoint> {

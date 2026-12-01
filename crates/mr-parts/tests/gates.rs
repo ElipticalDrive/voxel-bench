@@ -18,13 +18,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use mr_parts::image::Image;
 use mr_core::graph::GateSpec;
-use mr_core::{
-    Builds, Component, DynNode, EdgeHow, Graph, Image, Io, Library, Options, Program, Screen, gate,
-};
+use mr_core::{Builds, Component, DynNode, EdgeHow, Graph, Io, Library, Options, Program, gate};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 80, h: 50 };
+const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 3;
 
 /// Timings and the relay's byte count are read alone: one test at a time.
@@ -63,8 +62,8 @@ fn compile(g: &Graph, lib: &Library) -> Option<Result<Program, Vec<mr_core::Inva
     compile_with(g, lib, options())
 }
 
-fn frame(p: &mut Program) -> Vec<Image> {
-    p.frame(SCREEN)
+fn shot(p: &mut Program) -> Vec<Image> {
+    frame(p, SCREEN)
         .unwrap_or_else(|f| panic!("{f}"))
         .into_iter()
         .map(|(_, i)| i)
@@ -72,7 +71,7 @@ fn frame(p: &mut Program) -> Vec<Image> {
 }
 
 fn frames(p: &mut Program) -> Vec<Vec<Image>> {
-    (0..FRAMES).map(|_| frame(p)).collect()
+    (0..FRAMES).map(|_| shot(p)).collect()
 }
 
 fn same(a: &[Vec<Image>], b: &[Vec<Image>]) -> bool {
@@ -168,7 +167,7 @@ fn timed(p: &mut Program) -> (Vec<Vec<Image>>, Vec<(Duration, u64)>) {
     let mut times = vec![];
     for _ in 0..FRAMES {
         let (start, bytes) = (Instant::now(), gate::relayed());
-        out.push(frame(p));
+        out.push(shot(p));
         times.push((start.elapsed(), gate::relayed() - bytes));
     }
     (out, times)
@@ -231,10 +230,10 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let mut sync = g.clone();
     sync.edges[k].asynchronous = false;
     let mut plain = compile(&sync, &lib).unwrap().unwrap();
-    let plain: Vec<Vec<Image>> = (0..4).map(|_| frame(&mut plain)).collect();
+    let plain: Vec<Vec<Image>> = (0..4).map(|_| shot(&mut plain)).collect();
     let mut late = sync.clone();
     late.edges[k].late = true;
-    let empty = frame(&mut compile(&late, &lib).unwrap().unwrap());
+    let empty = shot(&mut compile(&late, &lib).unwrap().unwrap());
     let latency = 150.0;
     let start = Instant::now();
     let mut p = compile(&gated(&g, k, vec![gate(&[("latency", latency)])]), &lib)
@@ -246,7 +245,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let (mut before, mut first) = (0, None);
     while arrived(&p) < plain.len() as u64 {
         assert!(start.elapsed() < Duration::from_secs(60), "{edge}: values stopped arriving");
-        let shown = frame(&mut p);
+        let shown = shot(&mut p);
         let n = arrived(&p);
         let want = if n == 0 { &empty } else { &plain[n as usize - 1] };
         assert!(same(&[shown], std::slice::from_ref(want)), "{edge}: {n} values arrived");
@@ -288,7 +287,7 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
                 let start = Instant::now();
                 while arrived(&p) == 0 {
                     assert!(start.elapsed() < Duration::from_secs(60), "{edge}: nothing arrives");
-                    frame(&mut p);
+                    shot(&mut p);
                 }
                 made += 1;
             }
@@ -312,7 +311,7 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
     let edge = shown(&g.edges[world]);
     let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
     assert_eq!(report.forced, Some(Ok(())), "the world's edge: {report}");
-    frame(&mut p);
+    shot(&mut p);
     assert!(made > 0 && not > 0, "made {made}, not {not}");
 }
 
@@ -345,7 +344,7 @@ fn counted() -> Component {
 fn stored_frames(p: &mut Program) -> Vec<Vec<(String, Vec<u32>)>> {
     (0..FRAMES)
         .map(|_| {
-            let out = p.frame_stored(SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
             out.into_iter().map(|(n, w, _)| (n, w)).collect()
         })
         .collect()
@@ -373,7 +372,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     let want: Vec<_> = (0..FRAMES)
         .map(|_| {
             ROUNDS.store(0, Ordering::SeqCst);
-            let out = plain.frame_stored(SCREEN).unwrap();
+            let out = frame_stored(&mut plain, SCREEN).unwrap();
             rounds.push(ROUNDS.load(Ordering::SeqCst) as u32);
             out.into_iter().map(|(n, w, _)| (n, w)).collect::<Vec<_>>()
         })
@@ -440,4 +439,21 @@ fn gates_are_written_on_edges() {
         let e = Program::compile_with(&g, &lib, options()).err().unwrap();
         assert!(e.iter().any(|e| e.reason.contains(why)), "{bad}: {e:?}");
     }
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

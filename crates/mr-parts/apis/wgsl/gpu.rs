@@ -296,9 +296,9 @@ impl Gpu {
     }
 
     /// The system words and workgroups (buffers of 4 and 3 words) of an items run over as many
-    /// items as the first word of `count` says, at most `room`, in a frame of `screen` pixels,
+    /// items as the first word of `count` says, at most `room`, scattering into a grid `area` wide and high,
     /// written on the device.
-    pub fn counted(&self, count: &wgpu::Buffer, room: usize, screen: [u32; 2]) -> (wgpu::Buffer, wgpu::Buffer) {
+    pub fn counted(&self, count: &wgpu::Buffer, room: usize, area: [u32; 2]) -> (wgpu::Buffer, wgpu::Buffer) {
         let p = self
             .counts
             .get_or_init(|| {
@@ -306,7 +306,7 @@ impl Gpu {
                 self.pipeline(COUNTS, &[Read, Write, Write, Read]).expect("COUNTS builds")
             });
         let (sys, groups) = (self.output(4), self.output(3));
-        let room = self.upload(&[room.min(u32::MAX as usize) as u32, screen[0], screen[1]]);
+        let room = self.upload(&[room.min(u32::MAX as usize) as u32, area[0], area[1]]);
         self.dispatch(p, &[count, &sys, &groups, &room], &[], Groups::Fixed([1, 1]));
         (sys, groups)
     }
@@ -332,19 +332,19 @@ impl Gpu {
         self.queue.submit([enc.finish()]);
     }
 
-    /// Draws `instances` instances of six vertices with render pipeline `p` over a frame of
-    /// `screen` pixels, `buffers` bound in order, holding `words` as [`Gpu::dispatch`]'s.
-    pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], instances: Instances, screen: [u32; 2]) {
+    /// Draws `instances` instances of six vertices with render pipeline `p` over a target
+    /// `area` wide and high, `buffers` bound in order, holding `words` as [`Gpu::dispatch`]'s.
+    pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], instances: Instances, area: [u32; 2]) {
         let Kind::Raster(_, pipeline) = &p.pipeline else { unreachable!("a raster pipeline") };
         let mut enc = self.device.create_command_encoder(&Default::default());
         let structures = self.structures(&mut enc, p, buffers, words);
         let stand_ins = self.stand_ins(&mut enc, p, buffers);
         let group = self.group(p, buffers, &stand_ins, &structures);
         let mut target = self.target.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if target.as_ref().is_none_or(|(size, _)| *size != screen) {
+        if target.as_ref().is_none_or(|(size, _)| *size != area) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
-                size: wgpu::Extent3d { width: screen[0].max(1), height: screen[1].max(1), depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: area[0].max(1), height: area[1].max(1), depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -352,7 +352,7 @@ impl Gpu {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
-            *target = Some((screen, texture.create_view(&Default::default())));
+            *target = Some((area, texture.create_view(&Default::default())));
         }
         let view = &target.as_ref().expect("made above").1;
         {

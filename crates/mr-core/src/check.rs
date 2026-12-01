@@ -17,22 +17,21 @@ use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    ApiType, Component, Difference, Element, Library, Measure, Mode, Need, Region, Options, Program, Role, Screen, Stored,
+    ApiType, Component, Difference, Element, Library, Measure, Mode, Need, Region, Options, Program, Role, Stored,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
 /// What a check samples: each seed is set on every node declaring a knob `seed`, and the
-/// graph runs `frames` frames of `screen` (a probe's sample count is the frame's pixels).
+/// graph runs `frames` frames (every value, sizes among them, given by providers).
 #[derive(Clone, Debug)]
 pub struct Sampling {
     pub seeds: Vec<u32>,
     pub frames: usize,
-    pub screen: Screen,
 }
 
 impl Default for Sampling {
     fn default() -> Sampling {
-        Sampling { seeds: vec![1, 2, 3], frames: 4, screen: Screen { w: 32, h: 32 } }
+        Sampling { seeds: vec![1, 2, 3], frames: 4 }
     }
 }
 
@@ -525,17 +524,29 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     // order), stored ones without a probe directly.
     for (o, port) in c.outputs.iter().enumerate() {
         let ro = r.outputs[paired(&c.outputs, o, &r.outputs)].name;
-        let probe = components(lib).into_iter().find(|(_, p)| p.role == Role::Probe && p.inputs.len() == 1 && p.inputs[0].ty == port.ty);
+        // A probe of the type: one input of it; its other inputs fed by providers.
+        let probe = components(lib).into_iter().find(|(_, p)| p.role == Role::Probe && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1);
         if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
             base.outputs.push((format!("{}~reference", port.name), End { node: "r".into(), port: ro.into() }));
             continue;
         }
         let (probe, pc) = probe.ok_or(format!("no probe of {}", port.ty_name))?;
+        let probed = pc.inputs.iter().position(|i| i.ty == port.ty).expect("found by it");
         for (who, from, kernel, api) in [("c", port.name, kernel, Some(place.api)), ("r", ro, None, None)] {
             let id = format!("probe_{who}_{o}");
             base.nodes.push(node(&id, probe, &pc, kernel, api, seed));
-            base.edges.push(edge((who, from), (&id, pc.inputs[0].name)));
+            base.edges.push(edge((who, from), (&id, pc.inputs[probed].name)));
+            for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
+                let Some((way, at, port)) = providers(lib, input.ty, &[], place, 3, seed).into_iter().next() else {
+                    if input.need == Need::Always {
+                        return Err(format!("nothing provides {} to the probe {probe}", input.ty_name));
+                    }
+                    continue;
+                };
+                let from = splice(&mut base, &way, &format!("q{o}{who}{i}_"), &at);
+                base.edges.push(edge((&from, port), (&id, input.name)));
+            }
             for out in &pc.outputs {
                 let shown = if who == "c" { format!("{}.{}", port.name, out.name) } else { format!("{}.{}~reference", port.name, out.name) };
                 base.outputs.push((shown, End { node: id.clone(), port: out.name.into() }));
@@ -690,7 +701,7 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         };
         for frame in 0..sampling.frames {
             let outputs = p
-                .frame_stored(sampling.screen)
+                .frame_stored()
                 .map_err(|f| format!("seed {seed}, frame {frame}: a run failed: {f}"))?;
             for (out, words, stored) in &outputs {
                 // A contract is kept where an element is zero words.

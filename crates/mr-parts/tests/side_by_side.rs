@@ -7,18 +7,17 @@
 //! thread died; a restart that cannot compile shows why and may be tried again, a knob it
 //! refuses is kept for the next, and a healthy renderer restarted starts over. Names no
 //! component: a crash is injected by wrapping a node's component found from the graph.
+use mr_parts::image::Image;
 use std::collections::HashSet;
 use std::fs;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 
-use mr_core::{
-    Component, DynNode, Graph, Image, Io, Isolated, Knob, Library, Options, Program, Renderer, Screen,
-};
+use mr_core::{Component, DynNode, Graph, Io, Isolated, Knob, Library, Options, Program, Renderer};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 64, h: 48 };
+const SCREEN: [u32; 2] = [64, 48];
 const FRAMES: usize = 3;
 const NAMES: [&str; 4] = ["spine.graph", "faces.graph", "spine-all-gpu.graph", "faces-gpu.graph"];
 
@@ -35,7 +34,7 @@ fn compile(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program,
 }
 
 /// One frame's outputs.
-type Frame = Vec<(String, Image)>;
+type Frame = Vec<mr_core::compile::Output>;
 
 /// The graphs whose devices can be opened, with their frames run alone, one after another.
 fn alone() -> Vec<(&'static str, Vec<Frame>)> {
@@ -43,7 +42,7 @@ fn alone() -> Vec<(&'static str, Vec<Frame>)> {
         .iter()
         .filter_map(|&name| {
             let mut p = compile(&graph(name), &mr_parts::library(), Options::default())?.unwrap();
-            let frames = (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect();
+            let frames = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
             Some((name, frames))
         })
         .collect()
@@ -64,7 +63,7 @@ fn renderers_run_side_by_side() {
     let threads: Vec<_> = renderers.iter().map(|r| r.ask(|_| std::thread::current().id())).collect();
     let frames: Vec<Vec<_>> = renderers
         .iter()
-        .map(|r| (0..FRAMES).map(|_| r.ask(|p| p.frame(SCREEN))).collect())
+        .map(|r| (0..FRAMES).map(|_| r.ask(|p| outputs_at(p, SCREEN))).collect())
         .collect();
     let threads: HashSet<_> = threads.into_iter().map(|t| t.wait().unwrap()).collect();
     assert_eq!(threads.len(), renderers.len(), "a thread each");
@@ -124,7 +123,7 @@ fn one_failing_leaves_the_others_going_on() {
     });
     let making = Renderer::start("crash while making", || panic!("injected crash"));
 
-    let node_failed = in_node.ask(|p| p.frame(SCREEN)).wait().unwrap().expect_err("a crash gave a frame");
+    let node_failed = in_node.ask(|p| outputs_at(p, SCREEN)).wait().unwrap().expect_err("a crash gave a frame");
     println!("crash in a node: {node_failed}");
     assert!(node_failed.at.starts_with(&node) && node_failed.reason.contains("injected crash"));
     let work_failed = in_work.ask(|_| panic!("injected crash")).wait().expect_err("a crash gave an answer");
@@ -139,9 +138,9 @@ fn one_failing_leaves_the_others_going_on() {
 
     // The failed stay failed, with the same failure; the healthy give every frame as alone.
     for i in 0..FRAMES {
-        let asked: Vec<_> = healthy.iter().map(|r| r.ask(|p| p.frame(SCREEN))).collect();
-        assert_eq!(in_node.ask(|p| p.frame(SCREEN)).wait().unwrap(), Err(node_failed.clone()));
-        assert_eq!(in_work.ask(|p| p.frame(SCREEN)).wait().map(|_| ()), Err(work_failed.clone()));
+        let asked: Vec<_> = healthy.iter().map(|r| r.ask(|p| outputs_at(p, SCREEN))).collect();
+        assert_eq!(in_node.ask(|p| outputs_at(p, SCREEN)).wait().unwrap(), Err(node_failed.clone()));
+        assert_eq!(in_work.ask(|p| outputs_at(p, SCREEN)).wait().map(|_| ()), Err(work_failed.clone()));
         assert_eq!(invalid.ask(|_| ()).wait(), Err(invalid_failed.clone()));
         assert_eq!(making.ask(|_| ()).wait(), Err(making_failed.clone()));
         for ((name, expected), reply) in alone.iter().zip(asked) {
@@ -252,7 +251,7 @@ fn failing_spine() -> Result<Program, String> {
 fn frames(r: &Renderer) -> Vec<Frame> {
     (0..FRAMES)
         .map(|i| {
-            let shot = r.shoot(vec![], Some(SCREEN)).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            let shot = r.shoot_with(vec![], sized(), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
             shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
         })
         .collect()
@@ -277,19 +276,19 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     // The others give their next frame as alone, whatever happens to the one restarted.
     let others = |i: usize| {
         for ((name, expected), r) in alone.iter().zip(&healthy) {
-            let got = r.ask(|p| p.frame(SCREEN)).wait().unwrap().unwrap_or_else(|f| panic!("{name}: {f}"));
+            let got = r.ask(|p| outputs_at(p, SCREEN)).wait().unwrap().unwrap_or_else(|f| panic!("{name}: {f}"));
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
     let knobs: Vec<Knob> = vec![("world".into(), "edits".into(), 24.0), ("cam".into(), "fov".into(), 50.0)];
     let (expected, plain) = {
         let mut p = failing_spine().unwrap();
-        let plain: Vec<Frame> = (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect();
+        let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
         let mut p = failing_spine().unwrap();
         for (n, k, v) in &knobs {
             p.set_knob(n, k, *v).unwrap();
         }
-        let expected: Vec<Frame> = (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect();
+        let expected: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
         (expected, plain)
     };
     assert_ne!(expected[0], plain[0], "the knobs do not show");
@@ -298,7 +297,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     let mut r = Renderer::start("restarted", failing_spine);
     // One knob set by a shot (with one refused, which is not kept), one by work handed over.
     let shot = r
-        .shoot(vec![knobs[0].clone(), ("no_such_node".into(), "x".into(), 1.0)], None)
+        .shoot(vec![knobs[0].clone(), ("no_such_node".into(), "x".into(), 1.0)], false)
         .wait()
         .unwrap();
     assert_eq!(shot.refused.len(), 1);
@@ -307,12 +306,12 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 
     // A crash in a node: failed with the same failure until restarted.
     CALL_PANICS.store(true, Ordering::SeqCst);
-    let failure = r.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    let failure = r.shoot_with(vec![], sized(), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
     CALL_PANICS.store(false, Ordering::SeqCst);
     println!("crash in a node: {failure}");
     others(0);
-    for screen in [Some(SCREEN), None] {
-        assert_eq!(r.shoot(vec![], screen).wait().unwrap().outputs, Err(failure.clone()));
+    for frame in [true, false] {
+        assert_eq!(r.shoot(vec![], frame).wait().unwrap().outputs, Err(failure.clone()));
     }
     assert_eq!(r.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a crash in a node");
@@ -322,7 +321,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 
     // A crash in the work handed to it.
     let failure = r.ask::<()>(|_| panic!("injected crash")).wait().expect_err("a crash gave an answer");
-    assert_eq!(r.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(), true).wait(), Err(failure));
     assert_eq!(r.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a crash in the work");
 
@@ -333,9 +332,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         Bomb
     }));
     go.send(()).unwrap();
-    let failure = r.shoot(vec![], Some(SCREEN)).wait().expect_err("a dead thread answered");
+    let failure = r.shoot_with(vec![], sized(), true).wait().expect_err("a dead thread answered");
     println!("thread died: {failure}");
-    assert_eq!(r.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(), true).wait(), Err(failure));
     assert_eq!(r.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after the thread died");
     others(1);
@@ -348,7 +347,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             let failure = r.restart().wait().expect_err("restarted what cannot be made");
             println!("restart: {failure}");
             assert!(failure.reason.contains(says), "{failure}");
-            assert_eq!(r.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+            assert_eq!(r.shoot_with(vec![], sized(), true).wait(), Err(failure));
         }
         MAKING.store(SOUND, Ordering::SeqCst);
         assert_eq!(r.restart().wait(), Ok(vec![]));
@@ -359,7 +358,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     KNOB_PANICS.store(false, Ordering::SeqCst);
     println!("restart: {failure}");
     assert!(failure.reason.contains("injected crash in a knob change"), "{failure}");
-    assert_eq!(r.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs, Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(), true).wait().unwrap().outputs, Err(failure));
     assert_eq!(r.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a restart a knob crashed");
 
@@ -367,9 +366,40 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     MAKING.store(RENAMED, Ordering::SeqCst);
     let refused = r.restart().wait().unwrap();
     assert!(refused.len() == 1 && refused[0].contains("no node `cam`"), "{refused:?}");
-    r.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs.unwrap();
+    r.shoot_with(vec![], sized(), true).wait().unwrap().outputs.unwrap();
     MAKING.store(SOUND, Ordering::SeqCst);
     assert_eq!(r.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a refused knob");
     others(2);
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
+}
+
+/// The frame's size, given to each graph's input `size`.
+#[allow(dead_code)]
+fn sized() -> Vec<(String, Vec<u32>)> {
+    vec![("size".to_string(), SCREEN.to_vec())]
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output.
+#[allow(dead_code)]
+fn outputs_at(p: &mut Program, s: [u32; 2]) -> Result<Vec<mr_core::compile::Output>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame()
 }

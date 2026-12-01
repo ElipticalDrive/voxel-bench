@@ -16,7 +16,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
 
 fn case(name: &'static str, volume: Given, asked: Vec<(Ray, f32, Option<Hit>)>) -> Known {
     let volume: voxel_volume::Value = Arc::new(volume);
-    Known { name, screen: mr_core::Screen { w: 1, h: 1 }, frames: vec![Frame { inputs: vec![given(volume)], expect: vec![Some(ray_query::answers(asked))] }] }
+    Known { name, frames: vec![Frame { inputs: vec![given(volume)], expect: vec![Some(ray_query::answers(asked))] }] }
 }
 
 pub fn answers() -> Vec<Known> {

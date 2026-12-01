@@ -6,12 +6,13 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
+    frame_size,
     camera,
     faces::{self, Face},
     field::{self, Field},
     ray_query::Hit,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 struct Node;
 
@@ -19,8 +20,8 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let set: &faces::Value = io.input(1);
-        let screen = io.screen;
-        let out = Field::from_fn(screen, io.rows, |px| {
+        let screen = io.extent;
+        let out = Field::from_fn(io.extent, io.rows, |px| {
             let ray = cam.ray(px, screen);
             let mut best: Option<(f32, &Face)> = None;
             for f in set.iter() {
@@ -38,12 +39,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: the nearest front face along each pixel's camera ray.",
-        inputs: vec![camera::port("camera"), faces::port("faces")],
+        inputs: vec![camera::port("camera"), faces::port("faces"), frame_size::port("size")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Screen,
+            domain: Domain::Grid(Extent { input: 2, shape: frame_size::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

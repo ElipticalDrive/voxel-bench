@@ -9,7 +9,6 @@ pub mod compile;
 pub mod gate;
 pub mod graph;
 pub mod guard;
-pub mod image;
 pub mod input;
 pub mod known;
 pub mod math;
@@ -23,11 +22,10 @@ pub use backend::{
 };
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, Failure, Invalid, Options, Program, SwapCheck, refuse};
 pub use graph::Graph;
-pub use image::Image;
-pub use math::{Ray, Rgb, Screen, Vec3};
+pub use math::{Ray, Vec3};
 pub use model::{
-    Access, ApiType, AsAny, Combine, Component, Difference, Domain, DynNode, Element, FnDecl, Group, Io,
-    Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Observer, Out, Port, Read, Region, Role, Stored, Value, Within, Write, measure_of,
+    Access, ApiType, AsAny, Combine, Component, Difference, Domain, DynNode, Element, Extent, FnDecl, Group, Io,
+    Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Role, Stored, Value, Within, Write, measure_of,
 };
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot};
 pub use worker::Worker;

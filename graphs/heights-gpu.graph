@@ -2,6 +2,7 @@
 # the top surface's heightfield as words. Its reference: columns-reference.graph.
 kernel gpu = gpu
 input view : Pose ty=20
+input size : Size w=320 h=200
 node cam = pinhole_camera shift=-0.8
 edge view -> cam.pose
 node world = test_world
@@ -14,4 +15,6 @@ edge surface.heightfield -> walk.heightfield
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
+edge size -> prim.size
+edge size -> shade.size
 output image = shade.colour

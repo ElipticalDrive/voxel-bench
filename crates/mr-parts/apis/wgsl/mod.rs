@@ -53,23 +53,24 @@
 //!   the number of its elements (0 when not connected).
 //!
 //! The entry around a function is made from the facts it states, one rule per fact, so any
-//! domain goes with any reads and writes. Its arguments: a screen function `NAME` is
-//! `fn $self.NAME(px: vec2<u32>, screen: vec2<u32>, ...)`, after the pixel and the frame size one
-//! argument per input it reads at its own index (in the order of its reads), each the element
-//! of that input's stored form (its zero value when the input is not connected). An items
-//! function `NAME` is `fn $self.NAME(i: u32, count: u32, screen: vec2<u32>, ...)`: the item's
-//! index, the number of items and the frame size, then the inputs read at its own index (the
-//! item's element). A grid function `NAME` (once per index of a grid the frame sizes) is the
-//! same with the index and the grid's size. A once function `NAME` is `fn $self.NAME(...)`, run
+//! domain goes with any reads and writes. Its arguments: a function `NAME` over a grid is
+//! `fn $self.NAME(px: vec2<u32>, extent: vec2<u32>, ...)`, after its index (column, row) and the
+//! grid's width and height one argument per input it reads at its own index (in the order of
+//! its reads), each the element of that input's stored form (its zero value when the input is
+//! not connected). An items function `NAME` is `fn $self.NAME(i: u32, count: u32, area:
+//! vec2<u32>, ...)`: the item's index, the number of items and the width and height of the
+//! grid it scatters into first (0 when none), then the inputs read at its own index (the
+//! item's element). A once function `NAME` is `fn $self.NAME(...)`, run
 //! by one invocation, its own index 0, with only the inputs read at its own index (their
 //! first element). A function writing one value at its own index returns the element of the
 //! first output it writes so (`-> E`), else nothing; whatever else it writes it writes through
 //! `$bind`, `$put`, `$emit` and `$scatter`. An items function may
 //! instead be given in the raster form, which draws each item on the hardware rasteriser:
-//! `fn $self.NAME_cover(i: u32, count: u32, screen: vec2<u32>, ...) -> vec4<u32>` gives the
-//! pixels the item covers (`x0, y0, x1, y1`, the last two excluded) and
-//! `fn $self.NAME_at(i: u32, count: u32, screen: vec2<u32>, ..., px: vec2<u32>)` runs once per
-//! pixel covered, for every item in parallel (arguments as for `NAME`, then the pixel; it
+//! `fn $self.NAME_cover(i: u32, count: u32, area: vec2<u32>, ...) -> vec4<u32>` gives the
+//! indices of the grid it scatters into first (`area` wide and high) the item covers (`x0, y0,
+//! x1, y1`, the last two excluded) and
+//! `fn $self.NAME_at(i: u32, count: u32, area: vec2<u32>, ..., px: vec2<u32>)` runs once per
+//! index covered (`px` its column and row), for every item in parallel (arguments as for `NAME`, then the pixel; it
 //! returns nothing). The covers are computed first, then the items drawn over them. A function
 //! in this form writes no value at its own index (an item has none or many such calls): the
 //! API implements none that does. An open function has the name and
@@ -85,14 +86,14 @@ use std::sync::Arc;
 use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Out,
-    Plan, Port, Reach, Read, Screen, Write,
+    Plan, Port, Reach, Read, Write,
 };
 
 /// This API's name, as components name it.
 const API: &str = "wgsl";
 
 /// What every shader may use: the core's shared values.
-const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Rgb { r: f32, g: f32, b: f32 }\n";
+const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n";
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid {
@@ -147,7 +148,7 @@ impl Backend for Wgsl {
         let decl = &plan.nodes[n].decl.functions[f];
         let scatters = |c: Option<Combine>| {
             decl.writes.iter().any(|w| match *w {
-                Write::Output { how: Out::Scatter(k), .. } => c.is_none_or(|c| c == k),
+                Write::Output { how: Out::Scatter(k, _), .. } => c.is_none_or(|c| c == k),
                 _ => false,
             })
         };
@@ -162,7 +163,7 @@ impl Backend for Wgsl {
             if !decl.pure {
                 return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
             }
-            if decl.writes.iter().any(|w| !matches!(w, Write::Output { how: Out::Scatter(_), .. })) {
+            if decl.writes.iter().any(|w| !matches!(w, Write::Output { how: Out::Scatter(..), .. })) {
                 return Err("not yet in wgsl: a nearest-wins scatter runs its function three times per call, so only other scatters go beside it (state, items emitted or one value at its own index would need its candidates kept from one run)".into());
             }
         }
@@ -211,28 +212,29 @@ impl Backend for Wgsl {
             })
     }
 
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: Screen) {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
         let shader: &Shader = built.downcast_ref().expect("built by this back end");
         let (sys, run_groups) = match calls {
             // The count stays on the device: it turns into the system words and workgroups
             // there, with no wait.
             Calls::Counted(count, room) => {
-                let (sys, groups) = self.0.counted(buffer(count), room, [screen.w, screen.h]);
+                let (sys, groups) = self.0.counted(buffer(count), room, extent);
                 (sys, Err(groups))
             }
             Calls::Items(count) => {
                 // Workgroups of 64 in rows of at most 65535 groups; the system words hold the
-                // number of items, the calls per row and the frame size. No items: no groups.
+                // number of items, the calls per row and the grid it knows. No items: no groups.
                 let gx = count.div_ceil(64).clamp(1, 65535) as u32;
                 let gy = count.div_ceil(64 * gx as usize) as u32;
-                (self.0.upload(&[count as u32, gx * 64, screen.w, screen.h]), Ok([gx, gy]))
+                (self.0.upload(&[count as u32, gx * 64, extent[0], extent[1]]), Ok([gx, gy]))
             }
-            Calls::Once => (self.0.upload(&[1, 1, screen.w, screen.h]), Ok([1, 1])),
-            // The frame's size and the rows covered.
-            Calls::Pixels([a, b]) => (
-                self.0.upload(&[screen.w, screen.h, a, b]),
-                Ok([screen.w.div_ceil(8), (b - a).div_ceil(8)]),
-            ),
+            Calls::Once => (self.0.upload(&[1, 1, extent[0], extent[1]]), Ok([1, 1])),
+            // The grid's width and height and the rows covered: tiles of 8 by 8, or runs of 64
+            // along a single row.
+            Calls::Grid { extent: [w, _], rows: [a, b] } => {
+                let groups = if b - a > 1 { [w.div_ceil(8), (b - a).div_ceil(8)] } else { [w.div_ceil(64), b - a] };
+                (self.0.upload(&[extent[0], extent[1], a, b]), Ok(groups))
+            }
         };
         fn groups(g: &Result<[u32; 2], wgpu::Buffer>) -> Groups<'_> {
             match g {
@@ -281,7 +283,7 @@ impl Backend for Wgsl {
             if !covers_done.replace(true) {
                 self.0.dispatch(&shader.pipeline, &with(r), words, groups(&run_groups));
             }
-            let size = [screen.w, screen.h];
+            let size = extent;
             match n {
                 Ok(n) => self.0.draw(&shader.pipeline, &with(w), words, Instances::Fixed(*n), size),
                 Err(args) => self.0.draw(&shader.pipeline, &with(w), words, Instances::Indirect(args), size),
@@ -365,13 +367,15 @@ pub fn api() -> ApiDecl {
 fn drawn(plan: &Plan, n: usize, f: usize) -> bool {
     let node = &plan.nodes[n].decl;
     let decl = &node.functions[f];
-    matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. })
+    matches!(decl.domain, Domain::Items { .. })
         && node.code(API).is_some_and(|c| c.contains(&format!("$self.{}_cover", decl.name)))
 }
 
-/// The arguments, after the pixel and frame size or the item and count, of a call of function
+/// The arguments, after the index and extent or the item, count and area, of a call of function
 /// `f` of node `n` at index `i`: per input it reads at its own index, the stored element bound
-/// as `sys_sK` (K its binding), its zero value if not connected, or, for a fused read, a call
+/// as `sys_sK` (K its binding) and read through `sys_ownK(i)` (its zero value past the
+/// elements it holds: a value of another grid), its zero value if not connected, or, for a
+/// fused read, a call
 /// of the writer at the same index, whose own reads are made the same way. Writers called are
 /// pushed to `todo`, to have their code included.
 fn own_reads(
@@ -381,6 +385,7 @@ fn own_reads(
     todo: &mut Vec<usize>,
     binds: &mut Vec<Bind>,
     entry: &mut String,
+    lens: &mut Vec<(usize, usize)>,
 ) -> String {
     let node = &plan.nodes[n];
     let mut args = String::new();
@@ -394,26 +399,26 @@ fn own_reads(
         if plan.inline.contains(&(n, f, input)) {
             let (p, g) = plan.writer[&slot];
             todo.push(p);
-            let inner = own_reads(plan, p, g, todo, binds, entry);
+            let inner = own_reads(plan, p, g, todo, binds, entry, lens);
             // Over the same grid as its reader: called with the same index.
-            let head = if plan.nodes[p].decl.functions[g].domain == Domain::Screen {
-                "px, screen"
-            } else {
-                "i, count, sys_screen.zw"
-            };
-            args += &format!(", n{p}_{}({head}{inner})", plan.nodes[p].decl.functions[g].name);
+            args += &format!(", n{p}_{}(px, extent{inner})", plan.nodes[p].decl.functions[g].name);
             continue;
         }
+        let words = node.decl.inputs[input].stored.expect("placement checked").words;
         let b = binds.iter().position(|x| *x == Bind::Input(slot)).unwrap_or_else(|| {
             binds.push(Bind::Input(slot));
+            let b = binds.len() - 1;
+            let l = len_of(lens, b, words);
             *entry += &format!(
-                "@group(0) @binding({}) var<storage, read> sys_s{}: array<{element}>;\n",
-                binds.len() - 1,
-                binds.len() - 1
+                "@group(0) @binding({b}) var<storage, read> sys_s{b}: array<{element}>;\n\
+                 fn sys_own{b}(k: u32) -> {element} {{\n\
+                 \x20   if (k < sys_lens[{l}]) {{ return sys_s{b}[k]; }}\n\
+                 \x20   return {element}();\n\
+                 }}\n"
             );
-            binds.len() - 1
+            b
         });
-        args += &format!(", sys_s{b}[i]");
+        args += &format!(", sys_own{b}(i)");
     }
     args
 }
@@ -455,7 +460,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     // where the read is fused, computed in place by its writer's code (included below).
     let mut todo = vec![n];
     let decl = &nodes[n].decl.functions[f];
-    let args = own_reads(plan, n, f, &mut todo, &mut binds, &mut entry);
+    // The counts code reads: (binding, words per element), each a word of `sys_lens`.
+    let mut lens: Vec<(usize, usize)> = vec![];
+    let args = own_reads(plan, n, f, &mut todo, &mut binds, &mut entry, &mut lens);
     let mut included = HashSet::new();
     // Every (node, output) whose `$emit.PORT` some included code names.
     let mut emit_names: Vec<(usize, usize)> = vec![];
@@ -465,8 +472,6 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     let mut put_names: Vec<(usize, usize)> = vec![];
     // Every (node, input) whose `$any.PORT` or `$count.PORT` some included code names.
     let mut any_names: Vec<(usize, usize)> = vec![];
-    // The counts code reads: (binding, words per element), each a word of `sys_lens`.
-    let mut lens: Vec<(usize, usize)> = vec![];
     while let Some(m) = todo.pop() {
         if !included.insert(m) {
             continue;
@@ -637,7 +642,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     let s = bind(Bind::System, &mut binds);
     // The call's item (for nearest wins) and where its own index's values go.
     entry += &format!(
-        "@group(0) @binding({s}) var<storage, read> sys_screen: vec4<u32>;\n\
+        "@group(0) @binding({s}) var<storage, read> sys_grid: vec4<u32>;\n\
          var<private> sys_item: u32;\n\
          var<private> sys_at: u32;\n"
     );
@@ -733,7 +738,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     // What this function scatters goes to the grids it is given: unique, written at once (with
     // nearest wins beside it, in the last pass); nearest wins, in three passes (see the
     // module's documentation). The scatters other code names discard.
-    let nearest = decl.writes.iter().any(|w| matches!(w, Write::Output { how: Out::Scatter(Combine::Nearest), .. }));
+    let nearest = decl.writes.iter().any(|w| matches!(w, Write::Output { how: Out::Scatter(Combine::Nearest, _), .. }));
     let pass = nearest.then(|| {
         let pass = bind(Bind::System, &mut binds);
         entry += &format!("@group(0) @binding({pass}) var<storage, read> sys_pass: u32;\n");
@@ -741,7 +746,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     });
     let mut scatters = vec![];
     for w in &decl.writes {
-        let Write::Output { port, how: Out::Scatter(how) } = *w else { continue };
+        let Write::Output { port, how: Out::Scatter(how, _) } = *w else { continue };
         let slot = node.slots[port];
         let element = element(&ports[slot]);
         let out = bind(Bind::Output(slot), &mut binds);
@@ -777,7 +782,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     }
     for &(m, p) in &scatter_names {
         let here = m == n
-            && decl.writes.iter().any(|w| matches!(*w, Write::Output { port, how: Out::Scatter(_) } if port == p));
+            && decl.writes.iter().any(|w| matches!(*w, Write::Output { port, how: Out::Scatter(..) } if port == p));
         if !here {
             let element = element(&nodes[m].decl.outputs[p]);
             entry += &format!("fn n{m}_scatter_{p}(index: u32, distance: f32, e: {element}) {{}}\n");
@@ -792,12 +797,12 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             None => format!("{call};"),
         }
     };
-    let items = matches!(decl.domain, Domain::Items { .. } | Domain::Grid { .. });
+    let items = matches!(decl.domain, Domain::Items { .. });
     let mut covers = None;
     if drawn(plan, n, f) {
         // The covers computed by a compute entry (one call per item, workgroups as below),
         // then one instance of two triangles per item over its cover; each fragment is a call
-        // at its pixel. `sys_screen` as below.
+        // at its index. `sys_grid` as below.
         let r = bind(Bind::System, &mut binds);
         let rr = bind(Bind::System, &mut binds);
         covers = Some([r, rr]);
@@ -806,20 +811,20 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
              @group(0) @binding({rr}) var<storage, read> sys_covered: array<vec4<u32>>;\n\
              @compute @workgroup_size(64)\n\
              fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
-             \x20   let i = g.y * sys_screen.y + g.x;\n\
-             \x20   if (i >= sys_screen.x) {{ return; }}\n\
-             \x20   sys_covers[i] = n{n}_{name}_cover(i, sys_screen.x, sys_screen.zw{args});\n\
+             \x20   let i = g.y * sys_grid.y + g.x;\n\
+             \x20   if (i >= sys_grid.x) {{ return; }}\n\
+             \x20   sys_covers[i] = n{n}_{name}_cover(i, sys_grid.x, sys_grid.zw{args});\n\
              }}\n\
              struct SysCover {{ @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) i: u32 }}\n\
              @vertex\n\
              fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SysCover {{\n\
-             \x20   let screen = sys_screen.zw;\n\
+             \x20   let area = sys_grid.zw;\n\
              \x20   let r = sys_covered[i];\n\
              \x20   let x = select(r.x, r.z, v == 1u || v == 4u || v == 5u);\n\
              \x20   let y = select(r.y, r.w, v == 2u || v == 3u || v == 5u);\n\
              \x20   var o: SysCover;\n\
              \x20   o.i = i;\n\
-             \x20   o.pos = vec4<f32>(2.0 * f32(x) / f32(screen.x) - 1.0, 1.0 - 2.0 * f32(y) / f32(screen.y), 0.0, 1.0);\n\
+             \x20   o.pos = vec4<f32>(2.0 * f32(x) / f32(area.x) - 1.0, 1.0 - 2.0 * f32(y) / f32(area.y), 0.0, 1.0);\n\
              \x20   if (r.x >= r.z || r.y >= r.w) {{ o.pos = vec4<f32>(0.0); }}\n\
              \x20   return o;\n\
              }}\n\
@@ -828,23 +833,23 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
              \x20   let i = c.i;\n\
              \x20   sys_item = i;\n\
              \x20   sys_at = i;\n\
-             \x20   n{n}_{name}_at(i, sys_screen.x, sys_screen.zw{args}, vec2<u32>(c.pos.xy));\n\
+             \x20   n{n}_{name}_at(i, sys_grid.x, sys_grid.zw{args}, vec2<u32>(c.pos.xy));\n\
              }}\n"
         );
     } else if items {
-        // `sys_screen` holds the number of items, the calls per row of workgroups and the
-        // frame size.
+        // `sys_grid` holds the number of items, the calls per row of workgroups and the
+        // grid it scatters into first.
         entry += &format!(
             "@compute @workgroup_size(64)\n\
              fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
-             \x20   let count = sys_screen.x;\n\
-             \x20   let i = g.y * sys_screen.y + g.x;\n\
+             \x20   let count = sys_grid.x;\n\
+             \x20   let i = g.y * sys_grid.y + g.x;\n\
              \x20   if (i >= count) {{ return; }}\n\
              \x20   sys_item = i;\n\
              \x20   sys_at = i;\n\
              \x20   {}\n\
              }}\n",
-            call("i, count, sys_screen.zw")
+            call("i, count, sys_grid.zw")
         );
     } else if decl.domain == Domain::Once {
         // One call: its own index is 0.
@@ -861,20 +866,23 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
              }}\n"
         );
     } else {
-        // Over the screen: `sys_screen` holds the frame size and the rows covered; the values
-        // at its own index go to the rows covered, the reads come from the whole frame.
+        // Over a grid: `sys_grid` holds its width and height and the rows covered (tiles of 8
+        // by 8 over several rows, runs of 64 along one); the values at its own index go to the
+        // rows covered, the reads come from the whole grid.
         entry += &format!(
-            "@compute @workgroup_size(8, 8)\n\
-             fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
-             \x20   let screen = sys_screen.xy;\n\
-             \x20   let px = vec2<u32>(g.x, g.y + sys_screen.z);\n\
-             \x20   if (px.x >= screen.x || px.y >= sys_screen.w) {{ return; }}\n\
-             \x20   let i = px.y * screen.x + px.x;\n\
+            "@compute @workgroup_size(64)\n\
+             fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l: u32) {{\n\
+             \x20   let extent = sys_grid.xy;\n\
+             \x20   var at = vec2<u32>(wg.x * 64u + l, wg.y);\n\
+             \x20   if (sys_grid.w - sys_grid.z > 1u) {{ at = vec2<u32>(wg.x * 8u + l % 8u, wg.y * 8u + l / 8u); }}\n\
+             \x20   let px = vec2<u32>(at.x, at.y + sys_grid.z);\n\
+             \x20   if (px.x >= extent.x || px.y >= sys_grid.w) {{ return; }}\n\
+             \x20   let i = px.y * extent.x + px.x;\n\
              \x20   sys_item = i;\n\
-             \x20   sys_at = g.y * screen.x + g.x;\n\
+             \x20   sys_at = at.y * extent.x + at.x;\n\
              \x20   {}\n\
              }}\n",
-            call("px, screen")
+            call("px, extent")
         );
     }
     // The counts read, filled by the back end from the words it knows each buffer holds.

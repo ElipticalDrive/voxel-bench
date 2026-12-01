@@ -28,8 +28,7 @@ use std::{
 };
 
 use crate::{
-    Image, Screen,
-    compile::{Failure, Program},
+    compile::{Failure, Output, Program},
     renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot, keep, lock},
     wire::{In, Out},
 };
@@ -208,9 +207,9 @@ impl Isolated for Worker {
         &self.name
     }
 
-    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, screen: Option<Screen>) -> Reply<Shot> {
+    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Reply<Shot> {
         let (tell, answer) = channel();
-        let asked = asking(&knobs, &inputs, screen);
+        let asked = asking(&knobs, &inputs, frame);
         self.hand(Box::new(move |link, from| {
             let _ = tell.send(ask(link, asked, &mut from.knobs));
         }));
@@ -227,7 +226,7 @@ impl Isolated for Worker {
         self.hand(Box::new(move |link, from| {
             kill(link);
             *link = connect(&mut from.command, &from.source);
-            let asked = asking(&from.knobs, &[], None);
+            let asked = asking(&from.knobs, &[], false);
             // The outputs of a shot with no frame say whether the knobs failed the program.
             let restarted = ask(link, asked, &mut from.knobs)
                 .and_then(|shot| shot.outputs.map(|_| shot.refused));
@@ -258,25 +257,18 @@ fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
         .collect()
 }
 
-fn asking(knobs: &[Knob], inputs: &[InputValue], screen: Option<Screen>) -> Out {
+fn asking(knobs: &[Knob], inputs: &[InputValue], frame: bool) -> Out {
     let mut m = knobs_out(Out::new(), knobs).u64(inputs.len() as u64);
     for (name, words) in inputs {
         m = m.str(name).words(words);
     }
-    match screen {
-        Some(s) => m.u32(1).u32(s.w).u32(s.h),
-        None => m.u32(0),
-    }
+    m.u32(frame as u32)
 }
 
-fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, Option<Screen>)> {
+fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, bool)> {
     let knobs = knobs_in(m)?;
     let inputs = (0..m.u64()?).map(|_| Ok((m.str()?, m.words()?))).collect::<io::Result<_>>()?;
-    let screen = match m.u32()? {
-        0 => None,
-        _ => Some(Screen { w: m.u32()?, h: m.u32()? }),
-    };
-    Ok((knobs, inputs, screen))
+    Ok((knobs, inputs, m.u32()? != 0))
 }
 
 fn failed(m: Out, f: &Failure) -> Out {
@@ -304,8 +296,12 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
         Err(f) => failed(m.u32(0), f),
         Ok(outputs) => {
             m = m.u32(1).u64(outputs.len() as u64);
-            for (name, image) in outputs {
-                m = m.str(name).u32(image.w).u32(image.h).bytes(image.rgb.as_flattened());
+            for o in outputs {
+                m = m.str(&o.name).str(&o.ty).words(&o.words);
+                m = match o.extent {
+                    Some([w, h]) => m.u32(1).u32(w).u32(h),
+                    None => m.u32(0),
+                };
             }
             m
         }
@@ -322,13 +318,12 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
         0 => Err(failure_in(m)?),
         _ => Ok((0..m.u64()?)
             .map(|_| {
-                let (name, w, h) = (m.str()?, m.u32()?, m.u32()?);
-                let bytes = m.bytes()?;
-                let rgb: Vec<[u8; 3]> = bytes.as_chunks::<3>().0.to_vec();
-                if bytes.len() % 3 != 0 || rgb.len() as u64 != w as u64 * h as u64 {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "an image of another size"));
-                }
-                Ok((name, Image { w, h, rgb }))
+                let (name, ty, words) = (m.str()?, m.str()?, m.words()?);
+                let extent = match m.u32()? {
+                    0 => None,
+                    _ => Some([m.u32()?, m.u32()?]),
+                };
+                Ok(Output { name, ty, words, extent })
             })
             .collect::<io::Result<_>>()?),
     };
@@ -358,11 +353,11 @@ pub fn serve(
     let renderer = Renderer::start("worker", move || make(&source));
     // A message that is not understood ends it: the caller is not what it expects.
     while let Ok(mut m) = In::receive(&mut stream) {
-        let Ok((knobs, inputs, screen)) = asked(&mut m) else {
+        let Ok((knobs, inputs, frame)) = asked(&mut m) else {
             break;
         };
         // The knobs first, and told before the frame is made: the process may die in it.
-        let knobbed = renderer.shoot_with(knobs, inputs, None).wait();
+        let knobbed = renderer.shoot_with(knobs, inputs, false).wait();
         let set = match &knobbed {
             Ok(_) => knobs_out(Out::new().u32(1), &renderer.knobs_set()),
             Err(_) => Out::new().u32(0),
@@ -371,7 +366,7 @@ pub fn serve(
             break;
         }
         let shot = knobbed.and_then(|knobbed| {
-            let mut shot = renderer.shoot(vec![], screen).wait()?;
+            let mut shot = renderer.shoot(vec![], frame).wait()?;
             shot.refused = knobbed.refused;
             Ok(shot)
         });

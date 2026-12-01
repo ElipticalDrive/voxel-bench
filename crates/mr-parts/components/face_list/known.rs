@@ -21,12 +21,10 @@ fn frame(changes: Vec<([i32; 3], u16)>, faces: Vec<Face>) -> Frame {
 }
 
 pub fn answers() -> Vec<Known> {
-    let screen = mr_core::Screen { w: 1, h: 1 };
     let all_but = |n: [i8; 3]| SIDES.iter().copied().filter(|&s| s != n).collect::<Vec<_>>();
     vec![
         Known {
             name: "a cell, a neighbour hiding one side of each, the first removed",
-            screen,
             frames: vec![
                 // A [0,0,0] (1) alone: its six sides.
                 frame(vec![([0, 0, 0], 1)], sides([0, 0, 0], 1, &SIDES)),
@@ -38,7 +36,6 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "cells meeting only along an edge hide nothing",
-            screen,
             // [0,0,0] and [1,1,0] (3) share an edge, no side: all twelve sides.
             frames: vec![frame(vec![([0, 0, 0], 3), ([1, 1, 0], 3)], [sides([0, 0, 0], 3, &SIDES), sides([1, 1, 0], 3, &SIDES)].concat())],
         },

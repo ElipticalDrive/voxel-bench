@@ -11,7 +11,8 @@ use crate::edges::{
     tiles::{self, Tile},
     voxel_volume,
 };
-use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
+use crate::edges::frame_size;
+use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
     tmax: f32,
@@ -71,28 +72,28 @@ impl DynNode for Node {
         let volume: &voxel_volume::Value = io.input(1);
         let query: &ray_query::Value = io.input(2);
         let tiles: &tiles::Value = io.input(3);
-        let screen = io.screen;
+        let screen = io.extent;
         let (lo, hi) = volume.bounds();
         let seen = if (0..3).any(|a| hi[a] <= lo[a]) { [0; 4] } else { cam.bounds(&corners((lo, hi)), screen) };
-        let mut values = vec![Hit::MISS; screen.w as usize * screen.h as usize];
+        let mut values = vec![Hit::MISS; screen[0] as usize * screen[1] as usize];
         let mut children = vec![];
         for t in tiles.iter().filter_map(|t| clip(t, seen)) {
             if t.size() == [1, 1] {
                 let hit = query.cast(&cam.ray([t.x0, t.y0], screen), self.tmax).unwrap_or(Hit::MISS);
-                values[t.y0 as usize * screen.w as usize + t.x0 as usize] = hit;
+                values[t.y0 as usize * screen[0] as usize + t.x0 as usize] = hit;
             } else {
                 children.extend(quarters(&t));
             }
         }
         io.put::<tiles::Value>(0, Arc::new(children));
-        io.put::<field::Value<Hit>>(1, Arc::new(Field { screen, values }));
+        io.put::<field::Value<Hit>>(1, Arc::new(Field { values }));
     }
 }
 
 pub fn component() -> Component {
     Component {
         doc: "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
-        inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles")],
+        inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), frame_size::port("size")],
         outputs: vec![tiles::port("children"), field::port::<Hit>("hits")],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
@@ -106,7 +107,7 @@ pub fn component() -> Component {
             ],
             writes: vec![
                 Write::Output { port: 0, how: Out::Emit },
-                Write::Output { port: 1, how: Out::Scatter(Combine::Unique) },
+                Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: frame_size::pixels }) },
             ],
             pure: true,
             apis: vec!["scalar", "wgsl"],

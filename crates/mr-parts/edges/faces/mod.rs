@@ -3,7 +3,7 @@
 //! world can be seen (faces hidden behind others may be included); a face appears at most once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port, Screen, Stored, math::rounding_steps};
+use mr_core::{ApiType, Difference, Element, Port, Stored, math::rounding_steps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Face {
@@ -56,7 +56,7 @@ const WGSL: &str = "struct Face { cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, n
 /// A port carrying faces; stored, one `Face` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, grid: None, measure: None, fields: &[] })
+    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, measure: None, fields: &[] })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {
@@ -71,7 +71,7 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
         .collect()
 }
 
-fn download(words: &[u32], _: Screen, _: Option<mr_core::Value>) -> mr_core::Value {
+fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     let faces = words
         .as_chunks::<7>()
         .0
@@ -133,9 +133,6 @@ impl Element for Sample {
     });
 }
 
-pub fn observers() -> Vec<mr_core::Observer> {
-    vec![]
-}
 
 /// For known answers: the set expected, in any order, each face once.
 pub fn answers(mut want: Vec<Face>) -> mr_core::known::Expect {

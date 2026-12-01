@@ -5,11 +5,12 @@
 //! (`tests/references.rs`). No tolerance: rays grazing a box's edge may differ in rounding
 //! steps of t (WGSL's division is not exactly rounded), and the score shows how many and how
 //! far; what must hold is that no hit is in a wrong cell.
+use mr_parts::image::Image;
 use std::fs;
 
 use mr_core::check::Compared;
 use mr_core::graph::End;
-use mr_core::{Graph, Program, Screen};
+use mr_core::{Graph, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 
@@ -44,15 +45,15 @@ fn program(g: &Graph) -> Option<Program> {
 
 /// Compares `count` frames of every stored output of the hardware graph with the reference's;
 /// prints the scores and asserts no hit is in a wrong cell.
-fn assert_matches(knobs: &[(&str, &str, f64)], screen: Screen, count: usize, what: &str) {
+fn assert_matches(knobs: &[(&str, &str, f64)], screen: [u32; 2], count: usize, what: &str) {
     let Some(mut ours) = program(&graph("cells-hardware.graph", knobs)) else {
         return;
     };
     let mut theirs = program(&graph("spine-reference.graph", knobs)).unwrap();
     let mut scores: Vec<Compared> = vec![];
     for _ in 0..count {
-        let reference = theirs.frame_stored(screen).unwrap();
-        for (name, words, stored) in ours.frame_stored(screen).unwrap() {
+        let reference = frame_stored(&mut theirs, screen).unwrap();
+        for (name, words, stored) in frame_stored(&mut ours, screen).unwrap() {
             let (_, want, _) = reference.iter().find(|(n, ..)| *n == name).unwrap();
             if !scores.iter().any(|c| c.output == name) {
                 scores.push(Compared::new(&name, &stored));
@@ -70,5 +71,22 @@ fn assert_matches(knobs: &[(&str, &str, f64)], screen: Screen, count: usize, wha
 
 #[test]
 fn follows_edits() {
-    assert_matches(&[("world", "edits", 32.0)], Screen { w: 160, h: 100 }, 6, "edits");
+    assert_matches(&[("world", "edits", 32.0)], [160, 100], 6, "edits");
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

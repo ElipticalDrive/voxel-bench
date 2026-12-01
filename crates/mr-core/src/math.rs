@@ -1,4 +1,4 @@
-//! Values every part may share: small vector helpers, rays, colours, the screen. None of these
+//! Values every part may share: small vector helpers and rays. None of these
 //! is an edge type; edge types are built from them.
 
 pub type Vec3 = [f32; 3];
@@ -44,9 +44,6 @@ impl Ray {
     }
 }
 
-/// A linear colour, nominally 0..1 per channel.
-pub type Rgb = [f32; 3];
-
 /// How many rounding steps apart two floats are: the representable floats between them, plus
 /// one (0 for the same bits; +0 and -0 are one step apart).
 pub fn rounding_steps(a: f32, b: f32) -> u64 {
@@ -58,25 +55,12 @@ pub fn rounding_steps(a: f32, b: f32) -> u64 {
     ordered(a).abs_diff(ordered(b)) as u64
 }
 
-/// The size of the frame being made: the domain of every screen-sized function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Screen {
-    pub w: u32,
-    pub h: u32,
-}
-
-impl Screen {
-    pub fn pixels(self) -> usize {
-        self.w as usize * self.h as usize
-    }
-}
-
-/// A value the core shares with every API: each API part holding words declares `Rgb` (three
-/// floats) itself.
-impl crate::Element for Rgb {
+/// A value the core shares with every API: each API part holding words declares `Vec3` (three
+/// floats, no padding) itself.
+impl crate::Element for Vec3 {
     const WORDS: usize = 3;
     const TYPES: &'static [crate::ApiType] = &[];
-    const SHARED: Option<&'static str> = Some("Rgb");
+    const SHARED: Option<&'static str> = Some("Vec3");
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.extend(self.map(f32::to_bits));
@@ -85,9 +69,9 @@ impl crate::Element for Rgb {
     fn read(w: &[u32]) -> Self {
         [0, 1, 2].map(|i| f32::from_bits(w[i]))
     }
-    /// Per channel, its rounding steps.
+    /// Per component, its rounding steps.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<crate::Difference>> = Some(|a, b| {
-        ["red", "green", "blue"]
+        ["x", "y", "z"]
             .into_iter()
             .zip(a.iter().zip(b))
             .filter(|(_, (x, y))| x.to_bits() != y.to_bits())

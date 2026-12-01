@@ -2,17 +2,18 @@
 //! marked late, makes the graph show each frame what it showed the frame before (the world
 //! source changes cells every frame, nothing else changes; an input node's edge, whose value is the
 //! same every frame, shows the same frame): on the CPU, the GPU and across
-//! them, fused or not. The first frame, and the first after the screen changes, take the
-//! empty value of the type. An edge carrying an open value is refused ("not yet"). A cycle is
+//! them, fused or not. The first frame takes the empty value of the type, a grid also the first
+//! after its grid changes size (the frame's size set anew). An edge carrying an open value is refused ("not yet"). A cycle is
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
 //! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
 //! is named.
 use std::fs;
 
-use mr_core::{Builds, EdgeHow, Graph, Image, Options, Program, Screen};
+use mr_parts::image::Image;
+use mr_core::{Builds, EdgeHow, Graph, Options, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 80, h: 50 };
+const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 4;
 const NAMES: [&str; 5] = [
     "spine.graph",
@@ -46,8 +47,8 @@ fn compile(g: &Graph, fuse: bool) -> Option<Result<Program, Vec<mr_core::Invalid
     }
 }
 
-fn frames(p: &mut Program, screen: Screen, n: usize) -> Vec<Image> {
-    (0..n).map(|_| p.frame(screen).unwrap().remove(0).1).collect()
+fn frames(p: &mut Program, screen: [u32; 2], n: usize) -> Vec<Image> {
+    (0..n).map(|_| frame(p, screen).unwrap().remove(0).1).collect()
 }
 
 #[test]
@@ -87,8 +88,8 @@ fn a_late_edge_carries_the_previous_frame() {
                     let equal = got[i].matching(&plain[if same { i } else { i - 1 }]);
                     assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as the frame before", 100.0 * equal);
                 }
-                // The screen changed: the late input starts over empty, at the new size.
-                let other = Screen { w: 40, h: 30 };
+                // The frame's size changed: a late grid starts over empty, at the new size.
+                let other = [40, 30];
                 frames(&mut p, other, 2);
                 frames(&mut p, SCREEN, 1);
             }
@@ -122,4 +123,21 @@ fn a_cycle_needs_a_timing() {
         frames(&mut p, SCREEN, FRAMES);
         println!("{name}, late: runs");
     }
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

@@ -107,9 +107,6 @@ pub fn nearest_cell(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<H
 /// What a ray-query edge carries.
 pub type Value = Arc<dyn RayQuery + Send + Sync>;
 
-pub fn observers() -> Vec<mr_core::Observer> {
-    vec![]
-}
 
 /// For known answers: rays asked with their `tmax` and the hit expected of each (`None`: none).
 pub fn answers(asked: Vec<(Ray, f32, Option<Hit>)>) -> mr_core::known::Expect {

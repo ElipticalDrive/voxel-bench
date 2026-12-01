@@ -1,5 +1,5 @@
 //! The spine by hand in one WGSL shader: camera, walk and shading in one function per pixel.
-use mr_core::{Rgb, Screen};
+use crate::{Rgb, Screen};
 
 use crate::{Cam, Grid, Pose};
 

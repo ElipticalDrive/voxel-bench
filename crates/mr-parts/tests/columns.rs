@@ -7,10 +7,11 @@
 //! component checks.
 use std::fs;
 
-use mr_core::{Builds, Graph, Image, Options, Program, Screen};
+use mr_parts::image::Image;
+use mr_core::{Builds, Graph, Options, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 160, h: 100 };
+const SCREEN: [u32; 2] = [160, 100];
 
 fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
@@ -42,7 +43,7 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
     Some(
         (0..2)
             .map(|_| {
-                p.frame(SCREEN).unwrap()
+                frame(&mut p, SCREEN).unwrap()
                     .into_iter()
                     .find(|(n, _)| n == "image")
                     .unwrap()
@@ -159,7 +160,7 @@ fn tilted_camera_refused_when_exact() {
                 Err(e) => panic!("{e:?}"),
             };
             assert!(!p.building() && p.build_failures().is_empty());
-            let failure = p.frame(SCREEN).expect_err(&format!("{name}: a tilted camera gave an image in exact mode"));
+            let failure = frame(&mut p, SCREEN).expect_err(&format!("{name}: a tilted camera gave an image in exact mode"));
             eprintln!("{name}, fuse {}: {failure}", options.fuse);
             assert!(
                 failure.at.starts_with("march")
@@ -167,14 +168,14 @@ fn tilted_camera_refused_when_exact() {
                     && failure.reason.contains("not in one vertical plane"),
                 "{name}: {failure}"
             );
-            assert_eq!(p.frame(SCREEN).err().as_ref(), Some(&failure), "{name}: the program did not stay failed");
+            assert_eq!(frame(&mut p, SCREEN).err().as_ref(), Some(&failure), "{name}: the program did not stay failed");
             // Which refused column is named is not fixed (the GPU's calls run at once).
             let said = (failure.at, failure.reason.replace(|c: char| c.is_ascii_digit(), ""));
             assert_eq!(first.get_or_insert_with(|| said.clone()), &said, "{name}: fused refuses differently");
             reasons.push(said.1);
 
             let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).unwrap();
-            level.frame(SCREEN).unwrap_or_else(|f| panic!("{name}, level camera: {f}"));
+            frame(&mut level, SCREEN).unwrap_or_else(|f| panic!("{name}, level camera: {f}"));
         }
     }
     // The CPU's and the GPU's reason: the same text apart from the column's number.
@@ -203,4 +204,21 @@ fn heightfield_march_matches_reference() {
         };
         assert_eq!(s, 1.0, "{name}: {:.3} % equal", 100.0 * s);
     }
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

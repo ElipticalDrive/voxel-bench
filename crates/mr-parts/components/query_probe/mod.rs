@@ -6,10 +6,11 @@
 use std::sync::Arc;
 
 use crate::edges::{
+    frame_size,
     field::{self, Field},
     ray_query::{self, Hit},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -84,8 +85,8 @@ struct Node {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let q: &ray_query::Value = io.input(0);
-        let w = io.screen.w;
-        let out = Field::from_fn(io.screen, io.rows, |px| {
+        let w = io.extent[0];
+        let out = Field::from_fn(io.extent, io.rows, |px| {
             let (ray, tmax) = ray(px[1] * w + px[0], self.seed, self.range);
             q.cast(&ray, tmax).unwrap_or(Hit::MISS)
         });
@@ -97,12 +98,12 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a ray query: the hits of random rays.",
-        inputs: vec![ray_query::port("query")],
+        inputs: vec![ray_query::port("query"), frame_size::port("size")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![knob("seed", 1.0, "which rays"), knob("range", 12.0, "rays start and aim within this many cells of the origin")],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Screen,
+            domain: Domain::Grid(Extent { input: 1, shape: frame_size::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

@@ -4,10 +4,11 @@
 //! rounds on the GPU (skipped where `gpu` cannot be opened).
 use std::fs;
 
-use mr_core::{Graph, Image, Program, Screen};
+use mr_parts::image::Image;
+use mr_core::{Graph, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 160, h: 100 };
+const SCREEN: [u32; 2] = [160, 100];
 
 fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
@@ -37,7 +38,7 @@ fn frames(g: &Graph, count: usize) -> Vec<Image> {
         Err(e) => panic!("{e:?}"),
     };
     (0..count)
-        .map(|_| p.frame(SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
+        .map(|_| frame(&mut p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
         .collect()
 }
 
@@ -71,4 +72,21 @@ fn discovery_matches_the_reference() {
 #[test]
 fn discovery_follows_world_edits() {
     assert_equal(&[("world", "edits", 24.0)], 6);
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

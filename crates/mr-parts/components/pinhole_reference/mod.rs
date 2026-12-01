@@ -8,7 +8,7 @@ use crate::edges::{
     camera::{self, Camera},
     pose::{self, Pose},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Ray, Read, Screen, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Ray, Read, Write};
 
 type V = [f64; 3];
 
@@ -36,8 +36,8 @@ struct Pinhole {
 impl Camera for Pinhole {
     /// Pixel centres span the image plane at distance 1, `half` high above and below its middle
     /// (moved up by `shift` half-heights), as wide as the frame's aspect says.
-    fn ray(&self, px: [u32; 2], screen: Screen) -> Ray {
-        let (w, h) = (screen.w as f64, screen.h as f64);
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+        let (w, h) = (screen[0] as f64, screen[1] as f64);
         let u = ((px[0] as f64 + 0.5) / w * 2.0 - 1.0) * self.half * w / h;
         let v = (1.0 - (px[1] as f64 + 0.5) / h * 2.0 + self.shift) * self.half;
         let dir = unit([0, 1, 2].map(|i| self.forward[i] + u * self.right[i] + v * self.up[i]));

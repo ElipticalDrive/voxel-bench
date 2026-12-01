@@ -4,9 +4,10 @@ mod window;
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use mr_core::{
-    Builds, Cache, EdgeHow, Graph, Image, Isolated, KEPT_LIMIT, Options, Program, Renderer, Screen, Worker, kept_limit,
+    Builds, Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Options, Program, Renderer, Worker, compile::Output, kept_limit,
     worker,
 };
+use mr_parts::image::Image;
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
@@ -31,7 +32,8 @@ const USAGE: &str = "usage:
                                                (gpu-compute: nothing read back, one wait for all)
   multirenderer scores [record]                every node check's score judged against the last one
                                                recorded for its key (records/node-scores.txt): worse
-                                               ones fail; record: writes the new and better ones
+                                               ones fail; record: writes the new and better ones and
+                                               drops keys no check gives any more
   multirenderer builds [clear]                 the builds each API keeps on disk, how many and
                                                their size (clear: removes them); they are kept
                                                under MR_BUILDS_LIMIT (bytes, or e.g. 500MB, 2GB;
@@ -39,6 +41,9 @@ const USAGE: &str = "usage:
   NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size);
                                                INPUT.FIELD=VALUE sets a field of an input node's
                                                value
+  WxH                                          the frame's size, given to each input node of a
+                                               type that gives a width and height (default: the
+                                               graph's own)
   outputs                                      each output node shown by its type's observer is
                                                saved or shown as an image; the others are named
                                                as not shown
@@ -255,20 +260,40 @@ fn how(h: &EdgeHow) -> String {
     }
 }
 
-fn frame(path: &str, screen: Screen) -> Result<Vec<(String, Image)>, String> {
-    let shown = compile(path)?.1.frame(screen).map_err(|f| format!("{path}: {f}"))?;
-    unshown(path, &shown);
-    Ok(shown)
+/// The inputs of the graph at `path` given the frame's size `size` (none when `None`): each of
+/// a type an edge type gives as a width and height.
+fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<(String, Vec<u32>)> {
+    let (Some([w, h]), Ok(graph)) = (size, read(path).and_then(|t| Graph::parse(&t))) else {
+        return vec![];
+    };
+    let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    mr_parts::dimensioned(&inputs).into_iter().map(|(name, d)| (name, (d.words)(w, h))).collect()
 }
 
-/// Names the output nodes of the graph at `path` that no observer showed.
-fn unshown(path: &str, shown: &[(String, Image)]) {
-    let Ok(graph) = read(path).and_then(|t| Graph::parse(&t)) else {
-        return;
-    };
-    for (name, _) in graph.outputs.iter().filter(|(n, _)| !shown.iter().any(|(s, _)| s == n)) {
-        eprintln!("{path}: output `{name}` not shown: no observer of its type");
+/// Compiles the graph at `path` and gives its size inputs `size`.
+fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Program, String> {
+    let (_, mut program) = compile(path)?;
+    if let Some(size) = size {
+        mr_parts::set_size(&mut program, size)?;
     }
+    Ok(program)
+}
+
+fn frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
+    let outputs = compile_sized(path, size)?.frame().map_err(|f| format!("{path}: {f}"))?;
+    Ok(images(path, &outputs, size))
+}
+
+/// The outputs an observer shows, as images; names the others.
+fn images(path: &str, outputs: &[Output], size: Option<[u32; 2]>) -> Vec<(String, Image)> {
+    let mut shown = vec![];
+    for o in outputs {
+        match mr_parts::show(o, size) {
+            Some(image) => shown.push((o.name.clone(), image)),
+            None => eprintln!("{path}: output `{}` not shown: no observer of {} (or no grid it was written over)", o.name, o.ty),
+        }
+    }
+    shown
 }
 
 /// Says why fused code could not be built, if it could not (the program runs on unfused).
@@ -292,7 +317,7 @@ fn builds(program: &Program, lead: &str) {
 fn graphs(args: &[String]) -> (&[String], &[String]) {
     let n = args
         .iter()
-        .position(|a| screen(Some(a)).is_ok())
+        .position(|a| matches!(size(Some(a)), Ok(Some(_))))
         .unwrap_or(args.len());
     args.split_at(n)
 }
@@ -317,15 +342,13 @@ fn stems(paths: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn screen(arg: Option<&String>) -> Result<Screen, String> {
+/// A frame's size `WxH`, if given.
+fn size(arg: Option<&String>) -> Result<Option<[u32; 2]>, String> {
     let Some(s) = arg else {
-        return Ok(Screen { w: 320, h: 200 });
+        return Ok(None);
     };
     let (w, h) = s.split_once('x').ok_or(format!("`{s}` is not WxH"))?;
-    Ok(Screen {
-        w: w.parse().map_err(|_| format!("bad width `{w}`"))?,
-        h: h.parse().map_err(|_| format!("bad height `{h}`"))?,
-    })
+    Ok(Some([w.parse().map_err(|_| format!("bad width `{w}`"))?, h.parse().map_err(|_| format!("bad height `{h}`"))?]))
 }
 
 /// Every node check's score judged against the record ([`mr_core::guard`]); `record`: the new
@@ -340,6 +363,9 @@ fn scores(record: bool) -> Result<(), String> {
     }
     if record {
         records.take(&judged);
+        for key in records.drop_unjudged(&judged) {
+            println!("dropped (no check gives it any more): {key}");
+        }
         fs::write(&path, records.text()).map_err(|e| format!("{}: {e}", path.display()))?;
         println!("recorded in {}", path.display());
     }
@@ -362,7 +388,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,
         Some("run") if args.len() >= 2 => {
             let (paths, rest) = graphs(&args[1..]);
-            let s = screen(rest.first())?;
+            let s = size(rest.first())?;
             let out = Path::new(rest.get(1).map_or("runs", String::as_str));
             let saved = |dir: &Path, outputs: Vec<(String, Image)>| -> Result<(), String> {
                 for (name, image) in outputs {
@@ -384,7 +410,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 .iter()
                 .map(|p| isolated(p, read(p)))
                 .collect::<Result<Vec<_>, String>>()?;
-            let replies: Vec<_> = renderers.iter().map(|r| r.shoot(vec![], Some(s))).collect();
+            let replies: Vec<_> = renderers.iter().zip(paths).map(|(r, p)| r.shoot_with(vec![], sized(p, s), true)).collect();
             let mut failed = vec![];
             let one = paths.len() == 1;
             for ((r, reply), stem) in renderers.iter().zip(replies).zip(stems(paths)) {
@@ -392,8 +418,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     Ok(outputs) => {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                        unshown(r.name(), &outputs);
-                        saved(&dir, outputs)?;
+                        saved(&dir, images(r.name(), &outputs, s))?;
                     }
                     Err(f) => {
                         eprintln!("{}: {f}", r.name());
@@ -435,14 +460,15 @@ fn run(args: &[String]) -> Result<(), String> {
             for (name, ty) in program.inputs() {
                 println!("# input node {name} : {ty}, set by the caller");
             }
-            for (name, ty, shown) in program.outputs() {
+            for (name, ty) in program.outputs() {
+                let shown = mr_parts::shown(&ty);
                 println!("# output node {name} : {ty}, {}", if shown { "shown as an image" } else { "not shown: no observer of its type" });
             }
             program.finish_builds();
             builds(&program, "# ");
         }
         Some("compare") if args.len() >= 3 => {
-            let s = screen(args.get(3))?;
+            let s = size(args.get(3))?;
             let (a, b) = (frame(&args[1], s)?, frame(&args[2], s)?);
             for ((name, x), (_, y)) in a.iter().zip(&b) {
                 println!("{name}: {:.4} % of pixels equal", 100.0 * x.matching(y));
@@ -459,18 +485,17 @@ fn run(args: &[String]) -> Result<(), String> {
             eprintln!("{}", window::KEYS);
             window::fly(
                 flown,
-                screen(rest.first())?,
+                size(rest.first())?,
                 rest.get(1).map(String::as_str),
             )?;
         }
         Some("time") if args.len() >= 2 => {
-            let s = screen(args.get(2))?;
-            let (_, mut program) = compile(&args[1])?;
+            let mut program = compile_sized(&args[1], size(args.get(2))?)?;
             program.finish_builds();
             failures(&program);
             let mut waits = 0;
             time(&args[1], frames(args.get(3))?, || {
-                program.frame(s).map_err(|f| format!("{}: {f}", args[1]))?;
+                program.frame().map_err(|f| format!("{}: {f}", args[1]))?;
                 waits = program.waits();
                 Ok(())
             })?;
@@ -495,7 +520,8 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("yardstick") if args.len() >= 2 => {
             use mr_yardsticks::{GpuSpine, Grid, Pose, cpu_frame, image};
-            let (s, n) = (screen(args.get(2))?, frames(args.get(3))?);
+            let (s, n) = (size(args.get(2))?.unwrap_or([320, 200]), frames(args.get(3))?);
+            let s = mr_yardsticks::Screen { w: s[0], h: s[1] };
             let mut size = 32;
             for (node, knob, v) in knobs()? {
                 match (node.as_str(), knob.as_str()) {
@@ -507,14 +533,14 @@ fn run(args: &[String]) -> Result<(), String> {
             match args[1].as_str() {
                 "cpu" => time("yardstick cpu", n, || {
                     cpu_frame(&grid, Pose::default(), s, 1000.0, &mut colours);
-                    image(s, &colours);
+                    image(&colours);
                     Ok(())
                 })?,
                 "gpu" => {
                     let g = GpuSpine::new(&grid, Pose::default(), s, 1000.0)?;
                     time("yardstick gpu", n, || {
                         g.frame(&mut colours);
-                        image(s, &colours);
+                        image(&colours);
                         Ok(())
                     })?;
                 }

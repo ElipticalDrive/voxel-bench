@@ -20,9 +20,10 @@
 //! crosses to it.
 //!
 //! Fusion (on unless [`Options::fuse`] is off; every valid graph runs either way): a function
-//! over the screen reading an input at its own index computes it in place, calling the writer
-//! compiled in, when the writer is a pure function over the screen writing that one value and
-//! reading nothing but at its own index or by calling, both run on the same one back end, and
+//! over a grid reading an input at its own index computes it in place, calling the writer
+//! compiled in, when the writer is a pure function over the same grid (its extent stated by the
+//! same shape from the same value) writing that one value and reading nothing but at its own
+//! index or by calling, both run on the same one back end, and
 //! its API states it can ([`ApiFacts::fuses`]). A fused value is still stored for every other
 //! reader and output; a writer whose every read is fused is not run. The graph decides per
 //! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
@@ -37,8 +38,9 @@
 //! Late edges: an edge marked `late` binds its input to a slot of its own, given at the start
 //! of each frame the value its output (its source) held at the end of the frame before; the
 //! input's readers do not wait for the source's writer, so a cycle it closes is valid and runs
-//! once per frame. In the first frame, and after the screen changes, the slot holds the empty
-//! value of its type (no items; a grid of empty elements), made through its stored form.
+//! once per frame. In the first frame the slot holds the empty value of its type (no items), and
+//! a grid whose grid changed size since (its writer's extent now) holds a grid of empty
+//! elements of the new size where it is read; both made through its stored form.
 //!
 //! Asynchronous edges: an edge marked `async` hands its input each value its producer (the
 //! part of the graph joined to its source by other edges, run as a program of its own on a
@@ -55,10 +57,9 @@ use std::sync::Arc;
 use crate::{
     asynchronous::{self, Arrival, Feed, Producer},
     gate,
-    DynNode, Group, Io, Knobs, Library, Screen, Value,
+    DynNode, Extent, Group, Io, Knobs, Library, Value,
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
     graph::{End, Graph},
-    image::Image,
     model::{Access, Bound, Combine, Domain, Need, Out, Read, Write},
     renderer::Knob,
 };
@@ -180,8 +181,19 @@ impl Engine {
     }
 }
 
-/// Shows a value as an image.
-type Show = fn(&Value) -> Image;
+/// All rows of a grid, whatever its height.
+const ALL: [u32; 2] = [0, u32::MAX];
+
+/// One output of a frame: the output node's name, its type ([`crate::input::type_name`]), its
+/// value in its stored form and, when its writer wrote it over a grid, that grid's width and
+/// height. The program outside decides how to show or save it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub name: String,
+    pub ty: String,
+    pub words: Vec<u32>,
+    pub extent: Option<[u32; 2]>,
+}
 
 /// A slot's stored form on an engine: (engine, buffer, number of elements).
 type Held = (usize, Buf, usize);
@@ -192,6 +204,8 @@ type Held = (usize, Buf, usize);
 struct Slot {
     native: Option<Value>,
     held: Vec<Held>,
+    /// The width and height of the grid its writer wrote it over, if it did.
+    extent: Option<[u32; 2]>,
 }
 
 /// A node's state as words on one back end, and the version of its words they hold.
@@ -263,7 +277,7 @@ pub struct Program {
     /// reads it back in the wait that checks the unit's end.
     host_reads: HashSet<usize>,
     /// The system's outputs: name, slot, how to show it.
-    outputs: Vec<(String, usize, Option<Show>)>,
+    outputs: Vec<(String, usize)>,
     built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
     states: Vec<NodeState>,
     /// Per slot written by emission in an API that cannot allocate while it runs, the room its
@@ -296,8 +310,6 @@ pub struct Program {
     inside: Option<usize>,
     /// Why a frame failed; every later frame gives it again.
     failed: Option<Failure>,
-    /// The screen of the last frame, whose values late slots carry.
-    late_screen: Option<Screen>,
     /// The parts of the graph producing values for asynchronous edges, each on a thread of
     /// its own, at any depth: owned by the program holding the frame.
     producers: Vec<Producer>,
@@ -347,8 +359,8 @@ pub struct SwapCheck {
     pub function: String,
     /// Frames compared.
     pub frames: u32,
-    /// The smallest share of elements equal in one frame, 0 to 1: of each output (pixels,
-    /// items) and, for a function writing state, of the state it wrote (words). `Err`: why it
+    /// The smallest share of elements equal in one frame, 0 to 1: of each output (grid
+    /// elements, items) and, for a function writing state, of the state it wrote (words). `Err`: why it
     /// could not be compared.
     pub equal: Result<f64, String>,
 }
@@ -476,6 +488,16 @@ struct Counted {
     counter: Buf,
     room: usize,
     emission: usize,
+}
+
+/// The extent of the grid function `f` writes output `port` over, if it does: its own grid
+/// for one value at its own index, a scatter's grid.
+fn grid_of(f: &crate::FnDecl, port: usize) -> Option<Extent> {
+    f.writes.iter().find_map(|w| match (*w, f.domain) {
+        (Write::Output { port: p, how: Out::One }, Domain::Grid(e)) if p == port => Some(e),
+        (Write::Output { port: p, how: Out::Scatter(_, e) }, _) if p == port => Some(e),
+        _ => None,
+    })
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
@@ -921,11 +943,10 @@ impl Program {
             match find(&nodes, e, true) {
                 Ok((n, p)) => {
                     let port = &nodes[n].decl.outputs[p];
-                    let show = lib.observers.iter().find(|o| o.ty == port.ty).map(|o| o.image);
-                    if show.is_none() && port.stored.is_none() {
-                        errors.push(invalid(e, format!("mismatched types: output `{name}` is neither shown as an image nor stored: nothing shows {} as one, and it has no stored form", port.ty_name)));
+                    if port.stored.is_none() {
+                        errors.push(invalid(e, format!("mismatched types: output `{name}` carries {}, which has no stored form", port.ty_name)));
                     }
-                    outputs.push((name.clone(), nodes[n].slots[p], show));
+                    outputs.push((name.clone(), nodes[n].slots[p]));
                     for &x in &exec[n] {
                         let engine = &engines[x];
                         if !engine.facts.native && port.stored.is_none() {
@@ -1120,7 +1141,6 @@ impl Program {
             running: vec![],
             inside: None,
             failed: None,
-            late_screen: None,
             producers: vec![],
             feeds: asynchronous::feeds(arrivals),
             knobs_set: vec![],
@@ -1323,7 +1343,7 @@ impl Program {
     /// started with, and compares their outputs and written state; the frame's own are put
     /// back. When the last frame to check is done, the built form replaces the dynamic one if
     /// that ran.
-    fn check_built(&mut self, screen: Screen) {
+    fn check_built(&mut self) {
         let Some(mut c) = self.checking.take() else {
             return;
         };
@@ -1341,7 +1361,7 @@ impl Program {
                     self.checks.len() - 1
                 }
             };
-            let got = self.compare_beside(n, f, dynamic, &mut made, screen);
+            let got = self.compare_beside(n, f, dynamic, &mut made);
             let x = &mut self.checks[k];
             match got {
                 Ok(share) => {
@@ -1372,7 +1392,6 @@ impl Program {
         f: usize,
         dynamic: bool,
         made: &mut HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
-        screen: Screen,
     ) -> Result<f64, String> {
         if self.rounds.iter().any(|r| r.body.contains(&(n, f))) {
             return Err("runs in the rounds of an iterated edge, of which only the last round's values remain".into());
@@ -1425,7 +1444,7 @@ impl Program {
             // A fused function runs on one back end (the fusion rule), as its writers do.
             let e = self.exec[m][0];
             self.running = vec![(m, g)];
-            self.run_on(m, g, e, screen, [0, screen.h]);
+            self.run_on(m, g, e, ALL);
         }
         self.running.clear();
         for (k, old) in keys.iter().zip(old) {
@@ -1517,36 +1536,37 @@ impl Program {
         names
     }
 
-    /// Makes one frame and returns the system's outputs, or why the frame failed.
-    pub fn frame(&mut self, screen: Screen) -> Result<Vec<(String, Image)>, Failure> {
-        self.feed_producers(screen);
+    /// Makes one frame and gives every output ([`Output`]), or why the frame failed.
+    pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
+        self.feed_producers();
         self.contained(|p| {
-            p.run(screen);
+            p.run();
             let outputs = p.outputs.clone();
             outputs
                 .into_iter()
-                .filter_map(|(name, slot, show)| {
-                    let show = show?;
-                    p.bring_native(slot, screen);
+                .map(|(name, slot)| {
+                    let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
+                    p.bring_native(slot);
                     let value = p.slots[slot].native.as_ref().expect("an output was not produced");
-                    Some((name, show(value)))
+                    let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
+                    Output { name, ty, words: (stored.upload)(value), extent: p.slots[slot].extent }
                 })
                 .collect()
         })
     }
 
-    /// Runs one frame and gives every output that has a stored form in it: its words and its
-    /// type's stored form (words of one element, measure); or why the frame failed.
-    pub fn frame_stored(&mut self, screen: Screen) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
-        self.feed_producers(screen);
+    /// Runs one frame and gives every output in it: its words and its type's stored form
+    /// (words of one element, measure); or why the frame failed.
+    pub fn frame_stored(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
+        self.feed_producers();
         self.contained(|p| {
-            p.run(screen);
+            p.run();
             let outputs = p.outputs.clone();
             outputs
                 .into_iter()
-                .filter_map(|(name, slot, _)| {
+                .filter_map(|(name, slot)| {
                     let stored = p.plan.ports[slot].stored?;
-                    p.bring_native(slot, screen);
+                    p.bring_native(slot);
                     let value = p.slots[slot].native.as_ref().expect("an output was not produced");
                     Some((name, (stored.upload)(value), stored))
                 })
@@ -1554,13 +1574,13 @@ impl Program {
         })
     }
 
-    /// Gives every producer this program reads the size it runs at; a producer that failed
+    /// Tells every producer this program reads that it runs; a producer that failed
     /// fails the program with its failure. The frame and a producer reading producers alike.
-    fn feed_producers(&mut self, screen: Screen) {
+    fn feed_producers(&mut self) {
         if self.failed.is_some() {
             return;
         }
-        self.failed = self.feeds.iter().find_map(|f| f.frame(screen));
+        self.failed = self.feeds.iter().find_map(|f| f.frame());
     }
 
     /// Per source node of an asynchronous edge, how many of its values have arrived in frames
@@ -1612,14 +1632,14 @@ impl Program {
     }
 
     /// Runs one frame: every function of the schedule.
-    fn run(&mut self, screen: Screen) {
+    fn run(&mut self) {
         self.take_builds(false);
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
         for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
             *l = std::mem::take(s);
         }
-        self.carry_late(screen);
+        self.carry_late();
         self.waits = 0;
         let len = self.schedule.len();
         let in_rounds = |p: &Program, i: usize| p.rounds.iter().position(|r| r.body.contains(&p.schedule[i]));
@@ -1631,42 +1651,146 @@ impl Program {
                     while i < len && in_rounds(self, i) == Some(k) {
                         i += 1;
                     }
-                    self.run_rounds(k, start..i, screen);
+                    self.run_rounds(k, start..i);
                 }
                 None => {
                     while i < len && in_rounds(self, i).is_none() {
                         i += 1;
                     }
-                    self.run_span(start..i, screen);
+                    self.run_span(start..i);
                 }
             }
         }
         if self.checking.is_some() {
-            self.check_built(screen);
+            self.check_built();
         }
     }
 
     /// Gives each late slot the value its source held at the end of the frame before, or the
-    /// empty value of its type in the first frame and when the screen changed.
-    fn carry_late(&mut self, screen: Screen) {
-        let same = self.late_screen.replace(screen) == Some(screen);
+    /// empty value of its type in the first frame. A grid's that changed size is made empty
+    /// where it is read ([`Program::fit_late`]).
+    fn carry_late(&mut self) {
         let mut late: Vec<(usize, usize)> = self.plan.late.iter().map(|(&l, &s)| (l, s)).collect();
         late.sort();
         for (l, source) in late {
             let before = std::mem::take(&mut self.last[source]);
-            if same && (before.native.is_some() || !before.held.is_empty()) {
+            if before.native.is_some() || !before.held.is_empty() {
                 self.slots[l] = before;
                 continue;
             }
             let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
-            let words = vec![0; stored.grid.map_or(0, |g| g(screen)) * stored.words];
-            self.slots[l].native = Some((stored.download)(&words, screen, None));
+            self.slots[l] = Slot { native: Some((stored.download)(&[], None)), ..Slot::default() };
+        }
+    }
+
+    /// Before function `f` of node `n` runs: each late slot it reads holding a grid of another
+    /// size than its grid has now (or none yet) holds the empty grid of that size. Its grid: the
+    /// one its writer writes it over, else, read at its own index by a function over a grid,
+    /// that function's.
+    fn fit_late(&mut self, n: usize, f: usize) {
+        for i in 0..self.plan.nodes[n].bound.len() {
+            let Some(l) = self.plan.nodes[n].bound[i] else { continue };
+            let Some(&source) = self.plan.late.get(&l) else { continue };
+            let reader = &self.plan.nodes[n].decl.functions[f];
+            if !reader.reads_input(i) {
+                continue;
+            }
+            let own = match reader.domain {
+                Domain::Grid(e) if reader.reads.contains(&Read::Input { input: i, how: Access::AtOwn }) => Some((n, e)),
+                _ => None,
+            };
+            let written = self.plan.writer.get(&source).and_then(|&(p, g)| {
+                let port = self.plan.nodes[p].slots.iter().position(|&s| s == source)?;
+                Some((p, grid_of(&self.plan.nodes[p].decl.functions[g], port)?))
+            });
+            let Some((m, e)) = written.or(own) else { continue };
+            let Some(now) = self.extent_now(m, e) else { continue };
+            let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
+            let fits = match (self.slots[l].extent, &self.slots[l].native, self.slots[l].held.first()) {
+                (Some(x), ..) => x == now,
+                (None, Some(v), _) => (stored.upload)(v).len() == now[0] as usize * now[1] as usize * stored.words,
+                (None, None, Some(h)) => h.2 == now[0] as usize * now[1] as usize,
+                (None, None, None) => false,
+            };
+            if fits {
+                self.slots[l].extent = Some(now);
+                continue;
+            }
+            let words = vec![0; now[0] as usize * now[1] as usize * stored.words];
+            self.slots[l] = Slot { native: Some((stored.download)(&words, None)), held: vec![], extent: Some(now) };
+        }
+    }
+
+    /// The width and height of the grid extent `e` of node `n` states now, from the value bound
+    /// to its input (this frame's once written, else the last frame's); `None` without one.
+    fn extent_now(&mut self, n: usize, e: Extent) -> Option<[u32; 2]> {
+        let slot = self.plan.nodes[n].bound[e.input]?;
+        let stored = self.plan.nodes[n].decl.inputs[e.input].stored?;
+        if self.slots[slot].native.is_none() && !self.slots[slot].held.is_empty() {
+            self.bring_native(slot);
+        }
+        let v = self.slots[slot].native.as_ref().or(self.last[slot].native.as_ref())?;
+        Some((e.shape)(&(stored.upload)(v)))
+    }
+
+    /// The values function `f` of node `n` (over a grid `extent` wide and high) reads at its own
+    /// index that hold another number of elements than its grid has indices, fitted to it
+    /// through their stored form: an index past a value's end holds the empty element, elements
+    /// past the grid's end are not seen. (input, value), to bind in place of the slot's.
+    fn fitted(&mut self, n: usize, f: usize, extent: [u32; 2]) -> Vec<(usize, Value)> {
+        let decl = &self.plan.nodes[n].decl.functions[f];
+        if !matches!(decl.domain, Domain::Grid(_)) {
+            return vec![];
+        }
+        let want = extent[0] as usize * extent[1] as usize;
+        let own: Vec<usize> = decl
+            .reads
+            .iter()
+            .filter_map(|r| match *r {
+                Read::Input { input, how: Access::AtOwn } => Some(input),
+                _ => None,
+            })
+            .collect();
+        let mut out = vec![];
+        for i in own {
+            let Some(slot) = self.plan.nodes[n].bound[i] else { continue };
+            let Some(stored) = self.plan.ports[slot].stored else { continue };
+            if self.slots[slot].extent.is_some_and(|[w, h]| w as usize * h as usize == want) {
+                continue;
+            }
+            let Some(v) = self.slots[slot].native.as_ref() else { continue };
+            let mut words = (stored.upload)(v);
+            if words.len() == want * stored.words {
+                continue;
+            }
+            words.resize(want * stored.words, 0);
+            out.push((i, (stored.download)(&words, None)));
+        }
+        out
+    }
+
+    /// The grid function `f` of node `n` knows ([`Io::extent`]), `[0, 0]` for none.
+    fn known_extent(&mut self, n: usize, f: usize) -> [u32; 2] {
+        match self.plan.nodes[n].decl.functions[f].known_extent() {
+            Some(e) => self.extent_now(n, e).unwrap_or([0, 0]),
+            None => [0, 0],
+        }
+    }
+
+    /// After function `f` of node `n` ran: each slot it wrote over a grid knows that grid.
+    fn mark_extents(&mut self, n: usize, f: usize) {
+        for port in 0..self.plan.nodes[n].slots.len() {
+            if let Some(e) = grid_of(&self.plan.nodes[n].decl.functions[f], port) {
+                let extent = self.extent_now(n, e);
+                let slot = self.plan.nodes[n].slots[port];
+                self.slots[slot].extent = extent;
+            }
         }
     }
 
     /// Runs the functions of `span` of the schedule once, in order.
-    fn run_span(&mut self, span: std::ops::Range<usize>, screen: Screen) {
-        let all = [0, screen.h];
+    fn run_span(&mut self, span: std::ops::Range<usize>) {
+        let all = ALL;
         let mut i = span.start;
         while i < span.end {
             let (n, f) = self.schedule[i];
@@ -1684,22 +1808,27 @@ impl Program {
                     }
                     i += 1;
                 }
+                for &(m, g) in &calls {
+                    self.fit_late(m, g);
+                }
                 self.keep_starts(&calls);
                 self.running = calls.clone();
-                self.unit(e, &calls, screen, all);
+                self.unit(e, &calls, all);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 if let Some(&caller) = self.native_open.get(&(n, f)) {
                     self.running = vec![(n, f)];
                     self.take_back(n);
-                    self.native_call(n, f, caller, screen, all);
+                    self.native_call(n, f, caller, all);
                 }
             } else if let [e] = self.exec[n][..] {
+                self.fit_late(n, f);
                 self.keep_starts(&[(n, f)]);
                 self.running = vec![(n, f)];
-                self.run_on(n, f, e, screen, all);
+                self.run_on(n, f, e, all);
             } else {
+                self.fit_late(n, f);
                 self.running = vec![(n, f)];
-                self.split_call(n, f, screen);
+                self.split_call(n, f);
             }
             self.running.clear();
         }
@@ -1710,15 +1839,15 @@ impl Program {
     /// round feeds nothing; each output read after the rounds joins every round's value
     /// (emitted items one after the other, unique scatters each index from the round writing
     /// it), through its stored form.
-    fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>, screen: Screen) {
+    fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>) {
         let (n, i) = self.rounds[k].input;
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
         loop {
-            self.run_span(span.clone(), screen);
+            self.run_span(span.clone());
             for c in 0..self.rounds[k].collect.len() {
                 let (slot, how) = self.rounds[k].collect[c];
                 // Read back at the round's end check where held as words (a host read).
-                self.bring_native(slot, screen);
+                self.bring_native(slot);
                 let stored = self.plan.ports[slot].stored.expect("checked: a stored form");
                 let size = stored.words;
                 let words = (stored.upload)(self.slots[slot].native.as_ref().expect("brought"));
@@ -1747,7 +1876,7 @@ impl Program {
         for (slot, words) in joined {
             // The joined value replaces every form of the last round's.
             self.slots[slot].held.clear();
-            self.host_value(slot, words, screen);
+            self.host_value(slot, words);
         }
     }
 
@@ -1801,10 +1930,9 @@ impl Program {
         giver.set(words.expect("fields given"))
     }
 
-    /// The output nodes: name, type ([`crate::input::type_name`]) and whether an observer of
-    /// the library shows it as an image ([`Program::frame`]).
-    pub fn outputs(&self) -> Vec<(String, String, bool)> {
-        self.outputs.iter().map(|(name, slot, show)| (name.clone(), crate::input::type_name(&self.lib, &self.plan.ports[*slot]), show.is_some())).collect()
+    /// The output nodes: name and type ([`crate::input::type_name`]).
+    pub fn outputs(&self) -> Vec<(String, String)> {
+        self.outputs.iter().map(|(name, slot)| (name.clone(), crate::input::type_name(&self.lib, &self.plan.ports[*slot]))).collect()
     }
 
     /// The input nodes it reads: name and type ([`crate::input::type_name`]).
@@ -1969,39 +2097,42 @@ impl Program {
         self.engines[e].backend.download(buf, words)
     }
 
-    /// Runs function `f` of node `n` (not an open function) on engine `e`, over `rows` if it
-    /// is a screen function.
-    fn run_on(&mut self, n: usize, f: usize, e: usize, screen: Screen, rows: [u32; 2]) {
+    /// Runs function `f` of node `n` (not an open function) on engine `e`, over `rows` of its
+    /// grid if it is a function over a grid.
+    fn run_on(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
         if !self.engines[e].facts.native {
-            return self.unit(e, &[(n, f)], screen, rows);
+            return self.unit(e, &[(n, f)], rows);
         }
         if self.built.contains_key(&(n, f, e)) {
-            return self.group_call(n, f, e, screen, rows);
+            self.group_call(n, f, e, rows);
+            return self.mark_extents(n, f);
         }
         for r in self.plan.nodes[n].decl.functions[f].reads.clone() {
             if let Read::Input { input, how } = r
                 && how != Access::Calls
                 && let Some(slot) = self.plan.nodes[n].bound[input]
             {
-                self.bring_native(slot, screen);
+                self.bring_native(slot);
             }
         }
-        self.native_call(n, f, e, screen, rows);
+        self.native_call(n, f, e, rows);
+        self.mark_extents(n, f);
     }
 
-    /// Runs screen function `f` of node `n`, split across its engines: each runs an equal
-    /// share of the rows, and the shares are joined through each output's stored form (one
-    /// value per pixel, row by row) into the whole frame's value.
-    fn split_call(&mut self, n: usize, f: usize, screen: Screen) {
+    /// Runs function `f` of node `n` over a grid, split across its engines: each runs an equal
+    /// share of the grid's rows, and the shares are joined through each output's stored form
+    /// (one value per index, row by row) into the whole grid's value.
+    fn split_call(&mut self, n: usize, f: usize) {
         let parts = self.exec[n].clone();
         let outs: Vec<usize> = (0..self.plan.nodes[n].slots.len())
             .filter(|&p| self.plan.nodes[n].decl.functions[f].writes_output(p))
             .map(|p| self.plan.nodes[n].slots[p])
             .collect();
         let mut joined: Vec<Vec<u32>> = vec![vec![]; outs.len()];
+        let h = self.known_extent(n, f)[1];
         for (k, &e) in parts.iter().enumerate() {
-            let share = |k: usize| (screen.h as usize * k / parts.len()) as u32;
-            self.run_on(n, f, e, screen, [share(k), share(k + 1)]);
+            let share = |k: usize| (h as usize * k / parts.len()) as u32;
+            self.run_on(n, f, e, [share(k), share(k + 1)]);
             for (j, &slot) in outs.iter().enumerate() {
                 let stored = self.plan.ports[slot]
                     .stored
@@ -2017,25 +2148,31 @@ impl Program {
         for (j, &slot) in outs.iter().enumerate() {
             let stored = self.plan.ports[slot].stored.expect("checked");
             let reuse = self.last[slot].native.take();
-            self.slots[slot].native = Some((stored.download)(&joined[j], screen, reuse));
+            self.slots[slot].native = Some((stored.download)(&joined[j], reuse));
         }
+        self.mark_extents(n, f);
     }
 
     /// Runs the code native engine `e` built for function `f` of node `n` (it has fused reads):
     /// its bindings bound to node objects, slots' Rust values and outputs to write.
-    fn group_call(&mut self, n: usize, f: usize, e: usize, screen: Screen, rows: [u32; 2]) {
+    fn group_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
         let binds = self.built[&(n, f, e)].1.clone();
         for b in &binds {
             if let Bind::Input(slot) = *b
                 && !self.slots[slot].held.is_empty()
             {
-                self.bring_native(slot, screen);
+                self.bring_native(slot);
             }
         }
-        let count = match self.plan.nodes[n].decl.functions[f].domain {
-            Domain::Grid { extent } => extent(screen) as u32,
-            _ => 0,
-        };
+        let extent = self.known_extent(n, f);
+        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
+        let stated: Vec<Extent> = self.plan.nodes[n].decl.functions[f].extents().collect();
+        let extents = stated.into_iter().map(|x| self.extent_now(n, x).unwrap_or([0, 0])).collect();
+        let fitted: Vec<(usize, Value)> = self
+            .fitted(n, f, extent)
+            .into_iter()
+            .filter_map(|(i, v)| Some((self.plan.nodes[n].bound[i]?, v)))
+            .collect();
         // Each node is bound once at most (a build binds what it needs once).
         let mut objects: Vec<Option<&mut Box<dyn DynNode>>> =
             self.dynamic.iter_mut().map(Some).collect();
@@ -2047,14 +2184,16 @@ impl Program {
                     Bind::State(m, _) => Bound::Node(crate::AsAny::as_any_mut(
                         &mut **objects[m].take().expect("a node bound once"),
                     )),
-                    Bind::Input(slot) => Bound::Input(self.slots[slot].native.as_ref()),
+                    Bind::Input(slot) => Bound::Input(
+                        fitted.iter().find(|x| x.0 == slot).map(|x| &x.1).or(self.slots[slot].native.as_ref()),
+                    ),
                     Bind::Output(_) => Bound::Output(None),
                     _ => Bound::Other,
                 })
                 .collect(),
-            screen,
+            extent,
+            extents,
             rows,
-            count,
         };
         self.engines[e]
             .backend
@@ -2069,21 +2208,25 @@ impl Program {
             .collect();
         for (slot, v) in outs {
             let v = v.unwrap_or_else(|| panic!("{} did not write slot {slot}", self.plan.name(n, f)));
-            self.slots[slot] = Slot { native: Some(v), held: vec![] };
+            self.slots[slot] = Slot { native: Some(v), ..Slot::default() };
         }
     }
 
     /// Calls function `f` of node `n` through native engine `e`.
-    fn native_call(&mut self, n: usize, f: usize, e: usize, screen: Screen, rows: [u32; 2]) {
+    fn native_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
+        let extent = self.known_extent(n, f);
+        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
+        let fitted = self.fitted(n, f, extent);
         let node = &self.plan.nodes[n];
         let mut io = Io {
             inputs: node
                 .bound
                 .iter()
-                .map(|s| s.and_then(|s| self.slots[s].native.as_ref()))
+                .enumerate()
+                .map(|(i, s)| fitted.iter().find(|x| x.0 == i).map(|x| &x.1).or_else(|| s.and_then(|s| self.slots[s].native.as_ref())))
                 .collect(),
             outputs: (0..node.slots.len()).map(|_| None).collect(),
-            screen,
+            extent,
             rows,
         };
         self.engines[e]
@@ -2098,7 +2241,7 @@ impl Program {
                     node.decl.functions[f].name
                 );
                 // A value written replaces every form of the slot's last one (a round's).
-                self.slots[node.slots[p]] = Slot { native: Some(v), held: vec![] };
+                self.slots[node.slots[p]] = Slot { native: Some(v), ..Slot::default() };
             }
         }
     }
@@ -2125,7 +2268,7 @@ impl Program {
     }
 
     /// Makes the Rust value of `slot` from its stored form if only that is there.
-    fn bring_native(&mut self, slot: usize, screen: Screen) {
+    fn bring_native(&mut self, slot: usize) {
         if self.slots[slot].native.is_some() {
             return;
         }
@@ -2143,17 +2286,17 @@ impl Program {
             &[(&buf, count * stored.words)],
             std::slice::from_mut(&mut words),
         );
-        self.host_value(slot, words, screen);
+        self.host_value(slot, words);
     }
 
     /// Sets the Rust value of `slot` from its stored form, read back into `words` (memory kept
     /// for the next read), in last frame's value's memory if nothing else holds it.
-    fn host_value(&mut self, slot: usize, words: Vec<u32>, screen: Screen) {
+    fn host_value(&mut self, slot: usize, words: Vec<u32>) {
         let stored = self.plan.ports[slot]
             .stored
             .expect("read back through its stored form");
         let reuse = self.last[slot].native.take();
-        self.slots[slot].native = Some((stored.download)(&words, screen, reuse));
+        self.slots[slot].native = Some((stored.download)(&words, reuse));
         self.scratch[slot] = words;
     }
 
@@ -2245,7 +2388,7 @@ impl Program {
     /// at the end in one wait. When an emission outgrew its room or a state grew, the unit runs
     /// again: from each state it wrote as it started, except the grown ones, whose own code
     /// moved their contents across.
-    fn unit(&mut self, e: usize, calls: &[(usize, usize)], screen: Screen, rows: [u32; 2]) {
+    fn unit(&mut self, e: usize, calls: &[(usize, usize)], rows: [u32; 2]) {
         let mut writers: Vec<usize> = vec![];
         for &(n, f) in calls {
             if self.plan.nodes[n].decl.functions[f].writes_state() && !writers.contains(&n) {
@@ -2287,7 +2430,8 @@ impl Program {
         }
         loop {
             for (slot, held) in &fed {
-                self.slots[*slot] = Slot { native: None, held: held.clone() };
+                let extent = self.slots[*slot].extent;
+                self.slots[*slot] = Slot { native: None, held: held.clone(), extent };
             }
             let start: Vec<Vec<(Buf, usize)>> = writers
                 .iter()
@@ -2311,7 +2455,8 @@ impl Program {
             let mut counted: HashMap<usize, Counted> = HashMap::new();
             let mut emissions: Vec<(usize, Buf)> = vec![];
             for &(n, f) in calls {
-                self.words_call(n, f, e, screen, rows, &mut counted, &mut emissions);
+                self.words_call(n, f, e, rows, &mut counted, &mut emissions);
+                self.mark_extents(n, f);
             }
             // The checks, in one wait: each emission's count and the bindings each state's
             // growth decides on; with them, the values written here that the host reads.
@@ -2426,7 +2571,7 @@ impl Program {
                         .for_each(|h| h.2 = n);
                 }
                 for (slot, words) in hosts.into_iter().zip(host_words) {
-                    self.host_value(slot, words, screen);
+                    self.host_value(slot, words);
                 }
                 for (&n, start) in writers.iter().zip(start) {
                     self.states[n].copies.get_mut(&e).unwrap().spare = start;
@@ -2454,25 +2599,27 @@ impl Program {
         n: usize,
         f: usize,
         e: usize,
-        screen: Screen,
         rows: [u32; 2],
         counted: &mut HashMap<usize, Counted>,
         emissions: &mut Vec<(usize, Buf)>,
     ) {
         let binds = self.built[&(n, f, e)].1.clone();
+        let extent = self.known_extent(n, f);
+        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
         let decl = &self.plan.nodes[n].decl.functions[f];
         let domain = decl.domain;
         // The slots it scatters into: grids, filled even when nothing lands.
-        let scattered: Vec<usize> = decl
+        let scatters: Vec<(usize, Extent)> = decl
             .writes
             .iter()
             .filter_map(|w| match *w {
-                Write::Output {
-                    port,
-                    how: Out::Scatter(_),
-                } => Some(self.plan.nodes[n].slots[port]),
+                Write::Output { port, how: Out::Scatter(_, x) } => Some((self.plan.nodes[n].slots[port], x)),
                 _ => None,
             })
+            .collect();
+        let scattered: Vec<(usize, usize)> = scatters
+            .into_iter()
+            .map(|(slot, x)| (slot, self.extent_now(n, x).map_or(0, |[w, h]| w as usize * h as usize)))
             .collect();
         let mut on_device = None;
         let count = match domain {
@@ -2487,15 +2634,15 @@ impl Program {
                 }
             }
             Domain::Once => 1,
-            Domain::Grid { extent } => extent(screen),
-            _ => screen.w as usize * (rows[1] - rows[0]) as usize,
+            Domain::Grid(_) => extent[0] as usize * (rows[1] - rows[0]) as usize,
+            Domain::Open => unreachable!("an open function is compiled into its callers"),
         };
         if count == 0 && scattered.is_empty() {
-            // Nothing to call: what it emits is no items.
+            // Nothing to call: what it emits is no items, what it writes per call none.
             for b in &binds {
-                if let Bind::Emit(slot) = *b {
+                if let Bind::Emit(slot) | Bind::Output(slot) = *b {
                     let buf = self.engines[e].backend.alloc(1);
-                    self.slots[slot] = Slot { native: None, held: vec![(e, buf, 0)] };
+                    self.slots[slot] = Slot { native: None, held: vec![(e, buf, 0)], extent: None };
                 }
             }
             return;
@@ -2539,16 +2686,10 @@ impl Program {
                 }
                 Bind::Output(slot) => {
                     let stored = self.plan.ports[slot].stored.expect("checked");
-                    // A scatter fills its type's grid; any other output holds one per call.
-                    let scatters = scattered.contains(&slot);
-                    let len = match (scatters, stored.grid) {
-                        (true, Some(grid)) => grid(screen),
-                        (true, None) => panic!(
-                            "{} scatters into a type that is no grid",
-                            self.plan.nodes[n].id
-                        ),
-                        (false, _) => count,
-                    };
+                    // A scatter fills its grid; any other output holds one per call.
+                    let grid = scattered.iter().find(|s| s.0 == slot).map(|s| s.1);
+                    let scatters = grid.is_some();
+                    let len = grid.unwrap_or(count);
                     let buf = match self.spare(slot, e, len) {
                         Some(buf) => buf,
                         None => self.engines[e].backend.alloc(len * stored.words),
@@ -2583,7 +2724,7 @@ impl Program {
                         .find(|x| x.0 == slot)
                         .expect("emit first")
                         .clone();
-                    self.slots[slot] = Slot { native: None, held: vec![(e, items, room)] };
+                    self.slots[slot] = Slot { native: None, held: vec![(e, items, room)], extent: None };
                     counted.insert(
                         slot,
                         Counted {
@@ -2600,15 +2741,15 @@ impl Program {
         let refs: Vec<Option<&Buf>> = owned.iter().map(Option::as_ref).collect();
         let calls = match (&on_device, domain) {
             (Some(c), _) => Calls::Counted(&c.counter, c.room),
-            (None, Domain::Items { .. } | Domain::Grid { .. }) => Calls::Items(count),
-            (None, Domain::Once) => Calls::Once,
-            (None, _) => Calls::Pixels(rows),
+            (None, Domain::Items { .. }) => Calls::Items(count),
+            (None, Domain::Grid(_)) => Calls::Grid { extent, rows },
+            (None, _) => Calls::Once,
         };
         self.engines[e]
             .backend
-            .run(&self.built[&(n, f, e)].0, &refs, calls, screen);
+            .run(&self.built[&(n, f, e)].0, &refs, calls, extent);
         for (slot, buf, len, scatters) in outs {
-            self.slots[slot] = Slot { native: None, held: vec![(e, buf, len)] };
+            self.slots[slot] = Slot { native: None, held: vec![(e, buf, len)], extent: None };
             // One output per item: as many as the items counted on the device.
             if let Some(c) = &on_device
                 && !scatters
@@ -2919,18 +3060,19 @@ fn place(
 }
 
 /// Whether a node of component `c` can be split across devices: every function it runs is
-/// per pixel (each call's result depends on its own pixel only, so shares of the rows can run
-/// anywhere) and writes no state, and each output can be joined through its stored form.
+/// per index of a grid (each call's result depends on its own index only, so shares of the
+/// rows can run anywhere) and writes no state, and each output can be joined through its
+/// stored form.
 fn splits(c: &crate::Component) -> Result<(), String> {
     for f in &c.functions {
-        let per_pixel = f.domain == Domain::Screen
+        let per_index = matches!(f.domain, Domain::Grid(_))
             && !f.writes_state()
             && f.writes
                 .iter()
                 .all(|w| matches!(w, Write::Output { how: Out::One, .. }));
-        if f.domain != Domain::Open && !per_pixel {
+        if f.domain != Domain::Open && !per_index {
             return Err(format!(
-                "is split across devices, and `{}` is not a screen function writing one value per pixel and no state",
+                "is split across devices, and `{}` is not a function over a grid writing one value per index and no state",
                 f.name
             ));
         }
@@ -2983,6 +3125,15 @@ fn check_declaration(c: &crate::Component) -> Result<(), String> {
                 ));
             }
         }
+        for e in f.extents() {
+            match c.inputs.get(e.input) {
+                None => return Err(format!("`{}` states a grid's extent from input {}, which does not exist", f.name, e.input)),
+                Some(p) if p.stored.is_none() => {
+                    return Err(format!("`{}` states a grid's extent from input `{}`, whose type has no stored form", f.name, p.name));
+                }
+                _ => {}
+            }
+        }
         if let Domain::Items { input } = f.domain
             && !f.reads_input(input)
         {
@@ -3003,7 +3154,7 @@ fn host_reads(
     engines: &[Engine],
     schedule: &[(usize, usize)],
     native_open: &HashMap<(usize, usize), usize>,
-    outputs: &[(String, usize, Option<Show>)],
+    outputs: &[(String, usize)],
     rounds: &[Rounds],
 ) -> HashSet<usize> {
     let mut reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
@@ -3011,7 +3162,8 @@ fn host_reads(
     reads.extend(rounds.iter().flat_map(|r| r.collect.iter().map(|c| c.0)));
     for &(n, f) in schedule.iter().chain(native_open.keys()) {
         if exec[n].len() > 1 || exec[n].iter().any(|&e| engines[e].facts.native) {
-            for r in &plan.nodes[n].decl.functions[f].reads {
+            let decl = &plan.nodes[n].decl.functions[f];
+            for r in &decl.reads {
                 if let Read::Input { input, how } = *r
                     && how != Access::Calls
                     && let Some(slot) = plan.nodes[n].bound[input]
@@ -3019,9 +3171,24 @@ fn host_reads(
                     reads.insert(slot);
                 }
             }
+            // The values grids' extents are stated from, read on the host.
+            reads.extend(decl.extents().filter_map(|e| plan.nodes[n].bound[e.input]));
         }
     }
     reads
+}
+
+/// Whether functions `a` and `b` (node, function) run over the same grid: both over a grid
+/// stated by the same shape from the same value.
+fn same_grid(plan: &Plan, a: (usize, usize), b: (usize, usize)) -> bool {
+    let grid = |(n, f): (usize, usize)| match plan.nodes[n].decl.functions[f].domain {
+        Domain::Grid(e) => Some((e.shape, plan.nodes[n].bound[e.input])),
+        _ => None,
+    };
+    match (grid(a), grid(b)) {
+        (Some((x, s)), Some((y, t))) => std::ptr::fn_addr_eq(x, y) && s == t && s.is_some(),
+        _ => false,
+    }
 }
 
 /// Why read (node, input) is not fused, for a read at its own index the rule refuses.
@@ -3069,7 +3236,7 @@ fn fusions(
                     Some("fusion is off".to_string())
                 } else if marks.get(&(n, input)) == Some(&false) {
                     Some("marked `apart`".to_string())
-                } else if !matches!(decl.domain, Domain::Screen | Domain::Grid { .. }) {
+                } else if !matches!(decl.domain, Domain::Grid(_)) {
                     Some(format!("`{}` is not a function over a grid", plan.name(n, f)))
                 } else if exec[n].len() != 1 || exec[p] != exec[n] {
                     Some("reader and writer do not run on the same one back end".to_string())
@@ -3078,7 +3245,7 @@ fn fusions(
                         "API `{}` cannot compile code together",
                         engines[exec[n][0]].api
                     ))
-                } else if w.domain != decl.domain {
+                } else if !same_grid(plan, (n, f), (p, g)) {
                     Some(format!(
                         "the writer `{}` is not over the same grid",
                         plan.name(p, g)
@@ -3211,7 +3378,7 @@ fn rounds_of(
     plan: &Plan,
     iterated: &[Iterated],
     bodies: Vec<HashSet<(usize, usize)>>,
-    outputs: &[(String, usize, Option<Show>)],
+    outputs: &[(String, usize)],
 ) -> Result<Vec<Rounds>, Vec<Invalid>> {
     let mut errors = vec![];
     let mut all = vec![];
@@ -3257,7 +3424,7 @@ fn rounds_of(
                     continue;
                 }
                 match how {
-                    Out::Emit | Out::Scatter(Combine::Unique) if plan.ports[slot].stored.is_some() => {
+                    Out::Emit | Out::Scatter(Combine::Unique, _) if plan.ports[slot].stored.is_some() => {
                         collect.push((slot, how))
                     }
                     _ => errors.push(invalid(
@@ -3588,7 +3755,7 @@ mod tests {
         fn upload(v: &Value) -> Vec<u32> {
             v.downcast_ref::<Set>().unwrap().clone()
         }
-        fn download(w: &[u32], _: Screen, _: Option<Value>) -> Value {
+        fn download(w: &[u32], _: Option<Value>) -> Value {
             Box::new(w.to_vec())
         }
         Port::of::<Set>(name).stored(crate::Stored {
@@ -3597,7 +3764,6 @@ mod tests {
             shared: None,
             upload,
             download,
-            grid: None,
             measure: None,
             fields: &[],
         })
@@ -3714,7 +3880,6 @@ mod tests {
                 ("double", || component(true, Port::of::<u32>("out"))),
                 ("other", || component(false, Port::of::<f32>("out"))),
             ],
-            observers: vec![],
             apis: apis(),
         }
     }
@@ -3735,7 +3900,7 @@ mod tests {
     /// The value of node `id`'s first output after one frame.
     fn run(text: &str, id: &str) -> u32 {
         let mut p = compile(text).unwrap_or_else(|e| panic!("{e:?}"));
-        p.frame(Screen { w: 1, h: 1 }).unwrap();
+        p.frame().unwrap();
         let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
         let slot = p.plan.nodes[n].slots[0];
         *p.slots[slot]
@@ -3811,9 +3976,9 @@ mod tests {
         let r =
             reasons("node a = double\nnode b = double\nedge a.out -> b.in\nedge b.out -> a.in\n");
         assert_eq!(r, ["a.f, b.f: a cycle with no timing to break it"]);
-        let r = reasons("node a = source\noutput image = a.out\n");
+        let r = reasons("node a = source\noutput shown = a.out\n");
         assert!(
-            r[0].starts_with("a.out: mismatched types: output `image` is neither shown as an image nor stored"),
+            r[0].starts_with("a.out: mismatched types: output `shown` carries u32, which has no stored form"),
             "{r:?}"
         );
     }
@@ -3840,11 +4005,11 @@ mod tests {
             reasons(&format!("{both} on dev\n")),
             ["a.f: runs on `dev` and has no `text` code"]
         );
-        // Splitting across devices: only per-pixel work without state splits.
+        // Splitting across devices: only per-index work over a grid without state splits.
         assert_eq!(
             reasons(&format!("{both} on host,dev\n")),
             [
-                "a: is split across devices, and `f` is not a screen function writing one value per pixel and no state"
+                "a: is split across devices, and `f` is not a function over a grid writing one value per index and no state"
             ]
         );
         assert_eq!(

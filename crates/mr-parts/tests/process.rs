@@ -8,6 +8,7 @@
 //! cannot compile shows why and may be tried again. The workers are this test binary run again
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the graph.
+use mr_parts::image::Image;
 use std::{
     env, fs,
     path::PathBuf,
@@ -15,13 +16,10 @@ use std::{
     sync::OnceLock,
 };
 
-use mr_core::{
-    Component, DynNode, Graph, Image, Io, Isolated, Knob, Library, Options, Program, Renderer, Screen,
-    Shot, Worker, worker,
-};
+use mr_core::{Component, DynNode, Graph, Io, Isolated, Knob, Library, Options, Program, Renderer, Shot, Worker, worker};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 64, h: 48 };
+const SCREEN: [u32; 2] = [64, 48];
 const FRAMES: usize = 3;
 /// What a worker started by this test serves: `GRAPH` or `GRAPH CRASH`.
 const CHILD: &str = "MR_PROCESS_CHILD";
@@ -148,7 +146,7 @@ fn on_threads(names: &[&'static str]) -> Vec<(&'static str, Vec<Shot>)> {
         .filter(|name| compile(&graph(name), &mr_parts::library(), Options::default()).is_some())
         .map(|&name| {
             let r = Renderer::start(name, move || make(name, None));
-            let shots = (0..FRAMES).map(|_| r.shoot(knobs(), Some(SCREEN)).wait().unwrap()).collect();
+            let shots = (0..FRAMES).map(|_| r.shoot_with(knobs(), sized(), true).wait().unwrap()).collect();
             (name, shots)
         })
         .collect()
@@ -161,7 +159,7 @@ fn a_worker_gives_what_a_thread_gives() {
     // Every shot asked before any is waited for: the workers run side by side.
     let asked: Vec<Vec<_>> = workers
         .iter()
-        .map(|w| (0..FRAMES).map(|_| w.shoot(knobs(), Some(SCREEN))).collect())
+        .map(|w| (0..FRAMES).map(|_| w.shoot_with(knobs(), sized(), true)).collect())
         .collect();
     for ((name, expected), asked) in expected.iter().zip(asked) {
         for (i, (reply, expected)) in asked.into_iter().zip(expected).enumerate() {
@@ -196,43 +194,43 @@ fn a_dying_worker_leaves_the_rest_going_on() {
     let node = graph(healthy_name).nodes[0].id.clone();
     let mut failures = vec![];
     for (kind, w) in &dying {
-        let f = w.shoot(vec![], Some(SCREEN)).wait().expect_err("a dead worker gave a shot");
+        let f = w.shoot_with(vec![], sized(), true).wait().expect_err("a dead worker gave a shot");
         println!("{kind}: {f}");
         assert_eq!(f.at, "the worker process", "{kind}");
         assert!(f.reason.starts_with("ended ("), "{kind}: {f}");
         failures.push(f);
     }
     // A crash the worker contains is its program's failure, naming the node; the worker lives.
-    let shot = contained.shoot(vec![], Some(SCREEN)).wait().unwrap();
+    let shot = contained.shoot_with(vec![], sized(), true).wait().unwrap();
     let in_node = shot.outputs.expect_err("a crash gave a frame");
     println!("contained: {in_node}");
     assert!(in_node.at.starts_with(&node) && in_node.reason.contains("injected crash"));
-    let not_made = invalid.shoot(vec![], None).wait().expect_err("an invalid graph was made");
+    let not_made = invalid.shoot(vec![], false).wait().expect_err("an invalid graph was made");
     println!("invalid: {not_made}");
     assert!(not_made.reason.contains("no_such_component"));
-    let left = leaving.shoot(vec![], None).wait().expect_err("a worker that left answered");
+    let left = leaving.shoot(vec![], false).wait().expect_err("a worker that left answered");
     println!("left before connecting: {left}");
     assert!(left.reason.starts_with("ended before connecting"));
-    let not_started = missing.shoot(vec![], None).wait().expect_err("a missing program answered");
+    let not_started = missing.shoot(vec![], false).wait().expect_err("a missing program answered");
     println!("missing: {not_started}");
     assert!(not_started.reason.starts_with("cannot be started"));
 
     // Each stays failed with the same failure; the healthy one gives every frame as on a thread.
     for expected in expected {
-        let shot = healthy.shoot(knobs(), Some(SCREEN));
+        let shot = healthy.shoot_with(knobs(), sized(), true);
         for ((_, w), f) in dying.iter().zip(&failures) {
-            assert_eq!(w.shoot(vec![], Some(SCREEN)).wait(), Err(f.clone()));
+            assert_eq!(w.shoot_with(vec![], sized(), true).wait(), Err(f.clone()));
         }
-        let again = contained.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs;
+        let again = contained.shoot_with(vec![], sized(), true).wait().unwrap().outputs;
         assert_eq!(again, Err(in_node.clone()));
-        assert_eq!(invalid.shoot(vec![], None).wait(), Err(not_made.clone()));
-        assert_eq!(leaving.shoot(vec![], None).wait(), Err(left.clone()));
-        assert_eq!(missing.shoot(vec![], None).wait(), Err(not_started.clone()));
+        assert_eq!(invalid.shoot(vec![], false).wait(), Err(not_made.clone()));
+        assert_eq!(leaving.shoot(vec![], false).wait(), Err(left.clone()));
+        assert_eq!(missing.shoot(vec![], false).wait(), Err(not_started.clone()));
         assert_eq!(shot.wait().unwrap().outputs, expected.outputs);
     }
     // Started anew, the graph runs.
     let anew = start(healthy_name);
-    assert_eq!(anew.shoot(knobs(), Some(SCREEN)).wait().unwrap().outputs, expected[0].outputs);
+    assert_eq!(anew.shoot_with(knobs(), sized(), true).wait().unwrap().outputs, expected[0].outputs);
 }
 
 /// The directory whose files make a `triggered` worker fail: `panic` and `kill` (its node
@@ -309,13 +307,13 @@ fn triggered(source: &str) -> Result<Program, String> {
     compile(&g, &lib, unfused).unwrap()
 }
 
-type Frames = Vec<Vec<(String, Image)>>;
+type Frames = Vec<Vec<mr_core::compile::Output>>;
 
 /// The next [`FRAMES`] frames of a renderer.
 fn frames(r: &dyn Isolated) -> Frames {
     (0..FRAMES)
         .map(|i| {
-            let shot = r.shoot(vec![], Some(SCREEN)).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            let shot = r.shoot_with(vec![], sized(), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
             shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
         })
         .collect()
@@ -343,7 +341,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         for (n, k, v) in knobs {
             p.set_knob(n, k, *v).unwrap();
         }
-        (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect()
+        (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
     let first: Knob = ("world".into(), "edits".into(), 24.0);
     let second: Knob = ("cam".into(), "fov".into(), 50.0);
@@ -361,24 +359,24 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         .env(TRIGGERS, &dir)
         .stdout(Stdio::null());
     let mut w = Worker::start("restarted", command, &source);
-    w.shoot(vec![first], None).wait().unwrap();
+    w.shoot(vec![first], false).wait().unwrap();
     assert_eq!(frames(&w), one);
 
     // A crash the worker contains.
     set("panic", true);
-    let failure = w.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    let failure = w.shoot_with(vec![], sized(), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
     set("panic", false);
-    assert_eq!(w.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs, Err(failure));
+    assert_eq!(w.shoot_with(vec![], sized(), true).wait().unwrap().outputs, Err(failure));
     assert_eq!(w.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&w), one, "after a contained crash");
 
     // The process killed in the frame of a shot setting a knob.
     set("kill", true);
-    let failure = w.shoot(vec![second], Some(SCREEN)).wait().expect_err("a killed worker answered");
+    let failure = w.shoot_with(vec![second], sized(), true).wait().expect_err("a killed worker answered");
     set("kill", false);
     println!("killed: {failure}");
     assert_eq!(failure.at, "the worker process");
-    assert_eq!(w.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+    assert_eq!(w.shoot_with(vec![], sized(), true).wait(), Err(failure));
     assert_eq!(frames(&beside), alone_next(name, 1));
     assert_eq!(w.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&w), both, "after the process was killed");
@@ -392,7 +390,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         let failure = w.restart().wait().expect_err("restarted what cannot be compiled");
         println!("restart: {failure}");
         assert!(failure.reason.contains("no_such_component"), "{failure}");
-        assert_eq!(w.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+        assert_eq!(w.shoot_with(vec![], sized(), true).wait(), Err(failure));
     }
     set("invalid", false);
     assert_eq!(w.restart().wait(), Ok(vec![]));
@@ -406,7 +404,38 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
 fn alone_next(name: &str, before: usize) -> Frames {
     let mut p = make(name, None).unwrap();
     for _ in 0..before * FRAMES {
-        p.frame(SCREEN).unwrap();
+        outputs_at(&mut p, SCREEN).unwrap();
     }
-    (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect()
+    (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
+}
+
+/// The frame's size, given to each graph's input `size`.
+#[allow(dead_code)]
+fn sized() -> Vec<(String, Vec<u32>)> {
+    vec![("size".to_string(), SCREEN.to_vec())]
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output.
+#[allow(dead_code)]
+fn outputs_at(p: &mut Program, s: [u32; 2]) -> Result<Vec<mr_core::compile::Output>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame()
 }

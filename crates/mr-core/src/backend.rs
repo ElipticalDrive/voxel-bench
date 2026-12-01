@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    Component, DynNode, Group, Io, Knobs, Port, Screen,
+    Component, DynNode, Group, Io, Knobs, Port,
     model::{Out, Write},
 };
 
@@ -111,9 +111,10 @@ pub fn kept_limit() -> Result<u64, String> {
 /// What one run of a function covers, for a back end that runs it.
 #[derive(Clone, Copy)]
 pub enum Calls<'a> {
-    /// The pixels of rows `.0[0]...0[1]` of the frame (all its rows unless the node is split
-    /// across devices); the output holds one value per pixel of those rows.
-    Pixels([u32; 2]),
+    /// The indices of rows `rows[0]..rows[1]` of a grid `extent` wide and high (all its rows
+    /// unless the node is split across devices); the output holds one value per index of
+    /// those rows.
+    Grid { extent: [u32; 2], rows: [u32; 2] },
     Items(usize),
     /// As many items as the first word of buffer `.0` says, at most `.1`: a count the device
     /// wrote and reads itself, with no wait for the host.
@@ -122,7 +123,7 @@ pub enum Calls<'a> {
 }
 
 /// What one binding of a built function is bound to; the system binds each, except
-/// [`Bind::System`], which the back end fills itself (the frame size or the number of items).
+/// [`Bind::System`], which the back end fills itself (the grid's extent or the number of items).
 /// For a native API's built code, [`Bind::State`] binds the node's Rust object (its second
 /// number unused), [`Bind::Input`] a slot's Rust value and [`Bind::Output`] a slot to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,10 +199,10 @@ pub trait Backend: Send + Sync {
         let _ = (built, group);
         unreachable!("only a back end of a native API that fuses builds code it calls")
     }
-    /// Runs a built function with its bindings in order (`None` for [`Bind::System`]), in a
-    /// frame of size `screen`.
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: Screen) {
-        let _ = (built, binds, calls, screen);
+    /// Runs a built function with its bindings in order (`None` for [`Bind::System`]);
+    /// `extent` is the width and height of the grid the call knows ([`crate::Io::extent`]).
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
+        let _ = (built, binds, calls, extent);
         unreachable!("only a back end of an API that is not native runs built code")
     }
     /// A buffer holding `words` (zero words allowed).

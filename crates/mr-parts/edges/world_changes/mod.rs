@@ -3,7 +3,7 @@
 //! in one frame's set, so the items may be applied in any order, or all at once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Port, Screen, Stored};
+use mr_core::{ApiType, Port, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -20,7 +20,7 @@ const WGSL: &str = "struct Change { cx: i32, cy: i32, cz: i32, material: u32 }\n
 /// A port carrying world changes; stored, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, grid: None, measure: None, fields: &[] })
+    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: &[] })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {
@@ -28,7 +28,7 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
     changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
 }
 
-fn download(words: &[u32], _: Screen, _: Option<mr_core::Value>) -> mr_core::Value {
+fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     let changes = words
         .as_chunks::<4>()
         .0
@@ -38,9 +38,6 @@ fn download(words: &[u32], _: Screen, _: Option<mr_core::Value>) -> mr_core::Val
     Box::new(Arc::new(changes) as Value)
 }
 
-pub fn observers() -> Vec<mr_core::Observer> {
-    vec![]
-}
 
 /// The contract's test: per item of one frame's changes, 0, or 1 when its cell appeared
 /// earlier in the set (a cell appears at most once).

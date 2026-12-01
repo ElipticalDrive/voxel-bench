@@ -6,7 +6,7 @@
 use std::any::TypeId;
 
 use crate::{
-    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Role, Screen, Write,
+    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Role, Write,
     compile::Invalid,
     graph::{Graph, INPUT_PORT, NodeSpec},
 };
@@ -84,25 +84,24 @@ pub fn stored_type(lib: &Library, name: &str) -> Result<Port, String> {
     })
 }
 
-/// The words of the empty value of `port`'s type for a frame of `screen`: its stored form read
-/// from no words (a grid: zeros of the frame's size), as late edges and arrivals give it.
-pub fn empty(port: &Port, screen: Screen) -> Vec<u32> {
+/// The words of the empty value of `port`'s type: its stored form read from no words, as
+/// arrivals give it.
+pub fn empty(port: &Port) -> Vec<u32> {
     let stored = port.stored.expect("an input's type is stored");
-    let none = vec![0; stored.grid.map_or(0, |g| g(screen) * stored.words)];
-    (stored.upload)(&(stored.download)(&none, screen, None))
+    (stored.upload)(&(stored.download)(&[], None))
 }
 
 /// `words` (a value of `port`'s type, or its empty value when `None`) with each of `fields`
-/// set in its first element ([`crate::Field`]); a grid is given only whole.
+/// set in its first element ([`crate::Field`]); a type stating no fields is given only whole.
 pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)]) -> Result<Option<Vec<u32>>, String> {
     if fields.is_empty() {
         return Ok(words);
     }
     let stored = port.stored.expect("an input's type is stored");
-    if stored.grid.is_some() {
-        return Err(format!("`{}` is a grid: its value is given only whole", shortened(port.ty_name, 1)));
+    if stored.fields.is_empty() {
+        return Err(format!("`{}` states no fields: its value is given only whole", shortened(port.ty_name, 1)));
     }
-    let mut words = words.unwrap_or_else(|| empty(port, Screen { w: 1, h: 1 }));
+    let mut words = words.unwrap_or_else(|| empty(port));
     if words.len() < stored.words {
         words.resize(stored.words, 0);
     }
@@ -221,12 +220,6 @@ impl Giver {
 impl DynNode for Giver {
     fn call(&mut self, _: usize, io: &mut Io) {
         let stored = self.port.stored.expect("an input's type is stored");
-        let size = stored.grid.map(|g| g(io.screen) * stored.words);
-        // A grid set for another size of frame does not fit this one: empty.
-        let words = match &self.value {
-            Some(w) if size.is_none_or(|s| w.len() == s) => w.clone(),
-            _ => vec![0; size.unwrap_or(0)],
-        };
-        io.outputs[0] = Some((stored.download)(&words, io.screen, None));
+        io.outputs[0] = Some((stored.download)(self.value.as_deref().unwrap_or(&[]), None));
     }
 }

@@ -5,60 +5,73 @@
 // The scalar convention passes the carried value (`&Vec<u32>`) and one argument per read and write.
 #![allow(clippy::ptr_arg, clippy::too_many_arguments)]
 
-use mr_core::{DynNode, Io, Screen};
+use mr_core::{DynNode, Io};
 
-/// The size of the planted grid: one index per pixel.
-pub fn extent(s: Screen) -> usize {
-    (s.w * s.h) as usize
+/// The planted flat grid stated from a size's words (width, height): one row of one index per
+/// pixel.
+pub fn flat(words: &[u32]) -> [u32; 2] {
+    match words {
+        [w, h, ..] => [w * h, 1],
+        _ => [0, 1],
+    }
+}
+
+/// The planted frame stated from a size's words: one index per pixel, row by row.
+pub fn frame(words: &[u32]) -> [u32; 2] {
+    match words {
+        [w, h, ..] => [*w, *h],
+        _ => [0, 0],
+    }
+}
+
+/// The number of indices of a grid of `extent`.
+fn count(extent: [u32; 2]) -> usize {
+    extent[0] as usize * extent[1] as usize
 }
 
 /// Scalar code of a list of `u32` over a grid or of items (`Vec<u32>`, indexed by `i`).
 pub mod grid {
-    use mr_core::Screen;
-
     pub const CODE: &str = concat!(module_path!(), "::{at, collect, scattered}");
 
     #[inline]
-    pub fn at(v: &Vec<u32>, i: u32) -> &u32 {
-        &v[i as usize]
+    pub fn at(v: &Vec<u32>, i: usize) -> &u32 {
+        &v[i]
     }
 
     #[inline]
-    pub fn collect(_: Screen, range: [u32; 2], f: impl FnMut(u32) -> u32) -> Vec<u32> {
-        (range[0]..range[1]).map(f).collect()
+    pub fn collect(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> u32) -> Vec<u32> {
+        (rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y])).map(&mut f).collect()
     }
 
     #[inline]
-    pub fn scattered(screen: Screen, mut f: impl FnMut(u32) -> Option<u32>) -> Vec<u32> {
-        (0..super::extent(screen) as u32).map(|k| f(k).unwrap_or(0)).collect()
+    pub fn scattered(extent: [u32; 2], mut f: impl FnMut(u32) -> Option<u32>) -> Vec<u32> {
+        (0..super::count(extent) as u32).map(|k| f(k).unwrap_or(0)).collect()
     }
 }
 
-/// Scalar code of a list of `u32` over the screen, row by row (written, not read at a pixel).
+/// Scalar code of a list of `u32` over a grid, row by row (written, not read at an index).
 pub mod frame {
-    use mr_core::Screen;
-
     pub const CODE: &str = concat!(module_path!(), "::{collect}");
 
     #[inline]
-    pub fn collect(screen: Screen, rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> u32) -> Vec<u32> {
-        (rows[0]..rows[1]).flat_map(|y| (0..screen.w).map(move |x| [x, y])).map(&mut f).collect()
+    pub fn collect(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> u32) -> Vec<u32> {
+        super::grid::collect(extent, rows, f)
     }
 }
 
-/// Pure, over the screen: `v` = (7 i + 3) % 61 at pixel index i.
+/// Pure, over the frame: `v` = (7 i + 3) % 61 at pixel index i.
 pub struct Ramp;
 
 pub const RAMP: &str = concat!(module_path!(), "::{ramp}");
 
 #[inline]
-pub fn ramp(_: &Ramp, px: [u32; 2], screen: Screen) -> u32 {
-    ((px[1] * screen.w + px[0]) * 7 + 3) % 61
+pub fn ramp(_: &Ramp, px: [u32; 2], extent: [u32; 2]) -> u32 {
+    ((px[1] * extent[0] + px[0]) * 7 + 3) % 61
 }
 
 impl DynNode for Ramp {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (w, rows) = (io.screen.w, io.rows);
+        let (w, rows) = (io.extent[0], io.rows);
         let v: Vec<u32> = (rows[0] * w..rows[1] * w).map(|i| (i * 7 + 3) % 61).collect();
         io.put(0, v);
     }
@@ -70,18 +83,18 @@ pub struct RampGrid;
 pub const RAMP_GRID: &str = concat!(module_path!(), "::{ramp_grid}");
 
 #[inline]
-pub fn ramp_grid(_: &RampGrid, i: u32, _: u32, _: Screen) -> u32 {
-    (i * 5 + 2) % 53
+pub fn ramp_grid(_: &RampGrid, px: [u32; 2], _: [u32; 2]) -> u32 {
+    (px[0] * 5 + 2) % 53
 }
 
 impl DynNode for RampGrid {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let v: Vec<u32> = (0..extent(io.screen) as u32).map(|i| (i * 5 + 2) % 53).collect();
+        let v: Vec<u32> = (0..count(io.extent) as u32).map(|i| (i * 5 + 2) % 53).collect();
         io.put(0, v);
     }
 }
 
-/// Over the screen, `v` read at its own index: `lo` = v + 1 (returned), `hi` = 3 v, `big` the
+/// Over the frame, `v` read at its own index: `lo` = v + 1 (returned), `hi` = 3 v, `big` the
 /// v divisible by 3. Its element function adds `skew` to `lo`, its own object does not (a
 /// planted mismatch when not 0).
 pub struct Split {
@@ -91,7 +104,7 @@ pub struct Split {
 pub const SPLIT: &str = concat!(module_path!(), "::{split}");
 
 #[inline]
-pub fn split(node: &Split, _: [u32; 2], _: Screen, v: &u32, hi: &mut Vec<u32>, big: &mut Vec<u32>) -> u32 {
+pub fn split(node: &Split, _: [u32; 2], _: [u32; 2], v: &u32, hi: &mut Vec<u32>, big: &mut Vec<u32>) -> u32 {
     hi.push(3 * v);
     if v.is_multiple_of(3) {
         big.push(*v);
@@ -102,7 +115,7 @@ pub fn split(node: &Split, _: [u32; 2], _: Screen, v: &u32, hi: &mut Vec<u32>, b
 impl DynNode for Split {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v: &Vec<u32> = io.input(0);
-        let w = io.screen.w as usize;
+        let w = io.extent[0] as usize;
         let v = &v[io.rows[0] as usize * w..io.rows[1] as usize * w];
         let lo: Vec<u32> = v.iter().map(|v| v + 1).collect();
         let hi: Vec<u32> = v.iter().map(|v| 3 * v).collect();
@@ -113,7 +126,7 @@ impl DynNode for Split {
     }
 }
 
-/// State: a base and a count. Over the screen, `v` at its own index and `b` at any: `out` =
+/// State: a base and a count. Over the frame, `v` at its own index and `b` at any: `out` =
 /// v + b[i % |b|] + base at pixel index i; the odd ones' indices emitted into `odd` and
 /// counted. Once: `total` = the count.
 pub struct Tally {
@@ -124,8 +137,8 @@ pub struct Tally {
 pub const TALLY: &str = concat!(module_path!(), "::{tally}");
 
 #[inline]
-pub fn tally(node: &mut Tally, px: [u32; 2], screen: Screen, v: &u32, b: &Vec<u32>, odd: &mut Vec<u32>) -> u32 {
-    let i = px[1] * screen.w + px[0];
+pub fn tally(node: &mut Tally, px: [u32; 2], extent: [u32; 2], v: &u32, b: &Vec<u32>, odd: &mut Vec<u32>) -> u32 {
+    let i = px[1] * extent[0] + px[0];
     let out = v + b[i as usize % b.len()] + node.base;
     if out % 2 == 1 {
         odd.push(i);
@@ -142,7 +155,7 @@ impl DynNode for Tally {
         }
         let v: &Vec<u32> = io.input(0);
         let b: &Vec<u32> = io.input(1);
-        let (w, rows) = (io.screen.w, io.rows);
+        let (w, rows) = (io.extent[0], io.rows);
         let (mut out, mut odd) = (vec![], vec![]);
         for i in rows[0] * w..rows[1] * w {
             let o = v[i as usize] + b[i as usize % b.len()] + self.base;
@@ -176,15 +189,15 @@ pub const SPREAD: &str = concat!(module_path!(), "::{spread}");
 #[inline]
 pub fn spread(
     _: &Spread,
-    i: u32,
-    count: u32,
-    _: Screen,
+    px: [u32; 2],
+    extent: [u32; 2],
     v: &u32,
     b: &Vec<u32>,
     u1: &mut Vec<(u32, f32, u32)>,
     u2: &mut Vec<(u32, f32, u32)>,
     near: &mut Vec<(u32, f32, u32)>,
 ) {
+    let (i, count) = (px[0], extent[0]);
     u1.push((i, 0.0, v + b[i as usize % b.len()]));
     u2.push((count - 1 - i, 0.0, i + 1));
     near.push((i / 4, *v as f32, v + 1));
@@ -194,7 +207,7 @@ impl DynNode for Spread {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v: &Vec<u32> = io.input(0);
         let b: &Vec<u32> = io.input(1);
-        let count = extent(io.screen);
+        let count = count(io.extent);
         let (mut u1, mut u2, mut near) = (vec![0; count], vec![0; count], vec![0; count]);
         let mut best = vec![u32::MAX; count];
         for i in 0..count {

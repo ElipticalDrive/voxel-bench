@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use crate::edges::{
+    frame_size,
     field::{self, Field},
     ray_query::Hit,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Rgb, Screen, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use crate::image::Rgb;
 
 const SKY: Rgb = [0.55, 0.7, 0.9];
 
@@ -64,14 +66,14 @@ pub struct Node;
 
 /// `colour` per pixel, for scalar code built together.
 #[inline]
-pub fn colour(_: &Node, _: [u32; 2], _: Screen, h: &Hit) -> Rgb {
+pub fn colour(_: &Node, _: [u32; 2], _: [u32; 2], h: &Hit) -> Rgb {
     shade(h)
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let hits: &field::Value<Hit> = io.input(0);
-        let out = Field { screen: hits.screen, values: hits.rows(io.rows).iter().map(shade).collect() };
+        let out = Field { values: hits.rows(io.extent[0], io.rows).iter().map(shade).collect() };
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
@@ -79,12 +81,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Colour from the material, darkened by the face's direction; sky on a miss.",
-        inputs: vec![field::port::<Hit>("hits")],
+        inputs: vec![field::port::<Hit>("hits"), frame_size::port("size")],
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "colour",
-            domain: Domain::Screen,
+            domain: Domain::Grid(Extent { input: 1, shape: frame_size::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

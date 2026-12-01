@@ -1,8 +1,12 @@
-//! The screen cut into square tiles of a knob's size (the last row and column cut short).
+//! A frame of the size given cut into square tiles of a knob's size (the last row and column
+//! cut short).
 use std::sync::Arc;
 
-use crate::edges::tiles::{self, Tile};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Write};
+use crate::edges::{
+    frame_size::{self, Size},
+    tiles::{self, Tile},
+};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
     size: u32,
@@ -10,7 +14,8 @@ struct Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (w, h, s) = (io.screen.w, io.screen.h, self.size);
+        let size: Size = *io.input(0);
+        let (w, h, s) = (size.w, size.h, self.size);
         let tiles = (0..h.div_ceil(s))
             .flat_map(|ty| (0..w.div_ceil(s)).map(move |tx| (tx * s, ty * s)))
             .map(|(x0, y0)| Tile { x0, y0, x1: (x0 + s).min(w), y1: (y0 + s).min(h) })
@@ -21,14 +26,14 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "The screen as square tiles.",
-        inputs: vec![],
+        doc: "A frame of the size given as square tiles.",
+        inputs: vec![frame_size::port("size")],
         outputs: vec![tiles::port("tiles")],
         knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", modes: &[] }],
         functions: vec![FnDecl {
             name: "tiles",
             domain: Domain::Once,
-            reads: vec![],
+            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],

@@ -14,11 +14,12 @@
 //! always run beside them; seeds in [`LEFT_OUT`] are left
 //! out of the default set, each with its finding written beside it.
 
+use mr_parts::image::Image;
 use std::collections::BTreeMap;
 
 use mr_core::check::Compared;
 use mr_core::sample::sample;
-use mr_core::{Builds, EdgeHow, Graph, Options, Program, Screen, Stored};
+use mr_core::{Builds, EdgeHow, Graph, Options, Program, Stored};
 
 /// Seeds sampled by default.
 const SEEDS: u64 = 100;
@@ -33,7 +34,7 @@ const REPLAY: &[(u64, &str)] = &[
 ];
 
 /// The sizes each valid graph runs at, frames per size.
-const SIZES: [Screen; 2] = [Screen { w: 24, h: 16 }, Screen { w: 40, h: 24 }];
+const SIZES: [[u32; 2]; 2] = [[24, 16], [40, 24]];
 const FRAMES: usize = 2;
 
 /// The reasons the document lists as making a graph invalid, each with the beginnings of the
@@ -63,7 +64,7 @@ fn run(p: &mut Program) -> Result<Vec<Frame>, String> {
     let mut frames = vec![];
     for screen in SIZES {
         for _ in 0..FRAMES {
-            let out = p.frame_stored(screen).map_err(|f| f.to_string())?;
+            let out = frame_stored(p, screen).map_err(|f| f.to_string())?;
             frames.push((out, p.arrived()));
         }
     }
@@ -215,4 +216,21 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         t.builds,
     );
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }

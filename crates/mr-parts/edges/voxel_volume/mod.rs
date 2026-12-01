@@ -24,9 +24,6 @@ pub fn port(name: &'static str) -> Port {
     )
 }
 
-pub fn observers() -> Vec<mr_core::Observer> {
-    vec![]
-}
 
 /// What a volume says of one cell, as a probe stores it: the cell, its material, and 1 in
 /// `stray` if the cell is non-empty but outside the bounds (which breaks the bounds' rule).

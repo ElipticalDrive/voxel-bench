@@ -1,16 +1,17 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port, Ray, Region, Screen, Vec3, math};
+use mr_core::{ApiType, Difference, Element, Port, Ray, Region, Vec3, math};
 
 pub trait Camera {
-    /// The ray through the centre of pixel `px` (x right, y down from the top left).
-    fn ray(&self, px: [u32; 2], screen: Screen) -> Ray;
+    /// The ray through the centre of pixel `px` (x right, y down from the top left) of a frame
+    /// `screen` wide and high.
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray;
     /// Optional, only for speed: pixels `[x0, y0, x1, y1)` holding every pixel whose ray can
     /// meet the convex hull of `points`. The default, the whole screen, is always right.
-    fn bounds(&self, points: &[Vec3], screen: Screen) -> [u32; 4] {
+    fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
         let _ = points;
-        [0, 0, screen.w, screen.h]
+        [0, 0, screen[0], screen[1]]
     }
 }
 
@@ -59,52 +60,19 @@ pub fn off_plane(rays: &[Ray]) -> Option<usize> {
 }
 
 /// The rays of screen column `c`, top to bottom.
-pub fn column(cam: &dyn Camera, c: u32, screen: Screen) -> Vec<Ray> {
-    (0..screen.h).map(|y| cam.ray([c, y], screen)).collect()
+pub fn column(cam: &dyn Camera, c: u32, screen: [u32; 2]) -> Vec<Ray> {
+    (0..screen[1]).map(|y| cam.ray([c, y], screen)).collect()
 }
 
 /// Level cameras: every screen column's rays lie in one vertical plane ([`off_plane`]), as a
 /// camera at eye level, looking up or down by lens shift only, gives.
 pub const LEVEL: Region = Region { name: "level", ty: std::any::TypeId::of::<Value>, contains: level };
 
-fn level(v: &mr_core::Value, screen: Screen) -> bool {
+/// Tested at two sizes of frame, square and wide.
+fn level(v: &mr_core::Value) -> bool {
     let cam = v.downcast_ref::<Value>().expect("a camera");
-    (0..screen.w).all(|c| off_plane(&column(&**cam, c, screen)).is_none())
+    [[32, 32], [7, 3]].into_iter().all(|s: [u32; 2]| (0..s[0]).all(|c| off_plane(&column(&**cam, c, s)).is_none()))
 }
-
-/// The contract's test at pixel `px`: 0 kept; 1 its ray's origin is not finite; 2 its
-/// direction is not finite or zero; 3 asked again, the camera gives another ray (a frame's
-/// camera answers each pixel one way).
-pub fn breach(cam: &dyn Camera, px: [u32; 2], screen: Screen) -> u32 {
-    let r = cam.ray(px, screen);
-    let again = cam.ray(px, screen);
-    if !r.origin.iter().all(|v| v.is_finite()) {
-        1
-    } else if !r.dir.iter().all(|v| v.is_finite()) || r.dir == [0.0; 3] {
-        2
-    } else if [r.origin, r.dir].concat().iter().zip([again.origin, again.dir].concat()).any(|(a, b)| a.to_bits() != b.to_bits()) {
-        3
-    } else {
-        0
-    }
-}
-
-/// The same test in WGSL, for a component whose camera input is named `camera`:
-/// `fn $self.breach(px: vec2<u32>, screen: vec2<u32>) -> u32`.
-pub const BREACH_WGSL: &str = "
-fn $self.finite(v: vec3<f32>) -> bool {
-    let e = bitcast<vec3<u32>>(v) & vec3<u32>(0x7f800000u);
-    return all(e != vec3<u32>(0x7f800000u));
-}
-fn $self.breach(px: vec2<u32>, screen: vec2<u32>) -> u32 {
-    let r = $camera.ray(px, screen);
-    let again = $camera.ray(px, screen);
-    if (!$self.finite(r.origin)) { return 1u; }
-    if (!$self.finite(r.dir) || all(r.dir == vec3<f32>(0.0))) { return 2u; }
-    if (any(bitcast<vec3<u32>>(r.origin) != bitcast<vec3<u32>>(again.origin)) || any(bitcast<vec3<u32>>(r.dir) != bitcast<vec3<u32>>(again.dir))) { return 3u; }
-    return 0u;
-}
-";
 
 /// One ray a camera gave, stored (for probes comparing cameras): origin, then direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,9 +107,6 @@ impl Element for Sample {
     });
 }
 
-pub fn observers() -> Vec<mr_core::Observer> {
-    vec![]
-}
 
 /// The pinhole camera, shared by the components giving one.
 pub struct Pinhole {
@@ -156,15 +121,15 @@ pub struct Pinhole {
 }
 
 impl Camera for Pinhole {
-    fn ray(&self, px: [u32; 2], screen: Screen) -> Ray {
-        let aspect = screen.w as f32 / screen.h as f32;
-        let u = ((px[0] as f32 + 0.5) / screen.w as f32 * 2.0 - 1.0) * self.half * aspect;
-        let v = (1.0 - (px[1] as f32 + 0.5) / screen.h as f32 * 2.0 + self.shift) * self.half;
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+        let aspect = screen[0] as f32 / screen[1] as f32;
+        let u = ((px[0] as f32 + 0.5) / screen[0] as f32 * 2.0 - 1.0) * self.half * aspect;
+        let v = (1.0 - (px[1] as f32 + 0.5) / screen[1] as f32 * 2.0 + self.shift) * self.half;
         let dir = math::add(self.forward, math::add(math::scale(self.right, u), math::scale(self.up, v)));
         Ray { origin: self.eye, dir: math::normalize(dir) }
     }
-    fn bounds(&self, points: &[Vec3], screen: Screen) -> [u32; 4] {
-        let (w, h) = (screen.w as f32, screen.h as f32);
+    fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
+        let (w, h) = (screen[0] as f32, screen[1] as f32);
         let aspect = w / h;
         let [mut x0, mut y0, mut x1, mut y1] = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         for &p in points {
@@ -172,7 +137,7 @@ impl Camera for Pinhole {
             let z = math::dot(d, self.forward);
             if z <= 0.0 {
                 // Behind the eye: the projection does not bound it.
-                return [0, 0, screen.w, screen.h];
+                return [0, 0, screen[0], screen[1]];
             }
             // Inverse of `ray`: the pixel whose centre's ray passes through `p`.
             let x = (math::dot(d, self.right) / z / (self.half * aspect) + 1.0) / 2.0 * w - 0.5;
@@ -181,7 +146,7 @@ impl Camera for Pinhole {
         }
         // A pixel of margin on each side for rounding.
         let clamp = |v: f32, hi: u32| v.clamp(0.0, hi as f32) as u32;
-        [clamp(x0.floor() - 1.0, screen.w), clamp(y0.floor() - 1.0, screen.h), clamp(x1.ceil() + 2.0, screen.w), clamp(y1.ceil() + 2.0, screen.h)]
+        [clamp(x0.floor() - 1.0, screen[0]), clamp(y0.floor() - 1.0, screen[1]), clamp(x1.ceil() + 2.0, screen[0]), clamp(y1.ceil() + 2.0, screen[1])]
     }
 }
 
@@ -251,7 +216,7 @@ impl Pinhole {
 pub struct Rays(pub Vec<Ray>);
 
 impl Camera for Rays {
-    fn ray(&self, px: [u32; 2], screen: Screen) -> Ray {
-        self.0[(px[1] * screen.w + px[0]) as usize]
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+        self.0[(px[1] * screen[0] + px[0]) as usize]
     }
 }

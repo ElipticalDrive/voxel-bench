@@ -24,7 +24,6 @@ pinhole_camera vs pinhole_reference (scalar on cpu)	camera.rays	740/12288	direct
 pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	1031/12288	direction=11257 largest 4125 by 0,6453,3177,810,418,130,109,53,33,58,14,0,1,1
 primary vs pixel_rays (scalar on cpu)	hits	12288/12288
 primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	8075/12288	t=4213 largest 31 by 0,3500,695,13,2,3
-screen_tiles vs tiles_contract (scalar on cpu)	breaches	12/12
 test_world vs changes_contract (scalar on cpu)	breaches	6237/6237
 test_world vs changes_contract (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	breaches	6237/6237
 top_surface vs surface_map (scalar on cpu; update patch)	heightfield.samples	12288/12288

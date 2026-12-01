@@ -32,14 +32,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use mr_parts::image::Image;
 use mr_core::graph::{End, NodeSpec};
-use mr_core::{
-    Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Image, Io, KnobDecl,
-    Knobs, Library, Options, Out, Port, Program, Read, Role, Screen, Stored, Write,
-};
+use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Role, Stored, Write};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-const SCREEN: Screen = Screen { w: 80, h: 50 };
+const SCREEN: [u32; 2] = [80, 50];
 /// Values of the source each streaming run waits for.
 const VALUES: u64 = 5;
 const NAMES: [&str; 7] = [
@@ -88,7 +86,7 @@ fn compile(g: &Graph, lib: &Library) -> Option<Result<Program, Vec<mr_core::Inva
 }
 
 fn image(p: &mut Program) -> Image {
-    p.frame(SCREEN)
+    frame(p, SCREEN)
         .unwrap_or_else(|f| panic!("{f}"))
         .remove(0)
         .1
@@ -240,7 +238,7 @@ fn a_slow_producer_never_holds_the_frame_up() {
     let start = Instant::now();
     let mut before = 0;
     while arrived(&p) == 0 {
-        p.frame(SCREEN).unwrap();
+        frame(&mut p, SCREEN).unwrap();
         before += 1;
         assert!(
             start.elapsed() < Duration::from_secs(30),
@@ -250,7 +248,7 @@ fn a_slow_producer_never_holds_the_frame_up() {
     let first = start.elapsed();
     let mut between = 0;
     while arrived(&p) < 2 {
-        p.frame(SCREEN).unwrap();
+        frame(&mut p, SCREEN).unwrap();
         between += 1;
     }
     println!("{before} frames before the first value ({first:?}), {between} until the second");
@@ -269,7 +267,7 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
     let (g, lib) = wrapped_spine();
     let mut p = compile(&g, &lib).unwrap().unwrap();
     while arrived(&p) < 2 {
-        p.frame(SCREEN).unwrap();
+        frame(&mut p, SCREEN).unwrap();
     }
     p.set_knob("world", "edits", 3.0).unwrap();
     assert!(p.set_knob("world", "nothing", 1.0).is_err());
@@ -277,7 +275,7 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
     ARMED.store(true, Ordering::SeqCst);
     let start = Instant::now();
     let failure = loop {
-        match p.frame(SCREEN) {
+        match frame(&mut p, SCREEN) {
             Ok(_) => assert!(
                 start.elapsed() < Duration::from_secs(30),
                 "the crash was not shown"
@@ -288,12 +286,12 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
     ARMED.store(false, Ordering::SeqCst);
     assert!(failure.at.starts_with("world."), "{failure}");
     assert!(failure.reason.contains("injected crash"), "{failure}");
-    assert_eq!(p.frame(SCREEN).unwrap_err(), failure);
+    assert_eq!(frame(&mut p, SCREEN).unwrap_err(), failure);
     assert!(p.set_knob("cam", "fov", 40.0).is_err());
     // Compiled anew, it runs.
     let mut p = compile(&g, &lib).unwrap().unwrap();
     while arrived(&p) < 1 {
-        p.frame(SCREEN).unwrap();
+        frame(&mut p, SCREEN).unwrap();
     }
 }
 
@@ -327,7 +325,7 @@ impl DynNode for Relay {
     fn call(&mut self, _: usize, io: &mut Io) {
         RELAY_RUNS.fetch_add(1, Ordering::SeqCst);
         let words = (self.0.upload)(io.value(0).expect("the relay's input is connected"));
-        io.put_value(0, (self.0.download)(&words, io.screen, None));
+        io.put_value(0, (self.0.download)(&words, None));
     }
 }
 
@@ -514,7 +512,7 @@ fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
     let until = |p: &mut Program, n: u64| {
         let start = Instant::now();
         while arrived(p) < n {
-            p.frame(SCREEN).unwrap();
+            frame(p, SCREEN).unwrap();
             assert!(start.elapsed() < Duration::from_secs(30), "values stopped arriving");
         }
         image(p)
@@ -529,7 +527,7 @@ fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
     ARMED.store(true, Ordering::SeqCst);
     let start = Instant::now();
     let failure = loop {
-        match p.frame(SCREEN) {
+        match frame(&mut p, SCREEN) {
             Ok(_) => assert!(
                 start.elapsed() < Duration::from_secs(30),
                 "the crash was not shown"
@@ -540,7 +538,7 @@ fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
     ARMED.store(false, Ordering::SeqCst);
     assert!(failure.at.starts_with("world."), "{failure}");
     assert!(failure.reason.contains("injected crash"), "{failure}");
-    assert_eq!(p.frame(SCREEN).unwrap_err(), failure);
+    assert_eq!(frame(&mut p, SCREEN).unwrap_err(), failure);
 }
 
 #[test]
@@ -694,8 +692,7 @@ fn numbers(name: &'static str) -> Port {
         types: &[],
         shared: None,
         upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-        download: |w, _, _| Box::new(w.to_vec()),
-        grid: None,
+        download: |w, _| Box::new(w.to_vec()),
         measure: None,
         fields: &[],
     })
@@ -802,7 +799,7 @@ fn fanned(waiting: [Option<f64>; 4], slow: u64) -> Program {
 
 /// One frame's values of `f`, `h` and `g`.
 fn taken(p: &mut Program) -> [Vec<u32>; 3] {
-    let out = p.frame_stored(SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
     ["f", "h", "g"].map(|n| out.iter().find(|o| o.0 == n).expect("an output").1.clone())
 }
 
@@ -922,4 +919,21 @@ fn a_knob_an_edge_does_not_have_is_refused() {
     // Set, it is taken, and the program runs.
     let g = Graph::parse(&text.replace(edge, &format!("{edge} async waiting=2"))).unwrap();
     image(&mut compile(&g, &lib).unwrap().unwrap());
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+#[allow(dead_code)]
+fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame().map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+#[allow(dead_code)]
+fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p, s);
+    p.frame_stored()
 }
