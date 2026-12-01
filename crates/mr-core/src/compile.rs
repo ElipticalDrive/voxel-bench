@@ -28,12 +28,14 @@
 //! reader and output; a writer whose every read is fused is not run. The graph decides per
 //! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
 //!
-//! Rounds: an edge marked `iterated` closes a cycle in the frame. Its body (the functions on
-//! a path from a reader of the input it binds to the writer of its value) runs as one block,
-//! repeated: the input takes its first value from its other edge, then the value the round
-//! before wrote, until a round writes no items. An output of the body read after it holds
-//! every round's value joined (emitted items one after the other, a unique scatter each index
-//! from the round that wrote it).
+//! Rounds: an edge marked `iterated` (carrying a set of emitted items) closes a cycle in the
+//! frame. Its body (the functions on a path from a reader of the input it binds to the writer
+//! of its value) runs as one block, repeated: the input takes its first value from its other
+//! edge, then the value the round before wrote, until a round writes no items. Bodies sharing
+//! a function are one block, repeated until none of its iterated edges carries items, each fed
+//! input taking its own edge's value. An output of the block read after it holds every
+//! round's value joined (emitted items one after the other, a unique scatter each index from
+//! the round that wrote it); one value at its own index and state are the last round's.
 //!
 //! Late edges: an edge marked `late` binds its input to a slot of its own, given at the start
 //! of each frame the value its output (its source) held at the end of the frame before; the
@@ -67,8 +69,11 @@ use crate::{
 type Node = PlanNode;
 /// A function of a node: (node, function).
 type Call = (usize, usize);
-/// The functions in the order they run, and the body of each iterated edge's cycle.
-type Ordered = (Vec<Call>, Vec<HashSet<Call>>);
+/// A block run in rounds: its body and the iterated edges closing it (indices into the edges
+/// given to `order`).
+type Block = (HashSet<Call>, Vec<usize>);
+/// The functions in the order they run, and each block run in rounds.
+type Ordered = (Vec<Call>, Vec<Block>);
 
 /// Why a graph cannot run, attached to the node or edge at fault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,16 +246,22 @@ struct Iterated {
     slot: usize,
 }
 
-/// A cycle closed by an iterated edge, run in rounds: its body (functions run as one block of
-/// the schedule), the input it feeds from the second round on, that input's first value and
-/// the value fed, and the outputs of the body read after it, with how each joins its rounds.
+/// Cycles closed by iterated edges and sharing functions, run in rounds: their body (functions
+/// run as one block of the schedule), the inputs fed from the second round on, and the outputs
+/// of the body read after it, with how each joins its rounds.
 #[derive(Clone)]
 struct Rounds {
     body: HashSet<(usize, usize)>,
+    fed: Vec<Fed>,
+    collect: Vec<(usize, Out)>,
+}
+
+/// An input an iterated edge feeds: (node, input), its first value's slot and the slot fed.
+#[derive(Clone, Copy)]
+struct Fed {
     input: (usize, usize),
     first: usize,
-    fed: usize,
-    collect: Vec<(usize, Out)>,
+    slot: usize,
 }
 
 /// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
@@ -997,8 +1008,8 @@ impl Program {
         if !errors.is_empty() {
             return Err(errors);
         }
-        let (mut schedule, bodies) = order(&plan.nodes, &plan.writer, &plan.late, &iterated)?;
-        let rounds = rounds_of(&plan, &iterated, bodies, &outputs)?;
+        let (mut schedule, blocks) = order(&plan.nodes, &plan.writer, &plan.late, &iterated)?;
+        let rounds = rounds_of(&plan, &iterated, blocks, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
             .iter()
@@ -1838,13 +1849,12 @@ impl Program {
         }
     }
 
-    /// Runs the block `span` of the schedule, a cycle closed by an iterated edge, in rounds:
-    /// the input it feeds takes its first value, then what the round before fed it, until a
-    /// round feeds nothing; each output read after the rounds joins every round's value
-    /// (emitted items one after the other, unique scatters each index from the round writing
-    /// it), through its stored form.
+    /// Runs the block `span` of the schedule, cycles closed by iterated edges, in rounds: each
+    /// input fed takes its first value, then what its edge carried the round before, until no
+    /// iterated edge carries items; each output read after the rounds joins every round's
+    /// value (emitted items one after the other, unique scatters each index from the round
+    /// writing it), through its stored form; any other holds the last round's.
     fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>) {
-        let (n, i) = self.rounds[k].input;
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
         loop {
             self.run_span(span.clone());
@@ -1871,12 +1881,17 @@ impl Program {
                     }
                 }
             }
-            if self.is_empty(self.rounds[k].fed) {
+            let fed = self.rounds[k].fed.clone();
+            if fed.iter().all(|f| self.is_empty(f.slot)) {
                 break;
             }
-            self.plan.nodes[n].bound[i] = Some(self.rounds[k].fed);
+            for f in &fed {
+                self.plan.nodes[f.input.0].bound[f.input.1] = Some(f.slot);
+            }
         }
-        self.plan.nodes[n].bound[i] = Some(self.rounds[k].first);
+        for f in self.rounds[k].fed.clone() {
+            self.plan.nodes[f.input.0].bound[f.input.1] = Some(f.first);
+        }
         for (slot, words) in joined {
             // The joined value replaces every form of the last round's.
             self.slots[slot].held.clear();
@@ -2660,11 +2675,13 @@ impl Program {
         }
         // Built code binds the slots bound when it was built: an iterated input, rebound to the
         // value fed after the first round, is bound to that value instead of its first one.
-        let fed = self
+        let fed: Vec<(usize, usize)> = self
             .rounds
             .iter()
-            .find(|r| r.input.0 == n && self.plan.nodes[n].bound[r.input.1] == Some(r.fed))
-            .map(|r| (r.first, r.fed));
+            .flat_map(|r| &r.fed)
+            .filter(|f| f.input.0 == n && self.plan.nodes[n].bound[f.input.1] == Some(f.slot))
+            .map(|f| (f.first, f.slot))
+            .collect();
         let mut outs = vec![];
         let mut emitted: Vec<(usize, Buf, usize)> = vec![];
         let mut owned: Vec<Option<Buf>> = vec![];
@@ -2687,10 +2704,7 @@ impl Program {
                     )
                 }
                 Bind::Input(slot) => {
-                    let slot = match fed {
-                        Some((first, fed)) if first == slot => fed,
-                        _ => slot,
-                    };
+                    let slot = fed.iter().find(|f| f.0 == slot).map_or(slot, |f| f.1);
                     self.put_on(e, slot);
                     let h = self.slots[slot].held.iter().find(|h| h.0 == e).unwrap();
                     Some(h.1.clone())
@@ -2716,10 +2730,7 @@ impl Program {
                     Some(buf)
                 }
                 Bind::Length(slot) => {
-                    let slot = match fed {
-                        Some((first, fed)) if first == slot => fed,
-                        _ => slot,
-                    };
+                    let slot = fed.iter().find(|f| f.0 == slot).map_or(slot, |f| f.1);
                     match counted.get(&slot) {
                         Some(c) => Some(c.counter.clone()),
                         None => {
@@ -3384,11 +3395,12 @@ fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
     needed
 }
 
-/// What each cycle run in rounds joins after its rounds, refusing what it cannot run yet.
+/// What each block run in rounds feeds and joins after its rounds; an iterated edge carrying
+/// other than emitted items is a type mismatch; refuses what it cannot run yet.
 fn rounds_of(
     plan: &Plan,
     iterated: &[Iterated],
-    bodies: Vec<HashSet<(usize, usize)>>,
+    blocks: Vec<Block>,
     outputs: &[(String, usize)],
 ) -> Result<Vec<Rounds>, Vec<Invalid>> {
     let mut errors = vec![];
@@ -3399,16 +3411,38 @@ fn rounds_of(
             _ => None,
         })
     };
-    for (it, body) in iterated.iter().zip(bodies) {
-        let port = &plan.ports[it.slot];
-        let (wn, wf) = plan.writer[&it.slot];
-        let p = plan.nodes[wn].slots.iter().position(|&s| s == it.slot).expect("its writer's");
-        if how_written(wn, wf, p) != Some(Out::Emit) || port.stored.is_none() {
-            errors.push(invalid(
-                &it.at,
-                format!("not yet: an iterated edge carrying other than emitted items with a stored form ({})", port.ty_name),
-            ));
+    for (body, edges) in blocks {
+        let mut fed = vec![];
+        for &e in &edges {
+            let it = &iterated[e];
+            let port = &plan.ports[it.slot];
+            let (wn, wf) = plan.writer[&it.slot];
+            let p = plan.nodes[wn].slots.iter().position(|&s| s == it.slot).expect("its writer's");
+            let from = it.at.split(" -> ").next().unwrap_or(&it.at);
+            if how_written(wn, wf, p) != Some(Out::Emit) {
+                errors.push(invalid(
+                    &it.at,
+                    format!("mismatched types: an iterated edge carries a set of items, and {from} ({}) is not items emitted", port.ty_name),
+                ));
+            } else if port.stored.is_none() {
+                errors.push(invalid(
+                    &it.at,
+                    format!("not yet: an iterated edge carrying items with no stored form ({})", port.ty_name),
+                ));
+            }
+            let first = plan.nodes[it.input.0].bound[it.input.1].expect("checked: bound");
+            // Built code binds a slot once per call: rebinding it for one input would rebind it
+            // for every other input of the node reading it.
+            let node = &plan.nodes[it.input.0];
+            if node.bound.iter().enumerate().any(|(i, b)| i != it.input.1 && *b == Some(first)) {
+                errors.push(invalid(
+                    &it.at,
+                    format!("not yet: the input fed takes its first value from a slot another input of {} reads too", node.id),
+                ));
+            }
+            fed.push(Fed { input: it.input, first, slot: it.slot });
         }
+        let at = &iterated[edges[0]].at;
         // The body's outputs read after its rounds: by functions outside it, or the system.
         let mut read_after: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
         for (m, node) in plan.nodes.iter().enumerate() {
@@ -3434,35 +3468,35 @@ fn rounds_of(
                 if !read_after.contains(&slot) {
                     continue;
                 }
-                match how {
+                let gap = match how {
+                    // The last round's value is the one the slot holds.
+                    Out::One => continue,
                     Out::Emit | Out::Scatter(Combine::Unique, _) if plan.ports[slot].stored.is_some() => {
-                        collect.push((slot, how))
+                        collect.push((slot, how));
+                        continue;
                     }
-                    _ => errors.push(invalid(
-                        format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),
-                        format!(
-                            "not yet: read after the rounds of {}, and only emitted items and unique scatters with a stored form join their rounds",
-                            it.at
-                        ),
-                    )),
-                }
+                    Out::Emit | Out::Scatter(Combine::Unique, _) => "joining its rounds needs a stored form".to_string(),
+                    Out::Scatter(Combine::Nearest, _) => {
+                        "joining a nearest-wins scatter's rounds needs each index's distance, which the system does not hold".to_string()
+                    }
+                    Out::Callable => "an open value".to_string(),
+                };
+                errors.push(invalid(
+                    format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),
+                    format!("not yet: read after the rounds of {at}: {gap}"),
+                ));
             }
         }
-        all.push(Rounds {
-            body,
-            input: it.input,
-            first: plan.nodes[it.input.0].bound[it.input.1].expect("checked: bound"),
-            fed: it.slot,
-            collect,
-        });
+        all.push(Rounds { body, fed, collect });
     }
     if errors.is_empty() { Ok(all) } else { Err(errors) }
 }
 
 /// Orders every function after what it reads (see the module's documentation). Each iterated
 /// edge closes a cycle: its body (every function on a path from a reader of the input it binds
-/// to the writer of its value) runs as one block, after everything any of it depends on and
-/// before everything depending on any of it. Returns the order and each edge's body.
+/// to the writer of its value); bodies sharing a function, directly or through others, are one
+/// block, which runs after everything any of it depends on and before everything depending on
+/// any of it. Returns the order and each block with its edges.
 fn order(
     nodes: &[Node],
     writer_of_slot: &HashMap<usize, (usize, usize)>,
@@ -3513,14 +3547,14 @@ fn order(
         seen
     };
     let mut errors = vec![];
-    let mut bodies: Vec<HashSet<usize>> = vec![];
-    for it in iterated {
-        let mut before: Vec<Vec<usize>> = vec![vec![]; ids.len()];
-        for (me, deps) in after.iter().enumerate() {
-            for &d in deps {
-                before[d].push(me);
-            }
+    let mut before: Vec<Vec<usize>> = vec![vec![]; ids.len()];
+    for (me, deps) in after.iter().enumerate() {
+        for &d in deps {
+            before[d].push(me);
         }
+    }
+    let mut blocks: Vec<(HashSet<usize>, Vec<usize>)> = vec![];
+    for (e, it) in iterated.iter().enumerate() {
         let (n, i) = it.input;
         let readers: Vec<usize> = (0..nodes[n].decl.functions.len())
             .filter(|&f| nodes[n].decl.functions[f].reads_input(i))
@@ -3542,10 +3576,21 @@ fn order(
             ));
             continue;
         }
-        if bodies.iter().any(|b| !b.is_disjoint(&body)) {
-            errors.push(invalid(&it.at, "not yet: cycles of iterated edges sharing functions"));
-            continue;
+        // Every block sharing a function with this body joins it.
+        let (mut body, mut edges) = (body, vec![e]);
+        let (shared, apart): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(b, _)| !b.is_disjoint(&body));
+        blocks = apart;
+        for (b, es) in shared {
+            body.extend(b);
+            edges.extend(es);
         }
+        edges.sort_unstable();
+        blocks.push((body, edges));
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    for (body, _) in &blocks {
         // The block runs as one: whatever any of it depends on comes before all of it, and
         // whatever depends on any of it comes after all of it.
         let outside_deps: HashSet<usize> = body
@@ -3553,7 +3598,7 @@ fn order(
             .flat_map(|&b| after[b].iter().copied())
             .filter(|d| !body.contains(d))
             .collect();
-        for &b in &body {
+        for &b in body {
             after[b].extend(outside_deps.iter().copied());
         }
         for (me, deps) in after.iter_mut().enumerate() {
@@ -3561,10 +3606,6 @@ fn order(
                 deps.extend(body.iter().copied());
             }
         }
-        bodies.push(body);
-    }
-    if !errors.is_empty() {
-        return Err(errors);
     }
     for deps in &mut after {
         deps.sort_unstable();
@@ -3606,7 +3647,7 @@ fn order(
     }
     // Make each block contiguous: what lies between its first and last function depends on
     // none of it and none of it depends on that (the constraints above), so it moves after.
-    for body in &bodies {
+    for (body, _) in &blocks {
         let first = out.iter().position(|i| body.contains(i)).expect("a body is not empty");
         let (inside, rest): (Vec<usize>, Vec<usize>) =
             out[first..].iter().partition(|i| body.contains(i));
@@ -3615,7 +3656,7 @@ fn order(
         out.extend(rest);
     }
     let named = |set: &HashSet<usize>| set.iter().map(|&i| ids[i]).collect();
-    Ok((out.into_iter().map(|i| ids[i]).collect(), bodies.iter().map(named).collect()))
+    Ok((out.into_iter().map(|i| ids[i]).collect(), blocks.iter().map(|(b, es)| (named(b), es.clone())).collect()))
 }
 
 #[cfg(test)]
@@ -3965,7 +4006,7 @@ mod tests {
         let r = reasons(&format!("{g}node t = seeds\nedge t.out -> h.in iterated\n"));
         assert_eq!(r, ["t.out -> h.in: it closes no cycle: `f` reads the input and does not lead to `t.f`, which writes the value"]);
         let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in\nedge b.out -> b.in iterated\n");
-        assert!(r[0].starts_with("b.out -> b.in: not yet: an iterated edge carrying other than emitted items"), "{r:?}");
+        assert!(r[0].starts_with("b.out -> b.in: mismatched types: an iterated edge carries a set of items"), "{r:?}");
     }
 
     #[test]

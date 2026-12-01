@@ -1,0 +1,460 @@
+//! Rounds of iterated edges, with planted components (scalar objects and wgsl code), on the CPU
+//! and, where a GPU opens, in wgsl, equal.
+//!
+//! Each kind of write read after the rounds joins as stated: emitted items one after the
+//! other, a unique scatter each index from the round that wrote it, one value at its own index
+//! and state the last round's (`tree`: items are ids of a binary tree, each emitting its two
+//! children while they fit the grid). A nearest-wins scatter read after the rounds is refused
+//! as not yet (the system holds no distances).
+//!
+//! Cycles sharing functions run as one block until none of their iterated edges carries
+//! items (`step`: an item v emits v / 2 and v / 3, so every cycle shrinks to nothing): two
+//! iterated edges closing the same function, one cycle inside another, two cycles partly
+//! overlapping; each equal to a hand-rolled loop of the rule. An iterated edge carrying one
+//! value per item is a type mismatch.
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use mr_core::{
+    Access, ApiType, Combine, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read,
+    Role, Stored, Value, Write,
+};
+use mr_parts::planted;
+
+/// The grid `tree` scatters into: one row of `N`.
+const N: u32 = 64;
+/// The items `seed` gives.
+const SEEDS: [u32; 3] = [40, 27, 13];
+
+static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
+
+fn apis() -> (&'static str, &'static str) {
+    *APIS.get().expect("set by `library`")
+}
+
+fn upload(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
+}
+
+fn download(w: &[u32], _: Option<Value>) -> Value {
+    Box::new(w.to_vec())
+}
+
+/// A list of words: one `u32` per element.
+fn list(name: &'static str) -> Port {
+    Port::of::<Vec<u32>>(name)
+        .stored(Stored {
+            words: 1,
+            types: {
+                static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+                TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
+            },
+            shared: None,
+            upload,
+            download,
+            measure: None,
+            fields: &[],
+        })
+        .code(apis().0, planted::grid::CODE)
+}
+
+fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {
+    Component {
+        doc: "A planted round.",
+        inputs,
+        outputs,
+        knobs: vec![],
+        functions,
+        new,
+        code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
+        role: Role::Technique,
+        known: mr_core::known::none,
+    }
+}
+
+fn decl(name: &'static str, domain: Domain, reads: Vec<Read>, writes: Vec<Write>) -> FnDecl {
+    FnDecl { name, domain, reads, writes, pure: true, apis: vec![apis().0, apis().1] }
+}
+
+const fn at(input: usize, how: Access) -> Read {
+    Read::Input { input, how }
+}
+
+const fn out(port: usize, how: Out) -> Write {
+    Write::Output { port, how }
+}
+
+const fn flat(input: usize) -> Extent {
+    Extent { input, shape: planted::flat }
+}
+
+/// The seed items, the tree's root, the grid's size and the seed items again.
+struct Seed;
+
+impl DynNode for Seed {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, SEEDS.to_vec());
+        io.put(1, vec![2u32]);
+        io.put(2, vec![N, 1]);
+        io.put(3, SEEDS.to_vec());
+    }
+}
+
+fn seed() -> Component {
+    let mut f = decl("seed", Domain::Once, vec![], vec![out(0, Out::One), out(1, Out::One), out(2, Out::One), out(3, Out::One)]);
+    f.apis = vec![apis().0];
+    component(vec![], vec![list("out"), list("root"), list("size"), list("more")], vec![f], |_| Box::new(Seed), "")
+}
+
+/// Items over `in` (tree ids): `next` its children 2v, 2v + 1 while 2v + 1 < the grid's
+/// width, `seen` v, `mark[v]` = 7v + 1 (unique), `last` 2v + 1 per item, and calls counted in
+/// the state; once: `total` the count.
+struct Tree {
+    calls: u32,
+    nearest: bool,
+}
+
+/// What `tree` writes for item `v` in a grid `n` wide: children, mark, last.
+fn tree_of(v: u32, n: u32) -> (Vec<u32>, u32, u32) {
+    let kids = if 2 * v + 1 < n { vec![2 * v, 2 * v + 1] } else { vec![] };
+    (kids, 7 * v + 1, 2 * v + 1)
+}
+
+impl DynNode for Tree {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        if function == 1 {
+            io.put(4, vec![self.calls]);
+            return;
+        }
+        let items: &Vec<u32> = io.input(0);
+        let n = io.extent[0];
+        let (mut next, mut seen, mut mark, mut last) = (vec![], vec![], vec![0; n as usize], vec![]);
+        let mut near = vec![0; n as usize];
+        for &v in items {
+            let (kids, m, l) = tree_of(v, n);
+            next.extend(kids);
+            seen.push(v);
+            mark[v as usize] = m;
+            last.push(l);
+            near[(v % 8) as usize] = v;
+            self.calls += 1;
+        }
+        io.put(0, next);
+        io.put(1, seen);
+        io.put(2, mark);
+        io.put(3, last);
+        if self.nearest {
+            io.put(5, near);
+        }
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.calls]]
+    }
+}
+
+const TREE: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.state: array<atomic<u32>>;
+fn $self.grow(i: u32, count: u32, area: vec2<u32>, v: u32) -> u32 {
+    if (2u * v + 1u < area.x) {
+        $emit.next(2u * v);
+        $emit.next(2u * v + 1u);
+    }
+    $emit.seen(v);
+    $scatter.mark(v, 0.0, 7u * v + 1u);
+    atomicAdd(&$self.state[0], 1u);
+    return 2u * v + 1u;
+}
+fn $self.total() -> u32 {
+    return atomicLoad(&$self.state[0]);
+}
+";
+
+fn tree_decls(nearest: bool) -> (Vec<Port>, Vec<FnDecl>) {
+    let mut writes = vec![
+        out(3, Out::One),
+        out(0, Out::Emit),
+        out(1, Out::Emit),
+        out(2, Out::Scatter(Combine::Unique, flat(1))),
+        Write::State,
+    ];
+    let mut outputs = vec![list("next"), list("seen"), list("mark"), list("last"), list("total")];
+    if nearest {
+        writes.push(out(5, Out::Scatter(Combine::Nearest, flat(1))));
+        outputs.push(list("near"));
+    }
+    let grow = decl("grow", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn), Read::State], writes);
+    let total = decl("total", Domain::Once, vec![Read::State], vec![out(4, Out::One)]);
+    (outputs, vec![grow, total])
+}
+
+fn tree() -> Component {
+    let (outputs, functions) = tree_decls(false);
+    component(vec![list("in"), list("size")], outputs, functions, |_| Box::new(Tree { calls: 0, nearest: false }), TREE)
+}
+
+/// `tree` with a nearest-wins scatter `near` (v at v % 8, distance v), on the CPU only.
+fn tree_near() -> Component {
+    let (outputs, mut functions) = tree_decls(true);
+    for f in &mut functions {
+        f.apis = vec![apis().0];
+    }
+    component(vec![list("in"), list("size")], outputs, functions, |_| Box::new(Tree { calls: 0, nearest: true }), "")
+}
+
+/// Items over `in`, `more` (optional) read at any index (its count m): `a` v / 2 for v >= 2,
+/// `b` v / 3 for v >= 3, `seen` 100v + m, `last` v + m per item.
+struct Step;
+
+/// What `step` writes for item `v` beside `m` more: a, b, seen, last.
+fn step_of(v: u32, m: u32) -> (Option<u32>, Option<u32>, u32, u32) {
+    ((v >= 2).then_some(v / 2), (v >= 3).then_some(v / 3), 100 * v + m, v + m)
+}
+
+impl DynNode for Step {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let items: &Vec<u32> = io.input(0);
+        let m = io.input_if::<Vec<u32>>(1).map_or(0, |b| b.len() as u32);
+        let (mut a, mut b, mut seen, mut last) = (vec![], vec![], vec![], vec![]);
+        for &v in items {
+            let (x, y, s, l) = step_of(v, m);
+            a.extend(x);
+            b.extend(y);
+            seen.push(s);
+            last.push(l);
+        }
+        io.put(0, a);
+        io.put(1, b);
+        io.put(2, seen);
+        io.put(3, last);
+    }
+}
+
+const STEP: &str = "
+fn $self.step(i: u32, count: u32, area: vec2<u32>, v: u32) -> u32 {
+    let m = $count.more;
+    if (v >= 2u) { $emit.a(v / 2u); }
+    if (v >= 3u) { $emit.b(v / 3u); }
+    $emit.seen(100u * v + m);
+    return v + m;
+}
+";
+
+fn step() -> Component {
+    let f = decl(
+        "step",
+        Domain::Items { input: 0 },
+        vec![at(0, Access::AtOwn), at(1, Access::AtAny)],
+        vec![out(3, Out::One), out(0, Out::Emit), out(1, Out::Emit), out(2, Out::Emit)],
+    );
+    component(
+        vec![list("in"), list("more").optional()],
+        vec![list("a"), list("b"), list("seen"), list("last")],
+        vec![f],
+        |_| Box::new(Step),
+        STEP,
+    )
+}
+
+fn library() -> mr_core::Library {
+    let mut lib = mr_parts::library();
+    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    APIS.get_or_init(|| (api(true), api(false)));
+    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step)]);
+    lib
+}
+
+/// `text` with the planted nodes (all but the seed) in kernel `gpu` if `gpu`.
+fn graph(text: &str, gpu: bool) -> Graph {
+    let text = if gpu {
+        let placed: String = text
+            .lines()
+            .map(|l| if l.starts_with("node ") && !l.ends_with("= seed") { format!("{l} in gpu\n") } else { format!("{l}\n") })
+            .collect();
+        format!("kernel gpu = gpu\n{placed}")
+    } else {
+        text.to_string()
+    };
+    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// Every output of each of `frames` frames, every list sorted (emitted items land in any order
+/// on the GPU), on the CPU and, where a GPU opens, in wgsl: the CPU's, after asserting the
+/// GPU's equal.
+fn run(text: &str, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
+    let lib = library();
+    let all = |p: &mut Program| -> Vec<HashMap<String, Vec<u32>>> {
+        (0..frames)
+            .map(|_| {
+                let got = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
+                got.into_iter()
+                    .map(|(n, mut w, _)| {
+                        if n != "mark" {
+                            w.sort();
+                        }
+                        (n, w)
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let cpu = all(&mut Program::compile(&graph(text, false), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    match Program::compile_with(&graph(text, true), &lib, Options::default()) {
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => eprintln!("no GPU: wgsl skipped"),
+        made => {
+            let gpu = all(&mut made.unwrap_or_else(|e| panic!("{e:?}")));
+            assert_eq!(cpu, gpu, "wgsl differs from the CPU");
+        }
+    }
+    cpu
+}
+
+fn sorted(mut v: Vec<u32>) -> Vec<u32> {
+    v.sort();
+    v
+}
+
+#[test]
+fn each_write_read_after_the_rounds_joins_by_its_combine() {
+    let text = "node s = seed\nnode t = tree\nedge s.root -> t.in\nedge s.size -> t.size\nedge t.next -> t.in iterated\n\
+                output seen = t.seen\noutput mark = t.mark\noutput last = t.last\noutput total = t.total\n";
+    // By hand: rounds of the tree's levels from its root until one emits no children.
+    let (mut items, mut seen, mut mark, mut last, mut calls) = (vec![2u32], vec![], vec![0u32; N as usize], vec![], 0);
+    loop {
+        let mut next = vec![];
+        last.clear();
+        for &v in &items {
+            let (kids, m, l) = tree_of(v, N);
+            next.extend(kids);
+            seen.push(v);
+            mark[v as usize] = m;
+            last.push(l);
+            calls += 1;
+        }
+        if next.is_empty() {
+            break;
+        }
+        items = next;
+    }
+    assert!(last.len() > 1 && seen.len() > last.len() + 2, "several rounds: {seen:?}");
+    let frames = run(text, 2);
+    for (k, got) in frames.iter().enumerate() {
+        assert_eq!(got["seen"], sorted(seen.clone()), "emitted items: every round's");
+        assert_eq!(got["mark"], mark, "a unique scatter: each index from the round writing it");
+        assert_eq!(got["last"], sorted(last.clone()), "one value at its own index: the last round's");
+        assert_eq!(got["total"], [calls * (k as u32 + 1)], "state: as the last round left it");
+    }
+    let near = format!("{}output near = t.near\n", text.replace("= tree\n", "= tree_near\n"));
+    let r: Vec<String> = Program::compile(&graph(&near, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
+    assert_eq!(
+        r,
+        ["t.near: not yet: read after the rounds of t.next -> t.in: joining a nearest-wins scatter's rounds needs each index's distance, which the system does not hold"]
+    );
+}
+
+/// Where an input of the rule's loop comes from: the seed's items or a node's output (node,
+/// port: 0 a, 1 b).
+#[derive(Clone, Copy)]
+enum From {
+    Seed,
+    Node(usize, usize),
+}
+
+/// A node of the hand-rolled loop: its `in` and `more` (each a first value and, iterated, the
+/// value of the round before).
+struct Hand {
+    input: (From, Option<From>),
+    more: Option<(From, Option<From>)>,
+}
+
+/// The rule by hand: the nodes (in an order after what they read in a round) run in rounds,
+/// each fed input taking its first value in the first round and its edge's value of the round
+/// before after, until no iterated edge carried items. Per node: every round's `seen`, the
+/// last round's `last`.
+fn by_hand(nodes: &[Hand]) -> Vec<(Vec<u32>, Vec<u32>)> {
+    let mut before: Vec<[Vec<u32>; 2]> = vec![[vec![], vec![]]; nodes.len()];
+    let mut joined: Vec<(Vec<u32>, Vec<u32>)> = vec![(vec![], vec![]); nodes.len()];
+    for round in 0.. {
+        let mut now: Vec<[Vec<u32>; 2]> = vec![[vec![], vec![]]; nodes.len()];
+        let value = |now: &Vec<[Vec<u32>; 2]>, (first, fed): (From, Option<From>)| match (round, first, fed) {
+            (r, _, Some(From::Node(n, p))) if r > 0 => before[n][p].clone(),
+            (_, From::Seed, _) => SEEDS.to_vec(),
+            (_, From::Node(n, p), _) => now[n][p].clone(),
+        };
+        for (k, node) in nodes.iter().enumerate() {
+            let items = value(&now, node.input);
+            let m = node.more.map_or(0, |more| value(&now, more).len() as u32);
+            joined[k].1.clear();
+            for v in items {
+                let (a, b, s, l) = step_of(v, m);
+                now[k][0].extend(a);
+                now[k][1].extend(b);
+                joined[k].0.push(s);
+                joined[k].1.push(l);
+            }
+        }
+        let iterated = nodes.iter().flat_map(|n| [Some(n.input), n.more].into_iter().flatten().filter_map(|i| i.1));
+        let carried = iterated.into_iter().any(|f| matches!(f, From::Node(n, p) if !now[n][p].is_empty()));
+        before = now;
+        if !carried {
+            break;
+        }
+    }
+    joined.into_iter().map(|(s, l)| (sorted(s), sorted(l))).collect()
+}
+
+/// `text`'s step nodes `ids` read after the rounds (`seen` and `last` of each) equal the loop
+/// by hand.
+fn blocks_as_by_hand(text: &str, ids: &[&str], hand: &[Hand]) {
+    let outputs: String = ids.iter().map(|id| format!("output {id}seen = {id}.seen\noutput {id}last = {id}.last\n")).collect();
+    let expected = by_hand(hand);
+    assert!(expected.iter().all(|(s, _)| s.len() > SEEDS.len()), "several rounds: {expected:?}");
+    let got = run(&format!("{text}{outputs}"), 1).remove(0);
+    for (id, (seen, last)) in ids.iter().zip(expected) {
+        assert_eq!(got[&format!("{id}seen")], seen, "{id}.seen, every round's");
+        assert_eq!(got[&format!("{id}last")], last, "{id}.last, the last round's");
+    }
+}
+
+#[test]
+fn two_iterated_edges_closing_the_same_function_are_one_block() {
+    let text = "node s = seed\nnode x = step\nedge s.out -> x.in\nedge s.more -> x.more\n\
+                edge x.a -> x.in iterated\nedge x.b -> x.more iterated\n";
+    let x = Hand { input: (From::Seed, Some(From::Node(0, 0))), more: Some((From::Seed, Some(From::Node(0, 1)))) };
+    blocks_as_by_hand(text, &["x"], &[x]);
+    // One slot giving both inputs their first values is not yet run (built code binds it once).
+    let shared = text.replace("s.more -> x.more", "s.out -> x.more");
+    let r: Vec<String> = Program::compile(&graph(&shared, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
+    let why = "not yet: the input fed takes its first value from a slot another input of x reads too";
+    assert_eq!(r, [format!("x.a -> x.in: {why}"), format!("x.b -> x.more: {why}")]);
+}
+
+#[test]
+fn a_cycle_inside_another_is_one_block() {
+    // q's own cycle inside the cycle through p and q.
+    let text = "node s = seed\nnode p = step\nnode q = step\nedge s.out -> p.in\nedge p.a -> q.in\n\
+                edge q.a -> q.in iterated\nedge q.b -> p.in iterated\n";
+    let p = Hand { input: (From::Seed, Some(From::Node(1, 1))), more: None };
+    let q = Hand { input: (From::Node(0, 0), Some(From::Node(1, 0))), more: None };
+    blocks_as_by_hand(text, &["p", "q"], &[p, q]);
+}
+
+#[test]
+fn partly_overlapping_cycles_are_one_block() {
+    // p and q close one cycle, q and r another; q is in both.
+    let text = "node s = seed\nnode p = step\nnode q = step\nnode r = step\nedge s.out -> p.in\nedge p.a -> q.in\n\
+                edge q.a -> p.in iterated\nedge q.b -> r.in\nedge r.a -> q.in iterated\n";
+    let p = Hand { input: (From::Seed, Some(From::Node(1, 0))), more: None };
+    let q = Hand { input: (From::Node(0, 0), Some(From::Node(2, 0))), more: None };
+    let r = Hand { input: (From::Node(1, 1), None), more: None };
+    blocks_as_by_hand(text, &["p", "q", "r"], &[p, q, r]);
+}
+
+#[test]
+fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
+    let text = "node s = seed\nnode x = step\nedge s.out -> x.in\nedge x.last -> x.in iterated\noutput seen = x.seen\n";
+    let r: Vec<String> = Program::compile(&graph(text, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
+    assert_eq!(
+        r,
+        ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (alloc::vec::Vec<u32>) is not items emitted"]
+    );
+}

@@ -47,6 +47,14 @@ const LASTING: &[(&str, &[&str])] = &[
     ("a cycle with no timing to break it", &["a cycle with no timing to break it"]),
 ];
 
+/// Gaps the system once stated and no longer has: one stated again is a finding. An iterated
+/// edge of other than emitted items is now a type mismatch, lasting.
+const LIFTED: &[&str] = &[
+    "cycles of iterated edges sharing functions",
+    "an iterated edge carrying other than emitted items",
+    "and only emitted items and unique scatters with a stored form join their rounds",
+];
+
 /// What a reason is: `Ok(lasting reason)`, `Err(Some(gap))` for a stated gap, `Err(None)` for
 /// neither.
 fn classify(reason: &str) -> Result<&'static str, Option<String>> {
@@ -113,6 +121,9 @@ fn one(t: &mut Tally, seed: u64) {
             for i in &invalid {
                 match classify(&i.reason) {
                     Ok(r) => *t.lasting.entry(r).or_default() += 1,
+                    Err(Some(gap)) if LIFTED.iter().any(|l| gap.contains(l)) => {
+                        finding(t, seed, &g, format!("refused for a gap no longer there: {i}"))
+                    }
                     // Counted by reason, the graph's node ids aside.
                     Err(Some(gap)) => *t.gaps.entry(gap.split(' ').map(|w| if g.nodes.iter().any(|n| n.id == w) { "N" } else { w }).collect::<Vec<_>>().join(" ")).or_default() += 1,
                     Err(None) => finding(t, seed, &g, format!("refused for a reason the document does not list: {i}")),
