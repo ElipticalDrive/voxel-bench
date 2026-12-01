@@ -34,6 +34,14 @@ impl DynNode for Node {
     fn words(&self) -> Vec<Vec<u32>> {
         vec![self.camera.words()]
     }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        let words = words.into_iter().next().expect("the camera's binding");
+        self.camera = Arc::new(Pinhole::of_words(&words));
+        self.version += 1;
+    }
 }
 
 fn new(k: &Knobs) -> Box<dyn DynNode> {

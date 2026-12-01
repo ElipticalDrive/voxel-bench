@@ -19,8 +19,11 @@
 //! resending, the plain frames, later (at least three latencies a frame: pieces, notice, pieces
 //! again), the relays counting drops. Every edge of spine.graph gated at loss 0.3, in its frame
 //! and late, the world's asynchronous edge of spine-async.graph too, runs or fails contained;
-//! the iterated edge of discover.graph resending gives its plain frames. Graphs are configured
-//! only by node ids; no component is named.
+//! the iterated edge of discover.graph resending gives its plain frames. Every edge carrying
+//! open functions of spine, spine-gpu and spine-all-gpu gated (latency 0 and 5 ms): the state
+//! they run over crosses (the relay passes bytes) and the frames are the plain ones; late, the
+//! late graph's (or the same mismatch); at loss 1 the frame runs or fails contained. Graphs are
+//! configured only by node ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -668,4 +671,73 @@ fn every_edge_at_loss_runs_or_fails_contained() {
     let resend = vec![gate(&[("loss", 0.5), ("resend", 1.0), ("piece", 64.0)])];
     let mut p = compile(&gated(&g, k, resend), &lib).unwrap().unwrap();
     assert!(same(&frames(&mut p), &want), "discover's iterated edge resending: frames differ");
+}
+
+/// Whether `e` (an output of a node of `g`) carries open functions.
+fn open(lib: &Library, g: &Graph, e: &End) -> bool {
+    let Some(node) = g.nodes.iter().find(|n| n.id == e.node) else { return false };
+    let Some(c) = lib.component(&node.component) else { return false };
+    let Some(port) = c.outputs.iter().position(|p| p.name == e.port) else { return false };
+    c.functions.iter().any(|f| f.writes.contains(&Write::Output { port, how: Out::Callable }))
+}
+
+#[test]
+fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let mut crossed = 0;
+    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph"] {
+        let g = graph(name);
+        let Some(plain) = compile(&g, &lib) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        let want = frames(&mut plain.unwrap());
+        for k in (0..g.edges.len()).filter(|&k| open(&lib, &g, &g.edges[k].from)) {
+            let edge = shown(&g.edges[k]);
+            for latency in [0.0, 5.0] {
+                // In the frame: the state crosses, the far side's nodes made again over it are
+                // called, and the frames are the plain ones.
+                let with = gated(&g, k, vec![gate(&[("latency", latency)])]);
+                let mut p = compile(&with, &lib).unwrap().unwrap_or_else(|e| panic!("{name}, {edge} gated: {e:?}"));
+                let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
+                assert_eq!(report.gates.len(), 1, "{name}, {edge}: {report}");
+                assert!(matches!(report.how, EdgeHow::Called | EdgeHow::CompiledIn), "{name}, {edge}: {report}");
+                let bytes = gate::relayed();
+                assert!(same(&frames(&mut p), &want), "{name}, {edge} gated at {latency} ms: frames differ");
+                assert!(gate::relayed() > bytes, "{name}, {edge}: the relay passed nothing");
+                // From the frame before, through the gate: as the late edge ungated, or refused
+                // as it is (a type stating no empty value).
+                let mut late = g.clone();
+                late.edges[k].late = true;
+                let mut late_gated = with.clone();
+                late_gated.edges[k].late = true;
+                match (compile(&late, &lib).unwrap(), compile(&late_gated, &lib).unwrap()) {
+                    (Ok(mut l), Ok(mut lg)) => {
+                        assert!(same(&frames(&mut lg), &frames(&mut l)), "{name}, {edge} late, gated at {latency} ms: frames differ");
+                    }
+                    (Err(a), Err(b)) => {
+                        // What it carries, said of the edge's source or of its gate.
+                        let reasons = |e: &[mr_core::Invalid]| {
+                            e.iter().map(|e| e.reason.split_once(" carries ").map(|(_, r)| r.to_string())).collect::<Vec<_>>()
+                        };
+                        assert_eq!(reasons(&a), reasons(&b), "{name}, {edge} late");
+                    }
+                    (l, lg) => panic!("{name}, {edge} late: ungated {:?}, gated {:?}", l.err(), lg.err()),
+                }
+            }
+            // Every piece lost: the far side's nodes take all-zero words; the frame runs or
+            // fails contained.
+            let mut p = compile(&gated(&g, k, vec![gate(&[("loss", 1.0)])]), &lib).unwrap().unwrap();
+            for _ in 0..FRAMES {
+                if let Err(f) = frame(&mut p, SCREEN) {
+                    println!("{name}, {edge} at loss 1 failed, contained: {f}");
+                    break;
+                }
+            }
+            println!("{name}, {edge}: its state crosses a gate, in this frame and late");
+            crossed += 1;
+        }
+    }
+    assert!(crossed > 0, "no open edge crossed a gate");
 }

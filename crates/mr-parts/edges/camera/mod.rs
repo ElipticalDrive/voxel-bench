@@ -213,6 +213,12 @@ impl Pinhole {
         let floats = [self.eye, self.forward, self.right, self.up].concat();
         floats.iter().chain([&self.half, &self.shift]).map(|f| f.to_bits()).collect()
     }
+    /// The camera [`Pinhole::words`] gave `w`.
+    pub fn of_words(w: &[u32]) -> Pinhole {
+        let f = |i: usize| f32::from_bits(w[i]);
+        let v = |i: usize| [f(i), f(i + 1), f(i + 2)];
+        Pinhole { eye: v(0), forward: v(3), right: v(6), up: v(9), half: f(12), shift: f(13) }
+    }
 }
 
 /// For known answers: a camera of given rays, one per pixel, row by row.

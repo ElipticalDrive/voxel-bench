@@ -13,7 +13,9 @@
 //! a type mismatch on an asynchronous edge; with one, each value arrives as the open functions
 //! over the state of the source and of the node they call as the producer's run ended, made
 //! again in the reading program (natively and compiled into a reader on the GPU), the empty
-//! value in a frame with none. No input of the library takes open functions asynchronously.
+//! value in a frame with none; the same values with the asynchronous edge gated (latency 0
+//! and 5 ms), the called edge gated, or both. No input of the library takes open functions
+//! asynchronously.
 //!
 //! A producer takes asynchronous edges as the frame does: with a planted node `relay` between
 //! the world source and its reader (taking what the reader takes, giving what the source gives),
@@ -1488,23 +1490,44 @@ fn open_functions_cross_as_the_state_of_the_nodes_they_are_made_over() {
     // made its own nodes: what they give comes from the words alone.
     // The reader natively, then on the GPU (the open functions compiled into it, their nodes'
     // state uploaded there).
+    arrive_counted(text, "");
+}
+
+/// `text` (the planted counting sources read asynchronously by `t`) run with the reader
+/// natively, then on the GPU: the first five values arrived are k + 100 k for the k-th.
+fn arrive_counted(text: &str, how: &str) {
     for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
         let Some(p) = compile(&Graph::parse(&graph).unwrap(), &opened(true)) else {
             eprintln!("SKIPPED: {on}");
             continue;
         };
-        let mut p = p.unwrap_or_else(|e| panic!("{on}: {e:?}"));
+        let mut p = p.unwrap_or_else(|e| panic!("{how}{on}: {e:?}"));
         let start = Instant::now();
         let (mut got, mut empty) = (vec![], 0);
         while got.len() < 5 {
-            assert!(start.elapsed() < Duration::from_secs(30), "{on}: arrived {got:?}");
-            let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{on}: {f}"));
+            assert!(start.elapsed() < Duration::from_secs(30), "{how}{on}: arrived {got:?}");
+            let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{how}{on}: {f}"));
             match out.iter().find(|o| o.0 == "t").expect("an output").1[0] {
                 0 => empty += 1,
                 v => got.push(v),
             }
         }
-        assert_eq!(got, (1..=5).map(|k| 101 * k).collect::<Vec<u32>>(), "{on}");
-        println!("{on}: arrived {got:?}, {empty} frames empty");
+        assert_eq!(got, (1..=5).map(|k| 101 * k).collect::<Vec<u32>>(), "{how}{on}");
+        println!("{how}{on}: arrived {got:?}, {empty} frames empty");
+    }
+}
+
+#[test]
+fn open_functions_crossing_gates_arrive_as_ungated() {
+    // The state of the nodes they are made over crosses each gate in the producer, which makes
+    // them again past it; the reading program makes those again from what arrived.
+    let nodes = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n";
+    for (edges, how) in [
+        ("edge b.f -> g.b\nedge g.f -> t.f async gate\n", "the asynchronous edge gated, "),
+        ("edge b.f -> g.b\nedge g.f -> t.f async gate latency=5\n", "the asynchronous edge gated at 5 ms, "),
+        ("edge b.f -> g.b gate latency=2\nedge g.f -> t.f async gate\n", "both edges gated, "),
+        ("edge b.f -> g.b gate\nedge g.f -> t.f async\n", "the called edge gated, "),
+    ] {
+        arrive_counted(&format!("{nodes}{edges}"), how);
     }
 }

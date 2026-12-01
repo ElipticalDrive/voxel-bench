@@ -333,6 +333,11 @@ pub struct Program {
     /// Functions of nodes made again with only some of their component's functions, each with
     /// its index among the component's own (by which the node object is called).
     own_fn: HashMap<Call, usize>,
+    /// Open functions carried across gates ([`crossed_shadows`]).
+    crossings: Vec<Crossed>,
+    /// Per node made again for open functions that crossed (a gate, or from another program),
+    /// the state words it was last given.
+    given: HashMap<usize, Vec<Vec<u32>>>,
     slots: Vec<Slot>,
     /// Last frame's slots: memory a value of the same size may take again this frame when
     /// nothing else holds it (buffers, Rust values).
@@ -863,6 +868,7 @@ impl Program {
         self.failed = old.failed.take();
         self.gives = old.gives.take();
         self.arriving = std::mem::take(&mut old.arriving);
+        self.given = std::mem::take(&mut old.given);
         self.frames_run = old.frames_run;
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
@@ -1195,6 +1201,12 @@ impl Program {
         for n in &nodes {
             errors.extend(missing_inputs(n));
         }
+        let (crossings, crossed_own, crossed_root) =
+            crossed_shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, gates, arrivals, &mut late_open)
+                .unwrap_or_else(|e| {
+                    errors.extend(e);
+                    Default::default()
+                });
         let (mut shadow, mut empty) = shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, &mut late_stored, &late_open, lib)
             .unwrap_or_else(|e| {
                 errors.extend(e);
@@ -1205,8 +1217,11 @@ impl Program {
                 errors.extend(e);
                 vec![]
             });
-        // The nodes the system made for late and asynchronous edges are made by their
-        // components too.
+        for c in &crossings {
+            shadow.extend(c.shadows.iter().map(|&s| (s, s)));
+        }
+        // The nodes the system made for late and asynchronous edges and gates are made by
+        // their components too.
         made.resize(nodes.len(), true);
         // Slots of edges marked `late`, after every output's, each with its source's slot.
         let mut late: HashMap<usize, usize> = HashMap::new();
@@ -1301,6 +1316,8 @@ impl Program {
             let Ok((n, p)) = find(&nodes, &edge.from, true) else {
                 continue;
             };
+            // Open functions that crossed a gate: those of the nodes made again past it.
+            let (n, p) = crossed_root.get(&n).copied().unwrap_or((n, p));
             let slot = match iterated.iter().find(|it| it.input == to) {
                 Some(it) if edge.iterated => it.slot,
                 _ => nodes[to.0].bound[to.1].expect("a bound edge"),
@@ -1354,12 +1371,29 @@ impl Program {
                 changes: 0,
             })
             .collect();
-        let (mut native_open, shadow_engines) = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
+        let (mut native_open, mut shadow_engines) = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
+        // A shadow of a node made again for what crossed or arrived takes its words on the
+        // engines it is called on: that node is given them there too.
+        for (s, es) in shadow_engines.clone() {
+            let o = plan.shadow[&s];
+            if o != s && plan.shadow.get(&o) == Some(&o) {
+                shadow_engines.entry(o).or_default().extend(es);
+            }
+        }
         if !errors.is_empty() {
             return Err(errors);
         }
         let handles = handles(&plan, &engines, &exec, &states, &dynamic, &mut native_open, open_observed);
-        let (mut schedule, blocks) = order(&plan.nodes, &plan.writer, &plan.late, &iterated)?;
+        // A gate carrying open functions runs after the nodes they are made over are written,
+        // and what it carries is given to the nodes made again past it before they are called.
+        let mut given_after: Vec<(Call, Call)> = vec![];
+        for c in &crossings {
+            given_after.push(((c.gate, 0), plan.writer[&c.source]));
+            for &s in &c.shadows {
+                given_after.extend((0..plan.nodes[s].decl.functions.len()).map(|f| ((s, f), (c.gate, 0))));
+            }
+        }
+        let (mut schedule, blocks) = order(&plan.nodes, &plan.writer, &plan.late, &iterated, &given_after)?;
         let rounds = rounds_of(&plan, &iterated, blocks, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
@@ -1491,7 +1525,9 @@ impl Program {
             shadow_copy,
             frames_run: 0,
             empty_now: HashSet::new(),
-            own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).collect(),
+            own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).collect(),
+            crossings,
+            given: HashMap::new(),
             arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
             arriving,
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
@@ -2142,6 +2178,14 @@ impl Program {
         for (s, e) in given {
             let o = self.plan.shadow[&s];
             self.state_on(e, o);
+            if !self.states[o].copies.contains_key(&e) {
+                // Made again for what crosses or arrives, and given nothing yet: its node's own.
+                self.inside = Some(o);
+                let words = self.dynamic[o].words();
+                self.inside = None;
+                let backend = &self.engines[e].backend;
+                self.states[o].copies.entry(e).or_default().buffers = words.iter().map(|w| (backend.upload(w), w.len())).collect();
+            }
             let words = self.states[o].copies[&e].buffers.clone();
             let words = if self.shadow_copy.contains(&(s, e)) {
                 let backend = &self.engines[e].backend;
@@ -2177,31 +2221,60 @@ impl Program {
                 let empty = self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value");
                 self.slots[root] = Slot { native: Some((empty.native)()), ..Slot::default() };
             }
-            for (i, &s) in shadows.iter().enumerate() {
-                let words = match &states {
-                    Some(states) => states.get(i).cloned().unwrap_or_default(),
-                    None if self.states[s].copies.is_empty() => {
-                        self.inside = Some(s);
-                        let w = self.dynamic[s].words();
-                        self.inside = None;
-                        w
-                    }
-                    None => continue,
-                };
-                if states.is_some() && self.dynamic[s].takes_words() {
+            self.give_states(&shadows, states.as_deref());
+        }
+    }
+
+    /// Gives `shadows`, nodes made again for open functions, the state words that crossed or
+    /// arrived for them (per node, in their order): natively taken by the node object, on each
+    /// engine holding words calling them uploaded there. Given none, each not given words yet
+    /// takes its node object's own where it is called.
+    fn give_states(&mut self, shadows: &[usize], states: Option<&[Vec<Vec<u32>>]>) {
+        for (i, &s) in shadows.iter().enumerate() {
+            let words = match states {
+                Some(states) => states.get(i).cloned().unwrap_or_default(),
+                None if self.states[s].copies.is_empty() => {
                     self.inside = Some(s);
-                    self.dynamic[s].take_words(words.clone());
+                    let w = self.dynamic[s].words();
                     self.inside = None;
+                    w
                 }
-                let engines: Vec<usize> = self.shadow_engines.get(&s).map_or(vec![], |e| e.iter().copied().collect());
-                for e in engines {
-                    let backend = &self.engines[e].backend;
-                    let copy = self.states[s].copies.entry(e).or_default();
-                    copy.buffers = words.iter().map(|w| (backend.upload(w), w.len())).collect();
-                    copy.version = Some(self.frames_run);
-                }
+                None => continue,
+            };
+            if states.is_some() && self.dynamic[s].takes_words() {
+                self.inside = Some(s);
+                self.dynamic[s].take_words(words.clone());
+                self.inside = None;
+            }
+            let engines: Vec<usize> = self.shadow_engines.get(&s).map_or(vec![], |e| e.iter().copied().collect());
+            for e in engines {
+                let backend = &self.engines[e].backend;
+                let copy = self.states[s].copies.entry(e).or_default();
+                copy.buffers = words.iter().map(|w| (backend.upload(w), w.len())).collect();
+                copy.version = Some(self.frames_run);
+            }
+            if states.is_some() {
+                self.given.insert(s, words);
             }
         }
+    }
+
+    /// Runs function `f` of gate `crossings[k]` on engine `e`: the state words of the nodes the
+    /// open functions it carries are made over, as they stand now, cross it, and the nodes made
+    /// again past it take what arrived.
+    fn cross_closure(&mut self, k: usize, f: usize, e: usize) {
+        let (gate, closure, shadows) =
+            (self.crossings[k].gate, self.crossings[k].closure.clone(), self.crossings[k].shadows.clone());
+        let words = self.closure_of(&closure);
+        self.inside = Some(gate);
+        self.dynamic[gate].take_words(vec![words]);
+        self.inside = None;
+        self.run_on(gate, f, e, ALL);
+        self.inside = Some(gate);
+        let arrived = self.dynamic[gate].words().pop().unwrap_or_default();
+        let states = decode_states(&arrived);
+        self.inside = None;
+        self.give_states(&shadows, Some(&states));
     }
 
     /// The state words of nodes `ids`, as they stand after a run, in one sequence the program
@@ -2212,10 +2285,18 @@ impl Program {
     }
 
     fn closure_state(&mut self, ids: &[String]) -> Vec<u32> {
-        let mut out = vec![ids.len() as u32];
-        for id in ids {
-            let m = self.plan.nodes.iter().position(|n| n.id == *id).expect("a node of the program");
+        let nodes: Vec<usize> =
+            ids.iter().map(|id| self.plan.nodes.iter().position(|n| n.id == *id).expect("a node of the program")).collect();
+        self.closure_of(&nodes)
+    }
+
+    /// The state words of `nodes` as one sequence ([`Program::closure_words`]); a node made
+    /// again for open functions that crossed or arrived: the words it was given.
+    fn closure_of(&mut self, nodes: &[usize]) -> Vec<u32> {
+        let mut out = vec![nodes.len() as u32];
+        for &m in nodes {
             let words = match self.states[m].owner {
+                _ if self.given.contains_key(&m) => self.given[&m].clone(),
                 Some(o) => {
                     self.state_on(o, m);
                     let buffers = self.states[m].copies[&o].buffers.clone();
@@ -2390,7 +2471,10 @@ impl Program {
                 self.fit_late(n, f);
                 self.keep_starts(&[(n, f)]);
                 self.running = vec![(n, f)];
-                self.run_on(n, f, e, all);
+                match self.crossings.iter().position(|c| c.gate == n) {
+                    Some(k) => self.cross_closure(k, f, e),
+                    None => self.run_on(n, f, e, all),
+                }
             } else {
                 self.fit_late(n, f);
                 self.running = vec![(n, f)];
@@ -3764,6 +3848,165 @@ fn arrived_shadows(
     if errors.is_empty() { Ok(arriving) } else { Err(errors) }
 }
 
+/// Open functions carried across a gate, as the program holds them.
+#[derive(Clone)]
+struct Crossed {
+    /// The gate's node.
+    gate: usize,
+    /// The slot it is bound to: the open functions on the near side.
+    source: usize,
+    /// The nodes they are made over on the near side, in the order their words cross.
+    closure: Vec<usize>,
+    /// The nodes made again on the far side, in the same order.
+    shadows: Vec<usize>,
+}
+
+/// Per gate carrying open functions ([`gate::Gate::open`]): the nodes those functions are
+/// made over (their node, then every node they call, at any depth), made again past the gate
+/// ([`gate::across`]: the same component and knobs, open functions only, each calling the next
+/// as there), their state given whenever the gate has carried their words
+/// ([`Program::cross_closure`]); every input bound to the gate, in this frame or late
+/// (`late_open`), bound to the first one's output instead. Returns the gates, the functions of
+/// the nodes made again with their index among their component's own, and per gate the node
+/// and output its readers call now.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn crossed_shadows(
+    nodes: &mut Vec<Node>,
+    exec: &mut Vec<Vec<usize>>,
+    dynamic: &mut Vec<Box<dyn DynNode>>,
+    slot_count: &mut usize,
+    gates: &[gate::Gate],
+    arrivals: &[Arrival],
+    late_open: &mut [((usize, usize), (usize, usize))],
+) -> Result<(Vec<Crossed>, HashMap<Call, usize>, HashMap<usize, (usize, usize)>), Vec<Invalid>> {
+    let arrived = |nodes: &[Node], n: usize| arrivals.iter().any(|a| a.node == nodes[n].id);
+    let mut pending: Vec<usize> = (0..nodes.len())
+        .filter(|&n| gates.iter().any(|g| g.open && g.node == nodes[n].id) && !arrived(nodes, n))
+        .collect();
+    let (mut errors, mut crossed, mut own, mut root_of) = (vec![], vec![], HashMap::new(), HashMap::new());
+    // A gate whose open functions call ones carried across another gate waits for that one.
+    while !pending.is_empty() {
+        let before = pending.len();
+        let mut k = 0;
+        while k < pending.len() {
+            let g = pending[k];
+            let Some(source) = nodes[g].bound[0].filter(|&s| s != usize::MAX) else {
+                pending.remove(k);
+                continue;
+            };
+            // The nodes they are made over, or why not yet, or `None`: wait.
+            let walk = || -> Result<Option<Vec<usize>>, String> {
+                let mut list = vec![output_of(nodes, source).expect("an output's slot").0];
+                let mut i = 0;
+                while i < list.len() {
+                    let m = list[i];
+                    for f in nodes[m].decl.functions.iter().filter(|f| f.domain == Domain::Open) {
+                        for r in &f.reads {
+                            let Read::Input { input, how } = *r else { continue };
+                            let name = nodes[m].decl.inputs[input].name;
+                            if how != Access::Calls {
+                                return Err(format!(
+                                    "not yet: open functions carried across a gate reading a stored value ({}.{name})",
+                                    nodes[m].id
+                                ));
+                            }
+                            let late = || {
+                                format!(
+                                    "not yet: open functions carried across a gate calling ones carried late or asynchronously ({}.{name})",
+                                    nodes[m].id
+                                )
+                            };
+                            let p = match nodes[m].bound[input] {
+                                None => continue,
+                                Some(usize::MAX) => return Err(late()),
+                                Some(slot) => output_of(nodes, slot).expect("an output's slot").0,
+                            };
+                            if arrived(nodes, p) {
+                                return Err(late());
+                            }
+                            if pending.contains(&p) {
+                                return Ok(None);
+                            }
+                            if !list.contains(&p) {
+                                list.push(p);
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+                Ok(Some(list))
+            };
+            let list = match walk() {
+                Ok(Some(list)) => list,
+                Ok(None) => {
+                    k += 1;
+                    continue;
+                }
+                Err(reason) => {
+                    errors.push(invalid(&nodes[g].id, reason));
+                    pending.remove(k);
+                    continue;
+                }
+            };
+            pending.remove(k);
+            let first = nodes.len();
+            for &c in &list {
+                let mut decl = nodes[c].decl.clone();
+                let opens: Vec<usize> = (0..decl.functions.len()).filter(|&f| decl.functions[f].domain == Domain::Open).collect();
+                for (h, &f) in opens.iter().enumerate() {
+                    let theirs = own.get(&(c, f)).copied().unwrap_or(f);
+                    own.insert((nodes.len(), h), theirs);
+                }
+                decl.functions.retain(|f| f.domain == Domain::Open);
+                let slots = (*slot_count..*slot_count + decl.outputs.len()).collect();
+                *slot_count += decl.outputs.len();
+                dynamic.push((nodes[c].decl.new)(&nodes[c].knobs));
+                exec.push(exec[c].clone());
+                let id = gate::across(&nodes[c].id, &nodes[g].id);
+                let (knobs, inputs) = (nodes[c].knobs.clone(), decl.inputs.len());
+                nodes.push(Node { id, bound: vec![None; inputs], decl, knobs, slots });
+            }
+            for (i, &c) in list.iter().enumerate() {
+                let called: Vec<usize> = nodes[first + i]
+                    .decl
+                    .functions
+                    .iter()
+                    .flat_map(|f| f.reads.iter())
+                    .filter_map(|r| match *r {
+                        Read::Input { input, how: Access::Calls } => Some(input),
+                        _ => None,
+                    })
+                    .collect();
+                for input in called {
+                    let Some(slot) = nodes[c].bound[input] else { continue };
+                    let (p, port) = output_of(nodes, slot).expect("an output's slot");
+                    let k = list.iter().position(|&x| x == p).expect("in the closure");
+                    nodes[first + i].bound[input] = Some(nodes[first + k].slots[port]);
+                }
+            }
+            let port = nodes[list[0]].slots.iter().position(|&x| x == source).expect("its output");
+            let (from, root) = (nodes[g].slots[0], nodes[first].slots[port]);
+            for node in nodes.iter_mut() {
+                for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
+                    *b = Some(root);
+                }
+            }
+            for l in late_open.iter_mut().filter(|l| l.1 == (g, 0)) {
+                l.1 = (first, port);
+            }
+            root_of.insert(g, (first, port));
+            crossed.push(Crossed { gate: g, source, closure: list.clone(), shadows: (first..first + list.len()).collect() });
+        }
+        if pending.len() == before {
+            for &g in &pending {
+                errors.push(invalid(&nodes[g].id, "its open functions call themselves across gates"));
+            }
+            break;
+        }
+    }
+    if errors.is_empty() { Ok((crossed, own, root_of)) } else { Err(errors) }
+}
+
 /// The index among `made`'s outputs of output `port` of `arrival` (same name).
 fn port_of(arrival: &Node, made: &Node, port: usize) -> usize {
     let name = arrival.decl.outputs[port].name;
@@ -4599,6 +4842,7 @@ fn order(
     writer_of_slot: &HashMap<usize, (usize, usize)>,
     late: &HashMap<usize, usize>,
     iterated: &[Iterated],
+    given_after: &[(Call, Call)],
 ) -> Result<Ordered, Vec<Invalid>> {
     let mut ids = vec![];
     let mut index = HashMap::new();
@@ -4630,6 +4874,9 @@ fn order(
                 }
             }
         }
+    }
+    for &(a, b) in given_after {
+        after[index[&a]].push(index[&b]);
     }
     let reach = |from: &[usize], links: &[Vec<usize>]| {
         let mut seen: HashSet<usize> = from.iter().copied().collect();

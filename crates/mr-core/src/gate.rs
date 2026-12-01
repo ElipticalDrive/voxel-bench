@@ -34,8 +34,12 @@
 //! [`crate::Options::gates_async`] makes a gated in-frame edge asynchronous where its input
 //! takes such edges; the edge report says which it changed and which it could not, and why.
 //!
-//! Not yet: a gate on an edge carrying an open value or a type with no stored form (an open
-//! value crosses between devices as its node's state; a gate does not carry that yet).
+//! An edge carrying open functions is gated like any other: what crosses is the state they
+//! run over, the words of their node and of every node they call (the same sequence an
+//! asynchronous edge hands between programs), and the far side makes those nodes again, their
+//! open functions only, over the words that arrived, which its readers then call. Lost pieces
+//! leave zeros in those words as in any others. Not yet: a gate on an edge carrying a type with
+//! no stored form.
 use std::{
     collections::HashSet,
     io::{self, BufReader, BufWriter, Read as _, Write as _},
@@ -187,6 +191,14 @@ pub(crate) struct Gate {
     port: Port,
     how: Out,
     setting: Setting,
+    /// It carries open functions: their state's words cross, made again on the far side.
+    pub(crate) open: bool,
+}
+
+/// The id of node `id` made again on the far side of gate `gate`, over the state words that
+/// crossed it.
+pub(crate) fn across(id: &str, gate: &str) -> String {
+    format!("{id} across {gate}")
 }
 
 /// Made only by the system, from a [`Gate`].
@@ -204,6 +216,34 @@ impl Gate {
             uses: vec![],
             ..self.port.clone()
         };
+        let apis: Vec<&'static str> = lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        if self.open {
+            // Open functions: `cross` carries the words of the nodes they are made over (the
+            // program gives and takes them, see `Program::cross_closure`) and holds what
+            // arrived; the nodes made again over those stand for its open function, which is
+            // never called.
+            return Component {
+                doc: "Carries the state of open functions across a gate.",
+                inputs: vec![port.clone()],
+                outputs: vec![port],
+                knobs: vec![],
+                functions: vec![
+                    FnDecl { name: "cross", domain: Domain::Once, reads: vec![], writes: vec![Write::State], pure: false, apis: apis.clone() },
+                    FnDecl {
+                        name: "crossed",
+                        domain: Domain::Open,
+                        reads: vec![Read::State],
+                        writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                        pure: true,
+                        apis,
+                    },
+                ],
+                new: made_by_the_system,
+                code: vec![],
+                role: Role::Technique,
+                known: crate::known::none,
+            };
+        }
         Component {
             doc: "Carries a value across a gate.",
             inputs: vec![port.clone()],
@@ -221,12 +261,7 @@ impl Gate {
                     how: self.how,
                 }],
                 pure: false,
-                apis: lib
-                    .apis
-                    .iter()
-                    .filter(|(_, a)| a.facts.native)
-                    .map(|(n, _)| *n)
-                    .collect(),
+                apis,
             }],
             new: made_by_the_system,
             code: vec![],
@@ -239,6 +274,9 @@ impl Gate {
     pub(crate) fn crossing(&self) -> Result<Box<dyn DynNode>, String> {
         let link = Link::open(self.setting)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
+        if self.open {
+            return Ok(Box::new(Closure { link, words: vec![] }));
+        }
         Ok(Box::new(Crossing {
             stored: self.port.stored.expect("checked: stored"),
             link,
@@ -311,12 +349,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         let settings: Result<Vec<Setting>, String> = e.gates.iter().map(Setting::of).collect();
         let refused = if e.fuse == Some(true) {
             Some("a gated edge is never fused: its gates stand on it in the compiled program".into())
-        } else if how == Some(Out::Callable) {
-            Some(format!(
-                "not yet: a gate on an edge carrying an open value ({}; it crosses as its node's state, which a gate does not carry yet)",
-                port.ty_name
-            ))
-        } else if port.stored.is_none() {
+        } else if how != Some(Out::Callable) && port.stored.is_none() {
             Some(format!(
                 "not yet: a gate on an edge carrying {}, which has no stored form (a gate carries a value as the bytes of its stored form)",
                 port.ty_name
@@ -368,6 +401,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                     Out::One
                 },
                 setting: *setting,
+                open: how == Some(Out::Callable),
             });
             let to = End {
                 node,
@@ -454,6 +488,34 @@ impl DynNode for Crossing {
             .cross(&words)
             .unwrap_or_else(|e| panic!("the gate's connection failed: {e}"));
         io.outputs[0] = Some((self.stored.download)(&arrived, None));
+    }
+}
+
+/// A gate's node on an edge of open functions: the words it is given (the state of the nodes
+/// they are made over), across the relay and back; it holds what arrived.
+struct Closure {
+    link: Link,
+    words: Vec<u32>,
+}
+
+impl DynNode for Closure {
+    fn call(&mut self, _: usize, _: &mut Io) {
+        self.words = self
+            .link
+            .cross(&self.words)
+            .unwrap_or_else(|e| panic!("the gate's connection failed: {e}"));
+    }
+
+    fn takes_words(&self) -> bool {
+        true
+    }
+
+    fn take_words(&mut self, mut words: Vec<Vec<u32>>) {
+        self.words = words.pop().unwrap_or_default();
+    }
+
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.words.clone()]
     }
 }
 

@@ -563,52 +563,90 @@ impl Tap {
 
 /// The nodes the open functions of node `f` of `graph` are made over: `f` first, then every
 /// node they call, at any depth, each once; or why they cannot be handed between programs.
+/// Open functions that crossed a gate are made over the nodes made again on its far side
+/// ([`gate::across`]): those of the open functions it carries.
 fn closure(
     graph: &Graph,
     component: &dyn Fn(&NodeSpec) -> Option<Component>,
     at: &dyn Fn(&End) -> Option<usize>,
+    gates: &[Gate],
     f: usize,
 ) -> Result<Vec<Called>, String> {
-    let mut list = vec![f];
     let mut called = vec![];
-    let mut i = 0;
-    while i < list.len() {
-        let spec = &graph.nodes[list[i]];
-        let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
-        let mut calls: Vec<(usize, usize, usize)> = vec![];
-        for g in decl.functions.iter().filter(|g| g.domain == Domain::Open) {
-            for r in &g.reads {
-                let crate::Read::Input { input, how } = *r else { continue };
-                let name = decl.inputs[input].name;
-                if how != crate::Access::Calls {
-                    return Err(format!(
-                        "not yet: open functions handed between programs reading a stored value ({}.{name})",
-                        spec.id
-                    ));
+    visit(graph, component, at, gates, f, &mut called, &mut HashMap::new())?;
+    Ok(called)
+}
+
+/// Adds node `n` and every node its open functions call to `called` (once each, `index`:
+/// per node, its place there); returns its place.
+fn visit(
+    graph: &Graph,
+    component: &dyn Fn(&NodeSpec) -> Option<Component>,
+    at: &dyn Fn(&End) -> Option<usize>,
+    gates: &[Gate],
+    n: usize,
+    called: &mut Vec<Called>,
+    index: &mut HashMap<usize, usize>,
+) -> Result<usize, String> {
+    if let Some(&k) = index.get(&n) {
+        return Ok(k);
+    }
+    let spec = &graph.nodes[n];
+    if gates.iter().any(|g| g.node == spec.id) {
+        // The nodes made again across the gate, over what crossed it.
+        let into = graph.edges.iter().find(|e| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
+        let source = at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
+        let first = called.len();
+        let made = closure(graph, component, at, gates, source)?;
+        called.extend(made.into_iter().map(|c| Called {
+            id: crate::gate::across(&c.id, &spec.id),
+            calls: c.calls.iter().map(|&(i, k, o)| (i, first + k, o)).collect(),
+            ..c
+        }));
+        index.insert(n, first);
+        return Ok(first);
+    }
+    let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
+    let k = called.len();
+    index.insert(n, k);
+    called.push(Called { id: spec.id.clone(), component: spec.component.clone(), knobs: spec.knobs.clone(), calls: vec![] });
+    let mut calls: Vec<(usize, usize, usize)> = vec![];
+    for g in decl.functions.iter().filter(|g| g.domain == Domain::Open) {
+        for r in &g.reads {
+            let crate::Read::Input { input, how } = *r else { continue };
+            let name = decl.inputs[input].name;
+            if how != crate::Access::Calls {
+                return Err(format!(
+                    "not yet: open functions handed between programs reading a stored value ({}.{name})",
+                    spec.id
+                ));
+            }
+            let Some(e) = graph.edges.iter().find(|e| e.to.node == spec.id && e.to.port == name) else { continue };
+            if e.asynchronous || e.late {
+                return Err(format!(
+                    "not yet: open functions handed between programs calling ones carried late or asynchronously ({} -> {})",
+                    e.from, e.to
+                ));
+            }
+            let Some(p) = at(&e.from) else { continue };
+            // Across a gate, the output called is its source's, of the same name.
+            let callee_node = match gates.iter().find(|g| g.node == graph.nodes[p].id) {
+                Some(g) => {
+                    let into = graph.edges.iter().find(|e| e.to.node == g.node).ok_or(format!("nothing reaches {}", g.node))?;
+                    at(&into.from).ok_or(format!("no node `{}`", into.from.node))?
                 }
-                let Some(e) = graph.edges.iter().find(|e| e.to.node == spec.id && e.to.port == name) else { continue };
-                if e.asynchronous || e.late {
-                    return Err(format!(
-                        "not yet: open functions handed between programs calling ones carried late or asynchronously ({} -> {})",
-                        e.from, e.to
-                    ));
-                }
-                let Some(p) = at(&e.from) else { continue };
-                let callee = component(&graph.nodes[p]).ok_or(format!("no component `{}`", graph.nodes[p].component))?;
-                let port = callee.outputs.iter().position(|o| o.name == e.from.port).ok_or(format!("no output `{}`", e.from.port))?;
-                let k = list.iter().position(|&x| x == p).unwrap_or_else(|| {
-                    list.push(p);
-                    list.len() - 1
-                });
-                if !calls.iter().any(|c| c.0 == input) {
-                    calls.push((input, k, port));
-                }
+                None => p,
+            };
+            let callee = component(&graph.nodes[callee_node]).ok_or(format!("no component `{}`", graph.nodes[callee_node].component))?;
+            let port = callee.outputs.iter().position(|o| o.name == e.from.port).ok_or(format!("no output `{}`", e.from.port))?;
+            let to = visit(graph, component, at, gates, p, called, index)?;
+            if !calls.iter().any(|c| c.0 == input) {
+                calls.push((input, to, port));
             }
         }
-        called.push(Called { id: spec.id.clone(), component: spec.component.clone(), knobs: spec.knobs.clone(), calls });
-        i += 1;
     }
-    Ok(called)
+    called[k].calls = calls;
+    Ok(k)
 }
 
 /// What a source hands on per output: open functions as the state words of `closures`' nodes,
@@ -770,7 +808,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         } else if let Some(reason) = crate::compile::carried_late(out, how == Some(Out::Callable)) {
             Some(format!("mismatched types: {} carries {reason}", e.from))
         } else if how == Some(Out::Callable) {
-            match closure(graph, &component, &at, f) {
+            match closure(graph, &component, &at, gates, f) {
                 Ok(c) => {
                     called = Some(c);
                     None
