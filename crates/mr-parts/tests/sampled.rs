@@ -3,7 +3,8 @@
 //! ([`mr_core::sample::sample`]: components wired by type alone). Each is compiled unfused:
 //! refused, every reason must be one the document lists as making a graph invalid, or a gap
 //! the system states as not yet built (counted by reason, never hidden); valid, it runs a few
-//! frames at two sizes, where a node refusing an input outside the region it states is a
+//! frames at two sizes (its input nodes fed values the library's generators make,
+//! [`mr_core::sample::Feeds`]), where a node refusing an input outside the region it states is a
 //! defined failure (counted) and any other failure is a finding. Then it is compiled fused
 //! (builds waited for) and runs the same frames; each output is compared with the unfused one
 //! in its type's own measure ([`Compared`]) and the ideal-ness printed per graph and in total,
@@ -18,7 +19,7 @@ use mr_parts::image::Image;
 use std::collections::BTreeMap;
 
 use mr_core::check::Compared;
-use mr_core::sample::sample;
+use mr_core::sample::{Feeds, sample};
 use mr_core::{Builds, EdgeHow, Graph, Options, Program, Stored};
 
 /// Seeds sampled by default.
@@ -68,11 +69,14 @@ fn classify(reason: &str) -> Result<&'static str, Option<String>> {
 /// and those the frame replaced untaken (named `replaced NODE`).
 type Frame = (Vec<(String, Vec<u32>, Stored)>, Vec<(String, u64)>);
 
-/// Runs `p` over [`SIZES`]: every frame, or the failure that stopped it.
-fn run(p: &mut Program) -> Result<Vec<Frame>, String> {
+/// Runs `p` over [`SIZES`], its input nodes fed generated values: every frame, or the failure
+/// that stopped it.
+fn run(p: &mut Program, feeds: &mut Feeds) -> Result<Vec<Frame>, String> {
     let mut frames = vec![];
     for screen in SIZES {
         for _ in 0..FRAMES {
+            // A failed program refuses inputs; its frame says why.
+            let _ = feeds.feed(p);
             let out = frame_stored(p, screen).map_err(|f| f.to_string())?;
             let replaced = p.replaced().into_iter().map(|(n, k)| (format!("replaced {n}"), k));
             frames.push((out, p.arrived().into_iter().chain(replaced).collect()));
@@ -117,6 +121,13 @@ fn one(t: &mut Tally, seed: u64) {
         _ => return finding(t, seed, &g, "its text does not read back as the same graph".into()),
     }
     let unfused = Options { fuse: false, ..Options::default() };
+    let fed = |t: &mut Tally| match Feeds::new(&lib, &g, seed) {
+        Ok(f) => Some(f),
+        Err(e) => {
+            finding(t, seed, &g, format!("its inputs cannot be fed: {e}"));
+            None
+        }
+    };
     let mut p = match Program::compile_with(&g, &lib, unfused) {
         Ok(p) => p,
         Err(invalid) => {
@@ -136,7 +147,8 @@ fn one(t: &mut Tally, seed: u64) {
         }
     };
     t.valid += 1;
-    let plain = match run(&mut p) {
+    let Some(mut feeds) = fed(t) else { return };
+    let plain = match run(&mut p, &mut feeds) {
         Ok(frames) => frames,
         Err(f) if f.contains("failed: refused: ") => {
             t.refused_in_region += 1;
@@ -154,7 +166,8 @@ fn one(t: &mut Tally, seed: u64) {
     };
     t.fused += q.edges().iter().filter(|e| e.how == EdgeHow::Fused).count();
     t.builds += q.builds().len();
-    let built = match run(&mut q) {
+    let Some(mut feeds) = fed(t) else { return };
+    let built = match run(&mut q, &mut feeds) {
         Ok(frames) => frames,
         Err(f) => return finding(t, seed, &g, format!("runs unfused, a fused frame failed: {f}")),
     };

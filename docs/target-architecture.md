@@ -303,9 +303,9 @@ by calling); what it writes (its own state, one value at its own index, a scatte
 combine such as unique or nearest-wins, or items emitted); whether it is pure; and its device
 and API pairs. The list may grow when a technique needs more.
 
-- **◇** A scatter writes into a grid whose size its edge type states for the frame (a screen
-  field: one element per pixel); the API gives every index the empty value first and combines
-  what lands. A scatter whose API runs the function several times per call writes nothing
+- **◇** A scatter writes into a grid whose size it states for the frame from a value it reads
+  (the output's size the camera data carries: one element per pixel); the API gives every
+  index the empty value first and combines what lands. A scatter whose API runs the function several times per call writes nothing
   but scatters; any other scatter may sit beside other writes (owner, 2026-11-30).
 - A once-a-frame function has no index: it reads the whole of an input (and may index it by
   a counter of its own, an abstraction compilation removes); "at its own index" stated on

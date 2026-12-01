@@ -345,7 +345,7 @@ fn need : Input -> Need
 fn group : Input -> {Input}
 fn backends : Function -> {BackEnd}
 fn combine : Function -> Combine
-fn grid_size : (EdgeType, Frame) -> Nat
+fn grid_size : (Function, Frame) -> Nat   -- the grid a scatter writes into, from a value it reads
 fn cycle : Edge -> {Function}            -- functions on a path from the input's readers to the value's writer
 fn round_value : (Input, Nat) -> Value
 fn other_edge : Input -> Edge
@@ -371,8 +371,8 @@ N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it r
               -- Access: at its own index, at any index, by calling. Write: its own state, one value at its
               -- own index, a scatter with a combine (unique, nearest wins), items emitted
 N6a o  may    "the list of facts grows when a technique needs more"
-N7  p  must   all f: Function, t: EdgeType, k: Frame | writes(f, Scatter) and "f scatters into t" => declares(t, grid_size(t, k))
-              -- a screen field: one element per pixel
+N7  p  must   all f: Function, k: Frame | writes(f, Scatter) => declares(f, grid_size(f, k))
+              -- stated from a value f reads: the output's size the camera data carries, one element per pixel
 N7a p  must   all f: Function | writes(f, Scatter) => "the API gives every index the empty value first and combines what lands"
 N7b p  may    all f: Function | writes(f, Scatter) => "f runs several times per call"
 N7c o:11-30 never "a function whose scatter's API runs it several times per call writes anything but scatters"   -- any other scatter may sit beside other writes

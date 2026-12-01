@@ -13,12 +13,14 @@
 //! stay inside it where it states how. An edge closing a cycle is mostly marked `late`, one not
 //! closing one sometimes `late`, or `async` where its input takes that; an input carrying
 //! emitted items is sometimes bound a second time by an `iterated` edge closing a cycle through
-//! its node. The graph shows some of its stored outputs, unread ones first.
+//! its node. A generator with nothing to read, giving a stored value an input takes anywhere,
+//! is an input node instead, fed values of its kind by the caller ([`Feeds`]). The graph shows
+//! some of its stored outputs, unread ones first.
 
 use crate::{
-    Component, Library, Mode, Need, Out, Write,
+    Component, Failure, Library, Mode, Need, Out, Program, Role, Write,
     check::{components, edge, node, placements, regions, staying},
-    graph::{End, Graph},
+    graph::{End, Graph, INPUT_PORT, InputSpec},
 };
 
 /// At most this many nodes per graph.
@@ -159,11 +161,25 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
                 *rng.pick(&existing).unwrap()
             } else if room && !new.is_empty() {
                 let part = *rng.pick(&new).unwrap();
-                let n = place_node(&mut g, &mut made, &mut pending, &mut rng, part);
                 let c = &parts[part].1;
                 let o = c.outputs.iter().position(|o| o.ty == ty).unwrap();
-                // Mostly stay inside the regions the input accepts, where the provider says how.
                 let inside = regions(&parts[made[k].part].1, &made[k].modes, i);
+                // A generator with nothing to read, of a stored value the input takes anywhere:
+                // an input node instead, which the caller feeds such values ([`Feeds`]).
+                if c.role == Role::Generator && c.inputs.is_empty() && c.outputs[o].stored.is_some() && inside.is_empty() {
+                    let name = format!("i{}", g.inputs.len());
+                    g.inputs.push(InputSpec { name: name.clone(), ty: crate::input::type_name(lib, &c.outputs[o]), fields: vec![] });
+                    let mut e = edge((&name, INPUT_PORT), (&format!("n{k}"), parts[made[k].part].1.inputs[i].name));
+                    if takes_async && rng.one_in(3) {
+                        e.asynchronous = true;
+                    } else {
+                        e.late = rng.one_in(8);
+                    }
+                    g.edges.push(e);
+                    continue;
+                }
+                let n = place_node(&mut g, &mut made, &mut pending, &mut rng, part);
+                // Mostly stay inside the regions the input accepts, where the provider says how.
                 if !inside.is_empty()
                     && !rng.one_in(4)
                     && let Some(stay) = staying(&c.outputs[o], &inside)
@@ -249,6 +265,53 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
         g.outputs.push((format!("{}_{}", end.node, end.port), end));
     }
     g
+}
+
+/// Values for the input nodes of a graph, frame by frame, as the generators of the library make
+/// them: each input fed by the first generator with nothing to read giving its type, seeded,
+/// run as a program of its own.
+pub struct Feeds {
+    runs: Vec<(String, Program)>,
+}
+
+impl Feeds {
+    /// For the input nodes of `g`, the generators' knob `seed` set from `seed`.
+    pub fn new(lib: &Library, g: &Graph, seed: u64) -> Result<Feeds, String> {
+        let parts = components(lib);
+        let mut runs = vec![];
+        for i in &g.inputs {
+            let port = crate::input::stored_type(lib, &i.ty)?;
+            let gives = |c: &Component| c.outputs.iter().find(|o| o.ty == port.ty).map(|o| o.name);
+            let (name, c, out) = parts
+                .iter()
+                .find_map(|(n, c)| (c.role == Role::Generator && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
+                .ok_or(format!("no generator gives `{}`", i.ty))?;
+            let mut made = Graph::default();
+            made.nodes.push(node("g", name, c, None, None, seed as u32));
+            made.outputs.push(("value".into(), End { node: "g".into(), port: out.into() }));
+            let program = Program::compile(&made, lib).map_err(|e| format!("{}: {e:?}", i.name))?;
+            runs.push((i.name.clone(), program));
+        }
+        Ok(Feeds { runs })
+    }
+
+    /// Each input's next value, in its stored form.
+    pub fn values(&mut self) -> Result<Vec<(String, Vec<u32>)>, Failure> {
+        let mut all = vec![];
+        for (name, p) in &mut self.runs {
+            let out = p.frame_stored()?;
+            all.push((name.clone(), out.into_iter().next().map(|(_, w, _)| w).unwrap_or_default()));
+        }
+        Ok(all)
+    }
+
+    /// Sets each input of `program` to its next value (from the next frame).
+    pub fn feed(&mut self, program: &mut Program) -> Result<(), String> {
+        for (name, words) in self.values().map_err(|f| f.to_string())? {
+            program.set_input(&name, words)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

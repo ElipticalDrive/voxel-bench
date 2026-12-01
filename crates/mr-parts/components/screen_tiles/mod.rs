@@ -1,11 +1,13 @@
-//! A frame of the size given cut into square tiles of a knob's size (the last row and column
-//! cut short).
+//! The output's frame, of the size the camera data gives, cut into square tiles of a knob's
+//! size (the last row and column cut short), row by row. The only node of its type, so its
+//! type's reference: what the tiles must be is stated by its known answers.
 use std::sync::Arc;
 
 use crate::edges::{
-    view::{self, View},
+    camera_data::{self, View},
     tiles::{self, Tile},
 };
+use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
@@ -24,10 +26,25 @@ impl DynNode for Node {
     }
 }
 
+/// Known answers, at the default tile edge, 64 pixels.
+fn answers() -> Vec<Known> {
+    let tile = |x0, y0, x1, y1| Tile { x0, y0, x1, y1 };
+    let case = |name, w, h, tiles: Vec<Tile>| Known {
+        name,
+        frames: vec![Frame { inputs: vec![given(View { w, h, ..View::EMPTY })], expect: vec![Some(Expect::stored(Arc::new(tiles) as tiles::Value))] }],
+    };
+    vec![
+        case("a frame smaller than a tile: one tile, cut short", 5, 3, vec![tile(0, 0, 5, 3)]),
+        case("a row of tiles, the last cut short", 130, 64, vec![tile(0, 0, 64, 64), tile(64, 0, 128, 64), tile(128, 0, 130, 64)]),
+        case("rows top to bottom, the last cut short", 64, 65, vec![tile(0, 0, 64, 64), tile(0, 64, 64, 65)]),
+        case("no pixels: no tiles", 0, 0, vec![]),
+    ]
+}
+
 pub fn component() -> Component {
     Component {
-        doc: "A frame of the size given as square tiles.",
-        inputs: vec![view::port("view")],
+        doc: "The output's frame as square tiles, row by row.",
+        inputs: vec![camera_data::port("view")],
         outputs: vec![tiles::port("tiles")],
         knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", modes: &[] }],
         functions: vec![FnDecl {
@@ -40,7 +57,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { size: (k.get("size") as u32).max(1) }),
         code: vec![],
-        role: mr_core::Role::Technique,
-        known: mr_core::known::none,
+        role: mr_core::Role::Reference,
+        known: answers,
     }
 }
