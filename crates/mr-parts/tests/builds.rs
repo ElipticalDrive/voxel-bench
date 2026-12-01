@@ -3,14 +3,18 @@
 //! disk under a key covering their source and everything they are made with, built into them
 //! and checked on loading: a cached file that is not the build asked for (broken, or holding
 //! another key) is never loaded but compiled again, and once a library the process runs is
-//! replaced on disk nothing is built against it; builds of other libraries are removed. The
-//! cache is seen across processes: the
-//! test runs itself as a child process for each step. Names no component and no API.
+//! replaced on disk nothing is built against it; builds of other libraries are removed.
+//! Builds for the machine and builds for any machine of its architecture are kept apart, both
+//! giving the unfused graph's outputs; under a small size limit the least recently used
+//! builds are removed, never one the process loaded; cleared, the cache is empty and the next
+//! run builds anew. The cache is seen across processes: the test runs itself as a child
+//! process for each step. Names no component and no API.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, SystemTime};
 
-use mr_core::{BuildWhen, Builds, Graph, Options, Program, Screen};
+use mr_core::{BuildWhen, Builds, Cache, Graph, KEPT_LIMIT, Kept, Options, Program, Screen};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 64, h: 48 };
@@ -73,11 +77,20 @@ fn every_build_is_listed_with_its_cost() {
 
 /// Runs this test as a child process doing `what`; returns what it printed.
 fn child(what: &str) -> String {
-    let out = Command::new(std::env::current_exe().unwrap())
+    child_limited(what, None)
+}
+
+/// [`child`] with the kept builds' size limit set to `limit` bytes, or left at its default.
+fn child_limited(what: &str, limit: Option<u64>) -> String {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", "builds_listed_cached_and_checked", "--nocapture", "--test-threads=1"])
         .env(CHILD, what)
-        .output()
-        .unwrap();
+        .env_remove(KEPT_LIMIT);
+    if let Some(limit) = limit {
+        command.env(KEPT_LIMIT, limit.to_string());
+    }
+    let out = command.output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "child `{what}` failed:\n{text}");
     text
@@ -98,8 +111,8 @@ fn cached(note: &str) -> PathBuf {
 
 /// In a child: compiles the CPU graph fused, waiting for its builds, prints each build's note
 /// and checks its frames against the graph unfused.
-fn child_builds() {
-    let mut fused = compile(&text(CPU), options(true, Builds::Wait)).unwrap();
+fn child_builds(for_machine: bool) {
+    let mut fused = compile(&text(CPU), Options { for_machine, ..options(true, Builds::Wait) }).unwrap();
     for b in fused.builds() {
         println!("BUILD {}", b.how.as_ref().unwrap());
     }
@@ -184,7 +197,8 @@ fn put(path: &Path, bytes: &[u8]) {
 #[test]
 fn builds_listed_cached_and_checked() {
     match std::env::var(CHILD).as_deref() {
-        Ok("builds") => return child_builds(),
+        Ok("builds") => return child_builds(true),
+        Ok("baseline") => return child_builds(false),
         Ok("replaced") => return child_replaced(),
         _ => {}
     }
@@ -240,7 +254,108 @@ fn a_stale_build_is_never_loaded() {
     assert!(notes(&out).iter().all(|n| n.contains("loaded from the cache")), "{out}");
     assert!(!stale_dir.exists() && !stale_file.exists(), "stale builds kept");
     assert!(lib.is_file());
+    builds_for_any_machine_are_kept_apart(&lib);
+    the_cache_stays_under_its_limit_and_is_cleared(&lib);
     // A library the process runs replaced on disk: nothing built against it.
     let out = child("replaced");
     assert!(out.contains("REFUSED"), "{out}");
+}
+
+/// The builds a child's notes name, sorted.
+fn paths(out: &str) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = notes(out).iter().map(|n| cached(n)).collect();
+    all.sort();
+    all
+}
+
+/// The option off: builds under other keys than those for the machine (`lib` one of them),
+/// cached like them, their outputs the unfused graph's too (checked in the child).
+fn builds_for_any_machine_are_kept_apart(lib: &Path) {
+    let machine = paths(&child("builds"));
+    let out = child("baseline");
+    let baseline = paths(&out);
+    assert_eq!(baseline.len(), machine.len(), "{out}");
+    assert!(machine.iter().any(|p| p == lib));
+    assert!(baseline.iter().all(|p| !machine.contains(p) && p.is_file()), "{baseline:?} {machine:?}");
+    let out = child("baseline");
+    assert!(notes(&out).iter().all(|n| n.contains("loaded from the cache")), "{out}");
+    assert_eq!(paths(&out), baseline);
+}
+
+fn age(path: &Path, seconds: u64) {
+    let then = SystemTime::now() - Duration::from_secs(seconds);
+    fs::File::options().append(true).open(path).unwrap().set_modified(then).unwrap();
+}
+
+fn used(path: &Path) -> SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+/// What each API that keeps builds says it keeps, after `clear` if given.
+fn kept(clear: bool) -> Vec<Kept> {
+    mr_parts::library()
+        .apis
+        .iter()
+        .filter_map(|(_, api)| match api.cache {
+            Cache::None(_) => None,
+            Cache::Kept { list, clear: remove } => {
+                if clear {
+                    remove().unwrap();
+                }
+                Some(list().unwrap())
+            }
+        })
+        .collect()
+}
+
+/// Every finished build under the cache `root`.
+fn files(root: &Path) -> Vec<PathBuf> {
+    let read = |d: &Path| fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+    let mut all: Vec<PathBuf> =
+        read(root).iter().flat_map(|d| read(d)).filter(|p| p.extension().is_some_and(|x| x == "so")).collect();
+    all.sort();
+    all
+}
+
+fn the_cache_stays_under_its_limit_and_is_cleared(lib: &Path) {
+    let dir = lib.parent().unwrap();
+    let root = dir.parent().unwrap();
+    // Being asked for marks a build as used.
+    age(lib, 3600);
+    let before = used(lib);
+    child("builds");
+    assert!(used(lib) > before + Duration::from_secs(1800), "a loaded build not marked as used");
+    // Two builds nobody asked for in years (of 1 MB each), one older than the other, and a
+    // limit with room for all but one of them: adding a build removes the older alone.
+    let (older, newer) = (dir.join("mr_built_00000000000000a1.so"), dir.join("mr_built_00000000000000a2.so"));
+    for (path, days) in [(&older, 3000), (&newer, 2000)] {
+        fs::File::create(path).unwrap().set_len(1_000_000).unwrap();
+        age(path, days * 86_400);
+    }
+    let all = files(root);
+    let size: u64 = all.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
+    let listed = kept(false);
+    assert_eq!(listed.iter().map(|k| (k.builds, k.bytes)).collect::<Vec<_>>(), [(all.len(), size)], "{listed:?}");
+    fs::remove_file(lib).unwrap();
+    let out = child_limited("builds", Some(size - 500_000));
+    assert!(notes(&out).iter().any(|n| n.contains("compiled by rustc")), "{out}");
+    assert!(!older.exists(), "the least recently used build kept over the limit");
+    assert!(newer.is_file() && lib.is_file());
+    assert_eq!(files(root).len(), all.len() - 1, "more removed than the limit asks");
+    // A limit nothing fits under: adding a build removes every one the process has not
+    // loaded, the newest kept.
+    fs::remove_file(lib).unwrap();
+    let out = child_limited("builds", Some(1));
+    let loaded = paths(&out);
+    assert!(loaded.iter().any(|p| p == lib));
+    let left = files(root);
+    assert!(left.contains(&lib.to_path_buf()) && left.iter().all(|p| loaded.contains(p)), "{left:?} {loaded:?}");
+    // Cleared: nothing kept, and the next run builds anew.
+    assert!(kept(false).iter().all(|k| k.builds > 0));
+    let cleared = kept(true);
+    assert!(!cleared.is_empty() && cleared.iter().all(|k| k.builds == 0 && k.bytes == 0), "{cleared:?}");
+    assert!(!root.exists());
+    let out = child("builds");
+    assert!(notes(&out).iter().all(|n| n.contains("compiled by rustc") && !n.contains("unusable")), "{out}");
+    assert!(lib.is_file());
 }

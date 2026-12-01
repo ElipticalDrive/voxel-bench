@@ -502,6 +502,10 @@ pub struct Options {
     /// built before the first frame (from it), rebuilt for a knob change (from the next frame).
     /// 0: none, at no cost. A difference is shown, not refused.
     pub swap_checks: u32,
+    /// Build for the machine the program runs on, with its own instruction set (on by
+    /// default). Off, an API that chooses an instruction set builds for any machine of this
+    /// one's architecture. Every valid graph runs either way.
+    pub for_machine: bool,
 }
 
 /// When the code fusion asks for is built. Either way the outputs are those of the same graph;
@@ -566,6 +570,7 @@ impl Default for Options {
             fuse: true,
             builds: Builds::Background,
             swap_checks: 1,
+            for_machine: true,
         }
     }
 }
@@ -877,6 +882,7 @@ impl Program {
             late,
             ports,
             inline: HashSet::new(),
+            for_machine: options.for_machine,
         };
         let states: Vec<NodeState> = plan
             .nodes
@@ -1066,6 +1072,7 @@ impl Program {
             late: self.plan.late.clone(),
             ports: self.plan.ports.clone(),
             inline: form.inline.clone(),
+            for_machine: self.plan.for_machine,
         };
         let backends = self.engines.iter().map(|e| (e.backend.clone(), e.api)).collect();
         let thread = build_apart(plan, backends, keys.clone());
@@ -3276,7 +3283,7 @@ mod tests {
     //! and a sink of another type) and stand-in APIs: `native` on the host's device `host`, and
     //! `text` (holding words) on a device `dev`.
     use super::*;
-    use crate::{ApiDecl, Component, FnDecl, Out, Port, Reach, model::Access};
+    use crate::{ApiDecl, Cache, Component, FnDecl, Out, Port, Reach, model::Access};
 
     struct NativeBackend;
     impl Backend for NativeBackend {
@@ -3304,6 +3311,7 @@ mod tests {
                         }]
                     },
                     open: |_| Ok(Box::new(NativeBackend)),
+                    cache: Cache::None("a test's"),
                 },
             ),
             (
@@ -3321,6 +3329,7 @@ mod tests {
                         }]
                     },
                     open: |_| Ok(Box::new(TextBackend)),
+                    cache: Cache::None("a test's"),
                 },
             ),
         ]

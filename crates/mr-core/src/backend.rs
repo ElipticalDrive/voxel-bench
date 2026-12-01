@@ -59,6 +59,53 @@ pub struct ApiDecl {
     pub reaches: fn() -> Vec<Reach>,
     /// Opens a back end on the device slot named.
     pub open: fn(device: &str) -> Result<Box<dyn Backend>, String>,
+    /// The builds of its own it keeps on disk (without opening anything).
+    pub cache: Cache,
+}
+
+/// Whether an API keeps builds on disk, to load them again. One that does keeps them under
+/// the user's size limit ([`kept_limit`]), removing the least recently used first.
+#[derive(Clone, Copy, Debug)]
+pub enum Cache {
+    /// It keeps none of its own; why (its driver caches compiled code, or it builds nothing).
+    None(&'static str),
+    Kept {
+        /// What it keeps now.
+        list: fn() -> Result<Kept, String>,
+        /// Removes every build it keeps; returns what was removed.
+        clear: fn() -> Result<Kept, String>,
+    },
+}
+
+/// Builds kept on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub builds: usize,
+    pub bytes: u64,
+    /// The directory holding them.
+    pub at: std::path::PathBuf,
+}
+
+/// The environment variable by which the user sets [`kept_limit`].
+pub const KEPT_LIMIT: &str = "MR_BUILDS_LIMIT";
+
+/// The size limit, in bytes, of the builds an API keeps on disk: what the user set in
+/// [`KEPT_LIMIT`] (a number of bytes, or of `kB`, `MB` or `GB`), by default 4 GB.
+pub fn kept_limit() -> Result<u64, String> {
+    let Some(set) = std::env::var_os(KEPT_LIMIT) else {
+        return Ok(4_000_000_000);
+    };
+    let text = set.to_string_lossy();
+    let (number, unit) = [("kB", 1_000), ("MB", 1_000_000), ("GB", 1_000_000_000)]
+        .iter()
+        .find_map(|&(suffix, unit)| Some((text.strip_suffix(suffix)?, unit)))
+        .unwrap_or((&text, 1));
+    number
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or(format!("{KEPT_LIMIT} is `{text}`: not a number of bytes, kB, MB or GB"))
 }
 
 /// What one run of a function covers, for a back end that runs it.
@@ -212,6 +259,9 @@ pub struct Plan {
     /// calling the writer's function at the reader's own index, compiled in, instead of
     /// reading it stored. Decided by the system's general rule (see [`crate::Options`]).
     pub inline: HashSet<(usize, usize, usize)>,
+    /// Whether builds are made for the machine they run on, with its own instruction set,
+    /// where an API chooses one ([`crate::Options::for_machine`]).
+    pub for_machine: bool,
 }
 
 impl Plan {

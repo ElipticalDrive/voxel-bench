@@ -6,10 +6,13 @@
 //! whose std this process runs) into a library linked against the very `mr_core` and `mr_parts`
 //! libraries the process has loaded, then loaded into it. Built once per source and cached
 //! next to those libraries (`mr-builds/`, a directory per key of the toolchain), keyed by the
-//! source, rustc's version and the libraries' contents; the key is built in and checked on
-//! loading, and a build is refused once a library the process runs was replaced on disk. The
-//! first build of a process removes the builds of other libraries, which nothing that may still
-//! build can load: the cache holds one build per source the libraries on disk were asked for.
+//! source, rustc's version, the libraries' contents and, for a build for the machine
+//! ([`Plan::for_machine`]: compiled with `-C target-cpu=native`), what that names here; the key
+//! is built in and checked on loading, and a build is refused once a library the process runs
+//! was replaced on disk. The first build of a process removes the builds of other libraries,
+//! which nothing that may still build can load. The builds kept stay under the user's size
+//! limit (`mr_core::kept_limit`): adding one removes the least recently used, never one this
+//! process has loaded.
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
 //! `module_path!()`, each name a `pub` `#[inline]` function there; `#[inline]` lets the build
@@ -37,10 +40,11 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Bind, Built, Combine, Domain, DynNode, Group, Invalid, Io, Need, Out, Plan, Reach,
-    Read, Write,
+    Access, ApiDecl, ApiFacts, Backend, Bind, Built, Cache, Combine, Domain, DynNode, Group, Invalid, Io, Kept, Need,
+    Out, Plan, Reach, Read, Write, kept_limit,
 };
 
 struct Scalar;
@@ -350,16 +354,23 @@ fn crate_dirs(profile: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// The one library of this process whose file name starts with `prefix`.
+fn one(prefix: &str) -> Result<Lib, String> {
+    let found = loaded(prefix);
+    match &found[..] {
+        [(path, inode)] => Ok(Lib { path: path.clone(), inode: *inode }),
+        _ => Err(format!("cannot tell which `{prefix}*` library this process runs (found {found:?})")),
+    }
+}
+
+/// The directory builds against the library of parts at `parts` are cached under.
+fn builds_root(parts: &Path) -> PathBuf {
+    parts.parent().expect("a file").join("mr-builds")
+}
+
 fn toolchain() -> Result<&'static Toolchain, String> {
     static T: OnceLock<Result<Toolchain, String>> = OnceLock::new();
     T.get_or_init(|| {
-        let one = |prefix: &str| {
-            let found = loaded(prefix);
-            match &found[..] {
-                [(path, inode)] => Ok(Lib { path: path.clone(), inode: *inode }),
-                _ => Err(format!("cannot tell which `{prefix}*` library this process runs (found {found:?})")),
-            }
-        };
         // std lives in <sysroot>/lib/rustlib/<target>/lib.
         let std = one("libstd-")?;
         let sysroot = std.path.ancestors().nth(5).ok_or("std is not in a sysroot")?;
@@ -383,6 +394,85 @@ fn toolchain() -> Result<&'static Toolchain, String> {
     })
     .as_ref()
     .map_err(Clone::clone)
+}
+
+/// What a build for this machine is made for, as `rustc` says: the processor it takes
+/// `native` for and the target features that gives. Part of such a build's key, so a cache
+/// carried to another machine is not used there.
+fn machine(rustc: &Path) -> Result<&'static [u8], String> {
+    static M: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
+    M.get_or_init(|| {
+        let out = std::process::Command::new(rustc)
+            .args(["-C", "target-cpu=native", "--print", "cfg", "--print", "target-cpus"])
+            .output()
+            .map_err(|e| format!("running {}: {e}", rustc.display()))?;
+        match out.status.success() {
+            true => Ok(out.stdout),
+            false => Err(format!("rustc cannot tell this machine: {}", String::from_utf8_lossy(&out.stderr))),
+        }
+    })
+    .as_deref()
+    .map_err(Clone::clone)
+}
+
+/// A finished build in the cache: its file, size and when it was last asked for.
+struct Cached {
+    path: PathBuf,
+    bytes: u64,
+    used: SystemTime,
+}
+
+/// The finished builds under the cache `root` (in its directories, one per toolchain key).
+fn cached(root: &Path) -> Vec<Cached> {
+    let read = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    read(root)
+        .iter()
+        .flat_map(|d| if d.is_dir() { read(d) } else { vec![d.clone()] })
+        .filter(|p| p.extension().is_some_and(|x| x == "so"))
+        .filter_map(|path| {
+            let m = std::fs::metadata(&path).ok()?;
+            Some(Cached { bytes: m.len(), used: m.modified().ok()?, path })
+        })
+        .collect()
+}
+
+/// Marks the build at `lib` as used now (its modification time, which orders removal). One
+/// that cannot be marked keeps its place.
+fn touch(lib: &Path) {
+    let _ = std::fs::File::options().append(true).open(lib).and_then(|f| f.set_modified(SystemTime::now()));
+}
+
+/// Removes the least recently used builds under `root`, none of those in `keep`, until the
+/// rest take at most `limit` bytes. A file that cannot be removed stays.
+fn trim(root: &Path, limit: u64, keep: &[&Path]) {
+    let mut all = cached(root);
+    let mut total: u64 = all.iter().map(|c| c.bytes).sum();
+    all.sort_by_key(|c| c.used);
+    for c in all {
+        if total <= limit {
+            break;
+        }
+        if !keep.contains(&c.path.as_path()) && std::fs::remove_file(&c.path).is_ok() {
+            total -= c.bytes;
+        }
+    }
+}
+
+/// The builds kept next to this process's library of parts.
+fn kept() -> Result<Kept, String> {
+    let at = builds_root(&one("libmr_parts.")?.path);
+    let all = cached(&at);
+    Ok(Kept { builds: all.len(), bytes: all.iter().map(|c| c.bytes).sum(), at })
+}
+
+/// Removes the cache with all it holds. A build being made in it at the same time fails,
+/// as shown by its program.
+fn clear() -> Result<Kept, String> {
+    let kept = kept()?;
+    match std::fs::remove_dir_all(&kept.at) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", kept.at.display())),
+        _ => Ok(kept),
+    }
 }
 
 /// How a build was found or made, for its cost as shown.
@@ -417,43 +507,64 @@ fn load(lib: &Path, key: u64) -> Result<Entry, String> {
     }
 }
 
-/// Builds `text` (or finds it built) and loads it. Builds are cached on disk under a key
-/// covering the source and everything else they depend on ([`Toolchain::key`]); the key is
+/// Builds `text`, for this machine or for any of its architecture (or finds it built), and
+/// loads it. Builds are cached on disk under a key covering the source and everything else
+/// they depend on ([`Toolchain::key`], and [`machine`] for a build for this one); the key is
 /// built into the library and checked when it is loaded, so a cached file that is not the
 /// build asked for (another key under its name, a broken file) is never used: it is
 /// compiled again in its place.
-fn build_and_load(text: &str) -> Result<(Entry, Origin), String> {
-    static LOADED: Mutex<Option<HashMap<u64, Entry>>> = Mutex::new(None);
+fn build_and_load(text: &str, for_machine: bool) -> Result<(Entry, Origin), String> {
+    /// The builds this process has loaded, by key, each with its file in the cache.
+    static LOADED: Mutex<Option<HashMap<u64, (Entry, PathBuf)>>> = Mutex::new(None);
     let t = toolchain()?;
     let mut h = DefaultHasher::new();
     t.key.hash(&mut h);
     text.hash(&mut h);
+    for_machine.hash(&mut h);
+    if for_machine {
+        machine(&t.rustc)?.hash(&mut h);
+    }
     let key = h.finish();
-    if let Some(e) = LOADED.lock().unwrap().get_or_insert_default().get(&key) {
+    if let Some((e, lib)) = LOADED.lock().unwrap().get_or_insert_default().get(&key) {
+        touch(lib);
         return Ok((*e, Origin::Loaded));
     }
     t.core.unchanged()?;
     t.parts.unchanged()?;
-    let root = t.parts.path.parent().expect("a file").join("mr-builds");
+    let root = builds_root(&t.parts.path);
     let dir = root.join(format!("{:016x}", t.key));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     static PRUNED: std::sync::Once = std::sync::Once::new();
     PRUNED.call_once(|| prune(&root, &dir));
     let lib = dir.join(format!("mr_built_{key:016x}.so"));
-    let cached = match lib.is_file() {
-        true => Some(load(&lib, key)),
-        false => None,
-    };
-    let (entry, origin) = match cached {
-        Some(Ok(entry)) => (entry, Origin::Disk(lib)),
-        not => {
-            let why = not.map(|r| r.map(|_| ()).expect_err("not loaded"));
-            compile(t, text, &dir, &lib, key)?;
-            (load(&lib, key)?, Origin::Compiled(lib, why))
+    let why = {
+        // Held from loading to recording it, so no build added meanwhile removes the file.
+        let mut loaded = LOADED.lock().unwrap();
+        match lib.is_file().then(|| load(&lib, key)) {
+            Some(Ok(entry)) => {
+                loaded.get_or_insert_default().insert(key, (entry, lib.clone()));
+                touch(&lib);
+                return Ok((entry, Origin::Disk(lib)));
+            }
+            not => not.and_then(Result::err),
         }
     };
-    LOADED.lock().unwrap().get_or_insert_default().insert(key, entry);
-    Ok((entry, origin))
+    let limit = kept_limit()?;
+    let made = compile(t, text, for_machine, &dir, key)?;
+    let mut loaded = LOADED.lock().unwrap();
+    let loaded = loaded.get_or_insert_default();
+    // Loaded before it takes its place, so a build in the cache is one that loads.
+    let entry = load(&made, key).and_then(|entry| {
+        std::fs::rename(&made, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+        Ok(entry)
+    });
+    let entry = entry.inspect_err(|_| {
+        let _ = std::fs::remove_file(&made);
+    })?;
+    loaded.insert(key, (entry, lib.clone()));
+    let keep: Vec<&Path> = loaded.values().map(|(_, p)| p.as_path()).collect();
+    trim(&root, limit, &keep);
+    Ok((entry, Origin::Compiled(lib, why)))
 }
 
 /// Removes from the cache `root` everything but `kept`, the builds of this process's
@@ -470,9 +581,10 @@ fn prune(root: &Path, kept: &Path) {
     }
 }
 
-/// Compiles `text` into `lib`, exporting `key` (through a file of its own, renamed into place
-/// when done, so builds running at once never see each other's halves).
-fn compile(t: &Toolchain, text: &str, dir: &Path, lib: &Path, key: u64) -> Result<(), String> {
+/// Compiles `text` into a library in `dir` exporting `key`, and returns it: a file of its
+/// own, to be renamed into place when done, so builds running at once never see each other's
+/// halves.
+fn compile(t: &Toolchain, text: &str, for_machine: bool, dir: &Path, key: u64) -> Result<PathBuf, String> {
     let tag = format!("{key:016x}.{}.{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], "");
     let src = dir.join(format!("mr_built_{tag}.rs"));
     let tmp = dir.join(format!("mr_built_{tag}.so.part"));
@@ -481,6 +593,9 @@ fn compile(t: &Toolchain, text: &str, dir: &Path, lib: &Path, key: u64) -> Resul
     let mut cmd = std::process::Command::new(&t.rustc);
     cmd.args(["--edition", "2024", "--crate-type", "cdylib", "--crate-name", "mr_built", "-C", "opt-level=3"])
         .args(["-C", "prefer-dynamic", "-C", "debuginfo=0", "-A", "non_upper_case_globals"]);
+    if for_machine {
+        cmd.args(["-C", "target-cpu=native"]);
+    }
     for d in &t.deps {
         cmd.arg("-L").arg(format!("dependency={}", d.display()));
     }
@@ -499,7 +614,7 @@ fn compile(t: &Toolchain, text: &str, dir: &Path, lib: &Path, key: u64) -> Resul
         let head: String = err.lines().take(30).collect::<Vec<_>>().join("\n");
         return Err(format!("rustc failed on the build:\n{head}\n--- source ---\n{text}"));
     }
-    std::fs::rename(&tmp, lib).map_err(|e| format!("{}: {e}", lib.display()))
+    Ok(tmp)
 }
 
 impl Backend for Scalar {
@@ -518,7 +633,7 @@ impl Backend for Scalar {
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         let fail = |reason: String| Invalid { at: plan.name(n, f), reason };
         let (text, binds) = source(plan, n, f).map_err(fail)?;
-        let (entry, origin) = build_and_load(&text).map_err(fail)?;
+        let (entry, origin) = build_and_load(&text, plan.for_machine).map_err(fail)?;
         Ok((Box::new(Loaded(entry, origin)), binds))
     }
     fn build_note(&self, built: &Built) -> String {
@@ -558,5 +673,6 @@ pub fn api() -> ApiDecl {
             }]
         },
         open: |_| Ok(Box::new(Scalar)),
+        cache: Cache::Kept { list: kept, clear },
     }
 }

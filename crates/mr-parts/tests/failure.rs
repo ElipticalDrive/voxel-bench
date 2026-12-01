@@ -389,7 +389,7 @@ fn with_api_wrapped(a: usize) -> mr_core::Library {
     let mut lib = mr_parts::library();
     let d = &lib.apis[a].1;
     *INNER.lock().unwrap() = Some(d.open);
-    lib.apis[a].1 = ApiDecl { facts: d.facts, reaches: d.reaches, open: injecting_open };
+    lib.apis[a].1 = ApiDecl { open: injecting_open, ..d.clone() };
     lib
 }
 

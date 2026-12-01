@@ -14,7 +14,9 @@ pub mod renderer;
 pub mod wire;
 pub mod worker;
 
-pub use backend::{ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode, Reach};
+pub use backend::{
+    ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, Plan, PlanNode, Reach, kept_limit,
+};
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, Failure, Invalid, Options, Program, SwapCheck, refuse};
 pub use graph::Graph;
 pub use image::Image;

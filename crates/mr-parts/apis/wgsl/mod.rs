@@ -80,7 +80,7 @@ use std::sync::Arc;
 
 use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Calls, Combine, Domain, Invalid, Out,
+    Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Out,
     Plan, Port, Reach, Read, Screen, Write,
 };
 
@@ -333,6 +333,7 @@ pub fn api() -> ApiDecl {
             }]
         },
         open: |_| Ok(Box::new(Wgsl(Gpu::get()?))),
+        cache: Cache::None("the GPU driver caches compiled code"),
     }
 }
 

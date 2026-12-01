@@ -3,7 +3,10 @@ mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use mr_core::{Builds, EdgeHow, Graph, Image, Isolated, Options, Program, Renderer, Screen, Worker, worker};
+use mr_core::{
+    Builds, Cache, EdgeHow, Graph, Image, Isolated, KEPT_LIMIT, Options, Program, Renderer, Screen, Worker, kept_limit,
+    worker,
+};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
@@ -22,6 +25,10 @@ const USAGE: &str = "usage:
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
+  multirenderer builds [clear]                 the builds each API keeps on disk, how many and
+                                               their size (clear: removes them); they are kept
+                                               under MR_BUILDS_LIMIT (bytes, or e.g. 500MB, 2GB;
+                                               default 4GB), least recently used removed first
   NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size)
   --unfused (anywhere)                         compile with fusion off
   --wait-builds (anywhere)                     build fused code before the first frame (default:
@@ -29,6 +36,9 @@ const USAGE: &str = "usage:
                                                `time` always waits for it before timing)
   --swap-checks=N (anywhere)                   frames on which fused code is compared with the
                                                unfused before it replaces it (default 1; 0: none)
+  --baseline-builds (anywhere)                 build for any machine of this architecture
+                                               (default: for this one, with its own instruction
+                                               set)
   --process (anywhere)                         run and fly: each graph in a worker process of its
                                                own instead of a thread (survives any crash there,
                                                an abort or a segfault too; costs the world made
@@ -58,6 +68,45 @@ fn isolated(path: &str) -> Result<Box<dyn Isolated>, String> {
     // The options and knobs given here, for the worker's compilation.
     command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process"));
     Ok(Box::new(Worker::start(path, command)))
+}
+
+/// Whether `--baseline-builds` was given.
+fn baseline_builds() -> bool {
+    std::env::args().any(|a| a == "--baseline-builds")
+}
+
+/// Lists what each API of the library keeps of its builds, removing them first if `clear`.
+fn kept_builds(clear: bool) -> Result<(), String> {
+    let limit = kept_limit()?;
+    let mut failed = vec![];
+    for (api, decl) in &mr_parts::library().apis {
+        let (list, remove) = match decl.cache {
+            Cache::None(why) => {
+                println!("{api}: keeps no builds ({why})");
+                continue;
+            }
+            Cache::Kept { list, clear } => (list, clear),
+        };
+        let say = |what: &str, k: mr_core::Kept| {
+            println!("{api}: {what} {} builds, {} bytes, in {}", k.builds, k.bytes, k.at.display());
+        };
+        let done = (|| {
+            if clear {
+                say("removed", remove()?);
+            }
+            say("keeps", list()?);
+            Ok::<_, String>(())
+        })();
+        if let Err(e) = done {
+            eprintln!("{api}: {e}");
+            failed.push(*api);
+        }
+    }
+    println!("size limit: {limit} bytes ({KEPT_LIMIT})");
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(format!("failed: {}", failed.join(", "))),
+    }
 }
 
 /// Whether `--wait-builds` was given.
@@ -130,6 +179,7 @@ fn compile(path: &str) -> Result<(Graph, Program), String> {
                 Builds::Background
             },
             swap_checks: swap_checks()?.unwrap_or(Options::default().swap_checks),
+            for_machine: !baseline_builds(),
         },
     )
     .map_err(|errs| {
@@ -229,6 +279,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("{:?} {}", p.kind, p.name);
             }
         }
+        Some("builds") if args.len() == 1 => kept_builds(false)?,
+        Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,
         Some("run") if args.len() >= 2 => {
             let (paths, rest) = graphs(&args[1..]);
             let s = screen(rest.first())?;

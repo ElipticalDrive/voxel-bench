@@ -16,7 +16,9 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
 - `graphs/`: renderers as graph files.
 - `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`, `compare`,
-  `time` and `fly` take graph files (`fly` opens a window to fly in).
+  `time` and `fly` take graph files (`fly` opens a window to fly in); `builds` lists the
+  builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
+  4 GB by default).
 
 ## Checking
 

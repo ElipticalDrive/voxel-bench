@@ -1,6 +1,6 @@
 //! A fixture API: added to a copy of the tree by the binding test, to show that adding an API
 //! touches only its own directory.
-use mr_core::{ApiDecl, ApiFacts, Backend, DynNode, Io, Reach};
+use mr_core::{ApiDecl, ApiFacts, Backend, Cache, DynNode, Io, Reach};
 
 struct Probe;
 
@@ -15,5 +15,6 @@ pub fn api() -> ApiDecl {
         facts: ApiFacts { native: true, allocates: true, fuses: false },
         reaches: || vec![Reach { device: "probe_device", host: false }],
         open: |_| Ok(Box::new(Probe)),
+        cache: Cache::None("it builds nothing"),
     }
 }
