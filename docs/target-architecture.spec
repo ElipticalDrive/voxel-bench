@@ -728,6 +728,8 @@ F2  o  must   all f: FeatureSet | keeps_supported(f)
 F2a o  accept "most likely no more features are added"       -- the set is in effect constant
 F2b o:11-30 is "animation of meshes, lighting integrated with meshes, transparent meshes, transparent voxels (conducting some amount of light), the emulation of refraction, and every other particular lighting effect are each a feature"
 F2c o:11-30 may all f: Feature | "f is supported by nodes of its own or within nodes"
+F2d o:12-01 is "bloom, the emulation of light's interaction with fluids (haze and fog, the cyan tint under water) and every other interaction of light with a surface are each a feature"
+F2e o:12-01 must "while the foundation is built: the mechanism of features (lighting first) and one mesh path; the other features arrive in scaling as additions of features, except a feature whose later addition would leave technical debt avoidable only by supporting it now, which is supported now"
 F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its devices and node configuration
 F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
 F3b o  must   all x | "x is a report" => names(x, left_out(x))

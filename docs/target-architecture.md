@@ -649,7 +649,13 @@ is checked at compile time.
 - Animation of meshes, lighting integrated with meshes, transparent meshes and transparent
   voxels (transparent: conducting some amount of light, not necessarily all), the emulation
   of refraction, and every other particular lighting effect are each a feature (owner,
-  2026-11-30).
+  2026-11-30). So are bloom, the emulation of light's interaction with fluids (haze and fog,
+  the cyan tint under water) and every other interaction of light with a surface (owner,
+  2026-12-01).
+- While the foundation is built, the mechanism of features is built and proven (lighting
+  first) with one mesh path; the other features arrive in scaling, as additions of features.
+  The exception is a feature whose later addition would leave technical debt: where the debt
+  can only be avoided by supporting it now, it is supported now (owner, 2026-12-01).
 - A feature is supported either by nodes of its own or within nodes (owner, 2026-11-30).
 - What a pipeline supports is declared for that graph, including its devices and node
   configuration. It is never asked for what it lacks, and reports name what was left out.
