@@ -5,7 +5,12 @@
 //! type's own measure ([`Compared`]): how many elements are equal and the others' kinds of
 //! difference, never pass or fail. Nothing inside either graph is looked at. The check can be
 //! turned off (no reference given): then the reference is neither compiled nor run.
-use mr_core::{Failure, Graph, Options, Program, check::Compared, compile::Output};
+//!
+//! A pipeline run where its program is out of reach (a renderer isolated by a thread or a
+//! worker process, several side by side, the one flown) is checked the same way from where it
+//! is asked for frames: the reference runs there, given the values the renderer is given, and
+//! compares the outputs the renderer hands back ([`Check::beside`], [`side_by_side`]).
+use mr_core::{Failure, Graph, InputValue, Isolated, Options, Program, check::Compared, compile::Output};
 
 use crate::Fed;
 
@@ -26,6 +31,9 @@ pub struct Check {
     pub frames: usize,
     /// Why the reference's last frame failed, if it did (that frame not compared).
     pub failed: Option<String>,
+    /// Whether the pipeline's outputs are known to be the reference's (else they are looked
+    /// at in the first frame compared).
+    outputs_known: bool,
 }
 
 /// How the ends of `pipeline` differ from those of `reference` (both compiled): each input the
@@ -33,10 +41,16 @@ pub struct Check {
 /// reads that the pipeline does not (it would not be fed the same), and each output of the
 /// pipeline the reference lacks with the same type. Empty: the same boundary.
 pub fn boundary(pipeline: &Program, reference: &Program) -> Vec<String> {
-    let (pi, ri) = (pipeline.inputs(), reference.inputs());
-    let (po, ro) = (pipeline.outputs(), reference.outputs());
+    let mut said = inputs_differ(&pipeline.inputs(), reference);
+    said.extend(outputs_differ(&pipeline.outputs(), reference));
+    said
+}
+
+/// [`boundary`] of the inputs `pi` (name, type) a pipeline reads.
+fn inputs_differ(pi: &[(String, String)], reference: &Program) -> Vec<String> {
+    let ri = reference.inputs();
     let mut said = vec![];
-    for (n, t) in &pi {
+    for (n, t) in pi {
         if !ri.contains(&(n.clone(), t.clone())) {
             said.push(format!("the reference has no input node `{n} : {t}`"));
         }
@@ -46,12 +60,16 @@ pub fn boundary(pipeline: &Program, reference: &Program) -> Vec<String> {
             said.push(format!("the reference reads input node `{n} : {t}`, the pipeline does not"));
         }
     }
-    for (n, t) in &po {
-        if !ro.contains(&(n.clone(), t.clone())) {
-            said.push(format!("the reference has no output node `{n} : {t}`"));
-        }
-    }
     said
+}
+
+/// [`boundary`] of the outputs `po` (name, type) a pipeline gives.
+fn outputs_differ(po: &[(String, String)], reference: &Program) -> Vec<String> {
+    let ro = reference.outputs();
+    po.iter()
+        .filter(|o| !ro.contains(o))
+        .map(|(n, t)| format!("the reference has no output node `{n} : {t}`"))
+        .collect()
 }
 
 impl Checked {
@@ -103,14 +121,16 @@ impl Checked {
         }
         let ours = self.pipeline.program.frame()?;
         if let Some(c) = &mut self.check {
-            c.compare(&ours);
+            c.compare(vec![], &ours).expect("the outputs were looked at when made");
         }
         Ok(ours)
     }
 }
 
 impl Check {
-    fn new(pipeline: &Program, graph: &Graph, reference: &Graph) -> Result<Check, String> {
+    /// The reference compiled for a pipeline of `graph`: unfused with the real library, each of
+    /// its input nodes given the value `graph` gives the input node of the same name and type.
+    fn reference(graph: &Graph, reference: &Graph) -> Result<Program, String> {
         let mut reference = reference.clone();
         for i in &mut reference.inputs {
             if let Some(p) = graph.inputs.iter().find(|p| p.name == i.name && p.ty == i.ty) {
@@ -118,18 +138,57 @@ impl Check {
             }
         }
         let options = Options { fuse: false, ..Options::default() };
-        let reference = Program::compile_with(&reference, &crate::library(), options).map_err(|errs| {
+        Program::compile_with(&reference, &crate::library(), options).map_err(|errs| {
             let errs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
             format!("the reference graph is invalid: {}", errs.join("; "))
-        })?;
+        })
+    }
+
+    fn new(pipeline: &Program, graph: &Graph, reference: &Graph) -> Result<Check, String> {
+        let reference = Check::reference(graph, reference)?;
         let differ = boundary(pipeline, &reference);
         if !differ.is_empty() {
             return Err(format!("not checked: {}", differ.join("; ")));
         }
-        Ok(Check { reference, compared: vec![], frames: 0, failed: None })
+        Ok(Check { reference, compared: vec![], frames: 0, failed: None, outputs_known: true })
     }
 
-    fn compare(&mut self, ours: &[Output]) {
+    /// The check of a pipeline compiled from `graph` where its program is out of reach (a
+    /// renderer isolated by a thread or a worker process): its inputs are the input nodes
+    /// `graph` declares, its outputs those its first frame compared gives ([`Check::compare`]).
+    /// Why not, when the reference does not compile or reads other inputs.
+    pub fn beside(graph: &Graph, reference: &Graph) -> Result<Check, String> {
+        let reference = Check::reference(graph, reference)?;
+        let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        let differ = inputs_differ(&inputs, &reference);
+        if !differ.is_empty() {
+            return Err(format!("not checked: {}", differ.join("; ")));
+        }
+        Ok(Check { reference, compared: vec![], frames: 0, failed: None, outputs_known: false })
+    }
+
+    /// Compares the outputs `ours` of one frame of the pipeline with the reference's frame,
+    /// the reference given first the input values `given` (those the pipeline was given for
+    /// that frame beyond what it was given before; one the reference has not is passed over).
+    /// Not checked, saying why, when the outputs of the first frame compared are not the
+    /// reference's (the check is then of no use).
+    pub fn compare(&mut self, given: Vec<InputValue>, ours: &[Output]) -> Result<(), String> {
+        if !self.outputs_known {
+            let po: Vec<(String, String)> = ours.iter().map(|o| (o.name.clone(), o.ty.clone())).collect();
+            let differ = outputs_differ(&po, &self.reference);
+            if !differ.is_empty() {
+                return Err(format!("not checked: {}", differ.join("; ")));
+            }
+            self.outputs_known = true;
+        }
+        for (name, words) in given {
+            let _ = self.reference.set_input(&name, words);
+        }
+        self.compare_frame(ours);
+        Ok(())
+    }
+
+    fn compare_frame(&mut self, ours: &[Output]) {
         let theirs = match self.reference.frame() {
             Ok(t) => t,
             Err(f) => {
@@ -160,4 +219,32 @@ impl Check {
         }
         lines.join("\n")
     }
+}
+
+/// What [`side_by_side`] gives of one renderer: its frame's outputs or why it failed, and,
+/// when the check is on, the check (or why it was not made).
+pub struct Shown {
+    pub outputs: Result<Vec<Output>, Failure>,
+    pub check: Option<Result<Check, String>>,
+}
+
+/// One frame of each renderer (isolated by a thread or a worker process), each given its input
+/// values: every frame asked for before any is waited for. When `reference` is given, each
+/// renderer's frame is checked against it here, the reference compiled for that renderer's
+/// graph ([`Check::beside`]) and given the same values: one check per renderer, in the order
+/// given. A renderer that failed is not checked.
+pub fn side_by_side(renderers: &[(&dyn Isolated, &Graph, Vec<InputValue>)], reference: Option<&Graph>) -> Vec<Shown> {
+    let replies: Vec<_> = renderers.iter().map(|(r, _, inputs)| r.shoot_with(vec![], inputs.clone(), true)).collect();
+    renderers
+        .iter()
+        .zip(replies)
+        .map(|((_, graph, inputs), reply)| {
+            let outputs = reply.wait().and_then(|shot| shot.outputs);
+            let check = match (&outputs, reference) {
+                (Ok(ours), Some(r)) => Some(Check::beside(graph, r).and_then(|mut c| c.compare(inputs.clone(), ours).map(|()| c))),
+                _ => None,
+            };
+            Shown { outputs, check }
+        })
+        .collect()
 }

@@ -13,7 +13,10 @@
 //! worker process ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
 //! when its output is, the others going on. A failed one is asked nothing more until a key
-//! restarts it (compiled anew, the knobs set again); nothing restarts by itself.
+//! restarts it (compiled anew, the knobs set again); nothing restarts by itself. Unless the
+//! check is off, each renderer's first frame after it was compiled, at the start and after a
+//! restart, is checked against the reference renderer ([`mr_parts::pipeline::side_by_side`]);
+//! no other frame is.
 use std::{
     collections::HashSet,
     num::NonZeroU32,
@@ -21,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, Isolated, Library, Reply, Shot, compile::Output, input};
+use mr_core::{Failure, Graph, InputValue, Isolated, Library, Reply, Shot, compile::Output, input};
 use mr_parts::{Dimensions, Feeder, Viewpoint, image::Image};
 use winit::{
     application::ApplicationHandler,
@@ -103,6 +106,8 @@ impl Pose {
 /// given.
 struct View {
     renderer: Box<dyn Isolated>,
+    /// Its graph, as its program was compiled from it (the input fields given set).
+    graph: Graph,
     input: String,
     steer: Viewpoint,
     /// The inputs given the frame's size.
@@ -146,6 +151,18 @@ impl View {
             .collect()
     }
 
+    /// The input values of its next frame at the pose `look` and the frame's size `size`, the
+    /// worlds' next values among them.
+    fn inputs(&mut self, (eye, target): ([f64; 3], [f64; 3]), size: Option<[u32; 2]>) -> Result<Vec<InputValue>, String> {
+        let mut fields = vec![(self.input.clone(), self.steer.set(eye, target))];
+        if let Some(size) = size {
+            fields.extend(self.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
+        }
+        let mut inputs = self.given(fields)?;
+        inputs.extend(self.feeder.values());
+        Ok(inputs)
+    }
+
     /// Says the renderer failed, why, and how to restart it.
     fn fail(&mut self, why: &Failure) {
         let said = format!("{}: failed: {why} {RESTART}", self.renderer.name());
@@ -176,6 +193,40 @@ struct Viewer {
     caps: (Vec<Option<f64>>, usize, Option<f64>),
     /// When to close by itself (`MR_FLY_SECONDS`, for checks).
     close_at: Option<Instant>,
+    /// The reference renderer each renderer's first frame is checked against; `None`: off.
+    reference: Option<Graph>,
+}
+
+/// One frame of each of `views` (renderers just compiled) at the pose `look` and the frame's
+/// size `size`, checked against the reference renderer `reference`: each check said under its
+/// renderer's name, the frame kept as the view's outputs (or its failure shown).
+fn check(views: &mut [&mut View], look: ([f64; 3], [f64; 3]), size: Option<[u32; 2]>, reference: &Graph) {
+    let mut asked = vec![];
+    for v in views.iter_mut() {
+        match v.inputs(look, size) {
+            Ok(inputs) => asked.push(inputs),
+            Err(e) => {
+                v.error = Some(e);
+                asked.push(vec![]);
+            }
+        }
+    }
+    let renderers: Vec<_> = views.iter().zip(asked).map(|(v, inputs)| (&*v.renderer, &v.graph, inputs)).collect();
+    let shown = mr_parts::pipeline::side_by_side(&renderers, Some(reference));
+    for (view, shown) in views.iter_mut().zip(shown) {
+        if let Some(c) = &shown.check {
+            crate::report(view.renderer.name(), c);
+        }
+        match shown.outputs {
+            Ok(mut outputs) => {
+                if let Some(only) = &view.only {
+                    outputs.retain(|o| only.contains(&o.name));
+                }
+                view.outputs = outputs;
+            }
+            Err(f) => view.fail(&f),
+        }
+    }
 }
 
 impl Viewer {
@@ -255,6 +306,9 @@ impl Viewer {
                             eprintln!("{}: {r}", view.renderer.name());
                         }
                         view.error = refused.last().cloned();
+                        if let Some(reference) = &self.reference {
+                            check(&mut [&mut *view], (eye, target), size, reference);
+                        }
                     }
                     Err(f) => view.fail(&f),
                 }
@@ -282,15 +336,8 @@ impl Viewer {
             }
             if view.asked.is_none() && view.restarting.is_none() && !view.failed && view.pace.due() {
                 view.pace.asked();
-                let mut fields = vec![(view.input.clone(), view.steer.set(eye, target))];
-                if let Some(size) = size {
-                    fields.extend(view.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
-                }
-                let inputs = match view.given(fields) {
-                    Ok(mut inputs) => {
-                        inputs.extend(view.feeder.values());
-                        inputs
-                    }
+                let inputs = match view.inputs((eye, target), size) {
+                    Ok(inputs) => inputs,
                     Err(e) => {
                         view.error = Some(e);
                         continue;
@@ -493,8 +540,17 @@ impl ApplicationHandler for Viewer {
 /// Opens a window flying each graph's renderer at frames of `size` (each graph's own when
 /// `None`) until the window is resized, then of the window's size, flying input `fly` or each
 /// graph's only steered input, showing of each graph the outputs `only` names for it (`None`:
-/// every output); returns when it is closed.
-pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]>, fly: Option<&str>, only: Option<Vec<Vec<String>>>) -> Result<(), String> {
+/// every output); returns when it is closed. With `reference` (the check on), each renderer's
+/// first frame after it is compiled is checked against it ([`check`]): at the start when
+/// `compiled` (the renderers were not asked for a frame yet), and after every restart.
+pub fn fly(
+    flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>,
+    size: Option<[u32; 2]>,
+    fly: Option<&str>,
+    only: Option<Vec<Vec<String>>>,
+    reference: Option<Graph>,
+    compiled: bool,
+) -> Result<(), String> {
     let mut only = only.map(Vec::into_iter);
     let lib = mr_parts::library();
     let (cap, want) = crate::paced::rates()?;
@@ -516,6 +572,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]
         let pace = crate::paced::Live::new(renderer.name(), size, cap, want)?;
         views.push(View {
             renderer,
+            graph,
             input,
             steer,
             sizes: mr_parts::dimensioned(&inputs),
@@ -540,6 +597,10 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]
             view.fail(&f);
         }
     }
+    if let (Some(reference), true) = (&reference, compiled) {
+        let mut made: Vec<&mut View> = views.iter_mut().filter(|v| !v.failed).collect();
+        check(&mut made, pose.look(), size, reference);
+    }
     if views.iter().all(|v| v.failed) {
         return Err("no graph could be flown".into());
     }
@@ -563,6 +624,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]
             .ok()
             .and_then(|s| s.parse().ok())
             .map(|s| now + Duration::from_secs_f64(s)),
+        reference,
     };
     event_loop.run_app(&mut viewer).map_err(|e| e.to_string())?;
     let secs = now.elapsed().as_secs_f64();
