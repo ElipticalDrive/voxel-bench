@@ -284,6 +284,12 @@ pub trait Backend: Send + Sync {
         let _ = built;
         "built".into()
     }
+    /// The size of what `built` is, in bytes as the API counts them (a library on disk, a
+    /// shader's source), where it says; `None` by default.
+    fn build_size(&self, built: &Built) -> Option<u64> {
+        let _ = built;
+        None
+    }
     /// Whether code it builds holds node `n`'s knob values (so a knob change rebuilds it).
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
         let _ = (plan, n);

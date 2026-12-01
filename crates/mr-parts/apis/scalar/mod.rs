@@ -550,8 +550,8 @@ fn clear() -> Result<Kept, String> {
 /// How a build was found or made, for its cost as shown.
 #[derive(Clone)]
 enum Origin {
-    /// Already loaded in this process.
-    Loaded,
+    /// Already loaded in this process (from this file).
+    Loaded(PathBuf),
     /// Loaded from the cache on disk.
     Disk(PathBuf),
     /// Compiled now (`.1`: why the file cached under its key was not used, if one was there).
@@ -598,7 +598,7 @@ fn build_and_load(text: &str, for_machine: bool, of: &str, caches: &[Cache]) -> 
     let key = h.finish();
     if let Some((e, lib)) = LOADED.lock().unwrap().get_or_insert_default().get(&key) {
         touch(lib);
-        return Ok((*e, Origin::Loaded));
+        return Ok((*e, Origin::Loaded(lib.clone())));
     }
     t.core.unchanged()?;
     t.parts.unchanged()?;
@@ -718,13 +718,18 @@ impl Backend for Scalar {
     fn build_note(&self, built: &Built) -> String {
         let Loaded(_, origin) = built.downcast_ref().expect("built by this back end");
         match origin {
-            Origin::Loaded => "already loaded in this process".into(),
+            Origin::Loaded(_) => "already loaded in this process".into(),
             Origin::Disk(lib) => format!("loaded from the cache ({})", lib.display()),
             Origin::Compiled(lib, None) => format!("compiled by rustc ({})", lib.display()),
             Origin::Compiled(lib, Some(why)) => {
                 format!("compiled by rustc ({}), the file cached under its key unusable: {why}", lib.display())
             }
         }
+    }
+    fn build_size(&self, built: &Built) -> Option<u64> {
+        let Loaded(_, origin) = built.downcast_ref().expect("built by this back end");
+        let (Origin::Loaded(lib) | Origin::Disk(lib) | Origin::Compiled(lib, _)) = origin;
+        std::fs::metadata(lib).ok().map(|m| m.len())
     }
     fn bakes_knobs(&self, _: &Plan, _: usize) -> bool {
         // Knobs live in the node objects the build is called with.

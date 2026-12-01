@@ -131,6 +131,8 @@ struct Shader {
     /// The binding of the words counts are read from (`sys_lens`), which the back end fills,
     /// and per word the binding whose elements it counts and their words each.
     lens: Option<(usize, Vec<(usize, usize)>)>,
+    /// The bytes of its WGSL source.
+    bytes: u64,
 }
 
 /// The bindings of a scatter: the output grid (with its element's words) and, with nearest
@@ -207,7 +209,8 @@ impl Backend for Wgsl {
         let pipeline = pipeline.map_err(|e| {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
         })?;
-        Ok((Box::new(Shader { pipeline, scatters, pass, raster, lens }), binds))
+        let bytes = src.len() as u64;
+        Ok((Box::new(Shader { pipeline, scatters, pass, raster, lens, bytes }), binds))
     }
 
     fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
@@ -218,6 +221,10 @@ impl Backend for Wgsl {
         // Not cached here: knob values baked into shaders would grow a cache with every value
         // flown; drivers keep compiled shaders in caches of their own.
         "shader and pipeline made by wgpu and the driver".into()
+    }
+
+    fn build_size(&self, built: &Built) -> Option<u64> {
+        built.downcast_ref::<Shader>().map(|s| s.bytes)
     }
 
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {

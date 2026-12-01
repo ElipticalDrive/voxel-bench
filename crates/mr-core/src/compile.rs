@@ -463,6 +463,8 @@ pub struct BuildCost {
     /// What making it took, as its back end says (compiled, found in a cache), or why it
     /// failed.
     pub how: Result<String, String>,
+    /// The size of what it made, as its back end counts it, where it says.
+    pub bytes: Option<u64>,
 }
 
 /// When a build was made.
@@ -506,12 +508,14 @@ fn build_timed(
         Ok((built, _)) => Ok(backend.build_note(built)),
         Err(e) => Err(e.reason.clone()),
     };
+    let bytes = made.as_ref().ok().and_then(|(built, _)| backend.build_size(built));
     let cost = BuildCost {
         function: plan.name(n, f),
         api,
         when,
         seconds,
         how,
+        bytes,
     };
     (made, cost)
 }
@@ -1963,6 +1967,16 @@ impl Program {
             }
         }
         names
+    }
+
+    /// Where each node runs: its id and its engines (`API on DEVICE`, several when split).
+    pub fn placement(&self) -> Vec<(String, Vec<String>)> {
+        self.plan
+            .nodes
+            .iter()
+            .zip(&self.exec)
+            .map(|(n, e)| (n.id.clone(), e.iter().map(|&e| format!("{} on {}", self.engines[e].api, self.engines[e].device)).collect()))
+            .collect()
     }
 
     /// Makes one frame and gives every output ([`Output`]), or why the frame failed.

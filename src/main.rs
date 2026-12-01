@@ -41,7 +41,16 @@ const USAGE: &str = "usage:
   multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best;
                                                what each build cost; with --want=FPS the run judged
                                                against that rate (one frame every period): speed,
-                                               timing and consistency, per circumstance
+                                               timing and consistency, per circumstance;
+                                               --judge: frame time and each build's time and size
+                                               judged against the record of speed (slower, same,
+                                               faster beyond the recorded samples' spread, or no
+                                               record), like with like only (graph text, knobs,
+                                               sizes, devices, placement, machine, options);
+                                               --record: judged, then recorded unless slower
+                                               (records/perf/speed.txt, not committed; the
+                                               directory MR_PERF_RECORDS; a spread needs
+                                               MR_SPEED_LEAST_SAMPLES samples, default 5)
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
@@ -714,7 +723,7 @@ fn run(args: &[String]) -> Result<(), String> {
             program.finish_builds();
             failures(&program);
             let mut waits = 0;
-            paced::time(&args[1], size(args.get(2))?, frames(args.get(3))?, || {
+            let (times, circumstance) = paced::time(&args[1], size(args.get(2))?, frames(args.get(3))?, || {
                 program.frame().map_err(|f| format!("{}: {f}", args[1]))?;
                 waits = program.waits();
                 Ok(())
@@ -736,6 +745,27 @@ fn run(args: &[String]) -> Result<(), String> {
                         println!("  fused {} not compared before the swap: {why}", c.function)
                     }
                 }
+            }
+            if let Some(record) = paced::judging() {
+                let options = [
+                    if unfused() { "unfused" } else { "fused" },
+                    if baseline_builds() { "baseline builds" } else { "builds for this machine" },
+                    if gates_async() { "gates async" } else { "gates as written" },
+                    if cfg!(debug_assertions) { "debug assertions on" } else { "debug assertions off" },
+                ];
+                let measured = paced::Measured {
+                    path: &args[1],
+                    text: &read(&args[1])?,
+                    knobs: std::env::args().skip(1).filter(|a| a.contains('=') && !a.starts_with("--")).collect(),
+                    size: size(args.get(2))?,
+                    devices: program.device_names(),
+                    placement: program.placement(),
+                    circumstance,
+                    options: options.join(", "),
+                    times,
+                    builds: program.builds(),
+                };
+                paced::judge(paced::entries(&measured), record)?;
             }
         }
         Some("yardstick") if args.len() >= 2 => {
