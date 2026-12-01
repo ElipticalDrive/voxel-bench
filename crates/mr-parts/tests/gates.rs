@@ -243,6 +243,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let edge = shown(&g.edges[k]);
     let mut sync = g.clone();
     sync.edges[k].asynchronous = false;
+    sync.edges[k].knobs.clear();
     let mut plain = compile(&sync, &lib).unwrap().unwrap();
     let plain: Vec<Vec<Image>> = (0..4).map(|_| shot(&mut plain)).collect();
     let mut late = sync.clone();
@@ -428,7 +429,8 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
 fn gates_are_written_on_edges() {
     let text = fs::read_to_string(format!("{GRAPHS}/spine-async.graph")).unwrap();
     let line = text.lines().find(|l| l.contains(" async")).unwrap();
-    let with = text.replace(line, &format!("{line} waiting=2 gate latency=5 gate bandwidth=3 piece=500"));
+    let bare = line.split(" waiting=").next().unwrap();
+    let with = text.replace(line, &format!("{bare} waiting=2 gate latency=5 gate bandwidth=3 piece=500"));
     let g = Graph::parse(&with).unwrap();
     let e = g.edges.iter().find(|e| e.asynchronous).unwrap();
     assert_eq!(e.knobs, [("waiting".to_string(), 2.0)]);
@@ -452,7 +454,7 @@ fn gates_are_written_on_edges() {
         ("gate loss=1 resend=1", "never delivers"),
         ("fuse gate", "a gated edge is never fused"),
     ] {
-        let g = Graph::parse(&text.replace(" async", &format!(" {bad}"))).unwrap();
+        let g = Graph::parse(&text.replace(" async waiting=inf", &format!(" {bad}"))).unwrap();
         let e = Program::compile_with(&g, &lib, options()).map(Fed::new).err().unwrap();
         assert!(e.iter().any(|e| e.reason.contains(why)), "{bad}: {e:?}");
     }

@@ -1089,10 +1089,10 @@ fn an_input_node_streams_to_its_reader() {
         p.feeder.feed(&mut p.program).unwrap();
     }
     assert!(p.replaced().is_empty());
-    for f in 0..2 * VALUES as usize {
+    for (f, want) in plain.iter().enumerate() {
         let got = fed_image(&mut p);
         assert_eq!(arrived(&p), f as u64 + 1, "frame {f}: one value a frame");
-        assert!(got.rgb == plain[f].rgb, "frame {f}: not the plain graph's after {} values", f + 1);
+        assert!(got.rgb == want.rgb, "frame {f}: not the plain graph's after {} values", f + 1);
     }
     assert!(p.replaced().is_empty());
     // One may wait: three set, two replaced, the newest taken.
