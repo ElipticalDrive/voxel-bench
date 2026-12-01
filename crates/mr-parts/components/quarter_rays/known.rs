@@ -1,0 +1,87 @@
+//! Known answers, derived by hand on a frame of 3 x 2 pixels: one call per frame, each frame of
+//! the first case given the last one's children, as the rounds of an iterated edge give them.
+//! A tile is cut to the frame; a single pixel holds what the query answers along its ray (up to
+//! t = 1000, a miss where nothing); a larger one is split at its middle rounded up, x halves
+//! outer, y halves inner, empty quarters dropped.
+use std::sync::Arc;
+
+use crate::edges::{
+    camera::{self, Rays},
+    field::{self, Field},
+    frame_size::Size,
+    ray_query::{self, Hit, RayQuery},
+    tiles::{self, Tile},
+};
+use mr_core::Ray;
+use mr_core::known::{Expect, Frame, Known, given};
+
+/// A query knowing three things: along +z a cell at t = 4, along +y one at t = 2, along +x one
+/// at t = 2000 (beyond 1000); nothing else.
+struct Three;
+
+const NEAR: Hit = Hit { t: 4.0, cell: [0, 0, 4], normal: [0, 0, -1], material: 1 };
+const UP: Hit = Hit { t: 2.0, cell: [0, 2, 0], normal: [0, -1, 0], material: 3 };
+const FAR: Hit = Hit { t: 2000.0, cell: [2000, 0, 0], normal: [-1, 0, 0], material: 2 };
+const M: Hit = Hit::MISS;
+
+impl RayQuery for Three {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+        [([0.0, 0.0, 1.0], NEAR), ([0.0, 1.0, 0.0], UP), ([1.0, 0.0, 0.0], FAR)].into_iter().find(|(d, h)| ray.dir == *d && h.t <= tmax).map(|(_, h)| h)
+    }
+}
+
+const SIZE: Size = Size { w: 3, h: 2 };
+
+/// The pixels' rays, row by row: (0,0) +z, (1,0) +y, (2,0) +x, (0,1) -z, (1,1) +y, (2,1) +z;
+/// so each pixel, once cast, holds NEAR, UP, miss (FAR lies beyond 1000), miss, UP, NEAR.
+fn camera() -> camera::Value {
+    let dirs = [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    Arc::new(Rays(dirs.into_iter().map(|dir| Ray { origin: [0.5, 0.5, 0.0], dir }).collect()))
+}
+
+fn t(x0: u32, y0: u32, x1: u32, y1: u32) -> Tile {
+    Tile { x0, y0, x1, y1 }
+}
+
+/// One call on `tiles`: `children` and `hits` expected.
+fn frame(tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit; 6]) -> Frame {
+    let query: ray_query::Value = Arc::new(Three);
+    let tiles: tiles::Value = Arc::new(tiles);
+    let children: tiles::Value = Arc::new(children);
+    let hits: field::Value<Hit> = Arc::new(Field { values: hits.to_vec() });
+    Frame { inputs: vec![given(camera()), None, given(query), given(tiles), given(SIZE)], expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))] }
+}
+
+pub fn answers() -> Vec<Known> {
+    vec![
+        Known {
+            name: "the whole frame, round by round",
+            frames: vec![
+                // [0,3) x [0,2): middle x = 2, y = 1: four quarters, nothing cast.
+                frame(vec![t(0, 0, 3, 2)], vec![t(0, 0, 2, 1), t(0, 1, 2, 2), t(2, 0, 3, 1), t(2, 1, 3, 2)], [M; 6]),
+                // [0,2) x [0,1): middle x = 1, y = 1 (rounded up) leaves the lower halves empty:
+                // two pixels. [0,2) x [1,2): middle y = 2, likewise two. (2,0) and (2,1) are
+                // single pixels: cast, a miss (FAR beyond 1000) and NEAR.
+                frame(
+                    vec![t(0, 0, 2, 1), t(0, 1, 2, 2), t(2, 0, 3, 1), t(2, 1, 3, 2)],
+                    vec![t(0, 0, 1, 1), t(1, 0, 2, 1), t(0, 1, 1, 2), t(1, 1, 2, 2)],
+                    [M, M, M, M, M, NEAR],
+                ),
+                // The last four pixels cast: (0,0) NEAR, (1,0) UP, (0,1) a miss, (1,1) UP; no
+                // children, so the rounds end. Over the three rounds every pixel was cast once:
+                // NEAR, UP, miss, miss, UP, NEAR.
+                frame(vec![t(0, 0, 1, 1), t(1, 0, 2, 1), t(0, 1, 1, 2), t(1, 1, 2, 2)], vec![], [NEAR, UP, M, M, UP, M]),
+            ],
+        },
+        Known {
+            name: "tiles cut to the frame",
+            frames: vec![
+                // [1,5) x [1,5) cut to [1,3) x [1,2): middle x = 2, y = 2: two halves.
+                // [3,4) x [0,1) lies right of the frame: dropped. (1,0) cast: UP.
+                frame(vec![t(1, 1, 5, 5), t(3, 0, 4, 1), t(1, 0, 2, 1)], vec![t(1, 1, 2, 2), t(2, 1, 3, 2)], [M, UP, M, M, M, M]),
+                // No tiles: nothing given back, nothing cast.
+                frame(vec![], vec![], [M; 6]),
+            ],
+        },
+    ]
+}

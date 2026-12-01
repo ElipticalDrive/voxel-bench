@@ -12,12 +12,15 @@
 //! trusted through its known answers ([`crate::known`]); one with none, or one failing, is
 //! untrusted, and nothing is scored against it. Every combination of the modes its knobs declare
 //! is checked ([`crate::KnobDecl::modes`]), each input sampled inside the regions it accepts in
-//! that mode ([`crate::Port::within`]) by providers stating they stay inside them.
+//! that mode ([`crate::Port::within`]) by providers stating they stay inside them. A node
+//! whose type lets it be iterated (an output of emitted items of an input's type it runs over
+//! as items) runs with that edge closed, it and its reference each to the end of their rounds,
+//! and what the rounds leave is compared.
 use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    ApiType, Component, Difference, Element, Library, Measure, Mode, Need, Region, Options, Program, Role, Stored,
+    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Role, Stored, Write,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -293,6 +296,26 @@ fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
     to.iter().enumerate().filter(|(_, p)| p.ty == ty).nth(k).expect("same type, same ports").0
 }
 
+/// The iterated edges `c`'s type lets it close on itself, as (output, input) pairs: an output one
+/// of its functions writes as emitted items, bound back to an input of the same carried type
+/// that one of its functions runs over as items (the k-th such output with the k-th such input
+/// of its type). Declared facts alone decide it; a check runs the node with each closed, to the
+/// end of the rounds: such an output is the node's own choice of each round's work and is not
+/// compared, its other outputs are compared as the rounds leave them.
+fn iterations(c: &Component) -> Vec<(usize, usize)> {
+    let emitted = |o: usize| c.functions.iter().any(|f| f.writes.iter().any(|w| matches!(w, Write::Output { port, how: Out::Emit } if *port == o)));
+    let over = |i: usize| c.functions.iter().any(|f| f.domain == Domain::Items { input: i });
+    let mut used = vec![];
+    let mut pairs = vec![];
+    for o in (0..c.outputs.len()).filter(|&o| emitted(o)) {
+        if let Some(i) = (0..c.inputs.len()).find(|&i| c.inputs[i].ty == c.outputs[o].ty && over(i) && !used.contains(&i)) {
+            used.push(i);
+            pairs.push((o, i));
+        }
+    }
+    pairs
+}
+
 /// Every component of the library with its name.
 pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
     lib.components.iter().map(|(n, f)| (*n, f())).collect()
@@ -504,9 +527,9 @@ fn splice(g: &mut Graph, way: &Graph, prefix: &str, id: &str) -> String {
 /// placed there; without, only the probes of its open outputs are (so its open functions run
 /// there, compiled into the probes' code) and the node goes where the compiler puts it.
 #[allow(clippy::too_many_arguments)]
-fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Result<Vec<Graph>, String> {
+fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Result<Candidates, String> {
     if probes_contract(c, r) {
-        return Ok(contract_graphs(name, c, reference, r, place, whole, modes));
+        return Ok(Candidates { sets: contract_graphs(name, c, reference, r, place, whole, modes).into_iter().map(|g| (g, vec![])).collect() });
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut base = Graph::default();
@@ -520,11 +543,25 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     }
     base.nodes[0].knobs.extend(modes.iter().map(|(k, m)| (k.to_string(), m.value)));
     base.nodes.push(node("r", reference, r, None, None, seed));
+    // Each node's own iterated edges closed: run to the end of the rounds, what they leave is
+    // compared; the outputs fed back are each round's work, the node's own choice, not compared.
+    let (ci, ri) = (iterations(c), iterations(r));
+    for (who, n, pairs) in [("c", c, &ci), ("r", r, &ri)] {
+        for &(o, i) in pairs {
+            let mut e = edge((who, n.outputs[o].name), (who, n.inputs[i].name));
+            e.iterated = true;
+            base.edges.push(e);
+        }
+    }
     // Outputs: through a probe of their type at each node where the library has one (open
     // ones must have one; a stored type's probe judges what its contract leaves free, such as
     // order), stored ones without a probe directly.
     for (o, port) in c.outputs.iter().enumerate() {
-        let ro = r.outputs[paired(&c.outputs, o, &r.outputs)].name;
+        let rk = paired(&c.outputs, o, &r.outputs);
+        if ci.iter().any(|&(k, _)| k == o) || ri.iter().any(|&(k, _)| k == rk) {
+            continue;
+        }
+        let ro = r.outputs[rk].name;
         // A probe of the type: one input of it; its other inputs fed by providers.
         let probe = components(lib).into_iter().find(|(_, p)| p.role == Role::Probe && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1);
         if port.stored.is_some() && probe.is_none() {
@@ -555,7 +592,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
     }
     // Inputs: each fed once, read by both; every way of feeding them tried in turn.
-    let mut all = vec![base];
+    let mut feeds = vec![];
     for (i, input) in c.inputs.iter().enumerate() {
         let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
         let inside = regions(c, modes, i);
@@ -567,19 +604,59 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             }
             continue;
         }
-        let mut next = vec![];
-        for g in &all {
-            for (k, (way, id, port)) in ways.iter().enumerate() {
-                let mut g = g.clone();
-                let from = splice(&mut g, way, &format!("i{i}w{k}_"), id);
-                g.edges.push(edge((&from, port), ("c", input.name)));
-                g.edges.push(edge((&from, port), ("r", ri)));
-                next.push(g);
-            }
-        }
-        all = next;
+        feeds.push(Feed { input: i, c: input.name, r: ri, ways });
     }
-    Ok(all)
+    Ok(Candidates { sets: vec![(base, feeds)] })
+}
+
+/// One input's ways of being fed: input `input` of `c` (port `c`), port `r` of the reference.
+struct Feed {
+    input: usize,
+    c: &'static str,
+    r: &'static str,
+    ways: Vec<Way>,
+}
+
+/// The graphs of a check in the order to try, made one at a time when asked (every combination
+/// of ways of feeding several inputs is too many to hold): per base graph, each combination of
+/// its feeds' ways, the last feed's way changing fastest.
+struct Candidates {
+    sets: Vec<(Graph, Vec<Feed>)>,
+}
+
+impl Candidates {
+    fn len(&self) -> usize {
+        self.sets.iter().map(|(_, feeds)| feeds.iter().map(|f| f.ways.len()).product::<usize>()).sum()
+    }
+
+    fn extend(&mut self, other: Candidates) {
+        self.sets.extend(other.sets);
+    }
+
+    /// The `k`-th graph.
+    fn graph(&self, mut k: usize) -> Graph {
+        for (base, feeds) in &self.sets {
+            let n: usize = feeds.iter().map(|f| f.ways.len()).product();
+            if k >= n {
+                k -= n;
+                continue;
+            }
+            let mut picks = vec![0; feeds.len()];
+            for (f, feed) in feeds.iter().enumerate().rev() {
+                picks[f] = k % feed.ways.len();
+                k /= feed.ways.len();
+            }
+            let mut g = base.clone();
+            for (feed, &w) in feeds.iter().zip(&picks) {
+                let (way, id, port) = &feed.ways[w];
+                let from = splice(&mut g, way, &format!("i{}w{w}_", feed.input), id);
+                g.edges.push(edge((&from, port), ("c", feed.c)));
+                g.edges.push(edge((&from, port), ("r", feed.r)));
+            }
+            return g;
+        }
+        panic!("no graph {k}")
+    }
 }
 
 /// The graphs probing the contract of source `name` (node `c`, with `modes`) by reference
@@ -672,10 +749,12 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         }
         let mut refusals = vec![];
         let mut program = None;
-        for (k, g) in candidates.iter().enumerate() {
-            if way.is_some_and(|w| w != k) {
-                continue;
-            }
+        let ks = match way {
+            Some(w) => w..w + 1,
+            None => 0..candidates.len(),
+        };
+        for k in ks {
+            let g = &candidates.graph(k);
             match Program::compile_with(g, lib, options) {
                 Ok(p) => {
                     way = Some(k);
