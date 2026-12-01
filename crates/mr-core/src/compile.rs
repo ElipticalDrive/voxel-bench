@@ -59,6 +59,7 @@ use crate::{
     graph::{End, Graph},
     image::Image,
     model::{Access, Bound, Combine, Domain, Need, Out, Read, Write},
+    renderer::Knob,
 };
 
 type Node = PlanNode;
@@ -82,7 +83,8 @@ impl std::fmt::Display for Invalid {
 
 /// A frame that failed (a crash in a node's call or in the system itself): where, and why.
 /// Defined behaviour: the program lives on and keeps giving this failure for every later
-/// frame, since its state may be half-written; compiling the graph again starts it anew.
+/// frame, since its state may be half-written; compiling the graph again starts it anew (a
+/// held renderer restarts: [`crate::Isolated::restart`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     /// Where it failed: the node the system was calling into, the calls running
@@ -300,6 +302,8 @@ pub struct Program {
     producers: Vec<Producer>,
     /// The producers whose values this program's arriving nodes hand on.
     feeds: Vec<Feed>,
+    /// The knobs set since compilation ([`Program::knobs_set`]).
+    knobs_set: Vec<Knob>,
 }
 
 /// A program dropped while its fused form is being built waits for the build: a build left
@@ -1052,6 +1056,7 @@ impl Program {
             late_screen: None,
             producers: vec![],
             feeds: asynchronous::feeds(arrivals),
+            knobs_set: vec![],
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
@@ -1686,6 +1691,20 @@ impl Program {
     /// program runs on as before. A crash while changing it fails the program
     /// ([`Program::failure`]), as a crash in a frame does; a failed program refuses changes.
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        self.change_knob(node, knob, value)?;
+        self.knobs_set.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
+        self.knobs_set.push((node.into(), knob.into(), value));
+        Ok(())
+    }
+
+    /// The knobs [`Program::set_knob`] set since compilation, each once with its latest value,
+    /// in the order of their latest change: what a program compiled anew needs to be set as
+    /// this one is.
+    pub fn knobs_set(&self) -> &[Knob] {
+        &self.knobs_set
+    }
+
+    fn change_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }

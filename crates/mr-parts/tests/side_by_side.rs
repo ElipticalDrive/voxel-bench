@@ -1,13 +1,21 @@
 //! Renderers side by side, each isolated by a thread of its own: several graphs run at once,
 //! every frame equal to the same graph run alone; one failing (a crash in a node, a crash in
 //! the work handed to it, a graph that cannot be compiled, a crash while making it) is shown
-//! as that renderer's failure, while the others go on. Names no component: the crash is
-//! injected by wrapping a node's component found from the graph.
+//! as that renderer's failure, while the others go on. A failed renderer stays failed until
+//! restarted: then its frames are those of a program compiled anew with the knobs set since
+//! its start, whether a node, the work handed to it or setting a knob again crashed it or its
+//! thread died; a restart that cannot compile shows why and may be tried again, a knob it
+//! refuses is kept for the next, and a healthy renderer restarted starts over. Names no
+//! component: a crash is injected by wrapping a node's component found from the graph.
 use std::collections::HashSet;
 use std::fs;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::channel;
 
-use mr_core::{Component, DynNode, Graph, Image, Io, Library, Options, Program, Renderer, Screen};
+use mr_core::{
+    Component, DynNode, Graph, Image, Io, Isolated, Knob, Library, Options, Program, Renderer, Screen,
+};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: Screen = Screen { w: 64, h: 48 };
@@ -141,4 +149,227 @@ fn one_failing_leaves_the_others_going_on() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     }
+}
+
+/// Set: the failing node panics when called.
+static CALL_PANICS: AtomicBool = AtomicBool::new(false);
+/// Set: the failing node panics when made with its `edits` knob set (as a restart sets it).
+static KNOB_PANICS: AtomicBool = AtomicBool::new(false);
+/// What the next making of the restarted renderer's program meets ([`SOUND`] and on).
+static MAKING: AtomicU8 = AtomicU8::new(SOUND);
+const SOUND: u8 = 0;
+const INVALID: u8 = 1;
+const PANICS: u8 = 2;
+/// The graph with its node `cam` renamed, so a knob of that node is refused.
+const RENAMED: u8 = 3;
+
+/// The component of the failing node.
+static INNER: OnceLock<fn() -> Component> = OnceLock::new();
+
+/// A node passing every call through to its component's own, panicking when told to.
+struct Failing(Box<dyn DynNode>);
+
+impl DynNode for Failing {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        assert!(!CALL_PANICS.load(Ordering::SeqCst), "injected crash");
+        self.0.call(function, io);
+    }
+    fn words_version(&self) -> u64 {
+        self.0.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.0.words()
+    }
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+        self.0.grow(read)
+    }
+    fn grow_reads(&self) -> Vec<usize> {
+        self.0.grow_reads()
+    }
+    fn refusal_reads(&self) -> Vec<usize> {
+        self.0.refusal_reads()
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        self.0.refused(read)
+    }
+    fn takes_words(&self) -> bool {
+        self.0.takes_words()
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0.take_words(words);
+    }
+}
+
+fn failing() -> Component {
+    Component {
+        new: |k| {
+            assert!(
+                !(KNOB_PANICS.load(Ordering::SeqCst) && k.get("edits") != 0.0),
+                "injected crash in a knob change"
+            );
+            Failing((INNER.get().unwrap()().new)(k)).boxed()
+        },
+        ..INNER.get().unwrap()()
+    }
+}
+
+impl Failing {
+    fn boxed(self) -> Box<dyn DynNode> {
+        Box::new(self)
+    }
+}
+
+/// spine.graph with its node `world` failing when told to, compiled unfused as [`MAKING`]
+/// says.
+fn failing_spine() -> Result<Program, String> {
+    let (mut g, mut lib) = (graph("spine.graph"), mr_parts::library());
+    let world = g.nodes.iter().position(|n| n.id == "world").unwrap();
+    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[world].component).unwrap().1;
+    INNER.get_or_init(|| make);
+    lib.components.push(("failing", failing));
+    g.nodes[world].component = "failing".into();
+    match MAKING.load(Ordering::SeqCst) {
+        INVALID => g.nodes[world].component = "no_such_component".into(),
+        PANICS => panic!("injected crash while making"),
+        RENAMED => {
+            for n in g.nodes.iter_mut().filter(|n| n.id == "cam") {
+                n.id = "eye".into();
+            }
+            for e in g.edges.iter_mut().filter(|e| e.from.node == "cam") {
+                e.from.node = "eye".into();
+            }
+        }
+        _ => {}
+    }
+    let unfused = Options {
+        fuse: false,
+        ..Options::default()
+    };
+    compile(&g, &lib, unfused).unwrap()
+}
+
+/// The next [`FRAMES`] frames of a renderer.
+fn frames(r: &Renderer) -> Vec<Frame> {
+    (0..FRAMES)
+        .map(|i| {
+            let shot = r.shoot(vec![], Some(SCREEN)).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
+        })
+        .collect()
+}
+
+/// A value whose drop crashes: given as an answer nobody waits for, it ends the thread.
+struct Bomb;
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        panic!("injected crash ending the thread");
+    }
+}
+
+#[test]
+fn a_restart_compiles_anew_and_sets_the_knobs_again() {
+    if compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).is_none() {
+        return;
+    }
+    let alone = alone();
+    let healthy: Vec<Renderer> = alone.iter().map(|(name, _)| start(name)).collect();
+    // The others give their next frame as alone, whatever happens to the one restarted.
+    let others = |i: usize| {
+        for ((name, expected), r) in alone.iter().zip(&healthy) {
+            let got = r.ask(|p| p.frame(SCREEN)).wait().unwrap().unwrap_or_else(|f| panic!("{name}: {f}"));
+            assert_eq!(got, expected[i], "{name}, frame {i}");
+        }
+    };
+    let knobs: Vec<Knob> = vec![("world".into(), "edits".into(), 24.0), ("cam".into(), "x".into(), 3.0)];
+    let (expected, plain) = {
+        let mut p = failing_spine().unwrap();
+        let plain: Vec<Frame> = (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect();
+        let mut p = failing_spine().unwrap();
+        for (n, k, v) in &knobs {
+            p.set_knob(n, k, *v).unwrap();
+        }
+        let expected: Vec<Frame> = (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect();
+        (expected, plain)
+    };
+    assert_ne!(expected[0], plain[0], "the knobs do not show");
+    assert_ne!(expected[0], expected[FRAMES - 1], "no state shows");
+
+    let mut r = Renderer::start("restarted", failing_spine);
+    // One knob set by a shot (with one refused, which is not kept), one by work handed over.
+    let shot = r
+        .shoot(vec![knobs[0].clone(), ("no_such_node".into(), "x".into(), 1.0)], None)
+        .wait()
+        .unwrap();
+    assert_eq!(shot.refused.len(), 1);
+    r.ask(|p| p.set_knob("cam", "x", 3.0)).wait().unwrap().unwrap();
+    assert_eq!(frames(&r), expected);
+
+    // A crash in a node: failed with the same failure until restarted.
+    CALL_PANICS.store(true, Ordering::SeqCst);
+    let failure = r.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    CALL_PANICS.store(false, Ordering::SeqCst);
+    println!("crash in a node: {failure}");
+    others(0);
+    for screen in [Some(SCREEN), None] {
+        assert_eq!(r.shoot(vec![], screen).wait().unwrap().outputs, Err(failure.clone()));
+    }
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&r), expected, "after a crash in a node");
+    // Restarted without having failed: its state starts over.
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&r), expected, "restarted healthy");
+
+    // A crash in the work handed to it.
+    let failure = r.ask::<()>(|_| panic!("injected crash")).wait().expect_err("a crash gave an answer");
+    assert_eq!(r.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&r), expected, "after a crash in the work");
+
+    // The thread itself dying.
+    let (go, wait) = channel::<()>();
+    drop(r.ask(move |_| {
+        wait.recv().unwrap();
+        Bomb
+    }));
+    go.send(()).unwrap();
+    let failure = r.shoot(vec![], Some(SCREEN)).wait().expect_err("a dead thread answered");
+    println!("thread died: {failure}");
+    assert_eq!(r.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&r), expected, "after the thread died");
+    others(1);
+
+    // Restarts that cannot compile, or crash while making or setting a knob: shown, kept,
+    // and tried again.
+    for (making, says) in [(INVALID, "no_such_component"), (PANICS, "injected crash while making")] {
+        MAKING.store(making, Ordering::SeqCst);
+        for _ in 0..2 {
+            let failure = r.restart().wait().expect_err("restarted what cannot be made");
+            println!("restart: {failure}");
+            assert!(failure.reason.contains(says), "{failure}");
+            assert_eq!(r.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+        }
+        MAKING.store(SOUND, Ordering::SeqCst);
+        assert_eq!(r.restart().wait(), Ok(vec![]));
+        assert_eq!(frames(&r), expected, "after a restart that could not be made");
+    }
+    KNOB_PANICS.store(true, Ordering::SeqCst);
+    let failure = r.restart().wait().expect_err("a crashing knob was set again");
+    KNOB_PANICS.store(false, Ordering::SeqCst);
+    println!("restart: {failure}");
+    assert!(failure.reason.contains("injected crash in a knob change"), "{failure}");
+    assert_eq!(r.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs, Err(failure));
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&r), expected, "after a restart a knob crashed");
+
+    // A knob refused at a restart is said, and set again by the next.
+    MAKING.store(RENAMED, Ordering::SeqCst);
+    let refused = r.restart().wait().unwrap();
+    assert!(refused.len() == 1 && refused[0].contains("no node `cam`"), "{refused:?}");
+    r.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs.unwrap();
+    MAKING.store(SOUND, Ordering::SeqCst);
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&r), expected, "after a refused knob");
+    others(2);
 }

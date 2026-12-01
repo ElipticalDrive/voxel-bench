@@ -2,18 +2,22 @@
 //! knob answer as the same graph in a renderer on a thread; a worker dying in every way it
 //! can (an abort, a segfault, an exit, killed from outside, a crash it contains, a program it
 //! cannot make, a command that never connects) is shown as its failure, and stays so, while
-//! the caller and the workers beside it go on, and the graph started anew runs. The workers
-//! are this test binary run again (`CHILD` says what to serve). Names no component: the crash
-//! is injected by wrapping a node's component found from the graph.
+//! the caller and the workers beside it go on, and the graph started anew runs. A failed
+//! worker restarted (a process anew) gives the frames of a program compiled anew from the same
+//! source with the knobs set since its start, those of a frame it died in too; a restart that
+//! cannot compile shows why and may be tried again. The workers are this test binary run again
+//! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
+//! component found from the graph.
 use std::{
     env, fs,
+    path::PathBuf,
     process::{Command, Stdio},
     sync::OnceLock,
 };
 
 use mr_core::{
-    Component, DynNode, Graph, Io, Isolated, Library, Options, Program, Renderer, Screen, Shot, Worker,
-    worker,
+    Component, DynNode, Graph, Image, Io, Isolated, Knob, Library, Options, Program, Renderer, Screen,
+    Shot, Worker, worker,
 };
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -49,15 +53,18 @@ impl DynNode for Crashing {
             // process maps, so no check catches it first).
             "segfault" => unsafe { std::ptr::without_provenance_mut::<u32>(16).write_volatile(1) },
             "exit" => std::process::exit(3),
-            "killed" => {
-                let _ = Command::new("kill")
-                    .args(["-KILL", &std::process::id().to_string()])
-                    .status();
-                std::thread::sleep(std::time::Duration::from_secs(60));
-            }
+            "killed" => killed(),
             _ => panic!("injected crash"),
         }
     }
+}
+
+/// Has this process killed from outside.
+fn killed() {
+    let _ = Command::new("kill")
+        .args(["-KILL", &std::process::id().to_string()])
+        .status();
+    std::thread::sleep(std::time::Duration::from_secs(60));
 }
 
 /// Keeps the crashes injected from being dumped as cores (and from reaching crash reporters).
@@ -111,7 +118,11 @@ fn child() {
     if crash.as_deref() == Some("leave") {
         return;
     }
-    worker::serve(move || make(&name, crash.as_deref())).unwrap();
+    if crash.as_deref() == Some("triggered") {
+        worker::serve(triggered).unwrap();
+    } else {
+        worker::serve(move |_| make(&name, crash.as_deref())).unwrap();
+    }
 }
 
 /// A worker serving `what` (see `CHILD`): this test binary run again.
@@ -121,7 +132,7 @@ fn start(what: &str) -> Worker {
         .args(["--exact", "child", "--nocapture", "--test-threads=1"])
         .env(CHILD, what)
         .stdout(Stdio::null());
-    Worker::start(what, command)
+    Worker::start(what, command, "")
 }
 
 /// Knobs asked with every frame: one refused (no such node), so refusals cross too.
@@ -180,7 +191,7 @@ fn a_dying_worker_leaves_the_rest_going_on() {
     let leaving = start(&format!("{healthy_name} leave"));
     let mut missing = Command::new(env::current_exe().unwrap().with_file_name("no-such-program"));
     missing.stdout(Stdio::null());
-    let missing = Worker::start("missing", missing);
+    let missing = Worker::start("missing", missing, "");
 
     let node = graph(healthy_name).nodes[0].id.clone();
     let mut failures = vec![];
@@ -222,4 +233,180 @@ fn a_dying_worker_leaves_the_rest_going_on() {
     // Started anew, the graph runs.
     let anew = start(healthy_name);
     assert_eq!(anew.shoot(knobs(), Some(SCREEN)).wait().unwrap().outputs, expected[0].outputs);
+}
+
+/// The directory whose files make a `triggered` worker fail: `panic` and `kill` (its node
+/// `world` then crashes when called), `invalid` (its graph then does not compile).
+const TRIGGERS: &str = "MR_PROCESS_TRIGGERS";
+
+fn trigger(name: &str) -> bool {
+    env::var_os(TRIGGERS).is_some_and(|dir| PathBuf::from(dir).join(name).exists())
+}
+
+/// The component of the triggered node.
+static INNER: OnceLock<fn() -> Component> = OnceLock::new();
+
+/// A node passing every call through to its component's own, crashing when triggered.
+struct Triggered(Box<dyn DynNode>);
+
+impl DynNode for Triggered {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        assert!(!trigger("panic"), "injected crash");
+        if trigger("kill") {
+            undumpable();
+            if cfg!(unix) {
+                killed();
+            }
+            std::process::exit(3);
+        }
+        self.0.call(function, io);
+    }
+    fn words_version(&self) -> u64 {
+        self.0.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.0.words()
+    }
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+        self.0.grow(read)
+    }
+    fn grow_reads(&self) -> Vec<usize> {
+        self.0.grow_reads()
+    }
+    fn refusal_reads(&self) -> Vec<usize> {
+        self.0.refusal_reads()
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        self.0.refused(read)
+    }
+    fn takes_words(&self) -> bool {
+        self.0.takes_words()
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0.take_words(words);
+    }
+}
+
+fn triggered_component() -> Component {
+    Component {
+        new: |k| Box::new(Triggered((INNER.get().unwrap()().new)(k))),
+        ..INNER.get().unwrap()()
+    }
+}
+
+/// The graph `source` says, its node `world` triggered, compiled unfused.
+fn triggered(source: &str) -> Result<Program, String> {
+    let (mut g, mut lib) = (Graph::parse(source)?, mr_parts::library());
+    let world = g.nodes.iter().position(|n| n.id == "world").unwrap();
+    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[world].component).unwrap().1;
+    INNER.get_or_init(|| make);
+    lib.components.push(("triggered", triggered_component));
+    g.nodes[world].component = if trigger("invalid") { "no_such_component" } else { "triggered" }.into();
+    let unfused = Options {
+        fuse: false,
+        ..Options::default()
+    };
+    compile(&g, &lib, unfused).unwrap()
+}
+
+type Frames = Vec<Vec<(String, Image)>>;
+
+/// The next [`FRAMES`] frames of a renderer.
+fn frames(r: &dyn Isolated) -> Frames {
+    (0..FRAMES)
+        .map(|i| {
+            let shot = r.shoot(vec![], Some(SCREEN)).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_restarted_worker_starts_over_with_its_knobs() {
+    let name = "spine.graph";
+    if compile(&graph(name), &mr_parts::library(), Options::default()).is_none() {
+        return;
+    }
+    let source = fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap();
+    let dir = env::temp_dir().join(format!("mr-restart-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let set = |file: &str, on: bool| {
+        if on {
+            fs::write(dir.join(file), "").unwrap();
+        } else {
+            fs::remove_file(dir.join(file)).unwrap();
+        }
+    };
+    // The frames of a program compiled anew with `knobs` set.
+    let fresh = |knobs: &[Knob]| -> Frames {
+        let mut p = triggered(&source).unwrap();
+        for (n, k, v) in knobs {
+            p.set_knob(n, k, *v).unwrap();
+        }
+        (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect()
+    };
+    let first: Knob = ("world".into(), "edits".into(), 24.0);
+    let second: Knob = ("cam".into(), "x".into(), 3.0);
+    let one = fresh(std::slice::from_ref(&first));
+    let both = fresh(&[first.clone(), second.clone()]);
+    assert_ne!(one[0], both[0], "the second knob does not show");
+    assert_ne!(one[0], one[FRAMES - 1], "no state shows");
+
+    let beside = start(name);
+    let alone = frames(&beside);
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", "child", "--nocapture", "--test-threads=1"])
+        .env(CHILD, format!("{name} triggered"))
+        .env(TRIGGERS, &dir)
+        .stdout(Stdio::null());
+    let mut w = Worker::start("restarted", command, &source);
+    w.shoot(vec![first], None).wait().unwrap();
+    assert_eq!(frames(&w), one);
+
+    // A crash the worker contains.
+    set("panic", true);
+    let failure = w.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    set("panic", false);
+    assert_eq!(w.shoot(vec![], Some(SCREEN)).wait().unwrap().outputs, Err(failure));
+    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&w), one, "after a contained crash");
+
+    // The process killed in the frame of a shot setting a knob.
+    set("kill", true);
+    let failure = w.shoot(vec![second], Some(SCREEN)).wait().expect_err("a killed worker answered");
+    set("kill", false);
+    println!("killed: {failure}");
+    assert_eq!(failure.at, "the worker process");
+    assert_eq!(w.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+    assert_eq!(frames(&beside), alone_next(name, 1));
+    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&w), both, "after the process was killed");
+    // Restarted without having failed: its state starts over.
+    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&w), both, "restarted healthy");
+
+    // A restart that cannot compile.
+    set("invalid", true);
+    for _ in 0..2 {
+        let failure = w.restart().wait().expect_err("restarted what cannot be compiled");
+        println!("restart: {failure}");
+        assert!(failure.reason.contains("no_such_component"), "{failure}");
+        assert_eq!(w.shoot(vec![], Some(SCREEN)).wait(), Err(failure));
+    }
+    set("invalid", false);
+    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(frames(&w), both, "after a restart that could not compile");
+    assert_eq!(frames(&beside), alone_next(name, 2));
+    assert_eq!(alone, alone_next(name, 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The frames graph `name` gives in its renderer after `before` lots of [`FRAMES`] frames.
+fn alone_next(name: &str, before: usize) -> Frames {
+    let mut p = make(name, None).unwrap();
+    for _ in 0..before * FRAMES {
+        p.frame(SCREEN).unwrap();
+    }
+    (0..FRAMES).map(|_| p.frame(SCREEN).unwrap()).collect()
 }

@@ -7,7 +7,8 @@
 //! about the node is known. Each graph runs in a renderer isolated by a thread of its own or a
 //! worker process ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
-//! when its output is, the others going on.
+//! when its output is, the others going on. A failed one is asked nothing more until a key
+//! restarts it (compiled anew, the knobs set again); nothing restarts by itself.
 use std::{
     collections::HashSet,
     num::NonZeroU32,
@@ -15,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, Image, Isolated, Library, Reply, Screen, Shot};
+use mr_core::{Failure, Graph, Image, Isolated, Library, Reply, Screen, Shot};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -31,7 +32,10 @@ type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 const POSE: [&str; 6] = ["x", "y", "z", "tx", "ty", "tz"];
 
 pub const KEYS: &str = "WASD move, Space/Q up and down, Shift faster, arrows or mouse drag look, \
-                        Tab next output, Esc quit";
+                        Tab next output, R restart the shown graph's renderer, Esc quit";
+
+/// What a failure shown says to do about it.
+const RESTART: &str = "(R restarts it)";
 
 /// The node flown: the one named, or the only one with every pose knob.
 fn flown_node(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<String, String> {
@@ -112,11 +116,24 @@ struct View {
     renderer: Box<dyn Isolated>,
     node: String,
     asked: Option<Reply<Shot>>,
+    /// A restart asked for and not yet answered; no frame is asked meanwhile.
+    restarting: Option<Reply<Vec<String>>>,
     outputs: Vec<(String, Image)>,
-    /// A knob refused, or why the renderer failed (then it is asked nothing more).
+    /// A knob refused, a restart under way, or why the renderer failed (then it is asked
+    /// nothing more until restarted).
     error: Option<String>,
     failed: bool,
     waits: usize,
+}
+
+impl View {
+    /// Says the renderer failed, why, and how to restart it.
+    fn fail(&mut self, why: &Failure) {
+        let said = format!("{}: failed: {why} {RESTART}", self.renderer.name());
+        eprintln!("{said}");
+        self.error = Some(said);
+        self.failed = true;
+    }
 }
 
 struct Viewer {
@@ -179,6 +196,23 @@ impl Viewer {
         unreachable!("the output index is below the total")
     }
 
+    /// Restarts the shown view's renderer, unless that is under way.
+    fn restart(&mut self) {
+        let (v, _) = self.shown();
+        let view = &mut self.views[v];
+        if view.restarting.is_some() {
+            return;
+        }
+        let said = format!("{}: restarting", view.renderer.name());
+        eprintln!("{said}");
+        // A frame still asked for is of the program being dropped.
+        view.asked = None;
+        view.restarting = Some(view.renderer.restart());
+        view.error = Some(said);
+        view.failed = false;
+        self.stale = true;
+    }
+
     /// Takes the frames given and asks each idle renderer for its next one at the pose now.
     /// Whether the shown view gave a new frame.
     fn collect(&mut self) -> bool {
@@ -186,6 +220,20 @@ impl Viewer {
         let (knobs, screen) = (self.pose.knobs(), self.screen);
         let mut fresh = false;
         for (v, view) in self.views.iter_mut().enumerate() {
+            if let Some(answer) = view.restarting.as_ref().and_then(Reply::ready) {
+                view.restarting = None;
+                fresh |= v == shown;
+                match answer {
+                    Ok(refused) => {
+                        eprintln!("{}: restarted", view.renderer.name());
+                        for r in &refused {
+                            eprintln!("{}: {r}", view.renderer.name());
+                        }
+                        view.error = refused.last().cloned();
+                    }
+                    Err(f) => view.fail(&f),
+                }
+            }
             if let Some(answer) = view.asked.as_ref().and_then(Reply::ready) {
                 view.asked = None;
                 match answer.and_then(|shot| {
@@ -198,15 +246,12 @@ impl Viewer {
                         fresh |= v == shown;
                     }
                     Err(f) => {
-                        let f = format!("{}: failed: {f}", view.renderer.name());
-                        eprintln!("{f}");
-                        view.error = Some(f);
-                        view.failed = true;
+                        view.fail(&f);
                         fresh |= v == shown;
                     }
                 }
             }
-            if view.asked.is_none() && !view.failed {
+            if view.asked.is_none() && view.restarting.is_none() && !view.failed {
                 let node = view.node.clone();
                 let knobs = POSE.iter().zip(knobs).map(|(k, v)| (node.clone(), k.to_string(), v));
                 view.asked = Some(view.renderer.shoot(knobs.collect(), Some(screen)));
@@ -258,7 +303,7 @@ impl Viewer {
         }
         self.shown.1 += fresh as u32;
         let since = now - self.shown.0;
-        if since >= Duration::from_millis(500) || view.failed {
+        if since >= Duration::from_millis(500) || view.failed || view.restarting.is_some() {
             let fps = self.shown.1 as f64 / since.as_secs_f64();
             let error = view
                 .error
@@ -330,6 +375,7 @@ impl ApplicationHandler for Viewer {
                         self.output += 1;
                         self.stale = true;
                     }
+                    (KeyCode::KeyR, ElementState::Pressed) if !event.repeat => self.restart(),
                     (_, ElementState::Pressed) => {
                         self.keys.insert(code);
                     }
@@ -401,6 +447,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&
             renderer,
             node,
             asked: None,
+            restarting: None,
             outputs: vec![],
             error: None,
             failed: false,
@@ -413,10 +460,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, screen: Screen, fly: Option<&
     let made: Vec<_> = views.iter().map(|v| v.renderer.shoot(vec![], None)).collect();
     for (view, made) in views.iter_mut().zip(made) {
         if let Err(f) = made.wait() {
-            let f = format!("{}: {f}", view.renderer.name());
-            eprintln!("{f}");
-            view.error = Some(f);
-            view.failed = true;
+            view.fail(&f);
         }
     }
     if views.iter().all(|v| v.failed) {

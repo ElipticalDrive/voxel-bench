@@ -19,7 +19,9 @@ const USAGE: &str = "usage:
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
   multirenderer fly GRAPH... [WxH] [NODE]      a window showing the outputs live, flying NODE's pose
                                                (several graphs: each on a thread of its own, all
-                                               flown together, Tab cycles through every output)
+                                               flown together, Tab cycles through every output;
+                                               R restarts the shown one: compiled anew, the
+                                               knobs set again, as a failed one needs)
   multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best;
                                                what each build cost
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
@@ -55,19 +57,27 @@ fn process() -> bool {
     std::env::args().any(|a| a == "--process")
 }
 
-/// A renderer of the graph at `path`, isolated by a worker process (`--process`: this program
-/// run again as `worker GRAPH` with the same options and knobs) or by a thread.
-fn isolated(path: &str) -> Result<Box<dyn Isolated>, String> {
+/// A renderer of the graph `text` read from `path`, isolated by a worker process
+/// (`--process`: this program run again as `worker GRAPH` with the same options and knobs,
+/// handed the text) or by a thread. Restarted, it compiles the same text. A graph that could
+/// not be read is that renderer's failure, like any other.
+fn isolated(path: &str, text: Result<String, String>) -> Result<Box<dyn Isolated>, String> {
+    let text = match text {
+        Ok(text) => text,
+        Err(e) => return Ok(Box::new(Renderer::start(path, move || Err(e.clone())))),
+    };
     if !process() {
         let p = path.to_string();
-        return Ok(Box::new(Renderer::start(path, move || compile(&p).map(|(_, program)| program))));
+        return Ok(Box::new(Renderer::start(path, move || {
+            compile_text(&p, &text).map(|(_, program)| program)
+        })));
     }
     let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     let mut command = std::process::Command::new(me);
     command.arg("worker").arg(path).stdout(std::process::Stdio::null());
     // The options and knobs given here, for the worker's compilation.
     command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process"));
-    Ok(Box::new(Worker::start(path, command)))
+    Ok(Box::new(Worker::start(path, command, &text)))
 }
 
 /// Whether `--baseline-builds` was given.
@@ -165,9 +175,17 @@ fn frames(arg: Option<&String>) -> Result<usize, String> {
     })
 }
 
+fn read(path: &str) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
+}
+
 fn compile(path: &str) -> Result<(Graph, Program), String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    compile_text(path, &read(path)?)
+}
+
+/// The graph `text` (read from `path`) compiled with the options and knobs given.
+fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), String> {
+    let graph = Graph::parse(text).map_err(|e| format!("{path}: {e}"))?;
     let program = Program::compile_with(
         &graph,
         &mr_parts::library(),
@@ -301,7 +319,10 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             // Side by side (or one in a worker process): every renderer started (compiling on
             // its own thread or in its own process) before any is waited for.
-            let renderers = paths.iter().map(|p| isolated(p)).collect::<Result<Vec<_>, _>>()?;
+            let renderers = paths
+                .iter()
+                .map(|p| isolated(p, read(p)))
+                .collect::<Result<Vec<_>, String>>()?;
             let replies: Vec<_> = renderers.iter().map(|r| r.shoot(vec![], Some(s))).collect();
             let mut failed = vec![];
             let one = paths.len() == 1;
@@ -325,7 +346,7 @@ fn run(args: &[String]) -> Result<(), String> {
         // This program run as a worker process (`--process`): serves the graph's renderer.
         Some("worker") if args.len() == 2 && worker::asked_to_serve() => {
             let path = args[1].clone();
-            worker::serve(move || compile(&path).map(|(_, program)| program))?;
+            worker::serve(move |text| compile_text(&path, text).map(|(_, program)| program))?;
         }
         Some("show") if args.len() >= 2 => {
             let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
@@ -352,9 +373,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let (paths, rest) = graphs(&args[1..]);
             let mut flown = vec![];
             for path in paths {
-                let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+                let text = read(path)?;
                 let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-                flown.push((graph, isolated(path)?));
+                flown.push((graph, isolated(path, Ok(text))?));
             }
             eprintln!("{}", window::KEYS);
             window::fly(
