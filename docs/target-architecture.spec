@@ -692,6 +692,7 @@ fn isolation : Renderer -> Isolation
 I1  o  may    all e: Edge | count(gates(e)) >= 0             -- on any edge, in one place or several
 I1a o  must   all e: Edge | gated(e) => serialized("what crosses e") and "latency, bandwidth and loss act on the bytes as over a real network"
               -- serialization cost is part of the simulation
+I1b o:11-30 must "an edge carrying an open function is gated like any other: the state it runs over (its node's words and those of every node it calls) crosses and is rebuilt on the far side, where the function runs over it"
 I2  o  must   all g: Gate | through_network_stack(g) and not platform_specific(g)
               -- a local server and a local client actually run and talk over real connections, on any platform
 I2a p  must   "latency, bandwidth and loss are applied by a relay of the bench's own between them" and not needs_admin("the relay")

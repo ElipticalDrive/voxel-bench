@@ -611,6 +611,9 @@ is checked at compile time.
 - A **gate** can sit on any edge, in one place or several. What crosses is serialized, and
   latency, bandwidth and loss act on the bytes as over a real network; serialization cost is
   part of the simulation.
+- An edge carrying an open function is gated like any other: what crosses is the state the
+  function runs over (the words of its node and of every node it calls), rebuilt on the far
+  side, where the function then runs over it (owner, 2026-11-30).
 - Network emulation goes through the network stack itself, to emulate fully what networking is
   like: a local server and a local client actually run on the machine and talk over real
   connections, on any platform, not one operating system's stack in particular. **◇** Latency,
