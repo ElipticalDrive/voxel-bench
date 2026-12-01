@@ -1,9 +1,13 @@
-//! Edges from the previous frame (`late`). Any one edge of a graph carrying a stored value,
-//! marked late, makes the graph show each frame what it showed the frame before (the world
-//! source changes cells every frame, nothing else changes; an input node's edge, whose value is the
-//! same every frame, shows the same frame): on the CPU, the GPU and across
-//! them, fused or not. The first frame takes the empty value of the type, a grid also the first
-//! after its grid changes size (the frame's size set anew). An edge carrying an open value is refused ("not yet"). A cycle is
+//! Edges from the previous frame (`late`). Any one edge of a graph, marked late, makes the graph
+//! show each frame what it showed the frame before where the edge's source depends on the world
+//! input (fed changed cells every frame, nothing else changing), and the same frame where it
+//! does not (an input node's edge, whose value is the same every frame): on the CPU, the GPU and
+//! across them, fused or not, CPU and GPU forms of a graph alike. An edge carrying open
+//! functions carries them over its node's state as the frame before ended (a volume, a walk:
+//! the world's edits seen a frame late). The first frame takes the empty value of the type (no
+//! items, a grid of empty elements; open functions: every ray misses, so one colour), a grid
+//! also the first after its grid changes size (the frame's size set anew). A camera states no
+//! empty value, so it is refused as a type mismatch. A cycle is
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
 //! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
 //! is named.
@@ -53,17 +57,42 @@ fn frames(p: &mut Fed, screen: [u32; 2], n: usize) -> Vec<Image> {
     (0..n).map(|_| frame(p, screen).unwrap().remove(0).1).collect()
 }
 
+/// Whether node `to` depends on node `from` in `g` (through edges, any timing).
+fn depends(g: &Graph, from: &str, to: &str) -> bool {
+    let (mut seen, mut todo) = (vec![from.to_string()], vec![from.to_string()]);
+    while let Some(n) = todo.pop() {
+        for e in g.edges.iter().filter(|e| e.from.node == n) {
+            if !seen.contains(&e.to.node) {
+                seen.push(e.to.node.clone());
+                todo.push(e.to.node.clone());
+            }
+        }
+    }
+    seen.iter().any(|n| n == to)
+}
+
 #[test]
 fn a_late_edge_carries_the_previous_frame() {
+    // Per (graph family, edge, fuse), the frames of its first graph: the others equal them.
+    let mut families: std::collections::HashMap<(String, String, bool), Vec<Image>> = Default::default();
     for name in NAMES {
         let g = graph(name);
+        let family = name.split('-').next().unwrap().trim_end_matches(".graph").to_string();
         for fuse in [true, false] {
             let Some(plain) = compile(&g, fuse) else {
                 eprintln!("SKIPPED: {name}");
                 break;
             };
-            let plain = frames(&mut plain.unwrap(), SCREEN, FRAMES);
-            let mut carried = 0;
+            let mut plain = plain.unwrap();
+            // The edges carrying open functions: called or compiled into their callers.
+            let opens: Vec<String> = plain
+                .edges()
+                .iter()
+                .filter(|e| matches!(e.how, EdgeHow::Called | EdgeHow::CompiledIn))
+                .map(|e| e.edge.clone())
+                .collect();
+            let plain = frames(&mut plain, SCREEN, FRAMES);
+            let (mut carried, mut opened) = (0, 0);
             for k in 0..g.edges.len() {
                 let mut late = g.clone();
                 late.edges[k].late = true;
@@ -73,7 +102,7 @@ fn a_late_edge_carries_the_previous_frame() {
                     Ok(p) => p,
                     Err(e) => {
                         assert!(
-                            e.iter().all(|e| e.reason.contains("not yet: a late edge carrying an open value")),
+                            e.iter().all(|e| e.reason.starts_with("mismatched types:") && e.reason.contains("states no empty value")),
                             "{name}, {edge} late: {e:?}"
                         );
                         continue;
@@ -83,10 +112,26 @@ fn a_late_edge_carries_the_previous_frame() {
                 assert_eq!(shown.how, EdgeHow::Late, "{name}, {edge}");
                 carried += 1;
                 let got = frames(&mut p, SCREEN, FRAMES);
-                // An input node's value not fed a world, never set here, is the same every
-                // frame: carried a frame late it changes nothing after the first.
-                let from = &g.edges[k].from.node;
-                let same = g.inputs.iter().any(|i| i.name == *from) && !p.feeder.feeds(from);
+                // A value not depending on the world is the same every frame: carried a frame
+                // late it changes nothing after the first.
+                let same = !depends(&g, "world", &g.edges[k].from.node);
+                if opens.contains(&edge) {
+                    opened += 1;
+                    let one = got[0].rgb.iter().all(|&c| c == got[0].rgb[0]);
+                    assert!(one, "{name} (fuse {fuse}), {edge} late: the first frame is not one colour (the empty value)");
+                }
+                match families.get(&(family.clone(), edge.clone(), fuse)) {
+                    Some(first) => {
+                        for i in 0..FRAMES {
+                            let (a, b) = (&got[i], &first[i]);
+                            let equal = if a.rgb.is_empty() && b.rgb.is_empty() { 1.0 } else { a.matching(b) };
+                            assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as its family's first graph", 100.0 * equal);
+                        }
+                    }
+                    None => {
+                        families.insert((family.clone(), edge.clone(), fuse), got.clone());
+                    }
+                }
                 for i in 1..FRAMES {
                     let equal = got[i].matching(&plain[if same { i } else { i - 1 }]);
                     assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as the frame before", 100.0 * equal);
@@ -97,7 +142,8 @@ fn a_late_edge_carries_the_previous_frame() {
                 frames(&mut p, SCREEN, 1);
             }
             assert!(carried > 0, "{name}: no edge could be late");
-            println!("{name} (fuse {fuse}): {carried} of {} edges late, each frame the frame before's", g.edges.len());
+            assert!(opens.len() < 2 || opened > 0, "{name}: no edge carrying open functions could be late");
+            println!("{name} (fuse {fuse}): {carried} of {} edges late ({opened} of them open), each frame the frame before's", g.edges.len());
         }
     }
 }

@@ -41,6 +41,7 @@ pub type Value = Arc<dyn Heightfield + Send + Sync>;
 /// A port carrying a heightfield. In WGSL a heightfield provides
 /// `fn $self.PORT.bounds_min() -> vec2<i32>`, `fn $self.PORT.bounds_max() -> vec2<i32>` (x, z; max
 /// exclusive) and `fn $self.PORT.column(x: i32, z: i32) -> Column` (material 0: no column there).
+/// Its empty value: no column (empty bounds).
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).code(
         "wgsl",
@@ -49,6 +50,27 @@ pub fn port(name: &'static str) -> Port {
          // (x, z; max exclusive; holds every column; empty when any max <= min), fn $self.PORT.column(x: i32, z: i32) -> Column\n\
          // (material 0: no column)\n",
     )
+    .empty(mr_core::Empty {
+        native: || Box::new(Arc::new(NoColumn) as Value),
+        code: &[(
+            "wgsl",
+            "fn $self.value.bounds_min() -> vec2<i32> { return vec2<i32>(0); }\n\
+             fn $self.value.bounds_max() -> vec2<i32> { return vec2<i32>(0); }\n\
+             fn $self.value.column(x: i32, z: i32) -> Column {\n    var none: Column;\n    return none;\n}\n",
+        )],
+    })
+}
+
+/// The empty heightfield: no column.
+struct NoColumn;
+
+impl Heightfield for NoColumn {
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        ([0; 2], [0; 2])
+    }
+    fn column(&self, _: i32, _: i32) -> Option<Column> {
+        None
+    }
 }
 
 

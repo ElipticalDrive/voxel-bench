@@ -9,7 +9,8 @@
 //! its node; a knob of a producer's node is changed on its thread. A source joined to the
 //! graph's outputs is produced by the frame: each frame's input is the value the source made
 //! in the frame before, the empty value in the first, as over the same edge marked late, a
-//! change of the frame's size too.
+//! change of the frame's size too. Planted open functions whose type states no empty value are
+//! a type mismatch on an asynchronous edge; with one, they are not yet carried, saying so.
 //!
 //! A producer takes asynchronous edges as the frame does: with a planted node `relay` between
 //! the world source and its reader (taking what the reader takes, giving what the source gives),
@@ -1338,4 +1339,70 @@ fn a_producer_reading_the_frame_never_holds_it_and_replaced_values_are_counted()
         frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
     }
     assert_eq!(numbers_got(1)[..30], (1..=30).collect::<Vec<u32>>());
+}
+
+/// A planted type of open functions (natively a function of a number).
+type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+/// Gives a planted value of open functions.
+struct Opens;
+
+impl DynNode for Opens {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put::<Opened>(0, std::sync::Arc::new(|x: u32| x + 1));
+    }
+}
+
+/// A source of planted open functions and a reader taking them asynchronously, the type
+/// stating an empty value or not.
+fn opened_parts(empty: bool) -> (Component, Component) {
+    let mut port = Port::of::<Opened>("f");
+    if empty {
+        port = port.empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[] });
+    }
+    let native: Vec<&'static str> = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    let give = Component {
+        doc: "A planted node.",
+        inputs: vec![],
+        outputs: vec![port.clone()],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "f",
+            domain: Domain::Open,
+            reads: vec![],
+            writes: vec![Write::Output { port: 0, how: Out::Callable }],
+            pure: true,
+            apis: native,
+        }],
+        new: |_| Box::new(Opens),
+        code: vec![],
+        role: Role::Technique,
+        known: mr_core::known::none,
+    };
+    let mut take = once(vec![port.asynchronous()], numbers("out"), vec![], |_| Box::new(Number(0)));
+    take.functions[0].reads = vec![Read::Input { input: 0, how: Access::Calls }];
+    (give, take)
+}
+
+fn opened(empty: bool) -> Library {
+    let mut lib = mr_parts::library();
+    let parts: [fn() -> Component; 2] = if empty {
+        [|| opened_parts(true).0, || opened_parts(true).1]
+    } else {
+        [|| opened_parts(false).0, || opened_parts(false).1]
+    };
+    lib.components.extend([("give", parts[0]), ("take", parts[1])]);
+    lib
+}
+
+#[test]
+fn open_functions_cross_asynchronously_only_with_an_empty_value() {
+    let text = "node g = give\nnode t = take\nedge g.f -> t.f async\noutput t = t.out\n";
+    for (empty, want) in [(false, "mismatched types: g.f carries"), (true, "not yet: an asynchronous edge carrying open functions")] {
+        let e = compile(&Graph::parse(text).unwrap(), &opened(empty)).unwrap().err().expect("refused");
+        assert!(e.len() == 1 && e[0].reason.starts_with(want), "empty value {empty}: {e:?}");
+        if !empty {
+            assert!(e[0].reason.contains("states no empty value"), "{e:?}");
+        }
+    }
 }

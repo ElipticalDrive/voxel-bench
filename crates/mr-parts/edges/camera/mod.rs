@@ -23,6 +23,9 @@ pub type Value = Arc<dyn Camera + Send + Sync>;
 /// `fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>`: pixels
 /// `[x0, y0, x1, y1)` holding every pixel whose ray can meet the box `lo..hi` (the whole
 /// screen is always right).
+///
+/// It states no empty value: its contract gives a ray through every pixel, and no ray is the
+/// ray of no camera, so a camera is never carried late or asynchronously.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).code(
         "wgsl",

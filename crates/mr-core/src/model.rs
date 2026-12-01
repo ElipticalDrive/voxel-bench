@@ -40,7 +40,20 @@ pub struct Port {
     /// For an input: the optional functions of its type its node's code depends on, and how
     /// ([`Use`]).
     pub uses: Vec<(&'static str, Use)>,
+    /// For a type of open functions: its empty value, if the type states one ([`Empty`]).
+    pub empty: Option<Empty>,
 }
+
+/// The empty value of a type of open functions, as the type states it from its contract (a
+/// query: every ray misses; a volume: no cell): the Rust value native code calls, and per API
+/// holding words the code defining the type's functions as those of an output named `value`
+/// (`$self.value.NAME`). What a late or asynchronous edge carries in a frame with no value.
+#[derive(Clone, Copy, Debug)]
+pub struct Empty {
+    pub native: fn() -> Value,
+    pub code: &'static [(&'static str, &'static str)],
+}
+
 
 /// A function of an edge type that only makes a structure faster (is this whole cube
 /// empty?): optional, stated by the type with a default that is always right. A provider
@@ -208,6 +221,7 @@ impl Port {
             type_fns: vec![],
             offers: vec![],
             uses: vec![],
+            empty: None,
         }
     }
     /// States an optional function of the port's type (for the edge type's constructor).
@@ -249,6 +263,11 @@ impl Port {
     /// holds the next value its producer finished, or the empty value of its type.
     pub fn asynchronous(mut self) -> Port {
         self.asynchronous = true;
+        self
+    }
+    /// A type of open functions with an empty value ([`Empty`]).
+    pub fn empty(mut self, empty: Empty) -> Port {
+        self.empty = Some(empty);
         self
     }
     /// An input the node can do without.

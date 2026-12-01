@@ -443,6 +443,48 @@ fn own_reads(
     args
 }
 
+/// The parameters (inside the parentheses) and the return type (` -> T`, or nothing) of
+/// function `name` as `code` defines it.
+fn signature(code: &str, name: &str) -> Option<(String, String)> {
+    let at = code.find(&format!("fn {name}("))? + name.len() + 4;
+    let rest = &code[at..];
+    let (mut depth, mut close) = (1, None);
+    for (i, c) in rest.char_indices() {
+        depth += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        if depth == 0 {
+            close = Some(i);
+            break;
+        }
+    }
+    let close = close?;
+    let ret = rest[close + 1..].split('{').next()?.trim_end();
+    Some((rest[..close].to_string(), if ret.is_empty() { String::new() } else { format!(" {}", ret.trim_start()) }))
+}
+
+/// The names of `params` (`a: T, b: U`), in order.
+fn arguments(params: &str) -> Vec<String> {
+    let (mut names, mut depth, mut start) = (vec![], 0, 0);
+    for (i, c) in params.char_indices().chain([(params.len(), ',')]) {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth -= 1,
+            ',' if depth == 0 => {
+                let part = &params[start..i];
+                if let Some(name) = part.split(':').next().map(str::trim).filter(|n| !n.is_empty()) {
+                    names.push(name.to_string());
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 /// A shader's source, its bindings, which of them are structures over boxes, where its
 /// scatters' are, the nearest-wins pass number's, if drawn its covers' two, and the counts
 /// it reads ([`Shader::lens`]).
@@ -524,6 +566,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     // Every optional function some included code calls whose provider does not offer it:
     // (provider, output, name, whether the caller requires it).
     let mut lacking: Vec<(usize, usize, &str, bool)> = vec![];
+    // Every function called through a slot holding its type's empty value in some frames:
+    // (slot, function name, the writer's function, the empty value's).
+    let mut picks: Vec<(usize, String, String, String)> = vec![];
     while let Some(m) = todo.pop() {
         if !included.insert(m) {
             continue;
@@ -682,13 +727,27 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 todo.push(p);
                 let out = nodes[p].slots.iter().position(|&s| s == slot).expect("its writer's slot");
                 let given = &nodes[p].decl.outputs[out];
-                if let Some(f) = given.type_fn_named(name)
-                    && !given.offers.contains(&f.name)
-                {
-                    let requires = node.decl.inputs[i].uses.contains(&(f.name, Use::Requires));
-                    lacking.push((p, out, f.name, requires));
+                let mut lacks = |q: usize, o: usize| {
+                    let given = &nodes[q].decl.outputs[o];
+                    if let Some(f) = given.type_fn_named(name)
+                        && !given.offers.contains(&f.name)
+                    {
+                        let requires = node.decl.inputs[i].uses.contains(&(f.name, Use::Requires));
+                        lacking.push((q, o, f.name, requires));
+                    }
+                };
+                lacks(p, out);
+                let called = format!("n{p}_{}__{name}", given.name);
+                let Some(&z) = plan.empty.get(&slot) else {
+                    return Ok((called, false));
+                };
+                // The writer's function or the empty value's, as the frame says.
+                todo.push(z);
+                lacks(z, 0);
+                if !picks.iter().any(|x| x.0 == slot && x.1 == name) {
+                    picks.push((slot, name.to_string(), called, format!("n{z}_value__{name}")));
                 }
-                Ok((format!("n{p}_{}__{name}", given.name), false))
+                Ok((format!("sys_pick{slot}_{name}"), false))
             }
         })
         .map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
@@ -703,6 +762,28 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         binds.push(b);
         binds.len() - 1
     };
+    // A function called through a slot that may hold the empty value: the signature the
+    // empty value's code gives it, calling that or the writer's as a bound word says.
+    for (slot, name, called, empty) in &picks {
+        let (params, ret) = signature(&code, empty)
+            .ok_or_else(|| invalid(&nodes[n].id, format!("its WGSL: the empty value's code defines no `{name}`")))?;
+        let b = match binds.iter().position(|x| *x == Bind::Empty(*slot)) {
+            Some(b) => b,
+            None => {
+                let b = bind(Bind::Empty(*slot), &mut binds);
+                entry += &format!("@group(0) @binding({b}) var<storage, read> sys_empty{b}: u32;\n");
+                b
+            }
+        };
+        let args = arguments(&params).join(", ");
+        let (give, end) = if ret.is_empty() { ("", " return;") } else { ("return ", "") };
+        entry += &format!(
+            "fn sys_pick{slot}_{name}({params}){ret} {{\n\
+             \x20   if (sys_empty{b} != 0u) {{ {give}{empty}({args});{end} }}\n\
+             \x20   {give}{called}({args});\n\
+             }}\n"
+        );
+    }
     let s = bind(Bind::System, &mut binds);
     // The call's item (for nearest wins) and where its own index's values go.
     entry += &format!(

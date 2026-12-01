@@ -227,6 +227,9 @@ pub enum Bind {
     /// by the code, from zero) only where the system asks for them (the scatter read after
     /// rounds it joins); otherwise unbound (`None`) and the back end keeps its own.
     Keys(usize),
+    /// Whether a slot of [`Plan::empty`] holds its type's empty value this frame (one word,
+    /// read: 1 if it does, else 0).
+    Empty(usize),
 }
 
 /// The key of a nearest-wins scatter's distance (at least 0): larger is nearer, never 0, so
@@ -358,6 +361,14 @@ pub struct Plan {
     pub late: HashMap<usize, usize>,
     /// Per slot, its port (for its stored form).
     pub ports: Vec<Port>,
+    /// Nodes the system made as others' state as it stood at the end of the frame before (what
+    /// a late edge carrying open functions calls), each with that other node: the same
+    /// component and code, its open functions only, its state given by the system.
+    pub shadow: HashMap<usize, usize>,
+    /// Slots carrying open functions that hold their type's empty value in some frames, each
+    /// with the system's node of that value ([`crate::Empty`]): code calling through the slot
+    /// calls that node's functions in a frame in which [`Bind::Empty`] of the slot is 1.
+    pub empty: HashMap<usize, usize>,
     /// The reads fused: (node, function, input) whose value the reader computes in place by
     /// calling the writer's function at the reader's own index, compiled in, instead of
     /// reading it stored. Decided by the system's general rule (see [`crate::Options`]).

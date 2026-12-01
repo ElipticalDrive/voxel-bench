@@ -82,7 +82,8 @@ pub fn empty_given(offered: bool) -> fn(&(dyn VoxelVolume + Send + Sync), [i32; 
 /// What a voxel-volume edge carries.
 pub type Value = Arc<dyn VoxelVolume + Send + Sync>;
 
-/// A port carrying a voxel volume.
+/// A port carrying a voxel volume. Its empty value: no cell (empty bounds, material 0
+/// everywhere).
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).type_fn(EMPTY).type_fn(CURSOR).code("wgsl", 
         "// A voxel volume provides: fn $self.PORT.bounds_min() -> vec3<i32>, fn $self.PORT.bounds_max() -> vec3<i32>\n\
@@ -90,6 +91,27 @@ pub fn port(name: &'static str) -> Port {
          // and, if it offers `empty`, fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool;\n\
          // if it offers `cursor`, its type $self.PORT.cursor and the functions taking it (see CURSOR)\n",
     )
+    .empty(mr_core::Empty {
+        native: || Box::new(Arc::new(NoCell) as Value),
+        code: &[(
+            "wgsl",
+            "fn $self.value.bounds_min() -> vec3<i32> { return vec3<i32>(0); }\n\
+             fn $self.value.bounds_max() -> vec3<i32> { return vec3<i32>(0); }\n\
+             fn $self.value.material(cell: vec3<i32>) -> u32 { return 0u; }\n",
+        )],
+    })
+}
+
+/// The empty volume: no cell.
+struct NoCell;
+
+impl VoxelVolume for NoCell {
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        ([0; 3], [0; 3])
+    }
+    fn material(&self, _: [i32; 3]) -> u16 {
+        0
+    }
 }
 
 

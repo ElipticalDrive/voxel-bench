@@ -44,7 +44,14 @@
 //! input's readers do not wait for the source's writer, so a cycle it closes is valid and runs
 //! once per frame. In the first frame the slot holds the empty value of its type (no items), and
 //! a grid whose grid changed size since (its writer's extent now) holds a grid of empty
-//! elements of the new size where it is read; both made through its stored form.
+//! elements of the new size where it is read; both made through its stored form. A late edge
+//! carrying open functions binds its input to a shadow of its source ([`Plan::shadow`]): the
+//! same functions over the source's state as it stood at the end of the frame before (and so
+//! for every node they call), the state given at each frame's start, copied only where it is
+//! written in place before a caller runs; natively the source's own value of the frame before,
+//! which holds the state it was made over. In the first frame it is the empty value its type
+//! states ([`crate::Empty`]). A type with neither an empty value nor a stored form, or open
+//! functions whose type states none, is a type mismatch on a late edge.
 //!
 //! Asynchronous edges: an edge marked `async` hands its input each value its producer (the
 //! part of the graph joined to its source by other edges, run as a program of its own on a
@@ -82,6 +89,9 @@ use crate::{
 type Node = PlanNode;
 /// A function of a node: (node, function).
 type Call = (usize, usize);
+/// The open functions whose callable value a native caller reads, with that caller's engine,
+/// and per shadow the engines holding words code calling it runs on.
+type Placed = (HashMap<Call, usize>, HashMap<usize, HashSet<usize>>);
 /// A block run in rounds: its body and the iterated edges closing it (indices into the edges
 /// given to `order`).
 type Block = (HashSet<Call>, Vec<usize>);
@@ -302,6 +312,17 @@ pub struct Program {
     /// Open functions whose callable value a native caller reads, with the caller's engine;
     /// the others are only compiled into callers.
     native_open: HashMap<(usize, usize), usize>,
+    /// Per shadow ([`Plan::shadow`]), the engines holding words its open functions are
+    /// compiled into callers on: its state is given there at each frame's start.
+    shadow_engines: HashMap<usize, HashSet<usize>>,
+    /// The (shadow, engine) whose state is given as a copy: its original's state lives there
+    /// and is written before a caller runs. Elsewhere the original's words of the frame's
+    /// start are the shadow's.
+    shadow_copy: HashSet<(usize, usize)>,
+    /// How many frames began.
+    frames_run: u64,
+    /// The slots of [`Plan::empty`] holding their type's empty value this frame.
+    empty_now: HashSet<usize>,
     slots: Vec<Slot>,
     /// Last frame's slots: memory a value of the same size may take again this frame when
     /// nothing else holds it (buffers, Rust values).
@@ -1070,8 +1091,10 @@ impl Program {
 
         // Edges marked `iterated`, bound apart from the rest (see `Iterated`).
         let mut iterated: Vec<Iterated> = vec![];
-        // Slots of edges marked `late`, after every output's, each with its source's slot.
-        let mut late: HashMap<usize, usize> = HashMap::new();
+        // Inputs bound by edges marked `late`, each with its source's slot (a stored value) or
+        // its source (an open one): bound once every edge is.
+        let mut late_stored: Vec<((usize, usize), usize)> = vec![];
+        let mut late_open: Vec<((usize, usize), (usize, usize))> = vec![];
         // Per edge of the graph, the input it binds (node, input), once bound.
         let mut ends: Vec<Option<(usize, usize)>> = vec![None; graph.edges.len()];
         for (k, edge) in graph.edges.iter().enumerate() {
@@ -1128,20 +1151,17 @@ impl Program {
                 let open = nodes[from.0].decl.functions.iter().any(|f| {
                     f.writes.contains(&Write::Output { port: from.1, how: Out::Callable })
                 });
-                if open {
-                    errors.push(invalid(
-                        &at,
-                        "not yet: a late edge carrying an open value (it is called in its frame)",
-                    ));
-                } else if out.stored.is_none() {
-                    errors.push(invalid(&at, format!(
-                        "not yet: a late edge carrying {}, which has no stored form (to make its empty value and keep it a frame)",
-                        out.ty_name
-                    )));
+                if let Some(reason) = carried_late(out, open) {
+                    errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", edge.from)));
                 }
-                let slot = slot_count + late.len();
-                late.insert(slot, nodes[from.0].slots[from.1]);
-                nodes[to.0].bound[to.1] = Some(slot);
+                // Bound once every edge is: an open value to the node of the source's state as
+                // it ended the frame before, a stored one to a slot of its own.
+                if open {
+                    late_open.push((to, from));
+                } else {
+                    late_stored.push((to, nodes[from.0].slots[from.1]));
+                }
+                nodes[to.0].bound[to.1] = Some(usize::MAX);
                 ends[k] = Some(to);
             } else {
                 nodes[to.0].bound[to.1] = Some(nodes[from.0].slots[from.1]);
@@ -1163,6 +1183,20 @@ impl Program {
         for n in &nodes {
             errors.extend(missing_inputs(n));
         }
+        let (shadow, empty) = shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, &mut late_stored, &late_open, lib)
+            .unwrap_or_else(|e| {
+                errors.extend(e);
+                Default::default()
+            });
+        // The nodes the system made for late edges are made by their components too.
+        made.resize(nodes.len(), true);
+        // Slots of edges marked `late`, after every output's, each with its source's slot.
+        let mut late: HashMap<usize, usize> = HashMap::new();
+        for &((n, i), source) in &late_stored {
+            let slot = slot_count + late.len();
+            late.insert(slot, source);
+            nodes[n].bound[i] = Some(slot);
+        }
         let mut ports: Vec<crate::Port> = nodes
             .iter()
             .flat_map(|n| n.decl.outputs.iter().cloned())
@@ -1181,7 +1215,8 @@ impl Program {
         for n in 0..nodes.len() {
             let mut offered = vec![];
             for (i, inp) in nodes[n].decl.inputs.iter().enumerate() {
-                let Some(slot) = nodes[n].bound[i] else { continue };
+                // A late edge left unbound by an error found already binds nothing.
+                let Some(slot) = nodes[n].bound[i].filter(|&s| s < ports.len()) else { continue };
                 let given = &ports[slot].offers;
                 offered.extend(given.iter().map(|&name| (i, name)));
                 for &(name, how) in &inp.uses {
@@ -1281,6 +1316,8 @@ impl Program {
             writer,
             late,
             ports,
+            shadow,
+            empty,
             inline: HashSet::new(),
             for_machine: options.for_machine,
             caches: lib.apis.iter().map(|(_, api)| api.cache).collect(),
@@ -1299,7 +1336,7 @@ impl Program {
                 changes: 0,
             })
             .collect();
-        let mut native_open = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
+        let (mut native_open, shadow_engines) = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -1331,6 +1368,7 @@ impl Program {
         }
         // The dynamic form: every function run, every output stored.
         let full = schedule.clone();
+        let shadow_copy = shadow_copies(&plan, &full, &rounds, &states, &shadow_engines);
         if options.fuse {
             plan.inline = inline.clone();
             let needed = needed(&plan, outputs.iter().map(|o| o.1));
@@ -1431,6 +1469,10 @@ impl Program {
             rounds,
             keys: HashMap::new(),
             native_open,
+            shadow_engines,
+            shadow_copy,
+            frames_run: 0,
+            empty_now: HashSet::new(),
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
             last: (0..slot_count).map(|_| Slot::default()).collect(),
             scratch: vec![vec![]; slot_count],
@@ -1479,6 +1521,8 @@ impl Program {
             writer: self.plan.writer.clone(),
             late: self.plan.late.clone(),
             ports: self.plan.ports.clone(),
+            shadow: self.plan.shadow.clone(),
+            empty: self.plan.empty.clone(),
             inline: form.inline.clone(),
             for_machine: self.plan.for_machine,
             caches: self.plan.caches.clone(),
@@ -1982,8 +2026,9 @@ impl Program {
         for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
             *l = std::mem::take(s);
         }
-        self.carry_late();
         self.waits = 0;
+        self.carry_late();
+        self.carry_open();
         let len = self.schedule.len();
         let in_rounds = |p: &Program, i: usize| p.rounds.iter().position(|r| r.body.contains(&p.schedule[i]));
         let mut i = 0;
@@ -2023,6 +2068,58 @@ impl Program {
             }
             let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
             self.slots[l] = Slot { native: Some((stored.download)(&[], None)), ..Slot::default() };
+        }
+    }
+
+    /// Gives each slot a late edge carrying open functions binds ([`Plan::empty`]) the value its
+    /// source gave at the end of the frame before (natively: that value, which holds the state
+    /// it was made over), its type's empty value in the first frame; and each shadow its
+    /// original's state as it stands now, at the frame's start, on every engine code calling it
+    /// runs on: those words themselves, or a copy where they are written in place before a
+    /// caller runs ([`Program::shadow_copy`]).
+    fn carry_open(&mut self) {
+        let first = self.frames_run == 0;
+        self.frames_run += 1;
+        self.empty_now.clear();
+        let mut slots: Vec<(usize, usize)> = self.plan.empty.iter().map(|(&s, &z)| (s, z)).collect();
+        slots.sort();
+        for (slot, z) in slots {
+            let (s, _) = self.plan.writer[&slot];
+            let port = self.plan.nodes[s].slots.iter().position(|&x| x == slot).expect("its writer's slot");
+            let source = self.plan.nodes[self.plan.shadow[&s]].slots[port];
+            let before = std::mem::take(&mut self.last[source]).native;
+            let empty = self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value");
+            let native = match before {
+                Some(v) if !first => v,
+                _ => (empty.native)(),
+            };
+            if first {
+                self.empty_now.insert(slot);
+            }
+            self.slots[slot] = Slot { native: Some(native), ..Slot::default() };
+        }
+        let mut given: Vec<(usize, usize)> = self.shadow_engines.iter().flat_map(|(&s, es)| es.iter().map(move |&e| (s, e))).collect();
+        given.sort();
+        for (s, e) in given {
+            let o = self.plan.shadow[&s];
+            self.state_on(e, o);
+            let words = self.states[o].copies[&e].buffers.clone();
+            let words = if self.shadow_copy.contains(&(s, e)) {
+                let backend = &self.engines[e].backend;
+                let spare = std::mem::take(&mut self.states[s].copies.entry(e).or_default().buffers);
+                words
+                    .iter()
+                    .map(|(b, w)| {
+                        let into = spare.iter().find(|x| x.1 == *w && Arc::strong_count(&x.0) == 1).map(|x| x.0.clone());
+                        (backend.copy(b, *w, into), *w)
+                    })
+                    .collect()
+            } else {
+                words
+            };
+            let copy = self.states[s].copies.entry(e).or_default();
+            copy.buffers = words;
+            copy.version = Some(self.frames_run);
         }
     }
 
@@ -2399,12 +2496,17 @@ impl Program {
         if old == value {
             return Ok(());
         }
-        self.plan.nodes[n].knobs.values[k].1 = value;
+        // The node's shadow ([`Plan::shadow`]) is made with its knobs.
+        let mut set: Vec<usize> = self.plan.shadow.iter().filter(|&(_, &o)| o == n).map(|(&s, _)| s).collect();
+        set.push(n);
+        for &m in &set {
+            self.plan.nodes[m].knobs.values[k].1 = value;
+        }
         // Code holding knob values is built with the new one first: if any fails, the change
         // is refused with nothing else changed.
         let mut rebuild = HashSet::new();
         for e in self.built.keys().map(|k| k.2) {
-            if self.engines[e].backend.bakes_knobs(&self.plan, n) {
+            if set.iter().any(|&m| self.engines[e].backend.bakes_knobs(&self.plan, m)) {
                 rebuild.insert(e);
             }
         }
@@ -2418,7 +2520,9 @@ impl Program {
                 match b {
                     Ok(b) => remade.push((key, b)),
                     Err(err) => {
-                        self.plan.nodes[n].knobs.values[k].1 = old;
+                        for &m in &set {
+                            self.plan.nodes[m].knobs.values[k].1 = old;
+                        }
                         return Err(format!("knob `{knob}` of `{node}` refused: {err}"));
                     }
                 }
@@ -2764,6 +2868,10 @@ impl Program {
     /// owner's copy through the host (one wait) whenever the owner's functions changed it
     /// since.
     fn state_on(&mut self, e: usize, m: usize) {
+        // A shadow's state is given at the frame's start ([`Program::carry_open`]).
+        if self.plan.shadow.contains_key(&m) {
+            return;
+        }
         if let Some(o) = self.states[m].owner
             && o != e
         {
@@ -3140,6 +3248,7 @@ impl Program {
                     Some(buf)
                 }
                 Bind::Keys(_) => None,
+                Bind::Empty(slot) => Some(self.engines[e].backend.upload(&[self.empty_now.contains(&slot) as u32])),
                 Bind::Count(slot) => {
                     let buf = self.engines[e].backend.alloc(1);
                     let (_, items, room) = emitted
@@ -3332,16 +3441,257 @@ fn missing_inputs(n: &Node) -> Vec<Invalid> {
 
 /// Per slot, the (node, function) writing it.
 fn writers(nodes: &[Node]) -> HashMap<usize, (usize, usize)> {
+    // A shadow's outputs other than its open functions' are written by none.
     nodes
         .iter()
         .enumerate()
         .flat_map(|(n, node)| {
-            node.slots.iter().enumerate().map(move |(p, &s)| {
-                let f = node.decl.functions.iter().position(|f| f.writes_output(p));
-                (s, (n, f.expect("checked: one writer per output")))
+            node.slots.iter().enumerate().filter_map(move |(p, &s)| {
+                let f = node.decl.functions.iter().position(|f| f.writes_output(p))?;
+                Some((s, (n, f)))
             })
         })
         .collect()
+}
+
+/// Why a late or asynchronous edge cannot carry what output `out` gives (open functions if
+/// `open`): it holds the empty value of its type in a frame with no value, so an open type
+/// states one, and any other has a stored form to make it from and to keep it in.
+pub(crate) fn carried_late(out: &crate::Port, open: bool) -> Option<String> {
+    match (open, out.empty.is_some(), out.stored.is_some()) {
+        (true, false, _) => Some(format!(
+            "{}, open functions whose type states no empty value (what a late or asynchronous edge holds in a frame with no value)",
+            out.ty_name
+        )),
+        (false, _, false) => Some(format!(
+            "{}, which has neither an empty value nor a stored form (one of which a late or asynchronous edge needs)",
+            out.ty_name
+        )),
+        _ => None,
+    }
+}
+
+/// The (shadow, engine) of `shadow_engines` whose state must be copied at a frame's start: its
+/// original's state lives on that engine (so its writers write it in place) and one of them
+/// runs before a function whose code calls the shadow, or in the same rounds. Code calling it
+/// is followed through open functions and through reads a writer may be fused into.
+fn shadow_copies(
+    plan: &Plan,
+    schedule: &[Call],
+    rounds: &[Rounds],
+    states: &[NodeState],
+    shadow_engines: &HashMap<usize, HashSet<usize>>,
+) -> HashSet<(usize, usize)> {
+    let nodes = &plan.nodes;
+    // The nodes whose code function (n, f) may hold.
+    let reached = |n: usize, f: usize| {
+        let (mut seen, mut todo) = (HashSet::from([(n, f)]), vec![(n, f)]);
+        while let Some((m, g)) = todo.pop() {
+            for r in &nodes[m].decl.functions[g].reads {
+                let Read::Input { input, how } = *r else { continue };
+                let Some(slot) = nodes[m].bound[input] else { continue };
+                let Some(&(p, h)) = plan.writer.get(&slot).filter(|_| !plan.late.contains_key(&slot)) else { continue };
+                let w = &nodes[p].decl.functions[h];
+                let compiled_in = how == Access::Calls || (how == Access::AtOwn && w.pure);
+                if compiled_in && seen.insert((p, h)) {
+                    todo.push((p, h));
+                }
+            }
+        }
+        seen.into_iter().map(|c| c.0).collect::<HashSet<usize>>()
+    };
+    let in_rounds = |c: Call| rounds.iter().position(|r| r.body.contains(&c));
+    let mut copy = HashSet::new();
+    for (&s, engines) in shadow_engines {
+        let o = plan.shadow[&s];
+        for &e in engines {
+            if states[o].owner != Some(e) {
+                continue;
+            }
+            let callers: Vec<usize> = (0..schedule.len()).filter(|&i| reached(schedule[i].0, schedule[i].1).contains(&s)).collect();
+            let writes = (0..schedule.len()).filter(|&i| {
+                let (n, f) = schedule[i];
+                n == o && nodes[n].decl.functions[f].writes_state()
+            });
+            let before = writes.into_iter().any(|w| {
+                callers.iter().any(|&c| w < c || (in_rounds(schedule[w]).is_some() && in_rounds(schedule[w]) == in_rounds(schedule[c])))
+            });
+            if before {
+                copy.insert((s, e));
+            }
+        }
+    }
+    copy
+}
+
+/// The node and output whose slot `slot` is, among `nodes`.
+fn output_of(nodes: &[Node], slot: usize) -> Option<(usize, usize)> {
+    nodes
+        .iter()
+        .enumerate()
+        .find_map(|(n, node)| Some((n, node.slots.iter().position(|&s| s == slot)?)))
+}
+
+/// A node made only by the system and never called natively: what native code needs of it,
+/// the system gives without it.
+struct NotCalled;
+
+impl DynNode for NotCalled {
+    fn call(&mut self, _: usize, _: &mut Io) {
+        unreachable!("the system gives this node's value itself")
+    }
+}
+
+fn made_by_the_system(_: &Knobs) -> Box<dyn DynNode> {
+    Box::new(NotCalled)
+}
+
+/// The system's node of the empty value of the type of `port` (stated as `empty`): one open
+/// function writing an output named `value`, its code the type's, for every native API and
+/// every API the type states code for.
+fn empty_node(port: &crate::Port, empty: crate::Empty, lib: &Library) -> crate::Component {
+    let mut apis: Vec<&'static str> = lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    for &(a, _) in empty.code {
+        if !apis.contains(&a) {
+            apis.push(a);
+        }
+    }
+    crate::Component {
+        doc: "The empty value of a type of open functions.",
+        inputs: vec![],
+        outputs: vec![crate::Port {
+            name: "value",
+            need: Need::Always,
+            asynchronous: false,
+            within: vec![],
+            // The optional functions its code defines; the others are its type's default.
+            offers: port
+                .type_fns
+                .iter()
+                .map(|f| f.name)
+                .filter(|name| empty.code.iter().any(|(_, c)| c.contains(&format!("$self.value.{name}("))))
+                .collect(),
+            ..port.clone()
+        }],
+        knobs: vec![],
+        functions: vec![crate::FnDecl {
+            name: "empty",
+            domain: Domain::Open,
+            reads: vec![],
+            writes: vec![Write::Output { port: 0, how: Out::Callable }],
+            pure: true,
+            apis,
+        }],
+        new: made_by_the_system,
+        code: empty.code.to_vec(),
+        role: crate::Role::Technique,
+        known: crate::known::none,
+    }
+}
+
+/// Binds each input of a late edge carrying open functions (`late_open`: input, source node
+/// and output) to the output of a node the system makes as its source's state as it ended the
+/// frame before ([`Plan::shadow`]): the same component, its open functions only. Every node
+/// those functions call, at any depth, gets one too, called by it in its original's place;
+/// a stored value they read is read late (`late_stored`). Returns the shadows with their
+/// originals, and per slot so bound the node of its type's empty value, the value in the first
+/// frame.
+#[allow(clippy::type_complexity)]
+fn shadows(
+    nodes: &mut Vec<Node>,
+    exec: &mut Vec<Vec<usize>>,
+    dynamic: &mut Vec<Box<dyn DynNode>>,
+    slot_count: &mut usize,
+    late_stored: &mut Vec<((usize, usize), usize)>,
+    late_open: &[((usize, usize), (usize, usize))],
+    lib: &Library,
+) -> Result<(HashMap<usize, usize>, HashMap<usize, usize>), Vec<Invalid>> {
+    let mut errors = vec![];
+    // Per original, its shadow.
+    let mut of: HashMap<usize, usize> = HashMap::new();
+    let mut todo: Vec<usize> = late_open.iter().map(|&(_, (o, _))| o).collect();
+    let mut made = vec![];
+    while let Some(o) = todo.pop() {
+        if of.contains_key(&o) {
+            continue;
+        }
+        of.insert(o, nodes.len());
+        made.push(o);
+        let original = &nodes[o];
+        let mut decl = original.decl.clone();
+        decl.functions.retain(|f| f.domain == Domain::Open);
+        for f in &decl.functions {
+            for r in &f.reads {
+                let Read::Input { input, how } = *r else { continue };
+                match original.bound[input] {
+                    Some(usize::MAX) => errors.push(invalid(
+                        &original.id,
+                        format!(
+                            "not yet: its open functions are carried late, and they read {}, itself carried late (a value two frames old)",
+                            original.decl.inputs[input].name
+                        ),
+                    )),
+                    Some(slot) if how == Access::Calls => {
+                        todo.extend(output_of(nodes, slot).map(|(p, _)| p));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let slots = (*slot_count..*slot_count + decl.outputs.len()).collect();
+        *slot_count += decl.outputs.len();
+        let shadow = Node {
+            id: format!("{} as the frame before ended", original.id),
+            bound: vec![None; decl.inputs.len()],
+            knobs: original.knobs.clone(),
+            decl,
+            slots,
+        };
+        dynamic.push((original.decl.new)(&original.knobs));
+        nodes.push(shadow);
+        exec.push(exec[o].clone());
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    for &o in &made {
+        let s = of[&o];
+        let reads: Vec<Read> = nodes[s].decl.functions.iter().flat_map(|f| f.reads.clone()).collect();
+        for r in reads {
+            let Read::Input { input, how } = r else { continue };
+            let Some(slot) = nodes[o].bound[input] else { continue };
+            if how == Access::Calls {
+                let (p, port) = output_of(nodes, slot).expect("an output's slot");
+                nodes[s].bound[input] = Some(nodes[of[&p]].slots[port]);
+            } else if nodes[s].bound[input].is_none() {
+                late_stored.push(((s, input), slot));
+                nodes[s].bound[input] = Some(usize::MAX);
+            }
+        }
+    }
+    let mut empty = HashMap::new();
+    for &((n, i), (o, port)) in late_open {
+        let slot = nodes[of[&o]].slots[port];
+        nodes[n].bound[i] = Some(slot);
+        let out = nodes[o].decl.outputs[port].clone();
+        let Some(value) = out.empty else { continue };
+        if empty.contains_key(&slot) {
+            continue;
+        }
+        empty.insert(slot, nodes.len());
+        nodes.push(Node {
+            id: format!("the empty {}", out.ty_name),
+            decl: empty_node(&out, value, lib),
+            knobs: Knobs::default(),
+            bound: vec![],
+            slots: vec![*slot_count],
+        });
+        *slot_count += 1;
+        exec.push(exec[o].clone());
+        dynamic.push(Box::new(NotCalled));
+    }
+    let shadow = of.into_iter().map(|(o, s)| (s, o)).collect();
+    Ok((shadow, empty))
 }
 
 /// Checks that every function has code for the engine it runs on, that the engine offers what
@@ -3354,9 +3704,10 @@ fn place(
     states: &[NodeState],
     dynamic: &[Box<dyn DynNode>],
     errors: &mut Vec<Invalid>,
-) -> HashMap<(usize, usize), usize> {
+) -> Placed {
     let nodes = &plan.nodes;
     let mut native_open = HashMap::new();
+    let mut shadow_engines: HashMap<usize, HashSet<usize>> = HashMap::new();
     // (node, function, engine it runs on) still to visit: every non-open function, then the
     // open functions they call, on their callers' engines.
     let mut todo: Vec<(usize, usize, usize)> = vec![];
@@ -3376,6 +3727,25 @@ fn place(
         let decl = &node.decl.functions[f];
         let engine = &engines[e];
         let (api, native) = (engine.api, engine.facts.native);
+        if let Some(&o) = plan.shadow.get(&n) {
+            // A shadow called by code holding words: its state is given on the caller's
+            // engine, and the empty value's code is compiled in beside it. Called natively,
+            // its value is its original's of the frame before (a native value of open
+            // functions holds the state it was made over), so the original's function runs.
+            let empty = (0..node.slots.len())
+                .filter(|&p| decl.writes_output(p))
+                .find_map(|p| plan.empty.get(&node.slots[p]));
+            if native {
+                if let Some(g) = empty.and_then(|_| nodes[o].decl.functions.iter().position(|x| x.name == decl.name)) {
+                    todo.push((o, g, e));
+                }
+                continue;
+            }
+            shadow_engines.entry(n).or_default().insert(e);
+            if let Some(&z) = empty {
+                todo.push((z, 0, e));
+            }
+        }
         if !decl.apis.contains(&api) || (!native && node.decl.code(api).is_none()) {
             errors.push(invalid(
                 plan.name(n, f),
@@ -3479,7 +3849,7 @@ fn place(
             }
         }
     }
-    native_open
+    (native_open, shadow_engines)
 }
 
 /// Whether a node of component `c` can be split across devices: every function it runs is

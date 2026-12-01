@@ -61,9 +61,21 @@ impl Element for Hit {
     });
 }
 
-/// A port carrying a ray query.
+/// A port carrying a ray query. Its empty value: every ray misses.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).code("wgsl", WGSL)
+    Port::of::<Value>(name).code("wgsl", WGSL).empty(mr_core::Empty {
+        native: || Box::new(Arc::new(Misses) as Value),
+        code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> Hit {\n    var miss: Hit;\n    return miss;\n}\n")],
+    })
+}
+
+/// The empty ray query: nothing to hit.
+struct Misses;
+
+impl RayQuery for Misses {
+    fn cast(&self, _: &Ray, _: f32) -> Option<Hit> {
+        None
+    }
 }
 
 pub trait RayQuery {

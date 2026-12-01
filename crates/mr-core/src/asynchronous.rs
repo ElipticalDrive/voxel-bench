@@ -41,7 +41,11 @@
 //! knob of a producer's node, at any depth, is changed on that producer's thread, between two
 //! of its runs; the values already waiting still arrive.
 //!
-//! Not yet: an asynchronous edge carrying an open value or a type with no stored form.
+//! A type with neither an empty value nor a stored form, or open functions whose type states
+//! no empty value, is a type mismatch on an asynchronous edge, as on a late one.
+//!
+//! Not yet: an asynchronous edge carrying open functions (their state handed between
+//! programs).
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -623,16 +627,13 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 "mismatched types: {} does not take an asynchronous edge",
                 e.to
             ))
+        } else if let Some(reason) = crate::compile::carried_late(out, how == Some(Out::Callable)) {
+            Some(format!("mismatched types: {} carries {reason}", e.from))
         } else if how == Some(Out::Callable) {
             Some(
-                "not yet: an asynchronous edge carrying an open value (it is called in its frame)"
+                "not yet: an asynchronous edge carrying open functions (their node's state, and that of every node they call, handed between programs)"
                     .into(),
             )
-        } else if out.stored.is_none() {
-            Some(format!(
-                "not yet: an asynchronous edge carrying {}, which has no stored form (to hand it between threads)",
-                out.ty_name
-            ))
         } else {
             None
         };
