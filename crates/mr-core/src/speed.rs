@@ -12,11 +12,13 @@
 //!
 //! A measure is judged only against entries alike in everything measured, the machine and
 //! the build options (never the commit): the latest entry recorded as new or faster, with the
-//! entries judged the same after it, pooled. The noise is the pool's own spread: the
-//! interquartile range of its samples (none for an exact measure, as a build's size is). A
-//! median further above the pool's than the noise is slower, further below is faster, else
-//! the same. Fewer samples than [`least_samples`] give no spread to judge by: reported, and
-//! recorded with the same pool. Slower is reported and never recorded over the old; new,
+//! entries judged the same after it, pooled; each entry is one run. The noise is the pool's
+//! own spread, between runs as well as within them: the wider of the interquartile range of
+//! the pooled samples and the range (largest less smallest) of the runs' medians; none for an
+//! exact measure, as a build's size is. A median further above the pool's than the noise is
+//! slower, further below is faster, else the same. An inexact measure with fewer runs pooled
+//! than [`least_runs`] has no spread to judge by: unsettled, reported, and recorded into the
+//! same pool. Slower is reported and never recorded over the old; new,
 //! faster and the same are recorded when asked.
 //!
 //! Times come from the caller's clock ([`Clock`]), the wall's or a planted one; nothing here
@@ -65,10 +67,11 @@ pub const DIR_SETTING: &str = "MR_PERF_RECORDS";
 pub const DIR: &str = "records/perf";
 /// The record's file in its directory.
 pub const FILE: &str = "speed.txt";
-/// The environment setting giving the fewest samples a pool needs to be judged by.
-pub const LEAST_SETTING: &str = "MR_SPEED_LEAST_SAMPLES";
-/// The fewest samples a pool needs unless [`LEAST_SETTING`] says otherwise.
-pub const LEAST_DEFAULT: usize = 5;
+/// The environment setting giving the fewest runs a pool of an inexact measure needs to be
+/// judged by.
+pub const LEAST_SETTING: &str = "MR_SPEED_LEAST_RUNS";
+/// The fewest runs a pool needs unless [`LEAST_SETTING`] says otherwise.
+pub const LEAST_DEFAULT: usize = 3;
 
 /// The record's directory: [`DIR_SETTING`], else [`DIR`].
 pub fn dir() -> PathBuf {
@@ -80,9 +83,9 @@ pub fn path() -> PathBuf {
     dir().join(FILE)
 }
 
-/// The fewest samples a pool of an inexact measure needs to be judged by: [`LEAST_SETTING`],
+/// The fewest runs a pool of an inexact measure needs to be judged by: [`LEAST_SETTING`],
 /// else [`LEAST_DEFAULT`].
-pub fn least_samples() -> Result<usize, String> {
+pub fn least_runs() -> Result<usize, String> {
     match std::env::var(LEAST_SETTING) {
         Ok(v) => v.parse::<usize>().ok().filter(|n| *n >= 1).ok_or(format!("{LEAST_SETTING}={v}: not a count of at least 1")),
         Err(_) => Ok(LEAST_DEFAULT),
@@ -426,8 +429,8 @@ impl Record {
         alike[start..].to_vec()
     }
 
-    /// Judges `now` against the record (see the module); `least` the fewest samples a pool of
-    /// an inexact measure needs.
+    /// Judges `now` against the record (see the module); `least` the fewest runs a pool of an
+    /// inexact measure needs.
     pub fn judge(&self, now: Entry, least: usize) -> Judged {
         let summary = now.value.summary();
         let Some(measure) = now.known_measure().filter(|_| now.known()) else {
@@ -456,11 +459,13 @@ impl Record {
         let Some(was) = was else {
             return Judged { verdict: Verdict::NoRecord("the record holds no samples".into()), was: None, noise: 0.0, now, summary };
         };
-        if !measure.exact && was.n < least {
-            let why = format!("{} samples recorded, {least} needed for a spread", was.n);
+        if !measure.exact && pool.len() < least {
+            let why = format!("{} runs recorded, {least} needed for a spread", pool.len());
             return Judged { verdict: Verdict::Unsettled(why), was: Some(was), noise: 0.0, now, summary };
         }
-        let noise = if measure.exact { 0.0 } else { was.spread() };
+        let medians: Vec<f64> = pool.iter().filter_map(|e| e.value.summary()).map(|s| s.median).collect();
+        let between = medians.iter().copied().fold(f64::NEG_INFINITY, f64::max) - medians.iter().copied().fold(f64::INFINITY, f64::min);
+        let noise = if measure.exact { 0.0 } else { was.spread().max(between) };
         let d = s.median - was.median;
         let verdict = if d > noise {
             Verdict::Slower
@@ -497,7 +502,7 @@ pub enum Verdict {
     New,
     /// Not judged: why.
     NoRecord(String),
-    /// Too few samples recorded for a spread: why.
+    /// Too few runs recorded for a spread: why.
     Unsettled(String),
     Slower,
     Same,

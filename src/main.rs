@@ -44,13 +44,16 @@ const USAGE: &str = "usage:
                                                timing and consistency, per circumstance;
                                                --judge: frame time and each build's time and size
                                                judged against the record of speed (slower, same,
-                                               faster beyond the recorded samples' spread, or no
+                                               faster beyond the recorded runs' spread, or no
                                                record), like with like only (graph text, knobs,
                                                sizes, devices, placement, machine, options);
                                                --record: judged, then recorded unless slower
                                                (records/perf/speed.txt, not committed; the
-                                               directory MR_PERF_RECORDS; a spread needs
-                                               MR_SPEED_LEAST_SAMPLES samples, default 5)
+                                               directory MR_PERF_RECORDS); the noise: the wider of
+                                               the pooled samples' interquartile range and the
+                                               range of the runs' medians; judged only once
+                                               MR_SPEED_LEAST_RUNS alike runs are recorded
+                                               (default 3), before that unsettled and recorded
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)

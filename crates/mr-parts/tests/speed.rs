@@ -2,7 +2,8 @@
 //! timing): a pipeline whose technique is replaced under its own name by a planted slowed one
 //! is caught as slower than recorded, the message naming the graph, the measure, both values
 //! and the noise; the unslowed one is the same; a difference inside the noise is not caught; a
-//! slowed build is caught likewise; an entry of an unknown measure survives a read and a
+//! slowed build is caught likewise; two runs further apart than one run's own spread but not
+//! than the spread between runs are the same; fewer runs than the least are unsettled; an entry of an unknown measure survives a read and a
 //! write; another machine's or circumstance's entries are not compared. Records are made in the
 //! test, never written to disk. Names no component: the technique is found by its role.
 use std::sync::Mutex;
@@ -16,8 +17,8 @@ use mr_parts::Fed;
 
 const GRAPH: &str = "spine.graph";
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-/// The fewest samples a pool needs here.
-const LEAST: usize = 5;
+/// The fewest runs a pool needs here.
+const LEAST: usize = 3;
 
 /// Tests share the planted clock and technique.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -123,10 +124,23 @@ fn planted() -> (&'static str, Library) {
     (name, lib)
 }
 
-/// The rest of frame `i`'s time on the clock: a base and a jitter of up to 90 µs, in a
-/// sequence shifted by `phase`.
-fn rest(i: u64, phase: u64) -> u64 {
-    2_000_000 + ((i + phase) * 7 % 10) * 10_000
+/// How the rest of each frame's time on the clock goes: a base `offset` above 2 ms, and a
+/// jitter of up to 9 `step`s (ns) in a sequence shifted by `phase`.
+#[derive(Clone, Copy)]
+struct Rest {
+    phase: u64,
+    offset: u64,
+    step: u64,
+}
+
+/// The jitter of up to 90 µs, its sequence shifted by `phase`.
+fn jitter(phase: u64) -> Rest {
+    Rest { phase, offset: 0, step: 10_000 }
+}
+
+/// The rest of frame `i`'s time on the clock.
+fn rest(i: u64, r: Rest) -> u64 {
+    2_000_000 + r.offset + ((i + r.phase) * 7 % 10) * r.step
 }
 
 /// What the run measures, as `time` says it.
@@ -148,9 +162,9 @@ fn under(machine: &str) -> Under {
 }
 
 /// Frame times of 40 frames of the pipeline with the planted technique costing `cost` ns per
-/// call, the rest of each frame's time [`rest`] with `phase`; and the technique's calls per
+/// call, the rest of each frame's time [`rest`] as `r` says; and the technique's calls per
 /// frame.
-fn frame_times(lib: &Library, cost: u64, phase: u64) -> (Vec<f64>, u64) {
+fn frame_times(lib: &Library, cost: u64, r: Rest) -> (Vec<f64>, u64) {
     let g = Graph::parse(&text()).unwrap();
     let mut fed = Program::compile_with(&g, lib, Options { fuse: false, ..Options::default() }).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
     COST.store(cost, SeqCst);
@@ -160,7 +174,7 @@ fn frame_times(lib: &Library, cost: u64, phase: u64) -> (Vec<f64>, u64) {
     let mut i = 0;
     CALLS.store(0, SeqCst);
     let times = speed::timed(&mut pacer, &mut Planted, warm, frames, || {
-        NOW.fetch_add(rest(i, phase), SeqCst);
+        NOW.fetch_add(rest(i, r), SeqCst);
         i += 1;
         fed.frame().map(|_| ()).map_err(|f| f.to_string())
     })
@@ -172,29 +186,42 @@ fn frame_entry(times: Vec<f64>, circumstance: &str, machine: &str) -> Entry {
     speed::entries(&what(circumstance), &under(machine), &times, &[]).remove(0)
 }
 
+/// Judges a run of `cost` ns per technique call and rest `r` against `record`, as measured
+/// under `circumstance` on `machine`.
+fn run(record: &Record, lib: &Library, cost: u64, r: Rest, circumstance: &str, machine: &str) -> speed::Judged {
+    record.judge(frame_entry(frame_times(lib, cost, r).0, circumstance, machine), LEAST)
+}
+
 /// A slowed technique is caught, naming the graph, the measure, both values and the noise, and
 /// not recorded over the old; the unslowed one is the same; a slowing inside the noise is not
-/// caught; another machine's or circumstance's entries are not compared.
+/// caught; fewer runs than the least are unsettled; another machine's or circumstance's
+/// entries are not compared.
 #[test]
 fn a_planted_slowed_technique_is_caught() {
     let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let (technique, lib) = planted();
     let ms = 1_000_000;
     let mut record = Record::default();
-    let (base, calls) = frame_times(&lib, ms, 0);
+    let calls = frame_times(&lib, ms, jitter(0)).1;
     assert!(calls >= 1, "the planted {technique} is called every frame");
-    let first = record.judge(frame_entry(base, "planted", "here"), LEAST);
-    assert_eq!(first.verdict, Verdict::New, "{first}");
-    assert_eq!(record.take(&[first]), 1);
+    // The first run is new, the next until there are enough runs unsettled: all recorded.
+    for (n, phase) in [0, 3, 6].into_iter().enumerate() {
+        let j = run(&record, &lib, ms, jitter(phase), "planted", "here");
+        match n {
+            0 => assert_eq!(j.verdict, Verdict::New, "{j}"),
+            _ => assert!(matches!(j.verdict, Verdict::Unsettled(_)), "{j}"),
+        }
+        assert_eq!(record.take(&[j]), 1);
+    }
 
     // The same technique again, its jitter in another phase: the same.
-    let again = record.judge(frame_entry(frame_times(&lib, ms, 3).0, "planted", "here"), LEAST);
+    let again = run(&record, &lib, ms, jitter(1), "planted", "here");
     assert_eq!(again.verdict, Verdict::Same, "{again}");
     let noise = again.noise;
     assert!(noise > 0.0, "the noise is the recorded samples' spread: {again}");
 
     // Slowed under its own name: each call twice as long.
-    let slowed = record.judge(frame_entry(frame_times(&lib, 2 * ms, 0).0, "planted", "here"), LEAST);
+    let slowed = run(&record, &lib, 2 * ms, jitter(0), "planted", "here");
     assert_eq!(slowed.verdict, Verdict::Slower, "{slowed}");
     let said = slowed.to_string();
     let was = format!("{:.3} ms", slowed.was.unwrap().median * 1e3);
@@ -209,21 +236,52 @@ fn a_planted_slowed_technique_is_caught() {
 
     // Slowed by less than the noise, spread over the calls: not caught.
     let little = (noise * 1e9 / 4.0) as u64 / calls;
-    let inside = record.judge(frame_entry(frame_times(&lib, ms + little, 0).0, "planted", "here"), LEAST);
+    let inside = run(&record, &lib, ms + little, jitter(0), "planted", "here");
     assert_eq!(inside.verdict, Verdict::Same, "{inside}");
 
     // Another machine's or circumstance's entries are not compared.
-    let elsewhere = record.judge(frame_entry(frame_times(&lib, 2 * ms, 0).0, "planted", "another machine"), LEAST);
+    let elsewhere = run(&record, &lib, 2 * ms, jitter(0), "planted", "another machine");
     assert_eq!(elsewhere.verdict, Verdict::New, "{elsewhere}");
-    let other = record.judge(frame_entry(frame_times(&lib, 2 * ms, 0).0, "another view", "here"), LEAST);
+    let other = run(&record, &lib, 2 * ms, jitter(0), "another view", "here");
     assert_eq!(other.verdict, Verdict::New, "{other}");
 
-    // Faster is recorded, and judged against from then on.
-    let faster = record.judge(frame_entry(frame_times(&lib, ms / 2, 0).0, "planted", "here"), LEAST);
+    // Faster is recorded, and judged against from then on, once there are enough runs.
+    let faster = run(&record, &lib, ms / 2, jitter(0), "planted", "here");
     assert_eq!(faster.verdict, Verdict::Faster, "{faster}");
     assert_eq!(record.take(&[faster]), 1);
-    let back = record.judge(frame_entry(frame_times(&lib, ms, 0).0, "planted", "here"), LEAST);
+    let early = run(&record, &lib, ms, jitter(0), "planted", "here");
+    assert!(matches!(early.verdict, Verdict::Unsettled(_)), "one run since the faster one: {early}");
+    for phase in [2, 5] {
+        let j = run(&record, &lib, ms / 2, jitter(phase), "planted", "here");
+        assert_eq!(record.take(&[j]), 1);
+    }
+    let back = run(&record, &lib, ms, jitter(0), "planted", "here");
     assert_eq!(back.verdict, Verdict::Slower, "the old speed is slower than the faster one recorded: {back}");
+}
+
+/// Runs whose medians differ from one another by more than each run's own spread: a run
+/// further from the pool than one run's spread but not than the spread between runs is the
+/// same; the noise said covers the runs' medians.
+#[test]
+fn the_noise_covers_the_spread_between_runs() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let (_, lib) = planted();
+    let ms = 1_000_000;
+    let mut record = Record::default();
+    // Each run's own jitter at most 9 µs; their bases 300 µs apart at most.
+    let tight = |offset| Rest { phase: 0, offset, step: 1_000 };
+    let mut own = 0.0f64;
+    for offset in [0, 300_000, 150_000] {
+        let times = frame_times(&lib, ms, tight(offset)).0;
+        own = own.max(speed::Summary::of(&times).unwrap().spread());
+        let j = record.judge(frame_entry(times, "planted", "here"), LEAST);
+        assert_eq!(record.take(&[j]), 1);
+    }
+    let j = run(&record, &lib, ms, tight(260_000), "planted", "here");
+    let d = j.summary.unwrap().median - j.was.unwrap().median;
+    assert!(d > own, "more apart ({d}) than one run's own spread ({own})");
+    assert_eq!(j.verdict, Verdict::Same, "{j}");
+    assert!(j.noise >= 300e-6 - 1e-9, "the noise covers the runs' medians: {j}");
 }
 
 /// A build's planted cost: `seconds` taken, `bytes` made.
@@ -242,14 +300,18 @@ fn a_slowed_build_is_caught() {
     let mut record = Record::default();
     let measures: Vec<String> = build_entries(1.0, 100).iter().map(|e| e.measure.clone()).collect();
     assert_eq!(measures, ["build time", "build size"]);
-    // One sample per run: until there are enough for a spread, time is not judged; the size,
-    // exact, is from the second run on.
+    // One sample per run: until there are enough runs for a spread, time is not judged; the
+    // size, exact, is from the second run on.
     for (run, s) in [1.00, 1.04, 0.98, 1.02, 0.96].into_iter().enumerate() {
         let judged: Vec<_> = build_entries(s, 100).into_iter().map(|e| record.judge(e, LEAST)).collect();
         match run {
             0 => assert!(judged.iter().all(|j| j.verdict == Verdict::New), "{judged:?}"),
             _ => {
-                assert!(matches!(judged[0].verdict, Verdict::Unsettled(_)), "{}", judged[0]);
+                if run < LEAST {
+                    assert!(matches!(judged[0].verdict, Verdict::Unsettled(_)), "{}", judged[0]);
+                } else {
+                    assert_eq!(judged[0].verdict, Verdict::Same, "{}", judged[0]);
+                }
                 assert_eq!(judged[1].verdict, Verdict::Same, "{}", judged[1]);
             }
         }
@@ -283,9 +345,9 @@ fn unknown_entries_survive() {
     let read = record.entries().nth(1).unwrap();
     assert_eq!(read.other, [("voltage".to_string(), "1.2".to_string())]);
 
-    // The unknown measure's entry is not a record of frame time: the known one is.
+    // The unknown measure's entry is not a run of frame time: the known one is the only one.
     let judged = record.judge(frame_entry(vec![1e-3; 8], "planted", "here"), LEAST);
-    assert_eq!(judged.verdict, Verdict::Same, "{judged}");
+    assert_eq!(judged.verdict, Verdict::Unsettled("1 runs recorded, 3 needed for a spread".into()), "{judged}");
     let mut alien = frame_entry(vec![1e-3; 8], "planted", "here");
     alien.measure = "energy".into();
     let alien = record.judge(alien, LEAST);

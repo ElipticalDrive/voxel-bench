@@ -114,7 +114,7 @@ pub fn entries(m: &Measured) -> Vec<Entry> {
 pub fn judge(entries: Vec<Entry>, record: bool) -> Result<(), String> {
     let path = speed::path();
     let mut r = Record::load(&path)?;
-    let least = speed::least_samples()?;
+    let least = speed::least_runs()?;
     let judged: Vec<_> = entries.into_iter().map(|e| r.judge(e, least)).collect();
     for j in &judged {
         println!("  {j}");
