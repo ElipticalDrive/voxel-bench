@@ -53,6 +53,14 @@
 //! asynchronous edges as the frame does, one value a run of its program. The input must
 //! declare it takes one. See the `asynchronous` module.
 //!
+//! Observed edges (`observe NAME` in the graph, or [`Program::observe`] on a running
+//! program): the slot an observed edge's input reads (a late edge's own slot, an arriving
+//! value, the last gate's; an iterated edge's source, joined after the rounds) is an output of
+//! the program like an output node's, so it is stored even where its reader fuses it. An
+//! observed open function is called each frame on a native engine its node runs on and its
+//! callable value handed out ([`Program::handle`]); where its node runs only in an API holding
+//! words, why not is said.
+//!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
 use std::collections::{HashMap, HashSet};
@@ -174,7 +182,8 @@ impl Devices {
 }
 
 /// A back end opened for this program: an API on a device.
-struct Engine {
+#[derive(Clone)]
+pub(crate) struct Engine {
     device: &'static str,
     api: &'static str,
     facts: ApiFacts,
@@ -301,6 +310,12 @@ pub struct Program {
     host_reads: HashSet<usize>,
     /// The system's outputs: name, slot, how to show it.
     outputs: Vec<(String, usize)>,
+    /// Observed edges carrying open functions: name, and the slot whose callable value is
+    /// handed out, or why none can be.
+    handles: Vec<(String, Result<usize, String>)>,
+    /// The graph as given and the options it was compiled with, for compiling it anew
+    /// ([`Program::observe`]); `None` for a producer's program.
+    source: Option<(Graph, Options)>,
     built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
     states: Vec<NodeState>,
     /// Per slot written by emission in an API that cannot allocate while it runs, the room its
@@ -611,6 +626,8 @@ pub struct EdgeShown {
     /// An asynchronous edge from the frame into a producer: when `waiting` values wait
     /// untaken, the frame's newest replaces the oldest, counted ([`Program::replaced`]).
     pub replaces: bool,
+    /// Observed under this name ([`Program::observe`]).
+    pub observed: Option<String>,
 }
 
 impl std::fmt::Display for EdgeShown {
@@ -623,8 +640,12 @@ impl std::fmt::Display for EdgeShown {
             write!(f, "; through {g}")?;
         }
         match &self.forced {
-            Some(Ok(())) => write!(f, "; made asynchronous by the option"),
-            Some(Err(why)) => write!(f, "; not made asynchronous: {why}"),
+            Some(Ok(())) => write!(f, "; made asynchronous by the option")?,
+            Some(Err(why)) => write!(f, "; not made asynchronous: {why}")?,
+            None => {}
+        }
+        match &self.observed {
+            Some(name) => write!(f, "; observed as `{name}`"),
             None => Ok(()),
         }
     }
@@ -680,23 +701,47 @@ impl Program {
         lib: &Library,
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
+        Program::compile_from(graph, lib, options, None)
+    }
+
+    /// [`Program::compile_with`]; given a running program of the same graph but for what is
+    /// observed (`old`), the new one is compiled on its engines and takes over what runs:
+    /// its node objects (their state), its slots (late values among them), its producers.
+    fn compile_from(
+        graph: &Graph,
+        lib: &Library,
+        options: Options,
+        old: Option<&mut Program>,
+    ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (graph, inputs) = &crate::input::expand(graph, lib)?;
-            let gated = gate::expand(graph, lib, options.gates_async, inputs)?;
+            let (expanded, inputs) = &crate::input::expand(graph, lib)?;
+            let gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
             let said = |mut errors: Vec<Invalid>| {
                 gated.rename(&mut errors);
                 errors
             };
             let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs).map_err(said)?;
+            let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
             let mut program =
-                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs)
+                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)
                     .map_err(said)?;
             let gives = split.gives.take();
-            program.producers = split.start(lib, options, &gated.gates, inputs).map_err(said)?;
+            let old_gives = match old {
+                Some(old) => {
+                    program.take_over(old).map_err(|e| vec![invalid("the program", e)])?;
+                    program.gives.take()
+                }
+                None => {
+                    program.producers = split.start(lib, options, &gated.gates, inputs).map_err(said)?;
+                    None
+                }
+            };
             for p in &program.producers {
                 program.edges.extend(p.edges.iter().cloned());
             }
             if let Some(gives) = gives {
+                // Taken over, the old program's queues to its producers go on.
+                let gives = old_gives.map_or(gives, |(g, _)| g);
                 // The outputs it gives are no outputs of the graph.
                 let names: HashSet<&String> = gives.names().collect();
                 let (given, outputs) = program.outputs.drain(..).partition(|(n, _)| names.contains(n));
@@ -717,12 +762,92 @@ impl Program {
                 program.gives = Some((gives, given));
             }
             gated.show(&mut program.edges);
-            in_graph_order(&mut program.edges, graph);
+            in_graph_order(&mut program.edges, expanded);
+            program.source = Some((graph.clone(), options));
             Ok(program)
         }))
         .unwrap_or_else(|panic| {
             Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))])
         })
+    }
+
+    /// Takes over what runs in `old`, a program of the same nodes and slots on the same
+    /// engines: node objects, state copies, slots, producers, knobs set, failure.
+    fn take_over(&mut self, old: &mut Program) -> Result<(), String> {
+        if old.dynamic.len() != self.dynamic.len() || old.slots.len() != self.slots.len() || old.engines.len() != self.engines.len() {
+            return Err("compiled anew, it has other nodes, slots or engines than before".into());
+        }
+        self.dynamic = std::mem::take(&mut old.dynamic);
+        self.states = std::mem::take(&mut old.states);
+        self.slots = std::mem::take(&mut old.slots);
+        self.last = std::mem::take(&mut old.last);
+        self.scratch = std::mem::take(&mut old.scratch);
+        self.emit_room = std::mem::take(&mut old.emit_room);
+        self.producers = std::mem::take(&mut old.producers);
+        self.feeds = std::mem::take(&mut old.feeds);
+        self.knobs_set = std::mem::take(&mut old.knobs_set);
+        self.failed = old.failed.take();
+        self.gives = old.gives.take();
+        let mut costs = std::mem::take(&mut old.build_costs);
+        costs.append(&mut self.build_costs);
+        self.build_costs = costs;
+        Ok(())
+    }
+
+    /// Observes edge `edge` (`A.x -> B.y`, as the graph names it) under `name`, or, given
+    /// `None`, observes it no longer: the program is compiled anew where that changes what it
+    /// stores (a fused value is then also written for the observer), on the same engines, and
+    /// takes over what runs (node objects and their state, slots, late values, producers,
+    /// knobs set, input values), so frames go on as before. Refused, nothing changed, where
+    /// the graph has no such edge or the observation cannot be (as in the graph's text).
+    pub fn observe(&mut self, edge: &str, name: Option<&str>) -> Result<(), String> {
+        let Some((mut graph, options)) = self.source.clone() else {
+            return Err("a producer's program is observed through the program holding the frame".into());
+        };
+        let e = graph
+            .edges
+            .iter_mut()
+            .find(|e| format!("{} -> {}", e.from, e.to) == edge)
+            .ok_or(format!("no edge `{edge}`"))?;
+        e.observe = name.map(str::to_string);
+        // The knobs as set since: the nodes made anew take the values the old ones run with.
+        for (node, knob, value) in &self.knobs_set {
+            if let Some(n) = graph.nodes.iter_mut().find(|n| n.id == *node) {
+                n.knobs.retain(|(k, _)| k != knob);
+                n.knobs.push((knob.clone(), *value));
+            }
+        }
+        let lib = self.lib.clone();
+        let program = Program::compile_from(&graph, &lib, options, Some(self)).map_err(|errors| {
+            errors.iter().map(|e| format!("{}: {}", e.at, e.reason)).collect::<Vec<_>>().join("; ")
+        })?;
+        let mut program = program;
+        // The graph as given keeps the observation, not the knobs.
+        if let Some((g, _)) = &mut program.source {
+            *g = self.source.take().expect("checked").0;
+            g.edges.iter_mut().find(|e| format!("{} -> {}", e.from, e.to) == edge).expect("found").observe =
+                name.map(str::to_string);
+        }
+        *self = program;
+        Ok(())
+    }
+
+    /// The callable value of the open function observed as `name` in the last frame (the
+    /// edge type's Rust value, as its native readers get it), or why there is none: no such
+    /// observation, no frame yet, or the facts of where the function runs.
+    pub fn handle(&self, name: &str) -> Result<&Value, String> {
+        let (_, slot) = self
+            .handles
+            .iter()
+            .find(|(n, _)| n == name)
+            .ok_or(format!("no observed open function `{name}`"))?;
+        let slot = *slot.as_ref().map_err(Clone::clone)?;
+        self.slots[slot].native.as_ref().ok_or(format!("`{name}` has no value before a frame"))
+    }
+
+    /// The observed open functions: name, and whether a handle is handed out or why not.
+    pub fn handles(&self) -> Vec<(String, Result<(), String>)> {
+        self.handles.iter().map(|(n, h)| (n.clone(), h.as_ref().map(|_| ()).map_err(Clone::clone))).collect()
     }
 
     pub(crate) fn compile_unguarded(
@@ -732,6 +857,7 @@ impl Program {
         arrivals: &[Arrival],
         gates: &[gate::Gate],
         inputs: &[crate::input::Input],
+        reuse: &[Engine],
     ) -> Result<Program, Vec<Invalid>> {
         let devices = Devices::of(lib);
         let mut errors = vec![];
@@ -768,7 +894,7 @@ impl Program {
         let mut nodes: Vec<Node> = vec![];
         let mut dynamic = vec![];
         let mut exec = vec![];
-        let mut engines: Vec<Engine> = vec![];
+        let mut engines: Vec<Engine> = reuse.to_vec();
         let mut slot_count = 0;
         for spec in &graph.nodes {
             if nodes.iter().any(|n| n.id == spec.id) {
@@ -1022,6 +1148,40 @@ impl Program {
                 Err(err) => errors.push(err),
             }
         }
+        // Observed edges: the value their input takes, handed out as an output node's is (an
+        // iterated edge's: its source's, joined after the rounds); an open one as a handle.
+        let mut open_observed: Vec<(String, (usize, usize), usize)> = vec![];
+        for (k, edge) in graph.edges.iter().enumerate() {
+            let (Some(name), Some(to)) = (&edge.observe, ends[k]) else {
+                continue;
+            };
+            let at = format!("{} -> {}", edge.from, edge.to);
+            if graph.outputs.iter().any(|(n, _)| n == name)
+                || graph.edges[..k].iter().any(|e| e.observe.as_ref() == Some(name))
+            {
+                errors.push(invalid(&at, format!("observed as `{name}`, a name another output has")));
+                continue;
+            }
+            let Ok((n, p)) = find(&nodes, &edge.from, true) else {
+                continue;
+            };
+            let slot = match iterated.iter().find(|it| it.input == to) {
+                Some(it) if edge.iterated => it.slot,
+                _ => nodes[to.0].bound[to.1].expect("a bound edge"),
+            };
+            let port = &nodes[n].decl.outputs[p];
+            let open = nodes[n].decl.functions.iter().any(|f| f.writes.contains(&Write::Output { port: p, how: Out::Callable }));
+            if open {
+                open_observed.push((name.clone(), (n, p), slot));
+            } else if port.stored.is_none() {
+                errors.push(invalid(&at, format!(
+                    "observed, and it carries {}, which has no stored form to hand out",
+                    port.ty_name
+                )));
+            } else {
+                outputs.push((name.clone(), slot));
+            }
+        }
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -1049,10 +1209,11 @@ impl Program {
                 changes: 0,
             })
             .collect();
-        let native_open = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
+        let mut native_open = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
         }
+        let handles = handles(&plan, &engines, &exec, &states, &dynamic, &mut native_open, open_observed);
         let (mut schedule, blocks) = order(&plan.nodes, &plan.writer, &plan.late, &iterated)?;
         let rounds = rounds_of(&plan, &iterated, blocks, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
@@ -1185,6 +1346,8 @@ impl Program {
             scratch: vec![vec![]; slot_count],
             host_reads: form.host_reads,
             outputs,
+            handles,
+            source: None,
             built,
             states,
             emit_room: HashMap::new(),
@@ -3309,6 +3472,49 @@ fn check_declaration(c: &crate::Component) -> Result<(), String> {
     Ok(())
 }
 
+/// Observed open functions: each called on a native engine its node runs on, every frame,
+/// its callable value handed out; or why it cannot be, from the facts.
+fn handles(
+    plan: &Plan,
+    engines: &[Engine],
+    exec: &[Vec<usize>],
+    states: &[NodeState],
+    dynamic: &[Box<dyn DynNode>],
+    native_open: &mut HashMap<(usize, usize), usize>,
+    observed: Vec<(String, (usize, usize), usize)>,
+) -> Vec<(String, Result<usize, String>)> {
+    observed
+        .into_iter()
+        .map(|(name, (n, p), slot)| {
+            let g = plan.nodes[n]
+                .decl
+                .functions
+                .iter()
+                .position(|f| f.writes.contains(&Write::Output { port: p, how: Out::Callable }))
+                .expect("an open output has its function");
+            let native = exec[n].iter().copied().find(|&e| engines[e].facts.native);
+            let handle = match (native, states[n].owner) {
+                (None, _) => Err(format!(
+                    "`{}` runs in {}, which holds words: there an open function is code compiled into its callers, with no value to hand out",
+                    plan.name(n, g),
+                    engines[exec[n][0]].on()
+                )),
+                (Some(e), Some(owner)) if owner != e && !dynamic[n].takes_words() => Err(format!(
+                    "`{}` would be called in {}, its node's state lives in {}, and the node cannot take its words back",
+                    plan.name(n, g),
+                    engines[e].on(),
+                    engines[owner].on()
+                )),
+                (Some(e), _) => {
+                    native_open.entry((n, g)).or_insert(e);
+                    Ok(slot)
+                }
+            };
+            (name, handle)
+        })
+        .collect()
+}
+
 /// The slots whose value the host reads when `schedule` runs: the outputs, and what native
 /// or split functions read stored.
 fn host_reads(
@@ -3514,6 +3720,7 @@ fn edge_report(
                 gates: vec![],
                 forced: None,
                 replaces: false,
+                observed: e.observe.clone(),
             }
         })
         .collect()

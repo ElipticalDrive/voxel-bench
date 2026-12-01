@@ -733,9 +733,16 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     for e in &graph.edges {
         let end = if e.asynchronous { &e.to } else { &e.from };
         match in_part(end) {
+            Some(_) if e.observe.is_some() => errors.push(invalid(
+                format!("{} -> {}", e.from, e.to),
+                "not yet: observing an edge a producer reads (its value is the producer's run's, which no frame hands out)",
+            )),
             Some(k) => parts[k].graph.edges.push(e.clone()),
             None => frame.edges.push(e.clone()),
         }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
     }
     Ok(Split {
         frame,
@@ -808,7 +815,7 @@ fn start(
         .name(name.clone())
         .spawn(move || {
             let compiled = catch_unwind(AssertUnwindSafe(|| {
-                Program::compile_unguarded(&graph, &lib, options, &arrivals, &gates, &inputs)
+                Program::compile_unguarded(&graph, &lib, options, &arrivals, &gates, &inputs, &[])
             }))
             .unwrap_or_else(|panic| {
                 Err(vec![invalid(

@@ -14,6 +14,7 @@
 //! edge prim.hits -> shade.hits fuse
 //! edge load.chunks -> store.changes async waiting=3
 //! edge walk.query -> prim.query gate latency=20 gate latency=5 bandwidth=12.5
+//! edge cam.camera -> prim.camera observe rays
 //! output shown = shade.out
 //! ```
 //!
@@ -56,6 +57,12 @@
 //! Last, an edge may carry gates, each written `gate` followed by its own knobs
 //! ([`crate::gate::KNOBS`]): what crosses passes through each in turn, over real connections
 //! (see [`crate::gate`]). A gate keeps its edge's timing.
+//!
+//! An edge marked `observe NAME` (after its knobs, before its gates) is observed: its value
+//! each frame, as its input takes it (after its gates; with its timing: last frame's, the one
+//! arrived, the value joined after the rounds of an iterated edge), is handed to the caller
+//! under `NAME` as an output node's is. An observed edge exists in the compiled program even
+//! where fusion would erase it (see [`crate::Program::observe`]).
 
 use crate::{KnobDecl, asynchronous};
 
@@ -101,6 +108,8 @@ pub struct EdgeSpec {
     pub knobs: Vec<(String, f64)>,
     /// The gates on it, in the order what crosses passes them.
     pub gates: Vec<GateSpec>,
+    /// Marked `observe NAME`: its value is handed to the caller under that name.
+    pub observe: Option<String>,
 }
 
 /// A gate on an edge: its knobs as set, by name ([`crate::gate::KNOBS`]).
@@ -248,7 +257,15 @@ impl Graph {
                 ["edge", from, "->", to, rest @ ..] => {
                     // The mark, if any, then the knobs, then the gates, each with its knobs.
                     let own = rest.iter().take_while(|w| **w != "gate").count();
-                    let (rest, mut gated) = rest.split_at(own);
+                    let (mut rest, mut gated) = rest.split_at(own);
+                    let mut observe = None;
+                    if let [before @ .., "observe", name] = rest {
+                        observe = Some(name.to_string());
+                        rest = before;
+                    }
+                    if rest.contains(&"observe") {
+                        return Err(format!("line {line}: `observe NAME` ends an edge's own words, before its gates"));
+                    }
                     let mut gates = vec![];
                     while let ["gate", more @ ..] = gated {
                         let n = more.iter().take_while(|w| **w != "gate").count();
@@ -277,12 +294,13 @@ impl Graph {
                         asynchronous: mark == ["async"],
                         knobs: knobs(set, line)?,
                         gates,
+                        observe,
                     })
                 }
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [gate [knob=value]...]...` or `output NAME = A.out`"
+                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [observe NAME] [gate [knob=value]...]...` or `output NAME = A.out`"
                     ));
                 }
             }
@@ -340,6 +358,9 @@ impl std::fmt::Display for Graph {
             };
             write!(f, "{mark}")?;
             knobs(f, &e.knobs)?;
+            if let Some(name) = &e.observe {
+                write!(f, " observe {name}")?;
+            }
             for g in &e.gates {
                 write!(f, " gate")?;
                 knobs(f, &g.knobs)?;

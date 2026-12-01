@@ -1,0 +1,351 @@
+//! Observing any edge. Every edge of spine, spine-all-gpu, faces and discover observed in
+//! turn (the world changing cells every frame): the frames are unchanged, the edge report
+//! shows the edge as before (a fused edge stays fused) and names the observation, and the
+//! observed stored value equals the same value taken by an output node in the unfused run;
+//! the iterated edge's is the value joined after the rounds. Late, asynchronous and gated
+//! edges observed: the previous frame's value, a value the producer finished (or none), the
+//! value after the gate. An open edge observed hands out a handle where its node runs in a
+//! native API (else says why): a probe of its type called on it outside the program agrees
+//! with the same probe bound to the edge in the graph. Observing on and off on a running
+//! program keeps its frames (state, late values) going as before. Probes are found by role
+//! and type; no part is named.
+use std::fs;
+
+use mr_core::graph::{End, GateSpec};
+use mr_core::compile::Output;
+use mr_core::{Builds, Graph, Invalid, Library, Options, Program, Role, Value};
+
+const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
+const SIZE: [u32; 2] = [48, 32];
+const FRAMES: usize = 3;
+const NAMES: [&str; 4] = ["spine.graph", "spine-all-gpu.graph", "faces.graph", "discover.graph"];
+const SEEN: &str = "seen";
+
+/// The graph with `edits` cells changed a frame by node `world`.
+fn graph(name: &str, edits: f64) -> Graph {
+    let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+    let world = g.nodes.iter_mut().find(|n| n.id == "world").unwrap();
+    world.knobs.push(("edits".into(), edits));
+    g
+}
+
+fn compile(g: &Graph, fuse: bool) -> Option<Result<Program, Vec<Invalid>>> {
+    let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
+    match Program::compile_with(g, &mr_parts::library(), options) {
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        made => Some(made),
+    }
+}
+
+fn frame(p: &mut Program) -> Vec<Output> {
+    let _ = mr_parts::set_size(p, SIZE);
+    p.frame().unwrap_or_else(|f| panic!("{f}"))
+}
+
+fn run(p: &mut Program, n: usize) -> Vec<Vec<Output>> {
+    (0..n).map(|_| frame(p)).collect()
+}
+
+fn named<'a>(outputs: &'a [Output], name: &str) -> Option<&'a Output> {
+    outputs.iter().find(|o| o.name == name)
+}
+
+/// The observed value's words (past a gate, an arrival or a frame, the grid it was written
+/// over is not known).
+fn words(outputs: &[Output]) -> &[u32] {
+    &named(outputs, SEEN).expect("observed").words
+}
+
+fn shown(e: &mr_core::graph::EdgeSpec) -> String {
+    format!("{} -> {}", e.from, e.to)
+}
+
+/// The outputs but the observed one equal the plain frame's.
+fn same_frames(got: &[Output], plain: &[Output], at: &str) {
+    let rest: Vec<&Output> = got.iter().filter(|o| o.name != SEEN).collect();
+    assert_eq!(rest, plain.iter().collect::<Vec<_>>(), "{at}: frames changed");
+}
+
+/// The frames of `g` with its edge's source `from` also an output node, `SEEN`, unfused.
+fn as_output(g: &Graph, from: &End, n: usize) -> Vec<Vec<Output>> {
+    let mut want = g.clone();
+    want.outputs.push((SEEN.into(), from.clone()));
+    run(&mut compile(&want, false).unwrap().unwrap_or_else(|e| panic!("{e:?}")), n)
+}
+
+#[test]
+fn every_edge_observed_in_turn() {
+    for name in NAMES {
+        let g = graph(name, 24.0);
+        let Some(plain) = compile(&g, true) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        let mut plain = plain.unwrap();
+        let before = plain.edges().to_vec();
+        let plain = run(&mut plain, FRAMES);
+        let (mut stored, mut handles, mut why_not, mut fused) = (0, 0, 0, 0);
+        for k in 0..g.edges.len() {
+            let edge = shown(&g.edges[k]);
+            let mut obs = g.clone();
+            obs.edges[k].observe = Some(SEEN.into());
+            let mut p = compile(&obs, true).unwrap().unwrap_or_else(|e| panic!("{name}, {edge} observed: {e:?}"));
+            let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
+            let was = before.iter().find(|e| e.edge == edge).unwrap();
+            assert_eq!(report.how, was.how, "{name}, {edge}: observing changed how it came out");
+            assert_eq!(report.observed.as_deref(), Some(SEEN));
+            assert!(report.to_string().contains("observed as `seen`"), "{report}");
+            fused += usize::from(report.how == mr_core::EdgeHow::Fused);
+            let open = p.handles().into_iter().find(|(n, _)| n == SEEN).map(|(_, h)| h);
+            let want = open.is_none().then(|| as_output(&g, &g.edges[k].from, FRAMES));
+            for i in 0..FRAMES {
+                let got = frame(&mut p);
+                let at = format!("{name}, {edge} observed, frame {i}");
+                same_frames(&got, &plain[i], &at);
+                match (&open, &want) {
+                    (Some(Ok(())), _) => assert!(p.handle(SEEN).is_ok(), "{at}"),
+                    (Some(Err(why)), _) => {
+                        assert_eq!(p.handle(SEEN).err().as_ref(), Some(why));
+                        assert!(why.contains("holds words") || why.contains("cannot take its words back"), "{at}: {why}");
+                    }
+                    (None, Some(want)) => {
+                        assert_eq!(named(&got, SEEN), named(&want[i], SEEN), "{at}: observed differs from the output node's");
+                    }
+                    (None, None) => unreachable!(),
+                }
+            }
+            match open {
+                Some(Ok(())) => handles += 1,
+                Some(Err(_)) => why_not += 1,
+                None => stored += 1,
+            }
+        }
+        assert!(fused > 0 || !before.iter().any(|e| e.how == mr_core::EdgeHow::Fused), "{name}: no fused edge observed");
+        println!("{name}: {} edges observed: {stored} stored ({fused} of them fused for their reader), {handles} open with a handle, {why_not} open without (said why)", g.edges.len());
+    }
+}
+
+#[test]
+fn observed_with_every_timing() {
+    let g = graph("spine.graph", 24.0);
+    let (mut late, mut gated) = (0, 0);
+    for k in 0..g.edges.len() {
+        let edge = shown(&g.edges[k]);
+        // Late: the value its source held at the end of the frame before.
+        let mut obs = g.clone();
+        obs.edges[k].late = true;
+        obs.edges[k].observe = Some(SEEN.into());
+        match compile(&obs, true).unwrap() {
+            Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("not yet")), "{edge} late: {e:?}"),
+            Ok(mut p) => {
+                let want = as_output(&g, &g.edges[k].from, FRAMES);
+                let got = run(&mut p, FRAMES);
+                for i in 1..FRAMES {
+                    assert_eq!(words(&got[i]), words(&want[i - 1]), "{edge} late, frame {i}");
+                }
+                late += 1;
+            }
+        }
+        // Gated: the value after the gate.
+        let mut obs = g.clone();
+        obs.edges[k].gates = vec![GateSpec { knobs: vec![("latency".into(), 0.0)] }];
+        obs.edges[k].observe = Some(SEEN.into());
+        match compile(&obs, true).unwrap() {
+            Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("not yet: a gate")), "{edge} gated: {e:?}"),
+            Ok(mut p) => {
+                let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+                assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");
+                assert_eq!(report.gates.len(), 1);
+                let want = as_output(&g, &g.edges[k].from, FRAMES);
+                let got = run(&mut p, FRAMES);
+                for i in 0..FRAMES {
+                    assert_eq!(words(&got[i]), words(&want[i]), "{edge} gated, frame {i}");
+                }
+                gated += 1;
+            }
+        }
+    }
+    // Asynchronous (the world unchanging after its first frame): each frame the value that
+    // arrived, one the source gave, or the empty value.
+    let g = graph("spine.graph", 0.0);
+    let mut streamed = 0;
+    for k in 0..g.edges.len() {
+        let edge = shown(&g.edges[k]);
+        let mut obs = g.clone();
+        obs.edges[k].asynchronous = true;
+        obs.edges[k].observe = Some(SEEN.into());
+        let Ok(mut p) = compile(&obs, true).unwrap() else { continue };
+        let want = as_output(&g, &g.edges[k].from, FRAMES);
+        let mut arrived = 0;
+        for i in 0..8 {
+            let got = frame(&mut p);
+            let seen = named(&got, SEEN).unwrap_or_else(|| panic!("{edge} async: not observed"));
+            if !seen.words.is_empty() {
+                assert!(want.iter().any(|w| named(w, SEEN).unwrap().words == seen.words), "{edge} async, frame {i}: a value the source never gave");
+                arrived += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(arrived > 0, "{edge} async: nothing arrived in 8 frames");
+        streamed += 1;
+    }
+    assert!(late > 0 && gated > 0 && streamed > 0, "late {late}, gated {gated}, async {streamed}");
+    println!("spine: observed late {late}, gated {gated}, async {streamed} of {} edges", g.edges.len());
+}
+
+/// The type an edge carries: its input's port type, per the library.
+fn carried(lib: &Library, g: &Graph, e: &End) -> Option<std::any::TypeId> {
+    let node = g.nodes.iter().find(|n| n.id == e.node)?;
+    lib.component(&node.component)?.inputs.iter().find(|p| p.name == e.port).map(|p| p.ty)
+}
+
+/// Whether output `e` carries an open function, per the library.
+fn open(lib: &Library, g: &Graph, e: &End) -> bool {
+    let Some(node) = g.nodes.iter().find(|n| n.id == e.node) else { return false };
+    let Some(c) = lib.component(&node.component) else { return false };
+    let Some(port) = c.outputs.iter().position(|p| p.name == e.port) else { return false };
+    c.functions.iter().any(|f| f.writes.contains(&mr_core::Write::Output { port, how: mr_core::Out::Callable }))
+}
+
+#[test]
+fn an_open_edge_is_called_from_outside() {
+    let lib = mr_parts::library();
+    let mut agreed = 0;
+    for name in ["spine.graph", "faces.graph", "spine-all-gpu.graph"] {
+        let g = graph(name, 24.0);
+        for k in 0..g.edges.len() {
+            let edge = shown(&g.edges[k]);
+            let Some(ty) = carried(&lib, &g, &g.edges[k].to) else { continue };
+            if !open(&lib, &g, &g.edges[k].from) {
+                continue;
+            }
+            for (probe_name, make) in &lib.components {
+                let probe = make();
+                if probe.role != Role::Probe || !probe.inputs.iter().any(|p| p.ty == ty) {
+                    continue;
+                }
+                // The probe bound to the edge's source, its other inputs to sources of their
+                // types in the graph, each of those edges observed too.
+                let mut h = g.clone();
+                h.edges[k].observe = Some(SEEN.into());
+                h.nodes.push(mr_core::graph::NodeSpec {
+                    id: "q".into(),
+                    component: probe_name.to_string(),
+                    knobs: vec![],
+                    kernel: None,
+                    api: None,
+                    on: vec![],
+                });
+                let mut args = vec![];
+                for (j, inp) in probe.inputs.iter().enumerate() {
+                    let Some(e) = (0..g.edges.len()).find(|&e| carried(&lib, &g, &g.edges[e].to) == Some(inp.ty)) else {
+                        args.push(None);
+                        continue;
+                    };
+                    let mut bound = h.edges[e].clone();
+                    bound.to = End { node: "q".into(), port: inp.name.into() };
+                    bound.observe = None;
+                    bound.fuse = None;
+                    if h.edges[e].observe.is_none() {
+                        h.edges[e].observe = Some(format!("arg{j}"));
+                    }
+                    args.push(h.edges[e].observe.clone());
+                    h.edges.push(bound);
+                }
+                if args.iter().any(Option::is_none) {
+                    continue;
+                }
+                h.outputs.push(("probed".into(), End { node: "q".into(), port: probe.outputs[0].name.into() }));
+                let Some(made) = compile(&h, true) else { continue };
+                let mut p = match made {
+                    Ok(p) => p,
+                    // The probe node beside the graph may be what cannot be placed.
+                    Err(e) if e.iter().all(|e| e.reason.starts_with("not yet")) => {
+                        println!("{name}, {edge}: the probe's node refused: {}", e[0].reason);
+                        continue;
+                    }
+                    Err(e) => panic!("{name}, {edge} with probe {probe_name}: {e:?}"),
+                };
+                if let Some((_, Err(why))) = p.handles().into_iter().find(|(n, _)| n == SEEN) {
+                    println!("{name}, {edge}: no handle: {why}");
+                    continue;
+                }
+                for i in 0..FRAMES {
+                    let got = frame(&mut p);
+                    let stored: Vec<Option<Value>> = probe
+                        .inputs
+                        .iter()
+                        .zip(&args)
+                        .map(|(inp, a)| {
+                            let o = named(&got, a.as_deref()?)?;
+                            Some((inp.stored?.download)(&o.words, None))
+                        })
+                        .collect();
+                    let inputs: Vec<Option<&Value>> = args
+                        .iter()
+                        .zip(&stored)
+                        .map(|(a, s)| s.as_ref().or_else(|| p.handle(a.as_deref()?).ok()))
+                        .collect();
+                    let outside = mr_core::known::call(&probe, &inputs).unwrap_or_else(|e| panic!("{name}, {edge}: {e}"));
+                    let words = (probe.outputs[0].stored.unwrap().upload)(outside[0].as_ref().unwrap());
+                    assert_eq!(words, named(&got, "probed").unwrap().words, "{name}, {edge}, frame {i}: called from outside, {probe_name} differs from its node");
+                }
+                agreed += 1;
+            }
+        }
+    }
+    assert!(agreed > 0, "no open edge was called from outside");
+    println!("{agreed} open edges called from outside, each agreeing with its probe's node");
+}
+
+#[test]
+fn observing_on_and_off_while_running() {
+    for name in ["spine.graph", "spine-all-gpu.graph"] {
+        let g = graph(name, 24.0);
+        let Some(plain) = compile(&g, true) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        let plain = run(&mut plain.unwrap(), 6);
+        let k = g.edges.iter().position(|e| e.from.node == "prim").expect("an edge from prim");
+        let edge = shown(&g.edges[k]);
+        let want = as_output(&g, &g.edges[k].from, 6);
+        let mut p = compile(&g, true).unwrap().unwrap();
+        let how = p.edges().iter().find(|e| e.edge == edge).unwrap().how.clone();
+        for (i, plain) in plain.iter().enumerate().take(2) {
+            assert_eq!(&frame(&mut p), plain, "{name}, frame {i}");
+        }
+        assert!(p.observe("nowhere.x -> prim.hits", Some(SEEN)).is_err());
+        assert!(p.observe(&edge, Some("image")).unwrap_err().contains("another output"));
+        p.observe(&edge, Some(SEEN)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        assert_eq!((report.how.clone(), report.observed.as_deref()), (how, Some(SEEN)), "{report}");
+        for i in 2..4 {
+            let got = frame(&mut p);
+            same_frames(&got, &plain[i], &format!("{name}, observed, frame {i}"));
+            assert_eq!(named(&got, SEEN), named(&want[i], SEEN), "{name}, frame {i}");
+        }
+        p.observe(&edge, None).unwrap();
+        for (i, plain) in plain.iter().enumerate().skip(4) {
+            assert_eq!(&frame(&mut p), plain, "{name}, no longer observed, frame {i}");
+        }
+        println!("{name}: {edge} observed from frame 2 to 3 of a running program, frames as before");
+    }
+}
+
+#[test]
+fn the_text_names_observed_edges() {
+    let text = "input size : Size w=4 h=4\nnode a = x\nnode b = y\nedge a.out -> b.in late observe seen gate latency=1\nedge size -> b.size observe s\n";
+    let g = Graph::parse(text).unwrap();
+    assert_eq!(g.edges[0].observe.as_deref(), Some("seen"));
+    assert!(g.edges[0].late && g.edges[0].gates.len() == 1);
+    assert_eq!(g.edges[1].observe.as_deref(), Some("s"));
+    assert_eq!(Graph::parse(&g.to_string()).unwrap(), g);
+    assert!(Graph::parse("edge a.out -> b.in observe seen late").is_err());
+    assert!(Graph::parse("edge a.out -> b.in observe").is_err());
+    // Two observations, or an observation and an output, of one name.
+    let mut g = graph("spine.graph", 0.0);
+    g.edges[0].observe = Some("image".into());
+    let e = compile(&g, true).unwrap().err().expect("a name taken twice");
+    assert!(e.iter().any(|e| e.reason.contains("another output")), "{e:?}");
+}

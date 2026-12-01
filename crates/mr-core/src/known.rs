@@ -63,9 +63,9 @@ pub fn none() -> Vec<Known> {
 
 /// The extent of the grid function `f` of `c` knows, stated from its inputs' values ([0, 0]
 /// when it states none or the input is not given).
-fn extent(c: &Component, f: usize, inputs: &[Option<Value>]) -> [u32; 2] {
+fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
     let Some(e) = c.functions[f].known_extent() else { return [0, 0] };
-    match (inputs.get(e.input).and_then(Option::as_ref), c.inputs.get(e.input).and_then(|p| p.stored)) {
+    match (inputs.get(e.input).copied().flatten(), c.inputs.get(e.input).and_then(|p| p.stored)) {
         (Some(v), Some(stored)) => (e.shape)(&(stored.upload)(v)),
         _ => [0, 0],
     }
@@ -83,20 +83,8 @@ pub fn run(c: &Component, known: &Known) -> Result<(), String> {
         if frame.inputs.len() != c.inputs.len() || frame.expect.len() != c.outputs.len() {
             return Err(at(format!("{} inputs and {} outputs given, the node has {} and {}", frame.inputs.len(), frame.expect.len(), c.inputs.len(), c.outputs.len())));
         }
-        let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
-        for &f in &order {
-            let extent = extent(c, f, &frame.inputs);
-            let mut io = Io { inputs: frame.inputs.iter().map(Option::as_ref).collect(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![] };
-            catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| at(format!("`{}` panicked: {}", c.functions[f].name, said(&p))))?;
-            for (p, v) in io.outputs.into_iter().enumerate() {
-                if let Some(v) = v {
-                    if !c.functions[f].writes_output(p) {
-                        return Err(at(format!("`{}` wrote output {p}, which it does not declare", c.functions[f].name)));
-                    }
-                    outputs[p] = Some(v);
-                }
-            }
-        }
+        let inputs: Vec<Option<&Value>> = frame.inputs.iter().map(Option::as_ref).collect();
+        let outputs = call_all(c, &mut *node, &order, &inputs).map_err(at)?;
         for (p, expect) in frame.expect.iter().enumerate() {
             let Some(expect) = expect else { continue };
             let port = &c.outputs[p];
@@ -120,6 +108,39 @@ pub fn run(c: &Component, known: &Known) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Each function of `c` called once on `node` in `order`, on `inputs`: the outputs written.
+fn call_all(c: &Component, node: &mut dyn crate::DynNode, order: &[usize], inputs: &[Option<&Value>]) -> Result<Vec<Option<Value>>, String> {
+    let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
+    for &f in order {
+        let extent = extent(c, f, inputs);
+        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![] };
+        catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| format!("`{}` panicked: {}", c.functions[f].name, said(&p)))?;
+        for (p, v) in io.outputs.into_iter().enumerate() {
+            if let Some(v) = v {
+                if !c.functions[f].writes_output(p) {
+                    return Err(format!("`{}` wrote output {p}, which it does not declare", c.functions[f].name));
+                }
+                outputs[p] = Some(v);
+            }
+        }
+    }
+    Ok(outputs)
+}
+
+/// A node of `c` (default knobs) called alone, outside any program, on values the caller
+/// holds (an open function's handle among them, [`crate::Program::handle`]): every function
+/// once, state writers first; the outputs written, or why it failed.
+pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value>>, String> {
+    if inputs.len() != c.inputs.len() {
+        return Err(format!("{} inputs given, the node has {}", inputs.len(), c.inputs.len()));
+    }
+    let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect() };
+    let mut order: Vec<usize> = (0..c.functions.len()).collect();
+    order.sort_by_key(|&f| !c.functions[f].writes_state());
+    let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(&knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
+    call_all(c, &mut *node, &order, inputs)
 }
 
 /// Runs every known answer of `c`: how many passed, or why it is not trusted (it has none, or

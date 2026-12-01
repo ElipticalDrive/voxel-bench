@@ -348,6 +348,7 @@ pub(crate) fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
         asynchronous: false,
         knobs: vec![],
         gates: vec![],
+        observe: None,
     }
 }
 
