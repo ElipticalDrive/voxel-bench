@@ -165,6 +165,10 @@ hostile to other instruction sets or platforms without a technical reason.
   Compilation may reduce the distinction to a much lower-level interface (owner, 2026-11-30).
   **◇** An input node carries a plain value (a pose, a size, a time, a set of world changes);
   the nodes behind it make of it what they like (a camera node makes rays of a pose).
+- The camera data describes everything the renderer needs to know about what it is to
+  render, given the world. The lens shift and every other property of the camera itself are
+  part of it and arrive at its input node, never as a knob of a node inside the graph
+  (owner, 2026-12-01).
 - The size of the display output is a knob, and it belongs to the camera, being a
   description of the rendered output: it arrives with the camera data at its input node.
   Changing it may require a rebuild. The screen is no domain of the core, only a grid sized
@@ -613,7 +617,9 @@ is checked at compile time.
   part of the simulation.
 - An edge carrying an open function is gated like any other: what crosses is the state the
   function runs over (the words of its node and of every node it calls), rebuilt on the far
-  side, where the function then runs over it (owner, 2026-11-30).
+  side, where the function then runs over it (owner, 2026-11-30). A stored value such a
+  function reads is part of that state: its stored words cross beside the nodes' words
+  (owner, 2026-12-01).
 - Network emulation goes through the network stack itself, to emulate fully what networking is
   like: a local server and a local client actually run on the machine and talk over real
   connections, on any platform, not one operating system's stack in particular. **◇** Latency,

@@ -221,6 +221,7 @@ G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the cal
               -- the program's way of talking to the renderer, in the graph's own representation
 G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
 G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
+G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"
 G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
 G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
@@ -693,6 +694,7 @@ I1  o  may    all e: Edge | count(gates(e)) >= 0             -- on any edge, in 
 I1a o  must   all e: Edge | gated(e) => serialized("what crosses e") and "latency, bandwidth and loss act on the bytes as over a real network"
               -- serialization cost is part of the simulation
 I1b o:11-30 must "an edge carrying an open function is gated like any other: the state it runs over (its node's words and those of every node it calls) crosses and is rebuilt on the far side, where the function runs over it"
+I1c o:12-01 must "a stored value an open function reads is part of the state that crosses: its stored words beside the nodes' words"
 I2  o  must   all g: Gate | through_network_stack(g) and not platform_specific(g)
               -- a local server and a local client actually run and talk over real connections, on any platform
 I2a p  must   "latency, bandwidth and loss are applied by a relay of the bench's own between them" and not needs_admin("the relay")
