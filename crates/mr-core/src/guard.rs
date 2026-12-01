@@ -196,7 +196,7 @@ pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
 pub struct Records(pub BTreeMap<String, Recorded>);
 
 /// An output's line without its key.
-fn line(o: &Output) -> String {
+pub fn line(o: &Output) -> String {
     let mut s = format!("{}\t{}/{}", o.name, o.equal, o.total);
     for d in &o.kinds {
         s += &format!("\t{}={}", d.name, d.count);

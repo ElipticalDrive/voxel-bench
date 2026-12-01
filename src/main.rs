@@ -61,6 +61,18 @@ const USAGE: &str = "usage:
                                                recorded for its key (records/node-scores.txt): worse
                                                ones fail; record: writes the new and better ones and
                                                drops keys no check gives any more
+  multirenderer fuzz [COMPONENT...] [--seconds=N | --rounds=N] [--seed=N]
+                                               the node checks (every technique with a
+                                               reference, or those named) fed with seeds beyond
+                                               the fixed ones, one component at one seed a round,
+                                               until the limit (none: until stopped); each score
+                                               judged against the record: a worse one is a finding,
+                                               said and appended to records/fuzz-findings.txt
+                                               (one per key); continues from the seeds the last
+                                               run reached (target/fuzz/progress.txt) unless
+                                               --seed is given; holds between rounds while the
+                                               file MR_PAUSE_FILE names exists
+  multirenderer fuzz --replay                  every finding checked again: still worse or not
   multirenderer builds                         every build each API keeps on disk: its key, size,
                                                last use and what it is of; all together are kept
                                                under MR_BUILDS_LIMIT (bytes, or e.g. 500MB, 2GB;
@@ -544,6 +556,65 @@ fn scores(record: bool) -> Result<(), String> {
     }
 }
 
+/// The value of option `--NAME=VALUE`, parsed, if given.
+fn option<T: std::str::FromStr>(name: &str) -> Result<Option<T>, String> {
+    let lead = format!("--{name}=");
+    std::env::args()
+        .find_map(|a| a.strip_prefix(&lead).map(str::to_string))
+        .map(|v| v.parse().map_err(|_| format!("--{name}: `{v}` is not a number")))
+        .transpose()
+}
+
+/// `fuzz` (see [`mr_core::fuzz`]): rounds until the limit, or `--replay` every finding.
+fn fuzz(names: &[String]) -> Result<(), String> {
+    use mr_core::fuzz;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let records = mr_core::guard::Records::load(&root.join(mr_core::guard::NODE_SCORES))?;
+    let lib = mr_parts::library();
+    let path = root.join(fuzz::FINDINGS);
+    if std::env::args().any(|a| a == "--replay") {
+        let found = fuzz::findings(&path)?;
+        let mut worse = 0;
+        for (f, r) in found.iter().zip(fuzz::replay(&lib, &records, &found)) {
+            match r {
+                fuzz::Replayed::Worse(why) => {
+                    worse += 1;
+                    println!("still worse: {} seed {}: {}: {why}", f.component, f.seed, f.key);
+                }
+                fuzz::Replayed::NotWorse(v) => println!("no longer worse ({v:?}): {} seed {}: {}", f.component, f.seed, f.key),
+                fuzz::Replayed::Gone => println!("no longer checked: {} seed {}: {}", f.component, f.seed, f.key),
+            }
+        }
+        println!("{} findings replayed, {worse} still worse", found.len());
+        return if worse == 0 { Ok(()) } else { Err(format!("{worse} findings still worse")) };
+    }
+    let all = fuzz::checked(&lib);
+    let components = match names {
+        [] => all,
+        _ => names
+            .iter()
+            .map(|n| all.iter().find(|c| *c == n).copied().ok_or(format!("`{n}` is no technique with a reference")))
+            .collect::<Result<_, _>>()?,
+    };
+    let limit = fuzz::Limit { rounds: option("rounds")?, seconds: option("seconds")? };
+    let f = fuzz::Fuzz {
+        lib: &lib,
+        records: &records,
+        components,
+        findings: path,
+        progress: root.join("target/fuzz/progress.txt"),
+        seed: option("seed")?,
+        frames: mr_core::check::Sampling::default().frames,
+    };
+    let ran = fuzz::run(&f, limit, &mut |s| println!("{s}"))?;
+    let reached = ran.rounds.iter().map(|(_, s)| *s).max().map_or("none".into(), |s| s.to_string());
+    println!("{} rounds, highest seed {reached}, {} findings, {} scores not checked", ran.rounds.len(), ran.findings.len(), ran.unchecked.len());
+    match ran.findings.len() {
+        0 => Ok(()),
+        n => Err(format!("{n} scores worse than recorded")),
+    }
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("parts") => {
@@ -553,6 +624,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("scores") if args.len() == 1 => scores(false)?,
         Some("scores") if args.len() == 2 && args[1] == "record" => scores(true)?,
+        Some("fuzz") => fuzz(&args[1..])?,
         Some("builds") if args.len() == 1 => kept_builds(false)?,
         Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,
         Some("builds") if args.len() > 2 && args[1] == "clear" => remove_builds(&args[2..])?,

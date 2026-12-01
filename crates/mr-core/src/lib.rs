@@ -7,6 +7,7 @@ pub mod check;
 pub mod sample;
 pub mod compile;
 pub mod features;
+pub mod fuzz;
 pub mod gate;
 pub mod graph;
 pub mod guard;
