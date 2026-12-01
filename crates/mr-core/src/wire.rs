@@ -48,9 +48,15 @@ impl Out {
 
     /// Sends the message: its length, then its bytes.
     pub fn send(&self, to: &mut impl Write) -> io::Result<()> {
-        to.write_all(&(self.bytes.len() as u64).to_le_bytes())?;
-        to.write_all(&self.bytes)?;
+        self.put(to)?;
         to.flush()
+    }
+
+    /// Writes the message as [`Out::send`] does, leaving it to the caller to flush (several
+    /// messages sent at once).
+    pub fn put(&self, to: &mut impl Write) -> io::Result<()> {
+        to.write_all(&(self.bytes.len() as u64).to_le_bytes())?;
+        to.write_all(&self.bytes)
     }
 }
 

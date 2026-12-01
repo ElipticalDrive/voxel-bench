@@ -41,6 +41,9 @@ const USAGE: &str = "usage:
   --baseline-builds (anywhere)                 build for any machine of this architecture
                                                (default: for this one, with its own instruction
                                                set)
+  --gates-async (anywhere)                     make every gated in-frame edge asynchronous where
+                                               its input takes asynchronous edges (`show` says
+                                               which it changed and which it could not, and why)
   --process (anywhere)                         run and fly: each graph in a worker process of its
                                                own instead of a thread (survives any crash there,
                                                an abort or a segfault too; costs the world made
@@ -50,6 +53,11 @@ const USAGE: &str = "usage:
 /// Whether `--unfused` was given.
 fn unfused() -> bool {
     std::env::args().any(|a| a == "--unfused")
+}
+
+/// Whether `--gates-async` was given.
+fn gates_async() -> bool {
+    std::env::args().any(|a| a == "--gates-async")
 }
 
 /// Whether `--process` was given.
@@ -198,6 +206,7 @@ fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), String> {
             },
             swap_checks: swap_checks()?.unwrap_or(Options::default().swap_checks),
             for_machine: !baseline_builds(),
+            gates_async: gates_async(),
         },
     )
     .map_err(|errs| {
@@ -358,7 +367,18 @@ fn run(args: &[String]) -> Result<(), String> {
             for line in text.lines() {
                 let code = line.split('#').next().unwrap().trim_end();
                 match edges.next_if(|_| code.trim_start().starts_with("edge ")) {
-                    Some(e) => println!("{code}  # {}", how(&e.how)),
+                    Some(e) => {
+                        let mut said = how(&e.how);
+                        for g in &e.gates {
+                            said += &format!("; through {g}");
+                        }
+                        match &e.forced {
+                            Some(Ok(())) => said += "; made asynchronous by --gates-async",
+                            Some(Err(why)) => said += &format!("; not made asynchronous: {why}"),
+                            None => {}
+                        }
+                        println!("{code}  # {said}")
+                    }
                     None => println!("{line}"),
                 }
             }

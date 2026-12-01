@@ -1,0 +1,342 @@
+//! Gates on edges. Every edge of the spine, spine-all-gpu and faces graphs gated in turn with
+//! no latency gives the plain graph's frames (marked late too: the late graph's frames), or is
+//! refused as not yet carried, saying why. On the first edge of spine.graph that takes a gate
+//! (found by trying, none named): latency L makes every frame take at least L with the same
+//! frames, two gates add up, bandwidth B makes every frame take at least the bytes the relay
+//! passed over B (the relay's sockets are real: it passes bytes every frame). The world's
+//! asynchronous edge of spine-async.graph gated: frames run before the first value arrives,
+//! which takes at least the latency, and each frame then shows the plain graph's world after
+//! as many values as arrived. With the option to make gated edges asynchronous, every in-frame
+//! edge gated is either made so (and streams) or reported with why not, the world's edge made
+//! so. The graph text names gates and their knobs; a knob a gate lacks is refused. Graphs are
+//! configured only by node ids; no component is named.
+use std::fs;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use mr_core::graph::GateSpec;
+use mr_core::{Builds, EdgeHow, Graph, Image, Library, Options, Program, Screen, gate};
+
+const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
+const SCREEN: Screen = Screen { w: 80, h: 50 };
+const FRAMES: usize = 3;
+
+/// Timings and the relay's byte count are read alone: one test at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The graph with 24 edits a frame on node `world`.
+fn graph(name: &str) -> Graph {
+    let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+    let world = g.nodes.iter_mut().find(|n| n.id == "world").unwrap();
+    world.knobs.push(("edits".into(), 24.0));
+    g
+}
+
+fn options() -> Options {
+    Options {
+        builds: Builds::Wait,
+        ..Options::default()
+    }
+}
+
+/// `g` compiled; `None` where its devices cannot be opened here.
+fn compile_with(g: &Graph, lib: &Library, o: Options) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
+    match Program::compile_with(g, lib, o) {
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        made => Some(made),
+    }
+}
+
+fn compile(g: &Graph, lib: &Library) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
+    compile_with(g, lib, options())
+}
+
+fn frame(p: &mut Program) -> Vec<Image> {
+    p.frame(SCREEN)
+        .unwrap_or_else(|f| panic!("{f}"))
+        .into_iter()
+        .map(|(_, i)| i)
+        .collect()
+}
+
+fn frames(p: &mut Program) -> Vec<Vec<Image>> {
+    (0..FRAMES).map(|_| frame(p)).collect()
+}
+
+fn same(a: &[Vec<Image>], b: &[Vec<Image>]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(i, j)| i.rgb == j.rgb))
+}
+
+fn gate(knobs: &[(&str, f64)]) -> GateSpec {
+    GateSpec {
+        knobs: knobs.iter().map(|(n, v)| (n.to_string(), *v)).collect(),
+    }
+}
+
+fn gated(g: &Graph, k: usize, gates: Vec<GateSpec>) -> Graph {
+    let mut with = g.clone();
+    with.edges[k].gates = gates;
+    with.edges[k].fuse = None;
+    with
+}
+
+fn shown(e: &mr_core::graph::EdgeSpec) -> String {
+    format!("{} -> {}", e.from, e.to)
+}
+
+/// A refusal of a gate the system cannot carry yet.
+fn not_yet(e: &[mr_core::Invalid]) -> bool {
+    e.iter().all(|e| e.reason.starts_with("not yet: a gate on an edge carrying"))
+}
+
+#[test]
+fn every_edge_gated_without_latency_gives_the_plain_frames() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    for name in ["spine.graph", "spine-all-gpu.graph", "faces.graph"] {
+        let g = graph(name);
+        let Some(plain) = compile(&g, &lib) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        let want = frames(&mut plain.unwrap());
+        let mut crossed = 0;
+        for k in 0..g.edges.len() {
+            let edge = shown(&g.edges[k]);
+            let with = gated(&g, k, vec![gate(&[])]);
+            let mut p = match compile(&with, &lib).unwrap() {
+                Ok(p) => p,
+                Err(e) => {
+                    assert!(not_yet(&e), "{name}, {edge} gated: {e:?}");
+                    continue;
+                }
+            };
+            let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
+            assert_eq!(report.gates.len(), 1, "{name}, {edge}: {report}");
+            assert!(report.to_string().contains("through gate"), "{report}");
+            assert!(same(&frames(&mut p), &want), "{name}, {edge} gated: frames differ");
+            // From the previous frame, through the gate: the late graph's frames.
+            let mut late = g.clone();
+            late.edges[k].late = true;
+            late.edges[k].fuse = None;
+            let late_want = match compile(&late, &lib).unwrap() {
+                Ok(mut p) => frames(&mut p),
+                Err(_) => continue,
+            };
+            let mut late_gated = gated(&late, k, vec![gate(&[])]);
+            late_gated.edges[k].late = true;
+            let mut p = compile(&late_gated, &lib).unwrap().unwrap();
+            let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+            assert_eq!(report.how, EdgeHow::Late, "{name}, {edge}");
+            assert!(same(&frames(&mut p), &late_want), "{name}, {edge} late, gated: frames differ");
+            println!("{name}, {edge}: crosses a gate, in this frame and late");
+            crossed += 1;
+        }
+        assert!(crossed > 0, "{name}: no edge takes a gate");
+    }
+}
+
+/// spine.graph and the first of its edges that takes a gate.
+fn spine() -> (Graph, usize, Vec<Vec<Image>>) {
+    let lib = mr_parts::library();
+    let g = graph("spine.graph");
+    let want = frames(&mut compile(&g, &lib).unwrap().unwrap());
+    let k = (0..g.edges.len())
+        .find(|&k| compile(&gated(&g, k, vec![gate(&[])]), &lib).unwrap().is_ok())
+        .expect("an edge that takes a gate");
+    (g, k, want)
+}
+
+/// Each frame's time and the bytes the relays passed in it.
+fn timed(p: &mut Program) -> (Vec<Vec<Image>>, Vec<(Duration, u64)>) {
+    let mut out = vec![];
+    let mut times = vec![];
+    for _ in 0..FRAMES {
+        let (start, bytes) = (Instant::now(), gate::relayed());
+        out.push(frame(p));
+        times.push((start.elapsed(), gate::relayed() - bytes));
+    }
+    (out, times)
+}
+
+#[test]
+fn latency_is_added_to_every_frame_and_gates_add_up() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let (g, k, want) = spine();
+    let edge = shown(&g.edges[k]);
+    for latencies in [vec![40.0], vec![25.0, 30.0]] {
+        let gates = latencies.iter().map(|&l| gate(&[("latency", l)])).collect();
+        let mut p = compile(&gated(&g, k, gates), &lib).unwrap().unwrap();
+        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        assert_eq!(report.gates.len(), latencies.len(), "{edge}");
+        let (out, times) = timed(&mut p);
+        assert!(same(&out, &want), "{edge} {latencies:?}: frames differ");
+        let least = Duration::from_secs_f64(latencies.iter().sum::<f64>() / 1e3);
+        for (t, bytes) in &times {
+            assert!(*t >= least, "{edge} {latencies:?}: a frame took {t:?}");
+            assert!(*bytes > 0, "{edge}: the relay passed nothing");
+        }
+        println!("{edge}, latencies {latencies:?} ms: frames took {times:?}");
+    }
+}
+
+#[test]
+fn bandwidth_paces_the_bytes() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let (g, k, want) = spine();
+    let edge = shown(&g.edges[k]);
+    let mb = 1.0;
+    let mut p = compile(&gated(&g, k, vec![gate(&[("bandwidth", mb)])]), &lib)
+        .unwrap()
+        .unwrap();
+    let (out, times) = timed(&mut p);
+    assert!(same(&out, &want), "{edge}: frames differ");
+    for (t, bytes) in &times {
+        assert!(*bytes > 0, "{edge}: the relay passed nothing");
+        let least = Duration::from_secs_f64(*bytes as f64 / (mb * 1e6));
+        assert!(*t >= least, "{edge}: {bytes} bytes in {t:?} at {mb} MB/s");
+    }
+    println!("{edge} at {mb} MB/s: (frame time, bytes) {times:?}");
+}
+
+/// The values that arrived on asynchronous edges, all together.
+fn arrived(p: &Program) -> u64 {
+    p.arrived().iter().map(|a| a.1).sum()
+}
+
+#[test]
+fn a_gated_asynchronous_edge_never_holds_the_frame() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let g = graph("spine-async.graph");
+    let k = g.edges.iter().position(|e| e.asynchronous).expect("an asynchronous edge");
+    let edge = shown(&g.edges[k]);
+    let mut sync = g.clone();
+    sync.edges[k].asynchronous = false;
+    let mut plain = compile(&sync, &lib).unwrap().unwrap();
+    let plain: Vec<Vec<Image>> = (0..4).map(|_| frame(&mut plain)).collect();
+    let mut late = sync.clone();
+    late.edges[k].late = true;
+    let empty = frame(&mut compile(&late, &lib).unwrap().unwrap());
+    let latency = 150.0;
+    let start = Instant::now();
+    let mut p = compile(&gated(&g, k, vec![gate(&[("latency", latency)])]), &lib)
+        .unwrap()
+        .unwrap();
+    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+    assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
+    assert_eq!(report.gates.len(), 1, "{report}");
+    let (mut before, mut first) = (0, None);
+    while arrived(&p) < plain.len() as u64 {
+        assert!(start.elapsed() < Duration::from_secs(60), "{edge}: values stopped arriving");
+        let shown = frame(&mut p);
+        let n = arrived(&p);
+        let want = if n == 0 { &empty } else { &plain[n as usize - 1] };
+        assert!(same(&[shown], std::slice::from_ref(want)), "{edge}: {n} values arrived");
+        if n == 0 {
+            before += 1;
+        } else if first.is_none() {
+            first = Some(start.elapsed());
+        }
+    }
+    let first = first.unwrap();
+    assert!(before > 0, "{edge}: the frame waited for the gate");
+    assert!(first >= Duration::from_secs_f64(latency / 1e3), "{edge}: arrived after {first:?}");
+    println!("{edge} gated, {latency} ms: {before} frames before the first value ({first:?})");
+}
+
+#[test]
+fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let g = graph("spine.graph");
+    let forcing = Options {
+        gates_async: true,
+        ..options()
+    };
+    let (mut made, mut not) = (0, 0);
+    for k in 0..g.edges.len() {
+        let edge = shown(&g.edges[k]);
+        let mut p = match compile_with(&gated(&g, k, vec![gate(&[])]), &lib, forcing).unwrap() {
+            Ok(p) => p,
+            Err(e) => {
+                assert!(not_yet(&e), "{edge}: {e:?}");
+                continue;
+            }
+        };
+        let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
+        match &report.forced {
+            Some(Ok(())) => {
+                assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
+                let start = Instant::now();
+                while arrived(&p) == 0 {
+                    assert!(start.elapsed() < Duration::from_secs(60), "{edge}: nothing arrives");
+                    frame(&mut p);
+                }
+                made += 1;
+            }
+            Some(Err(why)) => {
+                assert!(why.contains("does not take an asynchronous edge"), "{report}");
+                assert!(!matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
+                not += 1;
+            }
+            None => panic!("{edge}: the option not reported: {report}"),
+        }
+        println!("{report}");
+        // Off, the same edge stays in its frame.
+        let p = compile(&gated(&g, k, vec![gate(&[])]), &lib).unwrap().unwrap();
+        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        assert_eq!(report.forced, None, "{report}");
+    }
+    let world = g.edges.iter().position(|e| e.from.node == "world").unwrap();
+    let mut p = compile_with(&gated(&g, world, vec![gate(&[])]), &lib, forcing)
+        .unwrap()
+        .unwrap();
+    let edge = shown(&g.edges[world]);
+    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+    assert_eq!(report.forced, Some(Ok(())), "the world's edge: {report}");
+    frame(&mut p);
+    assert!(made > 0 && not > 0, "made {made}, not {not}");
+}
+
+#[test]
+fn gates_are_written_on_edges() {
+    let text = fs::read_to_string(format!("{GRAPHS}/spine-async.graph")).unwrap();
+    let line = text.lines().find(|l| l.contains(" async")).unwrap();
+    let with = text.replace(line, &format!("{line} waiting=2 gate latency=5 gate bandwidth=3 piece=500"));
+    let g = Graph::parse(&with).unwrap();
+    let e = g.edges.iter().find(|e| e.asynchronous).unwrap();
+    assert_eq!(e.knobs, [("waiting".to_string(), 2.0)]);
+    assert_eq!(e.gates, [gate(&[("latency", 5.0)]), gate(&[("bandwidth", 3.0), ("piece", 500.0)])]);
+    assert_eq!(e.gates[0].knob("bandwidth"), Some(0.0), "the default");
+    let lib = mr_parts::library();
+    let p = Program::compile_with(&g, &lib, options()).unwrap();
+    let report = p.edges().iter().find(|r| r.edge == shown(e)).unwrap().to_string();
+    assert!(
+        report.contains("waiting=2")
+            && report.contains("through gate latency=5 ms bandwidth=unlimited")
+            && report.contains("through gate latency=0 ms bandwidth=3 MB/s piece=500 bytes"),
+        "{report}"
+    );
+    for (bad, why) in [
+        ("gate speed=3", "a gate has no knob `speed`"),
+        ("gate latency=-1", "`latency` is milliseconds from 0"),
+        ("gate piece=0.5", "`piece` is a whole number"),
+        ("fuse gate", "a gated edge is never fused"),
+    ] {
+        let g = Graph::parse(&text.replace(" async", &format!(" {bad}"))).unwrap();
+        let e = Program::compile_with(&g, &lib, options()).err().unwrap();
+        assert!(e.iter().any(|e| e.reason.contains(why)), "{bad}: {e:?}");
+    }
+}

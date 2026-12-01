@@ -11,6 +11,7 @@
 //! edge cam.camera -> prim.camera
 //! edge prim.hits -> shade.hits fuse
 //! edge load.chunks -> store.changes async waiting=3
+//! edge walk.query -> prim.query gate latency=20 gate latency=5 bandwidth=12.5
 //! output image = shade.colour
 //! ```
 //!
@@ -40,6 +41,10 @@
 //! After its mark an edge takes knobs, written like a node's; which it has is its timing's to
 //! declare ([`EdgeSpec::declared_knobs`]). An `async` edge has `waiting`: how many finished
 //! values may wait on it (a whole number from 1, the default, or `inf`: any number).
+//!
+//! Last, an edge may carry gates, each written `gate` followed by its own knobs
+//! ([`crate::gate::KNOBS`]): what crosses passes through each in turn, over real connections
+//! (see [`crate::gate`]). A gate keeps its edge's timing.
 
 use crate::{KnobDecl, asynchronous};
 
@@ -83,6 +88,24 @@ pub struct EdgeSpec {
     pub asynchronous: bool,
     /// Its knobs as set, by name; what it does not set has its declared default.
     pub knobs: Vec<(String, f64)>,
+    /// The gates on it, in the order what crosses passes them.
+    pub gates: Vec<GateSpec>,
+}
+
+/// A gate on an edge: its knobs as set, by name ([`crate::gate::KNOBS`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GateSpec {
+    pub knobs: Vec<(String, f64)>,
+}
+
+impl GateSpec {
+    /// The value of its knob `name`: as set (the last time), else the declared default;
+    /// `None` where a gate has no such knob.
+    pub fn knob(&self, name: &str) -> Option<f64> {
+        let declared = crate::gate::KNOBS.iter().find(|k| k.name == name)?;
+        let set = self.knobs.iter().rev().find(|(n, _)| n == name);
+        Some(set.map_or(declared.default, |(_, v)| *v))
+    }
 }
 
 impl EdgeSpec {
@@ -192,7 +215,17 @@ impl Graph {
                     });
                 }
                 ["edge", from, "->", to, rest @ ..] => {
-                    // The mark, if any, then the knobs.
+                    // The mark, if any, then the knobs, then the gates, each with its knobs.
+                    let own = rest.iter().take_while(|w| **w != "gate").count();
+                    let (rest, mut gated) = rest.split_at(own);
+                    let mut gates = vec![];
+                    while let ["gate", more @ ..] = gated {
+                        let n = more.iter().take_while(|w| **w != "gate").count();
+                        gates.push(GateSpec {
+                            knobs: knobs(&more[..n], line)?,
+                        });
+                        gated = &more[n..];
+                    }
                     let marks = rest.iter().take_while(|w| !w.contains('=')).count();
                     let (mark, set) = rest.split_at(marks);
                     g.edges.push(EdgeSpec {
@@ -212,12 +245,13 @@ impl Graph {
                         late: mark == ["late"],
                         asynchronous: mark == ["async"],
                         knobs: knobs(set, line)?,
+                        gates,
                     })
                 }
                 ["output", name, "=", from] => g.outputs.push((name.to_string(), end(from, line)?)),
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]...` or `output NAME = A.out`"
+                        "line {line}: expected `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [gate [knob=value]...]...` or `output NAME = A.out`"
                     ));
                 }
             }

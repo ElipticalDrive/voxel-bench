@@ -37,6 +37,7 @@ use std::{
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Role, Screen, Stored,
     compile::{EdgeShown, Failure, Invalid, Options, Program, panic_text},
+    gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
     model::{KnobDecl, Out, Write},
 };
@@ -336,7 +337,7 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 
 /// Splits `graph` at its asynchronous edges (see the module's documentation); a graph with
 /// none is the frame's whole.
-pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>> {
+pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate]) -> Result<Split, Vec<Invalid>> {
     let unsplit = || Split {
         frame: graph.clone(),
         arrivals: vec![],
@@ -387,10 +388,11 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>>
             continue;
         };
         // A node of an unknown component is refused by the program it falls in.
-        let (Some(fc), Some(tc)) = (
-            lib.component(&graph.nodes[f].component),
-            lib.component(&graph.nodes[t].component),
-        ) else {
+        let component = |n: &NodeSpec| match gates.iter().find(|g| g.node == n.id) {
+            Some(g) => Some(g.component(lib)),
+            None => lib.component(&n.component),
+        };
+        let (Some(fc), Some(tc)) = (component(&graph.nodes[f]), component(&graph.nodes[t])) else {
             continue;
         };
         let (Some(out_i), Some(inp)) = (
@@ -622,11 +624,12 @@ impl Split {
         self,
         lib: &Library,
         options: Options,
+        gates: &[Gate],
     ) -> Result<Vec<Producer>, Vec<Invalid>> {
         let mut producers = vec![];
         let mut errors = vec![];
         for part in self.parts {
-            match start(part, lib.clone(), options) {
+            match start(part, lib.clone(), options, gates.to_vec()) {
                 Ok(p) => producers.push(p),
                 Err(e) => errors.extend(e),
             }
@@ -641,7 +644,12 @@ impl Split {
 
 /// Starts one producer: its program compiled on its thread, then run after run, each started
 /// while every part reading it has room for its values.
-fn start(part: Part, lib: Library, options: Options) -> Result<Producer, Vec<Invalid>> {
+fn start(
+    part: Part,
+    lib: Library,
+    options: Options,
+    gates: Vec<Gate>,
+) -> Result<Producer, Vec<Invalid>> {
     let Part {
         graph,
         arrivals,
@@ -669,7 +677,7 @@ fn start(part: Part, lib: Library, options: Options) -> Result<Producer, Vec<Inv
         .name(name.clone())
         .spawn(move || {
             let compiled = catch_unwind(AssertUnwindSafe(|| {
-                Program::compile_unguarded(&graph, &lib, options, &arrivals)
+                Program::compile_unguarded(&graph, &lib, options, &arrivals, &gates)
             }))
             .unwrap_or_else(|panic| {
                 Err(vec![invalid(

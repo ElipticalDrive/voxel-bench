@@ -54,6 +54,7 @@ use std::sync::Arc;
 
 use crate::{
     asynchronous::{self, Arrival, Feed, Producer},
+    gate,
     DynNode, Group, Io, Knobs, Library, Screen, Value,
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
     graph::{End, Graph},
@@ -510,6 +511,9 @@ pub struct Options {
     /// default). Off, an API that chooses an instruction set builds for any machine of this
     /// one's architecture. Every valid graph runs either way.
     pub for_machine: bool,
+    /// Make every gated in-frame edge asynchronous where its input takes asynchronous edges
+    /// (off by default); the edge report says which edges it changed and which it could not.
+    pub gates_async: bool,
 }
 
 /// When the code fusion asks for is built. Either way the outputs are those of the same graph;
@@ -550,10 +554,29 @@ pub enum EdgeHow {
 pub struct EdgeShown {
     pub edge: String,
     pub how: EdgeHow,
+    /// The gates on it, each as its knobs say, in the order what crosses passes them.
+    pub gates: Vec<String>,
+    /// For a gated in-frame edge when [`Options::gates_async`] is on: made asynchronous, or
+    /// why it could not be.
+    pub forced: Option<Result<(), String>>,
 }
 
 impl std::fmt::Display for EdgeShown {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.how_shown(f)?;
+        for g in &self.gates {
+            write!(f, "; through {g}")?;
+        }
+        match &self.forced {
+            Some(Ok(())) => write!(f, "; made asynchronous by the option"),
+            Some(Err(why)) => write!(f, "; not made asynchronous: {why}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl EdgeShown {
+    fn how_shown(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match &self.how {
             EdgeHow::Fused => write!(f, "{}: fused", self.edge),
             EdgeHow::Stored(why) => write!(f, "{}: stored ({why})", self.edge),
@@ -578,6 +601,7 @@ impl Default for Options {
             builds: Builds::Background,
             swap_checks: 1,
             for_machine: true,
+            gates_async: false,
         }
     }
 }
@@ -598,12 +622,20 @@ impl Program {
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let split = asynchronous::split(graph, lib)?;
-            let mut program = Program::compile_unguarded(&split.frame, lib, options, &split.arrivals)?;
-            program.producers = split.start(lib, options)?;
+            let gated = gate::expand(graph, lib, options.gates_async)?;
+            let said = |mut errors: Vec<Invalid>| {
+                gated.rename(&mut errors);
+                errors
+            };
+            let split = asynchronous::split(&gated.graph, lib, &gated.gates).map_err(said)?;
+            let mut program =
+                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates)
+                    .map_err(said)?;
+            program.producers = split.start(lib, options, &gated.gates).map_err(said)?;
             for p in &program.producers {
                 program.edges.extend(p.edges.iter().cloned());
             }
+            gated.show(&mut program.edges);
             in_graph_order(&mut program.edges, graph);
             Ok(program)
         }))
@@ -617,6 +649,7 @@ impl Program {
         lib: &Library,
         options: Options,
         arrivals: &[Arrival],
+        gates: &[gate::Gate],
     ) -> Result<Program, Vec<Invalid>> {
         let devices = Devices::of(lib);
         let mut errors = vec![];
@@ -661,7 +694,12 @@ impl Program {
                 continue;
             }
             let arrival = arrivals.iter().find(|a| a.node == spec.id);
-            let Some(decl) = arrival.map(|a| a.component(lib)).or_else(|| lib.component(&spec.component)) else {
+            let gate = gates.iter().find(|g| g.node == spec.id);
+            let Some(decl) = arrival
+                .map(|a| a.component(lib))
+                .or_else(|| gate.map(|g| g.component(lib)))
+                .or_else(|| lib.component(&spec.component))
+            else {
                 errors.push(invalid(
                     &spec.id,
                     format!("no component `{}` in the library", spec.component),
@@ -738,9 +776,16 @@ impl Program {
                     )),
                 }
             }
-            dynamic.push(match arrival {
-                Some(a) => a.receiver(),
-                None => (decl.new)(&knobs),
+            dynamic.push(match (arrival, gate) {
+                (Some(a), _) => a.receiver(),
+                (_, Some(g)) => match g.crossing() {
+                    Ok(node) => node,
+                    Err(e) => {
+                        errors.push(invalid(&spec.id, e));
+                        continue;
+                    }
+                },
+                _ => (decl.new)(&knobs),
             });
             exec.push(parts);
             let slots = (slot_count..slot_count + decl.outputs.len()).collect();
@@ -3066,7 +3111,12 @@ fn edge_report(
                     plan.nodes[n].id
                 ))
             };
-            EdgeShown { edge, how }
+            EdgeShown {
+                edge,
+                how,
+                gates: vec![],
+                forced: None,
+            }
         })
         .collect()
 }

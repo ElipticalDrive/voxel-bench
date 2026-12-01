@@ -5,6 +5,7 @@ mod asynchronous;
 pub mod backend;
 pub mod check;
 pub mod compile;
+pub mod gate;
 pub mod graph;
 pub mod image;
 pub mod known;
