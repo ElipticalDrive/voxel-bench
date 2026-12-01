@@ -58,6 +58,9 @@
 //!   it ([`mr_core::chosen_code`]); the other is left out of the shader. Where a node calls
 //!   `$PORT.NAME` of an optional function its provider does not offer, the type's default is
 //!   compiled in as the provider's (its adapter where the node requires the function).
+//!   A cursor ([`mr_core::Cursor`]) is such a function: its provider names its own type
+//!   `$self.PORT.cursor` (a struct; the start is its zero value), a reader holds a
+//!   `var at: $PORT.cursor;` and passes `&at` without naming its fields.
 //!
 //! The entry around a function is made from the facts it states, one rule per fact, so any
 //! domain goes with any reads and writes. Its arguments: a function `NAME` over a grid is

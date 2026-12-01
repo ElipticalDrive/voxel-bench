@@ -26,7 +26,7 @@ pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Fai
 pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
-    Access, ApiType, AsAny, Combine, Component, Difference, Domain, DynNode, Element, Extent, FnDecl, Group, Io,
+    Access, ApiType, AsAny, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, Element, Extent, FnDecl, Group, Io,
     Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Role, Stored, TypeFn, Use, Value, Within, Write,
     chosen_code, measure_of,
 };

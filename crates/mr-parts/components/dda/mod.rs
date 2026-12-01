@@ -3,13 +3,15 @@
 //! empty?), its code asks it of each aligned cube of [`CUBE`] cells a side the walk enters and
 //! jumps over an empty one to where the stepping would leave it, crossing the same faces at the
 //! same distances (so it hits exactly what the plain walk hits); else its plain code is built.
+//! Where its volume offers a cursor, the walk keeps it from one lookup to the next along the
+//! ray (each lookup resuming where the last left off); else its code holds none.
 use std::sync::Arc;
 
 use crate::edges::{
     ray_query::{self, Hit, RayQuery},
     voxel_volume,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
+use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// Where a ray enters the box `[lo, hi)` within `[0, tmax]`: `(t_in, t_out, axis entered)`,
 /// the axis `None` when it starts inside.
@@ -37,10 +39,11 @@ fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, 
 const SHIFT: u32 = 2;
 const CUBE: i32 = 1 << SHIFT;
 
-/// The walk; `SKIP`: the code asking `empty` (chosen when its node is made).
-struct Walk<const SKIP: bool>(voxel_volume::Value);
+/// The walk; `SKIP`: the code asking `empty`, `CURSOR`: the code keeping a cursor (each
+/// chosen when its node is made).
+struct Walk<const SKIP: bool, const CURSOR: bool>(voxel_volume::Value);
 
-impl<const SKIP: bool> RayQuery for Walk<SKIP> {
+impl<const SKIP: bool, const CURSOR: bool> RayQuery for Walk<SKIP, CURSOR> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
         let (lo, hi) = self.0.bounds();
         if (0..3).any(|a| hi[a] <= lo[a]) {
@@ -69,11 +72,13 @@ impl<const SKIP: bool> RayQuery for Walk<SKIP> {
         let face = |a: usize, f: i32| if d[a] == 0.0 { f32::INFINITY } else { (f as f32 - o[a]) / d[a] };
         // The cube last asked.
         let mut asked = [i32::MIN; 3];
+        let mut at = Cursor::default();
         for _ in 0..limit {
             if SKIP && cell.map(|v| v >> SHIFT) != asked {
                 asked = cell.map(|v| v >> SHIFT);
                 let clo = asked.map(|v| v << SHIFT);
-                if self.0.empty(clo, clo.map(|v| v + CUBE)) {
+                let chi = clo.map(|v| v + CUBE);
+                if if CURSOR { self.0.empty_at(clo, chi, &mut at) } else { self.0.empty(clo, chi) } {
                     // Per axis the face crossed on leaving the cube or the bounds; the first
                     // crossed (the lowest axis on a tie, as each step chooses) ends the jump.
                     let stop = [0, 1, 2].map(|a| if step[a] > 0 { (clo[a] + CUBE).min(hi[a]) } else { clo[a].max(lo[a]) });
@@ -99,7 +104,7 @@ impl<const SKIP: bool> RayQuery for Walk<SKIP> {
                     continue;
                 }
             }
-            let material = self.0.material(cell);
+            let material = if CURSOR { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
             if material != 0 {
                 return Some(Hit { t, cell, normal, material });
             }
@@ -161,12 +166,19 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
 $if volume.empty
     var asked = vec3<i32>(-2147483647 - 1);
 $end
+$if volume.cursor
+    var at: $volume.cursor;
+$end
     for (var i = 0; i < limit; i++) {
 $if volume.empty
         if (any((cell >> vec3<u32>(2u)) != asked)) {
             asked = cell >> vec3<u32>(2u);
             let clo = asked << vec3<u32>(2u);
+$if volume.cursor
+            if ($volume.empty_at(clo, clo + vec3<i32>(4), &at)) {
+$else
             if ($volume.empty(clo, clo + vec3<i32>(4))) {
+$end
                 var stop: vec3<i32>;
                 var a = -1;
                 var ta = 0.0;
@@ -195,7 +207,11 @@ $if volume.empty
             }
         }
 $end
+$if volume.cursor
+        let m = $volume.material_at(cell, &at);
+$else
         let m = $volume.material(cell);
+$end
         if (m != 0u) {
             return Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, m);
         }
@@ -217,19 +233,19 @@ $end
 }
 ";
 
-struct Node<const SKIP: bool>;
+struct Node<const SKIP: bool, const CURSOR: bool>;
 
-impl<const SKIP: bool> DynNode for Node<SKIP> {
+impl<const SKIP: bool, const CURSOR: bool> DynNode for Node<SKIP, CURSOR> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        io.put::<ray_query::Value>(0, Arc::new(Walk::<SKIP>(volume.clone())));
+        io.put::<ray_query::Value>(0, Arc::new(Walk::<SKIP, CURSOR>(volume.clone())));
     }
 }
 
 pub fn component() -> Component {
     Component {
         doc: "Steps cell by cell through the volume's bounds to the first non-empty cell.",
-        inputs: vec![voxel_volume::port("volume").chooses("empty")],
+        inputs: vec![voxel_volume::port("volume").chooses("empty").chooses("cursor")],
         outputs: vec![ray_query::port("query")],
         knobs: vec![],
         functions: vec![FnDecl {
@@ -240,7 +256,12 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| if k.offered(0, "empty") { Box::new(Node::<true>) } else { Box::new(Node::<false>) },
+        new: |k| match (k.offered(0, "empty"), k.offered(0, "cursor")) {
+            (false, false) => Box::new(Node::<false, false>),
+            (false, true) => Box::new(Node::<false, true>),
+            (true, false) => Box::new(Node::<true, false>),
+            (true, true) => Box::new(Node::<true, true>),
+        },
         code: vec![("wgsl", WGSL)],
         role: mr_core::Role::Technique,
         known: mr_core::known::none,

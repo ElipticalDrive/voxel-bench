@@ -2,7 +2,7 @@
 //! outside the bounds is empty.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port, TypeFn};
+use mr_core::{ApiType, Cursor, Difference, Element, Port, TypeFn};
 
 pub trait VoxelVolume {
     /// A box holding every non-empty cell, perhaps larger (a tighter box only saves work):
@@ -17,7 +17,27 @@ pub trait VoxelVolume {
         let _ = (lo, hi);
         false
     }
+    /// With a cursor ([`CURSOR`]): [`VoxelVolume::material`], resuming from where the last
+    /// call with `at` left it. A provider not offering a cursor restarts every time.
+    fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
+        let _ = at;
+        self.material(cell)
+    }
+    /// With a cursor: [`VoxelVolume::empty`], resuming as [`VoxelVolume::material_at`].
+    fn empty_at(&self, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
+        let _ = at;
+        self.empty(lo, hi)
+    }
 }
+
+/// The cursor (a position a lookup hands back and the next takes; [`mr_core::Cursor`]): a
+/// provider offering it (`.offers("cursor")`) gives `material_at` and, if it offers `empty`,
+/// `empty_at`, each taking it; in WGSL its type `$self.PORT.cursor` (zero words: the start)
+/// and `fn $self.PORT.material_at(cell: vec3<i32>, at: ptr<function, $self.PORT.cursor>) ->
+/// u32`, `fn $self.PORT.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function,
+/// $self.PORT.cursor>) -> bool`. A reader chooses its code with it or without; there is no
+/// adapter (without a cursor, the reader's code without it is the one that costs nothing).
+pub const CURSOR: TypeFn = TypeFn { name: "cursor", default: &[], adapter: &[] };
 
 /// The optional function `empty` (is this whole box empty?): a provider offers it
 /// (`.offers("empty")` on its output) when it answers better than "cannot say"; the default
@@ -64,10 +84,11 @@ pub type Value = Arc<dyn VoxelVolume + Send + Sync>;
 
 /// A port carrying a voxel volume.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).type_fn(EMPTY).code("wgsl", 
+    Port::of::<Value>(name).type_fn(EMPTY).type_fn(CURSOR).code("wgsl", 
         "// A voxel volume provides: fn $self.PORT.bounds_min() -> vec3<i32>, fn $self.PORT.bounds_max() -> vec3<i32>\n\
          // (max exclusive; empty when any max <= min), fn $self.PORT.material(cell: vec3<i32>) -> u32\n\
-         // and, if it offers `empty`, fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool\n",
+         // and, if it offers `empty`, fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool;\n\
+         // if it offers `cursor`, its type $self.PORT.cursor and the functions taking it (see CURSOR)\n",
     )
 }
 

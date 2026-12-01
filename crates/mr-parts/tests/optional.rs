@@ -591,7 +591,8 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
                     assert_eq!(image.matching(&reference[f]), 1.0, "{what}, frame {f}");
                 }
                 let how = if offered { Given::Own } else { Given::Without };
-                assert_eq!(given(&p, "store.volume -> walk.volume"), vec![FnGiven { name: "empty", how }], "{what}");
+                let empty: Vec<FnGiven> = given(&p, "store.volume -> walk.volume").into_iter().filter(|f| f.name == "empty").collect();
+                assert_eq!(empty, vec![FnGiven { name: "empty", how }], "{what}");
                 let walks: Vec<&String> = sources.iter().filter(|s| s.contains("_query__cast(")).collect();
                 if name.contains("gpu") {
                     assert!(!walks.is_empty(), "{what}: the walk's shader recorded");
