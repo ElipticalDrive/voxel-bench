@@ -4,7 +4,9 @@
 //! observed stored value equals the same value taken by an output node in the unfused run;
 //! the iterated edge's is the value joined after the rounds. Late, asynchronous and gated
 //! edges observed: the previous frame's value, a value the producer finished (or none), the
-//! value after the gate. An open edge observed hands out a handle where its node runs in a
+//! value after the gate, each with the grid its writer wrote it over. An edge a producer reads
+//! observed: each value the producer's run saw reaches the frame's caller once, in order, the
+//! frame never holding the producer; on a running program that is refused, saying why. An open edge observed hands out a handle where its node runs in a
 //! native API (else says why): a probe of its type called on it outside the program agrees
 //! with the same probe bound to the edge in the graph. Observing on and off on a running
 //! program keeps its frames (state, late values) going as before. Probes are found by role
@@ -48,12 +50,6 @@ fn run(p: &mut Program, n: usize) -> Vec<Vec<Output>> {
 
 fn named<'a>(outputs: &'a [Output], name: &str) -> Option<&'a Output> {
     outputs.iter().find(|o| o.name == name)
-}
-
-/// The observed value's words (past a gate, an arrival or a frame, the grid it was written
-/// over is not known).
-fn words(outputs: &[Output]) -> &[u32] {
-    &named(outputs, SEEN).expect("observed").words
 }
 
 fn shown(e: &mr_core::graph::EdgeSpec) -> String {
@@ -141,7 +137,7 @@ fn observed_with_every_timing() {
                 let want = as_output(&g, &g.edges[k].from, FRAMES);
                 let got = run(&mut p, FRAMES);
                 for i in 1..FRAMES {
-                    assert_eq!(words(&got[i]), words(&want[i - 1]), "{edge} late, frame {i}");
+                    assert_eq!(named(&got[i], SEEN), named(&want[i - 1], SEEN), "{edge} late, frame {i}");
                 }
                 late += 1;
             }
@@ -159,7 +155,7 @@ fn observed_with_every_timing() {
                 let want = as_output(&g, &g.edges[k].from, FRAMES);
                 let got = run(&mut p, FRAMES);
                 for i in 0..FRAMES {
-                    assert_eq!(words(&got[i]), words(&want[i]), "{edge} gated, frame {i}");
+                    assert_eq!(named(&got[i], SEEN), named(&want[i], SEEN), "{edge} gated, frame {i}");
                 }
                 gated += 1;
             }
@@ -181,7 +177,7 @@ fn observed_with_every_timing() {
             let got = frame(&mut p);
             let seen = named(&got, SEEN).unwrap_or_else(|| panic!("{edge} async: not observed"));
             if !seen.words.is_empty() {
-                assert!(want.iter().any(|w| named(w, SEEN).unwrap().words == seen.words), "{edge} async, frame {i}: a value the source never gave");
+                assert!(want.iter().any(|w| named(w, SEEN) == Some(seen)), "{edge} async, frame {i}: a value the source never gave");
                 arrived += 1;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -348,4 +344,44 @@ fn the_text_names_observed_edges() {
     g.edges[0].observe = Some("image".into());
     let e = compile(&g, true).unwrap().err().expect("a name taken twice");
     assert!(e.iter().any(|e| e.reason.contains("another output")), "{e:?}");
+}
+
+#[test]
+fn an_edge_a_producer_reads_is_observed() {
+    // The world streamed to the storage, and a second storage beside it in the world's
+    // producer, reading the world there: that edge is the producer's.
+    let mut g = graph("spine.graph", 24.0);
+    let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
+    let plain = as_output(&g, &g.edges[k].from, 40);
+    g.edges[k].asynchronous = true;
+    let reader = g.nodes.iter().find(|n| n.id == g.edges[k].to.node).unwrap().clone();
+    g.nodes.push(mr_core::graph::NodeSpec { id: "beside".into(), ..reader });
+    let mut inner = g.edges[k].clone();
+    inner.asynchronous = false;
+    inner.to.node = "beside".into();
+    inner.observe = Some(SEEN.into());
+    let edge = shown(&inner);
+    g.edges.push(inner);
+    let mut p = compile(&g, true).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+    assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");
+    // Each value seen is one the world gave, in the order it gave them, none twice.
+    let (mut arrived, mut after) = (0, 0);
+    for i in 0..30 {
+        let got = frame(&mut p);
+        let seen = named(&got, SEEN).unwrap_or_else(|| panic!("frame {i}: not observed"));
+        if seen.words.is_empty() {
+            assert_eq!(seen.extent, None);
+        } else {
+            let j = plain.iter().position(|w| named(w, SEEN) == Some(seen)).unwrap_or_else(|| panic!("frame {i}: a value the world never gave"));
+            assert!(j >= after, "frame {i}: the world's value {j} after {after}");
+            after = j + 1;
+            arrived += 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(arrived > 1, "{arrived} values seen in 30 frames");
+    let why = p.observe(&edge, None).unwrap_err();
+    assert!(why.starts_with("not yet: observing") && why.contains("producer"), "{why}");
+    println!("{edge}, read in the world's producer: {arrived} values seen in 30 frames, in order");
 }

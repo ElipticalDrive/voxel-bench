@@ -105,11 +105,15 @@ struct Line {
     stop: bool,
 }
 
+/// One output of a source handed on: its stored form and, when its writer wrote it over a
+/// grid, that grid's width and height.
+pub(crate) type Words = (Vec<u32>, Option<[u32; 2]>);
+
 /// The values of a source node waiting for one part reading it.
 struct Queue {
     /// Per value the producer finished and the part has not taken, oldest first: its
     /// asynchronous outputs, in their stored form.
-    values: VecDeque<Vec<Vec<u32>>>,
+    values: VecDeque<Vec<Words>>,
     /// The producer runs only while fewer values than this wait here.
     most: Option<u64>,
     /// How many the part took so far.
@@ -117,18 +121,27 @@ struct Queue {
     /// How many were replaced untaken by a newer value (only where the frame gives them).
     replaced: u64,
     /// The value the part took when its run started, until its arriving node hands it on.
-    held: Option<Vec<Vec<u32>>>,
+    held: Option<Vec<Words>>,
     /// The part reading it is a producer the producer reaches back through asynchronous edges:
     /// the producer starts a run whatever waits here, and gives the value it finished once
     /// there is room (its reader takes one whenever it starts a run, never waiting for it).
     in_cycle: bool,
     /// The part reading it started a run (on a cycle, its first run reads the empty value).
     started: bool,
+    /// An observed edge's values for the frame's caller: they never hold the producer, the
+    /// newest replacing the oldest where as many as may wait are waiting.
+    observed: bool,
 }
 
 impl Queue {
     fn has_room(&self) -> bool {
         self.most.is_none_or(|most| (self.values.len() as u64) < most)
+    }
+
+    /// Whether the producer may give its next value here: there is room, or the queue never
+    /// holds it.
+    fn takes(&self) -> bool {
+        self.observed || self.has_room()
     }
 }
 
@@ -189,8 +202,8 @@ impl Gives {
     /// After a frame: per source, the stored form of each output it gives (by name) joins the
     /// values waiting for each producer reading it; where as many as may wait are waiting, it
     /// replaces the oldest, counted. The frame never waits.
-    pub(crate) fn give(&self, mut words: impl FnMut(&str) -> Vec<u32>) {
-        let values: Vec<Vec<Vec<u32>>> = self
+    pub(crate) fn give(&self, mut words: impl FnMut(&str) -> Words) {
+        let values: Vec<Vec<Words>> = self
             .sources
             .iter()
             .map(|(_, names, _)| names.iter().map(|n| words(n)).collect())
@@ -315,6 +328,7 @@ impl Arrival {
                 .map(|p| p.stored.expect("checked: stored"))
                 .collect(),
             shared: self.shared.clone(),
+            extents: vec![],
         })
     }
 }
@@ -324,6 +338,8 @@ struct Receiver {
     reader: Reader,
     stored: Vec<Stored>,
     shared: Arc<Shared>,
+    /// The grids the values it handed on last were written over, where they were.
+    extents: Vec<Option<[u32; 2]>>,
 }
 
 impl DynNode for Receiver {
@@ -336,10 +352,16 @@ impl DynNode for Receiver {
                 .expect("made with the arriving node");
             queue.held.take()
         };
+        self.extents.clear();
         for (i, stored) in self.stored.iter().enumerate() {
-            let words = arrived.as_ref().map_or(&[][..], |a| &a[i][..]);
+            let (words, extent) = arrived.as_ref().map_or((&[][..], None), |a| (&a[i].0[..], a[i].1));
             io.outputs[i] = Some((stored.download)(words, None));
+            self.extents.push(extent);
         }
+    }
+
+    fn extents(&self) -> Vec<Option<[u32; 2]>> {
+        self.extents.clone()
     }
 }
 
@@ -407,8 +429,9 @@ impl Drop for Producer {
     }
 }
 
-/// A source node read asynchronously as its producer gives it: its id, its outputs read so
-/// (by name) and the parts reading it.
+/// A source node read asynchronously as its producer gives it: its id, the names of its
+/// outputs read so among its program's outputs (an observed edge's: the observation's) and
+/// the parts reading it.
 type Given = (String, Vec<String>, Vec<Reader>);
 
 /// A producer's part of the graph, before its thread starts.
@@ -488,6 +511,20 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         .map(|n| root(&mut parent, n))
         .collect();
     let mut errors = vec![];
+    // A node of an unknown component is refused by the program it falls in.
+    let component = |n: &NodeSpec| match (gates.iter().find(|g| g.node == n.id), inputs.iter().find(|i| i.node == n.id)) {
+        (Some(g), _) => Some(g.component(lib)),
+        (_, Some(i)) => Some(i.component(lib)),
+        _ => lib.component(&n.component),
+    };
+    // Observations are outputs of the frame, whatever part reads their edges: one name each.
+    for (k, e) in graph.edges.iter().enumerate() {
+        if let Some(name) = &e.observe
+            && (graph.outputs.iter().any(|(n, _)| n == name) || graph.edges[..k].iter().any(|d| d.observe.as_ref() == Some(name)))
+        {
+            errors.push(invalid(format!("{} -> {}", e.from, e.to), format!("observed as `{name}`, a name another output has")));
+        }
+    }
     let mut taken: Vec<Crossing> = vec![];
     for (i, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.asynchronous) {
         let shown = format!("{} -> {}", e.from, e.to);
@@ -498,12 +535,6 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 }
             }
             continue;
-        };
-        // A node of an unknown component is refused by the program it falls in.
-        let component = |n: &NodeSpec| match (gates.iter().find(|g| g.node == n.id), inputs.iter().find(|i| i.node == n.id)) {
-            (Some(g), _) => Some(g.component(lib)),
-            (_, Some(i)) => Some(i.component(lib)),
-            _ => lib.component(&n.component),
         };
         let (Some(fc), Some(tc)) = (component(&graph.nodes[f]), component(&graph.nodes[t])) else {
             continue;
@@ -665,7 +696,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 .map(|(n, ports, _, readers)| {
                     (
                         n.clone(),
-                        ports.iter().map(|p| p.name.to_string()).collect(),
+                        ports.iter().map(|p| format!("{n}.{}", p.name)).collect(),
                         readers.iter().map(|&(r, ..)| r).collect(),
                     )
                 })
@@ -702,6 +733,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     held: None,
                     in_cycle,
                     started: false,
+                    observed: false,
                 };
                 shared.lock().queues.insert((node.clone(), r), queue);
                 let (into, arrivals) = match r {
@@ -730,16 +762,46 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         }
     }
     // An edge falls in the part of its source, an asynchronous one in the part reading it.
+    // An observed edge a producer reads: the producer's program observes it, and each value
+    // it finished reaches the frame as an asynchronous edge's does, through a node standing
+    // for the observation (`observed NAME`), read by an output of that name.
     for e in &graph.edges {
         let end = if e.asynchronous { &e.to } else { &e.from };
-        match in_part(end) {
-            Some(_) if e.observe.is_some() => errors.push(invalid(
-                format!("{} -> {}", e.from, e.to),
-                "not yet: observing an edge a producer reads (its value is the producer's run's, which no frame hands out)",
-            )),
-            Some(k) => parts[k].graph.edges.push(e.clone()),
-            None => frame.edges.push(e.clone()),
+        let Some(k) = in_part(end) else {
+            frame.edges.push(e.clone());
+            continue;
+        };
+        parts[k].graph.edges.push(e.clone());
+        let Some(name) = &e.observe else { continue };
+        let shown = format!("{} -> {}", e.from, e.to);
+        let source = at(&e.from).and_then(|n| component(&graph.nodes[n]));
+        let Some((c, o)) = source.and_then(|c| Some((c.clone(), c.outputs.iter().position(|p| p.name == e.from.port)?))) else {
+            continue;
+        };
+        let port = c.outputs[o].clone();
+        if c.functions.iter().any(|f| f.writes.contains(&Write::Output { port: o, how: Out::Callable })) {
+            errors.push(invalid(&shown, "not yet: observing an open function a producer reads (it is called in the producer's runs, on its thread)"));
+            continue;
         }
+        if port.stored.is_none() {
+            continue;
+        }
+        let node = format!("observed {name}");
+        parts[k].sources.push((node.clone(), vec![name.clone()], vec![None]));
+        let queue = Queue {
+            values: VecDeque::new(),
+            most: Some(1),
+            taken: 0,
+            replaced: 0,
+            held: None,
+            in_cycle: false,
+            started: false,
+            observed: true,
+        };
+        parts[k].shared.lock().queues.insert((node.clone(), None), queue);
+        frame.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], kernel: None, api: None, on: vec![] });
+        frame.outputs.push((name.clone(), End { node: node.clone(), port: port.name.into() }));
+        frame_arrivals.push(Arrival { node, ports: vec![port], outs: vec![Out::One], shared: parts[k].shared.clone(), reader: None });
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -868,7 +930,7 @@ fn start(
 /// Its program reads the producers it takes values from as the frame does.
 fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
     // What the last run finished, per source node, until given.
-    let mut finished: Option<Vec<Vec<Vec<u32>>>> = None;
+    let mut finished: Option<Vec<Vec<Words>>> = None;
     let mut line = shared.lock();
     loop {
         if let Some((change, tell)) = line.changes.pop_front() {
@@ -885,11 +947,14 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
             return;
         }
         if let Some(values) = &finished {
-            if line.queues.values().all(Queue::has_room) {
+            if line.queues.values().all(Queue::takes) {
                 for ((node, _, readers), words) in sources.iter().zip(values) {
                     for r in readers {
-                        let queue = line.queues.get_mut(&(node.clone(), *r));
-                        queue.expect("made with the producer").values.push_back(words.clone());
+                        let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the producer");
+                        if !queue.has_room() {
+                            queue.values.pop_front();
+                        }
+                        queue.values.push_back(words.clone());
                     }
                 }
                 finished = None;
@@ -899,25 +964,24 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
             }
             continue;
         }
-        let room = line.queues.values().all(|q| q.in_cycle || q.has_room());
+        let room = line.queues.values().all(|q| q.in_cycle || q.takes());
         if line.failed.is_some() || !line.started || !room {
             line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
             continue;
         }
         drop(line);
-        let out = program.frame_stored();
+        let out = program.frame();
         line = shared.lock();
         match out {
             Ok(values) => {
-                let words = sources.iter().map(|(node, ports, _)| {
-                    ports
+                let words = sources.iter().map(|(_, names, _)| {
+                    names
                         .iter()
-                        .map(|p| {
-                            let name = format!("{node}.{p}");
+                        .map(|name| {
                             values
                                 .iter()
-                                .find(|(n, ..)| *n == name)
-                                .map(|(_, w, _)| w.clone())
+                                .find(|o| o.name == *name)
+                                .map(|o| (o.words.clone(), o.extent))
                                 .expect("every asynchronous output is stored")
                         })
                         .collect()

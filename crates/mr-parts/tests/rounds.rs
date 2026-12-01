@@ -557,3 +557,33 @@ fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
         ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (alloc::vec::Vec<u32>) is not items emitted"]
     );
 }
+
+#[test]
+fn every_edge_of_the_rounds_graphs_observed() {
+    let texts = [
+        "node s = seed\nnode t = tree\nedge s.root -> t.in\nedge s.size -> t.size\nedge t.next -> t.in iterated\noutput seen = t.seen\noutput mark = t.mark\n",
+        "node s = seed\nnode x = step\nedge s.out -> x.in\nedge s.more -> x.more\nedge x.a -> x.in iterated\nedge x.b -> x.more iterated\noutput xseen = x.seen\n",
+        "node s = seed\nnode p = step\nnode q = step\nedge s.out -> p.in\nedge p.a -> q.in\nedge q.a -> q.in iterated\nedge q.b -> p.in iterated\noutput qseen = q.seen\n",
+        "node s = seed\nnode p = step\nnode q = step\nnode r = step\nedge s.out -> p.in\nedge p.a -> q.in\nedge q.a -> p.in iterated\nedge q.b -> r.in\nedge r.a -> q.in iterated\noutput rlast = r.last\n",
+    ];
+    let mut observed = 0;
+    for text in texts {
+        let lines: Vec<&str> = text.lines().collect();
+        for (k, line) in lines.iter().enumerate().filter(|(_, l)| l.starts_with("edge ")) {
+            // Observed (the iterated edge's source joined after the rounds) = the same source
+            // as an output node, every other output unchanged; on the CPU and in wgsl.
+            let from = line.split_whitespace().nth(1).unwrap();
+            let mut with = lines.clone();
+            let marked = match line.strip_suffix(" iterated") {
+                Some(edge) => format!("{edge} iterated observe obs"),
+                None => format!("{line} observe obs"),
+            };
+            with[k] = &marked;
+            let got = run(&(with.join("\n") + "\n"), 2);
+            let want = run(&format!("{text}output obs = {from}\n"), 2);
+            assert_eq!(got, want, "{line} observed");
+            observed += 1;
+        }
+    }
+    println!("{observed} edges of the rounds graphs observed, each = its source as an output node");
+}

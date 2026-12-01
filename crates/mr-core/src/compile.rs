@@ -59,7 +59,10 @@
 //! the program like an output node's, so it is stored even where its reader fuses it. An
 //! observed open function is called each frame on a native engine its node runs on and its
 //! callable value handed out ([`Program::handle`]); where its node runs only in an API holding
-//! words, why not is said.
+//! words, why not is said. An observed value knows the grid its writer wrote it over, past
+//! gates, arrivals and late edges too. An edge a producer reads is observed by the producer's
+//! program, each value it finished reaching the frame's caller as an asynchronous edge's does
+//! (the value arrived this frame, else the empty value), never holding the producer.
 //!
 //! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
 //! here.
@@ -310,6 +313,8 @@ pub struct Program {
     host_reads: HashSet<usize>,
     /// The system's outputs: name, slot, how to show it.
     outputs: Vec<(String, usize)>,
+    /// The system's nodes handing their one input on as their one output (gates).
+    hands_on: HashSet<usize>,
     /// Observed edges carrying open functions: name, and the slot whose callable value is
     /// handed out, or why none can be.
     handles: Vec<(String, Result<usize, String>)>,
@@ -809,6 +814,11 @@ impl Program {
             .iter_mut()
             .find(|e| format!("{} -> {}", e.from, e.to) == edge)
             .ok_or(format!("no edge `{edge}`"))?;
+        if self.producers.iter().any(|p| p.has(&e.to.node)) {
+            return Err(format!(
+                "not yet: observing `{edge}` on a running program: a producer reads it, and its program, observing it, would start over"
+            ));
+        }
         e.observe = name.map(str::to_string);
         // The knobs as set since: the nodes made anew take the values the old ones run with.
         for (node, knob, value) in &self.knobs_set {
@@ -1186,6 +1196,13 @@ impl Program {
             return Err(errors);
         }
 
+        let plan_gates: HashSet<usize> =
+            nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| gates.iter().any(|g| g.node == n.id) && !arrivals.iter().any(|a| a.node == n.id))
+            .map(|(i, _)| i)
+            .collect();
         let mut plan = Plan {
             nodes,
             writer,
@@ -1346,6 +1363,7 @@ impl Program {
             scratch: vec![vec![]; slot_count],
             host_reads: form.host_reads,
             outputs,
+            hands_on: plan_gates,
             handles,
             source: None,
             built,
@@ -1804,12 +1822,12 @@ impl Program {
     /// After a frame: what it gives the producers reading it joins what waits for them.
     fn give(&mut self) {
         let Some((gives, given)) = self.gives.take() else { return };
-        let mut words: HashMap<&str, Vec<u32>> = HashMap::new();
+        let mut words: HashMap<&str, asynchronous::Words> = HashMap::new();
         for (name, slot) in &given {
             let stored = self.plan.ports[*slot].stored.expect("checked: an asynchronous edge is stored");
             self.bring_native(*slot);
             let value = self.slots[*slot].native.as_ref().expect("a given output was not produced");
-            words.insert(name, (stored.upload)(value));
+            words.insert(name, ((stored.upload)(value), self.slots[*slot].extent));
         }
         gives.give(|n| words.remove(n).expect("every given output is kept"));
         self.gives = Some((gives, given));
@@ -2027,8 +2045,19 @@ impl Program {
         }
     }
 
-    /// After function `f` of node `n` ran: each slot it wrote over a grid knows that grid.
+    /// After function `f` of node `n` ran: each slot it wrote over a grid knows that grid; a
+    /// value handed on knows the grid it was written over: a gate's its input's, an arriving
+    /// one what its node says ([`DynNode::extents`]).
     fn mark_extents(&mut self, n: usize, f: usize) {
+        if self.hands_on.contains(&n)
+            && let (Some(from), &[to]) = (self.plan.nodes[n].bound[0], &self.plan.nodes[n].slots[..])
+        {
+            self.slots[to].extent = self.slots[from].extent;
+        }
+        for (port, extent) in self.dynamic[n].extents().into_iter().enumerate() {
+            let slot = self.plan.nodes[n].slots[port];
+            self.slots[slot].extent = extent;
+        }
         for port in 0..self.plan.nodes[n].slots.len() {
             if let Some(e) = grid_of(&self.plan.nodes[n].decl.functions[f], port) {
                 let extent = self.extent_now(n, e);

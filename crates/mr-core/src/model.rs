@@ -507,6 +507,11 @@ impl<T: Any> AsAny for T {
 /// [`Component::functions`], when and as often as it decides.
 pub trait DynNode: Send + AsAny {
     fn call(&mut self, function: usize, io: &mut Io);
+    /// Per output, the grid the value it wrote last was written over, where it hands on a
+    /// value written elsewhere and knows it (the system's own nodes do); empty: none known.
+    fn extents(&self) -> Vec<Option<[u32; 2]>> {
+        vec![]
+    }
     /// For the node's code in an API holding words: a number that changes whenever
     /// [`DynNode::words`] would.
     fn words_version(&self) -> u64 {
