@@ -15,8 +15,14 @@
 //! graph did after some number of the source's values, never fewer than before and never more
 //! than have arrived, an empty world before the first. The world's producer crashing fails the
 //! program naming its node, through the relay's; its knob reaches it; a cycle of producers
-//! through asynchronous edges only is refused saying so. Graphs are configured only by node
-//! ids; no component is named.
+//! through asynchronous edges only is refused saying so.
+//!
+//! How many finished values may wait on an edge is its knob `waiting`: with no frame taking
+//! them, the producer finishes exactly that many (one by default) and waits, and any number
+//! with `inf`; every value then arrives once, oldest first; a producer reading a producer is
+//! bounded alike. A knob the edge's timing does not declare, and a value that is no such
+//! number, are refused with the reason. Graphs are configured only by node ids; no component
+//! is named.
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -41,6 +47,9 @@ const NAMES: [&str; 7] = [
     "heights.graph",
     "heights-gpu.graph",
 ];
+
+/// An asynchronous edge as it comes out unless it says otherwise.
+const ONE_WAITS: EdgeHow = EdgeHow::Asynchronous { waiting: Some(1) };
 
 /// The tests share the slowed node's state: one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -120,7 +129,7 @@ fn an_asynchronous_edge_streams_from_its_producer() {
                 }
             };
             let shown = p.edges().iter().find(|e| e.edge == edge).unwrap();
-            assert_eq!(shown.how, EdgeHow::Asynchronous, "{name}, {edge}");
+            assert_eq!(shown.how, ONE_WAITS, "{name}, {edge}");
             // The world before any of the source's values: the same edge from the previous
             // frame, in its first frame.
             let mut late = g.clone();
@@ -164,6 +173,10 @@ static DELAY: AtomicU64 = AtomicU64::new(0);
 /// Set: the source's next call crashes.
 static ARMED: AtomicBool = AtomicBool::new(false);
 
+/// How many runs of the source and of the relay began.
+static SOURCE_RUNS: AtomicU64 = AtomicU64::new(0);
+static RELAY_RUNS: AtomicU64 = AtomicU64::new(0);
+
 /// The wrapped node's component.
 static WRAPPED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
 
@@ -171,6 +184,9 @@ struct Slowed(Box<dyn DynNode>);
 
 impl DynNode for Slowed {
     fn call(&mut self, function: usize, io: &mut Io) {
+        if function == 0 {
+            SOURCE_RUNS.fetch_add(1, Ordering::SeqCst);
+        }
         std::thread::sleep(Duration::from_millis(DELAY.load(Ordering::SeqCst)));
         if ARMED.load(Ordering::SeqCst) {
             panic!("injected crash");
@@ -305,6 +321,7 @@ struct Relay(Stored);
 
 impl DynNode for Relay {
     fn call(&mut self, _: usize, io: &mut Io) {
+        RELAY_RUNS.fetch_add(1, Ordering::SeqCst);
         let words = (self.0.upload)(io.value(0).expect("the relay's input is connected"));
         io.put_value(0, (self.0.download)(&words, io.screen, None));
     }
@@ -439,7 +456,7 @@ fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
                 for k in [a, b] {
                     let edge = shown(k);
                     let e = p.edges().iter().find(|e| e.edge == edge).unwrap();
-                    assert_eq!(e.how, EdgeHow::Asynchronous, "{name}, {edge}");
+                    assert_eq!(e.how, ONE_WAITS, "{name}, {edge}");
                 }
                 // The source's values the frame shows: never fewer than before, never more
                 // than the relay took.
@@ -537,4 +554,160 @@ fn a_cycle_of_producers_through_asynchronous_edges_only_is_refused() {
         e.iter().any(|e| e.reason.starts_with("not yet: a cycle of producers")),
         "{e:?}"
     );
+}
+
+/// Waits until `runs` is `want`, then sees that it stays so.
+fn runs_stop_at(runs: &AtomicU64, want: impl Fn() -> u64, what: &str) {
+    let start = Instant::now();
+    while runs.load(Ordering::SeqCst) < want() {
+        assert!(start.elapsed() < Duration::from_secs(30), "{what}: too few runs");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(runs.load(Ordering::SeqCst), want(), "{what}: runs went on");
+}
+
+/// The empty world's image and the plain graph's first `n` frames.
+fn plain_frames(n: usize) -> (Image, Vec<Image>) {
+    let lib = mr_parts::library();
+    let g = graph("spine.graph");
+    let mut late = g.clone();
+    let world = late.edges.iter().position(|e| e.from.node == "world").unwrap();
+    late.edges[world].late = true;
+    let empty = image(&mut compile(&late, &lib).unwrap().unwrap());
+    let mut plain = compile(&g, &lib).unwrap().unwrap();
+    (empty, (0..n).map(|_| image(&mut plain)).collect())
+}
+
+#[test]
+fn as_many_values_wait_on_an_edge_as_it_says() {
+    let _serial = serial();
+    ARMED.store(false, Ordering::SeqCst);
+    DELAY.store(0, Ordering::SeqCst);
+    let (empty, plain) = plain_frames(16);
+    let changes: Vec<bool> = plain.windows(2).map(|w| w[0] != w[1]).collect();
+    // A value whose edits are out of sight shows as the one before it; most change the image.
+    assert!(changes.iter().filter(|&&c| c).count() >= 10, "the values do not show: {changes:?}");
+    // Said nothing (one waits), one, four.
+    for (said, most) in [(None, 1), (Some(1.0), 1), (Some(4.0), 4)] {
+        let (mut g, lib) = wrapped_spine();
+        let k = g.edges.iter().position(|e| e.asynchronous).unwrap();
+        g.edges[k].knobs.extend(said.map(|v| ("waiting".to_string(), v)));
+        SOURCE_RUNS.store(0, Ordering::SeqCst);
+        let mut p = compile(&g, &lib).unwrap().unwrap();
+        assert_eq!(p.edges()[k].how, EdgeHow::Asynchronous { waiting: Some(most) });
+        // The first frame gives the producer its size.
+        let first = image(&mut p);
+        assert!(first == if arrived(&p) == 0 { &empty } else { &plain[0] }.clone());
+        while arrived(&p) < 10 {
+            // No frame taken: exactly as many finished as may wait, then none.
+            runs_stop_at(&SOURCE_RUNS, || arrived(&p) + most, "frames not taken");
+            let before = arrived(&p);
+            let shown = image(&mut p);
+            // One waited, so this frame takes it: the oldest not yet taken.
+            assert_eq!(arrived(&p), before + 1, "{most} waiting");
+            assert!(shown == plain[before as usize], "{most} waiting: value {}", before + 1);
+        }
+        println!("{most} waiting: {} values, each once, oldest first", arrived(&p));
+    }
+    // Any number.
+    let (mut g, lib) = wrapped_spine();
+    let k = g.edges.iter().position(|e| e.asynchronous).unwrap();
+    g.edges[k].knobs.push(("waiting".into(), f64::INFINITY));
+    DELAY.store(1, Ordering::SeqCst);
+    SOURCE_RUNS.store(0, Ordering::SeqCst);
+    let mut p = compile(&g, &lib).unwrap().unwrap();
+    assert_eq!(p.edges()[k].how, EdgeHow::Asynchronous { waiting: None });
+    image(&mut p);
+    let start = Instant::now();
+    while SOURCE_RUNS.load(Ordering::SeqCst) < 40 {
+        assert!(start.elapsed() < Duration::from_secs(30), "the producer waited");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    while arrived(&p) < 10 {
+        let before = arrived(&p) as usize;
+        assert!(image(&mut p) == plain[before], "any number waiting: value {}", before + 1);
+        assert_eq!(arrived(&p) as usize, before + 1);
+    }
+    DELAY.store(0, Ordering::SeqCst);
+}
+
+#[test]
+fn a_producer_reading_a_producer_is_bounded_alike() {
+    let _serial = serial();
+    ARMED.store(false, Ordering::SeqCst);
+    DELAY.store(0, Ordering::SeqCst);
+    let (empty, plain) = plain_frames(40);
+    let (mut g, lib) = wrapped_relayed_spine();
+    // The world's values wait for the relay, the relay's for the frame.
+    let (world_most, relay_most) = (3, 2);
+    for e in g.edges.iter_mut().filter(|e| e.asynchronous) {
+        let most = if e.from.node == "world" { world_most } else { relay_most };
+        e.knobs.push(("waiting".into(), most as f64));
+    }
+    SOURCE_RUNS.store(0, Ordering::SeqCst);
+    RELAY_RUNS.store(0, Ordering::SeqCst);
+    let mut p = compile(&g, &lib).unwrap().unwrap();
+    for (e, shown) in g.edges.iter().zip(p.edges()) {
+        assert_eq!(shown.edge, format!("{} -> {}", e.from, e.to), "edges in the graph's order");
+        if e.asynchronous {
+            let most = if e.from.node == "world" { world_most } else { relay_most };
+            assert_eq!(shown.how, EdgeHow::Asynchronous { waiting: Some(most) });
+        }
+    }
+    let of = |p: &Program, node: &str| {
+        p.arrived().iter().find(|(n, _)| n == node).map_or(0, |a| a.1)
+    };
+    // The counts of world values the frame may show: edits out of sight leave several.
+    let mut may_show = vec![0usize];
+    let first = image(&mut p);
+    assert!(first == empty);
+    let start = Instant::now();
+    while !may_show.contains(&10) {
+        assert!(start.elapsed() < Duration::from_secs(60), "values stopped arriving");
+        runs_stop_at(&RELAY_RUNS, || of(&p, "relay") + relay_most, "the relay");
+        runs_stop_at(&SOURCE_RUNS, || of(&p, "world") + world_most, "the world");
+        let got = image(&mut p);
+        // Each frame takes one of the relay's values, holding the next of the world's or none.
+        let mut next: Vec<usize> = may_show.iter().flat_map(|&m| [m, m + 1]).collect();
+        next.dedup();
+        next.retain(|&m| got == *if m == 0 { &empty } else { &plain[m - 1] });
+        assert!(!next.is_empty(), "a value of the world was lost or out of order: {may_show:?}");
+        may_show = next;
+    }
+}
+
+#[test]
+fn a_knob_an_edge_does_not_have_is_refused() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let text = fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let edge = "edge world.changes -> store.changes";
+    let refused = |with: &str, says: &str| {
+        let g = Graph::parse(&text.replace(edge, &format!("{edge} {with}"))).unwrap();
+        let e = compile(&g, &lib).unwrap().err().unwrap_or_else(|| panic!("`{with}` compiled"));
+        println!("{with}: {}", e[0]);
+        assert!(
+            e.iter().any(|e| e.at == "world.changes -> store.changes" && e.reason.contains(says)),
+            "{with}: {e:?}"
+        );
+    };
+    refused("async depth=2", "no knob `depth`");
+    for timing in ["", "late", "apart", "fuse"] {
+        refused(&format!("{timing} waiting=2"), "no knob `waiting`");
+    }
+    for value in ["0", "-1", "1.5", "nan", "-inf"] {
+        refused(&format!("async waiting={value}"), "a whole number from 1, or inf");
+    }
+    let parsed = |with: &str| Graph::parse(&format!("{edge} {with}"));
+    assert_eq!(
+        parsed("async waiting=inf").unwrap().edges[0].knobs,
+        [("waiting".to_string(), f64::INFINITY)]
+    );
+    for with in ["async waiting=any", "waiting=2 async", "async late"] {
+        assert!(parsed(with).is_err(), "`{with}` was read");
+    }
+    // Set, it is taken, and the program runs.
+    let g = Graph::parse(&text.replace(edge, &format!("{edge} async waiting=2"))).unwrap();
+    image(&mut compile(&g, &lib).unwrap().unwrap());
 }

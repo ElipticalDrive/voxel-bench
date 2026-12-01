@@ -9,8 +9,11 @@
 //! and outputs ([`Arrival`]), whose one function hands on, once a run of that part's program,
 //! the values the producer finished since, in their stored form: each value in exactly one run
 //! of each reading part, oldest first; the empty value of its type in a run in which none
-//! arrived. A producer starts its next run only once every part reading it took its last
-//! values, so it is never more than one value ahead and holds no queue. Producers so feed
+//! arrived. How many finished values may wait is a knob of each asynchronous edge, `waiting`
+//! ([`KNOBS`]): a producer starts its next run only while, for every edge from it, fewer values
+//! than that wait for the part reading it (several edges from one source into one part share the
+//! values waiting, so the smallest holds). By default that is one: the producer is never more
+//! than one value ahead and nothing queues. Producers so feed
 //! producers to any depth, in chains and trees; the program holding the frame owns every
 //! producer's thread, and dropping it stops them all.
 //!
@@ -18,7 +21,7 @@
 //! binding one to any other is a type mismatch. A producer that fails gives its failure to the
 //! parts reading it (their programs fail, as for a crash in them), and so on to the frame. A
 //! knob of a producer's node, at any depth, is changed on that producer's thread, between two
-//! of its runs.
+//! of its runs; the values already waiting still arrive.
 //!
 //! Not yet: an asynchronous edge carrying an open value or a type with no stored form, one
 //! whose producer is joined to the graph's outputs by other edges (the frame would have to
@@ -34,9 +37,32 @@ use std::{
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Role, Screen, Stored,
     compile::{EdgeShown, Failure, Invalid, Options, Program, panic_text},
-    graph::{End, Graph, NodeSpec},
-    model::{Out, Write},
+    graph::{EdgeSpec, End, Graph, NodeSpec},
+    model::{KnobDecl, Out, Write},
 };
+
+/// The knobs an asynchronous edge has.
+pub(crate) const KNOBS: &[KnobDecl] = &[KnobDecl {
+    name: "waiting",
+    default: 1.0,
+    doc: "how many finished values may wait on the edge (a whole number from 1, or inf)",
+    modes: &[],
+}];
+
+/// How many finished values may wait on asynchronous edge `e` (`None`: any number), or why
+/// what it says is no such number.
+pub(crate) fn waiting(e: &EdgeSpec) -> Result<Option<u64>, String> {
+    let v = e.knob("waiting").ok_or("not an asynchronous edge")?;
+    if v == f64::INFINITY {
+        Ok(None)
+    } else if v >= 1.0 && v.fract() == 0.0 {
+        Ok(Some(v as u64))
+    } else {
+        Err(format!(
+            "knob `waiting` is how many finished values may wait: a whole number from 1, or inf, not {v}"
+        ))
+    }
+}
 
 /// A knob change for a producer's node: node, knob, value, and where the answer goes.
 type KnobChange = (String, String, f64, mpsc::Sender<Result<(), String>>);
@@ -49,14 +75,28 @@ type Reader = Option<usize>;
 struct Line {
     /// The frame's size, once the frame ran; the producer runs at the latest.
     screen: Option<Screen>,
-    /// Per source node and part reading it, the values of its asynchronous outputs (stored
-    /// form) the producer finished and that part has not taken.
-    boxes: HashMap<(String, Reader), Vec<Vec<u32>>>,
-    /// Per source node, the values every part reading it took so far.
-    taken: HashMap<String, u64>,
+    /// Per source node and part reading it, what waits for that part.
+    queues: HashMap<(String, Reader), Queue>,
     knobs: VecDeque<KnobChange>,
     failed: Option<Failure>,
     stop: bool,
+}
+
+/// The values of a source node waiting for one part reading it.
+struct Queue {
+    /// Per value the producer finished and the part has not taken, oldest first: its
+    /// asynchronous outputs, in their stored form.
+    values: VecDeque<Vec<Vec<u32>>>,
+    /// The producer runs only while fewer values than this wait here.
+    most: Option<u64>,
+    /// How many the part took so far.
+    taken: u64,
+}
+
+impl Queue {
+    fn has_room(&self) -> bool {
+        self.most.is_none_or(|most| (self.values.len() as u64) < most)
+    }
 }
 
 #[derive(Default)]
@@ -170,14 +210,16 @@ impl DynNode for Receiver {
     fn call(&mut self, _: usize, io: &mut Io) {
         let arrived = {
             let mut line = self.shared.lock();
-            let values = line.boxes.remove(&(self.node.clone(), self.reader));
-            if values.is_some() {
-                if !line.boxes.keys().any(|(n, _)| *n == self.node) {
-                    *line.taken.entry(self.node.clone()).or_default() += 1;
-                }
+            let queue = line
+                .queues
+                .get_mut(&(self.node.clone(), self.reader))
+                .expect("made with the arriving node");
+            let value = queue.values.pop_front();
+            if value.is_some() {
+                queue.taken += 1;
                 self.shared.wake.notify_all();
             }
-            values
+            value
         };
         for (i, stored) in self.stored.iter().enumerate() {
             let size = stored.grid.map(|g| g(io.screen) * stored.words);
@@ -216,7 +258,16 @@ impl Producer {
     /// Per source node, the values every part reading it took so far.
     pub(crate) fn arrived(&self) -> Vec<(String, u64)> {
         let line = self.shared.lock();
-        line.taken.iter().map(|(n, &k)| (n.clone(), k)).collect()
+        let mut taken: HashMap<&str, u64> = HashMap::new();
+        for ((node, _), queue) in &line.queues {
+            let least = taken.entry(node).or_insert(queue.taken);
+            *least = (*least).min(queue.taken);
+        }
+        taken
+            .into_iter()
+            .filter(|&(_, k)| k > 0)
+            .map(|(n, k)| (n.to_string(), k))
+            .collect()
     }
 
     /// Changes a knob of one of its nodes, between two of its frames.
@@ -262,7 +313,11 @@ struct Part {
 
 /// A source node read asynchronously: its id, the outputs read so and how each is written,
 /// and the parts reading it.
-type Source = (String, Vec<Port>, Vec<Out>, Vec<Reader>);
+type Source = (String, Vec<Port>, Vec<Out>, Vec<(Reader, Option<u64>)>);
+
+/// An asynchronous edge run: its index, the roots of its source's and its reader's parts, its
+/// output port, how that output is written and how many values may wait on it.
+type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>);
 
 /// A graph split at its asynchronous edges.
 pub(crate) struct Split {
@@ -320,9 +375,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>>
         .map(|n| root(&mut parent, n))
         .collect();
     let mut errors = vec![];
-    // The asynchronous edges run: edge, the roots of its source's and its reader's parts, its
-    // output port and how that output is written.
-    let mut taken: Vec<(usize, usize, usize, Port, Option<Out>)> = vec![];
+    let mut taken: Vec<Crossing> = vec![];
     for (i, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.asynchronous) {
         let shown = format!("{} -> {}", e.from, e.to);
         let (Some(f), Some(t)) = (at(&e.from), at(&e.to)) else {
@@ -394,9 +447,9 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>>
         } else {
             None
         };
-        match refused {
-            Some(reason) => errors.push(invalid(shown, reason)),
-            None => taken.push((i, rf, root(&mut parent, t), out.clone(), how)),
+        match (refused, waiting(e)) {
+            (Some(reason), _) | (None, Err(reason)) => errors.push(invalid(shown, reason)),
+            (None, Ok(most)) => taken.push((i, rf, root(&mut parent, t), out.clone(), how, most)),
         }
     }
     // The producer parts (their roots), in the order first read.
@@ -439,7 +492,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>>
     }
     // Per producer, its sources: their ports, how each is written, the parts reading them.
     let mut producers: Vec<Vec<Source>> = roots.iter().map(|_| vec![]).collect();
-    for (i, rf, rt, out, how) in taken {
+    for (i, rf, rt, out, how, most) in taken {
         let e = &graph.edges[i];
         let sources = &mut producers[reader(rf).expect("a producer")];
         let s = match sources.iter().position(|(n, ..)| *n == e.from.node) {
@@ -459,8 +512,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>>
             });
             ports.push(out);
         }
-        if !readers.contains(&reader(rt)) {
-            readers.push(reader(rt));
+        match readers.iter_mut().find(|(r, _)| *r == reader(rt)) {
+            // The edges share the values waiting: the smallest bound holds (`None`: none).
+            Some((_, held)) => *held = [*held, most].into_iter().flatten().min(),
+            None => readers.push((reader(rt), most)),
         }
     }
     let part_of: Vec<Reader> = (0..graph.nodes.len())
@@ -488,7 +543,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>>
                     (
                         n.clone(),
                         ports.iter().map(|p| p.name.to_string()).collect(),
-                        readers.clone(),
+                        readers.iter().map(|&(r, _)| r).collect(),
                     )
                 })
                 .collect(),
@@ -513,7 +568,13 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Result<Split, Vec<Invalid>>
                     },
                 ));
             }
-            for r in readers {
+            for (r, most) in readers {
+                let queue = Queue {
+                    values: VecDeque::new(),
+                    most,
+                    taken: 0,
+                };
+                shared.lock().queues.insert((node.clone(), r), queue);
                 let (into, arrivals) = match r {
                     Some(j) => {
                         let part = &mut parts[j];
@@ -579,7 +640,7 @@ impl Split {
 }
 
 /// Starts one producer: its program compiled on its thread, then run after run, each started
-/// once every part reading it took the last values.
+/// while every part reading it has room for its values.
 fn start(part: Part, lib: Library, options: Options) -> Result<Producer, Vec<Invalid>> {
     let Part {
         graph,
@@ -654,7 +715,8 @@ fn start(part: Part, lib: Library, options: Options) -> Result<Producer, Vec<Inv
 }
 
 /// The producer's loop: knob changes between runs; a run once its readers' size is known and
-/// every value of the last was taken by every part reading it; until told to stop or failed.
+/// while fewer values than may wait do wait for each part reading it; until told to stop or
+/// failed.
 /// Its program reads the producers it takes values from as the frame does.
 fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
     let mut line = shared.lock();
@@ -668,7 +730,8 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
         if line.stop {
             return;
         }
-        let ready = line.failed.is_none() && line.screen.is_some() && line.boxes.is_empty();
+        let room = line.queues.values().all(Queue::has_room);
+        let ready = line.failed.is_none() && line.screen.is_some() && room;
         let Some(screen) = line.screen.filter(|_| ready) else {
             line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
             continue;
@@ -691,7 +754,8 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
                         })
                         .collect();
                     for r in readers {
-                        line.boxes.insert((node.clone(), *r), words.clone());
+                        let queue = line.queues.get_mut(&(node.clone(), *r));
+                        queue.expect("made with the producer").values.push_back(words.clone());
                     }
                 }
             }

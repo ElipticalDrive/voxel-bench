@@ -541,8 +541,8 @@ pub enum EdgeHow {
     /// Marked `late`: stored, read in the next frame.
     Late,
     /// Marked `async`: each value its producer (on a thread of its own) finishes, read in one
-    /// frame.
-    Asynchronous,
+    /// frame, at most `waiting` of them finished and not yet read (`None`: any number).
+    Asynchronous { waiting: Option<u64> },
 }
 
 /// An edge of the graph (`from -> to`, as written) and how it came out.
@@ -561,9 +561,12 @@ impl std::fmt::Display for EdgeShown {
             EdgeHow::Called => write!(f, "{}: called at run time", self.edge),
             EdgeHow::Iterated => write!(f, "{}: iterated, read in the next round", self.edge),
             EdgeHow::Late => write!(f, "{}: late, read in the next frame", self.edge),
-            EdgeHow::Asynchronous => {
-                write!(f, "{}: asynchronous, each value read in the frame it arrives", self.edge)
-            }
+            EdgeHow::Asynchronous { waiting } => write!(
+                f,
+                "{}: asynchronous, each value read in the frame it arrives, waiting={}",
+                self.edge,
+                waiting.map_or("inf".into(), |n| n.to_string())
+            ),
         }
     }
 }
@@ -601,6 +604,7 @@ impl Program {
             for p in &program.producers {
                 program.edges.extend(p.edges.iter().cloned());
             }
+            in_graph_order(&mut program.edges, graph);
             Ok(program)
         }))
         .unwrap_or_else(|panic| {
@@ -762,6 +766,17 @@ impl Program {
         let mut ends: Vec<Option<(usize, usize)>> = vec![None; graph.edges.len()];
         for (k, edge) in graph.edges.iter().enumerate() {
             let at = format!("{} -> {}", edge.from, edge.to);
+            let declared = edge.declared_knobs();
+            for (name, _) in &edge.knobs {
+                if !declared.iter().any(|k| k.name == name) {
+                    let has: Vec<_> = declared.iter().map(|k| k.name).collect();
+                    errors.push(invalid(&at, format!(
+                        "the edge has no knob `{name}` (its timing, {}, declares {})",
+                        edge.timing(),
+                        if has.is_empty() { "none".to_string() } else { has.join(", ") }
+                    )));
+                }
+            }
             let (from, to) = match (
                 find(&nodes, &edge.from, true),
                 find(&nodes, &edge.to, false),
@@ -2993,6 +3008,17 @@ fn fusions(
     (out, why)
 }
 
+/// Puts the edges shown, gathered from the parts a graph was split into, in the graph's order.
+fn in_graph_order(edges: &mut Vec<EdgeShown>, graph: &Graph) {
+    let mut gathered = std::mem::take(edges);
+    for e in &graph.edges {
+        let shown = format!("{} -> {}", e.from, e.to);
+        if let Some(k) = gathered.iter().position(|s| s.edge == shown) {
+            edges.push(gathered.remove(k));
+        }
+    }
+}
+
 /// How each edge of `graph` came out (see [`EdgeHow`]); `ends` gives the input each binds.
 fn edge_report(
     plan: &Plan,
@@ -3022,7 +3048,8 @@ fn edge_report(
             } else if e.late {
                 EdgeHow::Late
             } else if e.asynchronous {
-                EdgeHow::Asynchronous
+                let waiting = asynchronous::waiting(e).expect("checked when the graph was split");
+                EdgeHow::Asynchronous { waiting }
             } else if let Some(reason) = why.get(&(n, input)) {
                 EdgeHow::Stored(reason.clone())
             } else if inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {

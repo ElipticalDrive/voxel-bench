@@ -164,20 +164,26 @@ impl Worker {
             thread: None,
         };
         worker.spawn();
+        worker.hand(Box::new(|link, from| *link = connect(&mut from.command, &from.source)));
         worker
     }
 
-    /// A new thread starting the process and speaking to it.
+    /// Hands `job` to the thread speaking to the worker; with no such thread, its reply says
+    /// so.
+    fn hand(&self, job: Job) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+    }
+
+    /// A new thread to speak to a worker process, none started yet.
     fn spawn(&mut self) {
         let (jobs, inbox) = channel::<Job>();
         let from = self.from.clone();
         self.thread = std::thread::Builder::new()
             .name(format!("{} (worker)", self.name))
             .spawn(move || {
-                let mut link = {
-                    let from = &mut *lock(&from);
-                    connect(&mut from.command, &from.source)
-                };
+                let mut link = Err(failure("not started".into()));
                 for job in inbox {
                     job(&mut link, &mut lock(&from));
                 }
@@ -205,12 +211,9 @@ impl Isolated for Worker {
     fn shoot(&self, knobs: Vec<Knob>, screen: Option<Screen>) -> Reply<Shot> {
         let (tell, answer) = channel();
         let asked = asking(&knobs, screen);
-        let job: Job = Box::new(move |link, from| {
+        self.hand(Box::new(move |link, from| {
             let _ = tell.send(ask(link, asked, &mut from.knobs));
-        });
-        if let Some(jobs) = &self.jobs {
-            let _ = jobs.send(job);
-        }
+        }));
         Reply { answer }
     }
 
@@ -221,7 +224,7 @@ impl Isolated for Worker {
             self.spawn();
         }
         let (tell, answer) = channel();
-        let job: Job = Box::new(move |link, from| {
+        self.hand(Box::new(move |link, from| {
             kill(link);
             *link = connect(&mut from.command, &from.source);
             let asked = asking(&from.knobs, None);
@@ -229,10 +232,7 @@ impl Isolated for Worker {
             let restarted = ask(link, asked, &mut from.knobs)
                 .and_then(|shot| shot.outputs.map(|_| shot.refused));
             let _ = tell.send(restarted);
-        });
-        if let Some(jobs) = &self.jobs {
-            let _ = jobs.send(job);
-        }
+        }));
         Reply { answer }
     }
 }

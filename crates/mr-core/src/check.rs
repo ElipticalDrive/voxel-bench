@@ -345,6 +345,7 @@ fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
         iterated: false,
         late: false,
         asynchronous: false,
+        knobs: vec![],
     }
 }
 
