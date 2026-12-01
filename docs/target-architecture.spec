@@ -609,6 +609,8 @@ Q3a o:11-30 never some x | fixed_tolerance(x)
 Q4  o:11-30 must all x | score(x) >= last_recorded(x) unless trade(x)
               -- trade: a technique or knob lowers quality in exchange for something else; tolerated
 Q4a o:11-30 never some x | fixed_floor(x)
+Q4b o:12-01 must "over random inputs a score is a distribution (of the inputs fuzzed, how often each score occurred), recorded and shown for every technique; where one number is needed it is taken from the distribution by standard statistical practice"
+Q4c p  is     "the one number is the median with the range from the 5th to the 95th percentile; a new set of scores is judged against the recorded distribution by a two-sample rank test (Mann-Whitney), worse being a finding; a technique recorded exact fails on any score below 100 %; a single score below everything recorded is reported with its seed, no failure by itself"
 Q5  o  must   "testing measures exist to catch compiler bugs that a continuous score could hide"
 
 # Two levels
@@ -645,6 +647,7 @@ Q16 o:11-30 must all p: Program | "p is checked as a black box, by its ends only
 Q16a o:11-30 never some x, g: Graph | "x is a check" and reaches_into(x, g)
 Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
 Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
+Q17b o:12-01 must "a pipeline with post-processing is checked against a reference graph stating the same post-processing in reference components, named by the user for that pipeline; the default reference stays the plain one, and a pipeline differing from it everywhere scores low, as measured"
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
                 and guaranteed_correct(ReferenceRenderer) and "trusted through tests on small worlds with known answers"

@@ -518,6 +518,14 @@ such as a coprocessor.
 - A score is guarded against getting worse than the last one recorded, with no fixed floors.
   Some techniques and knobs lower quality in exchange for something else; that is a trade and
   is tolerated (owner, 2026-11-30).
+- Over random inputs a score is a distribution, not one number: of the inputs fuzzed, how
+  often each score occurred. It is recorded and shown for every technique, since it says more
+  than a single score; where one number is needed, it is taken from the distribution by
+  standard statistical practice (owner, 2026-12-01). **◇** The one number is the median with
+  the range from the 5th to the 95th percentile. A new set of scores is judged against the
+  recorded distribution by a two-sample rank test (Mann-Whitney), and worse is a finding; a
+  technique recorded as exact fails on any score below 100 %; a single score below everything
+  recorded is reported with its seed and is no failure by itself.
 - Testing measures exist to catch compiler bugs that a continuous score could otherwise hide.
 
 **Two levels** (owner, 2026-11-30): nodes are checked during development; a compiled pipeline
@@ -576,6 +584,10 @@ is checked at compile time.
   a model of the speed, timing and consistency requested.
 - The reference renderer is a graph like any other, made of CPU scalar reference components,
   trusted through tests on small worlds with known answers.
+- A pipeline with post-processing is checked against a reference graph that states the same
+  post-processing in reference components, named by the user for that pipeline. The default
+  reference stays the plain one; a pipeline that differs from it everywhere scores low, as
+  measured (owner, 2026-12-01).
 - The same inputs for both are the pipeline's input nodes: the check feeds the pipeline and
   the reference renderer through them and never reaches into the graph. The check can be
   turned off, since running the slow reference renderer slows a switch of pipelines (owner,
