@@ -4,7 +4,9 @@
 //! observed stored value equals the same value taken by an output node in the unfused run;
 //! the iterated edge's is the value joined after the rounds. Late, asynchronous and gated
 //! edges observed: the previous frame's value, a value the producer finished (or none), the
-//! value after the gate, each with the grid its writer wrote it over. An edge a producer reads
+//! value after the gate, each with the grid its writer wrote it over; a late edge carrying open
+//! functions hands out a handle on which a probe of its type gives what it gave on the edge in
+//! time the frame before (the type's empty value in the first frame). An edge a producer reads
 //! observed: each value the producer's run saw reaches the frame's caller once, in order, the
 //! frame never holding the producer; on a running program that is refused, saying why. An open edge observed hands out a handle where its node runs in a
 //! native API (else says why): a probe of its type called on it outside the program agrees
@@ -133,13 +135,23 @@ fn every_edge_observed_in_turn() {
 #[test]
 fn observed_with_every_timing() {
     let g = graph("spine.graph", 24.0);
-    let (mut late, mut gated) = (0, 0);
+    let lib = mr_parts::library();
+    let (mut late, mut late_open, mut gated) = (0, 0, 0);
     for k in 0..g.edges.len() {
         let edge = shown(&g.edges[k]);
         // Late: the value its source held at the end of the frame before.
         let mut obs = g.clone();
         obs.edges[k].late = true;
         obs.edges[k].observe = Some(SEEN.into());
+        if open(&lib, &g, &g.edges[k].from) {
+            // Open functions: a handle, the source's functions over its state as the frame
+            // before ended (the empty value in the first frame), or refused as a mismatch
+            // (a type stating no empty value).
+            if let Some(n) = late_handle(&lib, &g, k) {
+                late_open += n;
+            }
+            continue;
+        }
         match compile(&obs, true).unwrap() {
             Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("not yet")), "{edge} late: {e:?}"),
             Ok(mut p) => {
@@ -194,8 +206,75 @@ fn observed_with_every_timing() {
         assert!(arrived > 0, "{edge} async: nothing arrived in 8 frames");
         streamed += 1;
     }
-    assert!(late > 0 && gated > 0 && streamed > 0, "late {late}, gated {gated}, async {streamed}");
-    println!("spine: observed late {late}, gated {gated}, async {streamed} of {} edges", g.edges.len());
+    assert!(late > 0 && late_open > 0 && gated > 0 && streamed > 0, "late {late} ({late_open} open), gated {gated}, async {streamed}");
+    println!("spine: observed late {late} stored, {late_open} open, gated {gated}, async {streamed} of {} edges", g.edges.len());
+}
+
+/// Edge `k` of `g`, carrying open functions, observed late: with a probe of its type (its
+/// other inputs bound to edges of their types, observed), the probe called outside on the
+/// handle in each frame gives what it gives on the handle of the same edge observed in time
+/// the frame before, and on its type's empty value in the first. `None` where the type states
+/// no empty value (a mismatch, said so) or no probe fits; else the number of probes agreeing.
+fn late_handle(lib: &Library, g: &Graph, k: usize) -> Option<usize> {
+    let edge = shown(&g.edges[k]);
+    let ty = carried(lib, g, &g.edges[k].to)?;
+    let mut agreed = 0;
+    for (probe_name, make) in &lib.components {
+        let probe = make();
+        if probe.role != Role::Probe || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
+            continue;
+        }
+        // Each other input observed on an edge of its type (never edge `k`).
+        let mut base = g.clone();
+        base.edges[k].observe = Some(SEEN.into());
+        let mut args = vec![];
+        for (j, inp) in probe.inputs.iter().enumerate() {
+            if inp.ty == ty {
+                args.push(None);
+                continue;
+            }
+            let e = (0..g.edges.len()).find(|&e| e != k && carried(lib, g, &g.edges[e].to) == Some(inp.ty))?;
+            base.edges[e].observe = Some(format!("arg{j}"));
+            args.push(Some(format!("arg{j}")));
+        }
+        let mut late = base.clone();
+        late.edges[k].late = true;
+        let mut p = match compile(&late, true)? {
+            Ok(p) => p,
+            Err(e) => {
+                assert!(e.iter().all(|e| e.reason.starts_with("mismatched types:") && e.reason.contains("states no empty value")), "{edge} late: {e:?}");
+                return None;
+            }
+        };
+        let mut plain = compile(&base, true)?.unwrap_or_else(|e| panic!("{edge}: {e:?}"));
+        let empty = probe.inputs.iter().find(|p| p.ty == ty).and_then(|p| p.empty).expect("compiled late: an empty value");
+        let empty = (empty.native)();
+        let probed = |got: &[Output], open: &Value| -> Vec<u32> {
+            let stored: Vec<Option<Value>> = probe
+                .inputs
+                .iter()
+                .zip(&args)
+                .map(|(inp, a)| Some((inp.stored?.download)(&named(got, a.as_deref()?)?.words, None)))
+                .collect();
+            let inputs: Vec<Option<&Value>> = stored.iter().map(|s| s.as_ref().or(Some(open))).collect();
+            let out = mr_core::known::call(&probe, &inputs).unwrap_or_else(|e| panic!("{edge}: {e}"));
+            (probe.outputs[0].stored.unwrap().upload)(out[0].as_ref().unwrap())
+        };
+        let mut before: Option<Vec<u32>> = None;
+        for i in 0..FRAMES {
+            let got = frame(&mut p);
+            let now = probed(&got, p.handle(SEEN).unwrap_or_else(|e| panic!("{edge} late: {e}")));
+            let want = match &before {
+                Some(w) => w.clone(),
+                None => probed(&got, &empty),
+            };
+            assert_eq!(now, want, "{edge} late, frame {i}: {probe_name} on the handle differs from the frame before's");
+            let got = frame(&mut plain);
+            before = Some(probed(&got, plain.handle(SEEN).unwrap_or_else(|e| panic!("{edge}: {e}"))));
+        }
+        agreed += 1;
+    }
+    (agreed > 0).then_some(agreed)
 }
 
 /// The type an edge carries: its input's port type, per the library.
