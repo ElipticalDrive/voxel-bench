@@ -214,9 +214,14 @@ G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what it
 G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of the output node"
 G8  p  must   all x | x in "camera, time, lights, the world and its changes" => via_boundary(x)
 G8a p  never  some x, n: Node | reaches(x, n) and not via_boundary(x)
-G9  p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
-G9a p  must   "a frame's size is a value arriving at an input node like any other"
-G9b p  must   "what an output node hands over is turned into pixels, a file or anything else outside the graph"
+G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
+              -- the program's way of talking to the renderer, in the graph's own representation
+G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
+G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
+G9c o:11-30 must "a frame's size is a value arriving at an input node like any other"   -- to the renderer just a knob
+G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
+G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
+G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it"
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
 G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))
@@ -299,6 +304,7 @@ T12 o  must   all n: Node | private(layout(state(n)))
 T12a o must   all n: Node, e: Edge | crosses(layout(state(n)), e) =>
                 (stored(e) and "the layout that crosses is" element(type(e))) or present(raw_layout(type(e)), src(e))
 T12b o may    all i: Input | present(raw_layout(type(i)), i) => uses(node(i), raw_layout(type(i)))
+T12z o:11-30 must "adapters [T13], optional functions chosen at compile time [T14], cursors [T15], observing any edge [G10a], the frame cap and requested speed [O15a] [Q19], and meshes are all proven while the foundation is built, before scaling"
 T13 o  may    all n: Node, x | lacks(n, x) => some a | adapter(a) and "a gives n the feature x, even if slower"
               -- good pairings are fast, poor ones still work
 T13a o must   all a | adapter(a) => chosen_at_compile(a) and not chosen_at_run(a)        -- never a fallback while running
@@ -698,16 +704,20 @@ F2  o  must   all f: FeatureSet | keeps_supported(f)
               -- with animated non-voxel instances integrated with the world, lighting integrated with meshes,
               -- transparent meshes and voxels among them
 F2a o  accept "most likely no more features are added"       -- the set is in effect constant
+F2b o:11-30 is "animation of meshes, lighting integrated with meshes, transparent meshes, transparent voxels (conducting some amount of light), the emulation of refraction, and every other particular lighting effect are each a feature"
+F2c o:11-30 may all f: Feature | "f is supported by nodes of its own or within nodes"
 F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its devices and node configuration
 F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
 F3b o  must   all x | "x is a report" => names(x, left_out(x))
 F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bound_in(f, g) or branched_on(f, g))
 F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
 F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
+F5b o:11-30 must all n: OutputNode | "the features n supports are inferred from the graph, as if n's type held a flag for every feature, traced through the graph to n"
+              -- per view output: two outputs of one graph may support different sets
 F6  o  must   all g: Graph, f: Feature | f in supported_set(g) => "f is a knob on the graph's output"
 F7  o:11-30 must "the first feature built" = Lighting        -- lit or unlit
 F7a o:11-30 must all n: Node, f: Feature, x | exists_only_with(x, f) => declares(n, exists_only_with(x, f))
-              -- a fact on the functions and outputs that exist only with it; a thought left open: [X4]
+              -- a fact on the functions and outputs that exist only with it
 
 ## The editor
 rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(Any)
@@ -743,8 +753,5 @@ K5b p  is     binding_test("with fusion off, sampled valid graphs run, and their
 K6  p  never  counted_by_cases("progress")                    -- never by cases made to work
 
 ## Open questions
-X1  o  open   "the boundary: how input and output nodes are declared, named and typed; what remains of the screen as a domain once the frame's size is an input"   -- [G6] [G9]
 X2  o  open   "what the word role names: the groups for people [O14], or what the checks use a component for"
-X3  o  open   "which promised mechanisms are proven before scaling: adapters [T13], cursors [T15], optional functions chosen at compile time [T14], observing any edge [G10a], the frame cap and requested speed [O15a] [Q19], meshes"
-X4  o  open   "whether lighting is a declared feature [F7a] or made by types of nodes"
 X5  o  open   "how a node whose type only its own technique has (a discovery round) is checked"   -- [Q9b]

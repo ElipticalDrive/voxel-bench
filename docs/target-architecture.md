@@ -154,9 +154,16 @@ hostile to other instruction sets or platforms without a technical reason.
   analysis happen inside the graph, ahead of the output node (owner, 2026-11-30).
 - **◇** Camera, time, lights, the world and its changes enter through the boundary, and
   nothing reaches a node by another route.
-- **◇** So the core knows no image, colour or screen: a frame's size is a value arriving at an
-  input node like any other, and what an output node hands over is turned into pixels, a file
-  or anything else outside the graph.
+- Input nodes are the program's way of talking to the renderer, in the graph's own
+  representation. Each is typed, and its value is set by the caller of the renderer.
+  Compilation may reduce the distinction to a much lower-level interface (owner, 2026-11-30).
+  **◇** An input node carries a plain value (a pose, a size, a time, a set of world changes);
+  the nodes behind it make of it what they like (a camera node makes rays of a pose).
+- The frame's size arrives at an input node like any other value: to the renderer it is just
+  a knob. The screen is no domain of the core, only a grid sized by that input (owner,
+  2026-11-30). **◇** So the core knows no image, colour or screen.
+- An output node carries any stored type (a field of colour, a field of hits, a set of
+  items); the program outside decides how to show or save it (owner, 2026-11-30).
 - **◇** What counts as an output: the image, state that affects later images, and whatever the
   user asks to observe. Observing or gating an edge makes it exist; otherwise it may vanish in
   compilation. Timings are measurements, not outputs.
@@ -227,6 +234,9 @@ needed so far.
 - A node's state layout is private. A layout crosses an edge only where a type's function is
   stored, taken from the type's element declaration, or where the type offers an optional
   function giving a raw layout, which a consumer may use when it is present.
+- The mechanisms below (adapters, optional functions chosen at compile time, cursors), with
+  observing any edge, the frame cap and the judgements against a requested speed, and
+  meshes, are all proven while the foundation is built, before scaling (owner, 2026-11-30).
 - A node can be given a feature it lacks by an *adapter*, compile-time code that works even if
   slower: good pairings are fast and poor ones still work. An adapter is never a fallback
   chosen while running.
@@ -576,16 +586,24 @@ is checked at compile time.
   supported (the list above, with animated non-voxel instances integrated with the world,
   lighting integrated with meshes, and transparent meshes and voxels among them), and most
   likely no more will be added.
+- Animation of meshes, lighting integrated with meshes, transparent meshes and transparent
+  voxels (transparent: conducting some amount of light, not necessarily all), the emulation
+  of refraction, and every other particular lighting effect are each a feature (owner,
+  2026-11-30).
+- A feature is supported either by nodes of its own or within nodes (owner, 2026-11-30).
 - What a pipeline supports is declared for that graph, including its devices and node
   configuration. It is never asked for what it lacks, and reports name what was left out.
 - An unused feature is not built, bound or branched on.
 - Not every graph supports every feature. A graph's supported set is determined from the graph
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
   declare about themselves.
+- Support is inferred from the graph itself, per view output: as if an output's very type
+  held a flag for every feature it supports, so that the set can be traced through the graph
+  to each output. Two outputs of one graph may support different sets (owner, 2026-11-30).
 - The features are presented as knobs on the graph's output.
 - The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
   the functions and outputs that exist only with it (proposal accepted by the owner,
-  2026-11-30, with a thought left open: see the open questions).
+  2026-11-30).
 
 ## The editor
 
@@ -616,12 +634,6 @@ is checked at compile time.
 
 ## Open questions
 
-- The boundary: how input and output nodes are declared, named and typed, and what remains of
-  the screen as a domain once the frame's size is an input.
 - What the word *role* names: the groups for people of the vocabulary, or what the checks use
   a component for.
-- Which of the promised mechanisms are proven before scaling: adapters, cursors, optional
-  functions chosen at compile time, observing any edge, the frame cap and requested speed,
-  meshes.
-- Whether lighting is a declared feature or made by types of nodes.
 - How a node whose type only its own technique has (a discovery round) is checked.
