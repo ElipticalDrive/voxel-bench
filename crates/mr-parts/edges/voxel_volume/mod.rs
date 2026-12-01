@@ -2,7 +2,7 @@
 //! outside the bounds is empty.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port};
+use mr_core::{ApiType, Difference, Element, Port, TypeFn};
 
 pub trait VoxelVolume {
     /// A box holding every non-empty cell, perhaps larger (a tighter box only saves work):
@@ -11,6 +11,52 @@ pub trait VoxelVolume {
     fn bounds(&self) -> ([i32; 3], [i32; 3]);
     /// The material of `cell`.
     fn material(&self, cell: [i32; 3]) -> u16;
+    /// Optional, only for speed ([`EMPTY`]): `true` only if every cell of the box `lo..hi`
+    /// (max exclusive) is empty. The default, `false` ("cannot say"), is always right.
+    fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        let _ = (lo, hi);
+        false
+    }
+}
+
+/// The optional function `empty` (is this whole box empty?): a provider offers it
+/// (`.offers("empty")` on its output) when it answers better than "cannot say"; the default
+/// says `false`; the adapter asks [`VoxelVolume::material`] of every cell of the box inside the
+/// bounds ([`empty_adapted`]).
+pub const EMPTY: TypeFn = TypeFn {
+    name: "empty",
+    default: &[("wgsl", "fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool { return false; }\n")],
+    adapter: &[("scalar", concat!(module_path!(), "::empty_adapted")), ("wgsl", EMPTY_ADAPTED_WGSL)],
+};
+
+/// [`EMPTY`]'s adapter in WGSL, as [`empty_adapted`].
+const EMPTY_ADAPTED_WGSL: &str = "
+fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
+    let a = max(lo, $self.PORT.bounds_min());
+    let b = min(hi, $self.PORT.bounds_max());
+    for (var z = a.z; z < b.z; z++) {
+        for (var y = a.y; y < b.y; y++) {
+            for (var x = a.x; x < b.x; x++) {
+                if ($self.PORT.material(vec3<i32>(x, y, z)) != 0u) { return false; }
+            }
+        }
+    }
+    return true;
+}
+";
+
+/// [`EMPTY`]'s adapter: from the volume's other functions, every cell of the box inside the
+/// bounds asked its material (slow, always exact).
+pub fn empty_adapted(v: &(dyn VoxelVolume + Send + Sync), lo: [i32; 3], hi: [i32; 3]) -> bool {
+    let (blo, bhi) = v.bounds();
+    let (a, b) = ([0, 1, 2].map(|i| lo[i].max(blo[i])), [0, 1, 2].map(|i| hi[i].min(bhi[i])));
+    (a[2]..b[2]).all(|z| (a[1]..b[1]).all(|y| (a[0]..b[0]).all(|x| v.material([x, y, z]) == 0)))
+}
+
+/// How a node object that requires `empty` asks it, chosen when it is made from whether its
+/// input offers it ([`mr_core::Knobs::offered`]): the provider's own, else the adapter.
+pub fn empty_given(offered: bool) -> fn(&(dyn VoxelVolume + Send + Sync), [i32; 3], [i32; 3]) -> bool {
+    if offered { |v, lo, hi| v.empty(lo, hi) } else { empty_adapted }
 }
 
 /// What a voxel-volume edge carries.
@@ -18,9 +64,10 @@ pub type Value = Arc<dyn VoxelVolume + Send + Sync>;
 
 /// A port carrying a voxel volume.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).code("wgsl", 
+    Port::of::<Value>(name).type_fn(EMPTY).code("wgsl", 
         "// A voxel volume provides: fn $self.PORT.bounds_min() -> vec3<i32>, fn $self.PORT.bounds_max() -> vec3<i32>\n\
-         // (max exclusive; empty when any max <= min), fn $self.PORT.material(cell: vec3<i32>) -> u32\n",
+         // (max exclusive; empty when any max <= min), fn $self.PORT.material(cell: vec3<i32>) -> u32\n\
+         // and, if it offers `empty`, fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool\n",
     )
 }
 

@@ -489,6 +489,9 @@ fn run(args: &[String]) -> Result<(), String> {
                         if e.replaces {
                             said += &format!("; {}", mr_core::REPLACES);
                         }
+                        for f in &e.functions {
+                            said += &format!("; {f}");
+                        }
                         for g in &e.gates {
                             said += &format!("; through {g}");
                         }

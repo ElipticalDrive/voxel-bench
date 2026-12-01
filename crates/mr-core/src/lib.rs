@@ -22,12 +22,13 @@ pub use backend::{
     ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
     kept_limit, nearest_key, remove_kept, trim_kept,
 };
-pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, Failure, Invalid, Options, Program, REPLACES, SwapCheck, refuse};
+pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Options, Program, REPLACES, SwapCheck, refuse};
 pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Combine, Component, Difference, Domain, DynNode, Element, Extent, FnDecl, Group, Io,
-    Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Role, Stored, Value, Within, Write, measure_of,
+    Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Role, Stored, TypeFn, Use, Value, Within, Write,
+    chosen_code, measure_of,
 };
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot};
 pub use worker::Worker;

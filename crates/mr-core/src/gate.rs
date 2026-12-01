@@ -200,6 +200,8 @@ impl Gate {
     pub(crate) fn component(&self, lib: &Library) -> Component {
         let port = Port {
             within: vec![],
+            offers: vec![],
+            uses: vec![],
             ..self.port.clone()
         };
         Component {
@@ -417,10 +419,13 @@ impl Expanded {
     pub(crate) fn show(&self, edges: &mut Vec<EdgeShown>) {
         for g in &self.edges {
             let last = g.pieces.last().expect("at least the edge into its input");
-            let how = edges.iter().find(|s| s.edge == *last).map(|s| (s.how.clone(), s.replaces, s.observed.clone()));
+            let how = edges
+                .iter()
+                .find(|s| s.edge == *last)
+                .map(|s| (s.how.clone(), s.replaces, s.observed.clone(), s.functions.clone()));
             let pieces: HashSet<&String> = g.pieces.iter().collect();
             edges.retain(|s| !pieces.contains(&s.edge));
-            if let Some((how, replaces, observed)) = how {
+            if let Some((how, replaces, observed, functions)) = how {
                 edges.push(EdgeShown {
                     edge: g.shown.clone(),
                     how,
@@ -428,6 +433,7 @@ impl Expanded {
                     forced: g.forced.clone(),
                     replaces,
                     observed,
+                    functions,
                 });
             }
         }

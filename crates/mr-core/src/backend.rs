@@ -269,6 +269,12 @@ pub trait Backend: Send + Sync {
         let _ = (plan, n, f);
         unreachable!("only a back end of an API that is not native builds")
     }
+    /// The source a build of function `f` of node `n` compiles, for an API that writes one
+    /// (to see which code was chosen); `None` by default.
+    fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
+        let _ = (plan, n, f);
+        None
+    }
     /// What making `built` took, in a few words for the build's cost as shown (compiled,
     /// found in a cache and which).
     fn build_note(&self, built: &Built) -> String {

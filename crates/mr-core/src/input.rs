@@ -52,7 +52,7 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
         for p in c.inputs.iter().chain(&c.outputs) {
             if p.stored.is_some() && !seen.contains(&p.ty) {
                 seen.push(p.ty);
-                let port = Port { name: INPUT_PORT, need: Need::Always, asynchronous: false, within: vec![], ..p.clone() };
+                let port = Port { name: INPUT_PORT, need: Need::Always, asynchronous: false, within: vec![], offers: vec![], uses: vec![], ..p.clone() };
                 out.push((String::new(), port));
             }
         }

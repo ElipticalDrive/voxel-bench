@@ -1,5 +1,8 @@
 //! A walk: steps a ray cell by cell through a voxel volume's bounds (Amanatides and Woo) and
-//! stops at the first non-empty cell.
+//! stops at the first non-empty cell. Where its volume offers `empty` (is this whole box
+//! empty?), its code asks it of each aligned cube of [`CUBE`] cells a side the walk enters and
+//! jumps over an empty one to where the stepping would leave it, crossing the same faces at the
+//! same distances (so it hits exactly what the plain walk hits); else its plain code is built.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -30,9 +33,14 @@ fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, 
     (t0 <= t1).then_some((t0, t1, axis))
 }
 
-struct Walk(voxel_volume::Value);
+/// The side of the cubes asked `empty`, in cells (`1 << SHIFT`); cubes are aligned to it.
+const SHIFT: u32 = 2;
+const CUBE: i32 = 1 << SHIFT;
 
-impl RayQuery for Walk {
+/// The walk; `SKIP`: the code asking `empty` (chosen when its node is made).
+struct Walk<const SKIP: bool>(voxel_volume::Value);
+
+impl<const SKIP: bool> RayQuery for Walk<SKIP> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
         let (lo, hi) = self.0.bounds();
         if (0..3).any(|a| hi[a] <= lo[a]) {
@@ -56,7 +64,41 @@ impl RayQuery for Walk {
         }
         // Each step leaves the box through one face; at most the sum of its sides.
         let limit = (0..3).map(|a| (hi[a] - lo[a]) as usize).sum::<usize>() + 1;
+        // The distance to face `f` of axis `a` (where a cell index changes), as each step
+        // computes it.
+        let face = |a: usize, f: i32| if d[a] == 0.0 { f32::INFINITY } else { (f as f32 - o[a]) / d[a] };
+        // The cube last asked.
+        let mut asked = [i32::MIN; 3];
         for _ in 0..limit {
+            if SKIP && cell.map(|v| v >> SHIFT) != asked {
+                asked = cell.map(|v| v >> SHIFT);
+                let clo = asked.map(|v| v << SHIFT);
+                if self.0.empty(clo, clo.map(|v| v + CUBE)) {
+                    // Per axis the face crossed on leaving the cube or the bounds; the first
+                    // crossed (the lowest axis on a tie, as each step chooses) ends the jump.
+                    let stop = [0, 1, 2].map(|a| if step[a] > 0 { (clo[a] + CUBE).min(hi[a]) } else { clo[a].max(lo[a]) });
+                    let a = (0..3).min_by(|&x, &y| face(x, stop[x]).total_cmp(&face(y, stop[y]))).unwrap();
+                    t = face(a, stop[a]);
+                    // Every other axis crosses the faces the steps would cross before.
+                    for x in (0..3).filter(|&x| x != a) {
+                        loop {
+                            let f = cell[x] + (step[x] > 0) as i32;
+                            let tx = face(x, f);
+                            if f == stop[x] || !(tx < t || (tx == t && x < a)) {
+                                break;
+                            }
+                            cell[x] += step[x];
+                        }
+                    }
+                    cell[a] = if step[a] > 0 { stop[a] } else { stop[a] - 1 };
+                    if t > t_out || cell[a] < lo[a] || cell[a] >= hi[a] {
+                        return None;
+                    }
+                    normal = [0; 3];
+                    normal[a] = -step[a] as i8;
+                    continue;
+                }
+            }
             let material = self.0.material(cell);
             if material != 0 {
                 return Some(Hit { t, cell, normal, material });
@@ -116,7 +158,43 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
         }
     }
     let limit = (hi.x - lo.x) + (hi.y - lo.y) + (hi.z - lo.z) + 1;
+$if volume.empty
+    var asked = vec3<i32>(-2147483647 - 1);
+$end
     for (var i = 0; i < limit; i++) {
+$if volume.empty
+        if (any((cell >> vec3<u32>(2u)) != asked)) {
+            asked = cell >> vec3<u32>(2u);
+            let clo = asked << vec3<u32>(2u);
+            if ($volume.empty(clo, clo + vec3<i32>(4))) {
+                var stop: vec3<i32>;
+                var a = -1;
+                var ta = 0.0;
+                for (var x = 0; x < 3; x++) {
+                    stop[x] = select(max(clo[x], lo[x]), min(clo[x] + 4, hi[x]), step[x] > 0);
+                    if (d[x] != 0.0) {
+                        let n = (f32(stop[x]) - o[x]) / d[x];
+                        if (a < 0 || n < ta) { a = x; ta = n; }
+                    }
+                }
+                t = ta;
+                for (var x = 0; x < 3; x++) {
+                    if (x == a || d[x] == 0.0) { continue; }
+                    loop {
+                        let f = cell[x] + select(0, 1, step[x] > 0);
+                        let tx = (f32(f) - o[x]) / d[x];
+                        if (f == stop[x] || !(tx < t || (tx == t && x < a))) { break; }
+                        cell[x] += step[x];
+                    }
+                }
+                cell[a] = select(stop[a] - 1, stop[a], step[a] > 0);
+                if (t > t1 || cell[a] < lo[a] || cell[a] >= hi[a]) { return miss; }
+                normal = vec3<i32>(0);
+                normal[a] = -step[a];
+                continue;
+            }
+        }
+$end
         let m = $volume.material(cell);
         if (m != 0u) {
             return Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, m);
@@ -139,19 +217,19 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
 }
 ";
 
-struct Node;
+struct Node<const SKIP: bool>;
 
-impl DynNode for Node {
+impl<const SKIP: bool> DynNode for Node<SKIP> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        io.put::<ray_query::Value>(0, Arc::new(Walk(volume.clone())));
+        io.put::<ray_query::Value>(0, Arc::new(Walk::<SKIP>(volume.clone())));
     }
 }
 
 pub fn component() -> Component {
     Component {
         doc: "Steps cell by cell through the volume's bounds to the first non-empty cell.",
-        inputs: vec![voxel_volume::port("volume")],
+        inputs: vec![voxel_volume::port("volume").chooses("empty")],
         outputs: vec![ray_query::port("query")],
         knobs: vec![],
         functions: vec![FnDecl {
@@ -162,7 +240,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| if k.offered(0, "empty") { Box::new(Node::<true>) } else { Box::new(Node::<false>) },
         code: vec![("wgsl", WGSL)],
         role: mr_core::Role::Technique,
         known: mr_core::known::none,

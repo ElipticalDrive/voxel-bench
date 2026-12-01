@@ -19,3 +19,10 @@ An edge type may state regions of its values (`mr_core::Region`: a name and a te
 such as `camera::LEVEL`), which techniques accept and generators stay inside (`Port::within`);
 and its contract's test (a breach code per value, `mr_core::check::Breach`), which a `Contract`
 component of the type runs to check the sources giving it.
+
+A query that only makes a structure faster is an optional function of its type
+(`mr_core::TypeFn`, stated on its ports by `Port::type_fn`, such as `voxel_volume::EMPTY`): a
+default that is always right, and perhaps an adapter giving it from the type's other functions
+(slower). A provider offers it (`Port::offers`); a reader has code with it and code without
+(`Port::chooses`, chosen at compile time from what its input offers) or requires it
+(`Port::requires`: the provider's own, else the adapter). `show` says per edge which came.

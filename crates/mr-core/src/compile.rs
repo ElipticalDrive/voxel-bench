@@ -633,6 +633,41 @@ pub struct EdgeShown {
     pub replaces: bool,
     /// Observed under this name ([`Program::observe`]).
     pub observed: Option<String>,
+    /// Per optional function of its type its reader uses ([`crate::Use`]), how it is given.
+    pub functions: Vec<FnGiven>,
+}
+
+/// How an optional function of an edge's type is given to its reader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FnGiven {
+    pub name: &'static str,
+    pub how: Given,
+}
+
+/// Which code an optional function of an edge's type comes to, chosen at compile time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Given {
+    /// The provider offers it: its own, and the reader's code using it.
+    Own,
+    /// The provider does not offer it: the reader's code without it.
+    Without,
+    /// The provider does not offer it and the reader requires it: the type's adapter, built
+    /// from the type's other functions, which costs (slower than a provider's own).
+    Adapter,
+}
+
+impl std::fmt::Display for FnGiven {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let name = self.name;
+        match self.how {
+            Given::Own => write!(f, "`{name}` offered: the provider's own, the reader's code using it"),
+            Given::Without => write!(f, "`{name}` not offered: the reader's code without it"),
+            Given::Adapter => write!(
+                f,
+                "`{name}` not offered, required: its type's adapter, from the type's other functions (slower than a provider's own)"
+            ),
+        }
+    }
 }
 
 impl std::fmt::Display for EdgeShown {
@@ -640,6 +675,9 @@ impl std::fmt::Display for EdgeShown {
         self.how_shown(f)?;
         if self.replaces {
             write!(f, "; {REPLACES}")?;
+        }
+        for g in &self.functions {
+            write!(f, "; {g}")?;
         }
         for g in &self.gates {
             write!(f, "; through {g}")?;
@@ -903,6 +941,9 @@ impl Program {
         }
         let mut nodes: Vec<Node> = vec![];
         let mut dynamic = vec![];
+        // Per node, whether its component made it (its node object chooses code by what its
+        // inputs offer, so it is made again once they are known).
+        let mut made = vec![];
         let mut exec = vec![];
         let mut engines: Vec<Engine> = reuse.to_vec();
         let mut slot_count = 0;
@@ -986,6 +1027,7 @@ impl Program {
             }
             let mut knobs = Knobs {
                 values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(),
+                offered: vec![],
             };
             for (name, value) in &spec.knobs {
                 match knobs.values.iter_mut().find(|(n, _)| n == name) {
@@ -1008,6 +1050,7 @@ impl Program {
                 },
                 _ => (decl.new)(&knobs),
             });
+            made.push(input.is_none() && arrival.is_none() && gate.is_none());
             exec.push(parts);
             let slots = (slot_count..slot_count + decl.outputs.len()).collect();
             slot_count += decl.outputs.len();
@@ -1131,6 +1174,35 @@ impl Program {
             writer.insert(l, writer[&source]);
         }
         let slot_count = slot_count + late.len();
+        // What each input's provider offers of its type's optional functions; a node object
+        // made again with it chooses its code (never while running); a reader requiring a
+        // function its provider lacks gets the type's adapter, or is refused without one.
+        for n in 0..nodes.len() {
+            let mut offered = vec![];
+            for (i, inp) in nodes[n].decl.inputs.iter().enumerate() {
+                let Some(slot) = nodes[n].bound[i] else { continue };
+                let given = &ports[slot].offers;
+                offered.extend(given.iter().map(|&name| (i, name)));
+                for &(name, how) in &inp.uses {
+                    let adapter = inp.type_fn_named(name).is_some_and(|f| !f.adapter.is_empty());
+                    if how == crate::Use::Requires && !given.contains(&name) && !adapter {
+                        errors.push(invalid(
+                            &nodes[n].id,
+                            format!(
+                                "requires `{name}` of {}.{}, which its provider does not offer and its type has no adapter for",
+                                nodes[n].id, inp.name
+                            ),
+                        ));
+                    }
+                }
+            }
+            if !offered.is_empty() {
+                nodes[n].knobs.offered = offered;
+                if made[n] {
+                    dynamic[n] = (nodes[n].decl.new)(&nodes[n].knobs);
+                }
+            }
+        }
 
         let mut outputs = vec![];
         for (name, e) in &graph.outputs {
@@ -3743,6 +3815,20 @@ fn edge_report(
                     plan.nodes[n].id
                 ))
             };
+            let port = &plan.nodes[n].decl.inputs[input];
+            let offered = |name| plan.nodes[n].knobs.offered(input, name);
+            let functions = port
+                .uses
+                .iter()
+                .map(|&(name, how)| FnGiven {
+                    name,
+                    how: match how {
+                        _ if offered(name) => Given::Own,
+                        crate::Use::Chooses => Given::Without,
+                        crate::Use::Requires => Given::Adapter,
+                    },
+                })
+                .collect();
             EdgeShown {
                 edge,
                 how,
@@ -3750,6 +3836,7 @@ fn edge_report(
                 forced: None,
                 replaces: false,
                 observed: e.observe.clone(),
+                functions,
             }
         })
         .collect()

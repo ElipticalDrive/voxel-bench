@@ -53,6 +53,11 @@
 //! - `$any.PORT(k)`: the element at index `k` of what is bound to input `PORT` (read at any
 //!   index), its zero value past the end or when the input is not connected; `$count.PORT`:
 //!   the number of its elements (0 when not connected).
+//! - lines `$if PORT.NAME`, `$else`, `$end`: code with and without the optional function
+//!   `NAME` of input `PORT`'s type, the one kept chosen by whether the node bound there offers
+//!   it ([`mr_core::chosen_code`]); the other is left out of the shader. Where a node calls
+//!   `$PORT.NAME` of an optional function its provider does not offer, the type's default is
+//!   compiled in as the provider's (its adapter where the node requires the function).
 //!
 //! The entry around a function is made from the facts it states, one rule per fact, so any
 //! domain goes with any reads and writes. Its arguments: a function `NAME` over a grid is
@@ -87,7 +92,7 @@ use std::sync::Arc;
 use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Out,
-    Plan, Port, Reach, Read, Write,
+    Plan, Port, Reach, Read, Use, Write, chosen_code,
 };
 
 /// This API's name, as components name it.
@@ -199,6 +204,10 @@ impl Backend for Wgsl {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
         })?;
         Ok((Box::new(Shader { pipeline, scatters, pass, raster, lens }), binds))
+    }
+
+    fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
+        shader(plan, n, f).ok().map(|a| a.src)
     }
 
     fn build_note(&self, _: &Built) -> String {
@@ -452,6 +461,35 @@ fn len_of(lens: &mut Vec<(usize, usize)>, b: usize, words: usize) -> usize {
     })
 }
 
+/// The type's code in place of each optional function called whose provider does not offer
+/// it (`lacking`: provider, output, name, whether the caller requires it): its adapter where
+/// a caller requires it, else its default, compiled in as the provider's.
+fn stand_ins(plan: &Plan, lacking: &[(usize, usize, &str, bool)]) -> Result<String, Invalid> {
+    let mut code = String::new();
+    let mut done = HashSet::new();
+    for &(p, out, name, _) in lacking {
+        if !done.insert((p, out, name)) {
+            continue;
+        }
+        let port = &plan.nodes[p].decl.outputs[out];
+        let f = port.type_fn_named(name).expect("recorded as the type's");
+        let required = lacking.iter().any(|&(q, o, n, r)| (q, o, n) == (p, out, name) && r);
+        let (what, given) = if required { ("adapter", f.adapter) } else { ("default", f.default) };
+        let text = given.iter().find(|(a, _)| *a == API).map(|(_, t)| *t).ok_or_else(|| {
+            invalid(&plan.nodes[p].id, format!("its output `{}` does not offer `{name}`, and its type has no {what} for it in WGSL", port.name))
+        })?;
+        let text = text.replace("$self.PORT.", &format!("$self.{}.", port.name));
+        let text = gpu::rewrite(&text, |head, n, sub| match (head, sub) {
+            ("self", Some(sub)) => Ok((format!("n{p}_{n}__{sub}"), true)),
+            _ => Err(format!("`${head}.{n}`: a type's {what} calls only the type's functions (`$self.PORT.NAME`)")),
+        })
+        .map_err(|e| invalid(&plan.nodes[p].id, format!("its type's {what} of `{name}`: {e}")))?;
+        code += &text;
+        code.push('\n');
+    }
+    Ok(code)
+}
+
 /// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
 /// compiled in, around a generated entry over its domain. The entry is made from the
 /// function's facts, one rule per fact: its domain gives the calls and their own index, each
@@ -480,6 +518,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     let mut put_names: Vec<(usize, usize)> = vec![];
     // Every (node, input) whose `$any.PORT` or `$count.PORT` some included code names.
     let mut any_names: Vec<(usize, usize)> = vec![];
+    // Every optional function some included code calls whose provider does not offer it:
+    // (provider, output, name, whether the caller requires it).
+    let mut lacking: Vec<(usize, usize, &str, bool)> = vec![];
     while let Some(m) = todo.pop() {
         if !included.insert(m) {
             continue;
@@ -493,7 +534,11 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             }
         }
         let src = node.decl.code(API).expect("placement checked");
-        let text = gpu::rewrite(src, |head, name, sub| match head {
+        let offered = |port: &str, name: &str| {
+            node.decl.inputs.iter().position(|p| p.name == port).is_some_and(|i| node.knobs.offered(i, name))
+        };
+        let src = chosen_code(src, offered).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        let text = gpu::rewrite(&src, |head, name, sub| match head {
             // An open output's function: `$self.PORT.NAME`.
             "self" => Ok(match sub {
                 Some(sub) if node.decl.functions.iter().flat_map(|f| &f.writes).any(|w| {
@@ -633,13 +678,21 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 let (p, _) = writer[&slot];
                 todo.push(p);
                 let out = nodes[p].slots.iter().position(|&s| s == slot).expect("its writer's slot");
-                Ok((format!("n{p}_{}__{name}", nodes[p].decl.outputs[out].name), false))
+                let given = &nodes[p].decl.outputs[out];
+                if let Some(f) = given.type_fn_named(name)
+                    && !given.offers.contains(&f.name)
+                {
+                    let requires = node.decl.inputs[i].uses.contains(&(f.name, Use::Requires));
+                    lacking.push((p, out, f.name, requires));
+                }
+                Ok((format!("n{p}_{}__{name}", given.name), false))
             }
         })
         .map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
         code.push_str(&text);
         code.push('\n');
     }
+    code += &stand_ins(plan, &lacking)?;
     // Ray queries are an extension of WGSL.
     let enable = if boxes.is_empty() { "" } else { "enable wgpu_ray_query;\n" };
     let node = &nodes[n];
