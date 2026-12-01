@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    frame_size,
+    view,
     field::{self, Field},
     ray_query::{self, Hit},
 };
@@ -98,12 +98,12 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a ray query: the hits of random rays.",
-        inputs: vec![ray_query::port("query"), frame_size::port("size")],
+        inputs: vec![ray_query::port("query"), view::port("view")],
         outputs: vec![field::port::<Hit>("hits")],
         knobs: vec![knob("seed", 1.0, "which rays"), knob("range", 12.0, "rays start and aim within this many cells of the origin")],
         functions: vec![FnDecl {
             name: "hits",
-            domain: Domain::Grid(Extent { input: 1, shape: frame_size::pixels }),
+            domain: Domain::Grid(Extent { input: 1, shape: view::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

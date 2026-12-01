@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::edges::{
-    frame_size,
+    view,
     faces::{self, Face, Sample},
     field::{self, Field},
 };
@@ -80,12 +80,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Samples a face set by rays from outside it: the nearest face each meets, and its copies.",
-        inputs: vec![faces::port("faces"), frame_size::port("size")],
+        inputs: vec![faces::port("faces"), view::port("view")],
         outputs: vec![field::port::<Sample>("samples")],
         knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays", modes: &[] }],
         functions: vec![FnDecl {
             name: "samples",
-            domain: Domain::Grid(Extent { input: 1, shape: frame_size::pixels }),
+            domain: Domain::Grid(Extent { input: 1, shape: view::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

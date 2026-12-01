@@ -2,10 +2,9 @@
 # the march, marched once per screen column, then shaded there. Its reference:
 # columns-reference.graph.
 kernel gpu = gpu
-input view : Pose ty=20
-input size : Size w=320 h=200
+input view : View w=320 h=200 ty=20
 node cam = pinhole_camera shift=-0.8
-edge view -> cam.pose
+edge view -> cam.view
 node world = test_world
 node surface = top_surface
 node march = column_march in gpu
@@ -14,6 +13,6 @@ edge world.changes -> surface.changes
 edge cam.camera -> march.camera
 edge surface.heightfield -> march.heightfield
 edge march.hits -> shade.hits
-edge size -> march.size
-edge size -> shade.size
+edge view -> march.view
+edge view -> shade.view
 output image = shade.colour

@@ -1,9 +1,8 @@
 # Quadtree discovery: screen tiles split round by round (the discoverer's children come back to
 # its own tiles, iterated) until single pixels, which ask the walk. Its reference is the spine's.
-input view : Pose
-input size : Size w=320 h=200
+input view : View w=320 h=200
 node cam = pinhole_camera
-edge view -> cam.pose
+edge view -> cam.view
 node world = test_world
 node store = dense_grid
 node walk = dda
@@ -18,7 +17,7 @@ edge walk.query -> disc.query
 edge seed.tiles -> disc.tiles
 edge disc.children -> disc.tiles iterated
 edge disc.hits -> shade.hits
-edge size -> seed.size
-edge size -> disc.size
-edge size -> shade.size
+edge view -> seed.view
+edge view -> disc.view
+edge view -> shade.view
 output image = shade.colour

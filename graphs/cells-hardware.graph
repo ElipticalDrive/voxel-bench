@@ -1,10 +1,9 @@
 # Ray queries answered by the GPU's ray-query hardware: one box per non-empty cell in an
 # acceleration structure, each box met exactly. Its reference: spine-reference.graph.
 kernel gpu = gpu
-input view : Pose
-input size : Size w=320 h=200
+input view : View w=320 h=200
 node cam = pinhole_camera
-edge view -> cam.pose
+edge view -> cam.view
 node world = test_world
 node cells = hardware_cell_query
 node prim = primary in gpu
@@ -13,6 +12,6 @@ edge world.changes -> cells.changes
 edge cells.query -> prim.query
 edge cam.camera -> prim.camera
 edge prim.hits -> shade.hits
-edge size -> prim.size
-edge size -> shade.size
+edge view -> prim.view
+edge view -> shade.view
 output image = shade.colour

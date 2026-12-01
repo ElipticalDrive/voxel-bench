@@ -307,8 +307,7 @@ fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<(String, Vec<u32>)> {
     let (Some([w, h]), Ok(graph)) = (size, read(path).and_then(|t| Graph::parse(&t))) else {
         return vec![];
     };
-    let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
-    mr_parts::dimensioned(&inputs).into_iter().map(|(name, d)| (name, (d.words)(w, h))).collect()
+    mr_parts::sized(&graph, [w, h]).unwrap_or_default()
 }
 
 /// Compiles the graph at `path` and gives its size inputs `size`.

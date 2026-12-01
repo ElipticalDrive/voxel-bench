@@ -1,10 +1,9 @@
 # The spine with its walk, primary rays and shading on the GPU; the camera, world and storage
 # on the CPU. The storage's open function is compiled into the GPU caller with its state.
 kernel gpu = gpu
-input view : Pose
-input size : Size w=320 h=200
+input view : View w=320 h=200
 node cam = pinhole_camera
-edge view -> cam.pose
+edge view -> cam.view
 node world = test_world
 node store = dense_grid
 node walk = dda in gpu
@@ -15,6 +14,6 @@ edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-edge size -> prim.size
-edge size -> shade.size
+edge view -> prim.view
+edge view -> shade.view
 output image = shade.colour

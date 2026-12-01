@@ -12,10 +12,10 @@ use crate::edges::{
     ray_query::Hit,
 };
 use mr_core::known::{Expect, Frame, Known, given};
-use crate::edges::frame_size::Size;
+use crate::edges::view::View;
 use mr_core::Ray;
 
-fn case(name: &'static str, screen: Size, rays: Vec<Ray>, h: Given, hits: Vec<Hit>) -> Known {
+fn case(name: &'static str, screen: View, rays: Vec<Ray>, h: Given, hits: Vec<Hit>) -> Known {
     let cam: camera::Value = Arc::new(Rays(rays));
     let h: heightfield::Value = Arc::new(h);
     let want: field::Value<Hit> = Arc::new(Field { values: hits });
@@ -29,7 +29,7 @@ pub fn answers() -> Vec<Known> {
         // P at (0, 0): y 0..=2, material 3. Q at (2, 0): y 0..=0, material 1.
         case(
             "a top, a gap, the nearer side, beyond t = 1000",
-            Size { w: 4, h: 1 },
+            View { w: 4, h: 1, ..View::EMPTY },
             vec![
                 // Down from y = 10 onto P: its top face y = 3 at t = 7.
                 ray([0.5, 10.0, 0.5], down),
@@ -51,7 +51,7 @@ pub fn answers() -> Vec<Known> {
         // R at (1, 1): y 2..=3, material 5.
         case(
             "a column's side above its bottom",
-            Size { w: 1, h: 1 },
+            View { w: 1, h: 1, ..View::EMPTY },
             // Along +z at y = 2.5: R's cell [1,2,1], face z = 1 at t = 4.
             vec![ray([1.5, 2.5, -3.0], [0.0, 0.0, 1.0])],
             Given { bounds: ([-2, -2], [4, 4]), columns: vec![([1, 1], Column { bottom: 2, top: 3, material: 5 })] },
@@ -60,7 +60,7 @@ pub fn answers() -> Vec<Known> {
         // S at (0, 0): y 3..=4, material 2, floating: the cells y 0..=2 below it are empty.
         case(
             "under a floating column; its side above the bottom",
-            Size { w: 2, h: 1 },
+            View { w: 2, h: 1, ..View::EMPTY },
             vec![
                 // Along +x at y = 1.5: under S's bottom (3), nothing met.
                 ray([-2.0, 1.5, 0.5], [1.0, 0.0, 0.0]),

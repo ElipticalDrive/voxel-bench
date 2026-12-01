@@ -1,9 +1,8 @@
 # The column march's reference: the reference walk over the voxel volume the same top surface
 # fills, with the same camera.
-input view : Pose ty=20
-input size : Size w=320 h=200
+input view : View w=320 h=200 ty=20
 node cam = pinhole_camera shift=-0.8
-edge view -> cam.pose
+edge view -> cam.view
 node world = test_world
 node surface = top_surface
 node walk = brute_walk
@@ -14,6 +13,6 @@ edge surface.filled -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-edge size -> prim.size
-edge size -> shade.size
+edge view -> prim.view
+edge view -> shade.view
 output image = shade.colour

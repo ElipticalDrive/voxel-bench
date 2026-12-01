@@ -10,8 +10,8 @@ include!(concat!(env!("OUT_DIR"), "/parts.rs"));
 #[derive(Clone, Copy)]
 pub struct Viewpoint {
     pub ty: std::any::TypeId,
-    /// A value of the type, in its stored form, at this eye looking at this target.
-    pub words: fn(eye: [f64; 3], target: [f64; 3]) -> Vec<u32>,
+    /// The type's fields (`mr_core::Field`) holding the eye's x y z, then the target's.
+    pub fields: [&'static str; 6],
     /// The eye and target of a value in its stored form.
     pub of: fn(&[u32]) -> Look,
 }
@@ -25,8 +25,8 @@ pub type Look = ([f64; 3], [f64; 3]);
 #[derive(Clone, Copy)]
 pub struct Dimensions {
     pub ty: std::any::TypeId,
-    /// A value of the type, in its stored form, of this width and height.
-    pub words: fn(w: u32, h: u32) -> Vec<u32>,
+    /// The type's fields (`mr_core::Field`) holding the width and the height.
+    pub fields: [&'static str; 2],
 }
 
 /// The input nodes among `inputs` (name, type as [`mr_core::input::type_name`] names it) whose
@@ -44,12 +44,42 @@ pub fn dimensioned(inputs: &[(String, String)]) -> Vec<(String, Dimensions)> {
 }
 
 /// Gives every input node of `program` whose type offers [`Dimensions`] the frame's size `[w, h]`
-/// (from the next frame).
+/// in those fields, the rest of its value kept (from the next frame).
 pub fn set_size(program: &mut mr_core::Program, [w, h]: [u32; 2]) -> Result<(), String> {
     for (name, d) in dimensioned(&program.inputs()) {
-        program.set_input(&name, (d.words)(w, h))?;
+        program.set_input_field(&name, d.fields[0], w as f64)?;
+        program.set_input_field(&name, d.fields[1], h as f64)?;
     }
     Ok(())
+}
+
+/// The words of every input node of `graph` whose type offers [`Dimensions`]: its value in the
+/// graph with the frame's size `[w, h]` set, as a renderer takes inputs whole.
+pub fn sized(graph: &mr_core::Graph, size: [u32; 2]) -> Result<Vec<(String, Vec<u32>)>, String> {
+    let lib = library();
+    let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let mut out = vec![];
+    for (name, d) in dimensioned(&inputs) {
+        let spec = graph.inputs.iter().find(|i| i.name == name).expect("an input of the graph");
+        let port = mr_core::input::stored_type(&lib, &spec.ty)?;
+        let words = mr_core::input::with_fields(&port, None, &spec.fields)?;
+        out.push((name, mr_core::input::with_fields(&port, words, &d.set(size))?.expect("fields given")));
+    }
+    Ok(out)
+}
+
+impl Dimensions {
+    /// The fields to set for a width and height.
+    pub fn set(&self, [w, h]: [u32; 2]) -> Vec<(String, f64)> {
+        vec![(self.fields[0].into(), w as f64), (self.fields[1].into(), h as f64)]
+    }
+}
+
+impl Viewpoint {
+    /// The fields to set for an eye looking at a target.
+    pub fn set(&self, eye: [f64; 3], target: [f64; 3]) -> Vec<(String, f64)> {
+        self.fields.iter().zip(eye.iter().chain(&target)).map(|(f, v)| (f.to_string(), *v)).collect()
+    }
 }
 
 /// The outputs an observer shows, as images, by name (`extent` as in [`show`]).

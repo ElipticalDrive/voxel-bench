@@ -1,10 +1,10 @@
-//! A pinhole camera at the pose it is given (an eye looking at a target), with a vertical field
+//! A pinhole camera at the pose the camera data gives (an eye looking at a target), with a vertical field
 //! of view and a lens shift.
 use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, PINHOLE_WGSL, Pinhole},
-    pose::{self, Pose},
+    view::{self, View},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
@@ -18,7 +18,7 @@ struct Node {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let p = io.input::<Pose>(0);
+            let p = io.input::<View>(0);
             let aimed = Pinhole::looking(p.eye, p.target, self.fov, self.shift);
             if aimed.words() != self.camera.words() {
                 self.camera = Arc::new(aimed);
@@ -38,18 +38,18 @@ impl DynNode for Node {
 
 fn new(k: &Knobs) -> Box<dyn DynNode> {
     let (fov, shift) = (k.get("fov") as f32, k.get("shift") as f32);
-    let p = Pose::EMPTY;
+    let p = View::EMPTY;
     Box::new(Node { camera: Arc::new(Pinhole::looking(p.eye, p.target, fov, shift)), fov, shift, version: 0 })
 }
 
-/// `aim` in WGSL: the pose made a camera as [`Pinhole::looking`] does, step by step the same;
+/// `aim` in WGSL: the camera data's pose made a camera as [`Pinhole::looking`] does, step by step the same;
 /// tan(fov / 2) and the shift stay as the node's words give them.
 const AIM_WGSL: &str = "
 fn $self.unit(v: vec3<f32>) -> vec3<f32> {
     return v * (1.0 / sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
 }
 fn $self.aim() {
-    let pose = $any.pose(0u);
+    let pose = $any.view(0u);
     let eye = vec3<f32>(pose.x, pose.y, pose.z);
     let forward = $self.unit(vec3<f32>(pose.tx, pose.ty, pose.tz) - eye);
     let right = $self.unit(vec3<f32>(forward.y * 0.0 - forward.z * 1.0, forward.z * 0.0 - forward.x * 0.0, forward.x * 1.0 - forward.y * 0.0));
@@ -66,8 +66,8 @@ static CODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
-        doc: "A pinhole camera at the pose given, its image shifted by `shift`; y is up.",
-        inputs: vec![pose::port("pose")],
+        doc: "A pinhole camera at the pose the camera data gives, its image shifted by `shift`; y is up.",
+        inputs: vec![view::port("view")],
         outputs: vec![camera::port("camera")],
         knobs: vec![
             knob("fov", 60.0, "vertical field of view, degrees"),

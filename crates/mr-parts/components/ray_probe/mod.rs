@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    frame_size,
+    view,
     camera::{self, Sample},
     field::{self, Field},
 };
@@ -29,12 +29,12 @@ fn $self.rays(px: vec2<u32>, screen: vec2<u32>) -> RaySample {
 pub fn component() -> Component {
     Component {
         doc: "Probe of cameras: the ray through every pixel.",
-        inputs: vec![camera::port("camera"), frame_size::port("size")],
+        inputs: vec![camera::port("camera"), view::port("view")],
         outputs: vec![field::port::<Sample>("rays")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "rays",
-            domain: Domain::Grid(Extent { input: 1, shape: frame_size::pixels }),
+            domain: Domain::Grid(Extent { input: 1, shape: view::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

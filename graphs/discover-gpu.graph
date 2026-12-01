@@ -1,10 +1,9 @@
 # Quadtree discovery on the GPU: the rounds of the discoverer run there, each round's count
 # read back at its end. Its reference is the spine's.
 kernel g = gpu
-input view : Pose
-input size : Size w=320 h=200
+input view : View w=320 h=200
 node cam = pinhole_camera
-edge view -> cam.pose
+edge view -> cam.view
 node world = test_world
 node store = dense_grid in g
 node walk = dda in g
@@ -19,7 +18,7 @@ edge walk.query -> disc.query
 edge seed.tiles -> disc.tiles
 edge disc.children -> disc.tiles iterated
 edge disc.hits -> shade.hits
-edge size -> seed.size
-edge size -> disc.size
-edge size -> shade.size
+edge view -> seed.view
+edge view -> disc.view
+edge view -> shade.view
 output image = shade.colour

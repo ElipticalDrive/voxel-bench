@@ -4,7 +4,7 @@
 //! The pose is an eye and a point looked at, given to one input node per graph: the input named
 //! (after the size on the command line), or else the only input whose type an edge type offers
 //! to steer as a viewpoint ([`mr_parts::Viewpoint`], found by type). It is set as the input's
-//! value before each frame ([`mr_core::Program::set_input`]); nothing else about the graph is
+//! fields' value before each frame ([`mr_core::Program::set_input`]); nothing else about the graph is
 //! known. The frame's size is given the same way to each input whose type an edge type offers
 //! to give as a width and height ([`mr_parts::Dimensions`]): the size on the command line,
 //! then the window's size whenever it changes. Each graph runs in a renderer isolated by a thread of its own or a
@@ -105,6 +105,8 @@ struct View {
     steer: Viewpoint,
     /// The inputs given the frame's size.
     sizes: Vec<(String, Dimensions)>,
+    /// Each input node's type and value in the graph, the fields set each frame set over it.
+    values: Vec<(String, mr_core::Port, Vec<u32>)>,
     asked: Option<Reply<Shot>>,
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
     restarting: Option<Reply<Vec<String>>>,
@@ -119,6 +121,25 @@ struct View {
 }
 
 impl View {
+    /// The words of each input `fields` names, its value in the graph with those fields set
+    /// (fields of one input gathered).
+    fn given(&self, fields: Vec<(String, Vec<(String, f64)>)>) -> Result<Vec<(String, Vec<u32>)>, String> {
+        let mut gathered: Vec<(String, Vec<(String, f64)>)> = vec![];
+        for (name, set) in fields {
+            match gathered.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, all)) => all.extend(set),
+                None => gathered.push((name, set)),
+            }
+        }
+        gathered
+            .into_iter()
+            .map(|(name, set)| {
+                let (port, words) = self.values.iter().find(|(n, _, _)| *n == name).map(|(_, p, w)| (p, w.clone())).ok_or(format!("no input node `{name}`"))?;
+                Ok((name, input::with_fields(port, Some(words), &set)?.expect("fields given")))
+            })
+            .collect()
+    }
+
     /// Says the renderer failed, why, and how to restart it.
     fn fail(&mut self, why: &Failure) {
         let said = format!("{}: failed: {why} {RESTART}", self.renderer.name());
@@ -251,10 +272,17 @@ impl Viewer {
             }
             if view.asked.is_none() && view.restarting.is_none() && !view.failed && view.pace.due() {
                 view.pace.asked();
-                let mut inputs = vec![(view.input.clone(), (view.steer.words)(eye, target))];
-                if let Some([w, h]) = size {
-                    inputs.extend(view.sizes.iter().map(|(name, d)| (name.clone(), (d.words)(w, h))));
+                let mut fields = vec![(view.input.clone(), view.steer.set(eye, target))];
+                if let Some(size) = size {
+                    fields.extend(view.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
                 }
+                let inputs = match view.given(fields) {
+                    Ok(inputs) => inputs,
+                    Err(e) => {
+                        view.error = Some(e);
+                        continue;
+                    }
+                };
                 view.asked = Some(view.renderer.shoot_with(vec![], inputs, true));
             }
         }
@@ -464,12 +492,19 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: 
             pose = Some(Pose::of(&graph, &lib, &input, &steer)?);
         }
         let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        let mut values = vec![];
+        for i in &graph.inputs {
+            let port = input::stored_type(&lib, &i.ty)?;
+            let words = input::with_fields(&port, None, &i.fields)?.unwrap_or_else(|| input::empty(&port));
+            values.push((i.name.clone(), port, words));
+        }
         let pace = crate::paced::Live::new(renderer.name(), size, cap, want)?;
         views.push(View {
             renderer,
             input,
             steer,
             sizes: mr_parts::dimensioned(&inputs),
+            values,
             asked: None,
             restarting: None,
             outputs: vec![],

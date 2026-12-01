@@ -8,7 +8,7 @@ use crate::edges::{
     ray_query::{self, Hit, RayQuery},
 };
 use mr_core::known::{Expect, Frame, Known, given};
-use crate::edges::frame_size::Size;
+use crate::edges::view::View;
 use mr_core::Ray;
 
 /// A query knowing two things: along +z a cell at t = 4, along +x one at t = 2000; nothing else.
@@ -27,7 +27,7 @@ impl RayQuery for Two {
     }
 }
 
-fn case(name: &'static str, screen: Size, dirs: Vec<[f32; 3]>, hits: Vec<Hit>) -> Known {
+fn case(name: &'static str, screen: View, dirs: Vec<[f32; 3]>, hits: Vec<Hit>) -> Known {
     let cam: camera::Value = Arc::new(Rays(dirs.into_iter().map(|dir| Ray { origin: [0.5, 0.5, 0.0], dir }).collect()));
     let query: ray_query::Value = Arc::new(Two);
     let want: field::Value<Hit> = Arc::new(Field { values: hits });
@@ -38,8 +38,8 @@ pub fn answers() -> Vec<Known> {
     vec![
         // Pixel 0 along +z: the near cell (4 <= 1000). Pixel 1 along -z: nothing. Pixel 2 along
         // +x: the far cell lies beyond 1000, so a miss.
-        case("a hit, a miss, beyond t = 1000", Size { w: 3, h: 1 }, vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]], vec![NEAR, Hit::MISS, Hit::MISS]),
+        case("a hit, a miss, beyond t = 1000", View { w: 3, h: 1, ..View::EMPTY }, vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]], vec![NEAR, Hit::MISS, Hit::MISS]),
         // Two rows of one pixel: the top along +x (a miss), the bottom along +z (the near cell).
-        case("rows in order", Size { w: 1, h: 2 }, vec![[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], vec![Hit::MISS, NEAR]),
+        case("rows in order", View { w: 1, h: 2, ..View::EMPTY }, vec![[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], vec![Hit::MISS, NEAR]),
     ]
 }

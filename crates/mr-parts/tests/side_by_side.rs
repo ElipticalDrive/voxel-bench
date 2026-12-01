@@ -390,10 +390,10 @@ fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, m
     p.frame_stored()
 }
 
-/// The frame's size, given to each graph's input `size`.
+/// The frame's size, given to each graph's camera data (theirs alike: the spine's).
 #[allow(dead_code)]
 fn sized() -> Vec<(String, Vec<u32>)> {
-    vec![("size".to_string(), SCREEN.to_vec())]
+    mr_parts::sized(&graph("spine.graph"), SCREEN).unwrap()
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output.

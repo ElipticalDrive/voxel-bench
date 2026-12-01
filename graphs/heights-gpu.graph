@@ -1,10 +1,9 @@
 # The heightfield march on the GPU: the march compiled into the per-pixel query there, over
 # the top surface's heightfield as words. Its reference: columns-reference.graph.
 kernel gpu = gpu
-input view : Pose ty=20
-input size : Size w=320 h=200
+input view : View w=320 h=200 ty=20
 node cam = pinhole_camera shift=-0.8
-edge view -> cam.pose
+edge view -> cam.view
 node world = test_world
 node surface = top_surface
 node walk = height_march in gpu
@@ -15,6 +14,6 @@ edge surface.heightfield -> walk.heightfield
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-edge size -> prim.size
-edge size -> shade.size
+edge view -> prim.view
+edge view -> shade.view
 output image = shade.colour

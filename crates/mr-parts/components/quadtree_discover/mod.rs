@@ -11,7 +11,7 @@ use crate::edges::{
     tiles::{self, Tile},
     voxel_volume,
 };
-use crate::edges::frame_size;
+use crate::edges::view;
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
@@ -93,7 +93,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
-        inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), frame_size::port("size")],
+        inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), view::port("view")],
         outputs: vec![tiles::port("children"), field::port::<Hit>("hits")],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
@@ -107,7 +107,7 @@ pub fn component() -> Component {
             ],
             writes: vec![
                 Write::Output { port: 0, how: Out::Emit },
-                Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: frame_size::pixels }) },
+                Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: view::pixels }) },
             ],
             pure: true,
             apis: vec!["scalar", "wgsl"],

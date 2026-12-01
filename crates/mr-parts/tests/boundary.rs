@@ -213,7 +213,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     let mut command = Command::new(env::current_exe().unwrap());
     command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
     let process = Worker::start("process", command, &text);
-    let size = vec![("size".to_string(), SCREEN.to_vec())];
+    let size = mr_parts::sized(&Graph::parse(&text).unwrap(), SCREEN).unwrap();
     let unmoved = thread.shoot_with(vec![], size.clone(), true).wait().unwrap().outputs.unwrap();
     let _ = process.shoot_with(vec![], size, true).wait().unwrap();
     for k in 0..3 {
@@ -229,19 +229,20 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     assert_eq!(refused.refused.len(), 1);
 }
 
-/// Two inputs of the frame's size feed two outputs of different sizes in one graph: each output
-/// is a grid of its own input's size and the same pixels as the spine at that size.
+/// Two cameras' data of different output sizes feed two outputs in one graph: each output is a
+/// grid of its own camera's size and the same pixels as the spine at that size.
 #[test]
-fn two_sizes_feed_two_outputs_of_their_own_sizes() {
+fn two_cameras_of_two_sizes_feed_two_outputs() {
     let lib = mr_parts::library();
     let spine = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
-    let text = "input view : Pose\ninput big : Size w=40 h=30\ninput small : Size w=16 h=8\n\
-                node cam = pinhole_camera\nedge view -> cam.pose\nnode world = test_world\nnode store = dense_grid\n\
+    let text = "input big : View w=40 h=30\ninput small : View w=16 h=8\n\
+                node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
+                node world = test_world\nnode store = dense_grid\n\
                 node walk = dda\nedge world.changes -> store.changes\nedge store.volume -> walk.volume\n\
                 node prim_big = primary\nnode shade_big = face_shade\nnode prim_small = primary\nnode shade_small = face_shade\n\
-                edge cam.camera -> prim_big.camera\nedge walk.query -> prim_big.query\nedge prim_big.hits -> shade_big.hits\n\
-                edge cam.camera -> prim_small.camera\nedge walk.query -> prim_small.query\nedge prim_small.hits -> shade_small.hits\n\
-                edge big -> prim_big.size\nedge big -> shade_big.size\nedge small -> prim_small.size\nedge small -> shade_small.size\n\
+                edge cam_big.camera -> prim_big.camera\nedge walk.query -> prim_big.query\nedge prim_big.hits -> shade_big.hits\n\
+                edge cam_small.camera -> prim_small.camera\nedge walk.query -> prim_small.query\nedge prim_small.hits -> shade_small.hits\n\
+                edge big -> prim_big.view\nedge big -> shade_big.view\nedge small -> prim_small.view\nedge small -> shade_small.view\n\
                 output big_image = shade_big.colour\noutput small_image = shade_small.colour\n";
     let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
     for fused in p.edges().iter().filter(|e| e.edge.contains(".hits")) {
@@ -254,7 +255,7 @@ fn two_sizes_feed_two_outputs_of_their_own_sizes() {
             assert_eq!(o.extent, Some([w, h]), "{name}");
             assert_eq!(o.words.len(), (w * h * 3) as usize, "{name}");
             let mut alone = Program::compile(&Graph::parse(&spine).unwrap(), &lib).unwrap();
-            alone.set_input("size", vec![w, h]).unwrap();
+            mr_parts::set_size(&mut alone, [w, h]).unwrap();
             alone.frame().unwrap();
             let theirs = alone.frame().unwrap().into_iter().find(|o| o.name == "image").unwrap();
             assert_eq!(o.words, theirs.words, "{name}: the spine's pixels at {w}x{h}");

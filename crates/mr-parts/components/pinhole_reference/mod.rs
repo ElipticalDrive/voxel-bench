@@ -1,4 +1,4 @@
-//! The reference of cameras made of a pose: a pinhole at the eye looking at the target (y up),
+//! The reference of cameras made of camera data's pose: a pinhole at the eye looking at the target (y up),
 //! written for clarity in `f64`, each ray rounded to `f32` last.
 mod known;
 
@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
-    pose::{self, Pose},
+    view::{self, View},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Ray, Read, Write};
 
@@ -52,7 +52,7 @@ struct Node {
 }
 
 impl Node {
-    fn aimed(&self, p: &Pose) -> Pinhole {
+    fn aimed(&self, p: &View) -> Pinhole {
         let eye = p.eye.map(f64::from);
         let forward = unit(sub(p.target.map(f64::from), eye));
         let right = unit(cross(forward, [0.0, 1.0, 0.0]));
@@ -63,7 +63,7 @@ impl Node {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            self.camera = Arc::new(self.aimed(io.input::<Pose>(0)));
+            self.camera = Arc::new(self.aimed(io.input::<View>(0)));
         } else {
             io.put::<camera::Value>(0, self.camera.clone());
         }
@@ -72,15 +72,15 @@ impl DynNode for Node {
 
 fn new(k: &Knobs) -> Box<dyn DynNode> {
     let mut n = Node { fov: k.get("fov"), shift: k.get("shift"), camera: Arc::new(Pinhole { eye: [0.0; 3], forward: [0.0; 3], right: [0.0; 3], up: [0.0; 3], half: 0.0, shift: 0.0 }) };
-    n.camera = Arc::new(n.aimed(&Pose::EMPTY));
+    n.camera = Arc::new(n.aimed(&View::EMPTY));
     Box::new(n)
 }
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
-        doc: "Reference of cameras made of a pose: a pinhole at the eye looking at the target.",
-        inputs: vec![pose::port("pose")],
+        doc: "Reference of cameras made of camera data's pose: a pinhole at the eye looking at the target.",
+        inputs: vec![view::port("view")],
         outputs: vec![camera::port("camera")],
         knobs: vec![
             knob("fov", 60.0, "vertical field of view, degrees"),

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    frame_size::{self, Size},
+    view::{self, View},
     tiles::{self, Tile},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
@@ -14,7 +14,7 @@ struct Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let size: Size = *io.input(0);
+        let size: View = *io.input(0);
         let (w, h, s) = (size.w, size.h, self.size);
         let tiles = (0..h.div_ceil(s))
             .flat_map(|ty| (0..w.div_ceil(s)).map(move |tx| (tx * s, ty * s)))
@@ -27,7 +27,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "A frame of the size given as square tiles.",
-        inputs: vec![frame_size::port("size")],
+        inputs: vec![view::port("view")],
         outputs: vec![tiles::port("tiles")],
         knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", modes: &[] }],
         functions: vec![FnDecl {
