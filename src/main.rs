@@ -143,8 +143,10 @@ fn isolated(path: &str, text: Result<String, String>) -> Result<Box<dyn Isolated
     let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     let mut command = std::process::Command::new(me);
     command.arg("worker").arg(path).stdout(std::process::Stdio::null());
-    // The options and knobs given here, for the worker's compilation.
-    command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process"));
+    // The options and knobs given here, for the worker's compilation; not the outputs'
+    // connections (`OUTPUT=SINK`): the caller hands each output to its sink.
+    let connection = |a: &String| sink::connections(std::slice::from_ref(a)).is_ok_and(|c| !c.is_empty());
+    command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process" && !connection(a)));
     Ok(Box::new(Worker::start(path, command, &text)))
 }
 
