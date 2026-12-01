@@ -64,7 +64,8 @@ pub struct ApiDecl {
 }
 
 /// Whether an API keeps builds on disk, to load them again. One that does keeps them under
-/// the user's size limit ([`kept_limit`]), removing the least recently used first.
+/// the user's size limit ([`kept_limit`]), one for all APIs' builds together: adding a
+/// build, it removes the least recently used of all ([`trim_kept`] of [`Plan::caches`]).
 #[derive(Clone, Copy, Debug)]
 pub enum Cache {
     /// It keeps none of its own; why (its driver caches compiled code, or it builds nothing).
@@ -72,24 +73,103 @@ pub enum Cache {
     Kept {
         /// What it keeps now.
         list: fn() -> Result<Kept, String>,
-        /// Removes every build it keeps; returns what was removed.
+        /// Removes the build of this key ([`KeptBuild::key`]) and nothing else. Refused,
+        /// with the reason, if it keeps no such build, if this process has loaded it, or
+        /// if it cannot be removed.
+        remove: fn(key: &str) -> Result<(), String>,
+        /// Removes everything it keeps; returns what was removed.
         clear: fn() -> Result<Kept, String>,
     },
 }
 
-/// Builds kept on disk.
+/// What an API keeps on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
-    pub builds: usize,
-    pub bytes: u64,
-    /// The directory holding them.
+    /// The directory holding its builds.
     pub at: std::path::PathBuf,
+    pub builds: Vec<KeptBuild>,
+}
+
+impl Kept {
+    /// The size of all its builds.
+    pub fn bytes(&self) -> u64 {
+        self.builds.iter().map(|b| b.bytes).sum()
+    }
+}
+
+/// One build kept on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptBuild {
+    /// What names it among its API's builds.
+    pub key: String,
+    /// What it is a build of, for the user.
+    pub of: String,
+    pub bytes: u64,
+    /// When it was last asked for.
+    pub used: std::time::SystemTime,
+}
+
+/// Removes the least recently used of the builds `caches` keep, over all of them together,
+/// until the rest take at most `limit` bytes. A build its API refuses to remove stays, as do
+/// those of a cache that cannot be listed (not counted).
+pub fn trim_kept(caches: &[Cache], limit: u64) {
+    let mut all = vec![];
+    for cache in caches {
+        if let Cache::Kept { list, remove, .. } = *cache
+            && let Ok(kept) = list()
+        {
+            all.extend(kept.builds.into_iter().map(|b| (remove, b)));
+        }
+    }
+    let mut total: u64 = all.iter().map(|(_, b)| b.bytes).sum();
+    all.sort_by_key(|(_, b)| b.used);
+    for (remove, build) in all {
+        if total <= limit {
+            break;
+        }
+        if remove(&build.key).is_ok() {
+            total -= build.bytes;
+        }
+    }
+}
+
+/// What became of one build the user asked to remove: the key as asked, its size, and why it
+/// was refused, if it was.
+pub type Removal = (String, u64, Result<(), String>);
+
+/// Removes the kept builds `keys` name, each `API/KEY` ([`KeptBuild::key`] of an API of
+/// `apis`), and nothing else. If any names no kept build, all such are said and nothing is
+/// removed; one its API refuses to remove is reported with the reason, the others removed.
+pub fn remove_kept(apis: &[(&str, ApiDecl)], keys: &[&str]) -> Result<Vec<Removal>, String> {
+    let mut found = vec![];
+    for (api, decl) in apis {
+        if let Cache::Kept { list, remove, .. } = decl.cache
+            && keys.iter().any(|k| k.split_once('/').is_some_and(|(a, _)| a == *api))
+        {
+            let kept = list().map_err(|e| format!("{api}: {e}"))?;
+            found.extend(kept.builds.into_iter().map(|b| (format!("{api}/{}", b.key), b.bytes, remove, b.key)));
+        }
+    }
+    let unknown: Vec<&str> = keys.iter().copied().filter(|k| found.iter().all(|f| f.0 != *k)).collect();
+    if !unknown.is_empty() {
+        return Err(format!("no kept build has the key {}: nothing removed", unknown.join(", ")));
+    }
+    let mut done: Vec<Removal> = vec![];
+    for &key in keys {
+        if done.iter().any(|d| d.0 == key) {
+            continue;
+        }
+        let (_, bytes, remove, own) = found.iter().find(|f| f.0 == key).expect("every key was found");
+        done.push((key.to_string(), *bytes, remove(own)));
+    }
+    Ok(done)
 }
 
 /// The environment variable by which the user sets [`kept_limit`].
 pub const KEPT_LIMIT: &str = "MR_BUILDS_LIMIT";
 
-/// The size limit, in bytes, of the builds an API keeps on disk: what the user set in
+/// The size limit, in bytes, of the builds kept on disk, all APIs' together: what the user
+/// set in
 /// [`KEPT_LIMIT`] (a number of bytes, or of `kB`, `MB` or `GB`), by default 4 GB.
 pub fn kept_limit() -> Result<u64, String> {
     let Some(set) = std::env::var_os(KEPT_LIMIT) else {
@@ -268,6 +348,9 @@ pub struct Plan {
     /// Whether builds are made for the machine they run on, with its own instruction set,
     /// where an API chooses one ([`crate::Options::for_machine`]).
     pub for_machine: bool,
+    /// What every API of the library keeps of its builds, for one that adds a build to keep
+    /// them all under the one limit ([`trim_kept`]).
+    pub caches: Vec<Cache>,
 }
 
 impl Plan {

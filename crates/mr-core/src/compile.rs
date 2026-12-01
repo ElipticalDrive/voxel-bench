@@ -977,6 +977,7 @@ impl Program {
             ports,
             inline: HashSet::new(),
             for_machine: options.for_machine,
+            caches: lib.apis.iter().map(|(_, api)| api.cache).collect(),
         };
         let states: Vec<NodeState> = plan
             .nodes
@@ -1168,6 +1169,7 @@ impl Program {
             ports: self.plan.ports.clone(),
             inline: form.inline.clone(),
             for_machine: self.plan.for_machine,
+            caches: self.plan.caches.clone(),
         };
         let backends = self.engines.iter().map(|e| (e.backend.clone(), e.api)).collect();
         let thread = build_apart(plan, backends, keys.clone());

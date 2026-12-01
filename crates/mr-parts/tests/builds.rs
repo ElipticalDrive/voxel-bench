@@ -6,16 +6,21 @@
 //! replaced on disk nothing is built against it; builds of other libraries are removed.
 //! Builds for the machine and builds for any machine of its architecture are kept apart, both
 //! giving the unfused graph's outputs; under a small size limit the least recently used
-//! builds are removed, never one the process loaded; cleared, the cache is empty and the next
-//! run builds anew. The cache is seen across processes: the test runs itself as a child
-//! process for each step. Names no component and no API.
+//! builds are removed, never one the process loaded, over all APIs' caches as one (a second
+//! API planted here keeps builds too); each kept build is listed with what it is of and can
+//! be removed alone, an unknown key removing nothing and a loaded build refused; cleared, the
+//! cache is empty and the next run builds anew. The cache is seen across processes: the test
+//! runs itself as a child process for each step. Names no component and no API of the parts.
 use mr_parts::image::Image;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use mr_core::{BuildWhen, Builds, Cache, Graph, KEPT_LIMIT, Kept, Options, Program};
+use mr_core::{
+    ApiDecl, ApiFacts, BuildWhen, Builds, Cache, Graph, KEPT_LIMIT, Kept, KeptBuild, Library, Options, Program,
+    remove_kept,
+};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
@@ -25,13 +30,67 @@ const GPU: &str = "spine-all-gpu.graph";
 /// Set in a child process: what it is to do.
 const CHILD: &str = "MR_BUILDS_CHILD";
 
+/// Set in a child process whose library holds the planted API too.
+const PLANTED: &str = "MR_BUILDS_PLANTED";
+/// Where the planted API keeps its builds, a file each, named by its key.
+const PLANTED_AT: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/builds-planted");
+/// The planted build its API refuses to remove, as one loaded.
+const HELD: &str = "held";
+
+fn planted_list() -> Result<Kept, String> {
+    let builds = fs::read_dir(PLANTED_AT)
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            let e = e.unwrap();
+            let m = e.metadata().unwrap();
+            let key = e.file_name().into_string().unwrap();
+            KeptBuild { of: "planted".into(), key, bytes: m.len(), used: m.modified().unwrap() }
+        })
+        .collect();
+    Ok(Kept { at: PLANTED_AT.into(), builds })
+}
+
+fn planted_remove(key: &str) -> Result<(), String> {
+    if key == HELD {
+        return Err("held".into());
+    }
+    fs::remove_file(Path::new(PLANTED_AT).join(key)).map_err(|e| e.to_string())
+}
+
+fn planted_clear() -> Result<Kept, String> {
+    let kept = planted_list()?;
+    fs::remove_dir_all(PLANTED_AT).map_err(|e| e.to_string())?;
+    Ok(kept)
+}
+
+/// An API that runs on no device and keeps builds.
+fn planted() -> (&'static str, ApiDecl) {
+    let api = ApiDecl {
+        facts: ApiFacts { native: false, allocates: false, fuses: false },
+        reaches: Vec::new,
+        open: |_| Err("planted: runs nowhere".into()),
+        cache: Cache::Kept { list: planted_list, remove: planted_remove, clear: planted_clear },
+    };
+    ("planted", api)
+}
+
+/// The parts' library, with the planted API where [`PLANTED`] is set.
+fn library() -> Library {
+    let mut library = mr_parts::library();
+    if std::env::var_os(PLANTED).is_some() {
+        library.apis.push(planted());
+    }
+    library
+}
+
 fn text(name: &str) -> String {
     fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()
 }
 
 fn compile(text: &str, options: Options) -> Result<Program, String> {
     let graph = Graph::parse(text).unwrap();
-    Program::compile_with(&graph, &mr_parts::library(), options).map_err(|e| format!("{e:?}"))
+    Program::compile_with(&graph, &library(), options).map_err(|e| format!("{e:?}"))
 }
 
 fn options(fuse: bool, builds: Builds) -> Options {
@@ -87,9 +146,11 @@ fn child_limited(what: &str, limit: Option<u64>) -> String {
     command
         .args(["--exact", "builds_listed_cached_and_checked", "--nocapture", "--test-threads=1"])
         .env(CHILD, what)
-        .env_remove(KEPT_LIMIT);
+        .env_remove(KEPT_LIMIT)
+        .env_remove(PLANTED);
+    // A limited child's library holds the planted API too.
     if let Some(limit) = limit {
-        command.env(KEPT_LIMIT, limit.to_string());
+        command.env(KEPT_LIMIT, limit.to_string()).env(PLANTED, "1");
     }
     let out = command.output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -299,9 +360,9 @@ fn kept(clear: bool) -> Vec<Kept> {
         .iter()
         .filter_map(|(_, api)| match api.cache {
             Cache::None(_) => None,
-            Cache::Kept { list, clear: remove } => {
+            Cache::Kept { list, clear: remove_all, .. } => {
                 if clear {
-                    remove().unwrap();
+                    remove_all().unwrap();
                 }
                 Some(list().unwrap())
             }
@@ -326,39 +387,109 @@ fn the_cache_stays_under_its_limit_and_is_cleared(lib: &Path) {
     let before = used(lib);
     child("builds");
     assert!(used(lib) > before + Duration::from_secs(1800), "a loaded build not marked as used");
-    // Two builds nobody asked for in years (of 1 MB each), one older than the other, and a
-    // limit with room for all but one of them: adding a build removes the older alone.
+    single_builds_are_listed_and_removed(lib);
+    // Builds nobody asked for in years (of 1 MB each), of two APIs, their ages interleaved,
+    // the oldest of all refusing removal, and a limit with room for all but two of them:
+    // adding a build removes the two least recently used of all that can be removed.
+    let fake = |at: &Path, days: u64| {
+        fs::File::create(at).unwrap().set_len(1_000_000).unwrap();
+        age(at, days * 86_400);
+    };
     let (older, newer) = (dir.join("mr_built_00000000000000a1.so"), dir.join("mr_built_00000000000000a2.so"));
-    for (path, days) in [(&older, 3000), (&newer, 2000)] {
-        fs::File::create(path).unwrap().set_len(1_000_000).unwrap();
-        age(path, days * 86_400);
+    let other = Path::new(PLANTED_AT);
+    let _ = fs::remove_dir_all(other);
+    fs::create_dir_all(other).unwrap();
+    let (held, first, third) = (other.join(HELD), other.join("first"), other.join("third"));
+    for (path, days) in [(&held, 5000), (&first, 4000), (&older, 3000), (&third, 2000), (&newer, 1000)] {
+        fake(path, days);
     }
     let all = files(root);
     let size: u64 = all.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
     let listed = kept(false);
-    assert_eq!(listed.iter().map(|k| (k.builds, k.bytes)).collect::<Vec<_>>(), [(all.len(), size)], "{listed:?}");
+    assert_eq!(listed.iter().map(|k| (k.builds.len(), k.bytes())).collect::<Vec<_>>(), [(all.len(), size)], "{listed:?}");
     fs::remove_file(lib).unwrap();
-    let out = child_limited("builds", Some(size - 500_000));
+    let out = child_limited("builds", Some(size + 3_000_000 - 1_500_000));
     assert!(notes(&out).iter().any(|n| n.contains("compiled by rustc")), "{out}");
-    assert!(!older.exists(), "the least recently used build kept over the limit");
-    assert!(newer.is_file() && lib.is_file());
+    assert!(!first.exists() && !older.exists(), "the least recently used builds of both kept over the limit");
+    assert!(held.is_file() && third.is_file() && newer.is_file() && lib.is_file());
     assert_eq!(files(root).len(), all.len() - 1, "more removed than the limit asks");
-    // A limit nothing fits under: adding a build removes every one the process has not
-    // loaded, the newest kept.
+    // A limit nothing fits under: adding a build removes every one of either API that the
+    // process has not loaded and that is not held.
     fs::remove_file(lib).unwrap();
     let out = child_limited("builds", Some(1));
     let loaded = paths(&out);
     assert!(loaded.iter().any(|p| p == lib));
     let left = files(root);
     assert!(left.contains(&lib.to_path_buf()) && left.iter().all(|p| loaded.contains(p)), "{left:?} {loaded:?}");
+    assert!(held.is_file() && !third.exists());
+    planted_clear().unwrap();
     // Cleared: nothing kept, and the next run builds anew.
-    assert!(kept(false).iter().all(|k| k.builds > 0));
+    assert!(kept(false).iter().all(|k| !k.builds.is_empty()));
     let cleared = kept(true);
-    assert!(!cleared.is_empty() && cleared.iter().all(|k| k.builds == 0 && k.bytes == 0), "{cleared:?}");
+    assert!(!cleared.is_empty() && cleared.iter().all(|k| k.builds.is_empty()), "{cleared:?}");
     assert!(!root.exists());
     let out = child("builds");
     assert!(notes(&out).iter().all(|n| n.contains("compiled by rustc") && !n.contains("unusable")), "{out}");
     assert!(lib.is_file());
+}
+
+/// Every kept build is listed under a key with what it is of; the keys given remove those
+/// builds alone; an unknown key removes nothing; a build this process loaded (`lib`, by the
+/// first step) is refused.
+fn single_builds_are_listed_and_removed(lib: &Path) {
+    let apis = mr_parts::library().apis;
+    // Every build of every API that keeps some: the key to type, and the build.
+    let listed = || -> Vec<(String, KeptBuild)> {
+        apis.iter()
+            .filter_map(|(name, api)| match api.cache {
+                Cache::None(_) => None,
+                Cache::Kept { list, .. } => Some((name, list().unwrap())),
+            })
+            .flat_map(|(name, k)| k.builds.into_iter().map(move |b| (format!("{name}/{}", b.key), b)))
+            .collect()
+    };
+    let keys = || {
+        let mut all: Vec<String> = listed().into_iter().map(|(k, _)| k).collect();
+        all.sort();
+        all
+    };
+    // The key of the build at `path`, which its file name ends with.
+    let key = |path: &Path| {
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        let found: Vec<String> = listed().into_iter().filter(|(_, b)| stem.ends_with(&b.key)).map(|(k, _)| k).collect();
+        let [key] = &found[..] else { panic!("{stem} listed once, found {found:?}") };
+        key.clone()
+    };
+    let program = compile(&text(CPU), options(true, Builds::Wait)).unwrap();
+    let name = lib.file_name().unwrap().to_str().unwrap();
+    let build = program.builds().iter().find(|b| b.how.as_ref().unwrap().contains("already loaded"));
+    assert!(build.is_some(), "this process has loaded no build");
+    let loaded = key(lib);
+    let (_, shown) = listed().into_iter().find(|(k, _)| *k == loaded).unwrap();
+    assert!(program.builds().iter().any(|b| shown.of.contains(&b.function)), "{name} is of {}", shown.of);
+    assert_eq!(shown.bytes, fs::metadata(lib).unwrap().len());
+
+    let dir = lib.parent().unwrap();
+    let (a, b) = (dir.join("mr_built_00000000000000b1.so"), dir.join("mr_built_00000000000000b2.so"));
+    fs::write(&a, b"one").unwrap();
+    fs::write(&b, b"two!").unwrap();
+    let before = keys();
+    let (a_key, b_key) = (key(&a), key(&b));
+    // Unknown keys (of no build, of no API) beside a known one: all said, nothing removed.
+    let (api, _) = a_key.split_once('/').unwrap();
+    let unknown = [format!("{api}/ffff"), "nothing/ffff".to_string()];
+    let Err(said) = remove_kept(&apis, &[&a_key, &unknown[0], &unknown[1]]) else { panic!("removed an unknown key") };
+    assert!(unknown.iter().all(|k| said.contains(k.as_str())) && !said.contains(&a_key), "{said}");
+    assert_eq!(keys(), before);
+    // A loaded build is refused with the reason; the other named with it goes, and it alone.
+    let done = remove_kept(&apis, &[&loaded, &a_key]).unwrap();
+    let [(first, _, refused), (second, 3, Ok(()))] = &done[..] else { panic!("{done:?}") };
+    assert_eq!((first, second), (&loaded, &a_key));
+    assert!(refused.as_ref().is_err_and(|e| e.contains("this process has loaded it")), "{done:?}");
+    assert!(!a.exists() && b.is_file() && lib.is_file());
+    assert_eq!(keys(), before.iter().filter(|k| **k != a_key).cloned().collect::<Vec<_>>());
+    let done = remove_kept(&apis, &[&b_key]).unwrap();
+    assert!(matches!(done[..], [(_, 4, Ok(()))]) && !b.exists(), "{done:?}");
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer

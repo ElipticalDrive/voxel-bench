@@ -19,7 +19,8 @@ pub mod wire;
 pub mod worker;
 
 pub use backend::{
-    ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, Plan, PlanNode, Reach, kept_limit,
+    ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
+    kept_limit, remove_kept, trim_kept,
 };
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, Failure, Invalid, Options, Program, SwapCheck, refuse};
 pub use graph::Graph;

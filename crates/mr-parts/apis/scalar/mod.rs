@@ -10,9 +10,10 @@
 //! ([`Plan::for_machine`]: compiled with `-C target-cpu=native`), what that names here; the key
 //! is built in and checked on loading, and a build is refused once a library the process runs
 //! was replaced on disk. The first build of a process removes the builds of other libraries,
-//! which nothing that may still build can load. The builds kept stay under the user's size
-//! limit (`mr_core::kept_limit`): adding one removes the least recently used, never one this
-//! process has loaded.
+//! which nothing that may still build can load. Each is listed under its key with what it is
+//! of (a file beside it) and can be removed alone, unless this process has loaded it. All
+//! APIs' kept builds stay under the user's one size limit (`mr_core::kept_limit`): adding one
+//! removes the least recently used of them (`mr_core::trim_kept`).
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
 //! `module_path!()`, each name a `pub` `#[inline]` function there; `#[inline]` lets the build
@@ -43,8 +44,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Bind, Built, Cache, Combine, Domain, DynNode, Group, Invalid, Io, Kept, Need,
-    Out, Plan, Reach, Read, Write, kept_limit,
+    Access, ApiDecl, ApiFacts, Backend, Bind, Built, Cache, Combine, Domain, DynNode, Group, Invalid, Io, Kept,
+    KeptBuild, Need, Out, Plan, Reach, Read, Write, kept_limit, trim_kept,
 };
 
 struct Scalar;
@@ -114,6 +115,34 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         };
     }
     Ok(())
+}
+
+/// What the build of function `f` of node `n` is of, as the list of kept builds says: it and
+/// the writers computed in it, each with its element function, and the machines it is made
+/// for.
+fn described(plan: &Plan, n: usize, f: usize) -> String {
+    let mut all = vec![(n, f)];
+    let mut next = 0;
+    while let Some(&(n, f)) = all.get(next) {
+        next += 1;
+        for (input, slot) in plan.nodes[n].bound.iter().enumerate() {
+            if let Some(slot) = slot
+                && plan.inline.contains(&(n, f, input))
+                && !all.contains(&plan.writer[slot])
+            {
+                all.push(plan.writer[slot]);
+            }
+        }
+    }
+    let named: Vec<String> = all
+        .iter()
+        .map(|&(n, f)| {
+            let code = element(plan, n, f).unwrap_or_default();
+            format!("{} ({})", plan.name(n, f), code.trim_start_matches(':'))
+        })
+        .collect();
+    let made_for = if plan.for_machine { "this machine" } else { "any machine" };
+    format!("{}, for {made_for}", named.join(" + "))
 }
 
 /// Rust source of the build of function `f` of node `n`, and what its bindings are bound to.
@@ -431,27 +460,59 @@ fn touch(lib: &Path) {
     let _ = std::fs::File::options().append(true).open(lib).and_then(|f| f.set_modified(SystemTime::now()));
 }
 
-/// Removes the least recently used builds under `root`, none of those in `keep`, until the
-/// rest take at most `limit` bytes. A file that cannot be removed stays.
-fn trim(root: &Path, limit: u64, keep: &[&Path]) {
-    let mut all = cached(root);
-    let mut total: u64 = all.iter().map(|c| c.bytes).sum();
-    all.sort_by_key(|c| c.used);
-    for c in all {
-        if total <= limit {
-            break;
-        }
-        if !keep.contains(&c.path.as_path()) && std::fs::remove_file(&c.path).is_ok() {
-            total -= c.bytes;
-        }
-    }
+/// The builds this process has loaded, by key, each with its file in the cache.
+static LOADED: Mutex<Option<HashMap<u64, (Entry, PathBuf)>>> = Mutex::new(None);
+
+/// The start of a build's file name; its key follows.
+const FILE_PREFIX: &str = "mr_built_";
+
+/// The key by which the build at `lib` is listed and removed.
+fn listed_key(lib: &Path) -> String {
+    let stem = lib.file_stem().unwrap_or_default().to_string_lossy();
+    stem.strip_prefix(FILE_PREFIX).unwrap_or(&stem).to_string()
 }
 
-/// The builds kept next to this process's library of parts.
+/// The file beside the build at `lib` saying what it is of.
+fn of_file(lib: &Path) -> PathBuf {
+    lib.with_extension("of")
+}
+
+/// The directory of the builds kept next to this process's library of parts.
+fn kept_root() -> Result<PathBuf, String> {
+    Ok(builds_root(&one("libmr_parts.")?.path))
+}
+
+/// The builds kept there.
 fn kept() -> Result<Kept, String> {
-    let at = builds_root(&one("libmr_parts.")?.path);
-    let all = cached(&at);
-    Ok(Kept { builds: all.len(), bytes: all.iter().map(|c| c.bytes).sum(), at })
+    let at = kept_root()?;
+    let builds = cached(&at)
+        .into_iter()
+        .map(|c| KeptBuild {
+            key: listed_key(&c.path),
+            of: std::fs::read_to_string(of_file(&c.path)).unwrap_or_else(|_| "not recorded".into()),
+            bytes: c.bytes,
+            used: c.used,
+        })
+        .collect();
+    Ok(Kept { at, builds })
+}
+
+/// Removes the build of `key`, unless this process has loaded it.
+fn remove(key: &str) -> Result<(), String> {
+    let at = kept_root()?;
+    // Held while removing, so the file is not loaded meanwhile.
+    let loaded = LOADED.lock().unwrap();
+    let build = cached(&at)
+        .into_iter()
+        .filter(|c| listed_key(&c.path) == key)
+        .min_by_key(|c| c.used)
+        .ok_or(format!("no build of key {key} is kept in {}", at.display()))?;
+    if loaded.iter().flatten().any(|(_, (_, lib))| *lib == build.path) {
+        return Err(format!("{} stays: this process has loaded it", build.path.display()));
+    }
+    std::fs::remove_file(&build.path).map_err(|e| format!("{}: {e}", build.path.display()))?;
+    let _ = std::fs::remove_file(of_file(&build.path));
+    Ok(())
 }
 
 /// Removes the cache with all it holds. A build being made in it at the same time fails,
@@ -501,10 +562,9 @@ fn load(lib: &Path, key: u64) -> Result<Entry, String> {
 /// they depend on ([`Toolchain::key`], and [`machine`] for a build for this one); the key is
 /// built into the library and checked when it is loaded, so a cached file that is not the
 /// build asked for (another key under its name, a broken file) is never used: it is
-/// compiled again in its place.
-fn build_and_load(text: &str, for_machine: bool) -> Result<(Entry, Origin), String> {
-    /// The builds this process has loaded, by key, each with its file in the cache.
-    static LOADED: Mutex<Option<HashMap<u64, (Entry, PathBuf)>>> = Mutex::new(None);
+/// compiled again in its place. A compiled one is recorded as being of `of`, and all APIs'
+/// kept builds (`caches`) are then trimmed to the limit.
+fn build_and_load(text: &str, for_machine: bool, of: &str, caches: &[Cache]) -> Result<(Entry, Origin), String> {
     let t = toolchain()?;
     let mut h = DefaultHasher::new();
     t.key.hash(&mut h);
@@ -525,7 +585,7 @@ fn build_and_load(text: &str, for_machine: bool) -> Result<(Entry, Origin), Stri
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     static PRUNED: std::sync::Once = std::sync::Once::new();
     PRUNED.call_once(|| prune(&root, &dir));
-    let lib = dir.join(format!("mr_built_{key:016x}.so"));
+    let lib = dir.join(format!("{FILE_PREFIX}{key:016x}.so"));
     let why = {
         // Held from loading to recording it, so no build added meanwhile removes the file.
         let mut loaded = LOADED.lock().unwrap();
@@ -540,19 +600,23 @@ fn build_and_load(text: &str, for_machine: bool) -> Result<(Entry, Origin), Stri
     };
     let limit = kept_limit()?;
     let made = compile(t, text, for_machine, &dir, key)?;
-    let mut loaded = LOADED.lock().unwrap();
-    let loaded = loaded.get_or_insert_default();
-    // Loaded before it takes its place, so a build in the cache is one that loads.
-    let entry = load(&made, key).and_then(|entry| {
-        std::fs::rename(&made, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
-        Ok(entry)
-    });
-    let entry = entry.inspect_err(|_| {
-        let _ = std::fs::remove_file(&made);
-    })?;
-    loaded.insert(key, (entry, lib.clone()));
-    let keep: Vec<&Path> = loaded.values().map(|(_, p)| p.as_path()).collect();
-    trim(&root, limit, &keep);
+    let entry = {
+        let mut loaded = LOADED.lock().unwrap();
+        // Loaded before it takes its place, so a build in the cache is one that loads.
+        let entry = load(&made, key).and_then(|entry| {
+            // Only for the listing: one that cannot be written is shown as not recorded.
+            let _ = std::fs::write(of_file(&lib), of);
+            std::fs::rename(&made, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+            Ok(entry)
+        });
+        let entry = entry.inspect_err(|_| {
+            let _ = std::fs::remove_file(&made);
+        })?;
+        loaded.get_or_insert_default().insert(key, (entry, lib.clone()));
+        entry
+    };
+    // With the lock released: removing a build takes it.
+    trim_kept(caches, limit);
     Ok((entry, Origin::Compiled(lib, why)))
 }
 
@@ -622,7 +686,8 @@ impl Backend for Scalar {
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         let fail = |reason: String| Invalid { at: plan.name(n, f), reason };
         let (text, binds) = source(plan, n, f).map_err(fail)?;
-        let (entry, origin) = build_and_load(&text, plan.for_machine).map_err(fail)?;
+        let (entry, origin) =
+            build_and_load(&text, plan.for_machine, &described(plan, n, f), &plan.caches).map_err(fail)?;
         Ok((Box::new(Loaded(entry, origin)), binds))
     }
     fn build_note(&self, built: &Built) -> String {
@@ -662,6 +727,6 @@ pub fn api() -> ApiDecl {
             }]
         },
         open: |_| Ok(Box::new(Scalar)),
-        cache: Cache::Kept { list: kept, clear },
+        cache: Cache::Kept { list: kept, remove, clear },
     }
 }
