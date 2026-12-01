@@ -3009,7 +3009,7 @@ fn place(
                 errors.push(invalid(
                     plan.name(n, f),
                     format!(
-                        "not yet: {} holds words and allocates while it runs, and no rule covers that yet",
+                        "not yet: {} holds words and allocates while it runs, and no rule covers that yet (lifted with the first such API)",
                         engine.on()
                     ),
                 ));
@@ -3155,6 +3155,17 @@ fn check_declaration(c: &crate::Component) -> Result<(), String> {
                 }
                 _ => {}
             }
+        }
+        if f.domain == Domain::Once
+            && let Some(input) = f.reads.iter().find_map(|r| match *r {
+                Read::Input { input, how: Access::AtOwn } => Some(input),
+                _ => None,
+            })
+        {
+            return Err(format!(
+                "mismatch of facts: `{}` runs once a frame and has no index, but states it reads input `{}` at its own index (it reads the whole of an input: at any index)",
+                f.name, c.inputs[input].name
+            ));
         }
         if let Domain::Items { input } = f.domain
             && !f.reads_input(input)
@@ -3741,7 +3752,7 @@ mod tests {
                 reads: if input {
                     vec![Read::Input {
                         input: 0,
-                        how: Access::AtOwn,
+                        how: Access::AtAny,
                     }]
                 } else {
                     vec![]
@@ -3772,7 +3783,7 @@ mod tests {
     fn sum() -> Component {
         let read = |input| Read::Input {
             input,
-            how: Access::AtOwn,
+            how: Access::AtAny,
         };
         Component {
             doc: "",

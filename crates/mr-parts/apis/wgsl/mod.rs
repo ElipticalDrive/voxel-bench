@@ -60,9 +60,8 @@
 //! not connected). An items function `NAME` is `fn $self.NAME(i: u32, count: u32, area:
 //! vec2<u32>, ...)`: the item's index, the number of items and the width and height of the
 //! grid it scatters into first (0 when none), then the inputs read at its own index (the
-//! item's element). A once function `NAME` is `fn $self.NAME(...)`, run
-//! by one invocation, its own index 0, with only the inputs read at its own index (their
-//! first element). A function writing one value at its own index returns the element of the
+//! item's element). A once function `NAME` is `fn $self.NAME()`, run
+//! by one invocation; it has no index, so it reads its inputs whole (at any index). A function writing one value at its own index returns the element of the
 //! first output it writes so (`-> E`), else nothing; whatever else it writes it writes through
 //! `$bind`, `$put`, `$emit` and `$scatter`. An items function may
 //! instead be given in the raster form, which draws each item on the hardware rasteriser:
@@ -164,7 +163,7 @@ impl Backend for Wgsl {
                 return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
             }
             if decl.writes.iter().any(|w| !matches!(w, Write::Output { how: Out::Scatter(..), .. })) {
-                return Err("not yet in wgsl: a nearest-wins scatter runs its function three times per call, so only other scatters go beside it (state, items emitted or one value at its own index would need its candidates kept from one run)".into());
+                return Err("no implementation in wgsl: its nearest-wins scatter runs the function several times per call, so it writes nothing but scatters".into());
             }
         }
         Ok(())
@@ -852,7 +851,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             call("i, count, sys_grid.zw")
         );
     } else if decl.domain == Domain::Once {
-        // One call: its own index is 0.
+        // One call, with no index of its own; a value it writes is element 0.
         let args = args.strip_prefix(", ").unwrap_or(&args);
         let call = match returned {
             Some(p) => format!("sys_out{p}[0] = n{n}_{name}({args});"),

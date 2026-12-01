@@ -90,7 +90,7 @@ pub fn component() -> Component {
             FnDecl {
                 name: "aim",
                 domain: Domain::Once,
-                reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],

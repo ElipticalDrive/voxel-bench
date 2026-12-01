@@ -17,7 +17,11 @@
 //! items counted on the device: a unique scatter beside state and items emitted beyond the
 //! first room, and a nearest-wins scatter beside a unique one, equal the CPU's over two
 //! frames; values at the function's own index are refused (the form runs per covered pixel),
-//! and state beside a nearest-wins scatter as not yet.
+//! and so is state beside a nearest-wins scatter (which runs the function several times), both
+//! as having no implementation in wgsl.
+//!
+//! A once function stating it reads an input at its own index has no index to read at: refused
+//! as a mismatch of facts, alike on the CPU and the GPU.
 use std::sync::OnceLock;
 
 use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Role, Stored, Value, Write};
@@ -592,6 +596,12 @@ fn drawn_two() -> Component {
     drawn_values(2)
 }
 
+/// A once function stating a read at its own index, which it does not have.
+fn once_own() -> Component {
+    let f = decl("total", Domain::Once, vec![at(0, Access::AtOwn)], vec![out(0, Out::One)]);
+    component(vec![list("v")], vec![list("total")], vec![f], |_| Box::new(Hand), "fn $self.total() {}\n")
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
@@ -614,6 +624,7 @@ fn library() -> mr_core::Library {
         ("drawn_near_state", drawn_near_state),
         ("drawn_one", drawn_one),
         ("drawn_two", drawn_two),
+        ("once_own", once_own),
     ]);
     lib
 }
@@ -860,7 +871,7 @@ fn what_a_drawn_function_cannot_write_is_refused() {
     for (component, says) in [
         ("drawn_one", "no implementation in wgsl: its code is in the raster form"),
         ("drawn_two", "no implementation in wgsl: its code is in the raster form"),
-        ("drawn_near_state", "not yet in wgsl: a nearest-wins scatter"),
+        ("drawn_near_state", "no implementation in wgsl: its nearest-wins scatter runs the function several times"),
     ] {
         let g = Graph::parse(&format!(
             "kernel gpu = gpu\nnode s = seed\nnode d = {component} in gpu\nedge s.a -> d.v\nedge s.size -> d.size\n"
@@ -876,4 +887,21 @@ fn what_a_drawn_function_cannot_write_is_refused() {
         println!("{component}: {}", e[0]);
         assert!(e.len() == 1 && e[0].at == "d.draw" && e[0].reason.starts_with(says), "{component}: {e:?}");
     }
+}
+
+#[test]
+fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
+    let lib = library();
+    let refused = [("", ""), ("kernel gpu = gpu\n", " in gpu")].map(|(kernel, on)| {
+        let g = Graph::parse(&format!("{kernel}node s = seed\nnode d = once_own{on}\nedge s.a -> d.v\n")).unwrap();
+        let e = Program::compile(&g, &lib).err().expect("once_own compiled");
+        println!("{}", e[0]);
+        assert_eq!(e[0].at, "d");
+        assert!(
+            e[0].reason.contains("mismatch of facts: `total` runs once a frame and has no index, but states it reads input `v` at its own index"),
+            "{e:?}"
+        );
+        e[0].reason.clone()
+    });
+    assert_eq!(refused[0], refused[1], "alike in every API");
 }

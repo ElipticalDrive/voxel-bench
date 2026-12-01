@@ -48,7 +48,8 @@ const AIM_WGSL: &str = "
 fn $self.unit(v: vec3<f32>) -> vec3<f32> {
     return v * (1.0 / sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
 }
-fn $self.aim(pose: Pose) {
+fn $self.aim() {
+    let pose = $any.pose(0u);
     let eye = vec3<f32>(pose.x, pose.y, pose.z);
     let forward = $self.unit(vec3<f32>(pose.tx, pose.ty, pose.tz) - eye);
     let right = $self.unit(vec3<f32>(forward.y * 0.0 - forward.z * 1.0, forward.z * 0.0 - forward.x * 0.0, forward.x * 1.0 - forward.y * 0.0));
@@ -76,7 +77,7 @@ pub fn component() -> Component {
             FnDecl {
                 name: "aim",
                 domain: Domain::Once,
-                reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],

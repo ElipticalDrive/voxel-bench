@@ -330,7 +330,8 @@ pub enum Domain {
 /// How a function reads one of its inputs or the node's own state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// At the call's own index (pointwise).
+    /// At the call's own index (pointwise). A once-a-frame function has no index and states
+    /// none.
     AtOwn,
     /// At any index (gather).
     AtAny,

@@ -33,7 +33,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             name: "tiles",
             domain: Domain::Once,
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],

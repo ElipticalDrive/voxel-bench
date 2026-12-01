@@ -402,7 +402,7 @@ fn relay() -> Component {
             domain: Domain::Once,
             reads: vec![Read::Input {
                 input: 0,
-                how: Access::AtOwn,
+                how: Access::AtAny,
             }],
             writes: vec![Write::Output { port: 0, how }],
             pure: true,
