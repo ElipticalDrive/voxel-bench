@@ -11,13 +11,13 @@
 //! frame never holding the producer; on a running program that is refused, saying why. An open edge observed hands out a handle where its node runs in a
 //! native API (else says why): a probe of its type called on it outside the program agrees
 //! with the same probe bound to the edge in the graph. Observing on and off on a running
-//! program keeps its frames (state, late values) going as before. Probes are found by role
+//! program keeps its frames (state, late values) going as before. Probes are found by standing
 //! and type; no part is named.
 use std::fs;
 
 use mr_core::graph::{End, GateSpec};
 use mr_core::compile::Output;
-use mr_core::{Builds, Graph, Invalid, Library, Options, Program, Role, Value};
+use mr_core::{Builds, Graph, Invalid, Library, Options, Program, Standing, Value};
 use mr_parts::Fed;
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -221,7 +221,7 @@ fn late_handle(lib: &Library, g: &Graph, k: usize) -> Option<usize> {
     let mut agreed = 0;
     for (probe_name, make) in &lib.components {
         let probe = make();
-        if probe.role != Role::Probe || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
+        if probe.standing != Standing::Probe || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
             continue;
         }
         // Each other input observed on an edge of its type (never edge `k`).
@@ -305,7 +305,7 @@ fn an_open_edge_is_called_from_outside() {
             }
             for (probe_name, make) in &lib.components {
                 let probe = make();
-                if probe.role != Role::Probe || !probe.inputs.iter().any(|p| p.ty == ty) {
+                if probe.standing != Standing::Probe || !probe.inputs.iter().any(|p| p.ty == ty) {
                     continue;
                 }
                 // The probe bound to the edge's source, its other inputs to sources of their

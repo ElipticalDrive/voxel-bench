@@ -18,7 +18,7 @@
 //! some of its stored outputs, unread ones first.
 
 use crate::{
-    Component, Failure, Library, Mode, Need, Out, Program, Role, Write,
+    Component, Failure, Library, Mode, Need, Out, Program, Standing, Write,
     check::{components, edge, node, placements, regions, staying},
     graph::{End, Graph, INPUT_PORT, InputSpec},
 };
@@ -166,7 +166,7 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
                 let inside = regions(&parts[made[k].part].1, &made[k].modes, i);
                 // A generator with nothing to read, of a stored value the input takes anywhere:
                 // an input node instead, which the caller feeds such values ([`Feeds`]).
-                if c.role == Role::Generator && c.inputs.is_empty() && c.outputs[o].stored.is_some() && inside.is_empty() {
+                if c.standing == Standing::Generator && c.inputs.is_empty() && c.outputs[o].stored.is_some() && inside.is_empty() {
                     let name = format!("i{}", g.inputs.len());
                     g.inputs.push(InputSpec { name: name.clone(), ty: crate::input::type_name(lib, &c.outputs[o]), fields: vec![] });
                     let mut e = edge((&name, INPUT_PORT), (&format!("n{k}"), parts[made[k].part].1.inputs[i].name));
@@ -284,7 +284,7 @@ impl Feeds {
             let gives = |c: &Component| c.outputs.iter().find(|o| o.ty == port.ty).map(|o| o.name);
             let (name, c, out) = parts
                 .iter()
-                .find_map(|(n, c)| (c.role == Role::Generator && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
+                .find_map(|(n, c)| (c.standing == Standing::Generator && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
                 .ok_or(format!("no generator gives `{}`", i.ty))?;
             let mut made = Graph::default();
             made.nodes.push(node("g", name, c, None, None, seed as u32));

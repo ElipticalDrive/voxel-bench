@@ -90,7 +90,7 @@ pub fn component() -> Component {
         }],
         new: |k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() }),
         code: vec![],
-        role: mr_core::Role::Technique,
+        standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
     }
 }

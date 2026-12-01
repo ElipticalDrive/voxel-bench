@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use mr_core::check::{Sampling, check, reference_of};
 use mr_core::fuzz::{self, Fuzz, Limit, Replayed, first_seed};
 use mr_core::guard::{Records, failures};
-use mr_core::{Component, Domain, DynNode, KnobDecl, Knobs, Library, Role};
+use mr_core::{Component, Domain, DynNode, KnobDecl, Knobs, Library, Standing};
 use mr_parts::planted::Dropping;
 
 /// Tests share the planted technique.
@@ -34,7 +34,7 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
         .find_map(|(name, make)| {
             let c = make();
             let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
-            if c.role != Role::Technique || reference_of(lib, &c).is_none() || !c.functions.iter().all(native) {
+            if c.standing != Standing::Technique || reference_of(lib, &c).is_none() || !c.functions.iter().all(native) {
                 return None;
             }
             let f = c.functions.iter().position(|f| matches!(f.domain, Domain::Once) && f.writes_state() && f.writes.len() == 1)?;

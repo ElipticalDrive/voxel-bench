@@ -47,7 +47,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { white: k.get("white") }),
         code: vec![],
-        role: mr_core::Role::Reference,
+        standing: mr_core::Standing::Reference,
         known: known::answers,
     }
 }

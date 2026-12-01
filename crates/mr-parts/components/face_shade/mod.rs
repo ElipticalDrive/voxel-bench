@@ -137,7 +137,7 @@ pub fn component() -> Component {
             ("wgsl", WGSL),
             ("scalar", concat!("$with lighting\n", module_path!(), "::lit::{colour}\n$else\n", module_path!(), "::{colour}\n$end")),
         ],
-        role: mr_core::Role::Technique,
+        standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
     }
 }

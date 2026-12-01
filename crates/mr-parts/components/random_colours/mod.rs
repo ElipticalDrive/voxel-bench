@@ -49,7 +49,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { seed: k.get("seed") as u32 }),
         code: vec![],
-        role: mr_core::Role::Generator,
+        standing: mr_core::Standing::Generator,
         known: mr_core::known::none,
     }
 }

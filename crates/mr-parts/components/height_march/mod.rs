@@ -207,7 +207,7 @@ pub fn component() -> Component {
         }],
         new: |_| Box::new(Node),
         code: vec![("wgsl", WGSL)],
-        role: mr_core::Role::Technique,
+        standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
     }
 }

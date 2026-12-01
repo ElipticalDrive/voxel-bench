@@ -62,7 +62,7 @@ use std::{
 };
 
 use crate::{
-    Component, Domain, DynNode, FnDecl, Io, Library, Port, Role, Stored,
+    Component, Domain, DynNode, FnDecl, Io, Library, Port, Standing, Stored,
     compile::{EdgeShown, Failure, Invalid, Options, Program, panic_text},
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
@@ -339,7 +339,7 @@ impl Arrival {
             functions,
             new: made_by_the_system,
             code: vec![],
-            role: Role::Technique,
+            standing: Standing::Technique,
             known: crate::known::none,
         }
     }

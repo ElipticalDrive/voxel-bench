@@ -57,7 +57,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { size: (k.get("size") as u32).max(1) }),
         code: vec![],
-        role: mr_core::Role::Reference,
+        standing: mr_core::Standing::Reference,
         known: answers,
     }
 }

@@ -22,7 +22,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Role, Stored, Write,
+    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Standing, Stored, Write,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -40,7 +40,7 @@ impl Default for Sampling {
     }
 }
 
-/// The element of a contract's output ([`Role::Contract`]): one value probed, 0 where it keeps
+/// The element of a contract's output ([`Standing::Contract`]): one value probed, 0 where it keeps
 /// its edge type's contract, else the code of the breach, which the edge type's test states.
 /// Its measure has one kind, a breach, whatever the code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,12 +324,12 @@ pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
 }
 
 /// The reference of `c`'s type, if the library has one. A source (no inputs) has nothing to be
-/// compared with: its type's reference is a [`Role::Contract`] taking its outputs as its
+/// compared with: its type's reference is a [`Standing::Contract`] taking its outputs as its
 /// inputs; it is never compared with another's output.
 pub fn reference_of(lib: &Library, c: &Component) -> Option<&'static str> {
     let parts = components(lib);
-    let same = parts.iter().find(|(_, r)| matches!(r.role, Role::Reference | Role::Contract) && kind(r) == kind(c));
-    let contract = || parts.iter().find(|(_, r)| r.role == Role::Contract && c.inputs.is_empty() && sorted(&r.inputs) == sorted(&c.outputs));
+    let same = parts.iter().find(|(_, r)| matches!(r.standing, Standing::Reference | Standing::Contract) && kind(r) == kind(c));
+    let contract = || parts.iter().find(|(_, r)| r.standing == Standing::Contract && c.inputs.is_empty() && sorted(&r.inputs) == sorted(&c.outputs));
     same.or_else(contract).map(|(n, _)| *n)
 }
 
@@ -339,7 +339,7 @@ pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'stati
     let mut scores = vec![];
     let mut uncovered = vec![];
     for (name, c) in components(lib) {
-        if c.role != Role::Technique {
+        if c.standing != Standing::Technique {
             continue;
         }
         if reference_of(lib, &c).is_some() {
@@ -449,9 +449,9 @@ fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, inside: &[Region], p
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut per: Vec<Vec<Way>> = vec![];
-    for role in [Role::Generator, Role::Reference, Role::Technique] {
+    for standing in [Standing::Generator, Standing::Reference, Standing::Technique] {
         for (name, c) in parts {
-            if c.role != role {
+            if c.standing != standing {
                 continue;
             }
             let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
@@ -565,7 +565,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         let ro = r.outputs[rk].name;
         // A probe of the type: one input of it; its other inputs fed by providers.
-        let probe = components(lib).into_iter().find(|(_, p)| p.role == Role::Probe && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1);
+        let probe = components(lib).into_iter().find(|(_, p)| p.standing == Standing::Probe && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1);
         if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
             base.outputs.push((format!("{}~reference", port.name), End { node: "r".into(), port: ro.into() }));

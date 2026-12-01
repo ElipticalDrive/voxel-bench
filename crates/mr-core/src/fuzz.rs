@@ -36,7 +36,7 @@ pub fn checked(lib: &Library) -> Vec<&'static str> {
         .iter()
         .filter(|(_, make)| {
             let c = make();
-            c.role == crate::Role::Technique && reference_of(lib, &c).is_some()
+            c.standing == crate::Standing::Technique && reference_of(lib, &c).is_some()
         })
         .map(|(n, _)| *n)
         .collect()

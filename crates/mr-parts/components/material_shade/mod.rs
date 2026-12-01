@@ -69,7 +69,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { lit: k.with(lights::LIGHTING.name) }),
         code: vec![],
-        role: mr_core::Role::Reference,
+        standing: mr_core::Standing::Reference,
         known: known::answers,
     }
 }

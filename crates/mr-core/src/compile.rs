@@ -4105,7 +4105,7 @@ fn empty_node(port: &crate::Port, empty: crate::Empty, lib: &Library) -> crate::
         }],
         new: made_by_the_system,
         code: empty.code.to_vec(),
-        role: crate::Role::Technique,
+        standing: crate::Standing::Technique,
         known: crate::known::none,
     }
 }
@@ -5131,7 +5131,7 @@ mod tests {
             }],
             new: |_| Box::new(Num(0)),
             code: vec![],
-            role: crate::Role::Technique,
+            standing: crate::Standing::Technique,
             known: crate::known::none,
         }
     }
@@ -5172,7 +5172,7 @@ mod tests {
             }],
             new: |_| Box::new(Sum),
             code: vec![],
-            role: crate::Role::Technique,
+            standing: crate::Standing::Technique,
             known: crate::known::none,
         }
     }
@@ -5243,7 +5243,7 @@ mod tests {
             }],
             new: |_| Box::new(Halve),
             code: vec![],
-            role: crate::Role::Technique,
+            standing: crate::Standing::Technique,
             known: crate::known::none,
         }
     }
@@ -5292,7 +5292,7 @@ mod tests {
             }],
             new,
             code: vec![],
-            role: crate::Role::Technique,
+            standing: crate::Standing::Technique,
             known: crate::known::none,
         }
     }

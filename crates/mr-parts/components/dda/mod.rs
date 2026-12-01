@@ -263,7 +263,7 @@ pub fn component() -> Component {
             (true, true) => Box::new(Node::<true, true>),
         },
         code: vec![("wgsl", WGSL)],
-        role: mr_core::Role::Technique,
+        standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
     }
 }

@@ -78,7 +78,7 @@ pub fn component() -> Component {
             Box::new(n)
         },
         code: vec![("wgsl", PINHOLE_WGSL)],
-        role: mr_core::Role::Generator,
+        standing: mr_core::Standing::Generator,
         known: mr_core::known::none,
     }
 }

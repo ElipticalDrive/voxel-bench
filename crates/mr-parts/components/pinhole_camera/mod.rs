@@ -101,7 +101,7 @@ pub fn component() -> Component {
         ],
         new,
         code: vec![("wgsl", CODE.as_str())],
-        role: mr_core::Role::Technique,
+        standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
     }
 }

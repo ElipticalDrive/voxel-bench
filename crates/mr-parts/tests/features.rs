@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
     Access, ApiDecl, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, Group,
-    Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Role, Stored, Value, Write,
+    Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Standing, Stored, Value, Write,
 };
 use mr_parts::{Fed, pipeline::Checked};
 
@@ -75,7 +75,7 @@ fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: f
         functions,
         new,
         code: vec![],
-        role: Role::Technique,
+        standing: Standing::Technique,
         known: mr_core::known::none,
     }
 }

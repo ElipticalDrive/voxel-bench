@@ -55,7 +55,7 @@ pub fn component() -> Component {
         }],
         new: |_| Box::new(Node::default()),
         code: vec![],
-        role: mr_core::Role::Reference,
+        standing: mr_core::Standing::Reference,
         known: known::answers,
     }
 }

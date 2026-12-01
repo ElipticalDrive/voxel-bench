@@ -34,7 +34,7 @@ use mr_core::graph::GateSpec;
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, Library, Options, Out, Port, Program, Read,
-    Role, Write, gate,
+    Standing, Write, gate,
 };
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -513,7 +513,7 @@ fn pass() -> Component {
         }],
         new: |_| Box::new(Pass),
         code: vec![],
-        role: Role::Technique,
+        standing: Standing::Technique,
         known: mr_core::known::none,
     }
 }

@@ -5,14 +5,14 @@
 //! slowed build is caught likewise; two runs further apart than one run's own spread but not
 //! than the spread between runs are the same; fewer runs than the least are unsettled; an entry of an unknown measure survives a read and a
 //! write; another machine's or circumstance's entries are not compared. Records are made in the
-//! test, never written to disk. Names no component: the technique is found by its role.
+//! test, never written to disk. Names no component: the technique is found by its standing.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 use mr_core::compile::{BuildCost, BuildWhen};
 use mr_core::requested::{Circumstance, Clock, Pacer};
 use mr_core::speed::{self, Entry, Record, Under, Verdict, What};
-use mr_core::{Component, DynNode, Graph, Io, Knobs, Library, Options, Program, Role};
+use mr_core::{Component, DynNode, Graph, Io, Knobs, Library, Options, Program, Standing};
 use mr_parts::Fed;
 
 const GRAPH: &str = "spine.graph";
@@ -102,7 +102,7 @@ fn planted() -> (&'static str, Library) {
             let (name, make) = lib.components.iter().find(|(c, _)| *c == n.component)?;
             let c = make();
             let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
-            (c.role == Role::Technique && c.functions.iter().all(native)).then_some(*name)
+            (c.standing == Standing::Technique && c.functions.iter().all(native)).then_some(*name)
         })
         .expect("a technique in the graph");
     *PLANTED.lock().unwrap() = Some((name, lib.component(name).unwrap().new));

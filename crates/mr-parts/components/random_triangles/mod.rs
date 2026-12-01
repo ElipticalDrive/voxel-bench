@@ -78,7 +78,7 @@ pub fn component() -> Component {
         }],
         new: |k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, frame: 0 }),
         code: vec![],
-        role: mr_core::Role::Generator,
+        standing: mr_core::Standing::Generator,
         known: mr_core::known::none,
     }
 }

@@ -665,7 +665,7 @@ pub struct Component {
     pub code: Vec<(&'static str, &'static str)>,
     /// What the checks of components use it for, beyond rendering (every component may be
     /// used in any graph).
-    pub role: Role,
+    pub standing: Standing,
     /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
     /// through them; others give [`crate::known::none`].
     pub known: fn() -> Vec<crate::known::Known>,
@@ -676,7 +676,7 @@ pub struct Component {
 /// component with a reference of its type, on inputs generators make, open outputs turned into
 /// stored values by probes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
+pub enum Standing {
     /// A technique: checked against its type's reference.
     Technique,
     /// Its type's reference: written for clarity, trusted through its known answers

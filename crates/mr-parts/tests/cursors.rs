@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
     Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Calls, Component, Cursor, CursorValue, Domain, DynNode, Extent,
-    FnDecl, FnGiven, Given, Graph, Group, Invalid, Io, Library, Options, Out, Plan, Port, Read, Role, Stored, TypeFn,
+    FnDecl, FnGiven, Given, Graph, Group, Invalid, Io, Library, Options, Out, Plan, Port, Read, Standing, Stored, TypeFn,
     Value, Write,
 };
 use mr_parts::{image::Image, planted};
@@ -96,7 +96,7 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core:
         functions: vec![f],
         new,
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
-        role: Role::Technique,
+        standing: Standing::Technique,
         known: mr_core::known::none,
     }
 }
@@ -595,7 +595,7 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
     let storages: Vec<(&str, bool)> = lib
         .components
         .iter()
-        .filter(|(_, make)| make().role == Role::Technique)
+        .filter(|(_, make)| make().standing == Standing::Technique)
         .filter(|(c, _)| {
             let mut g = spine.clone();
             g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();

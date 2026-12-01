@@ -106,7 +106,7 @@ pub fn component() -> Component {
         ],
         new,
         code: vec![],
-        role: mr_core::Role::Reference,
+        standing: mr_core::Standing::Reference,
         known: known::answers,
     }
 }
