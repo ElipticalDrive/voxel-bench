@@ -35,9 +35,10 @@
 //! takes such edges; the edge report says which it changed and which it could not, and why.
 //!
 //! An edge carrying open functions is gated like any other: what crosses is the state they
-//! run over, the words of their node and of every node they call (the same sequence an
-//! asynchronous edge hands between programs), and the far side makes those nodes again, their
-//! open functions only, over the words that arrived, which its readers then call. Lost pieces
+//! run over, the words of their node and of every node they call, then the stored words of
+//! each value they read, once (the same sequence an asynchronous edge hands between programs),
+//! and the far side makes those nodes again, their open functions only, over the words that
+//! arrived, each value given to them as it crossed, which its readers then call. Lost pieces
 //! leave zeros in those words as in any others. Not yet: a gate on an edge carrying a type with
 //! no stored form.
 use std::{

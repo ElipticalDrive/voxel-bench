@@ -48,11 +48,12 @@
 //! and every node they call, at any depth): the producer hands on those nodes' state words as
 //! they stand when its run ends ([`Program::closure_words`]), and the reading program makes
 //! the same nodes again from the library, their open functions only, giving them the words
-//! that arrived at the start of each run; with none, the empty value of the type. The words
-//! are the same however they travel, so a gate can carry them as any stored value.
+//! that arrived at the start of each run; with none, the empty value of the type. A stored
+//! value those functions read is part of that state: its stored words follow the nodes', once
+//! however many of them read it, and the reading program gives it to them as it arrived. The
+//! words are the same however they travel, so a gate can carry them as any stored value.
 //!
-//! Not yet: open functions handed on that read a stored value, or call ones carried late or
-//! asynchronously; the nodes made again follow a knob changed on the producer's node only when
+//! Not yet: open functions handed on that call ones carried late or asynchronously; the nodes made again follow a knob changed on the producer's node only when
 //! the program is compiled anew.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -213,7 +214,7 @@ impl Gives {
     pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
         self.sources.iter().flat_map(|(_, gifts, _)| gifts).filter_map(|g| match g {
             Gift::Stored(name) => Some(name),
-            Gift::Open(_) => None,
+            Gift::Open(..) => None,
         })
     }
 
@@ -526,22 +527,41 @@ type Given = (String, Vec<Gift>, Vec<Reader>);
 /// What a source hands on for one output read asynchronously: the stored form of one of its
 /// program's outputs (by name; an observed edge's: the observation's), or, for open functions,
 /// the state words of the nodes they are made over (the source and every node they call, in
-/// [`Called`] order, by id; see [`Program::closure_words`]).
+/// [`Called`] order, by id), then the stored words of the values they read (node id, input;
+/// see [`Program::closure_words`]).
 #[derive(Clone)]
 pub(crate) enum Gift {
     Stored(String),
-    Open(Vec<String>),
+    Open(Vec<String>, Vec<(String, usize)>),
 }
 
 /// A node of those open functions handed between programs are made over, as the program
 /// reading them makes it again ([`closure`]): its id where it runs, its component and knobs,
-/// and per input it calls, the node (index among them) and output called.
+/// per input it calls, the node (index among them) and output called, and per input holding a
+/// stored value its open functions read, which value (numbered over all the nodes, each value
+/// once: [`values`]).
 #[derive(Clone)]
 pub(crate) struct Called {
     pub(crate) id: String,
     pub(crate) component: String,
     pub(crate) knobs: Vec<(String, f64)>,
     pub(crate) calls: Vec<(usize, usize, usize)>,
+    pub(crate) reads: Vec<(usize, usize)>,
+}
+
+/// The stored values the open functions made over `called` read, each once, as the node (id)
+/// and input that read it first: whose words cross after the nodes'.
+pub(crate) fn values(called: &[Called]) -> Vec<(String, usize)> {
+    let mut out: Vec<Option<(String, usize)>> = vec![];
+    for c in called {
+        for &(input, v) in &c.reads {
+            if out.len() <= v {
+                out.resize(v + 1, None);
+            }
+            out[v].get_or_insert_with(|| (c.id.clone(), input));
+        }
+    }
+    out.into_iter().map(|v| v.expect("every value numbered is read")).collect()
 }
 
 /// Where a reading program takes the state words of open functions that arrived: the value
@@ -573,12 +593,14 @@ fn closure(
     f: usize,
 ) -> Result<Vec<Called>, String> {
     let mut called = vec![];
-    visit(graph, component, at, gates, f, &mut called, &mut HashMap::new())?;
+    visit(graph, component, at, gates, f, &mut called, &mut HashMap::new(), &mut vec![])?;
     Ok(called)
 }
 
 /// Adds node `n` and every node its open functions call to `called` (once each, `index`:
-/// per node, its place there); returns its place.
+/// per node, its place there; `read`: per stored value read so far, the output it comes
+/// from, or `None` for one read past a gate); returns its place.
+#[allow(clippy::too_many_arguments)]
 fn visit(
     graph: &Graph,
     component: &dyn Fn(&NodeSpec) -> Option<Component>,
@@ -587,6 +609,7 @@ fn visit(
     n: usize,
     called: &mut Vec<Called>,
     index: &mut HashMap<usize, usize>,
+    read: &mut Vec<Option<End>>,
 ) -> Result<usize, String> {
     if let Some(&k) = index.get(&n) {
         return Ok(k);
@@ -596,11 +619,14 @@ fn visit(
         // The nodes made again across the gate, over what crossed it.
         let into = graph.edges.iter().find(|e| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
         let source = at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
-        let first = called.len();
+        let (first, before) = (called.len(), read.len());
         let made = closure(graph, component, at, gates, source)?;
+        // Values read past the gate are given there by nodes of their own: each its own.
+        read.extend(std::iter::repeat_n(None, values(&made).len()));
         called.extend(made.into_iter().map(|c| Called {
             id: crate::gate::across(&c.id, &spec.id),
             calls: c.calls.iter().map(|&(i, k, o)| (i, first + k, o)).collect(),
+            reads: c.reads.iter().map(|&(i, v)| (i, before + v)).collect(),
             ..c
         }));
         index.insert(n, first);
@@ -609,19 +635,32 @@ fn visit(
     let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
     let k = called.len();
     index.insert(n, k);
-    called.push(Called { id: spec.id.clone(), component: spec.component.clone(), knobs: spec.knobs.clone(), calls: vec![] });
+    called.push(Called { id: spec.id.clone(), component: spec.component.clone(), knobs: spec.knobs.clone(), calls: vec![], reads: vec![] });
     let mut calls: Vec<(usize, usize, usize)> = vec![];
+    let mut reads: Vec<(usize, usize)> = vec![];
     for g in decl.functions.iter().filter(|g| g.domain == Domain::Open) {
         for r in &g.reads {
             let crate::Read::Input { input, how } = *r else { continue };
             let name = decl.inputs[input].name;
-            if how != crate::Access::Calls {
-                return Err(format!(
-                    "not yet: open functions handed between programs reading a stored value ({}.{name})",
-                    spec.id
-                ));
-            }
             let Some(e) = graph.edges.iter().find(|e| e.to.node == spec.id && e.to.port == name) else { continue };
+            if how != crate::Access::Calls {
+                // A stored value: its words cross beside the nodes', once however many read it.
+                let port = &decl.inputs[input];
+                if port.stored.is_none() {
+                    return Err(format!(
+                        "not yet: open functions handed between programs reading {}, which has no stored form ({}.{name})",
+                        port.ty_name, spec.id
+                    ));
+                }
+                if !reads.iter().any(|r| r.0 == input) {
+                    let v = read.iter().position(|r| r.as_ref() == Some(&e.from)).unwrap_or_else(|| {
+                        read.push(Some(e.from.clone()));
+                        read.len() - 1
+                    });
+                    reads.push((input, v));
+                }
+                continue;
+            }
             if e.asynchronous || e.late {
                 return Err(format!(
                     "not yet: open functions handed between programs calling ones carried late or asynchronously ({} -> {})",
@@ -639,13 +678,14 @@ fn visit(
             };
             let callee = component(&graph.nodes[callee_node]).ok_or(format!("no component `{}`", graph.nodes[callee_node].component))?;
             let port = callee.outputs.iter().position(|o| o.name == e.from.port).ok_or(format!("no output `{}`", e.from.port))?;
-            let to = visit(graph, component, at, gates, p, called, index)?;
+            let to = visit(graph, component, at, gates, p, called, index, read)?;
             if !calls.iter().any(|c| c.0 == input) {
                 calls.push((input, to, port));
             }
         }
     }
     called[k].calls = calls;
+    called[k].reads = reads;
     Ok(k)
 }
 
@@ -656,7 +696,7 @@ fn gifts(ports: &[Port], closures: &[Option<Vec<Called>>], name: impl Fn(&str) -
         .iter()
         .zip(closures)
         .map(|(p, c)| match c {
-            Some(c) => Gift::Open(c.iter().map(|n| n.id.clone()).collect()),
+            Some(c) => Gift::Open(c.iter().map(|n| n.id.clone()).collect(), values(c)),
             None => Gift::Stored(name(p.name)),
         })
         .collect()
@@ -1249,7 +1289,7 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
                                     .find(|o| o.name == *name)
                                     .map(|o| (o.words.clone(), o.extent))
                                     .expect("every asynchronous output is stored")),
-                                Gift::Open(ids) => program.closure_words(ids).map(|w| (w, None)),
+                                Gift::Open(ids, values) => program.closure_words(ids, values).map(|w| (w, None)),
                             })
                             .collect()
                     })

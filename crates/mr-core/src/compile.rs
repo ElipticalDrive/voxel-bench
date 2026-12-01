@@ -1217,7 +1217,7 @@ impl Program {
             errors.extend(missing_inputs(n));
         }
         let (crossings, crossed_own, crossed_root) =
-            crossed_shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, gates, arrivals, &mut late_open)
+            crossed_shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, gates, arrivals, &mut late_open, lib)
                 .unwrap_or_else(|e| {
                     errors.extend(e);
                     Default::default()
@@ -1404,8 +1404,16 @@ impl Program {
         let mut given_after: Vec<(Call, Call)> = vec![];
         for c in &crossings {
             given_after.push(((c.gate, 0), plan.writer[&c.source]));
-            for &s in &c.shadows {
+            for &s in c.shadows.iter().chain(&c.carried) {
                 given_after.extend((0..plan.nodes[s].decl.functions.len()).map(|f| ((s, f), (c.gate, 0))));
+            }
+            // The stored values read cross as they are this frame (a late one: as it was).
+            for &(m, i) in &c.values {
+                if let Some(slot) = plan.nodes[m].bound[i].filter(|s| !plan.late.contains_key(s))
+                    && let Some(&w) = plan.writer.get(&slot)
+                {
+                    given_after.push(((c.gate, 0), w));
+                }
             }
         }
         let (mut schedule, blocks) = order(&plan.nodes, &plan.writer, &plan.late, &iterated, &given_after)?;
@@ -2031,7 +2039,7 @@ impl Program {
         }
         gives.give(|g| match g {
             asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
-            asynchronous::Gift::Open(ids) => (self.closure_state(ids), None),
+            asynchronous::Gift::Open(ids, values) => (self.closure_state(ids, values), None),
         });
         self.gives = Some((gives, given));
     }
@@ -2248,6 +2256,10 @@ impl Program {
                 self.slots[root] = Slot { native: Some((empty.native)()), ..Slot::default() };
             }
             self.give_states(&shadows, states.as_deref());
+            if let Some(states) = &states {
+                let carried = self.arriving[k].carried.clone();
+                self.give_carried(&carried, states, shadows.len());
+            }
         }
     }
 
@@ -2289,9 +2301,8 @@ impl Program {
     /// open functions it carries are made over, as they stand now, cross it, and the nodes made
     /// again past it take what arrived.
     fn cross_closure(&mut self, k: usize, f: usize, e: usize) {
-        let (gate, closure, shadows) =
-            (self.crossings[k].gate, self.crossings[k].closure.clone(), self.crossings[k].shadows.clone());
-        let words = self.closure_of(&closure);
+        let Crossed { gate, closure, shadows, values, carried, .. } = self.crossings[k].clone();
+        let words = self.closure_of(&closure, &values);
         self.inside = Some(gate);
         self.dynamic[gate].take_words(vec![words]);
         self.inside = None;
@@ -2301,25 +2312,39 @@ impl Program {
         let states = decode_states(&arrived);
         self.inside = None;
         self.give_states(&shadows, Some(&states));
+        self.give_carried(&carried, &states, shadows.len());
     }
 
-    /// The state words of nodes `ids`, as they stand after a run, in one sequence the program
+    /// Gives each of `carried` ([`Carried`]) its value's words, the entries of `states` after
+    /// the first `after` (the nodes'); one lost or missing: no words.
+    fn give_carried(&mut self, carried: &[usize], states: &[Vec<Vec<u32>>], after: usize) {
+        for (j, &c) in carried.iter().enumerate() {
+            let words = states.get(after + j).and_then(|s| s.first()).cloned().unwrap_or_default();
+            self.dynamic[c].take_words(vec![words]);
+        }
+    }
+
+    /// The state words of nodes `ids`, as they stand after a run, then the stored words of the
+    /// values `values` their open functions read (node id, input), in one sequence the program
     /// reading them takes apart ([`decode_states`]): how open functions over them cross to
     /// another program.
-    pub(crate) fn closure_words(&mut self, ids: &[String]) -> Result<Vec<u32>, Failure> {
-        self.contained(|p| p.closure_state(ids))
+    pub(crate) fn closure_words(&mut self, ids: &[String], values: &[(String, usize)]) -> Result<Vec<u32>, Failure> {
+        self.contained(|p| p.closure_state(ids, values))
     }
 
-    fn closure_state(&mut self, ids: &[String]) -> Vec<u32> {
-        let nodes: Vec<usize> =
-            ids.iter().map(|id| self.plan.nodes.iter().position(|n| n.id == *id).expect("a node of the program")).collect();
-        self.closure_of(&nodes)
+    fn closure_state(&mut self, ids: &[String], values: &[(String, usize)]) -> Vec<u32> {
+        let at = |id: &str| self.plan.nodes.iter().position(|n| n.id == id).expect("a node of the program");
+        let nodes: Vec<usize> = ids.iter().map(|id| at(id)).collect();
+        let values: Vec<(usize, usize)> = values.iter().map(|(id, i)| (at(id), *i)).collect();
+        self.closure_of(&nodes, &values)
     }
 
     /// The state words of `nodes` as one sequence ([`Program::closure_words`]); a node made
-    /// again for open functions that crossed or arrived: the words it was given.
-    fn closure_of(&mut self, nodes: &[usize]) -> Vec<u32> {
-        let mut out = vec![nodes.len() as u32];
+    /// again for open functions that crossed or arrived: the words it was given. After them,
+    /// each as one more entry of one binding, the stored words of the values the inputs
+    /// `values` (node, input) read this run.
+    fn closure_of(&mut self, nodes: &[usize], values: &[(usize, usize)]) -> Vec<u32> {
+        let mut out = vec![(nodes.len() + values.len()) as u32];
         for &m in nodes {
             let words = match self.states[m].owner {
                 _ if self.given.contains_key(&m) => self.given[&m].clone(),
@@ -2340,6 +2365,12 @@ impl Program {
                 out.push(w.len() as u32);
                 out.extend(w);
             }
+        }
+        for &(m, i) in values {
+            let slot = self.plan.nodes[m].bound[i].expect("a value read is bound");
+            let words = self.words_of(slot);
+            out.extend([1, words.len() as u32]);
+            out.extend(words);
         }
         out
     }
@@ -3762,13 +3793,16 @@ struct Arriving {
     root: usize,
     /// The nodes made again, in the order their words arrive.
     shadows: Vec<usize>,
+    /// The nodes giving the stored values their open functions read ([`Carried`]), in the
+    /// order their words arrive after the nodes'.
+    carried: Vec<usize>,
     /// Each of their functions with its index among its component's own, by which the node
     /// object is called.
     own: Vec<(Call, usize)>,
 }
 
 /// The state words of several nodes ([`Program::closure_words`]) taken apart: per node, its
-/// bindings' contents.
+/// bindings' contents; then per stored value read, one binding of its words.
 fn decode_states(words: &[u32]) -> Vec<Vec<Vec<u32>>> {
     let mut at = 0;
     let mut next = |n: usize| {
@@ -3795,7 +3829,8 @@ fn decode_states(words: &[u32]) -> Vec<Vec<Vec<u32>>> {
 /// the same component and knobs, open functions only, each calling the next as there), their
 /// state given at each run's start from the words that arrived ([`Program::carry_arrived`]);
 /// every input bound to the output bound to the first one's instead, with the empty value of
-/// the type for a run in which none arrived ([`Plan::empty`]).
+/// the type for a run in which none arrived ([`Plan::empty`]). A stored value they read
+/// arrives beside their words and is given by a node of its own ([`Carried`]).
 #[allow(clippy::too_many_arguments)]
 fn arrived_shadows(
     nodes: &mut Vec<Node>,
@@ -3854,6 +3889,20 @@ fn arrived_shadows(
                     nodes[first + i].bound[input] = Some(slot);
                 }
             }
+            // Each stored value read, given by a node of its own to every input reading it.
+            let mut carried: Vec<usize> = vec![];
+            for (v, (id, input)) in asynchronous::values(&called).into_iter().enumerate() {
+                let i = called.iter().position(|c| c.id == id).expect("a node made again");
+                let port = nodes[first + i].decl.inputs[input].clone();
+                let id = format!("{id}.{} as it arrived", port.name);
+                carried.push(carried_node(nodes, exec, dynamic, slot_count, id, port, n, lib));
+                debug_assert_eq!(carried.len(), v + 1);
+            }
+            for (i, c) in called.iter().enumerate() {
+                for &(input, v) in &c.reads {
+                    nodes[first + i].bound[input] = Some(nodes[carried[v]].slots[0]);
+                }
+            }
             let root = nodes[first].slots[port_of(&nodes[n], &nodes[first], port)];
             let from = nodes[n].slots[port];
             for node in nodes.iter_mut() {
@@ -3874,7 +3923,7 @@ fn arrived_shadows(
             *slot_count += 1;
             exec.push(exec[n].clone());
             dynamic.push(Box::new(NotCalled));
-            arriving.push(Arriving { tap, root, shadows: (first..first + called.len()).collect(), own });
+            arriving.push(Arriving { tap, root, shadows: (first..first + called.len()).collect(), carried, own });
         }
     }
     if errors.is_empty() { Ok(arriving) } else { Err(errors) }
@@ -3891,13 +3940,19 @@ struct Crossed {
     closure: Vec<usize>,
     /// The nodes made again on the far side, in the same order.
     shadows: Vec<usize>,
+    /// The stored values their open functions read, each once: (node, input) on the near side,
+    /// their words crossing after the nodes'.
+    values: Vec<(usize, usize)>,
+    /// The nodes giving each of them on the far side ([`Carried`]), in the same order.
+    carried: Vec<usize>,
 }
 
 /// Per gate carrying open functions ([`gate::Gate::open`]): the nodes those functions are
 /// made over (their node, then every node they call, at any depth), made again past the gate
 /// ([`gate::across`]: the same component and knobs, open functions only, each calling the next
 /// as there), their state given whenever the gate has carried their words
-/// ([`Program::cross_closure`]); every input bound to the gate, in this frame or late
+/// ([`Program::cross_closure`]); a stored value they read crosses beside those words, each
+/// once, and is given on the far side by a node of its own ([`Carried`]); every input bound to the gate, in this frame or late
 /// (`late_open`), bound to the first one's output instead. Returns the gates, the functions of
 /// the nodes made again with their index among their component's own, and per gate the node
 /// and output its readers call now.
@@ -3910,6 +3965,7 @@ fn crossed_shadows(
     gates: &[gate::Gate],
     arrivals: &[Arrival],
     late_open: &mut [((usize, usize), (usize, usize))],
+    lib: &Library,
 ) -> Result<(Vec<Crossed>, HashMap<Call, usize>, HashMap<usize, (usize, usize)>), Vec<Invalid>> {
     let arrived = |nodes: &[Node], n: usize| arrivals.iter().any(|a| a.node == nodes[n].id);
     let mut pending: Vec<usize> = (0..nodes.len())
@@ -3926,9 +3982,12 @@ fn crossed_shadows(
                 pending.remove(k);
                 continue;
             };
-            // The nodes they are made over, or why not yet, or `None`: wait.
-            let walk = || -> Result<Option<Vec<usize>>, String> {
+            // The nodes they are made over and the stored values they read (node, input), or
+            // why not yet, or `None`: wait.
+            #[allow(clippy::type_complexity)]
+            let walk = || -> Result<Option<(Vec<usize>, Vec<(usize, usize)>)>, String> {
                 let mut list = vec![output_of(nodes, source).expect("an output's slot").0];
+                let mut values: Vec<(usize, usize)> = vec![];
                 let mut i = 0;
                 while i < list.len() {
                     let m = list[i];
@@ -3937,10 +3996,17 @@ fn crossed_shadows(
                             let Read::Input { input, how } = *r else { continue };
                             let name = nodes[m].decl.inputs[input].name;
                             if how != Access::Calls {
-                                return Err(format!(
-                                    "not yet: open functions carried across a gate reading a stored value ({}.{name})",
-                                    nodes[m].id
-                                ));
+                                let port = &nodes[m].decl.inputs[input];
+                                if nodes[m].bound[input].is_some() && port.stored.is_none() {
+                                    return Err(format!(
+                                        "not yet: open functions carried across a gate reading {}, which has no stored form ({}.{name})",
+                                        port.ty_name, nodes[m].id
+                                    ));
+                                }
+                                if nodes[m].bound[input].is_some() && !values.contains(&(m, input)) {
+                                    values.push((m, input));
+                                }
+                                continue;
                             }
                             let late = || {
                                 format!(
@@ -3966,10 +4032,10 @@ fn crossed_shadows(
                     }
                     i += 1;
                 }
-                Ok(Some(list))
+                Ok(Some((list, values)))
             };
-            let list = match walk() {
-                Ok(Some(list)) => list,
+            let (list, reads) = match walk() {
+                Ok(Some(found)) => found,
                 Ok(None) => {
                     k += 1;
                     continue;
@@ -4016,6 +4082,24 @@ fn crossed_shadows(
                     nodes[first + i].bound[input] = Some(nodes[first + k].slots[port]);
                 }
             }
+            // Each stored value read crosses once (the same slot read by several inputs), given
+            // past the gate by a node of its own to every input reading it there.
+            let (mut values, mut carried): (Vec<(usize, usize)>, Vec<usize>) = (vec![], vec![]);
+            for (m, input) in reads {
+                let bound = nodes[m].bound[input];
+                let k = match values.iter().position(|&(a, b)| bound != Some(usize::MAX) && nodes[a].bound[b] == bound) {
+                    Some(k) => k,
+                    None => {
+                        let port = nodes[m].decl.inputs[input].clone();
+                        let id = gate::across(&format!("{}.{}", nodes[m].id, port.name), &nodes[g].id);
+                        carried.push(carried_node(nodes, exec, dynamic, slot_count, id, port, g, lib));
+                        values.push((m, input));
+                        values.len() - 1
+                    }
+                };
+                let i = list.iter().position(|&x| x == m).expect("in the closure");
+                nodes[first + i].bound[input] = Some(nodes[carried[k]].slots[0]);
+            }
             let port = nodes[list[0]].slots.iter().position(|&x| x == source).expect("its output");
             let (from, root) = (nodes[g].slots[0], nodes[first].slots[port]);
             for node in nodes.iter_mut() {
@@ -4027,7 +4111,7 @@ fn crossed_shadows(
                 l.1 = (first, port);
             }
             root_of.insert(g, (first, port));
-            crossed.push(Crossed { gate: g, source, closure: list.clone(), shadows: (first..first + list.len()).collect() });
+            crossed.push(Crossed { gate: g, source, closure: list.clone(), shadows: (first..first + list.len()).collect(), values, carried });
         }
         if pending.len() == before {
             for &g in &pending {
@@ -4065,6 +4149,73 @@ impl DynNode for NotCalled {
 
 fn made_by_the_system(_: &Knobs) -> Box<dyn DynNode> {
     Box::new(NotCalled)
+}
+
+/// A stored value open functions read, given where they are made again over words that
+/// crossed or arrived: the words given last, in its type's stored form (whole elements of it;
+/// none: the value of no words).
+struct Carried {
+    port: crate::Port,
+    words: Vec<u32>,
+}
+
+impl DynNode for Carried {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let stored = self.port.stored.expect("a carried value is stored");
+        let whole = self.words.len() - self.words.len() % stored.words.max(1);
+        io.outputs[0] = Some((stored.download)(&self.words[..whole], None));
+    }
+
+    fn takes_words(&self) -> bool {
+        true
+    }
+
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.words.clone()]
+    }
+
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.words = words.into_iter().next().unwrap_or_default();
+    }
+}
+
+/// Makes the node giving a stored value that crossed or arrived ([`Carried`]) as node `id`, of
+/// the type of `port`, run where node `beside` runs (the gate or arriving node, any native
+/// API); returns it. Its one function, once a run, writes the value whole.
+#[allow(clippy::too_many_arguments)]
+fn carried_node(
+    nodes: &mut Vec<Node>,
+    exec: &mut Vec<Vec<usize>>,
+    dynamic: &mut Vec<Box<dyn DynNode>>,
+    slot_count: &mut usize,
+    id: String,
+    port: crate::Port,
+    beside: usize,
+    lib: &Library,
+) -> usize {
+    let decl = crate::Component {
+        doc: "Gives a stored value open functions read, as it crossed or arrived.",
+        inputs: vec![],
+        outputs: vec![crate::Port { need: Need::Always, asynchronous: false, within: vec![], ..port.clone() }],
+        knobs: vec![],
+        functions: vec![crate::FnDecl {
+            name: "give",
+            domain: Domain::Once,
+            reads: vec![],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
+            apis: lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+        }],
+        new: made_by_the_system,
+        code: vec![],
+        standing: crate::Standing::Technique,
+        known: crate::known::none,
+    };
+    dynamic.push(Box::new(Carried { port, words: vec![] }));
+    exec.push(exec[beside].clone());
+    nodes.push(Node { id, decl, knobs: Knobs::default(), bound: vec![], slots: vec![*slot_count] });
+    *slot_count += 1;
+    nodes.len() - 1
 }
 
 /// The system's node of the empty value of the type of `port` (stated as `empty`): one open

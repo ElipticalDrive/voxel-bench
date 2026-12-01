@@ -14,8 +14,12 @@
 //! over the state of the source and of the node they call as the producer's run ended, made
 //! again in the reading program (natively and compiled into a reader on the GPU), the empty
 //! value in a frame with none; the same values with the asynchronous edge gated (latency 0
-//! and 5 ms), the called edge gated, or both. No input of the library takes open functions
-//! asynchronously.
+//! and 5 ms), the called edge gated, or both. Planted open functions reading a stored value
+//! (also calling others): the value crosses beside the nodes' words and what arrives gives
+//! what the producer's run gave, natively and on the GPU, asynchronously, gated, with the
+//! value's own edge gated, the value read by two nodes; through a gate in the reader's frame
+//! (latency 0 and 2 ms) each frame gives the ungated value; every piece lost, the frame runs or
+//! fails contained. No input of the library takes open functions asynchronously.
 //!
 //! A producer takes asynchronous edges as the frame does: with a planted node `relay` between
 //! the world source and its reader (taking what the reader takes, giving what the source gives),
@@ -1490,12 +1494,12 @@ fn open_functions_cross_as_the_state_of_the_nodes_they_are_made_over() {
     // made its own nodes: what they give comes from the words alone.
     // The reader natively, then on the GPU (the open functions compiled into it, their nodes'
     // state uploaded there).
-    arrive_counted(text, "");
+    arrive_counted(text, "", 101);
 }
 
 /// `text` (the planted counting sources read asynchronously by `t`) run with the reader
-/// natively, then on the GPU: the first five values arrived are k + 100 k for the k-th.
-fn arrive_counted(text: &str, how: &str) {
+/// natively, then on the GPU: the first five values arrived are `per` k for the k-th.
+fn arrive_counted(text: &str, how: &str, per: u32) {
     for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
         let Some(p) = compile(&Graph::parse(&graph).unwrap(), &opened(true)) else {
             eprintln!("SKIPPED: {on}");
@@ -1512,7 +1516,7 @@ fn arrive_counted(text: &str, how: &str) {
                 v => got.push(v),
             }
         }
-        assert_eq!(got, (1..=5).map(|k| 101 * k).collect::<Vec<u32>>(), "{how}{on}");
+        assert_eq!(got, (1..=5).map(|k| per * k).collect::<Vec<u32>>(), "{how}{on}");
         println!("{how}{on}: arrived {got:?}, {empty} frames empty");
     }
 }
@@ -1528,6 +1532,130 @@ fn open_functions_crossing_gates_arrive_as_ungated() {
         ("edge b.f -> g.b gate latency=2\nedge g.f -> t.f async gate\n", "both edges gated, "),
         ("edge b.f -> g.b gate\nedge g.f -> t.f async\n", "the called edge gated, "),
     ] {
-        arrive_counted(&format!("{nodes}{edges}"), how);
+        arrive_counted(&format!("{nodes}{edges}"), how, 101);
+    }
+}
+
+/// Gives [1], [2], [3], ... one a run.
+struct Count(u32);
+
+impl DynNode for Count {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        io.put(0, vec![self.0]);
+    }
+}
+
+/// A planted node whose open functions read a stored value: they add the first number of
+/// `n` and what the open functions of `b` give for 0.
+struct Reads;
+
+impl DynNode for Reads {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (called, n) = (io.input::<Opened>(0).clone(), io.input::<Vec<u32>>(1).first().copied().unwrap_or(0));
+        io.put::<Opened>(0, std::sync::Arc::new(move |x: u32| x + n + called(0)));
+    }
+}
+
+const READS_CODE: &str = "fn $self.f.f(x: u32) -> u32 { return x + $any.n(0u) + $b.f(0u); }\n";
+
+/// The planted counting parts ([`opened`], with an empty value) and `count` (numbers counting
+/// runs) and `reads` (open functions reading a stored value, [`Reads`]), also in the API
+/// holding words.
+fn reading() -> Library {
+    let mut lib = opened(true);
+    let count = || once(vec![], words_numbers("out"), vec![], |_| Box::new(Count(0)));
+    lib.components.push(("count", count));
+    let reads = || {
+        let port = opened_parts(true)[0].outputs[0].clone();
+        let both: Vec<&'static str> =
+            library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).chain([words_api()]).collect();
+        Component {
+            doc: "A planted node.",
+            inputs: vec![Port { name: "b", ..port.clone() }, words_numbers("n")],
+            outputs: vec![port],
+            knobs: vec![],
+            functions: vec![FnDecl {
+                name: "f",
+                domain: Domain::Open,
+                reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
+                writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                pure: true,
+                apis: both,
+            }],
+            new: |_| Box::new(Reads),
+            code: vec![(words_api(), READS_CODE)],
+            standing: Standing::Technique,
+            known: mr_core::known::none,
+        }
+    };
+    lib.components.push(("reads", reads));
+    lib
+}
+
+/// `text` run as [`arrive_counted`] does, over the library with the reading parts.
+fn arrive_reading(text: &str, how: &str, per: u32) {
+    for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
+        let Some(p) = compile(&Graph::parse(&graph).unwrap(), &reading()) else {
+            eprintln!("SKIPPED: {on}");
+            continue;
+        };
+        let mut p = p.unwrap_or_else(|e| panic!("{how}{on}: {e:?}"));
+        let start = Instant::now();
+        let (mut got, mut empty) = (vec![], 0);
+        while got.len() < 5 {
+            assert!(start.elapsed() < Duration::from_secs(30), "{how}{on}: arrived {got:?}");
+            let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{how}{on}: {f}"));
+            match out.iter().find(|o| o.0 == "t").expect("an output").1[0] {
+                0 => empty += 1,
+                v => got.push(v),
+            }
+        }
+        assert_eq!(got, (1..=5).map(|k| per * k).collect::<Vec<u32>>(), "{how}{on}");
+        println!("{how}{on}: arrived {got:?}, {empty} frames empty");
+    }
+}
+
+#[test]
+fn open_functions_reading_a_stored_value_carry_it_across() {
+    // The producer's run k: `c` gives [k], `b` counts 100 k; the open functions of `a` read
+    // both, so what arrives gives k + 100 k: the stored value crossed beside the nodes' words.
+    let nodes = "node b = base\nnode c = count\nnode a = reads\nnode t = take\noutput t = t.out\nedge b.f -> a.b\n";
+    for (edges, how) in [
+        ("edge c.out -> a.n\nedge a.f -> t.f async\n", "asynchronous, "),
+        ("edge c.out -> a.n\nedge a.f -> t.f async gate latency=2\n", "asynchronous and gated at 2 ms, "),
+        ("edge c.out -> a.n gate\nedge a.f -> t.f async\n", "the value's edge gated, "),
+    ] {
+        arrive_reading(&format!("{nodes}{edges}"), how, 101);
+    }
+    // Read by two nodes of the closure (crossing once): k + (k + 100 k).
+    let two = "node b = base\nnode c = count\nnode a = reads\nnode d = reads\nnode t = take\noutput t = t.out\n\
+               edge b.f -> a.b\nedge a.f -> d.b\nedge c.out -> a.n\nedge c.out -> d.n\nedge d.f -> t.f async\n";
+    arrive_reading(two, "read twice, ", 102);
+    // Through a gate in the reader's own frame (latency 0 and 2 ms): frame k gives k + 100 k.
+    let framed = "node b = base\nnode c = count\nnode a = reads\nnode t = take\noutput t = t.out\nedge b.f -> a.b\nedge c.out -> a.n\n";
+    for latency in [0, 2] {
+        let text = format!("{framed}edge a.f -> t.f gate latency={latency}\n");
+        for (graph, on) in [(text.clone(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
+            let Some(p) = compile(&Graph::parse(&graph).unwrap(), &reading()) else {
+                eprintln!("SKIPPED: {on}");
+                continue;
+            };
+            let mut p = p.unwrap_or_else(|e| panic!("gated at {latency} ms {on}: {e:?}"));
+            let got: Vec<u32> = (0..5)
+                .map(|_| frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}")).iter().find(|o| o.0 == "t").unwrap().1[0])
+                .collect();
+            assert_eq!(got, (1..=5).map(|k| 101 * k).collect::<Vec<u32>>(), "gated at {latency} ms {on}");
+        }
+    }
+    // Every piece lost: the frame runs or fails contained, in the frame and asynchronously.
+    for edge in ["edge a.f -> t.f gate loss=1\n", "edge a.f -> t.f async gate loss=1\n"] {
+        let mut p = compile(&Graph::parse(&format!("{framed}{edge}")).unwrap(), &reading()).unwrap().unwrap();
+        for _ in 0..5 {
+            if let Err(f) = frame_stored(&mut p, SCREEN) {
+                println!("{edge} failed, contained: {f}");
+                break;
+            }
+        }
     }
 }

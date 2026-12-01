@@ -64,6 +64,7 @@ const LIFTED: &[&str] = &[
     "which has no stored form (to hand it between threads)",
     "an asynchronous edge carrying open functions",
     "a gate on an edge carrying an open value",
+    "reading a stored value",
 ];
 
 /// What a reason is: `Ok(lasting reason)`, `Err(Some(gap))` for a stated gap, `Err(None)` for
