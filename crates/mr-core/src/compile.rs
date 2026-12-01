@@ -2767,7 +2767,7 @@ fn place(
                 errors.push(invalid(
                     plan.name(n, f),
                     format!(
-                        "called in {}, its node's state lives in {}, and the node cannot take its words back",
+                        "not yet: called in {}, its node's state lives in {}, and the node cannot take its words back",
                         engine.on(),
                         engines[owner].on()
                     ),

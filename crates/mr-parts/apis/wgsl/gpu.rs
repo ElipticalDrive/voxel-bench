@@ -290,7 +290,7 @@ impl Gpu {
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(e.to_string());
         }
-        Ok(Pipeline { pipeline, layout, bindings: bindings.to_vec() })
+        Ok(Pipeline { pipeline, layout, bindings: bindings.to_vec(), least: least_sizes(src, bindings.len()) })
     }
 
     /// The system words and workgroups (buffers of 4 and 3 words) of an items run over as many
@@ -305,15 +305,17 @@ impl Gpu {
             });
         let (sys, groups) = (self.output(4), self.output(3));
         let room = self.upload(&[room.min(u32::MAX as usize) as u32, screen[0], screen[1]]);
-        self.dispatch(p, &[count, &sys, &groups, &room], Groups::Fixed([1, 1]));
+        self.dispatch(p, &[count, &sys, &groups, &room], &[], Groups::Fixed([1, 1]));
         (sys, groups)
     }
 
-    /// Runs `p` over `groups` workgroups with `buffers` bound in order.
-    pub fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], groups: Groups) {
+    /// Runs `p` over `groups` workgroups with `buffers` bound in order, each holding as many
+    /// words as `words` says (where it says nothing, its whole size).
+    pub fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], groups: Groups) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let structures = self.structures(&mut enc, p, buffers);
-        let group = self.group(p, buffers, &structures);
+        let structures = self.structures(&mut enc, p, buffers, words);
+        let stand_ins = self.stand_ins(&mut enc, p, buffers);
+        let group = self.group(p, buffers, &stand_ins, &structures);
         let (Kind::Compute(pipeline) | Kind::Raster(pipeline, _)) = &p.pipeline;
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
@@ -324,16 +326,18 @@ impl Gpu {
                 Groups::Indirect(b) => pass.dispatch_workgroups_indirect(b, 0),
             }
         }
+        self.restore(&mut enc, p, buffers, &stand_ins);
         self.queue.submit([enc.finish()]);
     }
 
     /// Draws `instances` instances of six vertices with render pipeline `p` over a frame of
-    /// `screen` pixels, `buffers` bound in order.
-    pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], instances: Instances, screen: [u32; 2]) {
+    /// `screen` pixels, `buffers` bound in order, holding `words` as [`Gpu::dispatch`]'s.
+    pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], instances: Instances, screen: [u32; 2]) {
         let Kind::Raster(_, pipeline) = &p.pipeline else { unreachable!("a raster pipeline") };
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let structures = self.structures(&mut enc, p, buffers);
-        let group = self.group(p, buffers, &structures);
+        let structures = self.structures(&mut enc, p, buffers, words);
+        let stand_ins = self.stand_ins(&mut enc, p, buffers);
+        let group = self.group(p, buffers, &stand_ins, &structures);
         let mut target = self.target.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if target.as_ref().is_none_or(|(size, _)| *size != screen) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -366,6 +370,7 @@ impl Gpu {
                 Instances::Indirect(b) => pass.draw_indirect(b, 0),
             }
         }
+        self.restore(&mut enc, p, buffers, &stand_ins);
         self.queue.submit([enc.finish()]);
     }
 }
@@ -373,32 +378,66 @@ impl Gpu {
 impl Gpu {
     /// The bind group of `p` with `buffers` bound in order, a structure in place of each
     /// buffer of boxes.
-    fn group(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], structures: &[Option<wgpu::Tlas>]) -> wgpu::BindGroup {
+    fn group(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], stand_ins: &[Option<wgpu::Buffer>], structures: &[Option<wgpu::Tlas>]) -> wgpu::BindGroup {
         let entries: Vec<_> = buffers
             .iter()
             .zip(structures)
             .enumerate()
             .map(|(i, (b, s))| wgpu::BindGroupEntry {
                 binding: i as u32,
-                resource: match s {
-                    Some(s) => s.as_binding(),
-                    None => b.as_entire_binding(),
+                resource: match (s, &stand_ins[i]) {
+                    (Some(s), _) => s.as_binding(),
+                    (None, Some(stand_in)) => stand_in.as_entire_binding(),
+                    (None, None) => b.as_entire_binding(),
                 },
             })
             .collect();
         self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.layout, entries: &entries })
     }
 
+    /// Per binding of `p`, where its buffer is smaller than the shader declares (an empty
+    /// value is still one word), a stand-in of the size declared, its start a copy of the
+    /// buffer (by `enc`) and the rest zero. Only bound: every count code reads comes from the
+    /// words the system knows a buffer holds, never a buffer's size.
+    fn stand_ins(&self, enc: &mut wgpu::CommandEncoder, p: &Pipeline, buffers: &[&wgpu::Buffer]) -> Vec<Option<wgpu::Buffer>> {
+        buffers
+            .iter()
+            .zip(&p.bindings)
+            .zip(&p.least)
+            .map(|((b, &kind), &least)| {
+                (kind != Binding::Boxes && b.size() < least).then(|| {
+                    let stand_in = self.output(least.div_ceil(4) as usize);
+                    enc.copy_buffer_to_buffer(b, 0, &stand_in, 0, b.size());
+                    stand_in
+                })
+            })
+            .collect()
+    }
+
+    /// Copies what the work wrote into each writable binding's stand-in back into its buffer,
+    /// as far as the buffer goes.
+    fn restore(&self, enc: &mut wgpu::CommandEncoder, p: &Pipeline, buffers: &[&wgpu::Buffer], stand_ins: &[Option<wgpu::Buffer>]) {
+        for ((b, &kind), stand_in) in buffers.iter().zip(&p.bindings).zip(stand_ins) {
+            if let Some(s) = stand_in
+                && kind == Binding::Write
+            {
+                enc.copy_buffer_to_buffer(s, 0, b, 0, b.size());
+            }
+        }
+    }
+
     /// For each binding of boxes of `p`, the acceleration structure over the boxes in its
-    /// buffer, built by `enc` (one bottom level of box primitives, one instance of it on top).
-    fn structures(&self, enc: &mut wgpu::CommandEncoder, p: &Pipeline, buffers: &[&wgpu::Buffer]) -> Vec<Option<wgpu::Tlas>> {
+    /// buffer (as many as the words it holds make), built by `enc` (one bottom level of box
+    /// primitives, one instance of it on top).
+    fn structures(&self, enc: &mut wgpu::CommandEncoder, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>]) -> Vec<Option<wgpu::Tlas>> {
         let mut out = vec![];
-        for (b, &kind) in buffers.iter().zip(&p.bindings) {
+        for (i, (b, &kind)) in buffers.iter().zip(&p.bindings).enumerate() {
             if kind != Binding::Boxes {
                 out.push(None);
                 continue;
             }
-            let count = (b.size() / wgpu::AABB_GEOMETRY_MIN_STRIDE) as u32;
+            let bytes = words.get(i).copied().flatten().map_or(b.size(), |w| 4 * w as u64);
+            let count = (bytes / wgpu::AABB_GEOMETRY_MIN_STRIDE) as u32;
             let flags = wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE;
             let update_mode = wgpu::AccelerationStructureUpdateMode::Build;
             let mut tlas = self.device.create_tlas(&wgpu::CreateTlasDescriptor {
@@ -465,11 +504,20 @@ pub enum Instances<'a> {
 pub struct Held {
     pub buf: wgpu::Buffer,
     staging: Mutex<Option<wgpu::Buffer>>,
+    /// The words it holds, as the system made or copied them (its buffer may be larger: an
+    /// empty value is still one word, a kept buffer is reused for fewer).
+    words: std::sync::atomic::AtomicUsize,
 }
 
 impl Held {
-    pub fn new(buf: wgpu::Buffer) -> Held {
-        Held { buf, staging: Mutex::new(None) }
+    pub fn new(buf: wgpu::Buffer, words: usize) -> Held {
+        Held { buf, staging: Mutex::new(None), words: words.into() }
+    }
+    pub fn words(&self) -> usize {
+        self.words.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub fn set_words(&self, words: usize) {
+        self.words.store(words, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -477,6 +525,48 @@ pub struct Pipeline {
     pipeline: Kind,
     layout: wgpu::BindGroupLayout,
     bindings: Vec<Binding>,
+    /// Per binding, the fewest bytes the shader declares it holds (one element of a runtime
+    /// array, after what comes before it): a smaller buffer is bound through a stand-in.
+    least: Vec<u64>,
+}
+
+/// Per binding of group 0 of the shader `src` (`n` of them), the fewest bytes a buffer bound
+/// there must hold, as its declared type says: a runtime-sized array one element, a structure
+/// ending in one its members before and one element, any other type its size. 0 where the
+/// shader cannot be read (it then fails to build anyway).
+fn least_sizes(src: &str, n: usize) -> Vec<u64> {
+    use naga::{ArraySize, TypeInner};
+    let mut out = vec![0; n];
+    let mut options = naga::front::wgsl::Options::new();
+    options.capabilities = naga::valid::Capabilities::all();
+    let Ok(module) = naga::front::wgsl::Frontend::new_with_options(options).parse(src) else { return out };
+    let mut layouter = naga::proc::Layouter::default();
+    if layouter.update(module.to_ctx()).is_err() {
+        return out;
+    }
+    let least = |ty: naga::Handle<naga::Type>| -> u64 {
+        let runtime = |ty: naga::Handle<naga::Type>| match module.types[ty].inner {
+            TypeInner::Array { size: ArraySize::Dynamic, stride, .. } => Some(stride as u64),
+            _ => None,
+        };
+        match &module.types[ty].inner {
+            TypeInner::Array { size: ArraySize::Dynamic, stride, .. } => *stride as u64,
+            TypeInner::Struct { members, span } => match members.last().and_then(|m| runtime(m.ty).map(|s| m.offset as u64 + s)) {
+                Some(bytes) => bytes,
+                None => *span as u64,
+            },
+            _ => layouter[ty].size as u64,
+        }
+    };
+    for (_, var) in module.global_variables.iter() {
+        if let Some(b) = &var.binding
+            && b.group == 0
+            && (b.binding as usize) < n
+        {
+            out[b.binding as usize] = least(var.ty);
+        }
+    }
+    out
 }
 
 enum Kind {

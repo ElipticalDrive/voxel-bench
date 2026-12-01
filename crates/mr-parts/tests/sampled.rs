@@ -10,7 +10,8 @@
 //! no tolerance asserted; a difference of a kind not counted in steps is a finding. Findings
 //! fail the test with the seed and the graph's text, to be replayed by `MR_SAMPLED_SEED=N`.
 //!
-//! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]); seeds in [`LEFT_OUT`] are left
+//! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]), and the seeds in [`REPLAY`]
+//! always run beside them; seeds in [`LEFT_OUT`] are left
 //! out of the default set, each with its finding written beside it.
 
 use std::collections::BTreeMap;
@@ -23,9 +24,12 @@ use mr_core::{Builds, EdgeHow, Graph, Options, Program, Screen, Stored};
 const SEEDS: u64 = 100;
 
 /// Seeds left out of the default set, each with what it found (never silently).
-const LEFT_OUT: &[(u64, &str)] = &[
-    (44, "refused for a reason the document does not list: an open function called in an API on one device, its node's state living in another API on another, and the node cannot take its words back"),
-    (93, "the same reason as seed 44"),
+const LEFT_OUT: &[(u64, &str)] = &[];
+
+/// Seeds whose graphs once found something, each with what it found: they stay tests.
+const REPLAY: &[(u64, &str)] = &[
+    (153, "a GPU node bound to an empty state buffer smaller than one element the shader declares"),
+    (205, "the same as seed 153, through another world"),
 ];
 
 /// The sizes each valid graph runs at, frames per size.
@@ -181,7 +185,8 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         Ok(s) => vec![s.parse().expect("MR_SAMPLED_SEED is a number")],
         Err(_) => {
             let n = std::env::var("MR_SAMPLED_SEEDS").map_or(SEEDS, |s| s.parse().expect("MR_SAMPLED_SEEDS is a number"));
-            (0..n).filter(|s| !LEFT_OUT.iter().any(|(l, _)| l == s)).collect()
+            let replayed = REPLAY.iter().map(|(s, _)| *s).filter(|s| *s >= n);
+            (0..n).chain(replayed).filter(|s| !LEFT_OUT.iter().any(|(l, _)| l == s)).collect()
         }
     };
     for (seed, why) in LEFT_OUT {

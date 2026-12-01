@@ -12,6 +12,9 @@ mr-core.workspace = true
 libloading.workspace = true
 pollster.workspace = true
 wgpu.workspace = true
+# The shader translator wgpu uses (the workspace's patched copy): the wgsl part reads the least
+# size of each binding its shaders declare.
+naga = { version = "30", features = ["wgsl-in"] }
 
 [lib]
 # A Rust dylib: generated builds link against this same compiled library and are loaded at run time.

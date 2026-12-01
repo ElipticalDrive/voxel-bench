@@ -24,6 +24,9 @@
 //!   WGSL's ray queries (box candidates met by the code, `rayQueryGenerateIntersection`). Built
 //!   before every run of a shader binding it; a device without hardware ray queries refuses
 //!   the shader.
+//! - `$len.K`: the number of words in the node's `K`-th words (as `u32`), as the system knows
+//!   them: never read a count from a binding's size (`arrayLength`), since a buffer may be
+//!   larger than what it holds (an empty value is bound as one element);
 //! - `$knob.NAME`: the knob's value, as a float literal;
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
@@ -113,6 +116,9 @@ struct Shader {
     /// Drawn on the rasteriser (the raster form): the bindings of the covers, four words per
     /// item, which the back end fills (written, then read by the vertex stage).
     raster: Option<[usize; 2]>,
+    /// The binding of the words counts are read from (`sys_lens`), which the back end fills,
+    /// and per word the binding whose elements it counts and their words each.
+    lens: Option<(usize, Vec<(usize, usize)>)>,
 }
 
 /// The bindings of a scatter: the output grid (with its element's words) and, with nearest
@@ -155,7 +161,7 @@ impl Backend for Wgsl {
     }
 
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        let (src, binds, boxes, scatters, pass, raster) = shader(plan, n, f)?;
+        let Assembled { src, binds, boxes, scatters, pass, raster, lens } = shader(plan, n, f)?;
         let bindings: Vec<Binding> = binds
             .iter()
             .enumerate()
@@ -180,7 +186,7 @@ impl Backend for Wgsl {
         let pipeline = pipeline.map_err(|e| {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
         })?;
-        Ok((Box::new(Shader { pipeline, scatters, pass, raster }), binds))
+        Ok((Box::new(Shader { pipeline, scatters, pass, raster, lens }), binds))
     }
 
     fn build_note(&self, _: &Built) -> String {
@@ -226,13 +232,13 @@ impl Backend for Wgsl {
             }
         }
         // Drawn: the covers computed (a buffer of four words per item, the most items the run
-        // can have, room for one at least: a binding of them is never smaller), then one instance per item, as many as the system words' first word says.
+        // can have), then one instance per item, as many as the system words' first word says.
         let covers = shader.raster.map(|_| {
             let most = match calls {
                 Calls::Items(count) | Calls::Counted(_, count) => count,
                 _ => unreachable!("only items functions are drawn"),
             };
-            self.0.output(4 * most.max(1))
+            self.0.output(4 * most)
         });
         let instances = shader.raster.map(|_| match calls {
             Calls::Items(count) => Ok(count as u32),
@@ -247,9 +253,16 @@ impl Backend for Wgsl {
         // buffer cannot be bound both writable and read in one pass).
         let spare = covers.as_ref().map(|_| self.0.output(4));
         let covers_done = std::cell::Cell::new(false);
+        // The words each bound buffer holds, and the counts the code reads made of them.
+        let words: Vec<Option<usize>> = binds.iter().map(|b| b.map(|b| held(b).words())).collect();
+        let lens = shader.lens.as_ref().map(|(_, of)| {
+            let counts: Vec<u32> = of.iter().map(|&(b, each)| (words[b].unwrap_or(0) / each) as u32).collect();
+            self.0.upload(&counts)
+        });
+        let words = &words;
         let go = |refs: Vec<&wgpu::Buffer>| {
             let (Some(n), Some([w, r]), Some(spare)) = (&instances, shader.raster, &spare) else {
-                return self.0.dispatch(&shader.pipeline, &refs, groups(&run_groups));
+                return self.0.dispatch(&shader.pipeline, &refs, words, groups(&run_groups));
             };
             let with = |k: usize| {
                 let mut refs = refs.clone();
@@ -257,16 +270,17 @@ impl Backend for Wgsl {
                 refs
             };
             if !covers_done.replace(true) {
-                self.0.dispatch(&shader.pipeline, &with(r), groups(&run_groups));
+                self.0.dispatch(&shader.pipeline, &with(r), words, groups(&run_groups));
             }
             let size = [screen.w, screen.h];
             match n {
-                Ok(n) => self.0.draw(&shader.pipeline, &with(w), Instances::Fixed(*n), size),
-                Err(args) => self.0.draw(&shader.pipeline, &with(w), Instances::Indirect(args), size),
+                Ok(n) => self.0.draw(&shader.pipeline, &with(w), words, Instances::Fixed(*n), size),
+                Err(args) => self.0.draw(&shader.pipeline, &with(w), words, Instances::Indirect(args), size),
             }
         };
-        let sys_or = |i: usize| match &covers {
-            Some(c) if shader.raster.is_some_and(|r| r.contains(&i)) => c,
+        let sys_or = |i: usize| match (&covers, &lens) {
+            (Some(c), _) if shader.raster.is_some_and(|r| r.contains(&i)) => c,
+            (_, Some(l)) if shader.lens.as_ref().is_some_and(|(at, _)| *at == i) => l,
             _ => &sys,
         };
         if shader.scatters.is_empty() {
@@ -280,7 +294,7 @@ impl Backend for Wgsl {
             let out = buffer(binds[s.out].expect("the grid is bound"));
             self.0.clear(out);
             if let Some(k) = s.nearest {
-                let len = (out.size() / 4) as usize / s.words;
+                let len = held(binds[s.out].expect("the grid is bound")).words() / s.words;
                 fresh.extend(k.map(|k| (k, self.0.output(len))));
             }
         }
@@ -303,14 +317,15 @@ impl Backend for Wgsl {
     }
 
     fn upload(&self, words: &[u32]) -> Buf {
-        Arc::new(Held::new(self.0.upload(words)))
+        Arc::new(Held::new(self.0.upload(words), words.len()))
     }
     fn alloc(&self, words: usize) -> Buf {
-        Arc::new(Held::new(self.0.output(words)))
+        Arc::new(Held::new(self.0.output(words), words))
     }
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         let to = into.unwrap_or_else(|| self.alloc(words));
         self.0.copy(buffer(buf), buffer(&to), words);
+        held(&to).set_words(words);
         to
     }
     fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
@@ -387,8 +402,25 @@ fn own_reads(
 }
 
 /// A shader's source, its bindings, which of them are structures over boxes, where its
-/// scatters' are, the nearest-wins pass number's and, if drawn, its covers' two.
-type Assembled = (String, Vec<Bind>, Vec<usize>, Vec<Scatter>, Option<usize>, Option<[usize; 2]>);
+/// scatters' are, the nearest-wins pass number's, if drawn its covers' two, and the counts
+/// it reads ([`Shader::lens`]).
+struct Assembled {
+    src: String,
+    binds: Vec<Bind>,
+    boxes: Vec<usize>,
+    scatters: Vec<Scatter>,
+    pass: Option<usize>,
+    raster: Option<[usize; 2]>,
+    lens: Option<(usize, Vec<(usize, usize)>)>,
+}
+
+/// The index in `sys_lens` of the count of binding `b`'s elements of `words` words each.
+fn len_of(lens: &mut Vec<(usize, usize)>, b: usize, words: usize) -> usize {
+    lens.iter().position(|&x| x == (b, words)).unwrap_or_else(|| {
+        lens.push((b, words));
+        lens.len() - 1
+    })
+}
 
 /// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
 /// compiled in, around a generated entry over its domain. The entry is made from the
@@ -416,6 +448,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     let mut put_names: Vec<(usize, usize)> = vec![];
     // Every (node, input) whose `$any.PORT` or `$count.PORT` some included code names.
     let mut any_names: Vec<(usize, usize)> = vec![];
+    // The counts code reads: (binding, words per element), each a word of `sys_lens`.
+    let mut lens: Vec<(usize, usize)> = vec![];
     while let Some(m) = todo.pop() {
         if !included.insert(m) {
             continue;
@@ -449,6 +483,17 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     binds.len() - 1
                 });
                 Ok((i.to_string(), false))
+            }
+            "len" => {
+                let k: usize = name
+                    .parse()
+                    .map_err(|_| format!("`$len.{name}` is not a number"))?;
+                let b = Bind::State(m, k);
+                let i = (0..binds.len()).find(|&i| binds[i] == b && !boxes.contains(&i)).unwrap_or_else(|| {
+                    binds.push(b);
+                    binds.len() - 1
+                });
+                Ok((format!("sys_lens[{}]", len_of(&mut lens, i, 1)), false))
             }
             "boxes" => {
                 let k: usize = name
@@ -601,8 +646,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             entry += &format!("@group(0) @binding({l}) var<storage, read> sys_len{l}: u32;\n");
             l
         });
+        let room = len_of(&mut lens, b, nodes[m].decl.inputs[i].stored.expect("placement checked").words);
         entry += &format!(
-            "fn n{m}_count_{i}() -> u32 {{ return min(sys_len{l}, arrayLength(&sys_s{b})); }}\n\
+            "fn n{m}_count_{i}() -> u32 {{ return min(sys_len{l}, sys_lens[{room}]); }}\n\
              fn n{m}_any_{i}(k: u32) -> {element} {{\n\
              \x20   if (k < n{m}_count_{i}()) {{ return sys_s{b}[k]; }}\n\
              \x20   return {element}();\n\
@@ -649,12 +695,13 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             let element = element(&ports[slot]);
             let b = bind(Bind::Emit(slot), &mut binds);
             let c = bind(Bind::Count(slot), &mut binds);
+            let room = len_of(&mut lens, b, ports[slot].stored.expect("placement checked").words);
             entry += &format!(
                 "@group(0) @binding({b}) var<storage, read_write> sys_emit{port}: array<{element}>;\n\
                  @group(0) @binding({c}) var<storage, read_write> sys_count{port}: atomic<u32>;\n\
                  fn n{n}_emit_{port}(e: {element}) {{\n\
                  \x20   let k = atomicAdd(&sys_count{port}, 1u);\n\
-                 \x20   if (k < arrayLength(&sys_emit{port})) {{ sys_emit{port}[k] = e; }}\n\
+                 \x20   if (k < sys_lens[{room}]) {{ sys_emit{port}[k] = e; }}\n\
                  }}\n"
             );
         }
@@ -683,12 +730,13 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let out = bind(Bind::Output(slot), &mut binds);
         let words = ports[slot].stored.expect("placement checked").words;
         entry += &format!("@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{element}>;\n");
+        let size = len_of(&mut lens, out, words);
         if how == Combine::Unique {
             scatters.push(Scatter { out, words, nearest: None });
             let last = if nearest { " && sys_pass == 2u" } else { "" };
             entry += &format!(
                 "fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
-                 \x20   if (index < arrayLength(&sys_grid{port}){last}) {{ sys_grid{port}[index] = e; }}\n\
+                 \x20   if (index < sys_lens[{size}]{last}) {{ sys_grid{port}[index] = e; }}\n\
                  }}\n"
             );
             continue;
@@ -700,7 +748,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             "@group(0) @binding({keys}) var<storage, read_write> sys_keys{port}: array<atomic<u32>>;\n\
              @group(0) @binding({win}) var<storage, read_write> sys_win{port}: array<atomic<u32>>;\n\
              fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
-             \x20   if (index >= arrayLength(&sys_grid{port})) {{ return; }}\n\
+             \x20   if (index >= sys_lens[{size}]) {{ return; }}\n\
              \x20   let key = 0xffffffffu - bitcast<u32>(max(distance, 0.0));\n\
              \x20   if (sys_pass == 0u) {{ atomicMax(&sys_keys{port}[index], key); return; }}\n\
              \x20   if (atomicLoad(&sys_keys{port}[index]) != key) {{ return; }}\n\
@@ -814,6 +862,12 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             call("px, screen")
         );
     }
+    // The counts read, filled by the back end from the words it knows each buffer holds.
+    let lens = (!lens.is_empty()).then(|| {
+        let l = bind(Bind::System, &mut binds);
+        entry += &format!("@group(0) @binding({l}) var<storage, read> sys_lens: array<u32>;\n");
+        (l, lens)
+    });
     let src = format!("{enable}{PRELUDE}{}\n{code}\n{entry}", decls.concat());
-    Ok((src, binds, boxes, scatters, pass, drawn))
+    Ok(Assembled { src, binds, boxes, scatters, pass, raster: drawn, lens })
 }

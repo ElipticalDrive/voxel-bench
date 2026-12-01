@@ -76,7 +76,7 @@ fn $self.include(c: vec3<i32>) {
 }
 fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
     let cell = vec3<i32>(ch.cx, ch.cy, ch.cz);
-    let room = arrayLength(&$self.state);
+    let room = $len.1;
     var s = $self.hash(cell) & (room - 1u);
     var counted = false;
     // At most half the slots are claimed, so a free one comes within `room` probes; a weak
@@ -123,7 +123,7 @@ fn $self.volume.bounds_max() -> vec3<i32> {
 }
 fn $self.volume.material(cell: vec3<i32>) -> u32 {
     if (any(cell < $self.volume.bounds_min()) || any(cell >= $self.volume.bounds_max())) { return 0u; }
-    let room = arrayLength(&$self.state);
+    let room = $len.1;
     var s = $self.hash(cell) & (room - 1u);
     for (var probe = 0u; probe < room; probe++) {
         let st = atomicLoad(&$self.state[s]);
