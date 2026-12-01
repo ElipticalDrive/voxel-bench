@@ -44,8 +44,16 @@
 //! A type with neither an empty value nor a stored form, or open functions whose type states
 //! no empty value, is a type mismatch on an asynchronous edge, as on a late one.
 //!
-//! Not yet: an asynchronous edge carrying open functions (their state handed between
-//! programs).
+//! Open functions cross as the state of the nodes they are made over ([`closure`]: the source
+//! and every node they call, at any depth): the producer hands on those nodes' state words as
+//! they stand when its run ends ([`Program::closure_words`]), and the reading program makes
+//! the same nodes again from the library, their open functions only, giving them the words
+//! that arrived at the start of each run; with none, the empty value of the type. The words
+//! are the same however they travel, so a gate can carry them as any stored value.
+//!
+//! Not yet: open functions handed on that read a stored value, or call ones carried late or
+//! asynchronously; the nodes made again follow a knob changed on the producer's node only when
+//! the program is compiled anew.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -184,8 +192,8 @@ impl Shared {
 /// The frame as the producer of the producers reading it: what its runs give them.
 pub(crate) struct Gives {
     shared: Arc<Shared>,
-    /// Its source nodes read by producers: id, the names its outputs read so have among the
-    /// frame's outputs ([`given_name`]), the producers reading it.
+    /// Its source nodes read by producers: id, what it hands on per output read so (stored:
+    /// the name among the frame's outputs, [`given_name`]), the producers reading it.
     sources: Vec<Given>,
 }
 
@@ -203,17 +211,20 @@ impl Gives {
 
     /// The names of the frame's outputs it gives.
     pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
-        self.sources.iter().flat_map(|(_, names, _)| names)
+        self.sources.iter().flat_map(|(_, gifts, _)| gifts).filter_map(|g| match g {
+            Gift::Stored(name) => Some(name),
+            Gift::Open(_) => None,
+        })
     }
 
-    /// After a frame: per source, the stored form of each output it gives (by name) joins the
-    /// values waiting for each producer reading it; where as many as may wait are waiting, it
-    /// replaces the oldest, counted. The frame never waits.
-    pub(crate) fn give(&self, mut words: impl FnMut(&str) -> Words) {
+    /// After a frame: per source, the words of each output it gives ([`Gift`]) join the values
+    /// waiting for each producer reading it; where as many as may wait are waiting, they
+    /// replace the oldest, counted. The frame never waits.
+    pub(crate) fn give(&self, mut words: impl FnMut(&Gift) -> Words) {
         let values: Vec<Vec<Words>> = self
             .sources
             .iter()
-            .map(|(_, names, _)| names.iter().map(|n| words(n)).collect())
+            .map(|(_, gifts, _)| gifts.iter().map(&mut words).collect())
             .collect();
         let mut line = self.shared.lock();
         for ((node, _, readers), value) in self.sources.iter().zip(values) {
@@ -282,6 +293,9 @@ pub(crate) struct Arrival {
     pub(crate) node: String,
     ports: Vec<Port>,
     outs: Vec<Out>,
+    /// Per output, for open functions, the nodes they are made over: the reading program
+    /// makes them again ([`Arrival::opened`]); the arriving node writes no such output.
+    opened: Vec<Option<Vec<Called>>>,
     shared: Arc<Shared>,
     reader: Reader,
 }
@@ -295,34 +309,52 @@ impl Arrival {
     /// Its declaration: one function, once a frame, writing every output, with no code of
     /// its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
+        let apis: Vec<&'static str> = lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        let writes = |open: bool| -> Vec<Write> {
+            self.outs
+                .iter()
+                .enumerate()
+                .filter(|&(_, &how)| (how == Out::Callable) == open)
+                .map(|(port, &how)| Write::Output { port, how })
+                .collect()
+        };
+        let mut functions = vec![FnDecl {
+            name: "arrive",
+            domain: Domain::Once,
+            reads: vec![],
+            writes: writes(false),
+            pure: false,
+            apis: apis.clone(),
+        }];
+        // Open functions arriving are those of the nodes the reading program makes again
+        // ([`Arrival::opened`]); the arriving node's own stands for them and is never called.
+        if self.outs.contains(&Out::Callable) {
+            functions.push(FnDecl { name: "arrived", domain: Domain::Open, reads: vec![], writes: writes(true), pure: true, apis });
+        }
         Component {
             doc: "Hands on what an asynchronous producer finished.",
             inputs: vec![],
             outputs: self.ports.clone(),
             knobs: vec![],
-            functions: vec![FnDecl {
-                name: "arrive",
-                domain: Domain::Once,
-                reads: vec![],
-                writes: self
-                    .outs
-                    .iter()
-                    .enumerate()
-                    .map(|(port, &how)| Write::Output { port, how })
-                    .collect(),
-                pure: false,
-                apis: lib
-                    .apis
-                    .iter()
-                    .filter(|(_, a)| a.facts.native)
-                    .map(|(n, _)| *n)
-                    .collect(),
-            }],
+            functions,
             new: made_by_the_system,
             code: vec![],
             role: Role::Technique,
             known: crate::known::none,
         }
+    }
+
+    /// Per output carrying open functions: its index, the nodes they are made over, and where
+    /// their state words arrive.
+    pub(crate) fn opened(&self) -> Vec<(usize, Vec<Called>, Tap)> {
+        self.opened
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                let tap = Tap { shared: self.shared.clone(), key: (self.node.clone(), self.reader), at: i };
+                Some((i, c.clone()?, tap))
+            })
+            .collect()
     }
 
     pub(crate) fn receiver(&self) -> Box<dyn DynNode> {
@@ -332,7 +364,8 @@ impl Arrival {
             stored: self
                 .ports
                 .iter()
-                .map(|p| p.stored.expect("checked: stored"))
+                .zip(&self.outs)
+                .map(|(p, &how)| (how != Out::Callable).then(|| p.stored.expect("checked: stored")))
                 .collect(),
             shared: self.shared.clone(),
             extents: vec![],
@@ -343,7 +376,8 @@ impl Arrival {
 struct Receiver {
     node: String,
     reader: Reader,
-    stored: Vec<Stored>,
+    /// Per output, its stored form (none: open functions, handed on to the nodes made again).
+    stored: Vec<Option<Stored>>,
     shared: Arc<Shared>,
     /// The grids the values it handed on last were written over, where they were.
     extents: Vec<Option<[u32; 2]>>,
@@ -362,6 +396,10 @@ impl DynNode for Receiver {
         self.extents.clear();
         for (i, stored) in self.stored.iter().enumerate() {
             let (words, extent) = arrived.as_ref().map_or((&[][..], None), |a| (&a[i].0[..], a[i].1));
+            let Some(stored) = stored else {
+                self.extents.push(None);
+                continue;
+            };
             io.outputs[i] = Some((stored.download)(words, None));
             self.extents.push(extent);
         }
@@ -481,10 +519,110 @@ impl Drop for Producer {
     }
 }
 
-/// A source node read asynchronously as its producer gives it: its id, the names of its
-/// outputs read so among its program's outputs (an observed edge's: the observation's) and
-/// the parts reading it.
-type Given = (String, Vec<String>, Vec<Reader>);
+/// A source node read asynchronously as its producer gives it: its id, what it hands on per
+/// output read so ([`Gift`]) and the parts reading it.
+type Given = (String, Vec<Gift>, Vec<Reader>);
+
+/// What a source hands on for one output read asynchronously: the stored form of one of its
+/// program's outputs (by name; an observed edge's: the observation's), or, for open functions,
+/// the state words of the nodes they are made over (the source and every node they call, in
+/// [`Called`] order, by id; see [`Program::closure_words`]).
+#[derive(Clone)]
+pub(crate) enum Gift {
+    Stored(String),
+    Open(Vec<String>),
+}
+
+/// A node of those open functions handed between programs are made over, as the program
+/// reading them makes it again ([`closure`]): its id where it runs, its component and knobs,
+/// and per input it calls, the node (index among them) and output called.
+#[derive(Clone)]
+pub(crate) struct Called {
+    pub(crate) id: String,
+    pub(crate) component: String,
+    pub(crate) knobs: Vec<(String, f64)>,
+    pub(crate) calls: Vec<(usize, usize, usize)>,
+}
+
+/// Where a reading program takes the state words of open functions that arrived: the value
+/// its part took this run, at one output.
+pub(crate) struct Tap {
+    shared: Arc<Shared>,
+    key: (String, Reader),
+    at: usize,
+}
+
+impl Tap {
+    /// The words that arrived this run, if any did (taken: once a run).
+    pub(crate) fn take(&self) -> Option<Vec<u32>> {
+        let mut line = self.shared.lock();
+        let queue = line.queues.get_mut(&self.key).expect("made with the arriving node");
+        queue.held.as_mut().map(|held| std::mem::take(&mut held[self.at].0))
+    }
+}
+
+/// The nodes the open functions of node `f` of `graph` are made over: `f` first, then every
+/// node they call, at any depth, each once; or why they cannot be handed between programs.
+fn closure(
+    graph: &Graph,
+    component: &dyn Fn(&NodeSpec) -> Option<Component>,
+    at: &dyn Fn(&End) -> Option<usize>,
+    f: usize,
+) -> Result<Vec<Called>, String> {
+    let mut list = vec![f];
+    let mut called = vec![];
+    let mut i = 0;
+    while i < list.len() {
+        let spec = &graph.nodes[list[i]];
+        let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
+        let mut calls: Vec<(usize, usize, usize)> = vec![];
+        for g in decl.functions.iter().filter(|g| g.domain == Domain::Open) {
+            for r in &g.reads {
+                let crate::Read::Input { input, how } = *r else { continue };
+                let name = decl.inputs[input].name;
+                if how != crate::Access::Calls {
+                    return Err(format!(
+                        "not yet: open functions handed between programs reading a stored value ({}.{name})",
+                        spec.id
+                    ));
+                }
+                let Some(e) = graph.edges.iter().find(|e| e.to.node == spec.id && e.to.port == name) else { continue };
+                if e.asynchronous || e.late {
+                    return Err(format!(
+                        "not yet: open functions handed between programs calling ones carried late or asynchronously ({} -> {})",
+                        e.from, e.to
+                    ));
+                }
+                let Some(p) = at(&e.from) else { continue };
+                let callee = component(&graph.nodes[p]).ok_or(format!("no component `{}`", graph.nodes[p].component))?;
+                let port = callee.outputs.iter().position(|o| o.name == e.from.port).ok_or(format!("no output `{}`", e.from.port))?;
+                let k = list.iter().position(|&x| x == p).unwrap_or_else(|| {
+                    list.push(p);
+                    list.len() - 1
+                });
+                if !calls.iter().any(|c| c.0 == input) {
+                    calls.push((input, k, port));
+                }
+            }
+        }
+        called.push(Called { id: spec.id.clone(), component: spec.component.clone(), knobs: spec.knobs.clone(), calls });
+        i += 1;
+    }
+    Ok(called)
+}
+
+/// What a source hands on per output: open functions as the state words of `closures`' nodes,
+/// any other output as the program's output `name` gives it its port's name.
+fn gifts(ports: &[Port], closures: &[Option<Vec<Called>>], name: impl Fn(&str) -> String) -> Vec<Gift> {
+    ports
+        .iter()
+        .zip(closures)
+        .map(|(p, c)| match c {
+            Some(c) => Gift::Open(c.iter().map(|n| n.id.clone()).collect()),
+            None => Gift::Stored(name(p.name)),
+        })
+        .collect()
+}
 
 /// A producer's part of the graph, before its thread starts.
 struct Part {
@@ -498,11 +636,12 @@ struct Part {
 /// A source node read asynchronously: its id, the outputs read so and how each is written,
 /// and the parts reading it (each with how many values may wait for it and whether it is on a
 /// cycle with the source's producer).
-type Source = (String, Vec<Port>, Vec<Out>, Vec<(Reader, Option<u64>, bool)>);
+type Source = (String, Vec<Port>, Vec<Out>, Vec<(Reader, Option<u64>, bool)>, Vec<Option<Vec<Called>>>);
 
 /// An asynchronous edge run: its index, the roots of its source's and its reader's parts, its
-/// output port, how that output is written and how many values may wait on it.
-type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>);
+/// output port, how that output is written, how many values may wait on it, and for open
+/// functions the nodes they are made over.
+type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>, Option<Vec<Called>>);
 
 /// A graph split at its asynchronous edges.
 pub(crate) struct Split {
@@ -617,6 +756,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             })
         });
         let rf = root(&mut parent, f);
+        let mut called = None;
         let refused = if out.ty != inp.ty {
             Some(format!(
                 "mismatched types: {} carries {}, {} takes {}",
@@ -630,16 +770,19 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         } else if let Some(reason) = crate::compile::carried_late(out, how == Some(Out::Callable)) {
             Some(format!("mismatched types: {} carries {reason}", e.from))
         } else if how == Some(Out::Callable) {
-            Some(
-                "not yet: an asynchronous edge carrying open functions (their node's state, and that of every node they call, handed between programs)"
-                    .into(),
-            )
+            match closure(graph, &component, &at, f) {
+                Ok(c) => {
+                    called = Some(c);
+                    None
+                }
+                Err(reason) => Some(reason),
+            }
         } else {
             None
         };
         match (refused, waiting(e)) {
             (Some(reason), _) | (None, Err(reason)) => errors.push(invalid(shown, reason)),
-            (None, Ok(most)) => taken.push((i, rf, root(&mut parent, t), out.clone(), how, most)),
+            (None, Ok(most)) => taken.push((i, rf, root(&mut parent, t), out.clone(), how, most, called)),
         }
     }
     // The producer parts (their roots), in the order first read: each part not joined to
@@ -678,7 +821,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // last the frame's sources read by producers.
     let the_frame = roots.len();
     let mut producers: Vec<Vec<Source>> = (0..=the_frame).map(|_| vec![]).collect();
-    for (i, rf, rt, out, how, most) in taken {
+    for (i, rf, rt, out, how, most, called) in taken {
         let e = &graph.edges[i];
         let in_cycle = match (reader(rf), reader(rt)) {
             (Some(a), Some(b)) => reaches(b, a),
@@ -688,19 +831,21 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let s = match sources.iter().position(|(n, ..)| *n == e.from.node) {
             Some(s) => s,
             None => {
-                sources.push((e.from.node.clone(), vec![], vec![], vec![]));
+                sources.push((e.from.node.clone(), vec![], vec![], vec![], vec![]));
                 sources.len() - 1
             }
         };
-        let (_, ports, outs, readers) = &mut sources[s];
+        let (_, ports, outs, readers, closures) = &mut sources[s];
         if !ports.iter().any(|p| p.name == out.name) {
-            // A value handed on whole: emitted items stay emitted, anything else is one value.
-            outs.push(if how == Some(Out::Emit) {
-                Out::Emit
-            } else {
-                Out::One
+            // A value handed on whole: emitted items stay emitted, open functions open,
+            // anything else is one value.
+            outs.push(match how {
+                Some(Out::Emit) => Out::Emit,
+                Some(Out::Callable) => Out::Callable,
+                _ => Out::One,
             });
             ports.push(out);
+            closures.push(called);
         }
         match readers.iter_mut().find(|(r, ..)| *r == reader(rt)) {
             // The edges share the values waiting: the smallest bound holds (`None`: none).
@@ -723,10 +868,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         shared: frame_shared.clone(),
         sources: producers[the_frame]
             .iter()
-            .map(|(n, ports, _, readers)| {
+            .map(|(n, ports, _, readers, closures)| {
                 (
                     n.clone(),
-                    ports.iter().map(|p| given_name(n, p.name)).collect(),
+                    gifts(ports, closures, |p| given_name(n, p)),
                     readers.iter().map(|&(r, ..)| r).collect(),
                 )
             })
@@ -742,10 +887,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             arrivals: vec![],
             sources: sources
                 .iter()
-                .map(|(n, ports, _, readers)| {
+                .map(|(n, ports, _, readers, closures)| {
                     (
                         n.clone(),
-                        ports.iter().map(|p| format!("{n}.{}", p.name)).collect(),
+                        gifts(ports, closures, |p| format!("{n}.{p}")),
                         readers.iter().map(|&(r, ..)| r).collect(),
                     )
                 })
@@ -761,8 +906,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     }
     for (k, sources) in producers.into_iter().enumerate() {
         let shared = if k == the_frame { frame_shared.clone() } else { parts[k].shared.clone() };
-        for (node, ports, outs, readers) in sources {
-            for p in &ports {
+        for (node, ports, outs, readers, closures) in sources {
+            for p in ports.iter().zip(&closures).filter(|(_, c)| c.is_none()).map(|(p, _)| p) {
                 let end = End {
                     node: node.clone(),
                     port: p.name.into(),
@@ -804,6 +949,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     node: node.clone(),
                     ports: ports.clone(),
                     outs: outs.clone(),
+                    opened: closures.clone(),
                     shared: shared.clone(),
                     reader: r,
                 });
@@ -836,7 +982,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             continue;
         }
         let node = format!("observed {name}");
-        parts[k].sources.push((node.clone(), vec![name.clone()], vec![None]));
+        parts[k].sources.push((node.clone(), vec![Gift::Stored(name.clone())], vec![None]));
         let queue = Queue {
             values: VecDeque::new(),
             most: Some(1),
@@ -850,7 +996,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         parts[k].shared.lock().queues.insert((node.clone(), None), queue);
         frame.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], kernel: None, api: None, on: vec![] });
         frame.outputs.push((name.clone(), End { node: node.clone(), port: port.name.into() }));
-        frame_arrivals.push(Arrival { node, ports: vec![port], outs: vec![Out::One], shared: parts[k].shared.clone(), reader: None });
+        frame_arrivals.push(Arrival { node, ports: vec![port], outs: vec![Out::One], opened: vec![None], shared: parts[k].shared.clone(), reader: None });
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -1052,19 +1198,26 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
         line = shared.lock();
         match out {
             Ok(values) => {
-                let words = sources.iter().map(|(_, names, _)| {
-                    names
-                        .iter()
-                        .map(|name| {
-                            values
-                                .iter()
-                                .find(|o| o.name == *name)
-                                .map(|o| (o.words.clone(), o.extent))
-                                .expect("every asynchronous output is stored")
-                        })
-                        .collect()
-                });
-                finished = Some(words.collect());
+                let words: Result<Vec<Vec<Words>>, Failure> = sources
+                    .iter()
+                    .map(|(_, gifts, _)| {
+                        gifts
+                            .iter()
+                            .map(|gift| match gift {
+                                Gift::Stored(name) => Ok(values
+                                    .iter()
+                                    .find(|o| o.name == *name)
+                                    .map(|o| (o.words.clone(), o.extent))
+                                    .expect("every asynchronous output is stored")),
+                                Gift::Open(ids) => program.closure_words(ids).map(|w| (w, None)),
+                            })
+                            .collect()
+                    })
+                    .collect();
+                match words {
+                    Ok(w) => finished = Some(w),
+                    Err(f) => line.failed = Some(f),
+                }
             }
             Err(f) => line.failed = Some(f),
         }

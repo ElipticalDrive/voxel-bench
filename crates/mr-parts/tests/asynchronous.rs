@@ -10,7 +10,10 @@
 //! graph's outputs is produced by the frame: each frame's input is the value the source made
 //! in the frame before, the empty value in the first, as over the same edge marked late, a
 //! change of the frame's size too. Planted open functions whose type states no empty value are
-//! a type mismatch on an asynchronous edge; with one, they are not yet carried, saying so.
+//! a type mismatch on an asynchronous edge; with one, each value arrives as the open functions
+//! over the state of the source and of the node they call as the producer's run ended, made
+//! again in the reading program (natively and compiled into a reader on the GPU), the empty
+//! value in a frame with none. No input of the library takes open functions asynchronously.
 //!
 //! A producer takes asynchronous edges as the frame does: with a planted node `relay` between
 //! the world source and its reader (taking what the reader takes, giving what the source gives),
@@ -1344,65 +1347,157 @@ fn a_producer_reading_the_frame_never_holds_it_and_replaced_values_are_counted()
 /// A planted type of open functions (natively a function of a number).
 type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
 
-/// Gives a planted value of open functions.
-struct Opens;
+/// A planted node with a count as its state, raised by `step` each run; its open functions
+/// add the count (and, given one, what the open functions it calls give for 0).
+struct Counter {
+    count: u32,
+    step: u32,
+}
 
-impl DynNode for Opens {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        io.put::<Opened>(0, std::sync::Arc::new(|x: u32| x + 1));
+impl DynNode for Counter {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            self.count += self.step;
+            return;
+        }
+        let count = self.count;
+        // The counting by 1 calls another (see `opened_parts`).
+        let called: Option<Opened> = (self.step == 1).then(|| io.input::<Opened>(0).clone());
+        io.put::<Opened>(0, std::sync::Arc::new(move |x: u32| x + count + called.as_ref().map_or(0, |c| c(0))));
+    }
+    fn words_version(&self) -> u64 {
+        self.count as u64
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.count]]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.count = words[0][0];
     }
 }
 
-/// A source of planted open functions and a reader taking them asynchronously, the type
-/// stating an empty value or not.
-fn opened_parts(empty: bool) -> (Component, Component) {
+/// Hands on what the open functions it takes give for 0.
+struct Asks;
+
+impl DynNode for Asks {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let f = io.input::<Opened>(0).clone();
+        io.put(0, vec![f(0)]);
+    }
+}
+
+/// The first API of the library holding words.
+fn words_api() -> &'static str {
+    mr_parts::library().apis.iter().find(|(_, a)| !a.facts.native).map(|(n, _)| *n).expect("an API holding words")
+}
+
+/// Numbers with a stored form in the API holding words too (one `u32` each).
+fn words_numbers(name: &'static str) -> Port {
+    static TYPES: std::sync::OnceLock<[mr_core::ApiType; 1]> = std::sync::OnceLock::new();
+    let types = TYPES.get_or_init(|| [mr_core::ApiType { api: words_api(), name: "u32", decls: "" }]);
+    let mut port = numbers(name);
+    port.stored.as_mut().expect("stored").types = types;
+    port
+}
+
+/// The code of the planted counting nodes and reader in the API holding words.
+const COUNTER_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
+     fn $self.f.f(x: u32) -> u32 { return x + $self.count[0]; }\n";
+const CALLING_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
+     fn $self.f.f(x: u32) -> u32 { return x + $self.count[0] + $b.f(0u); }\n";
+const ASKING_CODE: &str = "fn $self.run() -> u32 { return $f.f(0u); }\n";
+
+/// A planted counting source of open functions (`base`: by 100, calling nothing; `give`: by 1,
+/// calling one), and a reader taking them asynchronously, the type stating an empty value
+/// (every number 0) or not; their open functions and the reader also in the API holding words.
+fn opened_parts(empty: bool) -> [Component; 3] {
     let mut port = Port::of::<Opened>("f");
     if empty {
-        port = port.empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[] });
+        static EMPTY: std::sync::OnceLock<[(&'static str, &'static str); 1]> = std::sync::OnceLock::new();
+        let code = EMPTY.get_or_init(|| [(words_api(), "fn $self.value.f(x: u32) -> u32 { return 0u; }\n")]);
+        port = port.empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code });
     }
     let native: Vec<&'static str> = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
-    let give = Component {
-        doc: "A planted node.",
-        inputs: vec![],
-        outputs: vec![port.clone()],
-        knobs: vec![],
-        functions: vec![FnDecl {
-            name: "f",
-            domain: Domain::Open,
-            reads: vec![],
-            writes: vec![Write::Output { port: 0, how: Out::Callable }],
-            pure: true,
-            apis: native,
-        }],
-        new: |_| Box::new(Opens),
-        code: vec![],
-        role: Role::Technique,
-        known: mr_core::known::none,
+    let both: Vec<&'static str> = native.iter().copied().chain([words_api()]).collect();
+    let counter = |calls: bool, new: fn(&Knobs) -> Box<dyn DynNode>| {
+        let mut reads = vec![Read::State];
+        if calls {
+            reads.push(Read::Input { input: 0, how: Access::Calls });
+        }
+        Component {
+            doc: "A planted node.",
+            inputs: if calls { vec![Port { name: "b", ..port.clone() }] } else { vec![] },
+            outputs: vec![port.clone()],
+            knobs: vec![],
+            functions: vec![
+                FnDecl { name: "tick", domain: Domain::Once, reads: vec![Read::State], writes: vec![Write::State], pure: false, apis: native.clone() },
+                FnDecl {
+                    name: "f",
+                    domain: Domain::Open,
+                    reads,
+                    writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                    pure: true,
+                    apis: both.clone(),
+                },
+            ],
+            new,
+            code: vec![(words_api(), if calls { CALLING_CODE } else { COUNTER_CODE })],
+            role: Role::Technique,
+            known: mr_core::known::none,
+        }
     };
-    let mut take = once(vec![port.asynchronous()], numbers("out"), vec![], |_| Box::new(Number(0)));
+    let base = counter(false, |_| Box::new(Counter { count: 0, step: 100 }));
+    let give = counter(true, |_| Box::new(Counter { count: 0, step: 1 }));
+    let mut take = once(vec![port.asynchronous()], words_numbers("out"), vec![], |_| Box::new(Asks));
     take.functions[0].reads = vec![Read::Input { input: 0, how: Access::Calls }];
-    (give, take)
+    take.functions[0].apis = both;
+    take.code = vec![(words_api(), ASKING_CODE)];
+    [base, give, take]
 }
 
 fn opened(empty: bool) -> Library {
     let mut lib = mr_parts::library();
-    let parts: [fn() -> Component; 2] = if empty {
-        [|| opened_parts(true).0, || opened_parts(true).1]
+    let parts: [fn() -> Component; 3] = if empty {
+        [|| opened_parts(true)[0].clone(), || opened_parts(true)[1].clone(), || opened_parts(true)[2].clone()]
     } else {
-        [|| opened_parts(false).0, || opened_parts(false).1]
+        [|| opened_parts(false)[0].clone(), || opened_parts(false)[1].clone(), || opened_parts(false)[2].clone()]
     };
-    lib.components.extend([("give", parts[0]), ("take", parts[1])]);
+    lib.components.extend([("base", parts[0]), ("give", parts[1]), ("take", parts[2])]);
     lib
 }
 
 #[test]
-fn open_functions_cross_asynchronously_only_with_an_empty_value() {
-    let text = "node g = give\nnode t = take\nedge g.f -> t.f async\noutput t = t.out\n";
-    for (empty, want) in [(false, "mismatched types: g.f carries"), (true, "not yet: an asynchronous edge carrying open functions")] {
-        let e = compile(&Graph::parse(text).unwrap(), &opened(empty)).unwrap().err().expect("refused");
-        assert!(e.len() == 1 && e[0].reason.starts_with(want), "empty value {empty}: {e:?}");
-        if !empty {
-            assert!(e[0].reason.contains("states no empty value"), "{e:?}");
+fn open_functions_cross_as_the_state_of_the_nodes_they_are_made_over() {
+    let text = "node b = base\nnode g = give\nedge b.f -> g.b\nnode t = take\nedge g.f -> t.f async\noutput t = t.out\n";
+    // Without an empty value: a mismatch of types.
+    let e = compile(&Graph::parse(text).unwrap(), &opened(false)).unwrap().err().expect("refused");
+    assert!(e.len() == 1 && e[0].reason.starts_with("mismatched types: g.f carries") && e[0].reason.contains("states no empty value"), "{e:?}");
+    // With one: each value the producer finished, the open functions over the state of the
+    // source and of the node they call as the run ended (k runs: k + 100 k), arrives in one
+    // frame, oldest first; a frame with none holds the empty value (0). The reading program
+    // made its own nodes: what they give comes from the words alone.
+    // The reader natively, then on the GPU (the open functions compiled into it, their nodes'
+    // state uploaded there).
+    for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
+        let Some(p) = compile(&Graph::parse(&graph).unwrap(), &opened(true)) else {
+            eprintln!("SKIPPED: {on}");
+            continue;
+        };
+        let mut p = p.unwrap_or_else(|e| panic!("{on}: {e:?}"));
+        let start = Instant::now();
+        let (mut got, mut empty) = (vec![], 0);
+        while got.len() < 5 {
+            assert!(start.elapsed() < Duration::from_secs(30), "{on}: arrived {got:?}");
+            let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{on}: {f}"));
+            match out.iter().find(|o| o.0 == "t").expect("an output").1[0] {
+                0 => empty += 1,
+                v => got.push(v),
+            }
         }
+        assert_eq!(got, (1..=5).map(|k| 101 * k).collect::<Vec<u32>>(), "{on}");
+        println!("{on}: arrived {got:?}, {empty} frames empty");
     }
 }

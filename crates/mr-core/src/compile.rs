@@ -58,7 +58,9 @@
 //! thread of its own) finished, in one frame each, oldest first, and the empty value of its
 //! type in a frame in which none arrived; the frame never waits for it. A producer takes
 //! asynchronous edges as the frame does, one value a run of its program. The input must
-//! declare it takes one. See the `asynchronous` module.
+//! declare it takes one. Open functions arrive as the state words of the nodes they are made
+//! over, which the reading program makes again ([`arrived_shadows`]). See the `asynchronous`
+//! module.
 //!
 //! Observed edges (`observe NAME` in the graph, or [`Program::observe`] on a running
 //! program): the slot an observed edge's input reads (a late edge's own slot, an arriving
@@ -323,6 +325,14 @@ pub struct Program {
     frames_run: u64,
     /// The slots of [`Plan::empty`] holding their type's empty value this frame.
     empty_now: HashSet<usize>,
+    /// Open functions arriving from another program: where their words arrive, the slot they
+    /// are read from and the nodes made again for them ([`arrived_shadows`]).
+    arriving: Vec<Arriving>,
+    /// Per node made again for arriving open functions, the slot of those functions.
+    arrived_root: HashMap<usize, usize>,
+    /// Functions of nodes made again with only some of their component's functions, each with
+    /// its index among the component's own (by which the node object is called).
+    own_fn: HashMap<Call, usize>,
     slots: Vec<Slot>,
     /// Last frame's slots: memory a value of the same size may take again this frame when
     /// nothing else holds it (buffers, Rust values).
@@ -852,6 +862,8 @@ impl Program {
         self.knobs_set = std::mem::take(&mut old.knobs_set);
         self.failed = old.failed.take();
         self.gives = old.gives.take();
+        self.arriving = std::mem::take(&mut old.arriving);
+        self.frames_run = old.frames_run;
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
         self.build_costs = costs;
@@ -1183,12 +1195,18 @@ impl Program {
         for n in &nodes {
             errors.extend(missing_inputs(n));
         }
-        let (shadow, empty) = shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, &mut late_stored, &late_open, lib)
+        let (mut shadow, mut empty) = shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, &mut late_stored, &late_open, lib)
             .unwrap_or_else(|e| {
                 errors.extend(e);
                 Default::default()
             });
-        // The nodes the system made for late edges are made by their components too.
+        let arriving = arrived_shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, arrivals, lib, &mut shadow, &mut empty)
+            .unwrap_or_else(|e| {
+                errors.extend(e);
+                vec![]
+            });
+        // The nodes the system made for late and asynchronous edges are made by their
+        // components too.
         made.resize(nodes.len(), true);
         // Slots of edges marked `late`, after every output's, each with its source's slot.
         let mut late: HashMap<usize, usize> = HashMap::new();
@@ -1473,6 +1491,9 @@ impl Program {
             shadow_copy,
             frames_run: 0,
             empty_now: HashSet::new(),
+            own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).collect(),
+            arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
+            arriving,
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
             last: (0..slot_count).map(|_| Slot::default()).collect(),
             scratch: vec![vec![]; slot_count],
@@ -1946,7 +1967,10 @@ impl Program {
             let value = self.slots[*slot].native.as_ref().expect("a given output was not produced");
             words.insert(name, ((stored.upload)(value), self.slots[*slot].extent));
         }
-        gives.give(|n| words.remove(n).expect("every given output is kept"));
+        gives.give(|g| match g {
+            asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
+            asynchronous::Gift::Open(ids) => (self.closure_state(ids), None),
+        });
         self.gives = Some((gives, given));
     }
 
@@ -2029,6 +2053,7 @@ impl Program {
         self.waits = 0;
         self.carry_late();
         self.carry_open();
+        self.carry_arrived();
         let len = self.schedule.len();
         let in_rounds = |p: &Program, i: usize| p.rounds.iter().position(|r| r.body.contains(&p.schedule[i]));
         let mut i = 0;
@@ -2095,6 +2120,9 @@ impl Program {
         slots.sort();
         for (slot, z) in slots {
             let (s, _) = self.plan.writer[&slot];
+            if self.plan.shadow[&s] == s {
+                continue;
+            }
             let port = self.plan.nodes[s].slots.iter().position(|&x| x == slot).expect("its writer's slot");
             let source = self.plan.nodes[self.plan.shadow[&s]].slots[port];
             let before = std::mem::take(&mut self.last[source]).native;
@@ -2110,6 +2138,7 @@ impl Program {
         }
         let mut given: Vec<(usize, usize)> = self.shadow_engines.iter().flat_map(|(&s, es)| es.iter().map(move |&e| (s, e))).collect();
         given.sort();
+        given.retain(|&(s, _)| self.plan.shadow[&s] != s);
         for (s, e) in given {
             let o = self.plan.shadow[&s];
             self.state_on(e, o);
@@ -2131,6 +2160,81 @@ impl Program {
             copy.buffers = words;
             copy.version = Some(self.frames_run);
         }
+    }
+
+    /// Gives the nodes made again for open functions that arrive from another program
+    /// ([`arrived_shadows`]) the state words that arrived this run: natively taken by the node
+    /// object, on each engine holding words calling them uploaded there. Where none arrived,
+    /// the slot holds its type's empty value and they are not called natively.
+    fn carry_arrived(&mut self) {
+        for k in 0..self.arriving.len() {
+            let (root, shadows) = (self.arriving[k].root, self.arriving[k].shadows.clone());
+            let arrived = self.arriving[k].tap.take();
+            let states = arrived.as_deref().map(decode_states);
+            if states.is_none() {
+                self.empty_now.insert(root);
+                let z = self.plan.empty[&root];
+                let empty = self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value");
+                self.slots[root] = Slot { native: Some((empty.native)()), ..Slot::default() };
+            }
+            for (i, &s) in shadows.iter().enumerate() {
+                let words = match &states {
+                    Some(states) => states.get(i).cloned().unwrap_or_default(),
+                    None if self.states[s].copies.is_empty() => {
+                        self.inside = Some(s);
+                        let w = self.dynamic[s].words();
+                        self.inside = None;
+                        w
+                    }
+                    None => continue,
+                };
+                if states.is_some() && self.dynamic[s].takes_words() {
+                    self.inside = Some(s);
+                    self.dynamic[s].take_words(words.clone());
+                    self.inside = None;
+                }
+                let engines: Vec<usize> = self.shadow_engines.get(&s).map_or(vec![], |e| e.iter().copied().collect());
+                for e in engines {
+                    let backend = &self.engines[e].backend;
+                    let copy = self.states[s].copies.entry(e).or_default();
+                    copy.buffers = words.iter().map(|w| (backend.upload(w), w.len())).collect();
+                    copy.version = Some(self.frames_run);
+                }
+            }
+        }
+    }
+
+    /// The state words of nodes `ids`, as they stand after a run, in one sequence the program
+    /// reading them takes apart ([`decode_states`]): how open functions over them cross to
+    /// another program.
+    pub(crate) fn closure_words(&mut self, ids: &[String]) -> Result<Vec<u32>, Failure> {
+        self.contained(|p| p.closure_state(ids))
+    }
+
+    fn closure_state(&mut self, ids: &[String]) -> Vec<u32> {
+        let mut out = vec![ids.len() as u32];
+        for id in ids {
+            let m = self.plan.nodes.iter().position(|n| n.id == *id).expect("a node of the program");
+            let words = match self.states[m].owner {
+                Some(o) => {
+                    self.state_on(o, m);
+                    let buffers = self.states[m].copies[&o].buffers.clone();
+                    buffers.iter().map(|(b, w)| self.download(o, b, *w)).collect()
+                }
+                None => {
+                    self.inside = Some(m);
+                    let w = self.dynamic[m].words();
+                    self.inside = None;
+                    w
+                }
+            };
+            out.push(words.len() as u32);
+            for w in words {
+                out.push(w.len() as u32);
+                out.extend(w);
+            }
+        }
+        out
     }
 
     /// Before function `f` of node `n` runs: each late slot it reads holding a grid of another
@@ -2276,7 +2380,8 @@ impl Program {
                 self.running = calls.clone();
                 self.unit(e, &calls, all);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
-                if let Some(&caller) = self.native_open.get(&(n, f)) {
+                let empty = self.arrived_root.get(&n).is_some_and(|r| self.empty_now.contains(r));
+                if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty) {
                     self.running = vec![(n, f)];
                     self.take_back(n);
                     self.native_call(n, f, caller, all);
@@ -2758,7 +2863,7 @@ impl Program {
         };
         self.engines[e]
             .backend
-            .call(self.dynamic[n].as_mut(), f, &mut io);
+            .call(self.dynamic[n].as_mut(), self.own_fn.get(&(n, f)).copied().unwrap_or(f), &mut io);
         let wanted = std::mem::take(&mut io.keys_wanted);
         for (p, keys) in std::mem::take(&mut io.keys).into_iter().enumerate() {
             if wanted[p] {
@@ -3534,6 +3639,137 @@ fn shadow_copies(
     copy
 }
 
+/// Open functions arriving from another program, as a reading program holds them.
+struct Arriving {
+    tap: asynchronous::Tap,
+    /// The slot they are read from: the first node's output.
+    root: usize,
+    /// The nodes made again, in the order their words arrive.
+    shadows: Vec<usize>,
+    /// Each of their functions with its index among its component's own, by which the node
+    /// object is called.
+    own: Vec<(Call, usize)>,
+}
+
+/// The state words of several nodes ([`Program::closure_words`]) taken apart: per node, its
+/// bindings' contents.
+fn decode_states(words: &[u32]) -> Vec<Vec<Vec<u32>>> {
+    let mut at = 0;
+    let mut next = |n: usize| {
+        let part = &words[at..at + n];
+        at += n;
+        part
+    };
+    let count = next(1)[0] as usize;
+    (0..count)
+        .map(|_| {
+            let bindings = next(1)[0] as usize;
+            (0..bindings)
+                .map(|_| {
+                    let len = next(1)[0] as usize;
+                    next(len).to_vec()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// For each output of an arriving node carrying open functions: the nodes they are made over
+/// in the program they come from, made again here as shadows of themselves ([`Plan::shadow`]:
+/// the same component and knobs, open functions only, each calling the next as there), their
+/// state given at each run's start from the words that arrived ([`Program::carry_arrived`]);
+/// every input bound to the output bound to the first one's instead, with the empty value of
+/// the type for a run in which none arrived ([`Plan::empty`]).
+#[allow(clippy::too_many_arguments)]
+fn arrived_shadows(
+    nodes: &mut Vec<Node>,
+    exec: &mut Vec<Vec<usize>>,
+    dynamic: &mut Vec<Box<dyn DynNode>>,
+    slot_count: &mut usize,
+    arrivals: &[Arrival],
+    lib: &Library,
+    shadow: &mut HashMap<usize, usize>,
+    empty: &mut HashMap<usize, usize>,
+) -> Result<Vec<Arriving>, Vec<Invalid>> {
+    let mut errors = vec![];
+    let mut arriving = vec![];
+    for a in arrivals {
+        let Some(n) = nodes.iter().position(|x| x.id == a.node) else { continue };
+        for (port, called, tap) in a.opened() {
+            let first = nodes.len();
+            let mut own = vec![];
+            for c in &called {
+                let Some(mut decl) = lib.component(&c.component) else {
+                    errors.push(invalid(&c.id, format!("no component `{}` in the library", c.component)));
+                    continue;
+                };
+                let mut knobs = Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
+                for (name, value) in &c.knobs {
+                    if let Some(k) = knobs.values.iter_mut().find(|(k, _)| k == name) {
+                        k.1 = *value;
+                    }
+                }
+                own.extend(
+                    (0..decl.functions.len())
+                        .filter(|&f| decl.functions[f].domain == Domain::Open)
+                        .enumerate()
+                        .map(|(g, f)| ((nodes.len(), g), f)),
+                );
+                decl.functions.retain(|f| f.domain == Domain::Open);
+                let slots = (*slot_count..*slot_count + decl.outputs.len()).collect();
+                *slot_count += decl.outputs.len();
+                shadow.insert(nodes.len(), nodes.len());
+                dynamic.push((decl.new)(&knobs));
+                exec.push(exec[n].clone());
+                nodes.push(Node {
+                    id: format!("{} as it arrived", c.id),
+                    bound: vec![None; decl.inputs.len()],
+                    decl,
+                    knobs,
+                    slots,
+                });
+            }
+            if !errors.is_empty() {
+                continue;
+            }
+            for (i, c) in called.iter().enumerate() {
+                for &(input, k, out) in &c.calls {
+                    let slot = nodes[first + k].slots[out];
+                    nodes[first + i].bound[input] = Some(slot);
+                }
+            }
+            let root = nodes[first].slots[port_of(&nodes[n], &nodes[first], port)];
+            let from = nodes[n].slots[port];
+            for node in nodes.iter_mut() {
+                for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
+                    *b = Some(root);
+                }
+            }
+            let out = nodes[n].decl.outputs[port].clone();
+            let value = out.empty.expect("checked when the graph was split");
+            empty.insert(root, nodes.len());
+            nodes.push(Node {
+                id: format!("the empty {}", out.ty_name),
+                decl: empty_node(&out, value, lib),
+                knobs: Knobs::default(),
+                bound: vec![],
+                slots: vec![*slot_count],
+            });
+            *slot_count += 1;
+            exec.push(exec[n].clone());
+            dynamic.push(Box::new(NotCalled));
+            arriving.push(Arriving { tap, root, shadows: (first..first + called.len()).collect(), own });
+        }
+    }
+    if errors.is_empty() { Ok(arriving) } else { Err(errors) }
+}
+
+/// The index among `made`'s outputs of output `port` of `arrival` (same name).
+fn port_of(arrival: &Node, made: &Node, port: usize) -> usize {
+    let name = arrival.decl.outputs[port].name;
+    made.decl.outputs.iter().position(|p| p.name == name).expect("the source's own output")
+}
+
 /// The node and output whose slot `slot` is, among `nodes`.
 fn output_of(nodes: &[Node], slot: usize) -> Option<(usize, usize)> {
     nodes
@@ -3745,14 +3981,26 @@ fn place(
             let empty = (0..node.slots.len())
                 .filter(|&p| decl.writes_output(p))
                 .find_map(|p| plan.empty.get(&node.slots[p]));
-            if native {
+            // A shadow of what arrived from another program is called natively as any node.
+            if native && o != n {
                 if let Some(g) = empty.and_then(|_| nodes[o].decl.functions.iter().position(|x| x.name == decl.name)) {
                     todo.push((o, g, e));
                 }
                 continue;
             }
-            shadow_engines.entry(n).or_default().insert(e);
-            if let Some(&z) = empty {
+            if native && !node.decl.functions.iter().any(|g| g.reads_state()) {
+                // Its state is not read: nothing to give.
+            } else if native && !dynamic[n].takes_words() {
+                errors.push(invalid(
+                    plan.name(n, f),
+                    "not yet: its open functions arrive from another program as its state's words, called natively, and the node cannot take words",
+                ));
+                continue;
+            }
+            if !native {
+                shadow_engines.entry(n).or_default().insert(e);
+            }
+            if let Some(&z) = empty.filter(|_| !native) {
                 todo.push((z, 0, e));
             }
         }
