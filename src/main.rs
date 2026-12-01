@@ -27,6 +27,9 @@ const USAGE: &str = "usage:
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
+  multirenderer scores [record]                every node check's score judged against the last one
+                                               recorded for its key (records/node-scores.txt): worse
+                                               ones fail; record: writes the new and better ones
   multirenderer builds [clear]                 the builds each API keeps on disk, how many and
                                                their size (clear: removes them); they are kept
                                                under MR_BUILDS_LIMIT (bytes, or e.g. 500MB, 2GB;
@@ -302,6 +305,27 @@ fn screen(arg: Option<&String>) -> Result<Screen, String> {
     })
 }
 
+/// Every node check's score judged against the record ([`mr_core::guard`]); `record`: the new
+/// and better ones written into it. Fails when one is worse.
+fn scores(record: bool) -> Result<(), String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(mr_core::guard::NODE_SCORES);
+    let mut records = mr_core::guard::Records::load(&path)?;
+    let (scores, _) = mr_core::check::check_all(&mr_parts::library(), &mr_core::check::Sampling::default());
+    let judged = records.judge(&scores);
+    for j in &judged {
+        println!("{j}");
+    }
+    if record {
+        records.take(&judged);
+        fs::write(&path, records.text()).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("recorded in {}", path.display());
+    }
+    match mr_core::guard::failures(&judged) {
+        f if f.is_empty() => Ok(()),
+        f => Err(format!("{} scores worse than recorded", f.len())),
+    }
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("parts") => {
@@ -309,6 +333,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("{:?} {}", p.kind, p.name);
             }
         }
+        Some("scores") if args.len() == 1 => scores(false)?,
+        Some("scores") if args.len() == 2 && args[1] == "record" => scores(true)?,
         Some("builds") if args.len() == 1 => kept_builds(false)?,
         Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,
         Some("run") if args.len() >= 2 => {

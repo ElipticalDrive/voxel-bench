@@ -140,6 +140,9 @@ fn buffer(b: &Buf) -> &wgpu::Buffer {
 }
 
 impl Backend for Wgsl {
+    fn device_name(&self) -> String {
+        self.0.name.clone()
+    }
     fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
         let decl = &plan.nodes[n].decl.functions[f];
         let scatters = |c: Option<Combine>| {

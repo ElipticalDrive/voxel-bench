@@ -1496,6 +1496,19 @@ impl Program {
         &self.build_costs
     }
 
+    /// The names of the devices the program opened back ends on, where a device has a name of
+    /// its own ([`Backend::device_name`]), each once, in the order opened.
+    pub fn device_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = vec![];
+        for e in &self.engines {
+            let name = e.backend.device_name();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// Makes one frame and returns the system's outputs, or why the frame failed.
     pub fn frame(&mut self, screen: Screen) -> Result<Vec<(String, Image)>, Failure> {
         self.feed_producers(screen);

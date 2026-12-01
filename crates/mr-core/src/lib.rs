@@ -8,6 +8,7 @@ pub mod sample;
 pub mod compile;
 pub mod gate;
 pub mod graph;
+pub mod guard;
 pub mod image;
 pub mod known;
 pub mod math;

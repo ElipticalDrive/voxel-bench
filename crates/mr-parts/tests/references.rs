@@ -93,13 +93,22 @@ fn an_untrusted_reference_scores_nothing() {
 }
 
 /// Every technique with a reference of its type is scored at one placement at least (others
-/// refused only where a device cannot be opened); scores are printed, not graded.
+/// refused only where a device cannot be opened); scores are printed, not graded, and guarded:
+/// none may be worse than the last recorded for its key (`records/node-scores.txt`, written
+/// only by `multirenderer scores record`); keys without a record are listed.
 #[test]
 fn every_technique_scores_against_its_reference() {
     let (scores, uncovered) = check_all(&mr_parts::library(), &Sampling::default());
     for s in &scores {
         println!("{s}");
     }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
+    let judged = mr_core::guard::Records::load(&path).unwrap().judge(&scores);
+    for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
+        println!("guard: {j}");
+    }
+    let worse = mr_core::guard::failures(&judged);
+    assert!(worse.is_empty(), "scores worse than recorded:\n{}", worse.join("\n"));
     println!("no reference of their type yet: {uncovered:?}");
     assert!(!scores.is_empty());
     let lib = mr_parts::library();

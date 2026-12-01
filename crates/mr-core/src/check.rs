@@ -96,6 +96,8 @@ pub struct Ideal {
     pub open_only: bool,
     /// What fed the inputs: the providing nodes' components, with the API where placed.
     pub fed: Vec<String>,
+    /// The devices with names of their own it ran on ([`Program::device_names`]).
+    pub devices: Vec<String>,
 }
 
 impl Ideal {
@@ -676,6 +678,7 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                         })
                         .collect();
                     ideal.open_only = k >= whole;
+                    ideal.devices = p.device_names();
                     program = Some(p);
                     break;
                 }

@@ -210,3 +210,42 @@ impl DynNode for Spread {
         io.put(2, near);
     }
 }
+
+/// A node with calls dropped: `drop` sees the function about to be called and says whether
+/// the call is dropped; every other call, and everything else, passed to the node inside.
+pub struct Dropping {
+    pub inner: Box<dyn DynNode>,
+    pub drop: Box<dyn FnMut(usize) -> bool + Send>,
+}
+
+impl DynNode for Dropping {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        if !(self.drop)(function) {
+            self.inner.call(function, io);
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.inner.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.inner.words()
+    }
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+        self.inner.grow(read)
+    }
+    fn grow_reads(&self) -> Vec<usize> {
+        self.inner.grow_reads()
+    }
+    fn refusal_reads(&self) -> Vec<usize> {
+        self.inner.refusal_reads()
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        self.inner.refused(read)
+    }
+    fn takes_words(&self) -> bool {
+        self.inner.takes_words()
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.inner.take_words(words);
+    }
+}

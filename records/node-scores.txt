@@ -1,0 +1,37 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+column_march vs height_rays (scalar on cpu; tilt exact; camera level)	hits	12288/12288
+column_march vs height_rays (scalar on cpu; tilt project)	hits	3875/12288	wrong cell=4284	t=4129 largest 11496062 by 0,62,11,11,32,38,37,52,102,150,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	normal=398
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level)	hits	10481/12288	t=1807 largest 3 by 0,1585,222
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project)	hits	3767/12288	wrong cell=4284	t=4237 largest 11496062 by 0,134,48,13,30,41,33,52,103,149,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	normal=398
+dda vs brute_walk (scalar on cpu)	query.hits	12234/12288	wrong cell=46	normal=8	t=8 largest 1 by 0,8
+dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	9778/12288	t=2464 largest 2 by 0,2457,7	wrong cell=46	normal=8
+dense_grid vs cell_map (scalar on cpu)	volume.samples	12288/12288
+dense_grid vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.samples	12288/12288
+exposed_faces vs face_list (scalar on cpu; update patch)	faces.samples	12288/12288
+exposed_faces vs face_list (scalar on cpu; update rebuild)	faces.samples	12288/12288
+face_raster vs face_rays (scalar on cpu)	hits	12288/12288
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	7622/12288	t=4666 largest 24 by 0,3877,775,12,1,1
+face_shade vs material_shade (scalar on cpu)	colour	12288/12288
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	12288/12288
+hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	7598/12288	t=4690 largest 17 by 0,3865,813,10,1,1
+hashed_cells vs cell_map (scalar on cpu)	volume.samples	12288/12288
+hashed_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.samples	12288/12288
+height_march vs height_walk (scalar on cpu)	query.hits	12157/12288	wrong cell=123	normal=8	t=8 largest 1 by 0,8
+height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	10055/12288	t=2110 largest 2 by 0,2103,7	wrong cell=123	normal=8
+pinhole_camera vs camera_contract (scalar on cpu)	breaches	12288/12288
+pinhole_camera vs camera_contract (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	breaches	12288/12288
+primary vs pixel_rays (scalar on cpu)	hits	12288/12288
+primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	8075/12288	t=4213 largest 31 by 0,3500,695,13,2,3
+screen_tiles vs tiles_contract (scalar on cpu)	breaches	12/12
+test_world vs changes_contract (scalar on cpu)	breaches	6237/6237
+test_world vs changes_contract (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	breaches	6237/6237
+top_surface vs surface_map (scalar on cpu; update patch)	heightfield.samples	12288/12288
+top_surface vs surface_map (scalar on cpu; update patch)	filled.samples	12288/12288
+top_surface vs surface_map (scalar on cpu; update rebuild)	heightfield.samples	12288/12288
+top_surface vs surface_map (scalar on cpu; update rebuild)	filled.samples	12288/12288
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	heightfield.samples	12288/12288
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	filled.samples	12288/12288
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	heightfield.samples	12288/12288
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	filled.samples	12288/12288

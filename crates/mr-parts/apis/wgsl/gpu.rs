@@ -12,6 +12,8 @@ pub struct Gpu {
     target: Mutex<Option<([u32; 2], wgpu::TextureView)>>,
     /// Whether the device answers ray queries in hardware (acceleration structures).
     pub ray_query: bool,
+    /// The adapter's name.
+    pub name: String,
 }
 
 /// How a binding of a pipeline is bound.
@@ -106,7 +108,7 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu { device, queue, counts: OnceLock::new(), target: Mutex::new(None), ray_query })
+        Ok(Gpu { device, queue, counts: OnceLock::new(), target: Mutex::new(None), ray_query, name })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).

@@ -146,6 +146,11 @@ pub enum Bind {
 /// A back end: one API opened on one device. Methods on words are used only for an API that
 /// is not native, [`Backend::call`] only for one that is.
 pub trait Backend: Send + Sync {
+    /// Which device it was opened on, where the slot's name does not say (a GPU's adapter):
+    /// results on the device may differ from another's in rounding. Empty by default.
+    fn device_name(&self) -> String {
+        String::new()
+    }
     /// Whether it runs function `f` of node `n` as placed: a refusal is a feature its kernel
     /// does not offer (or not yet), said in the reason.
     fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
