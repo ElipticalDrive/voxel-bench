@@ -5,8 +5,6 @@ use std::sync::Arc;
 
 use mr_core::{ApiType, Port, Stored};
 
-mod test_world;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
     pub cell: [i32; 3],
@@ -48,7 +46,3 @@ pub fn breaches(changes: &[Change]) -> Vec<u32> {
     changes.iter().map(|c| u32::from(!seen.insert(c.cell))).collect()
 }
 
-/// The worlds the program may feed an input of world changes with: the test world.
-pub fn worlds() -> Vec<crate::World> {
-    vec![test_world::world_of()]
-}

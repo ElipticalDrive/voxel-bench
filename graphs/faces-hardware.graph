@@ -12,6 +12,10 @@ edge world -> exposed.changes
 edge cam.camera -> raster.camera
 edge exposed.faces -> raster.faces
 edge raster.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
 edge view -> raster.view
 edge view -> shade.view
 output image = shade.colour

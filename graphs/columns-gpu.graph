@@ -13,6 +13,10 @@ edge world -> surface.changes
 edge cam.camera -> march.camera
 edge surface.heightfield -> march.heightfield
 edge march.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
 edge view -> march.view
 edge view -> shade.view
 output image = shade.colour

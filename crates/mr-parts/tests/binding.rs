@@ -34,7 +34,7 @@ fn root() -> PathBuf {
 /// The parts under `root`: (kind directory, name, part directory).
 fn parts(root: &Path) -> Vec<(&'static str, String, PathBuf)> {
     let mut out = vec![];
-    for kind in ["components", "edges", "apis"] {
+    for kind in ["components", "edges", "apis", "worlds"] {
         let Ok(entries) = fs::read_dir(root.join(PARTS).join(kind)) else {
             continue;
         };
@@ -96,7 +96,7 @@ fn violations(root: &Path) -> Vec<String> {
         for (kind, name, dir) in &parts {
             let under = |k: &str| file.starts_with(root.join(PARTS).join(k));
             let user = match *kind {
-                "edges" => under("components"),
+                "edges" => under("components") || under("worlds"),
                 "apis" => under("components") || under("edges"),
                 _ => false,
             };

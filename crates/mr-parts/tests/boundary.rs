@@ -251,6 +251,8 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
                 edge cam_big.camera -> prim_big.camera\nedge walk.query -> prim_big.query\nedge prim_big.hits -> shade_big.hits\n\
                 edge cam_small.camera -> prim_small.camera\nedge walk.query -> prim_small.query\nedge prim_small.hits -> shade_small.hits\n\
                 edge big -> prim_big.view\nedge big -> shade_big.view\nedge small -> prim_small.view\nedge small -> shade_small.view\n\
+                input colours : Arc<Vec<Material>>\ninput lighting : Lights\nedge colours -> shade_big.materials\nedge lighting -> shade_big.lights\n\
+                edge colours -> shade_small.materials\nedge lighting -> shade_small.lights\n\
                 output big_image = shade_big.colour\noutput small_image = shade_small.colour\n";
     let mut p = Fed::new(Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}")));
     for fused in p.edges().iter().filter(|e| e.edge.contains(".hits")) {
@@ -322,6 +324,45 @@ fn the_size_changes_between_frames() {
         let mut fresh = Fed::new(Program::compile(&graph("spine.graph"), &lib).unwrap());
         assert!(frame(&mut fresh, s).unwrap().remove(0).1 == got, "at {s:?}");
     }
+}
+
+/// How the world ideally looks enters through input nodes the program feeds from the world (the
+/// test world: its colours, sky and side lights). A material's colour and the sky changed there
+/// change the frame as the reference graph shades them, on the CPU and on the GPU alike; nothing
+/// but the world states the look, so the frames fed as given equal the reference's too.
+#[test]
+fn the_look_the_world_feeds_shades_the_frame() {
+    let lib = mr_parts::library();
+    let s = [64, 40];
+    let changed: &[(&str, &str, f64)] = &[("colours", "r", 0.0), ("colours", "b", 1.0), ("lighting", "r", 1.0), ("lighting", "yp", 0.5)];
+    let shot = |name: &str, set: &[(&str, &str, f64)]| {
+        let mut p = Fed::new(Program::compile(&graph(name), &lib).unwrap());
+        mr_parts::set_size(&mut p, s).unwrap();
+        p.feeder.feed(&mut p.program).unwrap();
+        for (input, field, v) in set {
+            p.program.set_input_field(input, field, *v).unwrap();
+        }
+        mr_parts::images(&p.program.frame().unwrap(), Some(s)).remove(0).1
+    };
+    let (plain, reference) = (shot("spine-reference.graph", &[]), shot("spine-reference.graph", changed));
+    assert!(plain.rgb != reference.rgb, "the changed look left the reference's frame as it was");
+    for name in ["spine.graph", "spine-gpu.graph"] {
+        let got = shot(name, &[]);
+        assert!(got == plain, "{name} as fed: {} of the reference's pixels", got.matching(&plain));
+        let got = shot(name, changed);
+        assert!(got == reference, "{name} with the look changed: {} of the reference's pixels", got.matching(&reference));
+    }
+}
+
+/// A world that offers no look leaves nothing to feed a shading node's inputs of it: the spine
+/// without those input nodes is refused, saying which inputs its shading node lacks.
+#[test]
+fn a_graph_without_the_look_cannot_shade() {
+    let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let text: Vec<&str> = text.lines().filter(|l| !l.contains("colours") && !l.contains("lighting")).collect();
+    let err = Program::compile(&Graph::parse(&text.join("\n")).unwrap(), &mr_parts::library()).err().expect("refused");
+    let shown = format!("{err:?}");
+    assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer

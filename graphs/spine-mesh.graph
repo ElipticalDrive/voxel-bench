@@ -20,6 +20,10 @@ edge tris.query -> join.second
 edge cam.camera -> prim.camera
 edge join.query -> prim.query
 edge prim.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
 edge view -> prim.view
 edge view -> shade.view
 output image = shade.colour

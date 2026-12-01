@@ -1,0 +1,72 @@
+//! The colours of a world's materials, as the world ideally looks: a list of items, the colour
+//! of material `k` (1 and up; 0 is empty space, which has none) at index `k` - 1. A material past
+//! the end of the list has the list's last colour; an empty list colours nothing (black). Each
+//! colour is red, green and blue, 0 to 1 for what a white light shows as white.
+use std::sync::Arc;
+
+use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Material {
+    pub colour: Vec3,
+}
+
+/// What WGSL code sees of a material.
+const WGSL: &str = "struct Material { r: f32, g: f32, b: f32 }\n";
+
+impl Element for Material {
+    const WORDS: usize = 3;
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Material", decls: WGSL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        self.colour.write(out);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Material { colour: Vec3::read(w) }
+    }
+    /// Per component of the colour, its rounding steps.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| (Vec3::MEASURE.expect("measured"))(&a.colour, &b.colour));
+}
+
+/// What a materials edge carries.
+pub type Value = Arc<Vec<Material>>;
+
+/// The colour of `material` (not 0) by the list `list`, as the type states it.
+pub fn colour(list: &[Material], material: u16) -> Vec3 {
+    let k = (material as usize).saturating_sub(1);
+    list.get(k).or(list.last()).map_or([0.0; 3], |m| m.colour)
+}
+
+/// One material given in text: its colour's `r g b`.
+const FIELDS: &[Field] = &[
+    Field { name: "r", word: 0, number: Number::F32 },
+    Field { name: "g", word: 1, number: Number::F32 },
+    Field { name: "b", word: 2, number: Number::F32 },
+];
+
+/// A port carrying materials; stored, one `Material` per item.
+pub fn port(name: &'static str) -> Port {
+    Port::of::<Value>(name).stored(Stored {
+        words: Material::WORDS,
+        types: Material::TYPES,
+        shared: None,
+        upload,
+        download,
+        measure: measure_of::<Material>(),
+        fields: FIELDS,
+    })
+}
+
+fn upload(v: &mr_core::Value) -> Vec<u32> {
+    let mut out = vec![];
+    for m in v.downcast_ref::<Value>().expect("materials").iter() {
+        m.write(&mut out);
+    }
+    out
+}
+
+fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+    let list = words.as_chunks::<3>().0.iter().map(|w| Material::read(w)).collect();
+    Box::new(Arc::new(list) as Value)
+}

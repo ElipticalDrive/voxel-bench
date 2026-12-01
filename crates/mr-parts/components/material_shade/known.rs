@@ -1,12 +1,14 @@
-//! Known answers, derived by hand: sky (0.55, 0.7, 0.9) on a miss; else the colour of the
-//! material (1 to 5 from the table, any other grey 0.7) times the light of the side the face
-//! looks to (up 1, x 0.8, z 0.65, down 0.45), each product an f32 one. The colours and lights
-//! are stated nowhere but in this reference itself (no edge type or document states them), so
-//! these cases check the arithmetic and the choice of entry, not the values of the table.
+//! Known answers, derived by hand from a look given here (not any world's): the sky on a miss;
+//! else the colour of the material (material k at index k - 1, past the end the last, none in an
+//! empty list: black) times the light of the side the face looks to (+x, -x, +y, -y, +z, -z; no
+//! normal: up), each product an f32 one. The factors are powers of two and their sums, so the
+//! products are exact.
 use std::sync::Arc;
 
 use crate::edges::{
     field::{self, Field},
+    lights::Lights,
+    materials::{self, Material},
     ray_query::Hit,
 };
 use mr_core::known::{Expect, Frame, Known, given};
@@ -17,34 +19,63 @@ fn hit(material: u16, normal: [i8; 3]) -> Hit {
     Hit { t: 1.0, cell: [0, 0, 0], normal, material }
 }
 
-fn case(name: &'static str, screen: View, hits: Vec<Hit>, colours: Vec<Rgb>) -> Known {
+const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
+const ONE: Rgb = [0.5, 0.25, 1.0];
+const TWO: Rgb = [0.75, 0.5, 0.125];
+
+fn case(name: &'static str, screen: View, hits: Vec<Hit>, colours: &[Rgb], colours_out: Vec<Rgb>) -> Known {
     let hits: field::Value<Hit> = Arc::new(Field { values: hits });
-    let want: field::Value<Rgb> = Arc::new(Field { values: colours });
-    Known { name, frames: vec![Frame { inputs: vec![given(hits), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
+    let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour }).collect());
+    let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
+    Known {
+        name,
+        frames: vec![Frame { inputs: vec![given(hits), given(screen), given(list), given(LIGHTS)], expect: vec![Some(Expect::stored(want))] }],
+    }
+}
+
+fn times(c: Rgb, light: f32) -> Rgb {
+    c.map(|x| x * light)
 }
 
 pub fn answers() -> Vec<Known> {
     vec![
         case(
-            "sky, every light, the grey of an unknown material",
-            View { w: 3, h: 2, ..View::EMPTY },
-            vec![Hit::MISS, hit(1, [0, 1, 0]), hit(4, [1, 0, 0]), hit(2, [0, -1, 0]), hit(5, [0, 0, -1]), hit(9, [0, 1, 0])],
+            "sky, every side, no normal, a material past the list",
+            View { w: 3, h: 3, ..View::EMPTY },
             vec![
-                // A miss: sky.
-                [0.55, 0.7, 0.9],
-                // Material 1 (0.45, 0.6, 0.3) facing up: light 1.
-                [0.45, 0.6, 0.3],
-                // Material 4 (0.8, 0.3, 0.25) facing +x: light 0.8.
-                [0.8 * 0.8, 0.3 * 0.8, 0.25 * 0.8],
-                // Material 2 (0.35, 0.5, 0.25) facing down: light 0.45.
-                [0.35 * 0.45, 0.5 * 0.45, 0.25 * 0.45],
-                // Material 5 (0.3, 0.4, 0.75) facing -z: light 0.65.
-                [0.3 * 0.65, 0.4 * 0.65, 0.75 * 0.65],
-                // Material 9, not in the table: grey, facing up.
-                [0.7, 0.7, 0.7],
+                Hit::MISS,
+                hit(1, [0, 1, 0]),
+                hit(2, [1, 0, 0]),
+                hit(1, [-1, 0, 0]),
+                hit(2, [0, -1, 0]),
+                hit(1, [0, 0, 1]),
+                hit(2, [0, 0, -1]),
+                hit(9, [0, 1, 0]),
+                hit(1, [0, 0, 0]),
+            ],
+            &[ONE, TWO],
+            vec![
+                // A miss: the sky.
+                [0.1, 0.2, 0.3],
+                // Material 1 facing +y: light 1.
+                ONE,
+                // Material 2 facing +x: 0.5.
+                times(TWO, 0.5),
+                // Material 1 facing -x: 0.25.
+                times(ONE, 0.25),
+                // Material 2 facing -y: 0.125.
+                times(TWO, 0.125),
+                // Material 1 facing +z: 0.75.
+                times(ONE, 0.75),
+                // Material 2 facing -z: 0.375.
+                times(TWO, 0.375),
+                // Material 9, past the list of two: the last colour, facing +y.
+                TWO,
+                // Material 1 with no normal: as facing +y.
+                ONE,
             ],
         ),
-        // Material 3 (0.6, 0.55, 0.5) facing -x: light 0.8.
-        case("one pixel", View { w: 1, h: 1, ..View::EMPTY }, vec![hit(3, [-1, 0, 0])], vec![[0.6 * 0.8, 0.55 * 0.8, 0.5 * 0.8]]),
+        // No colours: a hit is black, a miss the sky.
+        case("an empty list", View { w: 2, h: 1, ..View::EMPTY }, vec![hit(3, [-1, 0, 0]), Hit::MISS], &[], vec![[0.0; 3], [0.1, 0.2, 0.3]]),
     ]
 }

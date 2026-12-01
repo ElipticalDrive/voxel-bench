@@ -29,19 +29,22 @@ pub struct Dimensions {
     pub fields: [&'static str; 2],
 }
 
-/// A world an edge type offers to feed input nodes of its type with, value by value, as the
-/// program around a graph does (a graph makes no world of its own); found by type
-/// (`worlds()` in the edge type's `mod.rs`).
-#[derive(Clone, Copy)]
+/// A world the program feeds input nodes with, value by value, as the program around a graph
+/// does (a graph makes no world of its own): one entity feeding every input of a type it offers
+/// (its changes, how it ideally looks), all from one set of settings. Each is a part under
+/// `worlds/` (`pub fn world()` in its `mod.rs`), found by the types it feeds.
+#[derive(Clone)]
 pub struct World {
-    pub ty: std::any::TypeId,
     pub doc: &'static str,
     /// Its settings: name, default, what it is.
     pub settings: &'static [(&'static str, f64, &'static str)],
-    /// The feed of these settings' values (in `settings`' order): each call, the next value
-    /// in its stored form.
-    pub new: fn(&[f64]) -> Feed,
+    /// Per type it feeds, the feed of the settings' values (in `settings`' order): each call,
+    /// the next value in its stored form.
+    pub feeds: Vec<(std::any::TypeId, NewFeed)>,
 }
+
+/// A world's feed of one type, made from its settings' values.
+pub type NewFeed = fn(&[f64]) -> Feed;
 
 /// A world's values one by one, each in its stored form.
 pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;

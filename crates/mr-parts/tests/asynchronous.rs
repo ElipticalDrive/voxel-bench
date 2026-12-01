@@ -1111,12 +1111,16 @@ fn an_input_node_streams_to_its_reader() {
     assert_eq!(arrived(&p), 1);
 }
 
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// One frame of `p` at the frame size `s` (its size inputs set and the inputs a world feeds fed
+/// first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
 fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
+    // The inputs a world feeds (how it looks; its changes come from the planted stream or a
+    // `Fed` program), as the program around a graph feeds them.
+    let _ = mr_parts::Feeder::of(p).feed(p);
     p.frame().map(|o| mr_parts::images(&o, Some(s)))
 }
 
@@ -1125,6 +1129,9 @@ fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::
 fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
     // A failed program refuses inputs; its frame says why.
     let _ = mr_parts::set_size(p, s);
+    // The inputs a world feeds (how it looks; its changes come from the planted stream or a
+    // `Fed` program), as the program around a graph feeds them.
+    let _ = mr_parts::Feeder::of(p).feed(p);
     p.frame_stored()
 }
 
