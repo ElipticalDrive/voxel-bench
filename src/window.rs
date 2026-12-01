@@ -34,7 +34,7 @@ use winit::{
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
 pub const KEYS: &str = "WASD move, Space/Q up and down, Shift faster, arrows or mouse drag look, \
-                        Tab next output, R restart the shown graph's renderer, Esc quit";
+                        Tab next output, R restart the shown graph's renderer, C next frame cap, Esc quit";
 
 /// What a failure shown says to do about it.
 const RESTART: &str = "(R restarts it)";
@@ -114,6 +114,8 @@ struct View {
     error: Option<String>,
     failed: bool,
     waits: usize,
+    /// When to ask for frames and how they kept the rate wanted.
+    pace: crate::paced::Live,
 }
 
 impl View {
@@ -143,6 +145,8 @@ struct Viewer {
     stale: bool,
     /// Frames presented, all told.
     presented: u64,
+    /// The caps C cycles through, the one in force, and the rate wanted (`--want`).
+    caps: (Vec<Option<f64>>, usize, Option<f64>),
     /// When to close by itself (`MR_FLY_SECONDS`, for checks).
     close_at: Option<Instant>,
 }
@@ -200,6 +204,7 @@ impl Viewer {
         // A frame still asked for is of the program being dropped.
         view.asked = None;
         view.restarting = Some(view.renderer.restart());
+        view.pace.restart();
         view.error = Some(said);
         view.failed = false;
         self.stale = true;
@@ -228,6 +233,7 @@ impl Viewer {
             }
             if let Some(answer) = view.asked.as_ref().and_then(Reply::ready) {
                 view.asked = None;
+                view.pace.given();
                 match answer.and_then(|shot| {
                     view.waits = shot.waits;
                     view.error = shot.refused.last().cloned();
@@ -243,7 +249,8 @@ impl Viewer {
                     }
                 }
             }
-            if view.asked.is_none() && view.restarting.is_none() && !view.failed {
+            if view.asked.is_none() && view.restarting.is_none() && !view.failed && view.pace.due() {
+                view.pace.asked();
                 let mut inputs = vec![(view.input.clone(), (view.steer.words)(eye, target))];
                 if let Some([w, h]) = size {
                     inputs.extend(view.sizes.iter().map(|(name, d)| (name.clone(), (d.words)(w, h))));
@@ -267,6 +274,7 @@ impl Viewer {
         }
         self.stale = false;
         let (v, o) = self.shown();
+        let paced = self.views[v].pace.said();
         let view = &self.views[v];
         let Some((window, surface)) = &mut self.window else {
             return fresh;
@@ -309,7 +317,7 @@ impl Viewer {
                 .map(|e| format!(" | {e}"))
                 .unwrap_or_default();
             window.set_title(&format!(
-                "{name}: {} {}x{} | {fps:.0} fps | {} device waits per frame{error}",
+                "{name}: {} {}x{} | {fps:.0} fps{paced} | {} device waits per frame{error}",
                 output.name, image.w, image.h, view.waits
             ));
             self.shown = (now, 0);
@@ -374,6 +382,12 @@ impl ApplicationHandler for Viewer {
                         self.stale = true;
                     }
                     (KeyCode::KeyR, ElementState::Pressed) if !event.repeat => self.restart(),
+                    (KeyCode::KeyC, ElementState::Pressed) if !event.repeat => {
+                        let (caps, cap, want) = &mut self.caps;
+                        *cap = (*cap + 1) % caps.len();
+                        self.views.iter_mut().for_each(|v| v.pace.set(caps[*cap], *want));
+                        self.stale = true;
+                    }
                     (_, ElementState::Pressed) => {
                         self.keys.insert(code);
                     }
@@ -417,6 +431,7 @@ impl ApplicationHandler for Viewer {
             WindowEvent::Resized(size) => {
                 if size.width > 0 && size.height > 0 {
                     self.size = Some([size.width, size.height]);
+                    self.views.iter_mut().for_each(|v| v.pace.resized(self.size));
                 }
                 self.stale = true;
             }
@@ -439,6 +454,7 @@ impl ApplicationHandler for Viewer {
 /// graph's only steered input; returns when it is closed.
 pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: Option<&str>) -> Result<(), String> {
     let lib = mr_parts::library();
+    let (cap, want) = crate::paced::rates()?;
     let mut views = vec![];
     let mut pose = None;
     for (graph, renderer) in flown {
@@ -448,6 +464,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: 
             pose = Some(Pose::of(&graph, &lib, &input, &steer)?);
         }
         let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        let pace = crate::paced::Live::new(renderer.name(), size, cap, want)?;
         views.push(View {
             renderer,
             input,
@@ -459,6 +476,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: 
             error: None,
             failed: false,
             waits: 0,
+            pace,
         });
     }
     let pose = pose.ok_or("no graph to fly")?;
@@ -488,6 +506,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>)>, size: Option<[u32; 2]>, fly: 
         window: None,
         stale: true,
         presented: 0,
+        caps: (crate::paced::caps(cap), crate::paced::caps(cap).iter().position(|c| *c == cap).expect("given"), want),
         close_at: std::env::var("MR_FLY_SECONDS")
             .ok()
             .and_then(|s| s.parse().ok())

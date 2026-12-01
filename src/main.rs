@@ -1,4 +1,5 @@
 //! The bench's command line.
+mod paced;
 mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
@@ -26,7 +27,9 @@ const USAGE: &str = "usage:
                                                R restarts the shown one: compiled anew, the
                                                knobs set again, as a failed one needs)
   multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best;
-                                               what each build cost
+                                               what each build cost; with --want=FPS the run judged
+                                               against that rate (one frame every period): speed,
+                                               timing and consistency, per circumstance
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
@@ -59,6 +62,12 @@ const USAGE: &str = "usage:
   --gates-async (anywhere)                     make every gated in-frame edge asynchronous where
                                                its input takes asynchronous edges (`show` says
                                                which it changed and which it could not, and why)
+  --cap=FPS (anywhere)                         time and fly: the next frame asked for when the last
+                                               has finished and the next period of a fixed grid
+                                               begins (fly: C cycles caps); time --want caps at
+                                               the rate wanted unless given
+  --want=FPS (anywhere)                        time and fly: judge the run against that rate
+                                               (fly: against the cap when not given)
   --process (anywhere)                         run and fly: each graph in a worker process of its
                                                own instead of a thread (survives any crash there,
                                                an abort or a segfault too; costs the world made
@@ -494,7 +503,7 @@ fn run(args: &[String]) -> Result<(), String> {
             program.finish_builds();
             failures(&program);
             let mut waits = 0;
-            time(&args[1], frames(args.get(3))?, || {
+            paced::time(&args[1], size(args.get(2))?, frames(args.get(3))?, || {
                 program.frame().map_err(|f| format!("{}: {f}", args[1]))?;
                 waits = program.waits();
                 Ok(())
