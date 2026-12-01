@@ -122,7 +122,7 @@ hostile to other instruction sets or platforms without a technical reason.
 | **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. |
 | **Kernel** | A region of separate executive control, such as a coprocessor, living on one or more specific devices. (The word names only this: a node that walks rays through a structure is a *walk*.) |
 | **Gate** | A simulated gap between domains, placed on an edge. A gate and a kernel are separate concepts: a kernel places control, a gate simulates a gap for data; either can exist without the other. |
-| **Role** | A group of components (storage, shading, walk, ...) for people: menus, documents. Roles have no behaviour in the system. |
+| **Role** | A group of node types (storage, shading, walk, ...) for people: menus, documents, the editor. It belongs to the node type, so every component of that type shares it (owner, 2026-12-01). Roles have no behaviour in the system. |
 | **Frame** | One output set of data. A new one is requested when the previous one finishes, or, under a frame cap, when the previous one has finished and the next cap period begins. |
 | **Ideal-ness** | The degree, as a percentage, to which a result matches what a guaranteed-correct reference gives. |
 | **◇ System** | Everything outside the nodes that drives them: the compiler and what runs its output. |
@@ -542,6 +542,9 @@ is checked at compile time.
 - Every node type gets a reference, trivial ones too: it states the type's contract,
   symbolically and functionally (owner, 2026-11-30). A component whose type differs from
   every existing one comes with that type's reference node.
+- What a component is within its node type (the type's reference, or one compared with it)
+  is a value the component itself states. The checks act on that value, never on the
+  component's name, and it is not a role (owner, 2026-12-01).
 - **◇** A node whose type only its own technique has (a discovery round) is checked the same
   way: its reference is the simplest node of that type, and where one round's choices are
   the node's own, what the rounds leave when run to the end is compared. Corner cases such
@@ -722,5 +725,4 @@ is checked at compile time.
 
 ## Open questions
 
-- What the word *role* names: the groups for people of the vocabulary, or what the checks use
-  a component for.
+None at present.

@@ -139,7 +139,7 @@ fn type : Any -> EdgeType                 -- of a port or of an edge
 fn timing : Edge -> Timing
 fn devices : Any -> {Device}              -- of a kernel, of a node
 fn apis : Device -> {Api}
-fn role : Component -> Role
+fn role : Any -> Role                     -- of a node type
 fn idealness : (Any, Any) -> Percent      -- of a result against a reference's result
 rel has_control(Any)                      -- decides itself when it runs
 rel behaviour(Role)
@@ -164,8 +164,8 @@ O12 o  is     all k: Kernel | k = "a region of separate executive control" and c
               -- the word names only this; a node that walks rays through a structure is a walk
 O13 o  is     all g: Gate | g = "a simulated gap between domains, placed on an edge"
 O13a o must   "a kernel places control; a gate simulates a gap for data; either exists without the other"
-O14 o  is     all r: Role | r = "a group of components for people (menus, documents)" and not behaviour(r)
-O14a o is     all c: Component | role(c) in Role             -- storage, shading, walk, ..
+O14 o:12-01 is all r: Role | r = "a group of node types for people (menus, documents, the editor)" and not behaviour(r)
+O14a o:12-01 is all c: Component | role(c) = role(node_type(c))  -- storage, shading, walk, ..; of the type, shared by its components
 O15 o  is     all f: Frame | f = "one output set of data"
 O15a o must   all f: Frame | requested(next(f)) <=> finished(f) and (not cap_set(User) or cap_period_begun(next(f)))
 O16 o  is     idealness(x, y) = "the degree, as a percentage, to which x matches what a guaranteed-correct reference y gives"
@@ -624,6 +624,7 @@ Q8  o:11-30 is all n: Node | node_type(n) = ("the edge types of inputs(n)", "the
 Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
 Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"
+Q9e o:12-01 must all c: Component | declares(c, "what c is within node_type(c): its reference, or one compared with it") and "the checks act on the stated value, never on the name of c, and it is not a role"
 Q9c p  must "a node whose type only its own technique has is checked the same way: its reference is the simplest node of that type; what the rounds leave when run to the end is compared; corner cases by the stated policy [Q15] and by the component's other implementations against its CPU one"
 Q10 o:11-30 must all r: Reference, x | scored_against(x, r) => hand_checked(r) and before(hand_checked(r), scored_against(x, r))
               -- hand-checked tiny worlds with known answers
@@ -783,4 +784,3 @@ K5b p  is     binding_test("with fusion off, sampled valid graphs run, and their
 K6  p  never  counted_by_cases("progress")                    -- never by cases made to work
 
 ## Open questions
-X2  o  open   "what the word role names: the groups for people [O14], or what the checks use a component for"
