@@ -219,7 +219,8 @@ fn two_outputs_of_one_graph_support_different_sets() {
     assert_eq!((f[1].output.as_str(), f[1].supported.clone()), ("b", vec![]));
     assert!(f[1].unsupported.contains(&"shine") && !f[0].unsupported.contains(&"shine"), "{f:?}");
     p.set_input("g", vec![10]).unwrap();
-    assert_eq!(frame(&mut p), [("a".to_string(), 11), ("b".to_string(), 11)]);
+    // `b` supports no `shine`: it reads `s` made without it.
+    assert_eq!(frame(&mut p), [("a".to_string(), 11), ("b".to_string(), 1)]);
 }
 
 #[test]
@@ -245,9 +246,12 @@ fn shown(text: &str, given: &[(&str, u32)]) -> (Vec<(String, u32)>, Program) {
     (frame(&mut p), p)
 }
 
-/// How many calls of `p` are of function `f` of a copy of node `node` (`node` or `node with...`).
+/// The calls of `p` of function `f` of a copy of node `node` (`node` or `node with...`), sorted.
 fn calls_of(p: &Program, node: &str, f: &str) -> Vec<String> {
-    p.calls().into_iter().filter(|c| c.ends_with(&format!(".{f}")) && (c.starts_with(&format!("{node}.")) || c.starts_with(&format!("{node} ")))).collect()
+    let mut calls: Vec<String> =
+        p.calls().into_iter().filter(|c| c.ends_with(&format!(".{f}")) && (c.starts_with(&format!("{node}.")) || c.starts_with(&format!("{node} ")))).collect();
+    calls.sort();
+    calls
 }
 
 #[test]
@@ -255,9 +259,9 @@ fn a_node_asked_both_ways_is_made_once_per_way_each_output_as_alone() {
     let _s = serial();
     let g = [("g", 10)];
     // `s`, `p` and `q` asked both ways down to the glow's input; `base` one way, shared; `b`
-    // (not carrying) reads the first copy.
+    // (not carrying) reads `s` without it.
     let (both, p) = shown(&format!("{TWO}output a = q.out\noutput c = q.out shine=0\noutput b = b.out\n"), &g);
-    assert_eq!(both, [("a".to_string(), 11), ("c".to_string(), 1), ("b".to_string(), 11)]);
+    assert_eq!(both, [("a".to_string(), 11), ("c".to_string(), 1), ("b".to_string(), 1)]);
     assert_eq!(shown(&format!("{TWO}output a = q.out\n"), &g).0, [("a".to_string(), 11)]);
     assert_eq!(shown(&format!("{TWO}output c = q.out shine=0\n"), &g).0, [("c".to_string(), 1)]);
     assert_eq!(calls_of(&p, "base", "make"), ["base.make"]);
@@ -265,12 +269,31 @@ fn a_node_asked_both_ways_is_made_once_per_way_each_output_as_alone() {
     assert_eq!(calls_of(&p, "q", "pass").len(), 2, "{:?}", p.calls());
     let f = p.features();
     assert_eq!((f[0].copies.clone(), f[1].copies.clone()), (vec!["s with shine".into(), "p with shine".into(), "q with shine".into()], vec!["s without shine".into(), "p without shine".into(), "q without shine".into()]));
-    assert!(f[2].copies.is_empty(), "{f:?}");
+    assert_eq!(f[2].copies, ["s without shine"]);
     // Asked both ways only at `s`: `p` and `q` made once.
     let (out, p) = shown(&format!("{TWO}output a = q.out shine=0\noutput c = s.out\n"), &g);
     assert_eq!(out, [("a".to_string(), 1), ("c".to_string(), 11)]);
     assert_eq!(calls_of(&p, "s", "paint").len(), 2);
     assert_eq!(calls_of(&p, "q", "pass"), ["q.pass"]);
+}
+
+/// `x` carries no `shine` and reads `s`; `a` reaches `s` only through `x`, `b` shows `s` with it:
+/// `x` reads the copy of `s` made without it, whichever output comes first.
+#[test]
+fn a_node_not_carrying_a_feature_reads_its_source_made_without_it() {
+    let _s = serial();
+    let g = "input g : Words\nnode base = base\nnode s = shiny\nnode x = block\nedge base.out -> s.x\nedge g -> s.glow\nedge s.out -> x.x\n";
+    let given = [("g", 10)];
+    let alone = shown(&format!("{g}output a = x.out\n"), &given).0;
+    assert_eq!(alone, [("a".to_string(), 1)]);
+    for outputs in ["output a = x.out\noutput b = s.out\n", "output b = s.out\noutput a = x.out\n"] {
+        let (out, p) = shown(&format!("{g}{outputs}"), &given);
+        let a = out.iter().find(|(o, _)| o == "a").unwrap();
+        let b = out.iter().find(|(o, _)| o == "b").unwrap();
+        assert_eq!((a, b), (&alone[0], &("b".to_string(), 11)), "{outputs}");
+        assert_eq!(calls_of(&p, "s", "paint"), ["s with shine.paint", "s without shine.paint"], "{:?}", p.calls());
+        assert_eq!(calls_of(&p, "x", "block"), ["x.block"]);
+    }
 }
 
 #[test]
@@ -300,7 +323,7 @@ fn two_features_over_four_outputs_make_a_copy_per_distinct_set() {
     }
     assert_eq!(
         calls_of(&p, "s", "paint"),
-        ["s with gleam, shine.paint", "s with gleam without shine.paint", "s with shine without gleam.paint"],
+        ["s with gleam without shine.paint", "s with gleam, shine.paint", "s with shine without gleam.paint"],
         "{:?}",
         p.calls()
     );

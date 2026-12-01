@@ -21,13 +21,15 @@
 //! existing only with it are not bound, not written, and the functions writing only those are
 //! neither built nor called. Code of the functions that remain chooses at compile time
 //! (text code: `$with FEATURE`, see [`crate::chosen`]; a node object: [`crate::Knobs::with`]),
-//! never while running. A node two outputs ask for a feature both ways (one with it, one without)
-//! is made once per way the outputs ask it, each output bound to its copy and each copy's
-//! inputs to the copies of their sources the same outputs ask (followed as far as the features
-//! are traced; a node asked one way only is shared); a copy is named by its node and the
-//! features it is made with and without (`s with shine`). A node holding state (a function of
-//! its component reads or writes its own state) is refused then, with the reason: two copies
-//! of a state are not what the graph says, and the user splits the graph.
+//! never while running. A node is made once per way it is asked (see [`Copies`]): each output
+//! asks the port it shows with every feature it supports on or off; a port passes the demand
+//! on to the inputs it carries and asks every feature off of those it reads without carrying,
+//! so nothing is handed a value made with a feature its reader's output does not support. Each
+//! output is bound to its copy and each copy's inputs to the copies of their sources it asks; a
+//! node asked one way is shared; a copy is named by its node and the features asked of it
+//! (`s with shine`). A node holding state (a function of its component reads or writes its own
+//! state) is refused when asked more than one way, with the reason: two copies of a state are
+//! not what the graph says, and the user splits the graph.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::graph::{End, Graph};
@@ -63,13 +65,12 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 
 type PortAt = (usize, usize);
 
-/// What one output asks of the nodes its features are traced to: per node, each feature on or
-/// off; and the ports traced (for any feature).
-#[derive(Default)]
-struct Asked {
-    nodes: BTreeMap<usize, BTreeMap<&'static str, bool>>,
-    ports: HashSet<PortAt>,
-}
+/// Per feature a port supports: on or off.
+type Want = BTreeMap<&'static str, bool>;
+
+/// What is asked of a port's value: each feature it supports on or off. With the outputs
+/// (by index) the demand comes from.
+type Demands = BTreeMap<(PortAt, Want), BTreeSet<usize>>;
 
 /// The graph's component nodes, their components, and per (node, output) what it supports.
 struct Traced {
@@ -160,11 +161,10 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Ve
         let n = node_of(e)?;
         Some((n, t.comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))
     };
-    // Per output: what it asks of each node its features are traced to.
-    let mut asked: Vec<Asked> = vec![];
+    // What each output asks of the port it shows.
+    let mut asked: Demands = BTreeMap::new();
     let mut report = vec![];
-    for (name, end) in &graph.outputs {
-        let mut ask = Asked::default();
+    for (o, (name, end)) in graph.outputs.iter().enumerate() {
         let at = port_of(end);
         let supported: BTreeSet<&'static str> = at.map(|a| t.supports[&a].clone()).unwrap_or_default();
         let mut left_out = vec![];
@@ -189,20 +189,10 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Ve
                 if !on && t.comps[a.0].as_ref().and_then(|c| c.outputs[a.1].only_with).is_some_and(|f| f.name == feature) {
                     errors.push(invalid(name, format!("shows `{end}`, which exists only with `{feature}`: it cannot be left out")));
                 }
-                // Back through the ports supporting it.
-                let mut todo = vec![a];
-                let mut seen = HashSet::new();
-                while let Some(p) = todo.pop() {
-                    if !seen.insert(p) || !t.supports[&p].contains(feature) {
-                        continue;
-                    }
-                    ask.nodes.entry(p.0).or_default().insert(feature, on);
-                    ask.ports.insert(p);
-                    todo.extend(t.carried[&p].iter().copied());
-                }
             }
+            let want = supported.iter().map(|&f| (f, !left_out.contains(&f))).collect();
+            asked.entry((a, want)).or_default().insert(o);
         }
-        asked.push(ask);
         report.push(Supported {
             output: name.clone(),
             copies: vec![],
@@ -211,8 +201,11 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Ve
             unsupported: library.keys().copied().filter(|f| !supported.contains(f)).collect(),
         });
     }
+    let shows: Vec<Option<(PortAt, Want)>> = (0..graph.outputs.len())
+        .map(|o| asked.iter().find(|(_, outputs)| outputs.contains(&o)).map(|(k, _)| k.clone()))
+        .collect();
     let copies = Copies::of(graph, &t, asked, &mut errors);
-    let (copied, src, on) = copies.graph(graph, &t);
+    let (copied, src, on) = copies.graph(graph, &t, |o| shows[o].clone());
     for (o, r) in report.iter_mut().enumerate() {
         r.copies = copies.read_by(graph, o);
     }
@@ -262,34 +255,106 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Ve
     if errors.is_empty() { Ok((out, report)) } else { Err(errors) }
 }
 
-/// One way a node is asked to be made: the features asked of it, each on or off, and the
-/// outputs (by index) asking it so.
-type Way = (BTreeMap<&'static str, bool>, Vec<usize>);
+/// What one demand on a node asks of it: its own features (those its ports exist only with)
+/// on or off, and per edge into it (by index) what it asks of the edge's source.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Request {
+    own: Want,
+    edges: BTreeMap<usize, Want>,
+}
 
-/// The nodes made more than once: per node, the ways the outputs its features are traced to
-/// ask it to be made, outputs asking alike (no feature one way and the other) sharing one.
+impl Request {
+    /// A feature this and `other` both ask, one with it and one without (`true`: this with it).
+    fn differs(&self, other: &Request) -> Option<(&'static str, bool)> {
+        let clash = |a: &Want, b: &Want| a.iter().find_map(|(f, v)| b.get(f).is_some_and(|x| x != v).then_some((*f, *v)));
+        clash(&self.own, &other.own)
+            .or_else(|| self.edges.iter().find_map(|(e, w)| other.edges.get(e).and_then(|x| clash(w, x))))
+    }
+
+    fn join(&mut self, other: &Request) {
+        self.own.extend(&other.own);
+        for (e, w) in &other.edges {
+            self.edges.entry(*e).or_default().extend(w);
+        }
+    }
+}
+
+/// One way a node is made: what it is asked, the demands on it it serves, the outputs they
+/// come from.
+struct Way {
+    request: Request,
+    demands: Vec<(usize, Want)>,
+    outputs: BTreeSet<usize>,
+}
+
+/// The nodes made more than once. Each output asks the port it shows with every feature it
+/// supports on or off; a demand on a port asks its node's own features it supports as the
+/// demand says, and asks the source of each input a function writing the port reads: as the
+/// demand says where the port carries the input, every feature off where it does not (nothing
+/// is handed a value made with a feature its reader's output does not support); an input
+/// existing only with a feature asked off is not read. A node is made once per way: demands
+/// asking nothing one way and the other share one (taken in a fixed order of ports and
+/// features, never of outputs).
 struct Copies {
-    asked: Vec<Asked>,
-    /// Per node: its ways; none where no output's feature is traced to it, one where it is
-    /// made once.
+    /// Per node: its ways; none where nothing is asked of it.
     ways: Vec<Vec<Way>>,
 }
 
 impl Copies {
-    /// The ways each node is asked; a node asked more than one way that holds state (a function
-    /// of its component reads or writes its own state) refused with the reason.
-    fn of(graph: &Graph, t: &Traced, asked: Vec<Asked>, errors: &mut Vec<Invalid>) -> Copies {
-        let mut ways: Vec<Vec<Way>> = vec![vec![]; graph.nodes.len()];
-        for (o, a) in asked.iter().enumerate() {
-            for (&n, want) in &a.nodes {
-                let alike = |(set, _): &&mut Way| want.iter().all(|(f, v)| set.get(f).is_none_or(|x| x == v));
-                match ways[n].iter_mut().find(alike) {
-                    Some((set, outputs)) => {
-                        set.extend(want);
-                        outputs.push(o);
-                    }
-                    None => ways[n].push((want.clone(), vec![o])),
+    /// The demands traced from the outputs' and the ways of each node; a node asked more than
+    /// one way that holds state (a function of its component reads or writes its own state)
+    /// refused with the reason.
+    fn of(graph: &Graph, t: &Traced, mut demands: Demands, errors: &mut Vec<Invalid>) -> Copies {
+        let port_at = |e: &End| -> Option<PortAt> {
+            let n = graph.nodes.iter().position(|s| s.id == e.node)?;
+            Some((n, t.comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))
+        };
+        // What a demand asks of its node, and of each source (edge, port, what).
+        let request = |(n, p): PortAt, want: &Want| -> (Request, Vec<(PortAt, Want)>) {
+            let c = t.comps[n].as_ref().expect("traced");
+            let own_of = |f: &'static str| c.inputs.iter().chain(&c.outputs).any(|q| q.only_with.is_some_and(|o| o.name == f));
+            let mut r = Request { own: want.iter().filter(|(f, _)| own_of(f)).map(|(f, v)| (*f, *v)).collect(), edges: BTreeMap::new() };
+            let mut sources = vec![];
+            for (k, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.to.node == graph.nodes[n].id) {
+                let Some(i) = c.inputs.iter().position(|q| q.name == e.to.port) else { continue };
+                let carried = c.outputs[p].carries.contains(&e.to.port.as_str());
+                let read = carried || c.functions.iter().any(|f| f.writes_output(p) && f.reads_input(i));
+                if !read || c.inputs[i].only_with.is_some_and(|f| want.get(f.name) != Some(&true)) {
+                    continue;
                 }
+                let Some(from) = port_at(&e.from) else { continue };
+                let asks: Want = t.supports[&from].iter().map(|&f| (f, carried && want.get(f) == Some(&true))).collect();
+                r.edges.insert(k, asks.clone());
+                sources.push((from, asks));
+            }
+            (r, sources)
+        };
+        // To a fixed point (cycles included).
+        loop {
+            let mut changed = false;
+            for ((at, want), outputs) in demands.clone() {
+                for source in request(at, &want).1 {
+                    let e = demands.entry(source).or_default();
+                    let before = e.len();
+                    e.extend(&outputs);
+                    changed |= e.len() != before;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut ways: Vec<Vec<Way>> = (0..graph.nodes.len()).map(|_| vec![]).collect();
+        for ((at, want), outputs) in &demands {
+            let r = request(*at, want).0;
+            let ways = &mut ways[at.0];
+            match ways.iter_mut().find(|w| w.request.differs(&r).is_none()) {
+                Some(w) => {
+                    w.request.join(&r);
+                    w.demands.push((at.1, want.clone()));
+                    w.outputs.extend(outputs);
+                }
+                None => ways.push(Way { request: r, demands: vec![(at.1, want.clone())], outputs: outputs.clone() }),
             }
         }
         for (n, w) in ways.iter().enumerate() {
@@ -297,66 +362,78 @@ impl Copies {
             if w.len() < 2 || !holds {
                 continue;
             }
-            let (&feature, _) = w[0].0.iter().find(|&(f, v)| w[1].0.get(f).is_some_and(|x| x != v)).expect("ways differ");
-            let by = |on: bool| {
-                let o = asked.iter().position(|a| a.nodes.get(&n).and_then(|s| s.get(feature)) == Some(&on)).expect("asked");
-                &graph.outputs[o].0
-            };
+            let (feature, first_on) = w[0].request.differs(&w[1].request).expect("ways differ");
+            let (with, without) = if first_on { (&w[0], &w[1]) } else { (&w[1], &w[0]) };
+            let by = |way: &Way| &graph.outputs[*way.outputs.first().expect("asked")].0;
             errors.push(invalid(
                 &graph.nodes[n].id,
                 format!(
                     "holds state, and output `{}` asks it with `{feature}` while output `{}` asks it without: \
                      two copies of a state are not what the graph says; split the graph",
-                    by(true),
-                    by(false)
+                    by(with),
+                    by(without)
                 ),
             ));
         }
-        Copies { asked, ways }
+        Copies { ways }
     }
 
     fn count(&self, n: usize) -> usize {
         self.ways[n].len().max(1)
     }
 
-    /// The way of node `n` output `o` asks, if it asks one.
-    fn way_of(&self, n: usize, o: usize) -> Option<usize> {
-        self.ways[n].iter().position(|(_, outputs)| outputs.contains(&o))
+    /// The way of node `n` serving the demand on its port `p` asking `want`.
+    fn way_asked(&self, n: usize, p: usize, want: &Want) -> Option<usize> {
+        self.ways[n].iter().position(|w| w.demands.iter().any(|(q, x)| *q == p && x == want))
     }
 
-    /// Copy `k` of node `n` by name: its node's name and the features it is made with and
-    /// without (`s with shine`), the node's name alone where it is made once.
+    /// Copy `k` of node `n` by name: its node's name and the features asked of it or of its
+    /// sources, with and without (`s with shine`), numbered where two would read alike; the
+    /// node's name alone where it is made once.
     fn name(&self, graph: &Graph, n: usize, k: usize) -> String {
         let id = &graph.nodes[n].id;
         if self.ways[n].len() < 2 {
             return id.clone();
         }
-        let set = &self.ways[n][k].0;
-        let list = |on: bool| set.iter().filter(|&(_, v)| *v == on).map(|(f, _)| *f).collect::<Vec<_>>().join(", ");
-        let (with, without) = (list(true), list(false));
-        let mut name = id.clone();
-        if !with.is_empty() {
-            name += &format!(" with {with}");
+        let plain = |k: usize| {
+            let r = &self.ways[n][k].request;
+            let all: Vec<(&'static str, bool)> = r.own.iter().chain(r.edges.values().flatten()).map(|(f, v)| (*f, *v)).collect();
+            let with: BTreeSet<&str> = all.iter().filter(|(_, v)| *v).map(|(f, _)| *f).collect();
+            let without: BTreeSet<&str> = all.iter().filter(|(f, v)| !v && !with.contains(f)).map(|(f, _)| *f).collect();
+            let mut name = id.clone();
+            if !with.is_empty() {
+                name += &format!(" with {}", with.into_iter().collect::<Vec<_>>().join(", "));
+            }
+            if !without.is_empty() {
+                name += &format!(" without {}", without.into_iter().collect::<Vec<_>>().join(", "));
+            }
+            name
+        };
+        let name = plain(k);
+        match (0..k).filter(|&j| plain(j) == name).count() {
+            0 => name,
+            same => format!("{name} ({})", same + 1),
         }
-        if !without.is_empty() {
-            name += &format!(" without {without}");
-        }
-        name
     }
 
-    /// The copies output `o` is bound to of nodes made more than once.
+    /// The copies output `o` reads of nodes made more than once.
     fn read_by(&self, graph: &Graph, o: usize) -> Vec<String> {
         (0..graph.nodes.len())
             .filter(|&n| self.ways[n].len() > 1)
-            .filter_map(|n| Some(self.name(graph, n, self.way_of(n, o)?)))
+            .flat_map(|n| (0..self.ways[n].len()).filter(move |&k| self.ways[n][k].outputs.contains(&o)).map(move |k| (n, k)))
+            .map(|(n, k)| self.name(graph, n, k))
             .collect()
     }
 
-    /// `graph` with every node made once per way (each output bound to the copy it asks; a
-    /// copy's inputs bound to the copies of their sources the outputs it serves ask), with per
+    /// `graph` with every node made once per way: each output bound to the copy serving its
+    /// demand, each copy's inputs to the copies serving what it asks of their sources; with per
     /// node of it the node of `graph` it copies and the features it is made with.
-    fn graph(&self, graph: &Graph, t: &Traced) -> (Graph, Vec<usize>, Vec<HashSet<&'static str>>) {
+    fn graph(&self, graph: &Graph, t: &Traced, demands_of: impl Fn(usize) -> Option<(PortAt, Want)>) -> (Graph, Vec<usize>, Vec<HashSet<&'static str>>) {
         let node_of = |e: &End| graph.nodes.iter().position(|s| s.id == e.node);
+        let port_at = |e: &End| -> Option<PortAt> {
+            let n = node_of(e)?;
+            Some((n, t.comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))
+        };
         let mut out = graph.clone();
         out.nodes.clear();
         out.edges.clear();
@@ -365,40 +442,30 @@ impl Copies {
             for k in 0..self.count(n) {
                 out.nodes.push(crate::graph::NodeSpec { id: self.name(graph, n, k), ..node.clone() });
                 src.push(n);
-                on.push(self.ways[n].get(k).map_or_else(HashSet::new, |(set, _)| set.iter().filter(|&(_, v)| *v).map(|(f, _)| *f).collect()));
+                on.push(self.ways[n].get(k).map_or_else(HashSet::new, |w| w.request.own.iter().filter(|&(_, v)| *v).map(|(f, _)| *f).collect()));
             }
         }
-        // Whether output `o`'s features are traced along edge `e` (into copy-free node `to`).
-        let traced = |o: usize, e: &crate::graph::EdgeSpec, from: usize, to: usize| {
-            let (Some(cf), Some(ct)) = (t.comps[from].as_ref(), t.comps[to].as_ref()) else { return false };
-            let ports = &self.asked[o].ports;
-            cf.outputs.iter().position(|p| p.name == e.from.port).is_some_and(|p| ports.contains(&(from, p)))
-                && ct.outputs.iter().enumerate().any(|(p, port)| port.carries.contains(&e.to.port.as_str()) && ports.contains(&(to, p)))
-        };
-        for e in &graph.edges {
+        for (i, e) in graph.edges.iter().enumerate() {
             let to = node_of(&e.to);
-            let from = node_of(&e.from);
             for k in 0..to.map_or(1, |n| self.count(n)) {
                 let mut edge = e.clone();
                 if let Some(n) = to {
                     edge.to.node = self.name(graph, n, k);
                 }
-                if let Some(m) = from {
-                    let serves: &[usize] = to.and_then(|n| self.ways[n].get(k)).map_or(&[], |(_, outputs)| outputs);
-                    let way = serves
-                        .iter()
-                        .find(|&&o| to.is_some_and(|n| traced(o, e, m, n)))
-                        .or_else(|| serves.iter().find(|&&o| self.way_of(m, o).is_some()))
-                        .and_then(|&o| self.way_of(m, o))
-                        .unwrap_or(0);
+                if let Some((m, q)) = port_at(&e.from) {
+                    // A source no demand of this copy reads gives nothing it shows: its copy
+                    // asked with every feature off, else its first.
+                    let off: Want = t.supports[&(m, q)].iter().map(|&f| (f, false)).collect();
+                    let asks = to.and_then(|n| self.ways[n].get(k)).and_then(|w| w.request.edges.get(&i)).unwrap_or(&off);
+                    let way = self.way_asked(m, q, asks).or_else(|| self.way_asked(m, q, &off)).unwrap_or(0);
                     edge.from.node = self.name(graph, m, way);
                 }
                 out.edges.push(edge);
             }
         }
         for (o, (_, end)) in out.outputs.iter_mut().enumerate() {
-            if let Some(n) = node_of(end) {
-                end.node = self.name(graph, n, self.way_of(n, o).unwrap_or(0));
+            if let Some(((n, p), want)) = demands_of(o) {
+                end.node = self.name(graph, n, self.way_asked(n, p, &want).unwrap_or(0));
             }
         }
         (out, src, on)
