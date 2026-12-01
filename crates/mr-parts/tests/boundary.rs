@@ -410,13 +410,20 @@ fn words(p: &mut Fed) -> Vec<u32> {
 
 /// Post-processing inside the graph: spine-post.graph's output is spine.graph's output passed
 /// through the same tone curve on the host, frame by frame while the world changes, at its
-/// knob as given and after the knob is set; fused (the curve fused into its writer) and apart
-/// give the same words.
+/// knob as given and after the knob is set; fused and apart give the same words. The curve's
+/// writer there reads the world's look at any index, so the first fusion rule keeps the curve
+/// apart from it; a second curve behind the first (the same component, its knob at default)
+/// is fused into it and gives the curve applied twice.
 #[test]
 fn post_processing_inside_the_graph_equals_the_plain_output_through_the_curve() {
     let lib = mr_parts::library();
-    let (post, plain) = (graph("spine-post.graph"), graph("spine.graph"));
+    let text = std::fs::read_to_string(format!("{GRAPHS}/spine-post.graph")).unwrap();
+    let (post, plain) = (Graph::parse(&text).unwrap(), graph("spine.graph"));
     let (id, white) = added(&post, &plain);
+    let component = &post.nodes.iter().find(|n| n.id == id).unwrap().component;
+    let mut twice: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
+    twice += &format!("node again = {component}\nedge {id}.toned -> again.colour\nedge view -> again.view\noutput image = again.toned\n");
+    let twice = Graph::parse(&twice).unwrap();
     let compiled = |g: &Graph, fuse: bool| {
         let mut p = Fed::new(Program::compile_with(g, &lib, Options { fuse, builds: Builds::Wait, ..Options::default() }).unwrap_or_else(|e| panic!("{e:?}")));
         mr_parts::set_size(&mut p, [64, 40]).unwrap();
@@ -424,18 +431,23 @@ fn post_processing_inside_the_graph_equals_the_plain_output_through_the_curve() 
         p
     };
     let (mut fused, mut apart, mut plain) = (compiled(&post, true), compiled(&post, false), compiled(&plain, true));
-    let into = fused.edges().iter().find(|e| e.edge.contains(&format!("-> {id}."))).map(|e| e.how.clone());
-    assert_eq!(into, Some(mr_core::EdgeHow::Fused), "the colours into `{id}`");
+    let (mut twice_fused, mut twice_apart) = (compiled(&twice, true), compiled(&twice, false));
+    let into = twice_fused.edges().iter().find(|e| e.edge.contains("-> again.")).map(|e| e.how.clone());
+    assert_eq!(into, Some(mr_core::EdgeHow::Fused), "the toned colours into the second curve");
     let mut seen = vec![];
     for (k, white) in [white, white, 3.0, 3.0].into_iter().enumerate() {
         if k == 2 {
-            fused.set_knob(&id, "white", 3.0).unwrap();
-            apart.set_knob(&id, "white", 3.0).unwrap();
+            for p in [&mut fused, &mut apart, &mut twice_fused, &mut twice_apart] {
+                p.set_knob(&id, "white", 3.0).unwrap();
+            }
         }
         let (a, b, c) = (words(&mut fused), words(&mut apart), words(&mut plain));
         assert_eq!(a, b, "frame {k}: fused and apart");
         assert!(a == curve(&c, white), "frame {k}: not the plain output through the curve at white {white}");
         assert_ne!(a, c, "frame {k}: the curve changed nothing");
+        let (d, e) = (words(&mut twice_fused), words(&mut twice_apart));
+        assert_eq!(d, e, "frame {k}: two curves fused and apart");
+        assert!(d == curve(&a, 2.0), "frame {k}: the second curve");
         seen.push(a);
     }
     assert_ne!(seen[0], seen[1], "the world's edits changed nothing");
