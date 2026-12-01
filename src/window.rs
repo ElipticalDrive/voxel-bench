@@ -115,6 +115,8 @@ struct View {
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
     restarting: Option<Reply<Vec<String>>>,
     outputs: Vec<Output>,
+    /// The outputs shown, by name (`run`'s connections to the window); `None`: every one.
+    only: Option<Vec<String>>,
     /// A knob refused, a restart under way, or why the renderer failed (then it is asked
     /// nothing more until restarted).
     error: Option<String>,
@@ -265,7 +267,10 @@ impl Viewer {
                     view.error = shot.refused.last().cloned();
                     shot.outputs
                 }) {
-                    Ok(outputs) => {
+                    Ok(mut outputs) => {
+                        if let Some(only) = &view.only {
+                            outputs.retain(|o| only.contains(&o.name));
+                        }
                         view.outputs = outputs;
                         fresh |= v == shown;
                     }
@@ -487,8 +492,10 @@ impl ApplicationHandler for Viewer {
 
 /// Opens a window flying each graph's renderer at frames of `size` (each graph's own when
 /// `None`) until the window is resized, then of the window's size, flying input `fly` or each
-/// graph's only steered input; returns when it is closed.
-pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]>, fly: Option<&str>) -> Result<(), String> {
+/// graph's only steered input, showing of each graph the outputs `only` names for it (`None`:
+/// every output); returns when it is closed.
+pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]>, fly: Option<&str>, only: Option<Vec<Vec<String>>>) -> Result<(), String> {
+    let mut only = only.map(Vec::into_iter);
     let lib = mr_parts::library();
     let (cap, want) = crate::paced::rates()?;
     let mut views = vec![];
@@ -517,6 +524,7 @@ pub fn fly(flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>, size: Option<[u32; 2]
             asked: None,
             restarting: None,
             outputs: vec![],
+            only: only.as_mut().and_then(Iterator::next),
             error: None,
             failed: false,
             waits: 0,

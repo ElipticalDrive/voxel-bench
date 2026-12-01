@@ -110,6 +110,7 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
 pub mod feed;
 pub mod image;
 pub mod pipeline;
+pub mod sink;
 
 pub use feed::{Fed, Feeder};
 

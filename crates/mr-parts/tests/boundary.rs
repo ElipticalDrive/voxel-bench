@@ -381,3 +381,164 @@ fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_co
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()
 }
+
+/// The node graph `post` adds to graph `plain` (post-processing ahead of the output), and the
+/// value of its knob `white`.
+fn added(post: &Graph, plain: &Graph) -> (String, f32) {
+    let node = post.nodes.iter().find(|n| !plain.nodes.iter().any(|p| p.id == n.id)).expect("a node added");
+    let white = node.knobs.iter().find(|(k, _)| k == "white").map_or(2.0, |(_, v)| *v);
+    (node.id.clone(), white as f32)
+}
+
+/// The tone curve the post-processing node states, worked on the host: each channel `c >= 0`
+/// to `c (1 + c / w²) / (1 + c)`.
+fn curve(words: &[u32], white: f32) -> Vec<u32> {
+    let w2 = white * white;
+    words
+        .iter()
+        .map(|w| {
+            let c = f32::from_bits(*w).max(0.0);
+            (c * (1.0 + c / w2) / (1.0 + c)).to_bits()
+        })
+        .collect()
+}
+
+/// The first output's words of `p`'s next frame.
+fn words(p: &mut Fed) -> Vec<u32> {
+    p.frame().unwrap().remove(0).words
+}
+
+/// Post-processing inside the graph: spine-post.graph's output is spine.graph's output passed
+/// through the same tone curve on the host, frame by frame while the world changes, at its
+/// knob as given and after the knob is set; fused (the curve fused into its writer) and apart
+/// give the same words.
+#[test]
+fn post_processing_inside_the_graph_equals_the_plain_output_through_the_curve() {
+    let lib = mr_parts::library();
+    let (post, plain) = (graph("spine-post.graph"), graph("spine.graph"));
+    let (id, white) = added(&post, &plain);
+    let compiled = |g: &Graph, fuse: bool| {
+        let mut p = Fed::new(Program::compile_with(g, &lib, Options { fuse, builds: Builds::Wait, ..Options::default() }).unwrap_or_else(|e| panic!("{e:?}")));
+        mr_parts::set_size(&mut p, [64, 40]).unwrap();
+        p.feeder.set("world", "edits", 24.0).unwrap();
+        p
+    };
+    let (mut fused, mut apart, mut plain) = (compiled(&post, true), compiled(&post, false), compiled(&plain, true));
+    let into = fused.edges().iter().find(|e| e.edge.contains(&format!("-> {id}."))).map(|e| e.how.clone());
+    assert_eq!(into, Some(mr_core::EdgeHow::Fused), "the colours into `{id}`");
+    let mut seen = vec![];
+    for (k, white) in [white, white, 3.0, 3.0].into_iter().enumerate() {
+        if k == 2 {
+            fused.set_knob(&id, "white", 3.0).unwrap();
+            apart.set_knob(&id, "white", 3.0).unwrap();
+        }
+        let (a, b, c) = (words(&mut fused), words(&mut apart), words(&mut plain));
+        assert_eq!(a, b, "frame {k}: fused and apart");
+        assert!(a == curve(&c, white), "frame {k}: not the plain output through the curve at white {white}");
+        assert_ne!(a, c, "frame {k}: the curve changed nothing");
+        seen.push(a);
+    }
+    assert_ne!(seen[0], seen[1], "the world's edits changed nothing");
+}
+
+/// The binary `multirenderer`, built in a target directory of its own (built here, its
+/// libraries would replace those this test runs with, built with other features); `None`: it
+/// could not be.
+fn binary() -> Option<std::path::PathBuf> {
+    let target = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/boundary/build"));
+    let built = Command::new(env::var("CARGO").unwrap_or("cargo".into()))
+        .args(["build", "-q", "--bin", "multirenderer", "--profile", "verify", "--target-dir"])
+        .arg(&target)
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .status()
+        .ok()?;
+    let bin = target.join(format!("verify/multirenderer{}", env::consts::EXE_SUFFIX));
+    (built.success() && bin.exists()).then_some(bin)
+}
+
+/// The same graph file, unchanged, run with its output connected to nothing, to a words file,
+/// to an image file and (where a display exists) to a window: by the program here through
+/// `sink`, and by `multirenderer run` with `OUTPUT=SINK` arguments. The words handed over are
+/// the program's words each time; a window, which shows them, is given them by a renderer on a
+/// thread, as `run` does, whose words are the same.
+#[test]
+fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
+    use mr_parts::sink::{self, Sink};
+    let lib = mr_parts::library();
+    let path = format!("{GRAPHS}/spine-post.graph");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let g = Graph::parse(&text).unwrap();
+    let size = [64, 40];
+    let run = || {
+        let mut p = Fed::new(Program::compile(&g, &lib).unwrap());
+        mr_parts::set_size(&mut p, size).unwrap();
+        p.frame().unwrap()
+    };
+    let headless = run().remove(0);
+    let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/boundary-sinks"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let named = [(headless.name.clone(), headless.ty.clone())];
+    let words_file = dir.join("image.words");
+    let image_file = dir.join("image.ppm");
+
+    // Through `sink`: nothing, a words file, an image file.
+    for (given, display) in [(Sink::Nowhere, true), (Sink::File(words_file.clone()), true), (Sink::File(image_file.clone()), false)] {
+        let to = sink::connect(&named, &[(headless.name.clone(), given.clone())], display, &dir, false).unwrap();
+        assert_eq!(to[0].1, given);
+        let o = run().remove(0);
+        assert_eq!(o.words, headless.words, "{given:?}");
+        assert_eq!(sink::deliver(&o, &to[0].1, None).unwrap(), match &given { Sink::File(p) => Some(p.clone()), _ => None });
+    }
+    assert_eq!(sink::words_of(&std::fs::read(&words_file).unwrap()), headless.words, "the words file");
+    let image = mr_parts::show(&headless, None).unwrap();
+    let mut ppm = format!("P6\n{} {}\n255\n", image.w, image.h).into_bytes();
+    ppm.extend(image.rgb.iter().flatten());
+    assert!(std::fs::read(&image_file).unwrap() == ppm, "the image file");
+    // Defaults: the first display when there is one, else a file; a window refused without one.
+    let default = |display| sink::connect(&named, &[], display, &dir, false).unwrap()[0].1.clone();
+    assert_eq!((default(true), default(false)), (Sink::Window, Sink::File(dir.join(format!("{}.ppm", headless.name)))));
+    assert!(sink::connect(&named, &[(headless.name.clone(), Sink::Window)], false, &dir, false).is_err());
+    assert!(sink::connect(&named, &[("nobody".into(), Sink::Nowhere)], true, &dir, false).is_err());
+    // The window's renderer on a thread gives the same words.
+    let source = text.clone();
+    let thread = Renderer::start("window", move || Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}")));
+    let mut inputs = mr_parts::sized(&g, size).unwrap();
+    inputs.extend(Feeder::new(&g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect::<Vec<_>>()).values());
+    let shot = thread.shoot_with(vec![], inputs, true).wait().unwrap().outputs.unwrap();
+    assert_eq!(shot[0].words, headless.words, "the window's renderer");
+
+    // By the binary, the graph file as it is.
+    let Some(bin) = binary() else {
+        panic!("the binary multirenderer could not be built");
+    };
+    let out = |connection: &str, display: bool| {
+        let mut c = Command::new(&bin);
+        // Its own libraries, found beside it, not those cargo points this test at.
+        c.args(["run", &path, "64x40"]).arg(dir.join("bin")).arg(connection).env("MR_FLY_SECONDS", "1.5").env_remove("LD_LIBRARY_PATH");
+        if !display {
+            c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+        }
+        c.output().unwrap()
+    };
+    let _ = std::fs::remove_dir_all(dir.join("bin"));
+    let none = out("image=none", true);
+    assert!(none.status.success(), "{}", String::from_utf8_lossy(&none.stderr));
+    assert!(!dir.join("bin").exists(), "connected to nothing, yet written");
+    let to_words = format!("image=file:{}", dir.join("bin/image.words").display());
+    let file = out(&to_words, true);
+    assert!(file.status.success(), "{}", String::from_utf8_lossy(&file.stderr));
+    assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/image.words")).unwrap()), headless.words, "the binary's words file");
+    // Unconnected and no display: the image file, as the program here writes it.
+    let headless_default = out("--unfused", false);
+    assert!(headless_default.status.success(), "{}", String::from_utf8_lossy(&headless_default.stderr));
+    assert!(std::fs::read(dir.join("bin/image.ppm")).unwrap() == ppm, "the binary's default image file");
+    if sink::display() {
+        let window = out("image=window", true);
+        let said = String::from_utf8_lossy(&window.stderr);
+        assert!(window.status.success(), "{said}");
+        let presented: u64 = said.lines().find_map(|l| l.split(" frames presented").next().filter(|_| l.contains("frames presented"))?.parse().ok()).unwrap_or(0);
+        assert!(presented > 0, "no frame presented in the window: {said}");
+    } else {
+        eprintln!("no display: the window connection not run");
+    }
+}

@@ -9,13 +9,24 @@ use mr_core::{
     remove_kept,
     worker,
 };
-use mr_parts::{Fed, Feeder, image::Image};
+use mr_parts::{
+    Fed, Feeder,
+    image::Image,
+    sink::{self, Sink},
+};
 
 const USAGE: &str = "usage:
   multirenderer parts                          list the library's components and edge types
-  multirenderer run GRAPH... [WxH] [OUT_DIR]   make one frame, save each output as OUT_DIR/NAME.ppm
-                                               (several graphs: side by side, each on a thread of
-                                               its own, saved as OUT_DIR/GRAPH/NAME.ppm; one
+  multirenderer run GRAPH... [WxH] [OUT_DIR] [OUTPUT=SINK...]
+                                               make one frame and hand each output node to its
+                                               sink: OUTPUT=window (shown live in a window, flying
+                                               the pose as fly does), OUTPUT=file:PATH (a .ppm path:
+                                               the output's image; any other: its stored words,
+                                               little-endian u32), OUTPUT=none; unconnected, an
+                                               output shown as an image goes to the first display
+                                               when there is one, else to OUT_DIR/NAME.ppm, and any
+                                               other nowhere (several graphs: side by side, each on
+                                               a thread of its own, files in OUT_DIR/GRAPH/; one
                                                failing leaves the others going on)
   multirenderer show GRAPH                     the graph with how each edge compiled (fused or not,
                                                why) and what each build cost
@@ -53,9 +64,9 @@ const USAGE: &str = "usage:
   WxH                                          the frame's size, given to each input node of a
                                                type that gives a width and height (default: the
                                                graph's own)
-  outputs                                      each output node shown by its type's observer is
-                                               saved or shown as an image; the others are named
-                                               as not shown
+  outputs                                      run: each output node to its sink (see run);
+                                               fly: every output shown by its type's observer, the
+                                               others named as not shown
   --unfused (anywhere)                         compile with fusion off
   --wait-builds (anywhere)                     build fused code before the first frame (default:
                                                run at once unfused, fused code swapped in when built;
@@ -220,7 +231,8 @@ fn swap_checks() -> Result<Option<u32>, String> {
 fn knobs() -> Result<Vec<(String, String, f64)>, String> {
     std::env::args()
         .skip(1)
-        .filter(|a| a.contains('=') && !a.starts_with("--"))
+        // A name without a dot connects an output (`run`).
+        .filter(|a| a.split_once('=').is_some_and(|(k, _)| k.contains('.')) && !a.starts_with("--"))
         .map(|a| {
             let (k, v) = a.split_once('=').unwrap();
             let (node, knob) = k
@@ -362,7 +374,7 @@ fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Fed, String> {
 
 /// One frame of the graph at `path` (as [`frame`]), checked against the reference renderer
 /// unless `--no-check` was given: the check's result printed, or why it was not made.
-fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
+fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<Output>, String> {
     let reference_path = reference();
     let reference = match no_check() {
         true => None,
@@ -395,7 +407,7 @@ fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Imag
     if let Some(c) = checked.check() {
         println!("pipeline check against {reference_path}: {}", c.said());
     }
-    Ok(images(path, &outputs, size))
+    Ok(outputs)
 }
 
 fn frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
@@ -510,18 +522,35 @@ fn run(args: &[String]) -> Result<(), String> {
             let (paths, rest) = graphs(&args[1..]);
             let s = size(rest.first())?;
             let out = Path::new(rest.get(1).map_or("runs", String::as_str));
-            let saved = |dir: &Path, outputs: Vec<(String, Image)>| -> Result<(), String> {
-                for (name, image) in outputs {
-                    let path = dir.join(format!("{name}.ppm"));
-                    image
-                        .save_ppm(&path)
-                        .map_err(|e| format!("{}: {e}", path.display()))?;
-                    println!("{}", path.display());
+            let given = sink::connections(&std::env::args().skip(1).collect::<Vec<_>>())?;
+            let display = sink::display();
+            // Each output handed to its sink; the names of those connected to a window.
+            let deliver = |dir: &Path, outputs: &[Output], inside: bool| -> Result<Vec<String>, String> {
+                let named: Vec<(String, String)> = outputs.iter().map(|o| (o.name.clone(), o.ty.clone())).collect();
+                let mut windowed = vec![];
+                for (o, (name, to)) in outputs.iter().zip(sink::connect(&named, &given, display, dir, inside)?) {
+                    match to {
+                        Sink::Window => windowed.push(name),
+                        Sink::Nowhere if !mr_parts::shown(&o.ty) => eprintln!("output `{name}` goes nowhere: no observer of {}; {name}=file:PATH writes its words", o.ty),
+                        _ => {
+                            if let Some(path) = sink::deliver(o, &to, s)? {
+                                println!("{}", path.display());
+                            }
+                        }
+                    }
                 }
-                Ok(())
+                Ok(windowed)
             };
             if let ([path], false) = (paths, process()) {
-                saved(out, checked_frame(path, s)?)?;
+                let outputs = checked_frame(path, s)?;
+                let windowed = deliver(out, &outputs, false)?;
+                if !windowed.is_empty() {
+                    let text = read(path)?;
+                    let graph = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+                    let fed = feeder(&inputs_of(&graph))?;
+                    eprintln!("{}", window::KEYS);
+                    window::fly(vec![(graph, isolated(path, Ok(text))?, fed)], s, None, Some(vec![windowed]))?;
+                }
                 return Ok(());
             }
             if !no_check() {
@@ -542,19 +571,29 @@ fn run(args: &[String]) -> Result<(), String> {
                 replies.push(r.shoot_with(vec![], inputs, true));
             }
             let mut failed = vec![];
+            let mut windowed = vec![];
             let one = paths.len() == 1;
-            for ((r, reply), stem) in renderers.iter().zip(replies).zip(stems(paths)) {
+            for (((r, reply), stem), path) in renderers.into_iter().zip(replies).zip(stems(paths)).zip(paths) {
                 match reply.wait().and_then(|shot| shot.outputs) {
                     Ok(outputs) => {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
-                        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                        saved(&dir, images(r.name(), &outputs, s))?;
+                        let shown = deliver(&dir, &outputs, !one)?;
+                        if !shown.is_empty() {
+                            let graph = Graph::parse(&read(path)?).map_err(|e| format!("{path}: {e}"))?;
+                            let fed = feeder(&inputs_of(&graph))?;
+                            windowed.push(((graph, r, fed), shown));
+                        }
                     }
                     Err(f) => {
                         eprintln!("{}: {f}", r.name());
                         failed.push(r.name().to_string());
                     }
                 }
+            }
+            if !windowed.is_empty() {
+                let (flown, names) = windowed.into_iter().unzip();
+                eprintln!("{}", window::KEYS);
+                window::fly(flown, s, None, Some(names))?;
             }
             if !failed.is_empty() {
                 return Err(format!("failed: {}", failed.join(", ")));
@@ -624,6 +663,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 flown,
                 size(rest.first())?,
                 rest.get(1).map(String::as_str),
+                None,
             )?;
         }
         Some("time") if args.len() >= 2 => {
@@ -704,6 +744,11 @@ fn main() -> ExitCode {
         .skip(1)
         .filter(|a| !a.starts_with("--") && !a.contains('='))
         .collect();
+    let connected = sink::connections(&std::env::args().skip(1).collect::<Vec<_>>());
+    if args.first().is_some_and(|c| c != "run") && connected.is_ok_and(|c| !c.is_empty()) {
+        eprintln!("OUTPUT=SINK connects outputs for `run` only");
+        return ExitCode::FAILURE;
+    }
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
