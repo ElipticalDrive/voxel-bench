@@ -236,7 +236,11 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
                     }
                     ran.findings.push(found);
                 }
-                Verdict::Unchecked(why) => ran.unchecked.push(format!("{} seed {seed}: {why}", j.key)),
+                Verdict::Unchecked(why) => {
+                    let line = format!("not checked: {} seed {seed}: {why}", j.key);
+                    say(&line);
+                    ran.unchecked.push(line);
+                }
                 _ => {}
             }
         }
