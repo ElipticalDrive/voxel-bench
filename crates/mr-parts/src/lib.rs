@@ -49,6 +49,11 @@ pub type NewFeed = fn(&[f64]) -> Feed;
 /// A world's values one by one, each in its stored form.
 pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;
 
+/// The input nodes of `graph`: name and type.
+pub fn inputs_of(graph: &mr_core::Graph) -> Vec<(String, String)> {
+    graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
+}
+
 /// The input nodes among `inputs` (name, type as [`mr_core::input::type_name`] names it) whose
 /// type an edge type offers [`Dimensions`] of, with them.
 pub fn dimensioned(inputs: &[(String, String)]) -> Vec<(String, Dimensions)> {
@@ -77,9 +82,8 @@ pub fn set_size(program: &mut mr_core::Program, [w, h]: [u32; 2]) -> Result<(), 
 /// graph with the frame's size `[w, h]` set, as a renderer takes inputs whole.
 pub fn sized(graph: &mr_core::Graph, size: [u32; 2]) -> Result<Vec<(String, Vec<u32>)>, String> {
     let lib = library();
-    let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let mut out = vec![];
-    for (name, d) in dimensioned(&inputs) {
+    for (name, d) in dimensioned(&inputs_of(graph)) {
         let spec = graph.inputs.iter().find(|i| i.name == name).expect("an input of the graph");
         let port = mr_core::input::stored_type(&lib, &spec.ty)?;
         let words = mr_core::input::with_fields(&port, None, &spec.fields)?;
@@ -108,7 +112,9 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
 }
 
 pub mod feed;
+pub mod flown;
 pub mod image;
+pub mod paced;
 pub mod pipeline;
 pub mod sink;
 

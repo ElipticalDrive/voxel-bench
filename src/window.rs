@@ -24,8 +24,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, InputValue, Isolated, Library, Reply, Shot, compile::Output, input};
-use mr_parts::{Dimensions, Feeder, Viewpoint, image::Image};
+use mr_core::{Failure, Graph, InputValue, Isolated, Library, Reply, Shot, compile::Output};
+use mr_parts::{
+    Dimensions, Feeder, Viewpoint,
+    flown::{self, Given, Pose},
+    image::Image,
+    paced::{Live, caps},
+};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -47,58 +52,14 @@ const RESTART: &str = "(R restarts it)";
 /// The input flown and how its type is steered: the input named, or the only one whose type
 /// a viewpoint steers.
 fn flown_input(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<(String, Viewpoint), String> {
-    let all = mr_parts::viewpoints();
-    let steered: Vec<(String, Viewpoint)> = graph
-        .inputs
-        .iter()
-        .filter(|i| named.is_none_or(|n| n == i.name))
-        .filter_map(|i| {
-            let port = input::stored_type(lib, &i.ty).ok()?;
-            all.iter().find(|v| v.ty == port.ty).map(|v| (i.name.clone(), *v))
-        })
-        .collect();
+    let steered: Vec<(String, Viewpoint)> =
+        flown::steered(graph, lib).into_iter().filter(|(name, _)| named.is_none_or(|n| n == name)).collect();
     let names: Vec<&str> = steered.iter().map(|(n, _)| n.as_str()).collect();
     match (steered.len(), named) {
         (1, _) => Ok(steered.into_iter().next().expect("one")),
         (0, Some(n)) => Err(format!("no input node `{n}` of a type a viewpoint steers")),
         (0, None) => Err("no input node of a type a viewpoint steers; name one after the size: fly GRAPH WxH INPUT".into()),
         _ => Err(format!("several input nodes of types a viewpoint steers ({}); name one after the size: fly GRAPH WxH INPUT", names.join(", "))),
-    }
-}
-
-/// A pose: eye, and the look direction as yaw and pitch.
-struct Pose {
-    eye: [f64; 3],
-    yaw: f64,
-    pitch: f64,
-}
-
-impl Pose {
-    /// The pose input `name` of `graph` has before it is set, steered by `steer`.
-    fn of(graph: &Graph, lib: &Library, name: &str, steer: &Viewpoint) -> Result<Pose, String> {
-        let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
-        let port = input::stored_type(lib, &spec.ty)?;
-        let words = input::with_fields(&port, None, &spec.fields)?.unwrap_or_else(|| input::empty(&port));
-        let (eye, target) = (steer.of)(&words);
-        let d = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
-        let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
-        Ok(Pose {
-            eye,
-            yaw: d[2].atan2(d[0]),
-            pitch: d[1].atan2(flat),
-        })
-    }
-
-    fn forward(&self) -> [f64; 3] {
-        let c = self.pitch.cos();
-        [self.yaw.cos() * c, self.pitch.sin(), self.yaw.sin() * c]
-    }
-
-    /// The eye and the point looked at.
-    fn look(&self) -> ([f64; 3], [f64; 3]) {
-        let f = self.forward();
-        let e = self.eye;
-        (e, [e[0] + f[0], e[1] + f[1], e[2] + f[2]])
     }
 }
 
@@ -114,8 +75,8 @@ struct View {
     reference: Option<Graph>,
     /// The inputs given the frame's size.
     sizes: Vec<(String, Dimensions)>,
-    /// Each input node's type and value in the graph, the fields set each frame set over it.
-    values: Vec<(String, mr_core::Port, Vec<u32>)>,
+    /// Each input node's value in the graph, the fields set each frame set over it.
+    given: Given,
     /// The worlds fed to its input nodes, each frame.
     feeder: Feeder,
     asked: Option<Reply<Shot>>,
@@ -130,29 +91,10 @@ struct View {
     failed: bool,
     waits: usize,
     /// When to ask for frames and how they kept the rate wanted.
-    pace: crate::paced::Live,
+    pace: Live,
 }
 
 impl View {
-    /// The words of each input `fields` names, its value in the graph with those fields set
-    /// (fields of one input gathered).
-    fn given(&self, fields: Vec<(String, Vec<(String, f64)>)>) -> Result<Vec<(String, Vec<u32>)>, String> {
-        let mut gathered: Vec<(String, Vec<(String, f64)>)> = vec![];
-        for (name, set) in fields {
-            match gathered.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, all)) => all.extend(set),
-                None => gathered.push((name, set)),
-            }
-        }
-        gathered
-            .into_iter()
-            .map(|(name, set)| {
-                let (port, words) = self.values.iter().find(|(n, _, _)| *n == name).map(|(_, p, w)| (p, w.clone())).ok_or(format!("no input node `{name}`"))?;
-                Ok((name, input::with_fields(port, Some(words), &set)?.expect("fields given")))
-            })
-            .collect()
-    }
-
     /// The input values of its next frame at the pose `look` and the frame's size `size`, the
     /// worlds' next values among them.
     fn inputs(&mut self, (eye, target): ([f64; 3], [f64; 3]), size: Option<[u32; 2]>) -> Result<Vec<InputValue>, String> {
@@ -160,7 +102,7 @@ impl View {
         if let Some(size) = size {
             fields.extend(self.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
         }
-        let mut inputs = self.given(fields)?;
+        let mut inputs = self.given.words(fields)?;
         inputs.extend(self.feeder.values());
         Ok(inputs)
     }
@@ -240,19 +182,12 @@ impl Viewer {
             10.0
         } * dt;
         let look = 1.5 * dt;
-        self.pose.yaw += axis(KeyCode::ArrowRight, KeyCode::ArrowLeft) * look;
-        self.pose.pitch += axis(KeyCode::ArrowUp, KeyCode::ArrowDown) * look;
-        self.pose.pitch = self.pose.pitch.clamp(-1.55, 1.55);
-        let (fwd, side, up) = (
-            axis(KeyCode::KeyW, KeyCode::KeyS),
-            axis(KeyCode::KeyD, KeyCode::KeyA),
-            axis(KeyCode::Space, KeyCode::KeyQ),
-        );
-        let (c, s) = (self.pose.yaw.cos(), self.pose.yaw.sin());
-        // Right of the look direction, with y up: (-sin, 0, cos) for yaw measured x toward z.
-        self.pose.eye[0] += (fwd * c - side * s) * speed;
-        self.pose.eye[2] += (fwd * s + side * c) * speed;
-        self.pose.eye[1] += up * speed;
+        self.pose.turn(axis(KeyCode::ArrowRight, KeyCode::ArrowLeft) * look, axis(KeyCode::ArrowUp, KeyCode::ArrowDown) * look);
+        self.pose.go([
+            axis(KeyCode::KeyW, KeyCode::KeyS) * speed,
+            axis(KeyCode::KeyD, KeyCode::KeyA) * speed,
+            axis(KeyCode::Space, KeyCode::KeyQ) * speed,
+        ]);
     }
 
     /// The view and output index shown.
@@ -499,9 +434,7 @@ impl ApplicationHandler for Viewer {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some((x, y)) = self.drag {
                     if !x.is_nan() {
-                        self.pose.yaw += (position.x - x) * 0.005;
-                        self.pose.pitch =
-                            (self.pose.pitch - (position.y - y) * 0.005).clamp(-1.55, 1.55);
+                        self.pose.turn((position.x - x) * 0.005, (y - position.y) * 0.005);
                     }
                     self.drag = Some((position.x, position.y));
                 }
@@ -563,21 +496,16 @@ pub fn fly(
         if pose.is_none() {
             pose = Some(Pose::of(&graph, &lib, &input, &steer)?);
         }
-        let inputs: Vec<(String, String)> = graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
-        let mut values = vec![];
-        for i in &graph.inputs {
-            let port = input::stored_type(&lib, &i.ty)?;
-            let words = input::with_fields(&port, None, &i.fields)?.unwrap_or_else(|| input::empty(&port));
-            values.push((i.name.clone(), port, words));
-        }
-        let pace = crate::paced::Live::new(renderer.name(), size, cap, want)?;
+        let given = Given::of(&graph, &lib)?;
+        let sizes = mr_parts::dimensioned(&mr_parts::inputs_of(&graph));
+        let pace = Live::new(renderer.name(), size, cap, want)?;
         views.push(View {
             renderer,
             graph,
             input,
             steer,
-            sizes: mr_parts::dimensioned(&inputs),
-            values,
+            sizes,
+            given,
             feeder,
             asked: None,
             restarting: None,
@@ -621,7 +549,7 @@ pub fn fly(
         window: None,
         stale: true,
         presented: 0,
-        caps: (crate::paced::caps(cap), crate::paced::caps(cap).iter().position(|c| *c == cap).expect("given"), want),
+        caps: (caps(cap), caps(cap).iter().position(|c| *c == cap).expect("given"), want),
         close_at: std::env::var("MR_FLY_SECONDS")
             .ok()
             .and_then(|s| s.parse().ok())

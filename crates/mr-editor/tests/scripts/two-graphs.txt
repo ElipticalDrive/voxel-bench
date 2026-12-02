@@ -1,0 +1,9 @@
+# The spine on the CPU and on the GPU beside it, flown and looked at.
+open graphs/spine.graph
+open graphs/spine-gpu.graph
+wait compiled
+wait 2 s
+fly 0 0 0 0.05 0
+wait 30
+shot target/editor/g58a.png
+quit

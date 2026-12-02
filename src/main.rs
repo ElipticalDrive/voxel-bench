@@ -16,6 +16,9 @@ use mr_parts::{
 };
 
 const USAGE: &str = "usage:
+  multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
+                                               edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a
+                                               script of its commands, MR_EDITOR_SECONDS=N closes it)
   multirenderer parts                          list the library's components and edge types
   multirenderer run GRAPH... [WxH] [OUT_DIR] [OUTPUT=SINK...]
                                                make one frame and hand each output node to its
@@ -385,11 +388,6 @@ fn feeder(inputs: &[(String, String)]) -> Result<Feeder, String> {
     Ok(fed)
 }
 
-/// The input nodes of `graph`: name and type.
-fn inputs_of(graph: &Graph) -> Vec<(String, String)> {
-    graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
-}
-
 /// How an edge came out, as `show` writes it on the graph.
 fn how(h: &EdgeHow) -> String {
     match h {
@@ -445,7 +443,7 @@ fn reference_graph(graph: &str) -> Option<Graph> {
 /// its input nodes, as its program is given them: the reference's input nodes take their
 /// values from it.
 fn with_fields(mut graph: Graph) -> Result<Graph, String> {
-    let fed = feeder(&inputs_of(&graph))?;
+    let fed = feeder(&mr_parts::inputs_of(&graph))?;
     for (node, field, v) in knobs()? {
         if let Some(i) = graph.inputs.iter_mut().find(|i| i.name == node && !fed.feeds(&node)) {
             i.fields.retain(|(f, _)| *f != field);
@@ -681,6 +679,8 @@ fn fuzz(names: &[String]) -> Result<(), String> {
 
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
+        None => mr_editor::run(&[])?,
+        Some("edit") => mr_editor::run(&args[1..])?,
         Some("parts") => {
             for p in mr_parts::PARTS {
                 println!("{:?} {}", p.kind, p.name);
@@ -722,7 +722,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 if !windowed.is_empty() {
                     let text = read(path)?;
                     let graph = with_fields(Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?)?;
-                    let fed = feeder(&inputs_of(&graph))?;
+                    let fed = feeder(&mr_parts::inputs_of(&graph))?;
                     eprintln!("{}", window::KEYS);
                     // A renderer of its own, compiled anew: checked again.
                     let flown = vec![(graph, isolated(path, Ok(text))?, fed)];
@@ -743,7 +743,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 let mut inputs = sized(p, s);
                 let graph = match read(p).and_then(|t| Graph::parse(&t)) {
                     Ok(graph) => {
-                        inputs.extend(feeder(&inputs_of(&graph))?.values());
+                        inputs.extend(feeder(&mr_parts::inputs_of(&graph))?.values());
                         with_fields(graph)?
                     }
                     // Its renderer fails for the same reason.
@@ -766,7 +766,7 @@ fn run(args: &[String]) -> Result<(), String> {
                         let shown = deliver(&dir, &outputs, !one)?;
                         if !shown.is_empty() {
                             let graph = with_fields(Graph::parse(&read(path)?).map_err(|e| format!("{path}: {e}"))?)?;
-                            let fed = feeder(&inputs_of(&graph))?;
+                            let fed = feeder(&mr_parts::inputs_of(&graph))?;
                             windowed.push(((graph, r, fed), shown));
                         }
                     }
@@ -863,7 +863,7 @@ fn run(args: &[String]) -> Result<(), String> {
             for path in paths {
                 let text = read(path)?;
                 let graph = with_fields(Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?)?;
-                let fed = feeder(&inputs_of(&graph))?;
+                let fed = feeder(&mr_parts::inputs_of(&graph))?;
                 flown.push((graph, isolated(path, Ok(text))?, fed));
             }
             eprintln!("{}", window::KEYS);

@@ -8,7 +8,7 @@ license.workspace = true
 workspace = true
 
 [workspace]
-members = ["crates/mr-core", "crates/mr-parts", "crates/mr-yardsticks"]
+members = ["crates/mr-core", "crates/mr-editor", "crates/mr-parts", "crates/mr-yardsticks"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,14 +20,19 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.dependencies]
 mr-core = { path = "crates/mr-core" }
+mr-editor = { path = "crates/mr-editor" }
 mr-parts = { path = "crates/mr-parts" }
 mr-yardsticks = { path = "crates/mr-yardsticks" }
+eframe = { version = "0.36", features = ["persistence"] }
+egui = "0.36"
 libloading = "0.8"
+png = "0.18"
 pollster = "1"
 wgpu = "30"
 
 [dependencies]
 mr-core.workspace = true
+mr-editor.workspace = true
 mr-parts.workspace = true
 mr-yardsticks.workspace = true
 softbuffer = "0.4"

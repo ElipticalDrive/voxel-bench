@@ -1,0 +1,165 @@
+//! The window's UI: a toolbar, the view of the running graphs, the shown graph's text and
+//! state, the log. It reads the editor and pushes commands; it changes nothing itself.
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+
+use egui::{Color32, Panel};
+
+mod keys;
+mod log;
+mod status;
+mod text;
+mod toolbar;
+mod viewport;
+
+use crate::{
+    command::{Command, Pane, Which},
+    editor::{Asking, Editor},
+    session::State,
+    values::Shown,
+};
+
+/// What the UI keeps of its own.
+#[derive(Default)]
+pub struct Ui {
+    toolbar: toolbar::Toolbar,
+    /// The text being edited, per open graph.
+    texts: HashMap<u64, text::Text>,
+    /// The tiles' pictures, by graph and output.
+    pictures: HashMap<(u64, String), viewport::Picture>,
+    shown: Shown,
+    /// Whether a tile has the keyboard.
+    flying: bool,
+    fullscreen: bool,
+}
+
+pub const GREEN: Color32 = Color32::from_rgb(90, 190, 100);
+pub const BLUE: Color32 = Color32::from_rgb(90, 150, 240);
+pub const ORANGE: Color32 = Color32::from_rgb(240, 160, 60);
+pub const RED: Color32 = Color32::from_rgb(235, 90, 80);
+
+/// A state's colour.
+pub fn colour(state: &State) -> Color32 {
+    match state {
+        State::Runs { .. } | State::Building => GREEN,
+        State::Compiling { .. } => BLUE,
+        State::NotAsShown(_) | State::NothingRuns(_) => ORANGE,
+        State::Failed(_) => RED,
+    }
+}
+
+/// A state's dot: a disc, a quarter of one in a ring while building.
+pub fn dot(ui: &mut egui::Ui, state: &State) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(12.0), egui::Sense::hover());
+    let (at, colour) = (rect.center(), colour(state));
+    if matches!(state, State::Building) {
+        let around = |i: i32| at + 4.5 * egui::Vec2::angled((i as f32 / 8.0 - 1.0) * std::f32::consts::FRAC_PI_2);
+        let quarter = std::iter::once(at).chain((0..=8).map(around)).collect();
+        ui.painter().circle_stroke(at, 4.5, egui::Stroke::new(1.0, colour));
+        ui.painter().add(egui::Shape::convex_polygon(quarter, colour, egui::Stroke::NONE));
+    } else {
+        ui.painter().circle_filled(at, 4.5, colour);
+    }
+    r
+}
+
+/// Asks for a picture of the window, to be saved at `path`.
+pub fn shoot(ctx: &egui::Context, path: PathBuf) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+}
+
+/// The pictures of the window that came, with where each is to be saved.
+pub fn shots(ctx: &egui::Context) -> Vec<(PathBuf, Arc<egui::ColorImage>)> {
+    ctx.input(|i| {
+        let shot = |e: &egui::Event| match e {
+            egui::Event::Screenshot { user_data, image, .. } => {
+                let path = user_data.data.as_ref()?.downcast_ref::<PathBuf>()?;
+                Some((path.clone(), image.clone()))
+            }
+            _ => None,
+        };
+        i.events.iter().filter_map(shot).collect()
+    })
+}
+
+impl Ui {
+    pub fn draw(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if editor.view.fullscreen != self.fullscreen {
+            self.fullscreen = editor.view.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !editor.leave {
+            editor.push(Command::Quit);
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        self.texts.retain(|id, _| editor.graphs.iter().any(|o| o.id == *id));
+        self.pictures.retain(|(id, _), _| editor.graphs.iter().any(|o| o.id == *id));
+        keys::shortcuts(editor, &ctx, self.flying);
+        if !self.fullscreen {
+            Panel::top("toolbar").show(ui, |ui| self.toolbar.draw(editor, ui));
+            let shows = |p| editor.panes.contains(&p);
+            let (text, log, view) = (shows(Pane::Text), shows(Pane::Log), shows(Pane::View));
+            if log {
+                Panel::bottom("log").resizable(true).default_size(130.0).show(ui, |ui| log::draw(editor, ui));
+            }
+            if text && view {
+                Panel::left("text").resizable(true).default_size(470.0).show(ui, |ui| self.text(editor, ui));
+            } else if text {
+                egui::CentralPanel::default().show(ui, |ui| self.text(editor, ui));
+            }
+            if view || !text {
+                egui::CentralPanel::no_frame().show(ui, |ui| match view {
+                    true => self.view(editor, ui),
+                    false => self.flying = false,
+                });
+            }
+        } else {
+            egui::CentralPanel::no_frame().show(ui, |ui| self.view(editor, ui));
+        }
+        ask(editor, &ctx);
+    }
+
+    /// The shown graph's state, the reasons it does not compile, its text.
+    fn text(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        let Some(open) = editor.shown() else {
+            ui.label("No graph is open.");
+            return;
+        };
+        let (id, name) = (open.id, open.name(&editor.graphs));
+        status::draw(editor, id, &name, ui);
+        self.texts.entry(id).or_default().draw(editor, id, ui);
+    }
+}
+
+/// The question asked before unsaved edits are dropped.
+fn ask(editor: &mut Editor, ctx: &egui::Context) {
+    let Some(asking) = editor.asking else { return };
+    let mut pushed = vec![];
+    egui::Modal::new("asking".into()).show(ctx, |ui| {
+        let unsaved = editor.graphs.iter().filter(|o| match asking {
+            Asking::Close(id) => o.id == id,
+            Asking::Quit => o.doc.dirty(),
+        });
+        let names: Vec<String> = unsaved.map(|o| o.name(&editor.graphs)).collect();
+        ui.label(format!("Unsaved edits: {}", names.join(", ")));
+        ui.horizontal(|ui| {
+            let drop = match asking {
+                Asking::Close(id) => Command::Discard(Which::Id(id)),
+                Asking::Quit => Command::Leave,
+            };
+            if let Asking::Close(id) = asking
+                && ui.button("Save and close").clicked()
+            {
+                pushed.extend([Command::Stay, Command::Select(Which::Id(id)), Command::Save, Command::Close(Which::Id(id))]);
+            }
+            if ui.button("Drop them").clicked() {
+                pushed.push(drop);
+            }
+            if ui.button("Cancel").clicked() {
+                pushed.push(Command::Stay);
+            }
+        });
+    });
+    pushed.into_iter().for_each(|c| editor.push(c));
+}

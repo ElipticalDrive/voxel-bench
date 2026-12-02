@@ -1,0 +1,370 @@
+//! The editor without its UI: the open graphs, what drives them, and every command made.
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use mr_core::requested::Grid;
+use mr_parts::flown::Pose;
+
+use crate::{
+    boundary,
+    command::{Command, Pane, Queue, Which},
+    doc::{Document, Edit},
+    session::{Drive, Leaving, Session, State},
+};
+
+/// How many graphs opened last are kept.
+const RECENT: usize = 12;
+/// The log's lines kept.
+const LOG: usize = 2000;
+
+/// One graph open.
+pub struct Open {
+    pub id: u64,
+    pub doc: Document,
+    pub session: Session,
+    /// Why the text given for it last was not taken.
+    pub text_error: Option<String>,
+    /// The document's change the session follows.
+    followed: u64,
+}
+
+impl Open {
+    /// Its name among the open graphs (numbered where two share one).
+    pub fn name(&self, all: &[Open]) -> String {
+        let same = all.iter().take_while(|o| o.id != self.id).filter(|o| o.doc.name() == self.doc.name()).count();
+        match same {
+            0 => self.doc.name(),
+            n => format!("{} ({})", self.doc.name(), n + 1),
+        }
+    }
+}
+
+/// A line of the log.
+pub struct Line {
+    /// Seconds since the editor started.
+    pub at: f64,
+    /// The graph it is of, if one.
+    pub graph: String,
+    pub text: String,
+}
+
+/// A question asked before unsaved edits are dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asking {
+    Close(u64),
+    Quit,
+}
+
+/// How the view shows its tiles.
+#[derive(Default)]
+pub struct View {
+    /// The one shown large.
+    pub large: Option<usize>,
+    pub fullscreen: bool,
+    pub exact: bool,
+    pub overlays: bool,
+}
+
+pub struct Editor {
+    pub graphs: Vec<Open>,
+    /// The one shown, by its number.
+    shown: Option<u64>,
+    opened: u64,
+    /// The pose flown, one for every graph; `None`: no graph yet had an input to steer.
+    pub pose: Option<Pose>,
+    /// Lengths flown per second.
+    pub speed: f64,
+    pub paused: bool,
+    pub held: bool,
+    pub cap: Option<f64>,
+    pub want: Option<f64>,
+    pub view: View,
+    pub panes: Vec<Pane>,
+    pub log: Vec<Line>,
+    /// The last thing said of a command that was refused.
+    pub refused: Option<String>,
+    /// Files opened last, newest first.
+    pub recent: Vec<PathBuf>,
+    pub queue: Queue,
+    pub asking: Option<Asking>,
+    /// The editor is to close.
+    pub leave: bool,
+    started: Instant,
+    leaving: Leaving,
+}
+
+impl Default for Editor {
+    fn default() -> Editor {
+        Editor {
+            graphs: vec![],
+            shown: None,
+            opened: 0,
+            pose: None,
+            speed: 10.0,
+            paused: false,
+            held: false,
+            cap: None,
+            want: None,
+            view: View { overlays: true, ..View::default() },
+            panes: vec![Pane::View, Pane::Text, Pane::Log],
+            log: vec![],
+            refused: None,
+            recent: vec![],
+            queue: Queue::default(),
+            asking: None,
+            leave: false,
+            started: Instant::now(),
+            leaving: Leaving::default(),
+        }
+    }
+}
+
+/// `path` as one file is told from another.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let full = |p: &Path| p.canonicalize().unwrap_or(p.to_path_buf());
+    full(a) == full(b)
+}
+
+/// A rate, if it can be asked for.
+fn rate(fps: Option<f64>) -> Result<Option<f64>, String> {
+    fps.map(|f| Grid::new(f, 0.0).map(|_| f)).transpose()
+}
+
+impl Editor {
+    pub fn push(&mut self, c: Command) {
+        self.queue.push(c);
+    }
+
+    /// Adds a line to the log.
+    pub fn say(&mut self, graph: &str, text: impl Into<String>) {
+        if self.log.len() >= LOG {
+            self.log.drain(..LOG / 4);
+        }
+        self.log.push(Line { at: self.started.elapsed().as_secs_f64(), graph: graph.into(), text: text.into() });
+    }
+
+    /// The graph shown.
+    pub fn shown(&self) -> Option<&Open> {
+        self.graphs.iter().find(|o| Some(o.id) == self.shown)
+    }
+
+    fn find(&self, which: &Which) -> Result<usize, String> {
+        let at = self.graphs.iter().position(|o| match which {
+            Which::Shown => Some(o.id) == self.shown,
+            Which::Id(id) => o.id == *id,
+            Which::Named(n) => o.name(&self.graphs) == *n,
+        });
+        at.ok_or_else(|| match which {
+            Which::Named(n) => format!("no open graph `{n}`"),
+            _ => "no graph is open".into(),
+        })
+    }
+
+    fn get(&mut self, which: &Which) -> Result<&mut Open, String> {
+        let at = self.find(which)?;
+        Ok(&mut self.graphs[at])
+    }
+
+    /// Whether any open graph has unsaved edits.
+    fn unsaved(&self) -> bool {
+        self.graphs.iter().any(|o| o.doc.dirty())
+    }
+
+    /// Every open graph's newest program gave a frame, failed, or does not compile.
+    pub fn compiled(&self) -> bool {
+        !self.graphs.iter().any(|o| matches!(o.session.state(), State::Compiling { .. }))
+    }
+
+    /// Makes every command waiting, then lets every session go on. The commands refused, why.
+    pub fn frame(&mut self) -> Vec<String> {
+        let mut refused = vec![];
+        for c in self.queue.drain() {
+            let done = self.make(c);
+            if let Err(e) = &done {
+                let graph = self.shown().map_or(String::new(), |o| o.name(&self.graphs));
+                self.say(&graph, e.clone());
+                refused.push(e.clone());
+            }
+            self.refused = done.err();
+        }
+        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
+        let mut said = vec![];
+        for i in 0..self.graphs.len() {
+            let name = self.graphs[i].name(&self.graphs);
+            let open = &mut self.graphs[i];
+            if open.followed != open.doc.version() {
+                open.followed = open.doc.version();
+                open.session.follow(open.doc.graph(), &drive);
+            }
+            let mut lines = vec![];
+            open.session.tick(&drive, &mut lines);
+            said.extend(lines.into_iter().map(|l| (name.clone(), l)));
+        }
+        for (name, line) in said {
+            self.say(&name, line);
+        }
+        refused
+    }
+
+    fn add(&mut self, doc: Document) {
+        self.opened += 1;
+        let id = self.opened;
+        if self.pose.is_none() {
+            self.pose = boundary::pose(doc.graph(), &mr_parts::library());
+        }
+        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
+        let session = Session::start(&doc.name(), doc.graph(), &drive, self.leaving.clone());
+        self.graphs.push(Open { id, followed: doc.version(), doc, session, text_error: None });
+        self.shown = Some(id);
+    }
+
+    /// The graph open at `at`, closed.
+    fn close(&mut self, at: usize) {
+        let open = self.graphs.remove(at);
+        if Some(open.id) == self.shown {
+            self.shown = self.graphs.get(at).or(self.graphs.last()).map(|o| o.id);
+        }
+        self.asking = None;
+    }
+
+    fn remember(&mut self, path: &Path) {
+        self.recent.retain(|p| !same_file(p, path));
+        self.recent.insert(0, path.to_path_buf());
+        self.recent.truncate(RECENT);
+    }
+
+    /// Makes one command, or says why it cannot be.
+    fn make(&mut self, c: Command) -> Result<(), String> {
+        match c {
+            Command::Edit(which, edit) => {
+                let open = self.get(&which)?;
+                let done = open.doc.edit(&edit);
+                if let Edit::Replace(_) = edit {
+                    open.text_error = done.as_ref().err().cloned();
+                }
+                done?;
+                self.steer();
+            }
+            Command::Undo => {
+                if !self.get(&Which::Shown)?.doc.undo() {
+                    return Err("nothing to undo".into());
+                }
+            }
+            Command::Redo => {
+                if !self.get(&Which::Shown)?.doc.redo() {
+                    return Err("nothing to redo".into());
+                }
+            }
+            Command::Open { path, beside } => {
+                let path = PathBuf::from(path);
+                let open = self.graphs.iter().find(|o| o.doc.path.as_ref().is_some_and(|p| same_file(p, &path)));
+                if let Some(id) = open.filter(|_| !beside).map(|o| o.id) {
+                    self.shown = Some(id);
+                } else {
+                    let (doc, lost) = Document::open(&path)?;
+                    let name = doc.name();
+                    self.add(doc);
+                    if let Some(lost) = lost {
+                        self.say(&name, lost);
+                    }
+                }
+                self.remember(&path);
+            }
+            Command::New => self.add(Document::default()),
+            Command::Save => {
+                let doc = &mut self.get(&Which::Shown)?.doc;
+                doc.save()?;
+                let path = doc.path.clone().expect("saved");
+                let name = doc.name();
+                self.say(&name, format!("saved {}", path.display()));
+            }
+            Command::SaveAs(path) => {
+                let doc = &mut self.get(&Which::Shown)?.doc;
+                doc.save_as(&path)?;
+                let name = doc.name();
+                self.remember(Path::new(&path));
+                self.say(&name, format!("saved {path}"));
+            }
+            Command::Close(which) => {
+                let at = self.find(&which)?;
+                match self.graphs[at].doc.dirty() {
+                    true => self.asking = Some(Asking::Close(self.graphs[at].id)),
+                    false => self.close(at),
+                }
+            }
+            Command::Discard(which) => {
+                let at = self.find(&which)?;
+                self.close(at);
+            }
+            Command::Select(which) => {
+                let at = self.find(&which)?;
+                self.shown = Some(self.graphs[at].id);
+            }
+            Command::Restart(which) => {
+                let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
+                let at = self.find(&which)?;
+                self.graphs[at].session.restart(&drive);
+                let name = self.graphs[at].name(&self.graphs);
+                self.say(&name, "restarting");
+            }
+            Command::Pause(p) => self.paused = p,
+            Command::Hold(h) => self.held = h,
+            Command::Show(p, show) => {
+                self.panes.retain(|q| *q != p);
+                if show {
+                    self.panes.push(p);
+                }
+            }
+            Command::Cap(fps) => self.cap = rate(fps)?,
+            Command::Want(fps) => self.want = rate(fps)?,
+            Command::Fly { go, turn: [yaw, pitch] } => {
+                let pose = self.pose.as_mut().ok_or("no open graph has an input to fly")?;
+                pose.go(go);
+                pose.turn(yaw, pitch);
+            }
+            Command::Speed(s) => {
+                if !(s.is_finite() && s > 0.0) {
+                    return Err(format!("no speed to fly at: {s}"));
+                }
+                self.speed = s;
+            }
+            Command::Large(n) => self.view.large = n,
+            Command::Fullscreen(f) => self.view.fullscreen = f,
+            Command::Exact(e) => self.view.exact = e,
+            Command::Overlays(o) => self.view.overlays = o,
+            Command::Quit => match self.unsaved() {
+                true => self.asking = Some(Asking::Quit),
+                false => self.leave = true,
+            },
+            Command::Leave => self.leave = true,
+            Command::Stay => self.asking = None,
+        }
+        Ok(())
+    }
+
+    /// Takes the pose of the first open graph that states one, if none is flown yet.
+    fn steer(&mut self) {
+        if self.pose.is_none() {
+            let lib = mr_parts::library();
+            self.pose = self.graphs.iter().find_map(|o| boundary::pose(o.doc.graph(), &lib));
+        }
+    }
+
+    /// Whether frames come on their own: the window is to be drawn again at once.
+    pub fn live(&self) -> bool {
+        self.graphs.iter().any(|o| {
+            let state = o.session.state();
+            o.session.busy() || !self.paused && matches!(state, State::Runs { .. } | State::Building | State::NotAsShown(_))
+        })
+    }
+}
+
+impl Drop for Editor {
+    /// Waits for every renderer's thread.
+    fn drop(&mut self) {
+        self.graphs.clear();
+        self.leaving.wait();
+    }
+}

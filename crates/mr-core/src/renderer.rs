@@ -69,8 +69,9 @@ pub trait Isolated {
     fn restart(&mut self) -> Reply<Vec<String>>;
 }
 
-/// The shot `shoot` asks for, taken on `program`.
-pub(crate) fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Shot {
+/// The shot `shoot` asks for, taken on `program` (by work handed to a renderer, as by
+/// [`Isolated::shoot_with`]).
+pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Shot {
     let mut refused: Vec<String> = knobs
         .iter()
         .filter_map(|(node, knob, v)| program.set_knob(node, knob, *v).err())

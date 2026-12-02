@@ -1,0 +1,505 @@
+//! An open graph as a document: its graph, the leading comment lines of its file, every change
+//! as an [`Edit`], undo and redo.
+//!
+//! An edit is made exactly as asked: nothing is filled in, dropped or rewritten beyond what it
+//! says, and a graph that cannot run is as editable as any. An edit is refused, saying why,
+//! only where there is nothing to make it on (no such node or edge), where a name it gives is
+//! taken (two things of one name could not be told apart), or where the text form could not
+//! say the result.
+use std::{fs, path::PathBuf};
+
+use mr_core::{
+    Graph,
+    graph::{EdgeSpec, End, GateSpec, InputSpec, NodeSpec},
+};
+
+/// What a graph file holds: its leading comment lines (each with its line end, blank lines
+/// among them) and its graph.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Content {
+    pub header: String,
+    pub graph: Graph,
+}
+
+impl Content {
+    /// Read from a file's text.
+    pub fn parse(text: &str) -> Result<Content, String> {
+        let graph = Graph::parse(text)?;
+        let leads = text.split_inclusive('\n').take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#'));
+        let mut header: String = leads.collect();
+        if !header.is_empty() && !header.ends_with('\n') {
+            header.push('\n');
+        }
+        Ok(Content { header, graph })
+    }
+
+    /// The file's text.
+    pub fn text(&self) -> String {
+        format!("{}{}", self.header, self.graph)
+    }
+
+    /// What the leading comment says, without its marks.
+    pub fn description(&self) -> String {
+        let lines = self.header.lines().map(|l| l.trim_start().strip_prefix('#').unwrap_or("").trim());
+        lines.collect::<Vec<_>>().join("\n").trim().to_string()
+    }
+}
+
+/// The comments of `text` that [`Content`] does not keep: those on and after its first line
+/// that is not one.
+pub fn dropped_comments(text: &str) -> usize {
+    text.lines().skip_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#')).filter(|l| l.contains('#')).count()
+}
+
+/// An edge, by its ends (the first with them).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EdgeId {
+    pub from: End,
+    pub to: End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timing {
+    InFrame,
+    Late,
+    Async,
+    Iterated,
+}
+
+impl Timing {
+    /// Of an edge.
+    pub fn of(e: &EdgeSpec) -> Timing {
+        match e {
+            _ if e.iterated => Timing::Iterated,
+            _ if e.late => Timing::Late,
+            _ if e.asynchronous => Timing::Async,
+            _ => Timing::InFrame,
+        }
+    }
+}
+
+/// A change of a graph. A knob, field or gate knob set to `None` is taken out of the text: it
+/// has its declared default.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    AddNode { id: String, component: String },
+    /// The node and the edges at it.
+    RemoveNode { id: String },
+    /// The edges at it and the outputs of it follow.
+    RenameNode { id: String, to: String },
+    /// The node alone (its component, place and knobs), bound to nothing.
+    DuplicateNode { id: String, to: String },
+    SetComponent { id: String, component: String },
+    SetKernel { id: String, kernel: Option<String> },
+    SetApi { id: String, api: Option<String> },
+    SetDevices { id: String, on: Vec<String> },
+    SetKnob { id: String, knob: String, value: Option<f64> },
+
+    Bind(EdgeId),
+    Unbind(EdgeId),
+    /// The edge between other ends, its marks, knobs and gates kept.
+    Rebind { edge: EdgeId, to: EdgeId },
+    SetTiming { edge: EdgeId, timing: Timing },
+    /// `Some(true)`: `fuse`; `Some(false)`: `apart`; `None`: as the rules decide.
+    SetFusion { edge: EdgeId, fuse: Option<bool> },
+    SetEdgeKnob { edge: EdgeId, knob: String, value: Option<f64> },
+    AddGate { edge: EdgeId },
+    RemoveGate { edge: EdgeId, gate: usize },
+    SetGateKnob { edge: EdgeId, gate: usize, knob: String, value: Option<f64> },
+    Observe { edge: EdgeId, name: Option<String> },
+
+    AddKernel { name: String, devices: Vec<String> },
+    /// The kernel alone: a node in it still says so.
+    RemoveKernel { name: String },
+    /// The nodes in it follow.
+    RenameKernel { name: String, to: String },
+    SetKernelDevices { name: String, devices: Vec<String> },
+
+    AddInput { name: String, ty: String },
+    /// The input node and the edges from it.
+    RemoveInput { name: String },
+    /// The edges from it and the outputs of it follow.
+    RenameInput { name: String, to: String },
+    SetInputType { name: String, ty: String },
+    SetField { name: String, field: String, value: Option<f64> },
+
+    AddOutput { name: String, from: End },
+    RemoveOutput { name: String },
+    RenameOutput { name: String, to: String },
+    SetOutputFrom { name: String, from: End },
+    SetOutputKnob { name: String, knob: String, value: Option<f64> },
+
+    /// The leading comment.
+    Describe(String),
+    /// The whole graph, read from text.
+    Replace(String),
+    /// Several in order, as one.
+    Several(Vec<Edit>),
+}
+
+/// `list`'s first entry `is` finds, or that there is no `what`.
+fn found<'a, T>(list: &'a mut [T], what: &str, name: &str, is: impl Fn(&T) -> bool) -> Result<&'a mut T, String> {
+    list.iter_mut().find(|t| is(t)).ok_or(format!("no {what} `{name}`"))
+}
+
+fn node<'a>(g: &'a mut Graph, id: &str) -> Result<&'a mut NodeSpec, String> {
+    found(&mut g.nodes, "node", id, |n| n.id == id)
+}
+
+fn input<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut InputSpec, String> {
+    found(&mut g.inputs, "input node", name, |i| i.name == name)
+}
+
+fn output<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut (String, End), String> {
+    found(&mut g.outputs, "output node", name, |o| o.0 == name)
+}
+
+fn kernel<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut (String, Vec<String>), String> {
+    found(&mut g.kernels, "kernel", name, |k| k.0 == name)
+}
+
+fn edge<'a>(g: &'a mut Graph, id: &EdgeId) -> Result<&'a mut EdgeSpec, String> {
+    found(&mut g.edges, "edge", &format!("{} -> {}", id.from, id.to), |e| e.from == id.from && e.to == id.to)
+}
+
+fn gate<'a>(g: &'a mut Graph, id: &EdgeId, i: usize) -> Result<&'a mut GateSpec, String> {
+    let e = edge(g, id)?;
+    let n = e.gates.len();
+    e.gates.get_mut(i).ok_or(format!("the edge has {n} gates, no gate {i}"))
+}
+
+/// Sets `name` in `list` (its only entry of that name, at its place if it has one), or takes
+/// it out.
+fn set(list: &mut Vec<(String, f64)>, name: &str, value: Option<f64>) {
+    let at = list.iter().position(|(n, _)| n == name);
+    list.retain(|(n, _)| n != name);
+    if let Some(v) = value {
+        list.insert(at.unwrap_or(list.len()).min(list.len()), (name.into(), v));
+    }
+}
+
+/// `name` is no node's, input node's: an edge tells them apart by name.
+fn free(g: &Graph, name: &str) -> Result<(), String> {
+    if g.nodes.iter().any(|n| n.id == name) || g.inputs.iter().any(|i| i.name == name) {
+        return Err(format!("`{name}` is the name of a node already"));
+    }
+    Ok(())
+}
+
+/// `name` is none of `taken`.
+fn unused<'a>(what: &str, name: &str, mut taken: impl Iterator<Item = &'a String>) -> Result<(), String> {
+    match taken.any(|t| t == name) {
+        true => Err(format!("`{name}` is the name of {what} already")),
+        false => Ok(()),
+    }
+}
+
+/// Every end at node `id` named `to`.
+fn rename_ends(g: &mut Graph, id: &str, to: &str) {
+    let ends = g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).chain(g.outputs.iter_mut().map(|(_, e)| e));
+    for e in ends.filter(|e| e.node == id) {
+        e.node = to.into();
+    }
+}
+
+fn drop_edges(g: &mut Graph, id: &str) {
+    g.edges.retain(|e| e.from.node != id && e.to.node != id);
+}
+
+/// Whether the text form says `g`: reads back to it.
+fn said(g: &Graph) -> bool {
+    Graph::parse(&g.to_string()).is_ok_and(|back| back == *g)
+}
+
+/// `content` with `edit` made, or why it cannot be made.
+pub fn apply(content: &Content, edit: &Edit) -> Result<Content, String> {
+    let mut to = content.clone();
+    make(&mut to, edit)?;
+    // As the text form orders them.
+    let knobs = std::mem::take(&mut to.graph.output_knobs);
+    let at = |o: &String| to.graph.outputs.iter().position(|(n, _)| n == o);
+    let mut knobs: Vec<_> = knobs.into_iter().filter(|(_, k)| !k.is_empty()).collect();
+    knobs.sort_by_key(|(o, _)| at(o));
+    to.graph.output_knobs = knobs;
+    if said(&content.graph) && !said(&to.graph) {
+        return Err("the text form of a graph cannot say that (a name with a space, `#`, `.` or `=` in it, or a word it gives a meaning)".into());
+    }
+    Ok(to)
+}
+
+fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
+    let g = &mut c.graph;
+    match edit {
+        Edit::AddNode { id, component } => {
+            free(g, id)?;
+            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], kernel: None, api: None, on: vec![] });
+        }
+        Edit::RemoveNode { id } => {
+            node(g, id)?;
+            g.nodes.retain(|n| n.id != *id);
+            drop_edges(g, id);
+        }
+        Edit::RenameNode { id, to } => {
+            node(g, id)?;
+            if id != to {
+                free(g, to)?;
+                node(g, id)?.id = to.clone();
+                rename_ends(g, id, to);
+            }
+        }
+        Edit::DuplicateNode { id, to } => {
+            let spec = NodeSpec { id: to.clone(), ..node(g, id)?.clone() };
+            free(g, to)?;
+            let at = g.nodes.iter().position(|n| n.id == *id).expect("found");
+            g.nodes.insert(at + 1, spec);
+        }
+        Edit::SetComponent { id, component } => node(g, id)?.component = component.clone(),
+        Edit::SetKernel { id, kernel } => node(g, id)?.kernel = kernel.clone(),
+        Edit::SetApi { id, api } => node(g, id)?.api = api.clone(),
+        Edit::SetDevices { id, on } => node(g, id)?.on = on.clone(),
+        Edit::SetKnob { id, knob, value } => set(&mut node(g, id)?.knobs, knob, *value),
+
+        Edit::Bind(EdgeId { from, to }) => {
+            if g.edges.iter().any(|e| e.from == *from && e.to == *to) {
+                return Err(format!("`{from} -> {to}` is an edge already"));
+            }
+            g.edges.push(EdgeSpec {
+                from: from.clone(),
+                to: to.clone(),
+                fuse: None,
+                iterated: false,
+                late: false,
+                asynchronous: false,
+                knobs: vec![],
+                gates: vec![],
+                observe: None,
+            });
+        }
+        Edit::Unbind(id) => {
+            edge(g, id)?;
+            let at = g.edges.iter().position(|e| e.from == id.from && e.to == id.to).expect("found");
+            g.edges.remove(at);
+        }
+        Edit::Rebind { edge: id, to } => {
+            edge(g, id)?;
+            if id != to && g.edges.iter().any(|e| e.from == to.from && e.to == to.to) {
+                return Err(format!("`{} -> {}` is an edge already", to.from, to.to));
+            }
+            let e = edge(g, id)?;
+            (e.from, e.to) = (to.from.clone(), to.to.clone());
+        }
+        Edit::SetTiming { edge: id, timing } => {
+            let e = edge(g, id)?;
+            if e.fuse.is_some() && *timing != Timing::InFrame {
+                return Err("an edge marked `fuse` or `apart` is in the frame: take that mark off first".into());
+            }
+            e.iterated = *timing == Timing::Iterated;
+            e.late = *timing == Timing::Late;
+            e.asynchronous = *timing == Timing::Async;
+        }
+        Edit::SetFusion { edge: id, fuse } => {
+            let e = edge(g, id)?;
+            if fuse.is_some() && Timing::of(e) != Timing::InFrame {
+                return Err(format!("the edge is marked `{}`: only an edge in the frame is marked `fuse` or `apart`", e.timing()));
+            }
+            e.fuse = *fuse;
+        }
+        Edit::SetEdgeKnob { edge: id, knob, value } => set(&mut edge(g, id)?.knobs, knob, *value),
+        Edit::AddGate { edge: id } => edge(g, id)?.gates.push(GateSpec::default()),
+        Edit::RemoveGate { edge: id, gate: i } => {
+            gate(g, id, *i)?;
+            edge(g, id)?.gates.remove(*i);
+        }
+        Edit::SetGateKnob { edge: id, gate: i, knob, value } => set(&mut gate(g, id, *i)?.knobs, knob, *value),
+        Edit::Observe { edge: id, name } => edge(g, id)?.observe = name.clone(),
+
+        Edit::AddKernel { name, devices } => {
+            unused("a kernel", name, g.kernels.iter().map(|k| &k.0))?;
+            g.kernels.push((name.clone(), devices.clone()));
+        }
+        Edit::RemoveKernel { name } => {
+            kernel(g, name)?;
+            g.kernels.retain(|k| k.0 != *name);
+        }
+        Edit::RenameKernel { name, to } => {
+            kernel(g, name)?;
+            if name != to {
+                unused("a kernel", to, g.kernels.iter().map(|k| &k.0))?;
+                kernel(g, name)?.0 = to.clone();
+                for n in g.nodes.iter_mut().filter(|n| n.kernel.as_ref() == Some(name)) {
+                    n.kernel = Some(to.clone());
+                }
+            }
+        }
+        Edit::SetKernelDevices { name, devices } => kernel(g, name)?.1 = devices.clone(),
+
+        Edit::AddInput { name, ty } => {
+            free(g, name)?;
+            g.inputs.push(InputSpec { name: name.clone(), ty: ty.clone(), fields: vec![] });
+        }
+        Edit::RemoveInput { name } => {
+            input(g, name)?;
+            g.inputs.retain(|i| i.name != *name);
+            drop_edges(g, name);
+        }
+        Edit::RenameInput { name, to } => {
+            input(g, name)?;
+            if name != to {
+                free(g, to)?;
+                input(g, name)?.name = to.clone();
+                rename_ends(g, name, to);
+            }
+        }
+        Edit::SetInputType { name, ty } => input(g, name)?.ty = ty.clone(),
+        Edit::SetField { name, field, value } => set(&mut input(g, name)?.fields, field, *value),
+
+        Edit::AddOutput { name, from } => {
+            unused("an output node", name, g.outputs.iter().map(|o| &o.0))?;
+            g.outputs.push((name.clone(), from.clone()));
+        }
+        Edit::RemoveOutput { name } => {
+            output(g, name)?;
+            g.outputs.retain(|o| o.0 != *name);
+            g.output_knobs.retain(|o| o.0 != *name);
+        }
+        Edit::RenameOutput { name, to } => {
+            output(g, name)?;
+            if name != to {
+                unused("an output node", to, g.outputs.iter().map(|o| &o.0))?;
+                output(g, name)?.0 = to.clone();
+                for o in g.output_knobs.iter_mut().filter(|o| o.0 == *name) {
+                    o.0 = to.clone();
+                }
+            }
+        }
+        Edit::SetOutputFrom { name, from } => output(g, name)?.1 = from.clone(),
+        Edit::SetOutputKnob { name, knob, value } => {
+            output(g, name)?;
+            match g.output_knobs.iter_mut().find(|o| o.0 == *name) {
+                Some((_, knobs)) => set(knobs, knob, *value),
+                None => g.output_knobs.extend(value.map(|v| (name.clone(), vec![(knob.clone(), v)]))),
+            }
+        }
+
+        Edit::Describe(text) => {
+            let line = |l: &str| format!("# {l}").trim_end().to_string() + "\n";
+            c.header = text.trim().lines().map(line).collect();
+        }
+        Edit::Replace(text) => *c = Content::parse(text)?,
+        Edit::Several(edits) => {
+            for e in edits {
+                make(c, e)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An open graph.
+#[derive(Default)]
+pub struct Document {
+    /// Its file; `None`: not saved yet.
+    pub path: Option<PathBuf>,
+    content: Content,
+    /// Its text as the file has it (`None`: no file).
+    saved: Option<String>,
+    undo: Vec<Content>,
+    redo: Vec<Content>,
+    /// Counts the changes: what is made of it is as of one.
+    version: u64,
+}
+
+impl Document {
+    /// Read from a file, and what saving it would not keep, if anything.
+    pub fn open(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
+        let path = path.into();
+        let said = |e: String| format!("{}: {e}", path.display());
+        let text = fs::read_to_string(&path).map_err(|e| said(e.to_string()))?;
+        let content = Content::parse(&text).map_err(said)?;
+        let lost = match dropped_comments(&text) {
+            0 => None,
+            n => Some(format!("{}: saving keeps the leading comment only, not the comments on {n} later lines", path.display())),
+        };
+        Ok((Document { saved: Some(content.text()), path: Some(path), content, ..Document::default() }, lost))
+    }
+
+    pub fn content(&self) -> &Content {
+        &self.content
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.content.graph
+    }
+
+    pub fn text(&self) -> String {
+        self.content.text()
+    }
+
+    /// Changes with every change of it.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Whether it differs from its file (an empty graph never saved does not).
+    pub fn dirty(&self) -> bool {
+        self.text() != self.saved.as_deref().unwrap_or("")
+    }
+
+    /// How a list of open graphs names it: its file's name, or that it has none.
+    pub fn name(&self) -> String {
+        match self.path.as_ref().and_then(|p| p.file_stem()) {
+            Some(stem) => stem.to_string_lossy().into_owned(),
+            None => "new graph".into(),
+        }
+    }
+
+    /// Makes `edit`; refused, nothing is changed.
+    pub fn edit(&mut self, edit: &Edit) -> Result<(), String> {
+        let to = apply(&self.content, edit)?;
+        if to != self.content {
+            self.undo.push(std::mem::replace(&mut self.content, to));
+            self.redo.clear();
+            self.version += 1;
+        }
+        Ok(())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Takes the last edit back; false: there is none.
+    pub fn undo(&mut self) -> bool {
+        let Some(to) = self.undo.pop() else { return false };
+        self.redo.push(std::mem::replace(&mut self.content, to));
+        self.version += 1;
+        true
+    }
+
+    /// Makes the edit taken back last again; false: there is none.
+    pub fn redo(&mut self) -> bool {
+        let Some(to) = self.redo.pop() else { return false };
+        self.undo.push(std::mem::replace(&mut self.content, to));
+        self.version += 1;
+        true
+    }
+
+    /// Writes it to its file.
+    pub fn save(&mut self) -> Result<(), String> {
+        let path = self.path.as_ref().ok_or("it has no file yet: save it as one")?;
+        let text = self.content.text();
+        fs::write(path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.saved = Some(text);
+        Ok(())
+    }
+
+    /// Writes it to `path`, its file from then on.
+    pub fn save_as(&mut self, path: impl Into<PathBuf>) -> Result<(), String> {
+        let was = self.path.replace(path.into());
+        self.save().inspect_err(|_| self.path = was)
+    }
+}
