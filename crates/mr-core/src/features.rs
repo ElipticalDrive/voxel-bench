@@ -39,9 +39,13 @@ use crate::{Component, Feature, Invalid, Library, Need, Read, Write};
 /// library's parts declare that nothing on its path gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Supported {
+    /// The output node's name.
     pub output: String,
+    /// The features its path gives, with their knob on.
     pub supported: Vec<&'static str>,
+    /// The features its path gives that the graph turns off (knob 0).
     pub left_out: Vec<&'static str>,
+    /// The features the library declares that nothing on its path gives.
     pub unsupported: Vec<&'static str>,
     /// The copies it reads of nodes made more than once (see [`apply`]), by their names.
     pub copies: Vec<String>,

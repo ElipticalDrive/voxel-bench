@@ -31,8 +31,11 @@ use crate::{
 /// `ways` ways of providing one type, and of feeding one provider's inputs, are tried.
 #[derive(Clone, Debug)]
 pub struct Sampling {
+    /// The seeds set on every node declaring a knob `seed`; the graph runs once per seed.
     pub seeds: Vec<u32>,
+    /// The frames each run lasts.
     pub frames: usize,
+    /// The most ways of providing one type, and of feeding one provider's inputs, tried.
     pub ways: usize,
 }
 
@@ -94,7 +97,9 @@ impl Element for Breach {
 /// One component checked at one placement.
 #[derive(Clone, Debug)]
 pub struct Score {
+    /// The component checked, by name.
     pub component: String,
+    /// The reference it was compared with, by name.
     pub reference: String,
     /// The API and device it ran on.
     pub placement: String,
@@ -122,7 +127,9 @@ pub struct Score {
 /// How near a component came to its reference.
 #[derive(Clone, Debug, Default)]
 pub struct Ideal {
+    /// The elements equal to the reference's.
     pub equal: usize,
+    /// The elements compared.
     pub total: usize,
     /// Where the first difference was: output, seed, frame and element.
     pub first_difference: Option<String>,
@@ -153,10 +160,13 @@ pub const MISSING: &str = "missing";
 /// measure is compared for equality only.
 #[derive(Clone, Debug)]
 pub struct Compared {
+    /// The output's name.
     pub output: String,
     measure: Option<Measure>,
     words: usize,
+    /// The elements equal to the reference's (the measure finding no difference counts as equal).
     pub equal: usize,
+    /// The elements compared, over every seed and frame.
     pub total: usize,
     /// The differences found, per kind in the order first met.
     pub kinds: Vec<Kind>,
@@ -166,11 +176,14 @@ pub struct Compared {
 /// how far.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kind {
+    /// The kind of difference (for the elements one side lacks, [`MISSING`]).
     pub name: &'static str,
+    /// The elements differing so.
     pub count: usize,
     /// For a kind counted in steps, how many differ by a number of steps with `k` significant
     /// bits, at index `k`: 0 steps, 1, 2 to 3, 4 to 7, and so on; empty for other kinds.
     pub steps: Vec<usize>,
+    /// The largest difference in steps found; `None` for a kind not counted in steps.
     pub largest: Option<u64>,
 }
 
@@ -420,13 +433,17 @@ pub fn stated(lib: &Library, c: &Component, api: Option<&str>) -> Vec<(&'static 
 /// the mode kept, and the cases left free with the modes giving the answers they allow.
 #[derive(Clone, Debug)]
 pub struct Policy {
+    /// The reference the component is checked against, by name.
     pub reference: &'static str,
     /// The cases kept (case, mode), in the order stated.
     pub kept: Vec<(&'static str, &'static str)>,
     /// Knob settings of the reference: one per answer a free case allows (every combination
     /// when several are free), each with every case kept set; one when none is free.
     pub settings: Vec<Vec<(&'static str, f64)>>,
+    /// The cases left free: an element equal to any answer the case allows is equal.
     pub free: Vec<&'static str>,
+    /// The cases kept (case, mode) that the reference decides in no mode: flagged, neither scored
+    /// nor failed.
     pub uncovered: Vec<(&'static str, &'static str)>,
 }
 
@@ -480,9 +497,13 @@ pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy>
 /// the API it is placed on ([`Program::stated`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stated {
+    /// The node of the pipeline.
     pub node: String,
+    /// The API it is placed on.
     pub api: String,
+    /// The corner case, by its knob's name.
     pub case: String,
+    /// The mode of that case it keeps there.
     pub mode: String,
 }
 

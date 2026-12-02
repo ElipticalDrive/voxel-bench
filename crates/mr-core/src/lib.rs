@@ -1,25 +1,40 @@
 //! The core: what every part of the bench shares, and the system that drives the parts. It
 //! names no component and no edge type; what it needs to know of one, the part declares.
 
+#![warn(missing_docs)]
+
 mod asynchronous;
 pub mod backend;
 pub mod check;
 pub mod sample;
+#[allow(missing_docs)]
 pub mod compile;
 pub mod features;
+#[allow(missing_docs)]
 pub mod fuzz;
 pub mod gate;
+#[allow(missing_docs)]
 pub mod graph;
+#[allow(missing_docs)]
 pub mod guard;
+#[allow(missing_docs)]
 pub mod input;
+#[allow(missing_docs)]
 pub mod known;
+#[allow(missing_docs)]
 pub mod math;
 pub mod meta;
+#[allow(missing_docs)]
 pub mod model;
+#[allow(missing_docs)]
 pub mod parts;
+#[allow(missing_docs)]
 pub mod renderer;
+#[allow(missing_docs)]
 pub mod requested;
+#[allow(missing_docs)]
 pub mod speed;
+#[allow(missing_docs)]
 pub mod wire;
 pub mod worker;
 
@@ -55,6 +70,8 @@ pub enum PartKind {
 /// One part found in the library: its directory name is its name.
 #[derive(Clone, Copy, Debug)]
 pub struct Part {
+    /// The part's name: its directory's.
     pub name: &'static str,
+    /// What the part is.
     pub kind: PartKind,
 }

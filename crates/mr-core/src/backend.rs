@@ -54,14 +54,18 @@ pub struct ApiFacts {
 /// of the corner case `case` (matched by name with a reference's case, [`crate::Case`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tie {
+    /// The combine whose scatters this decides ties for.
     pub combine: Combine,
+    /// The corner case (by name) whose tied values it decides.
     pub case: &'static str,
+    /// The mode of that case its code gives.
     pub mode: &'static str,
 }
 
 /// A device slot an API can run on, on this host.
 #[derive(Clone, Copy, Debug)]
 pub struct Reach {
+    /// The device slot's name (`cpu`, `gpu`, ...).
     pub device: &'static str,
     /// The device the system itself runs on: the one a graph's default kernel lives on.
     pub host: bool,
@@ -70,6 +74,7 @@ pub struct Reach {
 /// An API as its part declares it. Its name is its directory's, given by the library.
 #[derive(Clone)]
 pub struct ApiDecl {
+    /// What the API can do.
     pub facts: ApiFacts,
     /// The device slots of this host it can run on (without opening anything).
     pub reaches: fn() -> Vec<Reach>,
@@ -86,6 +91,7 @@ pub struct ApiDecl {
 pub enum Cache {
     /// It keeps none of its own; why (its driver caches compiled code, or it builds nothing).
     None(&'static str),
+    /// It keeps builds on disk.
     Kept {
         /// What it keeps now.
         list: fn() -> Result<Kept, String>,
@@ -103,6 +109,7 @@ pub enum Cache {
 pub struct Kept {
     /// The directory holding its builds.
     pub at: std::path::PathBuf,
+    /// The builds, each once.
     pub builds: Vec<KeptBuild>,
 }
 
@@ -120,6 +127,7 @@ pub struct KeptBuild {
     pub key: String,
     /// What it is a build of, for the user.
     pub of: String,
+    /// The size on disk, in bytes.
     pub bytes: u64,
     /// When it was last asked for.
     pub used: std::time::SystemTime,
@@ -210,11 +218,18 @@ pub enum Calls<'a> {
     /// The indices of rows `rows[0]..rows[1]` of a grid `extent` wide and high (all its rows
     /// unless the node is split across devices); the output holds one value per index of
     /// those rows.
-    Grid { extent: [u32; 2], rows: [u32; 2] },
+    Grid {
+        /// The grid's width and height, in indices.
+        extent: [u32; 2],
+        /// The first row run and the one after the last.
+        rows: [u32; 2],
+    },
+    /// `.0` items, one value per index.
     Items(usize),
     /// As many items as the first word of buffer `.0` says, at most `.1`: a count the device
     /// wrote and reads itself, with no wait for the host.
     Counted(&'a Buf, usize),
+    /// One value, once.
     Once,
 }
 
@@ -224,6 +239,7 @@ pub enum Calls<'a> {
 /// number unused), [`Bind::Input`] a slot's Rust value and [`Bind::Output`] a slot to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bind {
+    /// Filled by the back end itself (the grid's extent or the number of items).
     System,
     /// Node `.0`'s binding `.1` of its state's words ([`DynNode::words`]).
     State(usize, usize),
@@ -234,6 +250,7 @@ pub enum Bind {
     /// The items an emitting function writes into a slot (room the system gives), and their
     /// counter (one word).
     Emit(usize),
+    /// The counter, one word, of the items an emitting function writes ([`Bind::Emit`]).
     Count(usize),
     /// The number of elements in a slot's value (one word, read; for items counted on the
     /// device, their counter, which may exceed the room until the unit grows it).
@@ -363,8 +380,11 @@ pub trait Backend: Send + Sync {
 /// A node as the compiler has placed it, for back ends building its code.
 #[derive(Clone)]
 pub struct PlanNode {
+    /// The node's name in the graph.
     pub id: String,
+    /// The component it is an instance of.
     pub decl: Component,
+    /// The knob values it was compiled with.
     pub knobs: Knobs,
     /// Per input, the slot of the output bound to it, if any.
     pub bound: Vec<Option<usize>>,
@@ -375,6 +395,7 @@ pub struct PlanNode {
 /// The graph as compiled: nodes, the writer of every slot and every slot's port.
 #[derive(Clone)]
 pub struct Plan {
+    /// The nodes, in the order of the compiled graph.
     pub nodes: Vec<PlanNode>,
     /// Per slot, the (node, function) writing it. A late slot's is its source's, which wrote
     /// it in the frame before.
