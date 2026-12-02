@@ -1103,7 +1103,7 @@ fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     for k in c.knobs.iter().filter(|k| !k.modes.is_empty() && !c.cases.decides.iter().any(|d| d.knob == k.name)) {
         sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| k.modes.iter().map(move |m| set.iter().copied().chain([(k.name, *m)]).collect())).collect();
     }
-    let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.only_with).map(|f| f.name).collect();
+    let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(|p| &p.only_with).map(|f| f.name).collect();
     features.sort();
     features.dedup();
     for f in features {

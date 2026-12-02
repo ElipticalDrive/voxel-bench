@@ -44,10 +44,10 @@ pub struct Port {
     pub uses: Vec<(&'static str, Use)>,
     /// For a type of open functions: its empty value, if the type states one ([`Empty`]).
     pub empty: Option<Empty>,
-    /// The feature it exists only with, if any ([`Feature`]): an input not bound, an output
-    /// not written, a function writing only such outputs not built or called, where the
-    /// feature is off for the node.
-    pub only_with: Option<Feature>,
+    /// The features it exists only with ([`Feature`]), all of them together; none: always. An
+    /// input not bound, an output not written, a function writing only such outputs not built
+    /// or called, where one of them is off for the node.
+    pub only_with: Vec<Feature>,
     /// For an output: the inputs (by name) whose features it carries: it supports every
     /// feature the value bound to one of them supports. Of an input whose type states parts of
     /// the same names (its own type, or another), it also passes on the demand for parts
@@ -115,7 +115,7 @@ pub trait Container {
 }
 
 /// A feature of the rendered result (lighting, transparency, ...), declared by the library: a
-/// name and what it is. A port states it exists only with one ([`Port::only_with`]); which
+/// name and what it is. A port states those it exists only with ([`Port::only_with`]); which
 /// features a graph's output supports is traced from such facts ([`crate::features`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Feature {
@@ -372,7 +372,7 @@ impl Port {
             offers: vec![],
             uses: vec![],
             empty: None,
-            only_with: None,
+            only_with: vec![],
             carries: vec![],
             parts: None,
             reads: vec![],
@@ -419,10 +419,15 @@ impl Port {
             ..self.clone()
         }
     }
-    /// A port that exists only with `feature` ([`Port::only_with`](field@Port::only_with)).
+    /// A port that exists only with `feature`, and with every other it says so of
+    /// ([`Port::only_with`](field@Port::only_with)).
     pub fn only_with(mut self, feature: Feature) -> Port {
-        self.only_with = Some(feature);
+        self.only_with.push(feature);
         self
+    }
+    /// Whether it exists where a node is made with the features `on` says (by name).
+    pub fn exists(&self, on: impl Fn(&'static str) -> bool) -> bool {
+        self.only_with.iter().all(|f| on(f.name))
     }
     /// An output carrying the features of the input named `input`, and the demand for the parts
     /// of its own type that input states by name ([`crate::parts`])

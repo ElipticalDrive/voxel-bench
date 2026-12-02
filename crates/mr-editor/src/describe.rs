@@ -221,8 +221,8 @@ fn port(p: &Port, name: String) -> PortAbout {
     if p.asynchronous {
         notes.push("takes an async edge".into());
     }
-    if let Some(f) = &p.only_with {
-        notes.push(format!("exists only with `{}`", f.name));
+    if !p.only_with.is_empty() {
+        notes.push(format!("exists only with {}", mr_core::features::named(p.only_with.iter().map(|f| f.name))));
     }
     if !p.offers.is_empty() {
         notes.push(format!("offers {}", p.offers.join(", ")));

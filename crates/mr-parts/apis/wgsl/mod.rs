@@ -588,7 +588,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let node = &nodes[m];
         // A port existing only with a feature the node is made without brings nothing.
         let ports = node.decl.inputs.iter().chain(&node.decl.outputs);
-        for p in ports.filter(|p| p.only_with.is_none_or(|f| node.knobs.with(f.name))) {
+        for p in ports.filter(|p| p.exists(|f| node.knobs.with(f))) {
             for d in p.decls(API) {
                 if !decls.contains(&d) {
                     decls.push(d);

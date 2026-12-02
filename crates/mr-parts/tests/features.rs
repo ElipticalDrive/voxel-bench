@@ -4,7 +4,8 @@
 //! outputs of one graph support different sets, traced through the carrying node; a feature
 //! asked where no node on the path gives it is refused naming them; left out, the input is not
 //! bound (its input node dropped) and the function writing only the output existing with it is
-//! never called. A node two outputs ask for a feature both ways is made once per way (a second
+//! never called; an input and an output existing with two features together, natively and on the
+//! GPU, are bound and built only with both. A node two outputs ask for a feature both ways is made once per way (a second
 //! planted feature `gleam` for more than one), each output equal to the graph showing it alone,
 //! a node asked one way shared; holding state, it is refused with the reason. With the
 //! library: the spine lit and unlit differ, each equal to the reference renderer given the same
@@ -20,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
-    Access, ApiDecl, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Group,
+    Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Group,
     Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::{Fed, pipeline::Checked};
@@ -366,6 +367,152 @@ fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
     assert!(e.contains("exists only with `shine`") && e.contains("cannot be left out"), "{e}");
     let e = refused(&parse(&format!("{g}node p = pass\nedge e.sparkle -> p.x\noutput o = p.out shine=0\n")), &lib);
     assert!(e.contains("p.x") && e.contains("exists only with `shine`"), "{e}");
+}
+
+/// `words` as code of the API holding words sees them, with `decls` for it.
+fn held(name: &'static str, decls: &'static str) -> Port {
+    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+    let api = holding(&mr_parts::library());
+    let mut port = words(name).code(api, decls);
+    let stored = port.stored.as_mut().expect("stored");
+    stored.types = TYPES.get_or_init(|| [ApiType { api, name: "u32", decls: "" }]);
+    port
+}
+
+/// An API holding words (no native one).
+fn holding(lib: &Library) -> &'static str {
+    lib.apis.iter().find(|(_, a)| !a.facts.native).expect("an API holding words").0
+}
+
+/// `paint`: its input `x`, plus `glow` made with `shine`, `gleam` made with `gleam`, `glimmer`
+/// made with both; `spark` (writing the output existing only with both): 7 times `glimmer`.
+struct Glimmers(bool, bool);
+impl DynNode for Glimmers {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 1 {
+            return io.put(1, Words(vec![7 * first(io, 3)]));
+        }
+        let mut v = first(io, 0);
+        for (i, on) in [(1, self.0), (2, self.1), (3, self.0 && self.1)] {
+            v += if on { first(io, i) } else { 0 };
+        }
+        io.put(0, Words(vec![v]));
+    }
+}
+
+const GLIMMERS: &str = "
+fn $self.paint() -> u32 {
+    var v = $any.x(0u);
+$with shine
+    v += $any.glow(0u);
+$end
+$with gleam
+    v += $any.gleam(0u);
+$end
+$with shine
+$with gleam
+    v += $any.glimmer(0u) * GLIMMER_HELD;
+$end
+$end
+    return v;
+}
+$with shine
+$with gleam
+fn $self.spark() -> u32 {
+    return 7u * $any.glimmer(0u);
+}
+$end
+$end
+";
+
+fn glimmers() -> Component {
+    let lib = mr_parts::library();
+    let mut functions = vec![once("paint", &[0, 1, 2, 3], &[0]), once("spark", &[3], &[1])];
+    functions.iter_mut().for_each(|f| f.apis.push(holding(&lib)));
+    let both = |p: Port| p.only_with(SHINE).only_with(GLEAM);
+    let mut c = planted(
+        vec![
+            held("x", ""),
+            held("glow", "").only_with(SHINE),
+            held("gleam", "").only_with(GLEAM),
+            both(held("glimmer", "const GLIMMER_HELD = 1u;")),
+        ],
+        vec![held("out", ""), both(held("sparkle", ""))],
+        functions,
+        |k| Box::new(Glimmers(k.with(SHINE.name), k.with(GLEAM.name))),
+    );
+    c.code = vec![(holding(&lib), GLIMMERS)];
+    c
+}
+
+/// Its input `x` plus, where bound, its input `y`.
+struct Joins;
+impl DynNode for Joins {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let y = io.value(1).map_or(0, |_| first(io, 1));
+        io.put(0, Words(vec![first(io, 0) + y]));
+    }
+}
+
+fn joins() -> Component {
+    planted(
+        vec![words("x"), words("y").optional()],
+        vec![words("out").carries("x").carries("y")],
+        vec![once("join", &[0, 1], &[0])],
+        |_| Box::new(Joins),
+    )
+}
+
+/// An input and an output existing only with two features together: bound, written and their
+/// function built and called with both on, and not with one of them or none, natively and on
+/// the GPU.
+#[test]
+fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
+    let _s = serial();
+    let mut lib = library();
+    lib.components.extend([("glimmers", glimmers as fn() -> Component), ("joins", joins)]);
+    let nodes = "input g : Words\ninput h : Words\ninput k : Words\nnode base = base\n";
+    let edges = "edge base.out -> e.x\nedge g -> e.glow\nedge h -> e.gleam\nedge k -> e.glimmer\n";
+    for (made, device) in [("node e = glimmers\n", "native"), ("kernel words = gpu\nnode e = glimmers in words\n", "gpu")] {
+        for (shine, gleam) in [(1, 1), (1, 0), (0, 1), (0, 0)] {
+            let at = format!("{device}, shine {shine}, gleam {gleam}");
+            let text = format!(
+                "{nodes}{made}node j = joins\n{edges}edge e.out -> j.x\nedge e.sparkle -> j.y\n\
+                 output o = j.out shine={shine} gleam={gleam}\n"
+            );
+            SOURCES.lock().unwrap().clear();
+            let mut p = match compiled(&parse(&text), &lib) {
+                Ok(p) => p,
+                Err(e) if e.contains("cannot be opened") => {
+                    eprintln!("SKIPPED {at}: {e}");
+                    continue;
+                }
+                Err(e) => panic!("{at}: {e}"),
+            };
+            let sources = std::mem::take(&mut *SOURCES.lock().unwrap());
+            let both = shine + gleam == 2;
+            assert_eq!(p.inputs().iter().any(|(n, _)| n == "k"), both, "{at}: {:?}", p.inputs());
+            for port in ["e.glimmer", "e.sparkle"] {
+                assert_eq!(p.edges().iter().any(|e| e.edge.contains(port)), both, "{at}: {port}");
+            }
+            assert_eq!(p.calls().contains(&"e.spark".to_string()), both, "{at}: {:?}", p.calls());
+            let shaders: Vec<&String> = sources.iter().filter(|s| s.contains("@compute")).collect();
+            assert_eq!(shaders.len(), if device == "gpu" { 1 + usize::from(both) } else { 0 }, "{at}: {sources:?}");
+            assert_eq!(shaders.iter().any(|s| s.contains("GLIMMER_HELD")), both && device == "gpu", "{at}");
+            for (name, on, v) in [("g", shine == 1, 10), ("h", gleam == 1, 300), ("k", both, 1000)] {
+                if on {
+                    p.set_input(name, &InputElement::of("Words", &[]), vec![v]).unwrap();
+                }
+            }
+            let want = 1 + 10 * shine + 300 * gleam + if both { 8000 } else { 0 };
+            assert_eq!(frame(&mut p), [("o".to_string(), want)], "{at}");
+        }
+    }
+    // Its value cannot be shown without one of them, nor be needed where it is not.
+    let e = refused(&parse(&format!("{nodes}node e = glimmers\n{edges}output s = e.sparkle gleam=0\n")), &lib);
+    assert!(e.contains("exists only with `gleam`: it cannot be left out"), "{e}");
+    let e = refused(&parse(&format!("{nodes}node e = glimmers\nnode p = pass\n{edges}edge e.sparkle -> p.x\noutput o = p.out gleam=0\n")), &lib);
+    assert!(e.contains("exists only with `shine` and `gleam`, and `e` is made without `gleam`"), "{e}");
 }
 
 /// Shiny, adding its knob `by` too.

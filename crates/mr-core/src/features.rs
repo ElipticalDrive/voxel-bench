@@ -2,9 +2,9 @@
 //! features each output is built with.
 //!
 //! The library declares features ([`Feature`]); the core holds no list of them and names none.
-//! A port states the feature it exists only with ([`Port::only_with`]): an input bound, an
-//! output written, only where the feature is on for its node; a function writing only such
-//! outputs exists only with it too. An output port states the inputs whose features it carries
+//! A port states the features it exists only with ([`Port::only_with`]): an input bound, an
+//! output written, only where all of them are on for its node; a function writing only such
+//! outputs exists only with them too. An output port states the inputs whose features it carries
 //! ([`Port::carries`]), whatever they are.
 //!
 //! An output port supports a feature when it exists only with it, when a function writing it
@@ -18,10 +18,10 @@
 //!
 //! A node is made with a feature its component's ports name when an output with the feature
 //! on traces back to it through ports supporting it; otherwise without it, and then its ports
-//! existing only with it are not bound, not written, and the functions writing only those are
-//! neither built nor called. Code of the functions that remain chooses at compile time
-//! (text code: `$with FEATURE`, see [`crate::chosen`]; a node object: [`crate::Knobs::with`]),
-//! never while running. A node is made once per way it is asked (see [`Copies`]): each output
+//! existing only with it (alone or with others) are not bound, not written, and the functions
+//! writing only those are neither built nor called. Code of the functions that remain chooses
+//! at compile time (text code: `$with FEATURE`, see [`crate::chosen`]; a node object:
+//! [`crate::Knobs::with`]), never while running. A node is made once per way it is asked (see [`Copies`]): each output
 //! asks the port it shows with every feature it supports on or off; a port passes the demand
 //! on to the inputs it carries and asks every feature off of those it reads without carrying,
 //! so nothing is handed a value made with a feature its reader's output does not support. Each
@@ -34,7 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::graph::{End, Graph};
-use crate::{Component, Feature, Invalid, Library, Need, Read, Write};
+use crate::{Component, Feature, Invalid, Library, Need, Port, Read, Write};
 
 /// What one output node supports: the features, those left out (knob 0), and the features the
 /// library's parts declare that nothing on its path gives.
@@ -58,10 +58,19 @@ pub fn declared(lib: &Library) -> BTreeMap<&'static str, Feature> {
         .iter()
         .flat_map(|(_, c)| {
             let c = c();
-            c.inputs.iter().chain(&c.outputs).filter_map(|p| p.only_with).collect::<Vec<_>>()
+            c.inputs.into_iter().chain(c.outputs).flat_map(|p| p.only_with).collect::<Vec<_>>()
         })
         .map(|f| (f.name, f))
         .collect()
+}
+
+/// Features by name, as said: `a`, `b` and `c`.
+pub fn named<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let names: Vec<String> = names.into_iter().map(|f| format!("`{f}`")).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
@@ -101,7 +110,7 @@ impl Traced {
                 let mut own: BTreeSet<&'static str> = out.only_with.iter().map(|f| f.name).collect();
                 for f in c.functions.iter().filter(|f| f.writes_output(p)) {
                     own.extend(
-                        c.inputs.iter().enumerate().filter(|&(i, _)| f.reads_input(i)).filter_map(|(_, i)| i.only_with).map(|f| f.name),
+                        c.inputs.iter().enumerate().filter(|&(i, _)| f.reads_input(i)).flat_map(|(_, i)| &i.only_with).map(|f| f.name),
                     );
                 }
                 supports.insert((n, p), own);
@@ -201,7 +210,7 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         if let Some(a) = at {
             for &feature in &supported {
                 let on = !left_out.contains(&feature);
-                if !on && t.comps[a.0].as_ref().and_then(|c| c.outputs[a.1].only_with).is_some_and(|f| f.name == feature) {
+                if !on && t.comps[a.0].as_ref().is_some_and(|c| c.outputs[a.1].only_with.iter().any(|f| f.name == feature)) {
                     errors.push(invalid(name, format!("shows `{end}`, which exists only with `{feature}`: it cannot be left out")));
                 }
             }
@@ -224,7 +233,6 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
     for (o, r) in report.iter_mut().enumerate() {
         r.copies = copies.read_by(graph, o);
     }
-    let off = |n: usize, f: Option<Feature>| f.is_some_and(|f| !on[n].contains(f.name));
     let comp = |n: usize| t.comps[src[n]].as_ref();
     let node_of = |e: &End| copied.nodes.iter().position(|s| s.id == e.node);
     let port_of = |e: &End| -> Option<PortAt> {
@@ -238,7 +246,8 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         .enumerate()
         .filter_map(|(n, s)| {
             let c = comp(n)?;
-            let mut w: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).filter(|p| off(n, p.only_with)).filter_map(|p| p.only_with).map(|f| f.name).collect();
+            let named = c.inputs.iter().chain(&c.outputs).flat_map(|p| &p.only_with).map(|f| f.name);
+            let mut w: Vec<&'static str> = named.filter(|f| !on[n].contains(f)).collect();
             w.sort();
             w.dedup();
             (!w.is_empty()).then(|| (s.id.clone(), w))
@@ -250,19 +259,20 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         let origin = from.next().expect("one per edge");
         if let Some(n) = node_of(&e.to)
             && let Some(input) = comp(n).and_then(|c| c.inputs.iter().find(|i| i.name == e.to.port))
-            && off(n, input.only_with)
+            && !input.exists(|f| on[n].contains(f))
         {
             return false;
         }
         if let Some((m, p)) = port_of(&e.from) {
             let port = &comp(m).expect("traced").outputs[p];
-            if off(m, port.only_with) {
+            if !port.exists(|f| on[m].contains(f)) {
                 let reader = node_of(&e.to).and_then(comp).and_then(|c| c.inputs.iter().find(|i| i.name == e.to.port));
                 if reader.is_some_and(|i| i.need == Need::Always) {
-                    let f = port.only_with.expect("off").name;
+                    let only = named(port.only_with.iter().map(|f| f.name));
+                    let off = named(port.only_with.iter().map(|f| f.name).filter(|f| !on[m].contains(f)));
                     errors.push(invalid(
                         &e.to,
-                        format!("reads `{}`, which exists only with `{f}`, and `{}` is made without it", e.from, e.from.node),
+                        format!("reads `{}`, which exists only with {only}, and `{}` is made without {off}", e.from, e.from.node),
                     ));
                 }
                 return false;
@@ -340,14 +350,14 @@ impl Copies {
         // What a demand asks of its node, and of each source (edge, port, what).
         let request = |(n, p): PortAt, want: &Want| -> (Request, Vec<(PortAt, Want)>) {
             let c = t.comps[n].as_ref().expect("traced");
-            let own_of = |f: &'static str| c.inputs.iter().chain(&c.outputs).any(|q| q.only_with.is_some_and(|o| o.name == f));
+            let own_of = |f: &'static str| c.inputs.iter().chain(&c.outputs).any(|q| q.only_with.iter().any(|o| o.name == f));
             let mut r = Request { own: want.iter().filter(|(f, _)| own_of(f)).map(|(f, v)| (*f, *v)).collect(), edges: BTreeMap::new() };
             let mut sources = vec![];
             for (k, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.to.node == graph.nodes[n].id) {
                 let Some(i) = c.inputs.iter().position(|q| q.name == e.to.port) else { continue };
                 let carried = c.outputs[p].carries.contains(&e.to.port.as_str());
                 let read = carried || c.functions.iter().any(|f| f.writes_output(p) && f.reads_input(i));
-                if !read || c.inputs[i].only_with.is_some_and(|f| want.get(f.name) != Some(&true)) {
+                if !read || !c.inputs[i].exists(|f| want.get(f) == Some(&true)) {
                     continue;
                 }
                 let Some(from) = port_at(&e.from) else { continue };
@@ -503,13 +513,13 @@ impl Copies {
 }
 
 /// `decl` as a node made without the features `without` declares it: its inputs existing only
-/// with one of them optional and read by nothing, its outputs existing only with one written by
+/// with one of them (alone or with others) optional and read by nothing, its outputs so written by
 /// nothing, and the functions writing only those left out; with each remaining function's
 /// index among the component's own (by which its node object is called).
 pub fn strip(mut decl: Component, without: &[&'static str]) -> (Component, Vec<usize>) {
-    let gone = |f: &Option<Feature>| f.is_some_and(|f| without.contains(&f.name));
-    let inputs: Vec<usize> = (0..decl.inputs.len()).filter(|&i| gone(&decl.inputs[i].only_with)).collect();
-    let outputs: Vec<usize> = (0..decl.outputs.len()).filter(|&p| gone(&decl.outputs[p].only_with)).collect();
+    let gone = |p: &Port| !p.exists(|f| !without.contains(&f));
+    let inputs: Vec<usize> = (0..decl.inputs.len()).filter(|&i| gone(&decl.inputs[i])).collect();
+    let outputs: Vec<usize> = (0..decl.outputs.len()).filter(|&p| gone(&decl.outputs[p])).collect();
     for &i in &inputs {
         decl.inputs[i].need = Need::Optional;
     }
