@@ -617,7 +617,8 @@ pub(crate) struct Place {
 }
 
 /// Every placement `c`'s code offers: each API it has code for, on each device that API
-/// reaches.
+/// reaches. Its open functions run where their callers do, the check's consumers at the place,
+/// so an API some open function has no code for is no placement.
 pub(crate) fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     let mut apis: Vec<&'static str> = vec![];
     for f in &c.functions {
@@ -627,6 +628,7 @@ pub(crate) fn placements(lib: &Library, c: &Component) -> Vec<Place> {
             }
         }
     }
+    apis.retain(|a| c.functions.iter().all(|f| f.domain != crate::Domain::Open || f.apis.contains(a)));
     let mut out = vec![];
     for (name, decl) in &lib.apis {
         if !apis.contains(name) {
