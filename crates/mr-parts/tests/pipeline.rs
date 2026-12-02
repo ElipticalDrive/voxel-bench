@@ -395,6 +395,32 @@ fn the_reference_is_set_to_the_corner_cases_the_pipeline_states() {
     }
 }
 
+/// `g` seen from an eye in a plane between columns of cells, looking along it: the centre
+/// column's rays run in the faces on it, which the cells on both sides share.
+fn in_a_plane(g: &Graph) -> Graph {
+    let text = g.to_string();
+    let plane = text.replace("View w=320 h=200", "View x=16 y=12 z=-10 tx=16 ty=4 tz=16 w=320 h=200");
+    assert_ne!(text, plane);
+    Graph::parse(&plane).unwrap()
+}
+
+/// The frame's nearest-wins scatter keeps the first face of those met at once, as its API
+/// states; the reference, set to the same, gives the same image also where rays run in the plane
+/// between cells, where its own default gives another.
+#[test]
+fn a_scatters_tie_is_adopted_by_the_reference() {
+    let lib = mr_parts::library();
+    let c = odd(&in_a_plane(&graph("faces.graph")), &lib);
+    let check = c.check().unwrap();
+    assert!(check.said().contains("tie = first (set on cells)"), "{}", check.said());
+    assert!(clean(check), "{}", check.said());
+    let first = reference().to_string().replace("= cell_walk", "= cell_walk tie=1");
+    let c = odd(&in_a_plane(&Graph::parse(&first).unwrap()), &lib);
+    assert!(!clean(c.check().unwrap()), "the pose meets no tie");
+    let c = odd(&graph("faces-gpu.graph"), &lib);
+    assert!(c.check().unwrap().said().contains("tie = any: free"), "{}", c.check().unwrap().said());
+}
+
 /// The component made to state a mode, and that mode of a case.
 static STATING: OnceLock<(&'static str, Keeps)> = OnceLock::new();
 

@@ -24,6 +24,8 @@ impl Face {
 
 /// Where the ray from `o` along `d` meets `f` from its front (the side its normal points to), if
 /// it does: t >= 0, edges included. The exact test shared by the references and probes of faces.
+/// Whether the point met is within the square is decided by products of distances ([`within`]),
+/// so of two faces sharing an edge one is met by every ray through it.
 pub fn meet(f: &Face, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
     let a = f.axis();
     let s = f.normal[a] as f32;
@@ -35,11 +37,20 @@ pub fn meet(f: &Face, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
     if t < 0.0 {
         return None;
     }
-    let inside = (0..3).filter(|&b| b != a).all(|b| {
-        let p = o[b] + t * d[b];
-        p >= f.cell[b] as f32 && p <= f.cell[b] as f32 + 1.0
-    });
+    let lo = f.cell.map(|c| c as f32);
+    let inside = (0..3).filter(|&b| b != a).all(|b| within(plane - o[a], d[a], lo[b] - o[b], lo[b] + 1.0 - o[b], d[b]));
     inside.then_some(t)
+}
+
+/// Whether, where the ray has gone `w` along axis a (its direction there `da`), it has gone
+/// between `lo` and `hi` (both included) along axis b (`db` there): `lo <= w / da * db <= hi`
+/// by products alone, so the faces on either side of an edge (each the other's `w` and bound)
+/// compare the same two products, and not both find the ray past it.
+#[inline]
+pub fn within(w: f32, da: f32, lo: f32, hi: f32, db: f32) -> bool {
+    let s = da.signum();
+    let p = s * (w * db);
+    p >= s * (lo * da) && p <= s * (hi * da)
 }
 
 /// Orders faces of equal t for references and probes: by cell (z, y, x), then normal.
@@ -164,4 +175,20 @@ pub fn answers(mut want: Vec<Face>) -> mr_core::known::Expect {
         got.sort_by_key(tie_key);
         if got == want { vec![] } else { vec![format!("{got:?}, expected {want:?}")] }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ray along the diagonal x = z enters the cell [6, 16, 6] through the edge x = z = 6
+    /// between its -x and -z faces (direction and origin of a pixel of a frame): both are met.
+    #[test]
+    fn a_ray_through_an_edge_meets_the_faces_sharing_it() {
+        let (o, d) = ([-10.0, 20.0, -10.0], [0.700_441_96, -0.136_975_62, 0.700_441_96]);
+        for normal in [[-1, 0, 0], [0, 0, -1]] {
+            let t = meet(&Face { cell: [6, 16, 6], normal, material: 1 }, o, d);
+            assert_eq!(t, Some(16.0 / 0.700_441_96), "{normal:?}");
+        }
+    }
 }

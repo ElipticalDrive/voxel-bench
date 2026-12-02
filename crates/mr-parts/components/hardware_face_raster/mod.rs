@@ -40,9 +40,13 @@ fn $self.hits_at(i: u32, count: u32, screen: vec2<u32>, face: Face, px: vec2<u32
     if (d * n >= 0.0) { return; }
     let t = (plane - ray.origin[a]) / d;
     if (!(t >= 0.0 && t <= f32($knob.tmax))) { return; }
-    let pb = ray.origin[b] + t * ray.dir[b];
-    let pc = ray.origin[c] + t * ray.dir[c];
-    if (!(pb >= lo[b] && pb <= lo[b] + 1.0 && pc >= lo[c] && pc <= lo[c] + 1.0)) { return; }
+    // Within the square, by products (the edge type's test, its sign known: -n).
+    let w = -n * (plane - ray.origin[a]);
+    let pb = w * ray.dir[b];
+    let pc = w * ray.dir[c];
+    let e = -n * d;
+    if (!(pb >= (lo[b] - ray.origin[b]) * e && pb <= (lo[b] + 1.0 - ray.origin[b]) * e)) { return; }
+    if (!(pc >= (lo[c] - ray.origin[c]) * e && pc <= (lo[c] + 1.0 - ray.origin[c]) * e)) { return; }
 $holds hits.orientation
     $scatter.hits(px.y * screen.x + px.x, t, HitN(t, cell.x, cell.y, cell.z, f32(face.nx), f32(face.ny), f32(face.nz), face.material));
 $else

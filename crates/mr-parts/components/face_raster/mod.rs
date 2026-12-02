@@ -34,9 +34,8 @@ fn meet<O: Orient>(cam: &dyn Camera, face: &Face, px: [u32; 2], screen: [u32; 2]
         return None;
     }
     for b in [(a + 1) % 3, (a + 2) % 3] {
-        let p = ray.origin[b] + t * ray.dir[b];
         let lo = face.cell[b] as f32;
-        if !(lo..=lo + 1.0).contains(&p) {
+        if !faces::within(plane - ray.origin[a], d, lo - ray.origin[b], lo + 1.0 - ray.origin[b], ray.dir[b]) {
             return None;
         }
     }
@@ -82,9 +81,13 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, face: Face) {
             if (d * n >= 0.0) { continue; }
             let t = (plane - ray.origin[a]) / d;
             if (!(t >= 0.0 && t <= tmax)) { continue; }
-            let pb = ray.origin[b] + t * ray.dir[b];
-            let pc = ray.origin[c] + t * ray.dir[c];
-            if (!(pb >= lo[b] && pb <= hi[b] && pc >= lo[c] && pc <= hi[c])) { continue; }
+            // Within the square, by products (the edge type's test, its sign known: -n).
+            let w = -n * (plane - ray.origin[a]);
+            let pb = w * ray.dir[b];
+            let pc = w * ray.dir[c];
+            let e = -n * d;
+            if (!(pb >= (lo[b] - ray.origin[b]) * e && pb <= (hi[b] - ray.origin[b]) * e)) { continue; }
+            if (!(pc >= (lo[c] - ray.origin[c]) * e && pc <= (hi[c] - ray.origin[c]) * e)) { continue; }
 $holds hits.orientation
             $scatter.hits(y * screen.x + x, t, HitN(t, cell.x, cell.y, cell.z, f32(normal.x), f32(normal.y), f32(normal.z), face.material));
 $else
