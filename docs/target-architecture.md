@@ -281,6 +281,9 @@ needed so far.
   the surface a ray hit, for one) is paid for only where a consumer uses it: the work and
   what carries it are removed at compilation from every pipeline that does not (owner,
   2026-12-01).
+- A type may state parts that providers give on demand; an edge's value holds the parts its
+  readers state they read, traced back through the nodes that carry them; nothing else
+  holds or computes them (proposal accepted by the owner, 2026-12-01).
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 
@@ -553,7 +556,13 @@ is checked at compile time.
   is a value the component itself states. The checks act on that value, never on the
   component's name, and it is not a role (owner, 2026-12-01).
 - A node type defines a set of metadata present in every node of that type, describing
-  what each one is; whether a node is a reference lives there (owner, 2026-12-01).
+  what each one is; whether a node is a reference lives there. The node type describes the
+  form of that metadata, and each node has its own value of it (owner, 2026-12-01).
+- A node type may have several references, to accommodate different subtypes and policies
+  (owner, 2026-12-01).
+- Corner cases and edge cases are the same thing, and may be the domain of any reference.
+  Whatever of a node no reference covers is flagged, so that what has references can be
+  tracked; references may be a little behind (owner, 2026-12-01).
 - **◇** A node whose type only its own technique has (a discovery round) is checked the same
   way: its reference is the simplest node of that type, and where one round's choices are
   the node's own, what the rounds leave when run to the end is compared. Corner cases such

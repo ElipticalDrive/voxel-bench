@@ -325,6 +325,7 @@ T14 p  must   all f: TypeFunction | "f only makes a structure faster" => optiona
 T14a p must   all i: Input | chosen_at_compile("the consumer's code, from what i offers")
 T14b o:12-01 may "an edge type states a capability function that not every provider gives; a consumer states that it requires it; a graph binding it to a provider without it, and without an adapter giving it, is refused with the reason"
 T14c o:12-01 must "what a type tells that some providers must do extra work to give (a hit's real surface orientation) is paid for only where a consumer uses it: the work and what carries it are removed at compilation from every pipeline that does not [P7]"
+T14d o:12-01 may "a type states parts that providers give on demand; an edge's value holds the parts its readers state they read, traced back through the nodes that carry them; nothing else holds or computes them"
 T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
@@ -645,7 +646,9 @@ Q15a o:11-30 must all t: Technique | "the reference emulates policy(t) when chec
 Q15b o:12-01 must "a technique states its policy and the reference implements every policy stated: the reference of a node type declares each corner case it can decide as a knob with named modes; a technique states the mode it keeps for each case, per API where its implementations differ; the check sets the reference's knobs to what the technique states; a case not stated is checked under the reference's default and scores as measured"
 Q15c o:12-01 may "a policy leaves a case free (any of the tied): the reference gives every answer the case allows and a result that is one of them scores equal; the score names the cases left free"
 Q15d o:12-01 must "how a scatter's combine decides a tie is a fact of the API implementing the combine, stated by the API; a component scattering through it inherits it, and the check reads it from the API the component is placed on"
-Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there"
+Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there; the node type describes the metadata's form and each node has its own value of it"
+Q9g o:12-01 may "a node type has several references, to accommodate different subtypes and policies"
+Q15e o:12-01 must "corner cases and edge cases are the same thing and may be the domain of any reference; whatever of a node no reference covers is flagged, so that what has references can be tracked; references may be a little behind"
 
 # Pipelines
 Q16 o:11-30 must all p: Program | "p is checked as a black box, by its ends only"
