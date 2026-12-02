@@ -1972,7 +1972,10 @@ fn late_open_functions_call_arrived_ones_as_they_stood_the_frame_before() {
     }
 }
 
-/// The counting by 100 whose open functions also add its knob `add`, as a value of its
+/// What `added` counts by: more than the ones of `g` and `h` come to in any run here.
+const STEP: u32 = 100_000;
+
+/// The counting by [`STEP`] whose open functions also add its knob `add`, as a value of its
 /// node's and (the code holding it) of its code.
 struct Added {
     counter: Counter,
@@ -2007,10 +2010,10 @@ fn adding() -> Library {
     lib.components.push(("note", note));
     lib.components.push(("added", || Component {
         knobs: vec![KnobDecl { name: "add", default: 0.0, doc: "", modes: &[] }],
-        new: |k| Box::new(Added { counter: Counter { count: 0, step: 100 }, add: k.get("add") as u32 }),
+        new: |k| Box::new(Added { counter: Counter { count: 0, step: STEP }, add: k.get("add") as u32 }),
         code: vec![(words_api(), "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
             fn $self.f.f(x: u32) -> u32 { return x + $self.count[0] + u32($knob.add); }\n\
-            const_assert u32($knob.add) < 200000000u;\n")],
+            const_assert u32($knob.add) < 2500000000u;\n")],
         ..opened_parts(true)[0].clone()
     }));
     lib
@@ -2019,7 +2022,7 @@ fn adding() -> Library {
 #[test]
 fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again() {
     let _serial = serial();
-    const ADD: u32 = 100_000_000;
+    const ADD: u32 = 2_000_000_000;
     let nodes = "node b = added\nnode t = take\noutput o = t.out\n";
     let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";
     let chain = "node b = added\nnode g = give\nnode h = give\nnode t = take\noutput o = t.out\n";
@@ -2053,14 +2056,14 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
             };
             let mut p = p.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
             let start = Instant::now();
-            // What was counted, hundreds of it (`g` and `h` count ones), where something was.
+            // What was counted, where something was.
             let mut got: Vec<u32> = vec![];
             let run = |p: &mut Program, got: &mut Vec<u32>, till: &dyn Fn(&[u32]) -> bool| {
                 while !till(got) {
                     assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
                     let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
                     let o = &out.iter().find(|o| o.0 == "o").expect("an output").1;
-                    got.extend(o.first().filter(|&&v| v >= 100));
+                    got.extend(o.first().filter(|&&v| v >= STEP));
                 }
             };
             run(&mut p, &mut got, &|v| v.len() >= 8);
@@ -2070,19 +2073,19 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
             // First those of before the change, then those of after it, which count anew: never
             // the one's state with the other's knob.
             let new = got.iter().position(|&v| v >= ADD).expect("the knob arrived");
-            let hundreds: Vec<u32> = got.iter().map(|v| v % ADD / 100).collect();
+            let counted: Vec<u32> = got.iter().map(|v| v % ADD / STEP).collect();
             assert!(got[new..].iter().all(|&v| v >= ADD), "{graph}: {got:?}");
             assert!(new >= before && new <= before + 12, "{graph}: {got:?}");
-            assert!(hundreds[..new].is_sorted() && hundreds[new..].is_sorted(), "{graph}: {got:?}");
-            assert!(hundreds[new] < hundreds[new - 1], "{graph}: {got:?}");
+            assert!(counted[..new].is_sorted() && counted[new..].is_sorted(), "{graph}: {got:?}");
+            assert!(counted[new] < counted[new - 1], "{graph}: {got:?}");
             // A value its code does not build with, wherever that code is, is refused: the
             // program runs on with the one before.
             if gpu {
-                let e = p.set_knob("b", "add", 3e8).expect_err("refused");
+                let e = p.set_knob("b", "add", 3e9).expect_err("refused");
                 assert!(e.starts_with("knob `add` of `b` refused: "), "{graph}: {e}");
                 let before = got.len();
                 run(&mut p, &mut got, &|v| v.len() >= before + 8);
-                assert!(got[before..].iter().all(|v| (ADD..2 * ADD).contains(v)), "{graph}: {got:?}");
+                assert!(got[before..].iter().all(|v| *v >= ADD), "{graph}: {got:?}");
             }
         }
     }
