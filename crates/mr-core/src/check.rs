@@ -919,12 +919,13 @@ pub(crate) fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -
     c.inputs[i].within.iter().filter(|w| w.holds(&set, default)).map(|w| w.region).collect()
 }
 
-/// Every combination of the modes `c`'s knobs declare, one mode per such knob (one empty
+/// Every combination of the modes `c`'s knobs declare but its corner cases, one mode per such knob (one empty
 /// combination when none declares any); each with and without each feature a port of `c`
 /// exists only with (without: the feature's name, mode `without`; with: not named).
 fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     let mut sets = vec![vec![]];
-    for k in c.knobs.iter().filter(|k| !k.modes.is_empty()) {
+    // A corner case it decides is no ordinary mode: set as a technique keeps it, not swept.
+    for k in c.knobs.iter().filter(|k| !k.modes.is_empty() && !c.cases.decides.iter().any(|d| d.knob == k.name)) {
         sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| k.modes.iter().map(move |m| set.iter().copied().chain([(k.name, *m)]).collect())).collect();
     }
     let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.only_with).map(|f| f.name).collect();

@@ -5,20 +5,21 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
-    ray_query::{self, Hit, RayQuery},
+    ray_query::{self, Contact, Hit, RayQuery},
     voxel_volume,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-struct Cells(Vec<([i32; 3], u16)>);
+/// The cells, and how a ray meets them where it touches faces, edges or corners.
+struct Cells(Vec<([i32; 3], u16)>, Contact);
 
 impl RayQuery for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
-        ray_query::nearest_cell(&self.0, ray, tmax)
+        ray_query::nearest_cell_in(&self.0, ray, tmax, self.1)
     }
 }
 
-struct Node;
+struct Node(Contact);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -35,7 +36,7 @@ impl DynNode for Node {
                 }
             }
         }
-        io.put::<ray_query::Value>(0, Arc::new(Cells(cells)));
+        io.put::<ray_query::Value>(0, Arc::new(Cells(cells, self.0)));
     }
 }
 
@@ -44,7 +45,7 @@ pub fn component() -> Component {
         doc: "Reference: the nearest of every non-empty cell's box along the ray.",
         inputs: vec![voxel_volume::port("volume")],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![],
+        knobs: vec![ray_query::contact_knob()],
         functions: vec![FnDecl {
             name: "cast",
             domain: Domain::Open,
@@ -53,10 +54,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(Contact::of(k.get("contact")))),
         code: vec![],
         standing: mr_core::Standing::Reference,
         known: known::answers,
-        cases: Default::default(),
+        cases: mr_core::Cases { decides: vec![ray_query::CONTACT_CASE], keeps: vec![] },
     }
 }

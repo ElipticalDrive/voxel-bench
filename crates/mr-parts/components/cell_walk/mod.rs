@@ -6,22 +6,22 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::edges::{
-    ray_query::{self, Hit, RayQuery},
+    ray_query::{self, Contact, Hit, RayQuery},
     world_changes,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-struct Cells(Vec<([i32; 3], u16)>);
+/// The cells, and how a ray meets them where it touches faces, edges or corners.
+struct Cells(Vec<([i32; 3], u16)>, Contact);
 
 impl RayQuery for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
-        ray_query::nearest_cell(&self.0, ray, tmax)
+        ray_query::nearest_cell_in(&self.0, ray, tmax, self.1)
     }
 }
 
 /// The cells, keyed (z, y, x).
-#[derive(Default)]
-struct Node(BTreeMap<[i32; 3], u16>);
+struct Node(BTreeMap<[i32; 3], u16>, Contact);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -37,7 +37,7 @@ impl DynNode for Node {
             }
         } else {
             let cells = self.0.iter().map(|(k, m)| ([k[2], k[1], k[0]], *m)).collect();
-            io.put::<ray_query::Value>(0, Arc::new(Cells(cells)));
+            io.put::<ray_query::Value>(0, Arc::new(Cells(cells, self.1)));
         }
     }
 }
@@ -47,7 +47,7 @@ pub fn component() -> Component {
         doc: "Reference: the nearest box of the changed world's cells along the ray.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![],
+        knobs: vec![ray_query::contact_knob()],
         functions: vec![
             FnDecl {
                 name: "update",
@@ -66,10 +66,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
         ],
-        new: |_| Box::new(Node::default()),
+        new: |k| Box::new(Node(BTreeMap::new(), Contact::of(k.get("contact")))),
         code: vec![],
         standing: mr_core::Standing::Reference,
         known: known::answers,
-        cases: Default::default(),
+        cases: mr_core::Cases { decides: vec![ray_query::CONTACT_CASE], keeps: vec![] },
     }
 }

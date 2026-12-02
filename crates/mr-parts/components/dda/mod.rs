@@ -265,6 +265,9 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
-        cases: Default::default(),
+        // Measured: for rays inside the volume's bounds it visits exactly the cells of a walk
+        // stepping face by face, scalar and wgsl alike.
+        cases: mr_core::Cases { decides: vec![], keeps: vec![mr_core::Keeps { case: "contact", mode: "step", apis: &[] }] },
     }
 }
+

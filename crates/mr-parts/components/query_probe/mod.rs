@@ -2,7 +2,9 @@
 //! Origins and targets are random points of the box `range` cells each side of the origin, on a
 //! grid of 1/64 of a cell (so they are exact in every API, and some lie on cell faces); one ray
 //! in eight has one direction component zero, one in four a short `tmax` (else 1000). `seed`
-//! chooses the rays.
+//! chooses the rays. With `aim` 1 each ray is made to meet cells where they touch
+//! ([`ray_query::CONTACTS`]): it starts on a face, passes through an edge or a corner between
+//! cells, or runs along a face, a quarter each (coordinates floored, exact in every API).
 use std::sync::Arc;
 
 use crate::edges::{
@@ -21,11 +23,21 @@ fn hash(mut x: u32) -> u32 {
 }
 
 /// Ray `i` and its `tmax`.
-fn ray(i: u32, seed: u32, range: u32) -> (Ray, f32) {
+fn ray(i: u32, seed: u32, range: u32, aim: bool) -> (Ray, f32) {
     let s = hash(seed);
     let r = |k: u32| hash(s ^ (8 * i + k));
     let point = |k: u32| [0, 1, 2].map(|a| (r(k + a) % (128 * range)) as f32 * (1.0 / 64.0) - range as f32);
-    let (origin, target) = (point(0), point(3));
+    let (mut origin, mut target) = (point(0), point(3));
+    if aim {
+        let c = hash(r(6) ^ 0x51ed_270b);
+        let (a, b) = ((c / 4 % 3) as usize, ((c / 4 + 1) % 3) as usize);
+        match c % 4 {
+            0 => origin[a] = origin[a].floor(),
+            1 => (target[a], target[b]) = (target[a].floor(), target[b].floor()),
+            2 => (origin[a], target[a]) = (origin[a].floor(), origin[a].floor()),
+            _ => target = target.map(f32::floor),
+        }
+    }
     let mut dir = [0, 1, 2].map(|a| target[a] - origin[a]);
     let pick = r(6);
     if pick.is_multiple_of(8) {
@@ -59,8 +71,20 @@ fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> Hit {
     let i = px.y * screen.x + px.x;
     let range = u32($knob.range);
     let s = $self.hash(u32($knob.seed));
-    let origin = $self.point(s, i, 0u, range);
-    var dir = $self.point(s, i, 3u, range) - origin;
+    var origin = $self.point(s, i, 0u, range);
+    var aimed = $self.point(s, i, 3u, range);
+    if ($knob.aim == 1.0) {
+        let c = $self.hash($self.r(s, i, 6u) ^ 0x51ed270bu);
+        let a = c / 4u % 3u;
+        let b = (c / 4u + 1u) % 3u;
+        switch (c % 4u) {
+            case 0u: { origin[a] = floor(origin[a]); }
+            case 1u: { aimed[a] = floor(aimed[a]); aimed[b] = floor(aimed[b]); }
+            case 2u: { origin[a] = floor(origin[a]); aimed[a] = origin[a]; }
+            default: { aimed = floor(aimed); }
+        }
+    }
+    var dir = aimed - origin;
     let pick = $self.r(s, i, 6u);
     if (pick % 8u == 0u) {
         dir[pick / 8u % 3u] = 0.0;
@@ -80,6 +104,7 @@ fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> Hit {
 struct Node {
     seed: u32,
     range: u32,
+    aim: bool,
 }
 
 impl DynNode for Node {
@@ -87,7 +112,7 @@ impl DynNode for Node {
         let q: &ray_query::Value = io.input(0);
         let w = io.extent[0];
         let out = Field::from_fn(io.extent, io.rows, |px| {
-            let (ray, tmax) = ray(px[1] * w + px[0], self.seed, self.range);
+            let (ray, tmax) = ray(px[1] * w + px[0], self.seed, self.range, self.aim);
             q.cast(&ray, tmax).unwrap_or(Hit::MISS)
         });
         io.put::<field::Value<Hit>>(0, Arc::new(out));
@@ -98,9 +123,9 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "Samples a ray query: the hits of random rays.",
-        inputs: vec![ray_query::port("query"), camera_data::port("view")],
+        inputs: vec![ray_query::port("query").within(ray_query::CONTACTS, &[("aim", 1.0)]), camera_data::port("view")],
         outputs: vec![field::port::<Hit>("hits")],
-        knobs: vec![knob("seed", 1.0, "which rays"), knob("range", 12.0, "rays start and aim within this many cells of the origin")],
+        knobs: vec![knob("seed", 1.0, "which rays"), knob("range", 12.0, "rays start and aim within this many cells of the origin"), knob("aim", 0.0, "1: rays meet cells where they touch (on faces, through edges and corners)")],
         functions: vec![FnDecl {
             name: "hits",
             domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
@@ -109,7 +134,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1) }),
+        new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0 }),
         code: vec![("wgsl", WGSL)],
         standing: mr_core::Standing::Probe,
         known: mr_core::known::none,

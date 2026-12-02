@@ -148,6 +148,8 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
-        cases: Default::default(),
+        // Measured: it meets cells as closed boxes (touch), but for some rays at contacts the
+        // hardware's box tests round otherwise.
+        cases: mr_core::Cases { decides: vec![], keeps: vec![mr_core::Keeps { case: "contact", mode: "touch", apis: &[] }] },
     }
 }

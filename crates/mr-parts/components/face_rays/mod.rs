@@ -1,6 +1,8 @@
 //! The reference of faces seen through a camera: each pixel's camera ray met with every face
-//! of the set from its front, up to 1000 along it; the nearest kept, of equal t the first by
-//! the faces' shared order; a miss where none is met.
+//! of the set from its front, up to 1000 along it; the nearest kept; a miss where none is met.
+//! Of faces met at equal t (the corner case `tie`, a nearest-wins scatter's): knob `tie` 0 the
+//! first by the faces' shared order ([`faces::tie_key`]), 1 the first in the set as given, 2 the
+//! last; free mode `any`.
 mod known;
 
 use std::sync::Arc;
@@ -14,7 +16,11 @@ use crate::edges::{
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-struct Node;
+/// How a tie is decided: 0 by the shared order, 1 the first given, 2 the last given.
+struct Node(u8);
+
+/// The modes of the knob `tie`.
+const TIE: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "ordered" }, mr_core::Mode { value: 1.0, name: "first" }, mr_core::Mode { value: 2.0, name: "last" }];
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -26,7 +32,12 @@ impl DynNode for Node {
             let mut best: Option<(f32, &Face)> = None;
             for f in set.iter() {
                 let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= 1000.0) else { continue };
-                if best.is_none_or(|(bt, bf)| t < bt || (t == bt && faces::tie_key(f) < faces::tie_key(bf))) {
+                let wins = |bf: &Face| match self.0 {
+                    0 => faces::tie_key(f) < faces::tie_key(bf),
+                    1 => false,
+                    _ => true,
+                };
+                if best.is_none_or(|(bt, bf)| t < bt || (t == bt && wins(bf))) {
                     best = Some((t, f));
                 }
             }
@@ -41,7 +52,7 @@ pub fn component() -> Component {
         doc: "Reference: the nearest front face along each pixel's camera ray.",
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![field::port::<Hit>("hits")],
-        knobs: vec![],
+        knobs: vec![mr_core::KnobDecl { name: "tie", default: 0.0, doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given", modes: TIE }],
         functions: vec![FnDecl {
             name: "hits",
             domain: Domain::Grid(Extent { input: 2, shape: camera_data::pixels }),
@@ -50,10 +61,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(k.get("tie") as u8)),
         code: vec![],
         standing: mr_core::Standing::Reference,
         known: known::answers,
-        cases: Default::default(),
+        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "tie", any: Some("any"), made: &[] }], keeps: vec![] },
     }
 }
