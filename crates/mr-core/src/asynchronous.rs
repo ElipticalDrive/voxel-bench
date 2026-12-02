@@ -52,9 +52,14 @@
 //! value those functions read is part of that state: its stored words follow the nodes', once
 //! however many of them read it, and the reading program gives it to them as it arrived. The
 //! words are the same however they travel, so a gate can carry them as any stored value.
+//! Open functions they call through a late edge are called as the sending program holds them
+//! (over its source's state as the frame before ended), through an asynchronous edge as they
+//! arrived there: those nodes made again cross too, and whether each such call holds its
+//! type's empty value crosses after the stored values, so the reading program calls what the
+//! sender would have called when it sent them.
 //!
-//! Not yet: open functions handed on that call ones carried late or asynchronously; the nodes made again follow a knob changed on the producer's node only when
-//! the program is compiled anew.
+//! Not yet: the nodes made again follow a knob changed on the producer's node only when the
+//! program is compiled anew.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -532,14 +537,15 @@ type Given = (String, Vec<Gift>, Vec<Reader>);
 #[derive(Clone)]
 pub(crate) enum Gift {
     Stored(String),
-    Open(Vec<String>, Vec<(String, usize)>),
+    Open(Vec<String>, Vec<(String, usize)>, Vec<(String, usize)>),
 }
 
 /// A node of those open functions handed between programs are made over, as the program
 /// reading them makes it again ([`closure`]): its id where it runs, its component and knobs,
 /// per input it calls, the node (index among them) and output called, and per input holding a
 /// stored value its open functions read, which value (numbered over all the nodes, each value
-/// once: [`values`]).
+/// once: [`values`]); and the outputs of it called through a late or asynchronous edge, which
+/// hold their type's empty value where that edge has none ([`empties`]).
 #[derive(Clone)]
 pub(crate) struct Called {
     pub(crate) id: String,
@@ -547,6 +553,13 @@ pub(crate) struct Called {
     pub(crate) knobs: Vec<(String, f64)>,
     pub(crate) calls: Vec<(usize, usize, usize)>,
     pub(crate) reads: Vec<(usize, usize)>,
+    pub(crate) empties: Vec<usize>,
+}
+
+/// The outputs of the nodes made over `called` that may hold their type's empty value (node
+/// id, output): whether each does crosses after the stored values' words.
+pub(crate) fn empties(called: &[Called]) -> Vec<(String, usize)> {
+    called.iter().flat_map(|c| c.empties.iter().map(|&o| (c.id.clone(), o))).collect()
 }
 
 /// The stored values the open functions made over `called` read, each once, as the node (id)
@@ -584,65 +597,105 @@ impl Tap {
 /// The nodes the open functions of node `f` of `graph` are made over: `f` first, then every
 /// node they call, at any depth, each once; or why they cannot be handed between programs.
 /// Open functions that crossed a gate are made over the nodes made again on its far side
-/// ([`gate::across`]): those of the open functions it carries.
+/// ([`gate::across`]): those of the open functions it carries. Open functions called through
+/// a late edge are made over the nodes made again as their source's ended the frame before
+/// ([`crate::compile::late_id`]); through an asynchronous edge (`arrives`: by its index, one
+/// its reader's program takes from another), over the nodes made again as they arrived
+/// ([`crate::compile::arrived_id`]); either may hold its type's empty value ([`Called::empties`]).
 fn closure(
     graph: &Graph,
     component: &dyn Fn(&NodeSpec) -> Option<Component>,
     at: &dyn Fn(&End) -> Option<usize>,
     gates: &[Gate],
+    arrives: &dyn Fn(usize) -> bool,
     f: usize,
 ) -> Result<Vec<Called>, String> {
     let mut called = vec![];
-    visit(graph, component, at, gates, f, &mut called, &mut HashMap::new(), &mut vec![])?;
+    visit(graph, component, at, gates, arrives, (f, Made::Itself), &mut called, &mut HashMap::new(), &mut vec![])?;
     Ok(called)
 }
 
-/// Adds node `n` and every node its open functions call to `called` (once each, `index`:
-/// per node, its place there; `read`: per stored value read so far, the output it comes
-/// from, or `None` for one read past a gate); returns its place.
+/// Which nodes made over a node's open functions: its own, or those made again as it ended
+/// the frame before or as it arrived.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Made {
+    Itself,
+    Late,
+    Arrived,
+}
+
+/// Appends `made` (a closure of its own) to `called`, each id renamed by `id`, the values it
+/// reads each its own (`read`); returns the place of its first node.
+fn append(called: &mut Vec<Called>, read: &mut Vec<Option<End>>, made: Vec<Called>, id: impl Fn(&str) -> String) -> usize {
+    let (first, before) = (called.len(), read.len());
+    read.extend(std::iter::repeat_n(None, values(&made).len()));
+    called.extend(made.into_iter().map(|c| Called {
+        id: id(&c.id),
+        calls: c.calls.iter().map(|&(i, k, o)| (i, first + k, o)).collect(),
+        reads: c.reads.iter().map(|&(i, v)| (i, before + v)).collect(),
+        ..c
+    }));
+    first
+}
+
+/// Adds node `n.0` (made as `n.1` says) and every node its open functions call to `called`
+/// (once each, `index`: per node and how it is made, its place there; `read`: per stored value
+/// read so far, the output it comes from, or `None` for one read past a gate or late or as it
+/// arrived); returns its place.
 #[allow(clippy::too_many_arguments)]
 fn visit(
     graph: &Graph,
     component: &dyn Fn(&NodeSpec) -> Option<Component>,
     at: &dyn Fn(&End) -> Option<usize>,
     gates: &[Gate],
-    n: usize,
+    arrives: &dyn Fn(usize) -> bool,
+    (n, how): (usize, Made),
     called: &mut Vec<Called>,
-    index: &mut HashMap<usize, usize>,
+    index: &mut HashMap<(usize, Made), usize>,
     read: &mut Vec<Option<End>>,
 ) -> Result<usize, String> {
-    if let Some(&k) = index.get(&n) {
+    if let Some(&k) = index.get(&(n, how)) {
         return Ok(k);
     }
     let spec = &graph.nodes[n];
+    if how != Made::Itself {
+        // The nodes made again over what its program holds for it: the state it ended the
+        // frame before with, or the state that arrived.
+        let made = closure(graph, component, at, gates, arrives, n)?;
+        let first = match how {
+            Made::Late => append(called, read, made, crate::compile::late_id),
+            _ => append(called, read, made, crate::compile::arrived_id),
+        };
+        index.insert((n, how), first);
+        return Ok(first);
+    }
     if gates.iter().any(|g| g.node == spec.id) {
         // The nodes made again across the gate, over what crossed it.
         let into = graph.edges.iter().find(|e| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
         let source = at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
-        let (first, before) = (called.len(), read.len());
-        let made = closure(graph, component, at, gates, source)?;
-        // Values read past the gate are given there by nodes of their own: each its own.
-        read.extend(std::iter::repeat_n(None, values(&made).len()));
-        called.extend(made.into_iter().map(|c| Called {
-            id: crate::gate::across(&c.id, &spec.id),
-            calls: c.calls.iter().map(|&(i, k, o)| (i, first + k, o)).collect(),
-            reads: c.reads.iter().map(|&(i, v)| (i, before + v)).collect(),
-            ..c
-        }));
-        index.insert(n, first);
+        let made = closure(graph, component, at, gates, arrives, source)?;
+        let first = append(called, read, made, |id| crate::gate::across(id, &spec.id));
+        index.insert((n, how), first);
         return Ok(first);
     }
     let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
     let k = called.len();
-    index.insert(n, k);
-    called.push(Called { id: spec.id.clone(), component: spec.component.clone(), knobs: spec.knobs.clone(), calls: vec![], reads: vec![] });
+    index.insert((n, how), k);
+    called.push(Called {
+        id: spec.id.clone(),
+        component: spec.component.clone(),
+        knobs: spec.knobs.clone(),
+        calls: vec![],
+        reads: vec![],
+        empties: vec![],
+    });
     let mut calls: Vec<(usize, usize, usize)> = vec![];
     let mut reads: Vec<(usize, usize)> = vec![];
     for g in decl.functions.iter().filter(|g| g.domain == Domain::Open) {
         for r in &g.reads {
             let crate::Read::Input { input, how } = *r else { continue };
             let name = decl.inputs[input].name;
-            let Some(e) = graph.edges.iter().find(|e| e.to.node == spec.id && e.to.port == name) else { continue };
+            let Some((j, e)) = graph.edges.iter().enumerate().find(|(_, e)| e.to.node == spec.id && e.to.port == name) else { continue };
             if how != crate::Access::Calls {
                 // A stored value: its words cross beside the nodes', once however many read it.
                 let port = &decl.inputs[input];
@@ -661,12 +714,6 @@ fn visit(
                 }
                 continue;
             }
-            if e.asynchronous || e.late {
-                return Err(format!(
-                    "not yet: open functions handed between programs calling ones carried late or asynchronously ({} -> {})",
-                    e.from, e.to
-                ));
-            }
             let Some(p) = at(&e.from) else { continue };
             // Across a gate, the output called is its source's, of the same name.
             let callee_node = match gates.iter().find(|g| g.node == graph.nodes[p].id) {
@@ -678,7 +725,17 @@ fn visit(
             };
             let callee = component(&graph.nodes[callee_node]).ok_or(format!("no component `{}`", graph.nodes[callee_node].component))?;
             let port = callee.outputs.iter().position(|o| o.name == e.from.port).ok_or(format!("no output `{}`", e.from.port))?;
-            let to = visit(graph, component, at, gates, p, called, index, read)?;
+            // Through a late edge (an asynchronous one within a program is late there), what
+            // the program holds for its source; through one arriving, what arrived.
+            let made = match (e.asynchronous && arrives(j), e.late || e.asynchronous) {
+                (true, _) => Made::Arrived,
+                (false, true) => Made::Late,
+                _ => Made::Itself,
+            };
+            let to = visit(graph, component, at, gates, arrives, (p, made), called, index, read)?;
+            if made != Made::Itself && !called[to].empties.contains(&port) {
+                called[to].empties.push(port);
+            }
             if !calls.iter().any(|c| c.0 == input) {
                 calls.push((input, to, port));
             }
@@ -696,7 +753,7 @@ fn gifts(ports: &[Port], closures: &[Option<Vec<Called>>], name: impl Fn(&str) -
         .iter()
         .zip(closures)
         .map(|(p, c)| match c {
-            Some(c) => Gift::Open(c.iter().map(|n| n.id.clone()).collect(), values(c)),
+            Some(c) => Gift::Open(c.iter().map(|n| n.id.clone()).collect(), values(c), empties(c)),
             None => Gift::Stored(name(p.name)),
         })
         .collect()
@@ -834,7 +891,6 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             })
         });
         let rf = root(&mut parent, f);
-        let mut called = None;
         let refused = if out.ty != inp.ty {
             Some(format!(
                 "mismatched types: {} carries {}, {} takes {}",
@@ -845,22 +901,12 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 "mismatched types: {} does not take an asynchronous edge",
                 e.to
             ))
-        } else if let Some(reason) = crate::compile::carried_late(out, how == Some(Out::Callable)) {
-            Some(format!("mismatched types: {} carries {reason}", e.from))
-        } else if how == Some(Out::Callable) {
-            match closure(graph, &component, &at, gates, f) {
-                Ok(c) => {
-                    called = Some(c);
-                    None
-                }
-                Err(reason) => Some(reason),
-            }
         } else {
-            None
+            crate::compile::carried_late(out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", e.from))
         };
         match (refused, waiting(e)) {
             (Some(reason), _) | (None, Err(reason)) => errors.push(invalid(shown, reason)),
-            (None, Ok(most)) => taken.push((i, rf, root(&mut parent, t), out.clone(), how, most, called)),
+            (None, Ok(most)) => taken.push((i, rf, root(&mut parent, t), out.clone(), how, most, None)),
         }
     }
     // The producer parts (their roots), in the order first read: each part not joined to
@@ -876,6 +922,20 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // An edge whose source's program reads it is a late edge of that program, its value kept
     // across a change of size; it stays in the program's graph.
     taken.retain(|&(_, rf, rt, ..)| reader(rf) != reader(rt));
+    // Open functions cross as the nodes they are made over: known once it is known which
+    // asynchronous edges arrive from another program (the rest are late in theirs).
+    let arriving: HashSet<usize> = taken.iter().map(|t| t.0).collect();
+    let arrives = |j: usize| arriving.contains(&j);
+    for t in &mut taken {
+        if t.4 == Some(Out::Callable) {
+            let e = &graph.edges[t.0];
+            let f = at(&e.from).expect("found above");
+            match closure(graph, &component, &at, gates, &arrives, f) {
+                Ok(c) => t.6 = Some(c),
+                Err(reason) => errors.push(invalid(format!("{} -> {}", e.from, e.to), reason)),
+            }
+        }
+    }
     // A producer reaching back to itself through the producers reading it.
     let reads: Vec<(usize, usize)> = taken
         .iter()
@@ -1289,7 +1349,7 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
                                     .find(|o| o.name == *name)
                                     .map(|o| (o.words.clone(), o.extent))
                                     .expect("every asynchronous output is stored")),
-                                Gift::Open(ids, values) => program.closure_words(ids, values).map(|w| (w, None)),
+                                Gift::Open(ids, values, empties) => program.closure_words(ids, values, empties).map(|w| (w, None)),
                             })
                             .collect()
                     })

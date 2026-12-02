@@ -743,3 +743,55 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
     }
     assert!(crossed > 0, "no open edge crossed a gate");
 }
+
+/// The open edges whose functions those of edge `k`'s source call, at any depth.
+fn called_edges(lib: &Library, g: &Graph, k: usize) -> Vec<usize> {
+    let (mut found, mut nodes) = (vec![], vec![g.edges[k].from.node.clone()]);
+    while let Some(n) = nodes.pop() {
+        for (j, e) in g.edges.iter().enumerate() {
+            if e.to.node == n && j != k && !found.contains(&j) && open(lib, g, &e.from) {
+                found.push(j);
+                nodes.push(e.from.node.clone());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn open_functions_crossing_a_gate_call_late_ones_as_ungated() {
+    let _serial = serial();
+    let lib = mr_parts::library();
+    let mut crossed = 0;
+    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh-reference.graph"] {
+        let g = graph(name);
+        if compile(&g, &lib).is_none() {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        }
+        for k in (0..g.edges.len()).filter(|&k| open(&lib, &g, &g.edges[k].from)) {
+            for j in called_edges(&lib, &g, k) {
+                // The called edge late: the crossing functions call what it held as the frame
+                // before ended (its type's empty value in the first frame), as ungated.
+                let mut late = g.clone();
+                late.edges[j].late = true;
+                let want = match compile(&late, &lib).unwrap() {
+                    Ok(mut p) => frames(&mut p),
+                    Err(e) => {
+                        println!("{name}, {} late: refused ungated: {e:?}", shown(&g.edges[j]));
+                        continue;
+                    }
+                };
+                let what = format!("{name}, {} gated calling {} late", shown(&g.edges[k]), shown(&g.edges[j]));
+                for latency in [0.0, 5.0] {
+                    let with = gated(&late, k, vec![gate(&[("latency", latency)])]);
+                    let mut p = compile(&with, &lib).unwrap().unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                    assert!(same(&frames(&mut p), &want), "{what} at {latency} ms: frames differ");
+                }
+                println!("{what}: as ungated");
+                crossed += 1;
+            }
+        }
+    }
+    assert!(crossed > 0, "no gated open edge called a late one");
+}

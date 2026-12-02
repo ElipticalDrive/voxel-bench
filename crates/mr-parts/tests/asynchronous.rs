@@ -1424,7 +1424,7 @@ const CALLING_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_write>
 const ASKING_CODE: &str = "fn $self.run() -> u32 { return $f.f(0u); }\n";
 
 /// A planted counting source of open functions (`base`: by 100, calling nothing; `give`: by 1,
-/// calling one), and a reader taking them asynchronously, the type stating an empty value
+/// calling one, which it may take asynchronously), and a reader taking them asynchronously, the type stating an empty value
 /// (every number 0) or not; their open functions and the reader also in the API holding words.
 fn opened_parts(empty: bool) -> [Component; 3] {
     let mut port = Port::of::<Opened>("f");
@@ -1442,7 +1442,7 @@ fn opened_parts(empty: bool) -> [Component; 3] {
         }
         Component {
             doc: "A planted node.",
-            inputs: if calls { vec![Port { name: "b", ..port.clone() }] } else { vec![] },
+            inputs: if calls { vec![Port { name: "b", ..port.clone() }.asynchronous()] } else { vec![] },
             outputs: vec![port.clone()],
             knobs: vec![],
             functions: vec![
@@ -1656,6 +1656,96 @@ fn open_functions_reading_a_stored_value_carry_it_across() {
                 println!("{edge} failed, contained: {f}");
                 break;
             }
+        }
+    }
+}
+
+/// What `t` gives frame by frame over `text` (the planted counting parts, [`opened`] with an
+/// empty value), `t` natively or on the GPU, until `enough` holds of what it gave (30 s at
+/// most); `None` where there is no GPU.
+fn given_by_t(text: &str, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
+    let graph = if gpu { format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")) } else { text.to_string() };
+    let mut p = compile(&Graph::parse(&graph).unwrap(), &opened(true))?.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+    let (start, mut got) = (Instant::now(), vec![]);
+    while !enough(&got) {
+        assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
+        let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
+        got.push(out.iter().find(|o| o.0 == "t").expect("an output").1[0]);
+    }
+    Some(got)
+}
+
+/// Checks that `got`, values of open functions of `g` (counting by 1) calling those of `b`
+/// (counting by 100) as they arrived, the k-th of them made over `g`'s count k - `shift` (0
+/// for the first `shift`, the empty value), called each value of `b` once in order, those
+/// made when none had arrived calling the empty value: k - shift + 100 j, j counting those
+/// arrived. Returns how many arrived, and how many were called empty.
+fn arrived_once_in_order(got: &[u32], shift: u32, what: &str) -> (u32, u32) {
+    let (mut j, mut empty) = (0, 0);
+    for (k, &v) in (1..).zip(got) {
+        if k <= shift {
+            assert_eq!(v, 0, "{what}: {got:?}");
+            continue;
+        }
+        let d = v.checked_sub(k - shift).unwrap_or_else(|| panic!("{what}: {got:?}"));
+        assert_eq!(d % 100, 0, "{what}: {got:?}");
+        match d / 100 {
+            0 => empty += 1,
+            next => {
+                assert_eq!(next, j + 1, "{what}: {got:?}");
+                j = next;
+            }
+        }
+    }
+    (j, empty)
+}
+
+#[test]
+fn open_functions_crossing_call_late_and_arrived_ones_as_their_sender_held_them() {
+    let nodes = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n";
+    let five = |v: &[u32]| v.len() == 5;
+    // Calling a late one: the frame's k-th value is k + 100 (k - 1), the first calling the
+    // empty value; through a gate in the frame (at 0 and 2 ms) as without it.
+    let late_want: Vec<u32> = (1..=5).map(|k| k + 100 * (k - 1)).collect();
+    for gpu in [false, true] {
+        let Some(plain) = given_by_t(&format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f\n"), gpu, five) else {
+            eprintln!("SKIPPED: on the GPU");
+            continue;
+        };
+        assert_eq!(plain, late_want, "ungated, gpu {gpu}");
+        for gate in ["gate", "gate latency=2"] {
+            let got = given_by_t(&format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f {gate}\n"), gpu, five).unwrap();
+            assert_eq!(got, plain, "{gate}, gpu {gpu}");
+        }
+        // Handed to the frame by a producer, gated or not: each arrives once in order, the
+        // values of the frames above (the frame's own delay aside).
+        for edge in ["async", "async gate", "async gate latency=2"] {
+            let text = format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f {edge}\n");
+            let got = given_by_t(&text, gpu, |v| v.iter().filter(|&&x| x != 0).count() == 5).unwrap();
+            let arrived: Vec<u32> = got.into_iter().filter(|&x| x != 0).collect();
+            assert_eq!(arrived, plain, "{edge}, gpu {gpu}");
+        }
+        // Calling one that arrived: each value of `b` called once in order, by the frame
+        // through a gate in it (at 0 and 2 ms, and late: the first frame empty), or by a
+        // producer handing them on (gated or not).
+        for (edges, shift, arrives) in [
+            ("edge b.f -> g.b async\nedge g.f -> t.f\n", 0, false),
+            ("edge b.f -> g.b async\nedge g.f -> t.f gate\n", 0, false),
+            ("edge b.f -> g.b async\nedge g.f -> t.f gate latency=2\n", 0, false),
+            ("edge b.f -> g.b async\nedge g.f -> t.f late gate\n", 1, false),
+            ("edge b.f -> g.b async\nedge g.f -> t.f async\n", 0, true),
+            ("edge b.f -> g.b async\nedge g.f -> t.f async gate latency=2\n", 0, true),
+        ] {
+            let what = format!("{edges:?}, gpu {gpu}");
+            let text = format!("{nodes}{edges}");
+            let take = |v: &[u32]| -> Vec<u32> { if arrives { v.iter().copied().filter(|&x| x != 0).collect() } else { v.to_vec() } };
+            let got = given_by_t(&text, gpu, |v| {
+                let v = take(v);
+                v.len() >= 5 && arrived_once_in_order(&v, shift, "").0 >= 2
+            })
+            .unwrap();
+            let (j, empty) = arrived_once_in_order(&take(&got), shift, &what);
+            println!("{what}: {j} of b arrived in order, {empty} called empty");
         }
     }
 }

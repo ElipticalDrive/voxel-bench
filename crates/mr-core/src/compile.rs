@@ -341,6 +341,9 @@ pub struct Program {
     /// Per node made again for open functions that crossed (a gate, or from another program),
     /// the state words it was last given.
     given: HashMap<usize, Vec<Vec<u32>>>,
+    /// Nodes made as their original ended the frame before whose words cross (a gate's, or
+    /// handed to another program): given their original's words at each frame's start.
+    kept: HashSet<usize>,
     slots: Vec<Slot>,
     /// Last frame's slots: memory a value of the same size may take again this frame when
     /// nothing else holds it (buffers, Rust values).
@@ -878,6 +881,7 @@ impl Program {
         self.gives = old.gives.take();
         self.arriving = std::mem::take(&mut old.arriving);
         self.given = std::mem::take(&mut old.given);
+        self.kept = std::mem::take(&mut old.kept);
         self.frames_run = old.frames_run;
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
@@ -1216,22 +1220,43 @@ impl Program {
         for n in &nodes {
             errors.extend(missing_inputs(n));
         }
-        let (crossings, crossed_own, crossed_root) =
-            crossed_shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, gates, arrivals, &mut late_open, lib)
-                .unwrap_or_else(|e| {
-                    errors.extend(e);
-                    Default::default()
-                });
-        let (mut shadow, mut empty) = shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, &mut late_stored, &late_open, lib)
-            .unwrap_or_else(|e| {
-                errors.extend(e);
-                Default::default()
-            });
+        // Per node made again for what arrives, late or across a gate, its original (itself
+        // where it is given words); per slot that may hold its type's empty value, the node of
+        // that value. What arrived first: open functions crossing a gate may call it; then the
+        // gates, making the late edges' nodes their open functions call; then the other late
+        // edges'.
+        let (mut shadow, mut empty) = (HashMap::new(), HashMap::new());
         let arriving = arrived_shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, arrivals, lib, &mut shadow, &mut empty)
             .unwrap_or_else(|e| {
                 errors.extend(e);
                 vec![]
             });
+        let arrived_own: HashMap<Call, usize> = arriving.iter().flat_map(|a| a.own.iter().copied()).collect();
+        let (mut late_of, mut late_done) = (HashMap::new(), vec![false; late_open.len()]);
+        let (crossings, crossed_own, crossed_root) = crossed_shadows(
+            &mut nodes,
+            &mut exec,
+            &mut dynamic,
+            &mut slot_count,
+            gates,
+            arrivals,
+            &mut late_open,
+            &mut late_done,
+            &mut late_stored,
+            &mut late_of,
+            &mut empty,
+            &arrived_own,
+            lib,
+        )
+        .unwrap_or_else(|e| {
+            errors.extend(e);
+            Default::default()
+        });
+        let rest: Vec<_> = late_open.iter().zip(&late_done).filter(|(_, done)| !**done).map(|(l, _)| *l).collect();
+        if let Err(e) = shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, &mut late_stored, &rest, lib, &mut late_of, &mut empty) {
+            errors.extend(e);
+        }
+        shadow.extend(late_of.iter().map(|(&o, &s)| (s, o)));
         for c in &crossings {
             shadow.extend(c.shadows.iter().map(|&s| (s, s)));
         }
@@ -1551,6 +1576,7 @@ impl Program {
             own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
             crossings,
             given: HashMap::new(),
+            kept: HashSet::new(),
             arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
             arriving,
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
@@ -2039,7 +2065,7 @@ impl Program {
         }
         gives.give(|g| match g {
             asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
-            asynchronous::Gift::Open(ids, values) => (self.closure_state(ids, values), None),
+            asynchronous::Gift::Open(ids, values, empties) => (self.closure_state(ids, values, empties), None),
         });
         self.gives = Some((gives, given));
     }
@@ -2178,14 +2204,21 @@ impl Program {
 
     /// Gives each slot a late edge carrying open functions binds ([`Plan::empty`]) the value its
     /// source gave at the end of the frame before (natively: that value, which holds the state
-    /// it was made over), its type's empty value in the first frame; and each shadow its
+    /// it was made over), its type's empty value in the first frame or where its source held
+    /// that value as the frame before ended; and each shadow its
     /// original's state as it stands now, at the frame's start, on every engine code calling it
     /// runs on: those words themselves, or a copy where they are written in place before a
     /// caller runs ([`Program::shadow_copy`]).
     fn carry_open(&mut self) {
         let first = self.frames_run == 0;
         self.frames_run += 1;
-        self.empty_now.clear();
+        let held_empty = std::mem::take(&mut self.empty_now);
+        let mut kept: Vec<usize> = self.kept.iter().copied().collect();
+        kept.sort();
+        for s in kept {
+            let words = self.words_now(self.plan.shadow[&s]);
+            self.given.insert(s, words);
+        }
         let mut slots: Vec<(usize, usize)> = self.plan.empty.iter().map(|(&s, &z)| (s, z)).collect();
         slots.sort();
         for (slot, z) in slots {
@@ -2201,7 +2234,7 @@ impl Program {
                 Some(v) if !first => v,
                 _ => (empty.native)(),
             };
-            if first {
+            if first || held_empty.contains(&source) {
                 self.empty_now.insert(slot);
             }
             self.slots[slot] = Slot { native: Some(native), ..Slot::default() };
@@ -2257,8 +2290,9 @@ impl Program {
             }
             self.give_states(&shadows, states.as_deref());
             if let Some(states) = &states {
-                let carried = self.arriving[k].carried.clone();
+                let (carried, empties) = (self.arriving[k].carried.clone(), self.arriving[k].empties.clone());
                 self.give_carried(&carried, states, shadows.len());
+                self.take_empties(&empties, states, shadows.len() + carried.len());
             }
         }
     }
@@ -2301,8 +2335,9 @@ impl Program {
     /// open functions it carries are made over, as they stand now, cross it, and the nodes made
     /// again past it take what arrived.
     fn cross_closure(&mut self, k: usize, f: usize, e: usize) {
-        let Crossed { gate, closure, shadows, values, carried, .. } = self.crossings[k].clone();
-        let words = self.closure_of(&closure, &values);
+        let Crossed { gate, closure, shadows, values, carried, empties, .. } = self.crossings[k].clone();
+        let (near, far): (Vec<usize>, Vec<usize>) = empties.into_iter().unzip();
+        let words = self.closure_of(&closure, &values, &near);
         self.inside = Some(gate);
         self.dynamic[gate].take_words(vec![words]);
         self.inside = None;
@@ -2313,6 +2348,7 @@ impl Program {
         self.inside = None;
         self.give_states(&shadows, Some(&states));
         self.give_carried(&carried, &states, shadows.len());
+        self.take_empties(&far, &states, shadows.len() + carried.len());
     }
 
     /// Gives each of `carried` ([`Carried`]) its value's words, the entries of `states` after
@@ -2325,41 +2361,54 @@ impl Program {
     }
 
     /// The state words of nodes `ids`, as they stand after a run, then the stored words of the
-    /// values `values` their open functions read (node id, input), in one sequence the program
+    /// values `values` their open functions read (node id, input), then whether each output
+    /// `empties` (node id, output) holds its type's empty value, in one sequence the program
     /// reading them takes apart ([`decode_states`]): how open functions over them cross to
     /// another program.
-    pub(crate) fn closure_words(&mut self, ids: &[String], values: &[(String, usize)]) -> Result<Vec<u32>, Failure> {
-        self.contained(|p| p.closure_state(ids, values))
+    pub(crate) fn closure_words(&mut self, ids: &[String], values: &[(String, usize)], empties: &[(String, usize)]) -> Result<Vec<u32>, Failure> {
+        self.contained(|p| p.closure_state(ids, values, empties))
     }
 
-    fn closure_state(&mut self, ids: &[String], values: &[(String, usize)]) -> Vec<u32> {
+    fn closure_state(&mut self, ids: &[String], values: &[(String, usize)], empties: &[(String, usize)]) -> Vec<u32> {
         let at = |id: &str| self.plan.nodes.iter().position(|n| n.id == id).expect("a node of the program");
         let nodes: Vec<usize> = ids.iter().map(|id| at(id)).collect();
         let values: Vec<(usize, usize)> = values.iter().map(|(id, i)| (at(id), *i)).collect();
-        self.closure_of(&nodes, &values)
+        let empties: Vec<usize> = empties.iter().map(|(id, o)| self.plan.nodes[at(id)].slots[*o]).collect();
+        self.closure_of(&nodes, &values, &empties)
     }
 
-    /// The state words of `nodes` as one sequence ([`Program::closure_words`]); a node made
-    /// again for open functions that crossed or arrived: the words it was given. After them,
-    /// each as one more entry of one binding, the stored words of the values the inputs
-    /// `values` (node, input) read this run.
-    fn closure_of(&mut self, nodes: &[usize], values: &[(usize, usize)]) -> Vec<u32> {
-        let mut out = vec![(nodes.len() + values.len()) as u32];
+    /// The state words of node `m` as they stand now; a node made again for open functions that
+    /// crossed or arrived, or as its original ended the frame before: the words it was given.
+    fn words_now(&mut self, m: usize) -> Vec<Vec<u32>> {
+        match self.states[m].owner {
+            _ if self.given.contains_key(&m) => self.given[&m].clone(),
+            Some(o) => {
+                self.state_on(o, m);
+                let buffers = self.states[m].copies[&o].buffers.clone();
+                buffers.iter().map(|(b, w)| self.download(o, b, *w)).collect()
+            }
+            None => {
+                self.inside = Some(m);
+                let w = self.dynamic[m].words();
+                self.inside = None;
+                w
+            }
+        }
+    }
+
+    /// The state words of `nodes` as one sequence ([`Program::closure_words`], each as
+    /// [`Program::words_now`] has them). After them, each as one more entry of one binding,
+    /// the stored words of the values the inputs `values` (node, input) read this run; then
+    /// per slot of `empties`, 1 where it holds its type's empty value, else 0.
+    fn closure_of(&mut self, nodes: &[usize], values: &[(usize, usize)], empties: &[usize]) -> Vec<u32> {
+        let mut out = vec![(nodes.len() + values.len() + empties.len()) as u32];
         for &m in nodes {
-            let words = match self.states[m].owner {
-                _ if self.given.contains_key(&m) => self.given[&m].clone(),
-                Some(o) => {
-                    self.state_on(o, m);
-                    let buffers = self.states[m].copies[&o].buffers.clone();
-                    buffers.iter().map(|(b, w)| self.download(o, b, *w)).collect()
-                }
-                None => {
-                    self.inside = Some(m);
-                    let w = self.dynamic[m].words();
-                    self.inside = None;
-                    w
-                }
-            };
+            // Made as its original ended the frame before: given those words from the next
+            // frame on (in this one, the first, it holds the empty value: words unused).
+            if self.plan.shadow.get(&m).is_some_and(|&o| o != m) {
+                self.kept.insert(m);
+            }
+            let words = self.words_now(m);
             out.push(words.len() as u32);
             for w in words {
                 out.push(w.len() as u32);
@@ -2372,7 +2421,27 @@ impl Program {
             out.extend([1, words.len() as u32]);
             out.extend(words);
         }
+        for slot in empties {
+            out.extend([1, 1, self.empty_now.contains(slot) as u32]);
+        }
         out
+    }
+
+    /// Gives each slot of `empties` ([`Plan::empty`]) its type's empty value where the entry of
+    /// `states` after the first `after` says it held it where it was sent (one lost or missing:
+    /// it did), else lets its writer write it.
+    fn take_empties(&mut self, empties: &[usize], states: &[Vec<Vec<u32>>], after: usize) {
+        for (j, &slot) in empties.iter().enumerate() {
+            let held = states.get(after + j).and_then(|s| s.first()).and_then(|w| w.first()).is_none_or(|&b| b != 0);
+            if held {
+                self.empty_now.insert(slot);
+                let z = self.plan.empty[&slot];
+                let empty = self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value");
+                self.slots[slot] = Slot { native: Some((empty.native)()), ..Slot::default() };
+            } else {
+                self.empty_now.remove(&slot);
+            }
+        }
     }
 
     /// Before function `f` of node `n` runs: each late slot it reads holding a grid of another
@@ -2518,7 +2587,10 @@ impl Program {
                 self.running = calls.clone();
                 self.unit(e, &calls, all);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
-                let empty = self.arrived_root.get(&n).is_some_and(|r| self.empty_now.contains(r));
+                // Holding its type's empty value (or made for what arrived, none having
+                // arrived), it is not called.
+                let empty = self.arrived_root.get(&n).is_some_and(|r| self.empty_now.contains(r))
+                    || self.plan.nodes[n].slots.iter().any(|s| self.empty_now.contains(s));
                 if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty) {
                     self.running = vec![(n, f)];
                     self.take_back(n);
@@ -3786,6 +3858,48 @@ fn shadow_copies(
     copy
 }
 
+/// The id of the node made again as node `id` ended the frame before ([`shadows`]).
+pub(crate) fn late_id(id: &str) -> String {
+    format!("{id} as the frame before ended")
+}
+
+/// The id of the node made again for node `id` of another program, as it arrived
+/// ([`arrived_shadows`]).
+pub(crate) fn arrived_id(id: &str) -> String {
+    format!("{id} as it arrived")
+}
+
+/// Makes the node of the empty value of the type of `port` (which states one) for `slot`, run
+/// where node `beside` runs, and records it in `empty`; once per slot.
+#[allow(clippy::too_many_arguments)]
+fn empty_for(
+    nodes: &mut Vec<Node>,
+    exec: &mut Vec<Vec<usize>>,
+    dynamic: &mut Vec<Box<dyn DynNode>>,
+    slot_count: &mut usize,
+    empty: &mut HashMap<usize, usize>,
+    slot: usize,
+    port: &crate::Port,
+    beside: usize,
+    lib: &Library,
+) {
+    let Some(value) = port.empty else { return };
+    if empty.contains_key(&slot) {
+        return;
+    }
+    empty.insert(slot, nodes.len());
+    nodes.push(Node {
+        id: format!("the empty {}", port.ty_name),
+        decl: empty_node(port, value, lib),
+        knobs: Knobs::default(),
+        bound: vec![],
+        slots: vec![*slot_count],
+    });
+    *slot_count += 1;
+    exec.push(exec[beside].clone());
+    dynamic.push(Box::new(NotCalled));
+}
+
 /// Open functions arriving from another program, as a reading program holds them.
 struct Arriving {
     tap: asynchronous::Tap,
@@ -3796,6 +3910,9 @@ struct Arriving {
     /// The nodes giving the stored values their open functions read ([`Carried`]), in the
     /// order their words arrive after the nodes'.
     carried: Vec<usize>,
+    /// The slots of the nodes made again that may hold their type's empty value, in the order
+    /// whether each does arrives after the values ([`asynchronous::empties`]).
+    empties: Vec<usize>,
     /// Each of their functions with its index among its component's own, by which the node
     /// object is called.
     own: Vec<(Call, usize)>,
@@ -3873,7 +3990,7 @@ fn arrived_shadows(
                 dynamic.push((decl.new)(&knobs));
                 exec.push(exec[n].clone());
                 nodes.push(Node {
-                    id: format!("{} as it arrived", c.id),
+                    id: arrived_id(&c.id),
                     bound: vec![None; decl.inputs.len()],
                     decl,
                     knobs,
@@ -3911,19 +4028,17 @@ fn arrived_shadows(
                 }
             }
             let out = nodes[n].decl.outputs[port].clone();
-            let value = out.empty.expect("checked when the graph was split");
-            empty.insert(root, nodes.len());
-            nodes.push(Node {
-                id: format!("the empty {}", out.ty_name),
-                decl: empty_node(&out, value, lib),
-                knobs: Knobs::default(),
-                bound: vec![],
-                slots: vec![*slot_count],
-            });
-            *slot_count += 1;
-            exec.push(exec[n].clone());
-            dynamic.push(Box::new(NotCalled));
-            arriving.push(Arriving { tap, root, shadows: (first..first + called.len()).collect(), carried, own });
+            assert!(out.empty.is_some(), "checked when the graph was split");
+            empty_for(nodes, exec, dynamic, slot_count, empty, root, &out, n, lib);
+            // Open functions they call that may hold the empty value of their type there.
+            let mut empties = vec![];
+            for (id, o) in asynchronous::empties(&called) {
+                let i = called.iter().position(|c| c.id == id).expect("a node made again");
+                let (slot, out) = (nodes[first + i].slots[o], nodes[first + i].decl.outputs[o].clone());
+                empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, n, lib);
+                empties.push(slot);
+            }
+            arriving.push(Arriving { tap, root, shadows: (first..first + called.len()).collect(), carried, empties, own });
         }
     }
     if errors.is_empty() { Ok(arriving) } else { Err(errors) }
@@ -3945,17 +4060,36 @@ struct Crossed {
     values: Vec<(usize, usize)>,
     /// The nodes giving each of them on the far side ([`Carried`]), in the same order.
     carried: Vec<usize>,
+    /// The slots of the nodes they are made over that may hold their type's empty value (open
+    /// functions called through a late or asynchronous edge): (near side, far side), whether
+    /// each does crossing after the values.
+    empties: Vec<(usize, usize)>,
+}
+
+/// How far the walk over the nodes open functions carried across a gate are made over came.
+enum Walk {
+    /// Those nodes, the stored values they read (node, input) and the outputs that may hold
+    /// their type's empty value (node, output).
+    Ready(Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>),
+    /// They call open functions carried across a gate not crossed yet.
+    Wait,
+    /// They call the open functions of the late edge `late_open[k]`, not made yet.
+    Late(usize),
 }
 
 /// Per gate carrying open functions ([`gate::Gate::open`]): the nodes those functions are
-/// made over (their node, then every node they call, at any depth), made again past the gate
-/// ([`gate::across`]: the same component and knobs, open functions only, each calling the next
-/// as there), their state given whenever the gate has carried their words
-/// ([`Program::cross_closure`]); a stored value they read crosses beside those words, each
-/// once, and is given on the far side by a node of its own ([`Carried`]); every input bound to the gate, in this frame or late
+/// made over (their node, then every node they call, at any depth: through a late edge the
+/// nodes made as its source ended the frame before ([`shadows`], made here when a gate needs
+/// them, `of` and `late_done`), through an asynchronous one those made as they arrived
+/// ([`arrived_shadows`])), made again past the gate ([`gate::across`]: the same component and
+/// knobs, open functions only, each calling the next as there), their state given whenever
+/// the gate has carried their words ([`Program::cross_closure`]); a stored value they read
+/// crosses beside those words, each once, and is given on the far side by a node of its own
+/// ([`Carried`]); an output that may hold its type's empty value is made so past the gate where
+/// it held it ([`Crossed::empties`]); every input bound to the gate, in this frame or late
 /// (`late_open`), bound to the first one's output instead. Returns the gates, the functions of
-/// the nodes made again with their index among their component's own, and per gate the node
-/// and output its readers call now.
+/// the nodes made again with their index among their component's own (`arrived_own`: those of
+/// the nodes made for what arrived), and per gate the node and output its readers call now.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn crossed_shadows(
     nodes: &mut Vec<Node>,
@@ -3965,6 +4099,11 @@ fn crossed_shadows(
     gates: &[gate::Gate],
     arrivals: &[Arrival],
     late_open: &mut [((usize, usize), (usize, usize))],
+    late_done: &mut [bool],
+    late_stored: &mut Vec<((usize, usize), usize)>,
+    of: &mut HashMap<usize, usize>,
+    empty: &mut HashMap<usize, usize>,
+    arrived_own: &HashMap<Call, usize>,
     lib: &Library,
 ) -> Result<(Vec<Crossed>, HashMap<Call, usize>, HashMap<usize, (usize, usize)>), Vec<Invalid>> {
     let arrived = |nodes: &[Node], n: usize| arrivals.iter().any(|a| a.node == nodes[n].id);
@@ -3982,12 +4121,34 @@ fn crossed_shadows(
                 pending.remove(k);
                 continue;
             };
-            // The nodes they are made over and the stored values they read (node, input), or
-            // why not yet, or `None`: wait.
-            #[allow(clippy::type_complexity)]
-            let walk = || -> Result<Option<(Vec<usize>, Vec<(usize, usize)>)>, String> {
-                let mut list = vec![output_of(nodes, source).expect("an output's slot").0];
+            // Whether the open functions of node `o` call, at any depth, ones not crossed yet.
+            let calls_pending = |nodes: &[Node], o: usize| {
+                let (mut seen, mut todo) = (HashSet::from([o]), vec![o]);
+                while let Some(m) = todo.pop() {
+                    if pending.contains(&m) {
+                        return true;
+                    }
+                    for f in nodes[m].decl.functions.iter().filter(|f| f.domain == Domain::Open) {
+                        for r in &f.reads {
+                            let Read::Input { input, how: Access::Calls } = *r else { continue };
+                            let Some(slot) = nodes[m].bound[input].filter(|&s| s != usize::MAX) else { continue };
+                            let p = output_of(nodes, slot).expect("an output's slot").0;
+                            if seen.insert(p) {
+                                todo.push(p);
+                            }
+                        }
+                    }
+                }
+                false
+            };
+            let walk = |nodes: &[Node]| -> Result<Walk, String> {
+                let (first, port) = output_of(nodes, source).expect("an output's slot");
+                let mut list = vec![first];
                 let mut values: Vec<(usize, usize)> = vec![];
+                let mut picks: Vec<(usize, usize)> = vec![];
+                if empty.contains_key(&source) {
+                    picks.push((first, port));
+                }
                 let mut i = 0;
                 while i < list.len() {
                     let m = list[i];
@@ -4008,22 +4169,22 @@ fn crossed_shadows(
                                 }
                                 continue;
                             }
-                            let late = || {
-                                format!(
-                                    "not yet: open functions carried across a gate calling ones carried late or asynchronously ({}.{name})",
-                                    nodes[m].id
-                                )
-                            };
-                            let p = match nodes[m].bound[input] {
+                            let slot = match nodes[m].bound[input] {
                                 None => continue,
-                                Some(usize::MAX) => return Err(late()),
-                                Some(slot) => output_of(nodes, slot).expect("an output's slot").0,
+                                Some(usize::MAX) => {
+                                    // Through a late edge: the nodes made as its source ended
+                                    // the frame before, once what they call has crossed.
+                                    let l = late_open.iter().position(|l| l.0 == (m, input)).expect("a late input of open functions");
+                                    return Ok(if calls_pending(nodes, late_open[l].1.0) { Walk::Wait } else { Walk::Late(l) });
+                                }
+                                Some(slot) => slot,
                             };
-                            if arrived(nodes, p) {
-                                return Err(late());
-                            }
+                            let (p, port) = output_of(nodes, slot).expect("an output's slot");
                             if pending.contains(&p) {
-                                return Ok(None);
+                                return Ok(Walk::Wait);
+                            }
+                            if empty.contains_key(&slot) && !picks.contains(&(p, port)) {
+                                picks.push((p, port));
                             }
                             if !list.contains(&p) {
                                 list.push(p);
@@ -4032,12 +4193,21 @@ fn crossed_shadows(
                     }
                     i += 1;
                 }
-                Ok(Some((list, values)))
+                Ok(Walk::Ready(list, values, picks))
             };
-            let (list, reads) = match walk() {
-                Ok(Some(found)) => found,
-                Ok(None) => {
+            let (list, reads, picks) = match walk(nodes) {
+                Ok(Walk::Ready(list, values, picks)) => (list, values, picks),
+                Ok(Walk::Wait) => {
                     k += 1;
+                    continue;
+                }
+                Ok(Walk::Late(l)) => {
+                    late_done[l] = true;
+                    let entry = [late_open[l]];
+                    if let Err(e) = shadows(nodes, exec, dynamic, slot_count, late_stored, &entry, lib, of, empty) {
+                        errors.extend(e);
+                        pending.remove(k);
+                    }
                     continue;
                 }
                 Err(reason) => {
@@ -4047,13 +4217,27 @@ fn crossed_shadows(
                 }
             };
             pending.remove(k);
+            // The index among its component's own of function `f` of node `c` (a node made
+            // again as another ended the frame before: that one's).
+            let theirs = |own: &HashMap<Call, usize>, nodes: &[Node], mut c: usize, mut f: usize| loop {
+                if let Some(&t) = own.get(&(c, f)).or(arrived_own.get(&(c, f))) {
+                    return t;
+                }
+                match of.iter().find(|&(_, &s)| s == c) {
+                    Some((&o, _)) => {
+                        f = (0..nodes[o].decl.functions.len()).filter(|&h| nodes[o].decl.functions[h].domain == Domain::Open).nth(f).expect("its shadow's");
+                        c = o;
+                    }
+                    None => return f,
+                }
+            };
             let first = nodes.len();
             for &c in &list {
                 let mut decl = nodes[c].decl.clone();
                 let opens: Vec<usize> = (0..decl.functions.len()).filter(|&f| decl.functions[f].domain == Domain::Open).collect();
                 for (h, &f) in opens.iter().enumerate() {
-                    let theirs = own.get(&(c, f)).copied().unwrap_or(f);
-                    own.insert((nodes.len(), h), theirs);
+                    let t = theirs(&own, nodes, c, f);
+                    own.insert((nodes.len(), h), t);
                 }
                 decl.functions.retain(|f| f.domain == Domain::Open);
                 let slots = (*slot_count..*slot_count + decl.outputs.len()).collect();
@@ -4111,7 +4295,24 @@ fn crossed_shadows(
                 l.1 = (first, port);
             }
             root_of.insert(g, (first, port));
-            crossed.push(Crossed { gate: g, source, closure: list.clone(), shadows: (first..first + list.len()).collect(), values, carried });
+            // Each output that may hold its type's empty value holds it past the gate where it
+            // held it on the near side.
+            let mut empties = vec![];
+            for (p, o) in picks {
+                let far = first + list.iter().position(|&x| x == p).expect("in the closure");
+                let (slot, out) = (nodes[far].slots[o], nodes[far].decl.outputs[o].clone());
+                empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, g, lib);
+                empties.push((nodes[p].slots[o], slot));
+            }
+            crossed.push(Crossed {
+                gate: g,
+                source,
+                closure: list.clone(),
+                shadows: (first..first + list.len()).collect(),
+                values,
+                carried,
+                empties,
+            });
         }
         if pending.len() == before {
             for &g in &pending {
@@ -4265,10 +4466,10 @@ fn empty_node(port: &crate::Port, empty: crate::Empty, lib: &Library) -> crate::
 /// and output) to the output of a node the system makes as its source's state as it ended the
 /// frame before ([`Plan::shadow`]): the same component, its open functions only. Every node
 /// those functions call, at any depth, gets one too, called by it in its original's place;
-/// a stored value they read is read late (`late_stored`). Returns the shadows with their
-/// originals, and per slot so bound the node of its type's empty value, the value in the first
-/// frame.
-#[allow(clippy::type_complexity)]
+/// a stored value they read is read late (`late_stored`). Records each shadow by its original
+/// in `of` (made once, however many late edges reach it), and per slot so bound the node of
+/// its type's empty value, the value in the first frame, in `empty`.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn shadows(
     nodes: &mut Vec<Node>,
     exec: &mut Vec<Vec<usize>>,
@@ -4277,10 +4478,10 @@ fn shadows(
     late_stored: &mut Vec<((usize, usize), usize)>,
     late_open: &[((usize, usize), (usize, usize))],
     lib: &Library,
-) -> Result<(HashMap<usize, usize>, HashMap<usize, usize>), Vec<Invalid>> {
+    of: &mut HashMap<usize, usize>,
+    empty: &mut HashMap<usize, usize>,
+) -> Result<(), Vec<Invalid>> {
     let mut errors = vec![];
-    // Per original, its shadow.
-    let mut of: HashMap<usize, usize> = HashMap::new();
     let mut todo: Vec<usize> = late_open.iter().map(|&(_, (o, _))| o).collect();
     let mut made = vec![];
     while let Some(o) = todo.pop() {
@@ -4313,7 +4514,7 @@ fn shadows(
         let slots = (*slot_count..*slot_count + decl.outputs.len()).collect();
         *slot_count += decl.outputs.len();
         let shadow = Node {
-            id: format!("{} as the frame before ended", original.id),
+            id: late_id(&original.id),
             bound: vec![None; decl.inputs.len()],
             knobs: original.knobs.clone(),
             decl,
@@ -4341,29 +4542,22 @@ fn shadows(
             }
         }
     }
-    let mut empty = HashMap::new();
+    // An output that may hold its type's empty value may hold it as the frame before ended.
+    for &o in &made {
+        for p in 0..nodes[o].slots.len() {
+            if empty.contains_key(&nodes[o].slots[p]) {
+                let (slot, out) = (nodes[of[&o]].slots[p], nodes[o].decl.outputs[p].clone());
+                empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, o, lib);
+            }
+        }
+    }
     for &((n, i), (o, port)) in late_open {
         let slot = nodes[of[&o]].slots[port];
         nodes[n].bound[i] = Some(slot);
         let out = nodes[o].decl.outputs[port].clone();
-        let Some(value) = out.empty else { continue };
-        if empty.contains_key(&slot) {
-            continue;
-        }
-        empty.insert(slot, nodes.len());
-        nodes.push(Node {
-            id: format!("the empty {}", out.ty_name),
-            decl: empty_node(&out, value, lib),
-            knobs: Knobs::default(),
-            bound: vec![],
-            slots: vec![*slot_count],
-        });
-        *slot_count += 1;
-        exec.push(exec[o].clone());
-        dynamic.push(Box::new(NotCalled));
+        empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, o, lib);
     }
-    let shadow = of.into_iter().map(|(o, s)| (s, o)).collect();
-    Ok((shadow, empty))
+    Ok(())
 }
 
 /// Checks that every function has code for the engine it runs on, that the engine offers what
