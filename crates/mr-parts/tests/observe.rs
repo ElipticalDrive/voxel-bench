@@ -8,7 +8,11 @@
 //! functions hands out a handle on which a probe of its type gives what it gave on the edge in
 //! time the frame before (the type's empty value in the first frame). An edge a producer reads
 //! observed: each value the producer's run saw reaches the frame's caller once, in order, the
-//! frame never holding the producer; on a running program that is refused, saying why. An open edge observed hands out a handle where its node runs in a
+//! frame never holding the producer, also observed on a running program (the producer
+//! compiled anew on its thread goes on); open functions a producer reads observed, as compiled
+//! or on a running program, hand out a handle on the functions as the producer's run left
+//! them (the type's empty value in a frame in which none arrived), the frame unchanged. An
+//! open edge observed hands out a handle where its node runs in a
 //! native API (else says why): a probe of its type called on it outside the program agrees
 //! with the same probe bound to the edge in the graph. Observing on and off on a running
 //! program keeps its frames (state, late values) going as before. Probes are found by their
@@ -446,7 +450,7 @@ fn an_edge_a_producer_reads_is_observed() {
     // producer, reading the world there: that edge is the producer's.
     let mut g = graph("spine.graph", 24.0);
     let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
-    let plain = as_output(&g, &g.edges[k].from, 40);
+    let plain = as_output(&g, &g.edges[k].from, 80);
     g.edges[k].asynchronous = true;
     let reader = g.nodes.iter().find(|n| n.id == g.edges[k].to.node).unwrap().clone();
     g.nodes.push(mr_core::graph::NodeSpec { id: "beside".into(), ..reader });
@@ -475,7 +479,136 @@ fn an_edge_a_producer_reads_is_observed() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(arrived > 1, "{arrived} values seen in 30 frames");
-    let why = p.observe(&edge, None).unwrap_err();
-    assert!(why.starts_with("not yet: observing") && why.contains("producer"), "{why}");
-    println!("{edge}, read in the world's producer: {arrived} values seen in 30 frames, in order");
+    // On the running program, observed no longer, then again: the producer, compiled anew on
+    // its thread, goes on, and the values seen again follow those seen before.
+    p.observe(&edge, None).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed, None);
+    for i in 0..3 {
+        assert!(named(&frame(&mut p), SEEN).is_none(), "frame {i}: observed no longer");
+    }
+    p.observe(&edge, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
+    let mut again = 0;
+    for i in 0..30 {
+        let got = frame(&mut p);
+        let seen = named(&got, SEEN).unwrap_or_else(|| panic!("frame {i} observed again: not observed"));
+        if !seen.words.is_empty() {
+            let j = plain.iter().position(|w| named(w, SEEN) == Some(seen)).unwrap_or_else(|| panic!("frame {i}: a value the world never gave"));
+            assert!(j >= after, "observed again, frame {i}: the world's value {j} after {after}");
+            after = j + 1;
+            again += 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(again > 0, "nothing seen in 30 frames observed again");
+    println!("{edge}, read in the world's producer: {arrived} values seen in 30 frames, in order; {again} more observed again on the running program");
+}
+
+/// A probe with one input of type `ty`, its other inputs bound to edges of `g` of their types
+/// that no producer reads, each observed (as `arg{j}`, marked in `g`): the probe and per
+/// input the observation it takes (`None`: the input of `ty`).
+fn probe_for(lib: &Library, g: &mut Graph, ty: std::any::TypeId) -> Option<(mr_core::Component, Vec<Option<String>>)> {
+    'probes: for (_, make) in &lib.components {
+        let probe = make();
+        if mr_core::meta::meaning(lib, &probe) != Some(mr_core::Meaning::Probe) || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
+            continue;
+        }
+        let (mut h, mut args) = (g.clone(), vec![]);
+        for (j, inp) in probe.inputs.iter().enumerate() {
+            if inp.ty == ty {
+                args.push(None);
+                continue;
+            }
+            let free = |e: &mr_core::graph::EdgeSpec| !e.asynchronous && e.observe.is_none() && carried(lib, &h, &e.to) == Some(inp.ty);
+            let Some(e) = h.edges.iter().position(free) else { continue 'probes };
+            h.edges[e].observe = Some(format!("arg{j}"));
+            args.push(Some(format!("arg{j}")));
+        }
+        *g = h;
+        return Some((probe, args));
+    }
+    None
+}
+
+/// `probe` called outside the program on `open` at its input of `ty`, its other inputs the
+/// values observed in `got` as `args` say: its output's words.
+fn probed(probe: &mr_core::Component, args: &[Option<String>], got: &[Output], open: &Value) -> Vec<u32> {
+    let whole = mr_core::known::whole(probe);
+    let stored: Vec<Option<Value>> = whole
+        .inputs
+        .iter()
+        .zip(args)
+        .map(|(inp, a)| Some((inp.stored?.download)(&named(got, a.as_deref()?)?.words, None)))
+        .collect();
+    let inputs: Vec<Option<&Value>> = stored.iter().map(|s| s.as_ref().or(Some(open))).collect();
+    let out = mr_core::known::call(probe, &inputs).unwrap_or_else(|e| panic!("{e}"));
+    (whole.outputs[0].stored.unwrap().upload)(out[0].as_ref().unwrap())
+}
+
+#[test]
+fn open_functions_a_producer_reads_are_observed() {
+    let lib = mr_parts::library();
+    // The world (unchanging after its first value) streamed to the storage, and beside them
+    // in the world's producer a second storage and a walk over it: the open functions on the
+    // edge between those two are the producer's, called in its runs.
+    let mut g = graph("spine.graph", 0.0);
+    let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
+    let v = g.edges.iter().position(|e| e.to.node == "walk" && open(&lib, &g, &e.from)).expect("the walk's open input");
+    let ty = carried(&lib, &g, &g.edges[v].to).expect("its type");
+    // The reference: the volume of the plain graph's storage, probed once the world is in it.
+    let mut plain_g = g.clone();
+    plain_g.edges[v].observe = Some(SEEN.into());
+    let (probe, args) = probe_for(&lib, &mut plain_g, ty).expect("a probe of the walk's input");
+    let mut plain = compile(&plain_g, true).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+    let plain_frames = run(&mut plain, 3);
+    let want = probed(&probe, &args, &plain_frames[2], plain.handle(SEEN).unwrap_or_else(|e| panic!("{e}")));
+    let image = named(&plain_frames[2], "image").unwrap().clone();
+    let empty = (mr_core::known::whole(&probe).inputs.iter().find(|p| p.ty == ty).unwrap().empty.expect("an empty value").native)();
+    g.edges[k].asynchronous = true;
+    for (id, of) in [("beside", g.edges[k].to.node.clone()), ("bwalk", "walk".to_string())] {
+        let spec = g.nodes.iter().find(|n| n.id == of).unwrap().clone();
+        g.nodes.push(mr_core::graph::NodeSpec { id: id.into(), ..spec });
+    }
+    let mut world = g.edges[k].clone();
+    world.asynchronous = false;
+    world.to.node = "beside".into();
+    let mut inner = g.edges[v].clone();
+    (inner.from.node, inner.to.node) = ("beside".into(), "bwalk".into());
+    let edge = shown(&inner);
+    g.edges.extend([world, inner.clone()]);
+    let n = g.edges.len() - 1;
+    let (_, args2) = probe_for(&lib, &mut g, ty).expect("the same probe");
+    assert_eq!(args, args2);
+    // Observed as compiled, and observed on the running program from its fourth frame.
+    for running in [false, true] {
+        let mut obs = g.clone();
+        obs.edges[n].observe = (!running).then(|| SEEN.into());
+        let mut p = compile(&obs, true).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+        if running {
+            for _ in 0..3 {
+                frame(&mut p);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(p.handles().is_empty());
+            p.observe(&edge, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
+        let (mut arrived, mut got) = (0, vec![]);
+        for i in 0..40 {
+            got = frame(&mut p);
+            let h = p.handle(SEEN).unwrap_or_else(|e| panic!("running {running}, frame {i}: {e}"));
+            // Each frame the functions the producer's walk called in a run, over the state
+            // that run left (the whole world), or the type's empty value where none arrived.
+            let now = probed(&probe, &args, &got, h);
+            if now == want {
+                arrived += 1;
+            } else {
+                assert_eq!(now, probed(&probe, &args, &got, &empty), "running {running}, frame {i}: neither the world's volume nor the empty value");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(arrived > 0, "running {running}: the world's volume never arrived");
+        assert_eq!(named(&got, "image"), Some(&image), "running {running}: the frame changed");
+        println!("{edge} observed (running: {running}): the producer's volume in {arrived} of 40 frames, the empty value in the others");
+    }
 }

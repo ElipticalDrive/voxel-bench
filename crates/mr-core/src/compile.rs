@@ -818,7 +818,9 @@ impl Program {
                 gated.rename(&mut errors);
                 errors
             };
-            let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs).map_err(said)?;
+            // Compiled anew, the program goes on with the running one's producers' lines.
+            let lines = old.as_ref().map_or_else(Default::default, |o| asynchronous::lines(&o.producers, o.gives.as_ref().map(|g| &g.0)));
+            let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines).map_err(said)?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
             let mut program =
                 Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)
@@ -826,7 +828,14 @@ impl Program {
             let gives = split.gives.take();
             let old_gives = match old {
                 Some(old) => {
-                    program.take_over(old).map_err(|e| vec![invalid("the program", e)])?;
+                    // Nothing changed where it cannot take over: then the queues an
+                    // observation adds, each producer compiled anew on its thread, what the
+                    // frame runs, and the queues no observation needs any more removed.
+                    let map = program.mapping(old).map_err(|e| vec![invalid("the program", e)])?;
+                    split.install();
+                    split.remake(&mut old.producers).map_err(said)?;
+                    program.take_over(old, &map);
+                    split.prune();
                     program.gives.take()
                 }
                 None => {
@@ -870,30 +879,110 @@ impl Program {
         })
     }
 
-    /// Takes over what runs in `old`, a program of the same nodes and slots on the same
-    /// engines: node objects, state copies, slots, producers, knobs set, failure.
-    fn take_over(&mut self, old: &mut Program) -> Result<(), String> {
-        if old.dynamic.len() != self.dynamic.len() || old.slots.len() != self.slots.len() || old.engines.len() != self.engines.len() {
-            return Err("compiled anew, it has other nodes, slots or engines than before".into());
+    /// Per node and per slot of this program, the same one of `old` (a program of the same
+    /// graph but for what is observed, on the same engines), where it has one: nodes by id
+    /// (the k-th of an id the k-th), an output's slot by its node and port, a late slot or a
+    /// copy by the slot it carries. Refused where engines differ or a node of both has other
+    /// outputs.
+    fn mapping(&self, old: &Program) -> Result<Mapping, String> {
+        if old.engines.len() != self.engines.len() {
+            return Err("compiled anew, it has other engines than before".into());
         }
-        self.dynamic = std::mem::take(&mut old.dynamic);
-        self.states = std::mem::take(&mut old.states);
-        self.slots = std::mem::take(&mut old.slots);
-        self.last = std::mem::take(&mut old.last);
-        self.scratch = std::mem::take(&mut old.scratch);
-        self.emit_room = std::mem::take(&mut old.emit_room);
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        let mut by_id: HashMap<(&str, usize), usize> = HashMap::new();
+        for (m, node) in old.plan.nodes.iter().enumerate() {
+            let k = seen.entry(&node.id).or_default();
+            by_id.insert((&node.id, *k), m);
+            *k += 1;
+        }
+        seen.clear();
+        let mut nodes = vec![None; self.plan.nodes.len()];
+        let mut slots = vec![None; self.slots.len()];
+        for (n, node) in self.plan.nodes.iter().enumerate() {
+            let k = seen.entry(&node.id).or_default();
+            let m = by_id.get(&(node.id.as_str(), *k)).copied();
+            *k += 1;
+            let Some(m) = m else { continue };
+            if old.plan.nodes[m].slots.len() != node.slots.len() {
+                return Err(format!("compiled anew, node `{}` has other outputs than before", node.id));
+            }
+            nodes[n] = Some(m);
+            for (&s, &o) in node.slots.iter().zip(&old.plan.nodes[m].slots) {
+                slots[s] = Some(o);
+            }
+        }
+        // Late slots and copies, by what they carry (late ones carrying late ones in turn).
+        loop {
+            let mut more = false;
+            for carried in [(&self.plan.late, &old.plan.late), (&self.plan.copies, &old.plan.copies)] {
+                for (&l, &from) in carried.0 {
+                    let Some(o) = slots[from].filter(|_| slots[l].is_none()) else { continue };
+                    if let Some((&ol, _)) = carried.1.iter().find(|&(_, &of)| of == o) {
+                        slots[l] = Some(ol);
+                        more = true;
+                    }
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        Ok(Mapping { nodes, slots })
+    }
+
+    /// Takes over what runs in `old` by `map` ([`Program::mapping`]): node objects, state
+    /// copies, slots (late values among them), the words nodes made again were given,
+    /// producers, knobs set, failure. A node or slot `old` has not starts as compiled.
+    fn take_over(&mut self, old: &mut Program, map: &Mapping) {
+        let mut dynamic: Vec<Option<Box<dyn DynNode>>> = std::mem::take(&mut old.dynamic).into_iter().map(Some).collect();
+        let mut states: Vec<Option<NodeState>> = std::mem::take(&mut old.states).into_iter().map(Some).collect();
+        let back: HashMap<usize, usize> = map.nodes.iter().enumerate().filter_map(|(n, m)| Some(((*m)?, n))).collect();
+        for (n, m) in map.nodes.iter().enumerate() {
+            let Some(m) = *m else { continue };
+            if let Some(d) = dynamic[m].take() {
+                self.dynamic[n] = d;
+            }
+            if let Some(st) = states[m].take() {
+                self.states[n] = st;
+            }
+        }
+        let slot_back: HashMap<usize, usize> = map.slots.iter().enumerate().filter_map(|(s, o)| Some(((*o)?, s))).collect();
+        for (s, o) in map.slots.iter().enumerate() {
+            let Some(o) = *o else { continue };
+            self.slots[s] = std::mem::take(&mut old.slots[o]);
+            self.last[s] = std::mem::take(&mut old.last[o]);
+            self.scratch[s] = std::mem::take(&mut old.scratch[o]);
+        }
+        let slot = |o: &usize| slot_back.get(o).copied();
+        self.emit_room = old.emit_room.iter().filter_map(|(o, &r)| Some((slot(o)?, r))).collect();
+        self.empty_now = old.empty_now.iter().filter_map(slot).collect();
+        self.given = std::mem::take(&mut old.given).into_iter().filter_map(|(m, w)| Some((*back.get(&m)?, w))).collect();
+        self.kept = old.kept.iter().filter_map(|m| back.get(m).copied()).collect();
         self.producers = std::mem::take(&mut old.producers);
-        self.feeds = std::mem::take(&mut old.feeds);
         self.knobs_set = std::mem::take(&mut old.knobs_set);
         self.failed = old.failed.take();
         self.gives = old.gives.take();
-        self.arriving = std::mem::take(&mut old.arriving);
-        self.given = std::mem::take(&mut old.given);
-        self.kept = std::mem::take(&mut old.kept);
         self.frames_run = old.frames_run;
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
         self.build_costs = costs;
+    }
+
+    /// A producer's program compiled anew from its part `graph` (the same nodes, other
+    /// observations) on its engines, taking over what runs; nothing changed where it cannot.
+    pub(crate) fn remake(
+        &mut self,
+        graph: &Graph,
+        lib: &Library,
+        options: Options,
+        arrivals: &[Arrival],
+        gates: &[gate::Gate],
+        inputs: &[crate::input::Input],
+    ) -> Result<(), Vec<Invalid>> {
+        let mut program = Program::compile_unguarded(graph, lib, options, arrivals, gates, inputs, &self.engines)?;
+        let map = program.mapping(self).map_err(|e| vec![invalid("the producer's program", e)])?;
+        program.take_over(self, &map);
+        *self = program;
         Ok(())
     }
 
@@ -901,7 +990,8 @@ impl Program {
     /// `None`, observes it no longer: the program is compiled anew where that changes what it
     /// stores (a fused value is then also written for the observer), on the same engines, and
     /// takes over what runs (node objects and their state, slots, late values, producers,
-    /// knobs set, input values), so frames go on as before. Refused, nothing changed, where
+    /// knobs set, input values; a producer reading the edge compiled anew on its thread and
+    /// taking over its own), so frames go on as before. Refused, nothing changed, where
     /// the graph has no such edge or the observation cannot be (as in the graph's text).
     pub fn observe(&mut self, edge: &str, name: Option<&str>) -> Result<(), String> {
         let Some((mut graph, options)) = self.source.clone() else {
@@ -912,11 +1002,6 @@ impl Program {
             .iter_mut()
             .find(|e| format!("{} -> {}", e.from, e.to) == edge)
             .ok_or(format!("no edge `{edge}`"))?;
-        if self.producers.iter().any(|p| p.has(&e.to.node)) {
-            return Err(format!(
-                "not yet: observing `{edge}` on a running program: a producer reads it, and its program, observing it, would start over"
-            ));
-        }
         e.observe = name.map(str::to_string);
         // The knobs as set since: the nodes made anew take the values the old ones run with.
         for (node, knob, value) in &self.knobs_set {
@@ -950,7 +1035,13 @@ impl Program {
             .find(|(n, _)| n == name)
             .ok_or(format!("no observed open function `{name}`"))?;
         let slot = *slot.as_ref().map_err(Clone::clone)?;
-        self.slots[slot].native.as_ref().ok_or(format!("`{name}` has no value before a frame"))
+        match &self.slots[slot].native {
+            Some(v) => Ok(v),
+            None if self.empty_now.contains(&slot) => {
+                Err(format!("`{name}`: nothing arrived from its producer this frame, and its type states no empty value"))
+            }
+            None => Err(format!("`{name}` has no value before a frame")),
+        }
     }
 
     /// The observed open functions: name, and whether a handle is handed out or why not.
@@ -1432,6 +1523,13 @@ impl Program {
             } else {
                 outputs.push((name.clone(), slot));
             }
+        }
+        // Open functions observed where a producer reads them: those of the nodes made again
+        // for what arrived, read from their first node's output.
+        for a in arriving.iter().filter(|a| a.observed.is_some()) {
+            let first = a.shadows[0];
+            let p = nodes[first].slots.iter().position(|&s| s == a.root).expect("the first node's output");
+            open_observed.push((a.observed.clone().expect("filtered"), (first, p), a.root));
         }
         if !errors.is_empty() {
             return Err(errors);
@@ -2354,9 +2452,12 @@ impl Program {
             let states = arrived.as_deref().map(decode_states);
             if states.is_none() {
                 self.empty_now.insert(root);
-                let z = self.plan.empty[&root];
-                let empty = self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value");
-                self.slots[root] = Slot { native: Some((empty.native)()), ..Slot::default() };
+                // An observation of a type with no empty value holds no value then.
+                let native = self.plan.empty.get(&root).map(|&z| {
+                    let empty = self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value");
+                    (empty.native)()
+                });
+                self.slots[root] = Slot { native, ..Slot::default() };
             }
             self.give_states(&shadows, states.as_deref());
             if let Some(states) = &states {
@@ -4014,7 +4115,17 @@ fn empty_for(
 }
 
 /// Open functions arriving from another program, as a reading program holds them.
+/// Per node and per slot of a program compiled anew, the same one of the running program it
+/// takes over from ([`Program::mapping`]).
+struct Mapping {
+    nodes: Vec<Option<usize>>,
+    slots: Vec<Option<usize>>,
+}
+
 struct Arriving {
+    /// For an observed edge a producer reads: the observation's name, whose handle these
+    /// open functions are.
+    observed: Option<String>,
     tap: asynchronous::Tap,
     /// The slot they are read from: the first node's output.
     root: usize,
@@ -4145,8 +4256,12 @@ fn arrived_shadows(
                 }
             }
             let out = nodes[n].decl.outputs[port].clone();
-            assert!(out.empty.is_some(), "checked when the graph was split");
-            empty_for(nodes, exec, dynamic, slot_count, empty, root, &out, n, lib);
+            // Checked when the graph was split for an asynchronous edge; an observation of a
+            // type with no empty value holds none in a frame in which nothing arrived.
+            assert!(out.empty.is_some() || a.observed.is_some(), "checked when the graph was split");
+            if out.empty.is_some() {
+                empty_for(nodes, exec, dynamic, slot_count, empty, root, &out, n, lib);
+            }
             // Open functions they call that may hold the empty value of their type there.
             let mut empties = vec![];
             for (id, o) in asynchronous::empties(&called) {
@@ -4155,7 +4270,7 @@ fn arrived_shadows(
                 empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, n, lib);
                 empties.push(slot);
             }
-            arriving.push(Arriving { tap, root, shadows: (first..first + called.len()).collect(), carried, empties, own });
+            arriving.push(Arriving { observed: a.observed.clone(), tap, root, shadows: (first..first + called.len()).collect(), carried, empties, own });
         }
     }
     if errors.is_empty() { Ok(arriving) } else { Err(errors) }

@@ -106,6 +106,16 @@ enum Change {
     Input(String, Vec<u32>),
     /// An input node, a field of its value, the field's value.
     Field(String, String, f64),
+    /// The program compiled anew from its part as given (the same nodes, other observations),
+    /// taking over what runs; its edges as compiled answered where told.
+    Remake(Box<Remade>, mpsc::Sender<Result<Vec<EdgeShown>, Vec<Invalid>>>),
+}
+
+/// A producer's part as compiled anew: its graph, arriving nodes and sources.
+pub(crate) struct Remade {
+    graph: Graph,
+    arrivals: Vec<Arrival>,
+    sources: Vec<Given>,
 }
 
 /// A change and where its answer goes.
@@ -131,6 +141,7 @@ struct Line {
 pub(crate) type Words = (Vec<u32>, Option<[u32; 2]>);
 
 /// The values of a source node waiting for one part reading it.
+#[derive(Clone)]
 struct Queue {
     /// Per value the producer finished and the part has not taken, oldest first: its
     /// asynchronous outputs, in their stored form.
@@ -304,6 +315,8 @@ pub(crate) struct Arrival {
     opened: Vec<Option<Vec<Called>>>,
     shared: Arc<Shared>,
     reader: Reader,
+    /// For an observed edge a producer reads: the observation's name.
+    pub(crate) observed: Option<String>,
 }
 
 /// Made only by the system, from an [`Arrival`].
@@ -430,6 +443,29 @@ pub(crate) struct Producer {
     /// such input node, its type's port and its value now.
     fed: HashMap<String, (Port, Vec<u32>)>,
     sources: Vec<Given>,
+    /// The observations of its part's edges, as its program was compiled.
+    observes: Vec<Option<String>>,
+}
+
+/// What `graph` observes, edge by edge.
+fn observes(graph: &Graph) -> Vec<Option<String>> {
+    graph.edges.iter().map(|e| e.observe.clone()).collect()
+}
+
+/// The lines of a running program's producers and of the frame as their producer, for a
+/// program compiled anew from the same graph (other observations) to go on with them.
+#[derive(Default)]
+pub(crate) struct Lines {
+    parts: Vec<(HashSet<String>, Arc<Shared>)>,
+    frame: Option<Arc<Shared>>,
+}
+
+/// The lines `producers` and `gives` run on.
+pub(crate) fn lines(producers: &[Producer], gives: Option<&Gives>) -> Lines {
+    Lines {
+        parts: producers.iter().map(|p| (p.nodes.clone(), p.shared.clone())).collect(),
+        frame: gives.map(|g| g.shared.clone()),
+    }
 }
 
 impl Producer {
@@ -513,6 +549,35 @@ impl Producer {
         answer
             .recv()
             .unwrap_or_else(|_| Err(format!("{node}: its producer's thread ended")))
+    }
+}
+
+impl Producer {
+    /// Its program compiled anew from `part` on its thread, between two of its runs, taking
+    /// over what runs (its nodes' state, slots, what it finished), where `part` observes other
+    /// edges than its program does; nothing changed where it does not compile.
+    fn remake(&mut self, part: Part) -> Result<(), Vec<Invalid>> {
+        let seen = observes(&part.graph);
+        if seen == self.observes {
+            return Ok(());
+        }
+        let Part { graph, arrivals, sources, .. } = part;
+        let (back, answer) = mpsc::channel();
+        let (tell, _) = mpsc::channel();
+        {
+            let mut line = self.shared.lock();
+            if let Some(f) = &line.failed {
+                return Err(vec![invalid(&f.at, &f.reason)]);
+            }
+            let remade = Remade { graph, arrivals, sources: sources.clone() };
+            line.changes.push_back((Change::Remake(Box::new(remade), back), tell));
+            self.shared.wake.notify_all();
+        }
+        let edges = answer.recv().unwrap_or_else(|_| Err(vec![invalid("a producer", "its thread ended")]))?;
+        self.edges = edges;
+        self.sources = sources;
+        self.observes = seen;
+        Ok(())
     }
 }
 
@@ -790,6 +855,8 @@ pub(crate) struct Split {
     /// What the frame gives the producers reading it, if any does.
     pub(crate) gives: Option<Gives>,
     parts: Vec<Part>,
+    /// Every queue of the lines, on its line: made where it is not yet there.
+    queues: Vec<(Arc<Shared>, (String, Reader), Queue)>,
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
@@ -801,12 +868,13 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 
 /// Splits `graph` at its asynchronous edges (see the module's documentation); a graph with
 /// none is the frame's whole.
-pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Split, Vec<Invalid>> {
+pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], lines: &Lines) -> Result<Split, Vec<Invalid>> {
     let unsplit = || Split {
         frame: graph.clone(),
         arrivals: vec![],
         gives: None,
         parts: vec![],
+        queues: vec![],
     };
     if !graph.edges.iter().any(|e| e.asynchronous) {
         return Ok(unsplit());
@@ -1007,7 +1075,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         ..Graph::default()
     };
     let mut frame_arrivals = vec![];
-    let frame_shared: Arc<Shared> = Arc::default();
+    let mut queues = vec![];
+    let frame_shared: Arc<Shared> = lines.frame.clone().unwrap_or_default();
     let gives = (!producers[the_frame].is_empty()).then(|| Gives {
         shared: frame_shared.clone(),
         sources: producers[the_frame]
@@ -1023,7 +1092,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     });
     let mut parts: Vec<Part> = producers[..the_frame]
         .iter()
-        .map(|sources| Part {
+        .enumerate()
+        .map(|(k, sources)| Part {
             graph: Graph {
                 kernels: graph.kernels.clone(),
                 without: graph.without.clone(),
@@ -1041,7 +1111,11 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     )
                 })
                 .collect(),
-            shared: Arc::default(),
+            // A running program's line of the producer of the same nodes goes on.
+            shared: {
+                let own: HashSet<String> = (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k)).map(|n| graph.nodes[n].id.clone()).collect();
+                lines.parts.iter().find(|(nodes, _)| *nodes == own).map_or_else(Arc::default, |(_, s)| s.clone())
+            },
         })
         .collect();
     for (n, spec) in graph.nodes.iter().enumerate() {
@@ -1075,7 +1149,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     started: false,
                     observed: false,
                 };
-                shared.lock().queues.insert((node.clone(), r), queue);
+                queues.push((shared.clone(), (node.clone(), r), queue));
                 let (into, arrivals) = match r {
                     Some(j) => {
                         let part = &mut parts[j];
@@ -1098,6 +1172,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     opened: closures.clone(),
                     shared: shared.clone(),
                     reader: r,
+                    observed: None,
                 });
             }
         }
@@ -1105,7 +1180,9 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // An edge falls in the part of its source, an asynchronous one in the part reading it.
     // An observed edge a producer reads: the producer's program observes it, and each value
     // it finished reaches the frame as an asynchronous edge's does, through a node standing
-    // for the observation (`observed NAME`), read by an output of that name.
+    // for the observation (`observed NAME`), read by an output of that name; open functions
+    // as the state words of the nodes they are made over, made again in the frame, whose
+    // handle the observation hands out.
     for e in &graph.edges {
         let end = if e.asynchronous { &e.to } else { &e.from };
         let Some(k) = in_part(end) else {
@@ -1120,15 +1197,23 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             continue;
         };
         let port = c.outputs[o].clone();
-        if c.functions.iter().any(|f| f.writes.contains(&Write::Output { port: o, how: Out::Callable })) {
-            errors.push(invalid(&shown, "not yet: observing an open function a producer reads (it is called in the producer's runs, on its thread)"));
-            continue;
-        }
-        if port.stored.is_none() {
-            continue;
-        }
         let node = format!("observed {name}");
-        parts[k].sources.push((node.clone(), vec![Gift::Stored(name.clone())], vec![None]));
+        let (gift, out, opened) = if c.functions.iter().any(|f| f.writes.contains(&Write::Output { port: o, how: Out::Callable })) {
+            let f = at(&e.from).expect("its component found");
+            match closure(graph, &component, &at, gates, &arrives, f) {
+                Ok(called) => (Gift::Open(called.iter().map(|n| n.id.clone()).collect(), values(&called), empties(&called)), Out::Callable, Some(called)),
+                Err(reason) => {
+                    errors.push(invalid(&shown, reason));
+                    continue;
+                }
+            }
+        } else if port.stored.is_none() {
+            // Refused by the producer's program, which observes it.
+            continue;
+        } else {
+            (Gift::Stored(name.clone()), Out::One, None)
+        };
+        parts[k].sources.push((node.clone(), vec![gift], vec![None]));
         let queue = Queue {
             values: VecDeque::new(),
             most: Some(1),
@@ -1139,10 +1224,13 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             started: false,
             observed: true,
         };
-        parts[k].shared.lock().queues.insert((node.clone(), None), queue);
+        queues.push((parts[k].shared.clone(), (node.clone(), None), queue));
         frame.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], kernel: None, api: None, on: vec![] });
-        frame.outputs.push((name.clone(), End { node: node.clone(), port: port.name.into() }));
-        frame_arrivals.push(Arrival { node, ports: vec![port], outs: vec![Out::One], opened: vec![None], shared: parts[k].shared.clone(), reader: None });
+        if out == Out::One {
+            frame.outputs.push((name.clone(), End { node: node.clone(), port: port.name.into() }));
+        }
+        let observed = Some(name.clone());
+        frame_arrivals.push(Arrival { node, ports: vec![port], outs: vec![out], opened: vec![opened], shared: parts[k].shared.clone(), reader: None, observed });
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -1152,10 +1240,45 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         arrivals: frame_arrivals,
         gives,
         parts,
+        queues,
     })
 }
 
 impl Split {
+    /// Makes every queue of the lines not there yet (on a running program's lines, those
+    /// there go on as they are).
+    pub(crate) fn install(&self) {
+        for (shared, key, queue) in &self.queues {
+            shared.lock().queues.entry(key.clone()).or_insert_with(|| queue.clone());
+        }
+    }
+
+    /// Removes from the lines every queue this split has not (an observation no longer made).
+    pub(crate) fn prune(&self) {
+        let mut done: Vec<&Arc<Shared>> = vec![];
+        for (shared, ..) in &self.queues {
+            if done.iter().any(|d| Arc::ptr_eq(d, shared)) {
+                continue;
+            }
+            done.push(shared);
+            let keys: HashSet<&(String, Reader)> = self.queues.iter().filter(|(s, ..)| Arc::ptr_eq(s, shared)).map(|(_, k, _)| k).collect();
+            shared.lock().queues.retain(|k, _| keys.contains(k));
+        }
+    }
+
+    /// Each of `producers` (a running program's) compiled anew from its part here, where that
+    /// observes other edges, taking over what runs on its thread.
+    pub(crate) fn remake(&mut self, producers: &mut [Producer]) -> Result<(), Vec<Invalid>> {
+        for p in producers {
+            let own = |part: &Part| -> HashSet<String> {
+                part.graph.nodes.iter().map(|n| n.id.clone()).filter(|id| !part.arrivals.iter().any(|a| a.node == *id)).collect()
+            };
+            let Some(k) = self.parts.iter().position(|part| own(part) == p.nodes) else { continue };
+            p.remake(self.parts.swap_remove(k))?;
+        }
+        Ok(())
+    }
+
     /// Starts every producer on a thread of its own, its program compiled there; every
     /// problem any of them found if one did not compile.
     pub(crate) fn start(
@@ -1165,6 +1288,7 @@ impl Split {
         gates: &[Gate],
         inputs: &[crate::input::Input],
     ) -> Result<Vec<Producer>, Vec<Invalid>> {
+        self.install();
         let mut producers = vec![];
         let mut errors = vec![];
         for part in self.parts {
@@ -1216,6 +1340,7 @@ fn start(
     let runs = fed.is_empty();
     let given_names: HashSet<String> = inputs.iter().filter(|i| i.given().is_some()).map(|i| i.node.clone()).collect();
     let given_sources = sources.clone();
+    let seen = observes(&graph);
     let name = format!(
         "producer of {}",
         sources
@@ -1254,7 +1379,10 @@ fn start(
                     return;
                 }
             };
-            let run = catch_unwind(AssertUnwindSafe(|| produce(&mut program, &line, &sources)));
+            let remake = |program: &mut Program, remade: &Remade| {
+                program.remake(&remade.graph, &lib, options, &remade.arrivals, &gates, &inputs)
+            };
+            let run = catch_unwind(AssertUnwindSafe(|| produce(&mut program, &line, sources, &remake)));
             if let Err(panic) = run {
                 line.lock().failed = Some(Failure {
                     at: "the producer's thread".into(),
@@ -1274,6 +1402,7 @@ fn start(
                 edges,
                 fed,
                 sources: given_sources,
+                observes: seen,
             };
             // A value the text gives is the first.
             let given: Vec<(String, Vec<u32>)> = producer.fed.iter().filter(|(n, _)| given_names.contains(n.as_str())).map(|(n, (_, w))| (n.clone(), w.clone())).collect();
@@ -1293,14 +1422,19 @@ fn start(
     }
 }
 
+/// How a producer's thread compiles its program anew from a part ([`Change::Remake`]).
+type Remake<'a> = dyn Fn(&mut Program, &Remade) -> Result<(), Vec<Invalid>> + 'a;
+
 /// The producer's loop: changes asked between runs; a run once its readers' size is known,
 /// while fewer values than may wait do wait for each part reading it that is not on a cycle
 /// with it, and nothing it finished waits to be given; what it finished given once every
 /// part reading it has room; until told to stop or failed.
 /// Its program reads the producers it takes values from as the frame does.
-fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
+/// Compiled anew ([`Change::Remake`]), its program takes over what runs and its sources are
+/// the new ones; what it finished and has not given yet is given to the sources still there.
+fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, remake: &Remake) {
     // What the last run finished, per source node, until given.
-    let mut finished: Option<Vec<Vec<Words>>> = None;
+    let mut finished: Option<Vec<(String, Vec<Words>)>> = None;
     let mut line = shared.lock();
     loop {
         if let Some((change, tell)) = line.changes.pop_front() {
@@ -1309,6 +1443,14 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
                 Change::Knob(node, knob, value) => program.set_knob(&node, &knob, value),
                 Change::Input(node, words) => program.set_input(&node, words),
                 Change::Field(node, field, value) => program.set_input_field(&node, &field, value),
+                Change::Remake(remade, back) => {
+                    let made = remake(program, &remade);
+                    if made.is_ok() {
+                        sources = remade.sources;
+                    }
+                    let _ = back.send(made.map(|()| program.edges().to_vec()));
+                    Ok(())
+                }
             });
             line = shared.lock();
             continue;
@@ -1318,7 +1460,8 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
         }
         if let Some(values) = &finished {
             if line.queues.values().all(Queue::takes) {
-                for ((node, _, readers), words) in sources.iter().zip(values) {
+                for (node, _, readers) in &sources {
+                    let Some((_, words)) = values.iter().find(|(n, _)| n == node) else { continue };
                     for r in readers {
                         let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the producer");
                         if !queue.has_room() {
@@ -1344,10 +1487,10 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
         line = shared.lock();
         match out {
             Ok(values) => {
-                let words: Result<Vec<Vec<Words>>, Failure> = sources
+                let words: Result<Vec<(String, Vec<Words>)>, Failure> = sources
                     .iter()
-                    .map(|(_, gifts, _)| {
-                        gifts
+                    .map(|(node, gifts, _)| {
+                        let words: Result<Vec<Words>, Failure> = gifts
                             .iter()
                             .map(|gift| match gift {
                                 Gift::Stored(name) => Ok(values
@@ -1357,7 +1500,8 @@ fn produce(program: &mut Program, shared: &Shared, sources: &[Given]) {
                                     .expect("every asynchronous output is stored")),
                                 Gift::Open(ids, values, empties) => program.closure_words(ids, values, empties).map(|w| (w, None)),
                             })
-                            .collect()
+                            .collect();
+                        Ok((node.clone(), words?))
                     })
                     .collect();
                 match words {
