@@ -136,9 +136,38 @@ fn scattered_faces_on_the_gpu_match_reference() {
 /// either kernel): each valid one
 /// matches the reference; an invalid one may only lack code for its back end, carry a type with
 /// no stored form across back ends, or ask for what a back end does not run yet. Skipped,
-/// saying so, where that device cannot be opened.
-#[test]
-fn every_placement_matches_reference() {
+/// saying so, where that device cannot be opened. The placements are listed ([`gpu_placements`])
+/// and dealt out to [`PLACEMENT_CHUNKS`] tests (each running those at its index modulo that), so
+/// they run in parallel and none is run twice.
+const PLACEMENT_CHUNKS: usize = 8;
+
+macro_rules! placement_chunks {
+    ($($name:ident = $k:literal),* $(,)?) => {
+        const _: () = assert!(PLACEMENT_CHUNKS == [$($k),*].len(), "one test per chunk");
+        $(
+            #[test]
+            fn $name() {
+                every_placement_matches_reference($k);
+            }
+        )*
+    };
+}
+
+placement_chunks!(
+    placements_chunk_0 = 0,
+    placements_chunk_1 = 1,
+    placements_chunk_2 = 2,
+    placements_chunk_3 = 3,
+    placements_chunk_4 = 4,
+    placements_chunk_5 = 5,
+    placements_chunk_6 = 6,
+    placements_chunk_7 = 7,
+);
+
+/// Every graph to try on the GPU: per graph file (its name), each variant of its storage node
+/// that compiles at all, each set of nodes in the `gpu` kernel. `None` where `gpu` cannot be
+/// opened.
+fn gpu_placements() -> Option<(Library, Vec<(&'static str, Graph)>)> {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         assert!(
@@ -146,13 +175,13 @@ fn every_placement_matches_reference() {
             "{e:?}"
         );
         eprintln!("SKIPPED: {e:?}");
-        return;
+        return None;
     }
+    let mut all = vec![];
     for name in ["spine.graph", "faces.graph"] {
         let mut base = graph(name);
         base.kernels.push(("gpu".into(), vec!["gpu".into()]));
         let n = base.nodes.len();
-        let (mut valid, mut lacking) = (0, 0);
         let variants: Vec<Graph> = match base
             .nodes
             .iter()
@@ -174,41 +203,57 @@ fn every_placement_matches_reference() {
                 .collect(),
             None => vec![base],
         };
-        for (variant, mask) in variants
-            .iter()
-            .flat_map(|g| (0..1u32 << n).map(move |m| (g, m)))
-        {
-            let mut g = variant.clone();
-            for (i, node) in g.nodes.iter_mut().enumerate() {
-                node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
-            }
-            let on_gpu: Vec<String> = g
-                .nodes
-                .iter()
-                .filter(|n| n.kernel.is_some())
-                .map(|n| format!("{} ({})", n.id, n.component))
-                .collect();
-            match Program::compile(&g, &lib).map(Fed::new) {
-                Ok(_) => {
-                    valid += 1;
-                    assert_matches(&g, &format!("{name} on the GPU: {on_gpu:?}"));
+        for variant in &variants {
+            for mask in 0..1u32 << n {
+                let mut g = variant.clone();
+                for (i, node) in g.nodes.iter_mut().enumerate() {
+                    node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
                 }
-                Err(errs) => {
-                    lacking += 1;
-                    for e in errs {
-                        assert!(
-                            (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
-                                || e.reason.contains("has no stored form to cross")
-                                || e.reason.contains("no code to rebuild that state here"),
-                            "{name} on the GPU: {on_gpu:?}: {e}"
-                        );
-                    }
+                all.push((name, g));
+            }
+        }
+    }
+    Some((lib, all))
+}
+
+fn every_placement_matches_reference(chunk: usize) {
+    let Some((lib, all)) = gpu_placements() else { return };
+    let (mut valid, mut lacking) = (0, 0);
+    for (name, g) in all.iter().skip(chunk).step_by(PLACEMENT_CHUNKS) {
+        let on_gpu: Vec<String> = g
+            .nodes
+            .iter()
+            .filter(|n| n.kernel.is_some())
+            .map(|n| format!("{} ({})", n.id, n.component))
+            .collect();
+        match Program::compile(g, &lib).map(Fed::new) {
+            Ok(_) => {
+                valid += 1;
+                assert_matches(g, &format!("{name} on the GPU: {on_gpu:?}"));
+            }
+            Err(errs) => {
+                lacking += 1;
+                for e in errs {
+                    assert!(
+                        (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
+                            || e.reason.contains("has no stored form to cross")
+                            || e.reason.contains("no code to rebuild that state here"),
+                        "{name} on the GPU: {on_gpu:?}: {e}"
+                    );
                 }
             }
         }
-        eprintln!(
-            "{name}: {valid} placements valid and matching, {lacking} lacking code or a stored form"
-        );
+    }
+    eprintln!("chunk {chunk}: {valid} placements valid and matching, {lacking} lacking code or a stored form");
+}
+
+/// At least two placements of each graph file compile (the chunks run each placement, this only
+/// compiles them).
+#[test]
+fn at_least_two_placements_of_each_graph_are_valid() {
+    let Some((lib, all)) = gpu_placements() else { return };
+    for name in ["spine.graph", "faces.graph"] {
+        let valid = all.iter().filter(|(n, g)| *n == name && Program::compile(g, &lib).map(Fed::new).is_ok()).count();
         assert!(valid >= 2, "{name}");
     }
 }
@@ -388,22 +433,51 @@ fn twice() -> (Library, &'static str) {
 /// with every storage that fits: each valid placement matches the reference, an open function
 /// called in one engine reading its node's state written in the other (copied across through
 /// the host whenever it changed) among them; an invalid one may only lack code or a stored
-/// form. Skipped where `gpu` cannot be opened.
-#[test]
-fn every_placement_over_two_engines_holding_words_matches_reference() {
+/// form. Skipped where `gpu` cannot be opened. The placements are listed ([`two_engines`]) and
+/// dealt out to [`CHUNKS`] tests, each running every one at its index modulo the number of
+/// chunks, so they run in parallel and none is run twice.
+const CHUNKS: usize = 8;
+
+macro_rules! chunks {
+    ($($name:ident = $k:literal),* $(,)?) => {
+        const _: () = assert!(CHUNKS == [$($k),*].len(), "one test per chunk");
+        $(
+            #[test]
+            fn $name() {
+                every_placement_over_two_engines_holding_words_matches_reference($k);
+            }
+        )*
+    };
+}
+
+chunks!(
+    two_engines_chunk_0 = 0,
+    two_engines_chunk_1 = 1,
+    two_engines_chunk_2 = 2,
+    two_engines_chunk_3 = 3,
+    two_engines_chunk_4 = 4,
+    two_engines_chunk_5 = 5,
+    two_engines_chunk_6 = 6,
+    two_engines_chunk_7 = 7,
+);
+
+/// The placements over two engines: the library with its API given twice, the name of the copy,
+/// the API's own name, and every graph (store component, nodes in either engine) to try.
+/// `None` where `gpu` cannot be opened.
+fn two_engines() -> Option<(Library, &'static str, &'static str, Vec<Graph>)> {
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &mr_parts::library()).map(Fed::new) {
         assert!(
             e.iter().all(|e| e.reason.contains("cannot be opened")),
             "{e:?}"
         );
         eprintln!("SKIPPED: {e:?}");
-        return;
+        return None;
     }
     let (lib, again) = twice();
     let from = TWICE.get().unwrap().0;
     let mut spine = graph("spine.graph");
     spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
-    let (mut valid, mut across) = (0, 0);
+    let mut all = vec![];
     for (c, _) in &lib.components {
         let mut base = spine.clone();
         base.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
@@ -426,36 +500,55 @@ fn every_placement_over_two_engines_holding_words_matches_reference() {
                 node.kernel = Some("gpu".into());
                 node.api = Some(if mask >> j & 1 == 1 { again } else { from }.into());
             }
-            let what: Vec<String> = g
-                .nodes
-                .iter()
-                .map(|n| format!("{} ({}) in {:?}", n.id, n.component, n.api))
-                .collect();
-            match Program::compile(&g, &lib).map(Fed::new) {
-                Ok(_) => {
-                    valid += 1;
-                    // The rays call the walk, which calls the store's open function: it runs
-                    // where the rays run.
-                    let store = g.nodes.iter().find(|n| n.id == "store").unwrap();
-                    let prim = g.nodes.iter().find(|n| n.id == "prim").unwrap();
-                    if store.api.is_some() && prim.api.is_some() && store.api != prim.api {
-                        across += 1;
-                    }
-                    assert_matches_in(&lib, &g, &format!("{what:?}"), Options::default());
-                }
-                Err(errs) => {
-                    for e in errs {
-                        assert!(
-                            (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
-                                || e.reason.contains("has no stored form"),
-                            "{what:?}: {e}"
-                        );
-                    }
+            all.push(g);
+        }
+    }
+    Some((lib, again, from, all))
+}
+
+/// Whether the rays and the store sit in different engines: the rays call the walk, which calls
+/// the store's open function, so it runs where the rays run.
+fn across_engines(g: &Graph) -> bool {
+    let store = g.nodes.iter().find(|n| n.id == "store").unwrap();
+    let prim = g.nodes.iter().find(|n| n.id == "prim").unwrap();
+    store.api.is_some() && prim.api.is_some() && store.api != prim.api
+}
+
+fn every_placement_over_two_engines_holding_words_matches_reference(chunk: usize) {
+    let Some((lib, _, _, all)) = two_engines() else { return };
+    let (mut valid, mut across) = (0, 0);
+    for g in all.iter().skip(chunk).step_by(CHUNKS) {
+        let what: Vec<String> = g
+            .nodes
+            .iter()
+            .map(|n| format!("{} ({}) in {:?}", n.id, n.component, n.api))
+            .collect();
+        match Program::compile(g, &lib).map(Fed::new) {
+            Ok(_) => {
+                valid += 1;
+                across += usize::from(across_engines(g));
+                assert_matches_in(&lib, g, &format!("{what:?}"), Options::default());
+            }
+            Err(errs) => {
+                for e in errs {
+                    assert!(
+                        (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
+                            || e.reason.contains("has no stored form"),
+                        "{what:?}: {e}"
+                    );
                 }
             }
         }
     }
-    eprintln!("{valid} placements valid and matching, {across} with the store and the rays in different engines");
+    eprintln!("chunk {chunk}: {valid} placements valid and matching, {across} with the store and the rays in different engines");
+}
+
+/// Some valid placement over two engines has the store and the rays in different engines (the
+/// chunks run each placement, this only compiles them).
+#[test]
+fn some_placement_over_two_engines_has_the_store_and_the_rays_apart() {
+    let Some((lib, _, _, all)) = two_engines() else { return };
+    let across = all.iter().filter(|g| Program::compile(g, &lib).map(Fed::new).is_ok() && across_engines(g)).count();
     assert!(across >= 1);
 }
 
