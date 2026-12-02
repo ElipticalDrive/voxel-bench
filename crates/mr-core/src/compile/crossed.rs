@@ -211,7 +211,10 @@ impl Crossing<'_, '_> {
             if let Some(&t) = self.done.own.get(&(c, f)).or(self.arrived_own.get(&(c, f))) {
                 return t;
             }
-            let Some((&o, _)) = self.late.of.iter().find(|&(_, &s)| s == c) else { return f };
+            let Some((&o, _)) = self.late.of.iter().find(|&(_, &s)| s == c) else {
+                // Made without a feature, its functions are not all its component's.
+                return self.m.feature_own.iter().find(|(call, _)| *call == (c, f)).map_or(f, |&(_, t)| t);
+            };
             f = open_functions(&self.m.nodes[o].decl)[f];
             c = o;
         }

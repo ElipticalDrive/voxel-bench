@@ -365,6 +365,72 @@ fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
     assert!(e.contains("p.x") && e.contains("exists only with `shine`"), "{e}");
 }
 
+/// Open functions of a number.
+type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+/// `spark` (only with `shine`): 1000 times the number; `plain`: the number and 1.
+struct Opens;
+impl DynNode for Opens {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            io.put::<Opened>(0, std::sync::Arc::new(|x| 1000 * x));
+        } else {
+            io.put::<Opened>(1, std::sync::Arc::new(|x| x + 1));
+        }
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, _: Vec<Vec<u32>>) {}
+}
+
+/// What the open functions it takes give for 7.
+struct Asks;
+impl DynNode for Asks {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let f = io.input::<Opened>(0).clone();
+        io.put(0, Words(vec![f(7)]));
+    }
+}
+
+fn opened(name: &'static str) -> Port {
+    Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[] })
+}
+
+fn opens() -> Component {
+    let open = |name, port| FnDecl {
+        domain: Domain::Open,
+        writes: vec![Write::Output { port, how: Out::Callable }],
+        ..once(name, &[], &[])
+    };
+    planted(vec![], vec![opened("sparkle").only_with(SHINE), opened("f")], vec![open("spark", 0), open("plain", 1)], |_| Box::new(Opens))
+}
+
+fn asks() -> Component {
+    let mut f = once("ask", &[], &[0]);
+    f.reads = vec![Read::Input { input: 0, how: Access::Calls }];
+    planted(vec![opened("f").asynchronous()], vec![words("out")], vec![f], |_| Box::new(Asks))
+}
+
+#[test]
+fn open_functions_of_a_node_made_without_a_feature_cross_as_themselves() {
+    let _s = serial();
+    let mut lib = library();
+    lib.components.extend([("opens", opens as fn() -> Component), ("asks", asks)]);
+    for timing in ["", "late", "gate", "gate gate", "late gate", "async", "async gate"] {
+        let text = format!("node o = opens\nnode t = asks\nedge o.f -> t.f {timing}\noutput out = t.out\n");
+        let mut p = compiled(&parse(&text), &lib).unwrap_or_else(|e| panic!("{timing}: {e}"));
+        let start = std::time::Instant::now();
+        let mut got = 0;
+        // The empty value gives 0 until a value is there.
+        while got == 0 {
+            assert!(start.elapsed().as_secs() < 30, "{timing}: nothing came");
+            got = frame(&mut p)[0].1;
+        }
+        assert_eq!(got, 8, "{timing}");
+    }
+}
+
 // ---- Lighting, with the library: sources recorded by wrapping every API's back end.
 
 static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
