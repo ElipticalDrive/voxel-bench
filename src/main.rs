@@ -135,6 +135,13 @@ const USAGE: &str = "usage:
   --want=FPS (anywhere)                        time and fly: judge the run against that rate
                                                (fly: against the cap when not given)
   --stretch=SECONDS (anywhere)                 fly: the seconds each judgement shown covers (default 2)
+  --pitch-limit=RADIANS (anywhere)             fly: the furthest the look goes up or down (default 1.55)
+  --mouse=RADIANS (anywhere)                   fly: turned per pixel the mouse is dragged (default
+                                               0.005)
+  --look=RADIANS (anywhere)                    fly: turned per second an arrow key is held
+                                               (default 1.5)
+  --speed=LENGTH (anywhere)                    fly: moved per second a move key is held (default 10)
+  --fast=LENGTH (anywhere)                     fly: the same with Shift held (default 40)
   --no-check (anywhere)                        run and fly: no pipeline checked against the
                                                reference renderer (default: each renderer's
                                                checked, its outputs compared with the
@@ -170,6 +177,11 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
     ("--stretch=SECONDS", &["fly", "worker"]),
+    ("--pitch-limit=RADIANS", &["fly", "worker"]),
+    ("--mouse=RADIANS", &["fly", "worker"]),
+    ("--look=RADIANS", &["fly", "worker"]),
+    ("--speed=LENGTH", &["fly", "worker"]),
+    ("--fast=LENGTH", &["fly", "worker"]),
     ("--no-check", &["run", "fly", "worker"]),
     ("--reference=PATH", &["run", "fly", "worker"]),
     ("--reference-for=GRAPH=PATH", &["run", "fly", "worker"]),

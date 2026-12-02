@@ -27,7 +27,7 @@ use std::{
 use mr_core::{Failure, Graph, InputValue, Isolated, Library, Reply, Shot, compile::Output};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
-    flown::{self, Given, Pose},
+    flown::{self, Flight, Given, Pose},
     image::Image,
     paced::{Live, caps},
 };
@@ -119,6 +119,8 @@ impl View {
 struct Viewer {
     views: Vec<View>,
     pose: Pose,
+    /// How the pose is flown, as the options say.
+    flight: Flight,
     /// The frame's size given to every graph: the command line's, then the window's; `None`:
     /// each graph's own.
     size: Option<[u32; 2]>,
@@ -176,18 +178,10 @@ impl Viewer {
     fn fly(&mut self, dt: f64) {
         let held = |k| self.keys.contains(&k);
         let axis = |a, b| (held(a) as i32 - held(b) as i32) as f64;
-        let speed = if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) {
-            40.0
-        } else {
-            10.0
-        } * dt;
-        let look = 1.5 * dt;
-        self.pose.turn(axis(KeyCode::ArrowRight, KeyCode::ArrowLeft) * look, axis(KeyCode::ArrowUp, KeyCode::ArrowDown) * look);
-        self.pose.go([
-            axis(KeyCode::KeyW, KeyCode::KeyS) * speed,
-            axis(KeyCode::KeyD, KeyCode::KeyA) * speed,
-            axis(KeyCode::Space, KeyCode::KeyQ) * speed,
-        ]);
+        let turn = [axis(KeyCode::ArrowRight, KeyCode::ArrowLeft), axis(KeyCode::ArrowUp, KeyCode::ArrowDown)];
+        let go = [axis(KeyCode::KeyW, KeyCode::KeyS), axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::Space, KeyCode::KeyQ)];
+        let fast = held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight);
+        self.flight.keys(&mut self.pose, turn, go, fast, dt);
     }
 
     /// The view and output index shown.
@@ -434,7 +428,7 @@ impl ApplicationHandler for Viewer {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some((x, y)) = self.drag {
                     if !x.is_nan() {
-                        self.pose.turn((position.x - x) * 0.005, (y - position.y) * 0.005);
+                        self.flight.drag(&mut self.pose, position.x - x, y - position.y);
                     }
                     self.drag = Some((position.x, position.y));
                 }
@@ -488,6 +482,7 @@ pub fn fly(
     let lib = mr_parts::library();
     let (cap, want) = crate::paced::rates()?;
     let stretch = crate::paced::stretch()?.unwrap_or(Live::STRETCH);
+    let flight = Flight::given(&std::env::args().collect::<Vec<_>>())?;
     let mut views = vec![];
     let mut pose = None;
     let mut references = references.into_iter();
@@ -541,6 +536,7 @@ pub fn fly(
     let mut viewer = Viewer {
         views,
         pose,
+        flight,
         size,
         output: 0,
         keys: HashSet::new(),

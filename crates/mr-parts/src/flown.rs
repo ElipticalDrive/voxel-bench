@@ -50,11 +50,17 @@ impl Pose {
         (e, [e[0] + f[0], e[1] + f[1], e[2] + f[2]])
     }
 
-    /// Turns the look direction by `yaw` and `pitch` (radians), kept short of straight up and
-    /// down.
+    /// Turns the look direction by `yaw` and `pitch` (radians), the pitch kept within the
+    /// default limit ([`Flight`]).
     pub fn turn(&mut self, yaw: f64, pitch: f64) {
+        self.turn_within(yaw, pitch, Flight::default().pitch_limit);
+    }
+
+    /// Turns the look direction by `yaw` and `pitch` (radians), the pitch kept within `limit`
+    /// of level.
+    pub fn turn_within(&mut self, yaw: f64, pitch: f64, limit: f64) {
         self.yaw += yaw;
-        self.pitch = (self.pitch + pitch).clamp(-1.55, 1.55);
+        self.pitch = (self.pitch + pitch).clamp(-limit, limit);
     }
 
     /// Moves the eye by lengths ahead (level), to the right and up.
@@ -64,6 +70,61 @@ impl Pose {
         self.eye[0] += ahead * c - right * s;
         self.eye[2] += ahead * s + right * c;
         self.eye[1] += up;
+    }
+}
+
+/// How a pose is flown by keys and mouse: each number an option of the command line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    /// The furthest the pitch goes from level, in radians (`--pitch-limit`).
+    pub pitch_limit: f64,
+    /// Radians turned per pixel the mouse is dragged (`--mouse`).
+    pub mouse: f64,
+    /// Radians turned per second a look key is held (`--look`).
+    pub look: f64,
+    /// Lengths moved per second a move key is held (`--speed`).
+    pub speed: f64,
+    /// The same with the key for faster held too (`--fast`).
+    pub fast: f64,
+}
+
+impl Default for Flight {
+    fn default() -> Flight {
+        Flight { pitch_limit: 1.55, mouse: 0.005, look: 1.5, speed: 10.0, fast: 40.0 }
+    }
+}
+
+impl Flight {
+    /// The default with each option among `args` (`--NAME=VALUE`) set.
+    pub fn given(args: &[String]) -> Result<Flight, String> {
+        let mut f = Flight::default();
+        for (name, to) in [
+            ("--pitch-limit", &mut f.pitch_limit),
+            ("--mouse", &mut f.mouse),
+            ("--look", &mut f.look),
+            ("--speed", &mut f.speed),
+            ("--fast", &mut f.fast),
+        ] {
+            let said = args.iter().find_map(|a| a.strip_prefix(name)?.strip_prefix('='));
+            if let Some(said) = said {
+                *to = said.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0).ok_or(format!("bad `{name}={said}`"))?;
+            }
+        }
+        Ok(f)
+    }
+
+    /// Flies `pose` by the keys held for `dt` seconds: `turn` right and up, `go` ahead, right
+    /// and up (each -1, 0 or 1), `fast` whether the key for faster is held.
+    pub fn keys(&self, pose: &mut Pose, turn: [f64; 2], go: [f64; 3], fast: bool, dt: f64) {
+        let [yaw, pitch] = turn.map(|t| t * (self.look * dt));
+        pose.turn_within(yaw, pitch, self.pitch_limit);
+        let length = if fast { self.fast } else { self.speed } * dt;
+        pose.go(go.map(|g| g * length));
+    }
+
+    /// Turns `pose` by the mouse dragged `right` and `up` pixels.
+    pub fn drag(&self, pose: &mut Pose, right: f64, up: f64) {
+        pose.turn_within(right * self.mouse, up * self.mouse, self.pitch_limit);
     }
 }
 

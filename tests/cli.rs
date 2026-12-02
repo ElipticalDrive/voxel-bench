@@ -74,6 +74,7 @@ fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
         (&["fuzz", "--histogram", "--bogus"], "--seconds=N"),
         (&["time", "graphs/spine.graph", "--seconds=3"], "--judge"),
         (&["time", "graphs/spine.graph", "--stretch=3"], "--judge"),
+        (&["time", "graphs/spine.graph", "--speed=3"], "--judge"),
         (&["parts", "--unfused"], "none"),
         (&["--bogus"], "none"),
     ] {
@@ -84,6 +85,11 @@ fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
     // Options it has are not refused.
     let (_, _, said) = multirenderer(&["show", "graphs/spine.graph", "--unfused"]);
     assert!(!said.contains("no option"), "{said}");
+    // A flight's are fly's, a number that is none refused before any window opens.
+    for option in ["--pitch-limit=-1", "--mouse=x", "--look=x", "--speed=x", "--fast=x"] {
+        let (ok, _, said) = multirenderer(&["fly", "graphs/spine.graph", "64x40", option]);
+        assert!(!ok && said.contains(&format!("bad `{option}`")), "{option}: {said}");
+    }
 }
 
 /// The checker's `--ways=N` is read by `scores` alone, a count of at least 1.
