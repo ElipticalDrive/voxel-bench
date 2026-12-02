@@ -1392,13 +1392,13 @@ impl DynNode for Counter {
     }
 }
 
-/// Hands on what the open functions it takes give for 0.
-struct Asks;
+/// Hands on what the open functions it takes give for a number.
+struct Asks(u32);
 
 impl DynNode for Asks {
     fn call(&mut self, _: usize, io: &mut Io) {
         let f = io.input::<Opened>(0).clone();
-        io.put(0, vec![f(0)]);
+        io.put(0, vec![f(self.0)]);
     }
 }
 
@@ -1465,7 +1465,7 @@ fn opened_parts(empty: bool) -> [Component; 3] {
     };
     let base = counter(false, |_| Box::new(Counter { count: 0, step: 100 }));
     let give = counter(true, |_| Box::new(Counter { count: 0, step: 1 }));
-    let mut take = once(vec![port.asynchronous()], words_numbers("out"), vec![], |_| Box::new(Asks));
+    let mut take = once(vec![port.asynchronous()], words_numbers("out"), vec![], |_| Box::new(Asks(0)));
     take.functions[0].reads = vec![Read::Input { input: 0, how: Access::Calls }];
     take.functions[0].apis = both;
     take.code = vec![(words_api(), ASKING_CODE)];
@@ -1592,6 +1592,12 @@ fn reading() -> Library {
         }
     };
     lib.components.push(("reads", reads));
+    // `take`, asking for 7.
+    lib.components.push(("take7", || Component {
+        new: |_| Box::new(Asks(7)),
+        code: vec![(words_api(), "fn $self.run() -> u32 { return $f.f(7u); }\n")],
+        ..opened_parts(true)[2].clone()
+    }));
     lib
 }
 
@@ -1650,13 +1656,28 @@ fn open_functions_reading_a_stored_value_carry_it_across() {
             assert_eq!(got, (1..=5).map(|k| 101 * k).collect::<Vec<u32>>(), "gated at {latency} ms {on}");
         }
     }
-    // Every piece lost: the frame runs or fails contained, in the frame and asynchronously.
-    for edge in ["edge a.f -> t.f gate loss=1\n", "edge a.f -> t.f async gate loss=1\n"] {
-        let mut p = compile(&Graph::parse(&format!("{framed}{edge}")).unwrap(), &reading()).unwrap().unwrap();
-        for _ in 0..5 {
-            if let Err(f) = frame_stored(&mut p, SCREEN) {
-                println!("{edge} failed, contained: {f}");
-                break;
+    // Every piece lost: a hole of zeros in the place of each word (`b`'s count, the value
+    // read), so the run goes on over them: 0 + [0] + 0, asked for 7 to be told from the empty
+    // value's 0. One piece a word and a seed losing some: each word as sent or zero.
+    for (gate, lost) in [("gate loss=1", true), ("gate loss=0.5 piece=4 seed=3", false)] {
+        for gpu in [false, true] {
+            for timing in ["", "async "] {
+                let text = format!("{framed}edge a.f -> t.f {timing}{gate}\n").replace("node t = take", "node t = take7");
+                let text = if gpu { format!("kernel gpu = gpu\n{}", text.replace("= take7", "= take7 in gpu")) } else { text };
+                let Some(p) = compile(&Graph::parse(&text).unwrap(), &reading()) else { continue };
+                let mut p = p.unwrap_or_else(|e| panic!("{text}: {e:?}"));
+                let (start, mut got) = (Instant::now(), vec![]);
+                while got.len() < 12 {
+                    assert!(start.elapsed() < Duration::from_secs(30), "{text}: gave {got:?}");
+                    let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{text}: {f}"));
+                    got.extend(Some(out.iter().find(|o| o.0 == "t").unwrap().1[0]).filter(|&v| v != 0));
+                }
+                for (k, &v) in (1..).zip(&got) {
+                    let v = v - 7;
+                    let whole: &[u32] = if lost { &[0] } else { &[0, k, 100 * k, 101 * k] };
+                    assert!(whole.contains(&v), "{text}: value {k} of {got:?}");
+                }
+                assert!(lost || (got.iter().any(|&v| v != 7) && (1..).zip(&got).any(|(k, &v)| v != 7 + 101 * k)), "{text}: {got:?}");
             }
         }
     }

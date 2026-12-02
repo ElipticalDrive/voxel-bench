@@ -2605,7 +2605,7 @@ impl Program {
     fn give_states(&mut self, shadows: &[usize], states: Option<&[Vec<Vec<u32>>]>) {
         for (i, &s) in shadows.iter().enumerate() {
             let words = match states {
-                Some(states) => states.get(i).cloned().unwrap_or_default(),
+                Some(states) => states[i].clone(),
                 None if self.states[s].copies.is_empty() => {
                     self.inside = Some(s);
                     let w = self.dynamic[s].words();
@@ -2638,14 +2638,14 @@ impl Program {
     fn cross_closure(&mut self, k: usize, f: usize, e: usize) {
         let Crossed { gate, closure, shadows, values, carried, empties, .. } = self.crossings[k].clone();
         let (near, far): (Vec<usize>, Vec<usize>) = empties.into_iter().unzip();
-        let words = self.closure_of(&closure, &values, &near);
+        let (layout, words) = laid_out(&self.closure_of(&closure, &values, &near));
         self.inside = Some(gate);
-        self.dynamic[gate].take_words(vec![words]);
+        self.dynamic[gate].take_words(vec![layout, words]);
         self.inside = None;
         self.run_on(gate, f, e, ALL);
         self.inside = Some(gate);
-        let arrived = self.dynamic[gate].words().pop().unwrap_or_default();
-        let states = decode_states(&arrived);
+        let [layout, words] = &self.dynamic[gate].words()[..] else { unreachable!("a gate of open functions") };
+        let states = taken_apart(layout, words);
         self.inside = None;
         self.give_states(&shadows, Some(&states));
         self.give_carried(&carried, &states, shadows.len());
@@ -2653,10 +2653,10 @@ impl Program {
     }
 
     /// Gives each of `carried` ([`Carried`]) its value's words, the entries of `states` after
-    /// the first `after` (the nodes'); one lost or missing: no words.
+    /// the first `after` (the nodes').
     fn give_carried(&mut self, carried: &[usize], states: &[Vec<Vec<u32>>], after: usize) {
         for (j, &c) in carried.iter().enumerate() {
-            let words = states.get(after + j).and_then(|s| s.first()).cloned().unwrap_or_default();
+            let words = states[after + j][0].clone();
             self.dynamic[c].take_words(vec![words]);
         }
     }
@@ -2675,7 +2675,7 @@ impl Program {
         let nodes: Vec<usize> = ids.iter().map(|id| at(id)).collect();
         let values: Vec<(usize, usize)> = values.iter().map(|(id, i)| (at(id), *i)).collect();
         let empties: Vec<usize> = empties.iter().map(|(id, o)| self.plan.nodes[at(id)].slots[*o]).collect();
-        self.closure_of(&nodes, &values, &empties)
+        encode_states(&self.closure_of(&nodes, &values, &empties))
     }
 
     /// The state words of node `m` as they stand now; a node made again for open functions that
@@ -2697,44 +2697,35 @@ impl Program {
         }
     }
 
-    /// The state words of `nodes` as one sequence ([`Program::closure_words`], each as
-    /// [`Program::words_now`] has them). After them, each as one more entry of one binding,
+    /// The state words of `nodes`, each as [`Program::words_now`] has them. After them, each as one more entry of one binding,
     /// the stored words of the values the inputs `values` (node, input) read this run; then
     /// per slot of `empties`, 1 where it holds its type's empty value, else 0.
-    fn closure_of(&mut self, nodes: &[usize], values: &[(usize, usize)], empties: &[usize]) -> Vec<u32> {
-        let mut out = vec![(nodes.len() + values.len() + empties.len()) as u32];
+    fn closure_of(&mut self, nodes: &[usize], values: &[(usize, usize)], empties: &[usize]) -> Vec<Vec<Vec<u32>>> {
+        let mut out = vec![];
         for &m in nodes {
             // Made as its original ended the frame before: given those words from the next
             // frame on (in this one, the first, it holds the empty value: words unused).
             if self.plan.shadow.get(&m).is_some_and(|&o| o != m) {
                 self.kept.insert(m);
             }
-            let words = self.words_now(m);
-            out.push(words.len() as u32);
-            for w in words {
-                out.push(w.len() as u32);
-                out.extend(w);
-            }
+            out.push(self.words_now(m));
         }
         for &(m, i) in values {
             let slot = self.plan.nodes[m].bound[i].expect("a value read is bound");
-            let words = self.words_of(slot);
-            out.extend([1, words.len() as u32]);
-            out.extend(words);
+            out.push(vec![self.words_of(slot)]);
         }
         for slot in empties {
-            out.extend([1, 1, self.empty_now.contains(slot) as u32]);
+            out.push(vec![vec![self.empty_now.contains(slot) as u32]]);
         }
         out
     }
 
     /// Gives each slot of `empties` ([`Plan::empty`]) its type's empty value where the entry of
-    /// `states` after the first `after` says it held it where it was sent (one lost or missing:
-    /// it did), else lets its writer write it.
+    /// `states` after the first `after` says it held it where it was sent (one lost is a zero:
+    /// it did not), else lets its writer write it.
     fn take_empties(&mut self, empties: &[usize], states: &[Vec<Vec<u32>>], after: usize) {
         for (j, &slot) in empties.iter().enumerate() {
-            let held = states.get(after + j).and_then(|s| s.first()).and_then(|w| w.first()).is_none_or(|&b| b != 0);
-            if held {
+            if states[after + j][0][0] != 0 {
                 self.empty_now.insert(slot);
                 let z = self.plan.empty[&slot];
                 let empty = self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value");
@@ -4318,27 +4309,43 @@ struct Arriving {
     own: Vec<(Call, usize)>,
 }
 
-/// The state words of several nodes ([`Program::closure_words`]) taken apart: per node, its
-/// bindings' contents; then per stored value read, one binding of its words.
+/// The state words of several nodes ([`Program::closure_of`]) as their layout (per entry its
+/// count of bindings and each one's length) and all their words after each other.
+fn laid_out(states: &[Vec<Vec<u32>>]) -> (Vec<u32>, Vec<u32>) {
+    let (mut layout, mut words) = (vec![], vec![]);
+    for bindings in states {
+        layout.push(bindings.len() as u32);
+        layout.extend(bindings.iter().map(|w| w.len() as u32));
+        words.extend(bindings.iter().flatten());
+    }
+    (layout, words)
+}
+
+/// What [`laid_out`] laid out: per entry, its bindings' contents.
+fn taken_apart(layout: &[u32], mut words: &[u32]) -> Vec<Vec<Vec<u32>>> {
+    let (mut states, mut lengths) = (vec![], layout.iter().map(|&n| n as usize));
+    while let Some(bindings) = lengths.next() {
+        let binding = |len| {
+            let (w, rest) = words.split_at(len);
+            words = rest;
+            w.to_vec()
+        };
+        states.push(lengths.by_ref().take(bindings).map(binding).collect());
+    }
+    states
+}
+
+/// The state words of several nodes as one sequence ([`Program::closure_words`]): their
+/// layout's length, their layout, their words.
+fn encode_states(states: &[Vec<Vec<u32>>]) -> Vec<u32> {
+    let (layout, words) = laid_out(states);
+    [vec![layout.len() as u32], layout, words].concat()
+}
+
+/// What [`encode_states`] made one sequence of.
 fn decode_states(words: &[u32]) -> Vec<Vec<Vec<u32>>> {
-    let mut at = 0;
-    let mut next = |n: usize| {
-        let part = &words[at..at + n];
-        at += n;
-        part
-    };
-    let count = next(1)[0] as usize;
-    (0..count)
-        .map(|_| {
-            let bindings = next(1)[0] as usize;
-            (0..bindings)
-                .map(|_| {
-                    let len = next(1)[0] as usize;
-                    next(len).to_vec()
-                })
-                .collect()
-        })
-        .collect()
+    let (layout, words) = words[1..].split_at(words[0] as usize);
+    taken_apart(layout, words)
 }
 
 /// For each output of an arriving node carrying open functions: the nodes they are made over

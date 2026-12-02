@@ -13,11 +13,12 @@
 //! when a socket's buffer fills, which would be loss nobody asked for. Each piece is sent as
 //! one message saying which value it belongs to and where its bytes go, so the relay can later
 //! drop a piece as a lossy link would and the receiver knows which pieces of a value arrived;
-//! after a value's pieces its closing message says how many pieces and bytes it has. The
+//! after a value's pieces its closing message says how many pieces and bytes it has (and, of a
+//! value in several parts, the parts' lengths). The
 //! relay drops a share of the pieces (knob `loss`), deciding each by a generator seeded by the
 //! knob `seed`, the value's number, the round it is sent in and its index, so the same pieces
-//! are lost every run; it never drops a closing message or a notice (the value's length
-//! travels reliably, as a header would). Without `resend` the receiver rebuilds the value with
+//! are lost every run; it never drops a closing message or a notice (a value's lengths
+//! travel reliably, as a header would). Without `resend` the receiver rebuilds the value with
 //! zeros where pieces are missing (a value none of whose pieces arrived is all zeros of its
 //! length) and hands it on: whatever the type's decoding makes of those bytes runs, and a
 //! decoding or a reader failing on them fails as any node does; nothing per type guards it.
@@ -278,7 +279,7 @@ impl Gate {
         let link = Link::open(self.setting)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
         if self.open {
-            return Ok(Box::new(Closure { link, words: vec![] }));
+            return Ok(Box::new(Closure { link, layout: vec![], words: vec![] }));
         }
         Ok(Box::new(Crossing {
             stored: self.port.stored.expect("checked: stored"),
@@ -487,26 +488,28 @@ struct Crossing {
 impl DynNode for Crossing {
     fn call(&mut self, _: usize, io: &mut Io) {
         let words = io.value(0).map(|v| (self.stored.upload)(v)).unwrap_or_default();
-        let arrived = self
+        let (arrived, _) = self
             .link
-            .cross(&words)
+            .cross(&words, &[])
             .unwrap_or_else(|e| panic!("the gate's connection failed: {e}"));
         io.outputs[0] = Some((self.stored.download)(&arrived, None));
     }
 }
 
 /// A gate's node on an edge of open functions: the words it is given (the state of the nodes
-/// they are made over), across the relay and back; it holds what arrived.
+/// they are made over) and their layout ([`crate::compile`]'s), across the relay and back, the
+/// layout as a header; it holds what arrived.
 struct Closure {
     link: Link,
+    layout: Vec<u32>,
     words: Vec<u32>,
 }
 
 impl DynNode for Closure {
     fn call(&mut self, _: usize, _: &mut Io) {
-        self.words = self
+        (self.words, self.layout) = self
             .link
-            .cross(&self.words)
+            .cross(&self.words, &self.layout)
             .unwrap_or_else(|e| panic!("the gate's connection failed: {e}"));
     }
 
@@ -516,10 +519,11 @@ impl DynNode for Closure {
 
     fn take_words(&mut self, mut words: Vec<Vec<u32>>) {
         self.words = words.pop().unwrap_or_default();
+        self.layout = words.pop().unwrap_or_default();
     }
 
     fn words(&self) -> Vec<Vec<u32>> {
-        vec![self.words.clone()]
+        vec![self.layout.clone(), self.words.clone()]
     }
 }
 
@@ -542,7 +546,7 @@ struct Link {
 /// A message carrying a piece of a value: kind, value no., round, index, count, total bytes,
 /// offset, bytes.
 const PIECE: u32 = 0;
-/// A message closing a value's round: kind, value no., round, count, total bytes.
+/// A message closing a value's round: kind, value no., round, count, total bytes, header.
 const END: u32 = 1;
 
 /// A connection made on loopback through `listener`, checked to come from `from`.
@@ -589,9 +593,10 @@ impl Link {
     }
 
     /// Sends `words` as pieces and receives what arrives of them, until the value's closing
-    /// message; with resending, the missing pieces asked for and sent again until all arrived.
-    /// The words rebuilt from the bytes that arrived, zeros where none did.
-    fn cross(&mut self, words: &[u32]) -> io::Result<Vec<u32>> {
+    /// message (which carries `header`); with resending, the missing pieces asked for and sent
+    /// again until all arrived. The words rebuilt from the bytes that arrived, zeros where none
+    /// did, and the header.
+    fn cross(&mut self, words: &[u32], header: &[u32]) -> io::Result<(Vec<u32>, Vec<u32>)> {
         let value = self.sent;
         self.sent += 1;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -600,8 +605,7 @@ impl Link {
         // What the receiver knows of the value, from the messages that reached it: its count
         // of pieces and bytes, the bytes, which pieces arrived.
         let mut known: Option<(u32, u64)> = None;
-        let mut rebuilt = vec![];
-        let mut arrived = vec![];
+        let (mut rebuilt, mut arrived, mut headed) = (vec![], vec![], vec![]);
         for round in 0u32.. {
             for &i in &missing {
                 let at = i as usize * self.piece;
@@ -623,6 +627,7 @@ impl Link {
                 .u32(round)
                 .u32(count as u32)
                 .u64(bytes.len() as u64)
+                .words(header)
                 .put(&mut self.send)?;
             self.send.flush()?;
             // The receiver.
@@ -652,7 +657,10 @@ impl Link {
                         rebuilt[at as usize..end].copy_from_slice(&data);
                         arrived[i as usize] = true;
                     }
-                    (END, None) if r == round => break,
+                    (END, None) if r == round => {
+                        headed = m.words()?;
+                        break;
+                    }
                     (END, None) => {}
                     _ => return Err(strange()),
                 }
@@ -670,12 +678,7 @@ impl Link {
             }
             missing = asked;
         }
-        Ok(rebuilt
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&w| u32::from_le_bytes(w))
-            .collect())
+        Ok((rebuilt.as_chunks::<4>().0.iter().map(|&w| u32::from_le_bytes(w)).collect(), headed))
     }
 }
 
