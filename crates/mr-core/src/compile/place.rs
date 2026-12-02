@@ -250,6 +250,18 @@ pub(super) fn handles(
                     engines[e].on(),
                     engines[owner].on()
                 )),
+                // Made again over words given to it, its state known from them alone.
+                (Some(e), _)
+                    if plan.shadow.get(&n) == Some(&n)
+                        && plan.nodes[n].decl.functions.iter().any(|f| f.reads_state())
+                        && !dynamic[n].takes_words() =>
+                {
+                    Err(format!(
+                        "`{}` is asked to be called in {}, natively, over a state that crossed to it, kept in a layout only its component knows, and the component has no code to rebuild its state there; so this connection is invalid",
+                        plan.name(n, g),
+                        engines[e].on()
+                    ))
+                }
                 (Some(e), _) => {
                     native_open.entry((n, g)).or_insert(e);
                     Ok(slot)

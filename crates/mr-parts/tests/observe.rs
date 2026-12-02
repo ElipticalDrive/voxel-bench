@@ -7,7 +7,7 @@
 //! value after the gate, each with the grid its writer wrote it over; a late edge carrying open
 //! functions hands out a handle on which a probe of its type gives what it gave on the edge in
 //! time the frame before (the type's empty value in the first frame). An edge a producer reads
-//! observed: each value the producer's run saw reaches the frame's caller once, in order, the
+//! observed: the values the producer's runs saw reach the frame's caller in order, the
 //! frame never holding the producer, also observed on a running program (the producer
 //! compiled anew on its thread goes on); open functions a producer reads observed, as compiled
 //! or on a running program, hand out a handle on the functions as the producer's run left
@@ -57,6 +57,12 @@ fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<Invalid>>> {
 fn frame(p: &mut Fed) -> Vec<Output> {
     let _ = mr_parts::set_size(p, SIZE);
     p.frame().unwrap_or_else(|f| panic!("{f}"))
+}
+
+/// A frame of `p` whose world inputs hold what the frame before fed: a producer runs on the same
+/// value however late (fed anew each frame, one it did not come to is gone).
+fn frame_on(p: &mut Fed) -> Vec<Output> {
+    p.program.frame().unwrap_or_else(|f| panic!("{f}"))
 }
 
 fn run(p: &mut Fed, n: usize) -> Vec<Vec<Output>> {
@@ -197,17 +203,19 @@ fn observed_with_every_timing() {
         obs.edges[k].observe = Some(SEEN.into());
         let Ok(mut p) = compile(&obs, true).unwrap() else { continue };
         let want = as_output(&g, &g.edges[k].from, FRAMES);
-        let mut arrived = 0;
-        for i in 0..8 {
-            let got = frame(&mut p);
+        let (mut arrived, mut i) = (0, 0);
+        let start = std::time::Instant::now();
+        while arrived == 0 || i < 8 {
+            assert!(start.elapsed().as_secs() < 30, "{edge} async: nothing arrived");
+            let got = if i == 0 { frame(&mut p) } else { frame_on(&mut p) };
             let seen = named(&got, SEEN).unwrap_or_else(|| panic!("{edge} async: not observed"));
             if !seen.words.is_empty() {
                 assert!(want.iter().any(|w| named(w, SEEN) == Some(seen)), "{edge} async, frame {i}: a value the source never gave");
                 arrived += 1;
             }
+            i += 1;
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(arrived > 0, "{edge} async: nothing arrived in 8 frames");
         streamed += 1;
     }
     assert!(late > 0 && late_open > 0 && gated > 0 && streamed > 0, "late {late} ({late_open} open), gated {gated}, async {streamed}");
@@ -454,7 +462,11 @@ fn an_edge_a_producer_reads_is_observed() {
     // producer, reading the world there: that edge is the producer's.
     let mut g = graph("spine.graph", 24.0);
     let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
-    let plain = as_output(&g, &g.edges[k].from, 80);
+    let mut plain_g = g.clone();
+    plain_g.outputs.push((SEEN.into(), g.edges[k].from.clone()));
+    let mut world = compile(&plain_g, false).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+    // The values the world gave so far, one a frame.
+    let mut plain: Vec<Vec<Output>> = vec![];
     g.edges[k].asynchronous = true;
     let reader = g.nodes.iter().find(|n| n.id == g.edges[k].to.node).unwrap().clone();
     g.nodes.push(mr_core::graph::NodeSpec { id: "beside".into(), ..reader });
@@ -467,45 +479,43 @@ fn an_edge_a_producer_reads_is_observed() {
     let mut p = compile(&g, true).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
     let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
     assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");
-    // Each value seen is one the world gave, in the order it gave them, none twice.
-    let (mut arrived, mut after) = (0, 0);
-    for i in 0..30 {
-        let got = frame(&mut p);
-        let seen = named(&got, SEEN).unwrap_or_else(|| panic!("frame {i}: not observed"));
-        if seen.words.is_empty() {
-            assert_eq!(seen.extent, None);
-        } else {
-            let j = plain.iter().position(|w| named(w, SEEN) == Some(seen)).unwrap_or_else(|| panic!("frame {i}: a value the world never gave"));
-            assert!(j >= after, "frame {i}: the world's value {j} after {after}");
-            after = j + 1;
-            arrived += 1;
+    // Each value seen is one the world gave, in the order it gave them; one more than once where
+    // the producer runs again before the next is set (its input holds it until then).
+    let (mut last, mut frames) = (0, 0);
+    let mut arrive = |p: &mut Fed, world: &mut Fed, plain: &mut Vec<Vec<Output>>, at: &str| {
+        let start = std::time::Instant::now();
+        let (mut arrived, first) = (0, last);
+        while arrived < 2 || last == first {
+            assert!(start.elapsed().as_secs() < 30, "{at}: {arrived} values seen, the last {last}");
+            plain.push(frame(world));
+            let got = frame(p);
+            let seen = named(&got, SEEN).unwrap_or_else(|| panic!("{at}, frame {frames}: not observed"));
+            if seen.words.is_empty() {
+                assert_eq!(seen.extent, None);
+            } else {
+                let j = plain.iter().position(|w| named(w, SEEN) == Some(seen)).unwrap_or_else(|| panic!("{at}, frame {frames}: a value the world never gave"));
+                assert!(j >= last, "{at}, frame {frames}: the world's value {j} after {last}");
+                last = j;
+                arrived += 1;
+            }
+            frames += 1;
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(arrived > 1, "{arrived} values seen in 30 frames");
+        arrived
+    };
+    let arrived = arrive(&mut p, &mut world, &mut plain, "observed");
     // On the running program, observed no longer, then again: the producer, compiled anew on
     // its thread, goes on, and the values seen again follow those seen before.
     p.observe(g.edges.len() - 1, None).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed, None);
     for i in 0..3 {
+        plain.push(frame(&mut world));
         assert!(named(&frame(&mut p), SEEN).is_none(), "frame {i}: observed no longer");
     }
     p.observe(g.edges.len() - 1, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
-    let mut again = 0;
-    for i in 0..30 {
-        let got = frame(&mut p);
-        let seen = named(&got, SEEN).unwrap_or_else(|| panic!("frame {i} observed again: not observed"));
-        if !seen.words.is_empty() {
-            let j = plain.iter().position(|w| named(w, SEEN) == Some(seen)).unwrap_or_else(|| panic!("frame {i}: a value the world never gave"));
-            assert!(j >= after, "observed again, frame {i}: the world's value {j} after {after}");
-            after = j + 1;
-            again += 1;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(again > 0, "nothing seen in 30 frames observed again");
-    println!("{edge}, read in the world's producer: {arrived} values seen in 30 frames, in order; {again} more observed again on the running program");
+    let again = arrive(&mut p, &mut world, &mut plain, "observed again");
+    println!("{edge}, read in the world's producer: {arrived} values seen, in order; {again} more observed again on the running program");
 }
 
 /// A probe with one input of type `ty`, its other inputs bound to edges of `g` of their types
@@ -583,23 +593,27 @@ fn open_functions_a_producer_reads_are_observed() {
     let n = g.edges.len() - 1;
     let (_, args2) = probe_for(&lib, &mut g, ty).expect("the same probe");
     assert_eq!(args, args2);
-    // Observed as compiled, and observed on the running program from its fourth frame.
+    // Observed as compiled, and observed on the running program from its fifth frame.
     for running in [false, true] {
         let mut obs = g.clone();
         obs.edges[n].observe = (!running).then(|| SEEN.into());
         let mut p = compile(&obs, true).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+        frame(&mut p);
         if running {
             for _ in 0..3 {
-                frame(&mut p);
+                frame_on(&mut p);
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert!(p.handles().is_empty());
             p.observe(n, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
         }
         assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
-        let (mut arrived, mut got) = (0, vec![]);
-        for i in 0..40 {
-            got = frame(&mut p);
+        let (mut arrived, mut i, mut got) = (0, 0, vec![]);
+        let start = std::time::Instant::now();
+        // Until the producer's and the frame's own both show the world.
+        while arrived == 0 || named(&got, "image") != Some(&image) {
+            assert!(start.elapsed().as_secs() < 30, "running {running}: the world's volume seen in {arrived} of {i} frames, the frame as before: {}", named(&got, "image") == Some(&image));
+            got = frame_on(&mut p);
             let h = p.handle(SEEN).unwrap_or_else(|e| panic!("running {running}, frame {i}: {e}"));
             // Each frame the functions the producer's walk called in a run, over the state
             // that run left (the whole world), or the type's empty value where none arrived.
@@ -609,10 +623,9 @@ fn open_functions_a_producer_reads_are_observed() {
             } else {
                 assert_eq!(now, probed(&probe, &args, &got, &empty), "running {running}, frame {i}: neither the world's volume nor the empty value");
             }
+            i += 1;
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(arrived > 0, "running {running}: the world's volume never arrived");
-        assert_eq!(named(&got, "image"), Some(&image), "running {running}: the frame changed");
-        println!("{edge} observed (running: {running}): the producer's volume in {arrived} of 40 frames, the empty value in the others");
+        println!("{edge} observed (running: {running}): the producer's volume in {arrived} of {i} frames, the empty value in the others");
     }
 }

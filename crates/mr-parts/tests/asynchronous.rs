@@ -1279,6 +1279,32 @@ fn an_input_read_by_a_producer_reaches_its_later_runs() {
     assert!(p.set_input("nobody", &InputElement::of("Vec<u32>", &[]), vec![]).is_err());
 }
 
+/// A source counting its runs read in its producer, observed on and off on the running program:
+/// what a run gave is shown at most once, in order.
+#[test]
+fn an_edge_within_a_producer_observed_shows_each_of_its_runs_once() {
+    let _serial = serial();
+    let text = "node n = number\nnode q = note log=0\nnode f = note log=1\nedge n.out -> q.in\nedge q.out -> f.in async\noutput f = f.out\n";
+    let mut p = planted(text, 2);
+    let mut last = 0;
+    for round in 0..3 {
+        p.observe(0, Some("seen")).unwrap_or_else(|e| panic!("{e}"));
+        let start = Instant::now();
+        let mut shown = 0;
+        while shown < 5 {
+            assert!(start.elapsed() < Duration::from_secs(30), "round {round}: {shown} shown");
+            let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            for &v in &out.iter().find(|o| o.0 == "seen").expect("observed").1 {
+                assert!(v > last, "round {round}: {v} after {last}");
+                last = v;
+                shown += 1;
+            }
+        }
+        p.observe(0, None).unwrap_or_else(|e| panic!("{e}"));
+        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    }
+}
+
 /// What `counts` says of node `node` (0 when it says nothing).
 fn of(counts: &[(String, u64)], node: &str) -> u64 {
     counts.iter().find(|(n, _)| n == node).map_or(0, |c| c.1)
@@ -1316,14 +1342,14 @@ fn a_producer_reading_the_frame_never_holds_it_and_replaced_values_are_counted()
     let mut p = from_the_frame("1", 100);
     let start = Instant::now();
     let mut given = 1;
-    for _ in 0..30 {
+    // Held at each of its frames, it would give no value replacing another.
+    while of(&p.replaced(), "src") == 0 || of(&p.arrived(), "src") < 2 {
+        assert!(start.elapsed() < Duration::from_secs(30), "replaced {:?}, taken {:?}", p.replaced(), p.arrived());
         frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
         given += 1;
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(start.elapsed() < Duration::from_millis(1500), "the frame was held: {:?}", start.elapsed());
     let (replaced, taken) = (of(&p.replaced(), "src"), of(&p.arrived(), "src"));
-    assert!(replaced > 0 && taken > 0, "replaced {replaced}, taken {taken}");
     assert!(replaced + taken <= given && given - replaced - taken <= 1, "replaced {replaced} + taken {taken} vs given {given}");
     let got = numbers_got(0);
     assert!(got.windows(2).all(|w| w[0] < w[1]) && got.len() < given as usize, "{got:?}");
@@ -2139,6 +2165,9 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
                     let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
                     let o = &out.iter().find(|o| o.0 == "o").expect("an output").1;
                     got.extend(o.first().filter(|&&v| v >= STEP));
+                    // However late a producer runs: within the time limit no count comes to
+                    // what tells it from the knob, or the ones from the steps.
+                    std::thread::sleep(Duration::from_millis(2));
                 }
             };
             run(&mut p, &mut got, &|v| v.len() >= 8);

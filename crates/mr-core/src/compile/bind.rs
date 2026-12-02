@@ -274,6 +274,8 @@ pub(super) fn observed(
             Some(it) if edge.iterated => it.slot,
             _ => m.nodes[to.0].bound[to.1].expect("a bound edge"),
         };
+        // Those that arrived from another program: of the nodes made again for them.
+        let (n, p) = arriving.iter().find(|a| a.root == slot).map_or((n, p), |a| first_output(m, a));
         let port = &m.nodes[n].decl.outputs[p];
         if open_function(&m.nodes[n], p).is_some() {
             open_observed.push((name.clone(), (n, p), slot));
@@ -288,11 +290,15 @@ pub(super) fn observed(
     // their first node's output.
     for a in arriving {
         let Some(name) = &a.observed else { continue };
-        let first = a.shadows[0];
-        let p = m.nodes[first].slots.iter().position(|&s| s == a.root).expect("the first node's output");
-        open_observed.push((name.clone(), (first, p), a.root));
+        open_observed.push((name.clone(), first_output(m, a), a.root));
     }
     open_observed
+}
+
+/// The first of the nodes made again for what arrives, and the output of it that is read.
+fn first_output(m: &Making, a: &Arriving) -> (usize, usize) {
+    let first = a.shadows[0];
+    (first, m.nodes[first].slots.iter().position(|&s| s == a.root).expect("the first node's output"))
 }
 
 /// The node and port index of `e`, among outputs or inputs.

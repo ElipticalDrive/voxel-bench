@@ -113,7 +113,8 @@ enum Change {
     /// An input node, a field of its value, the field's value.
     Field(String, String, f64),
     /// The program compiled anew from its part as given (the same nodes, other observations),
-    /// kept beside the one running; its edges as compiled answered where told.
+    /// made ready to take over and kept beside the one running; its edges as compiled answered
+    /// where told.
     Remake(Box<Remade>, mpsc::Sender<Result<Vec<EdgeShown>, Vec<Invalid>>>),
     /// The program compiled anew takes over what runs (or is dropped, the running one staying).
     TakeOver(bool),
@@ -568,10 +569,16 @@ impl Producer {
             return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
         }
         *now = words.to_vec();
-        let mut line = self.shared.lock();
-        if let Some(f) = &line.failed {
+        if let Some(f) = &self.shared.lock().failed {
             return Err(f.to_string());
         }
+        self.put(node, words);
+        Ok(())
+    }
+
+    /// `words` join the values of input node `node` waiting for each part reading it.
+    fn put(&self, node: &str, words: &[u32]) {
+        let mut line = self.shared.lock();
         for (_, _, readers) in self.sources.iter().filter(|(n, ..)| n == node) {
             for r in readers {
                 let queue = line.queues.get_mut(&(node.to_string(), *r)).expect("made with the producer");
@@ -583,7 +590,6 @@ impl Producer {
             }
         }
         self.shared.wake.notify_all();
-        Ok(())
     }
 
     /// Per source node, the most values any part reading it lost, replaced untaken.
@@ -620,8 +626,8 @@ impl Producer {
 
 impl Producer {
     /// Its program compiled anew from `part` on its thread, between two of its runs, where
-    /// `part` observes other edges than its program does or its ports hold other parts; to
-    /// take over what runs (its nodes' state, slots, what it finished) where told
+    /// `part` observes other edges than its program does or its ports hold other parts; ready
+    /// to take over what runs (its nodes' state, slots, what it finished) where told
     /// ([`Producer::take_over`]).
     fn remake(&self, part: Part, gates: &[Gate], inputs: &[crate::input::Input], changed: HashSet<String>) -> Result<Option<Anew>, Vec<Invalid>> {
         let seen = compiled(&part.graph);
@@ -645,16 +651,16 @@ impl Producer {
         Ok(Some((edges.into_iter().zip(shown).collect(), sources, seen)))
     }
 
-    /// Its program compiled anew takes over what runs.
-    fn take_over(&mut self, (edges, sources, seen): Anew) -> Result<(), Vec<Invalid>> {
-        self.ask("a producer", Change::TakeOver(true)).map_err(|e| vec![invalid("a producer", e)])?;
+    /// Its program compiled anew takes over what runs. A crash of its thread there (what it ran
+    /// before dropped) is its failure, as one in a run: the program is the one compiled anew.
+    fn take_over(&mut self, (edges, sources, seen): Anew) {
+        let _ = self.ask("a producer", Change::TakeOver(true));
         (self.edges, self.sources, self.compiled) = (edges, sources, seen);
-        Ok(())
     }
 
     /// Its input nodes as `inputs` now hold; one of them the caller is the producer of, whose
     /// value holds other parts than before, has the value the text gives.
-    fn hold(&mut self, inputs: &[crate::input::Input]) -> Result<(), String> {
+    fn hold(&mut self, inputs: &[crate::input::Input]) {
         let own = || inputs.iter().filter(|i| self.nodes.contains(&i.node));
         self.inputs = own().map(|i| (i.node.clone(), i.element().clone())).collect();
         let mut given = vec![];
@@ -665,7 +671,7 @@ impl Producer {
                 given.extend(i.given().map(|w| (i.node.clone(), w.clone())));
             }
         }
-        given.iter().try_for_each(|(node, words)| self.give(node, words))
+        given.iter().for_each(|(node, words)| self.put(node, words));
     }
 }
 
@@ -1418,13 +1424,15 @@ impl Split {
     /// Each of `producers` (a running program's) compiled anew from its part here, where that
     /// observes other edges or ports hold other parts, taking over what runs on its thread;
     /// values waiting that are made of something else than the edges now carry are dropped.
-    /// The producers wait until what is returned is dropped. Nothing changed where one of them
-    /// cannot be compiled anew.
+    /// The producers wait until what is returned is dropped. Each is compiled anew and made ready
+    /// first: nothing changed where one of them cannot be, or failed until then; then all take
+    /// over, the queues not there yet made.
     pub(crate) fn remake(&mut self, producers: &mut [Producer], gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Paused, Vec<Invalid>> {
         let paused = Paused::new(producers);
         let other = |(shared, key, queue): &&(Arc<Shared>, (String, Reader), Queue)| shared.lock().queues.get(key).is_some_and(|q| q.carries != queue.carries);
         let changed: Vec<_> = self.queues.iter().filter(other).cloned().collect();
         let mut anew = vec![];
+        let mut refused = None;
         for (k, p) in producers.iter().enumerate() {
             let own = |part: &Part| -> HashSet<String> {
                 part.graph.nodes.iter().map(|n| n.id.clone()).filter(|id| !part.arrivals.iter().any(|a| a.node == *id)).collect()
@@ -1434,15 +1442,22 @@ impl Split {
             match p.remake(self.parts.swap_remove(at), gates, inputs, sources) {
                 Ok(made) => anew.extend(made.map(|made| (k, made))),
                 Err(e) => {
-                    for (k, _) in anew {
-                        let _ = producers[k].ask("a producer", Change::TakeOver(false));
-                    }
-                    return Err(e);
+                    refused = Some(e);
+                    break;
                 }
             }
         }
+        // A run under way when they were made to wait may have failed since.
+        let failed = || anew.iter().find_map(|&(k, _)| producers[k].shared.lock().failed.clone());
+        if let Some(e) = refused.or_else(|| failed().map(|f| vec![invalid(&f.at, &f.reason)])) {
+            for (k, _) in anew {
+                let _ = producers[k].ask("a producer", Change::TakeOver(false));
+            }
+            return Err(e);
+        }
+        self.install();
         for (k, made) in anew {
-            producers[k].take_over(made)?;
+            producers[k].take_over(made);
         }
         for (shared, key, queue) in changed {
             let mut line = shared.lock();
@@ -1451,7 +1466,7 @@ impl Split {
             now.values.clear();
         }
         for p in producers {
-            p.hold(inputs).map_err(|e| vec![invalid("a producer", e)])?;
+            p.hold(inputs);
         }
         Ok(paused)
     }
@@ -1558,15 +1573,21 @@ fn start(
                     return;
                 }
             };
-            let remake = |program: &Program, remade: &Remade| {
-                program.anew(&remade.graph, &lib, options, &remade.arrivals, &remade.gates, &remade.inputs)
+            let remake = |program: &mut Program, remade: &Remade| {
+                let made = catch_unwind(AssertUnwindSafe(|| {
+                    program.anew(&remade.graph, &lib, options, &remade.arrivals, &remade.gates, &remade.inputs)
+                }));
+                made.unwrap_or_else(|panic| Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))]))
             };
             let run = catch_unwind(AssertUnwindSafe(|| produce(&mut program, &line, sources, &remake)));
             if let Err(panic) = run {
-                line.lock().failed = Some(Failure {
+                let mut line = line.lock();
+                line.failed = Some(Failure {
                     at: "the producer's thread".into(),
                     reason: format!("panicked: {}", panic_text(&*panic)),
                 });
+                // Asked since, never made: those asking are told the thread ended.
+                line.changes.clear();
             }
         })
         .map_err(|e| vec![invalid(&name, format!("its thread could not start: {e}"))])?;
@@ -1604,7 +1625,7 @@ fn start(
 }
 
 /// How a producer's thread compiles its program anew from a part ([`Change::Remake`]).
-type Remake<'a> = dyn Fn(&Program, &Remade) -> Result<(Program, Mapping), Vec<Invalid>> + 'a;
+type Remake<'a> = dyn Fn(&mut Program, &Remade) -> Result<(Program, Mapping), Vec<Invalid>> + 'a;
 
 /// The producer's loop: changes asked between runs; a run once its readers' size is known,
 /// while fewer values than may wait do wait for each part reading it that is not on a cycle

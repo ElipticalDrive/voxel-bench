@@ -13,8 +13,10 @@
 //! element held. Frames are equal on the CPU apart and fused (the scalar build) and on the
 //! GPU apart and fused. Where fused, a writer is computed in place in each reader, as the
 //! element its slot holds. An edge observed on a running program holds every part from then
-//! on: what gives it (a generator, an input, a producer) and reads it goes on.
-use std::sync::atomic::Ordering;
+//! on: what gives it (a generator, an input, a producer, open functions, a node whose state is
+//! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
+//! producer, nothing changes anywhere.
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
@@ -107,15 +109,33 @@ fn two(name: &'static str) -> Port {
 
 /// The open type `Look`: `look(i, extent)`, the element of `One` at index i.
 fn look_variant(held: u32) -> Port {
+    static E: [OnceLock<[(&'static str, &'static str); 1]>; 2] = [OnceLock::new(), OnceLock::new()];
     let port = match held {
-        0 => Port::of::<p::Looks<()>>("").code(apis().1, "struct One0 { v: u32 }"),
-        _ => Port::of::<p::Looks<W>>("").code(apis().1, "struct One1 { v: u32, twice: u32 }"),
+        0 => Port::of::<p::Looks<()>>("").code(apis().1, "struct One0 { v: u32 }").empty(mr_core::Empty {
+            native: || Box::new(std::sync::Arc::new(Shifted(None)) as p::Looks<()>),
+            code: E[0].get_or_init(|| [(apis().1, "fn $self.value.look(i: u32, extent: vec2<u32>) -> One0 { return One0(0u); }\n")]),
+            offers: &[],
+        }),
+        _ => Port::of::<p::Looks<W>>("").code(apis().1, "struct One1 { v: u32, twice: u32 }").empty(mr_core::Empty {
+            native: || Box::new(std::sync::Arc::new(Shifted(None)) as p::Looks<W>),
+            code: E[1].get_or_init(|| [(apis().1, "fn $self.value.look(i: u32, extent: vec2<u32>) -> One1 { return One1(0u, 0u); }\n")]),
+            offers: &[],
+        }),
     };
     port.parts(Parts { parts: ONE_PARTS, variant: look_variant })
 }
 
 fn look(name: &'static str) -> Port {
     Port { name, ..look_variant(0) }
+}
+
+/// `look(i)`: the base word at i raised by a count, and its part; none: the empty value, 0.
+struct Shifted(Option<u32>);
+
+impl<T: p::Opt> p::Look<T> for Shifted {
+    fn look(&self, i: u32, _: [u32; 2]) -> One<T> {
+        self.0.map_or(One::default(), |n| One { v: base(i) + n, twice: T::make(|| 2 * (base(i) + n) + 1) })
+    }
 }
 
 fn list_upload(v: &Value) -> Vec<u32> {
@@ -328,6 +348,169 @@ fn any_plain() -> Component {
     )
 }
 
+/// Hands on its list, taking an asynchronous edge (CPU only).
+struct Hand;
+
+impl DynNode for Hand {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = io.input::<Vec<u32>>(0).clone();
+        io.put(0, v);
+    }
+}
+
+fn hand() -> Component {
+    let f = FnDecl {
+        name: "hand",
+        domain: Domain::Once,
+        reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis().0],
+    };
+    component(vec![list("x").asynchronous()], vec![list("out")], f, |_| Box::new(Hand), "", "")
+}
+
+/// A count of its runs as state; its open functions over it (output `look`), and on `out` the
+/// count itself: the part of both on demand.
+struct Counting {
+    count: u32,
+    out: bool,
+    look: bool,
+}
+
+impl DynNode for Counting {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        match (f, self.look) {
+            (0, _) => {
+                self.count += 1;
+                put_elements(io, 0, self.out, &[One { v: self.count, twice: () }], counted);
+            }
+            (_, true) => io.put(1, std::sync::Arc::new(Shifted(Some(self.count))) as p::Looks<W>),
+            (_, false) => io.put(1, std::sync::Arc::new(Shifted(Some(self.count))) as p::Looks<()>),
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.count as u64
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.count]]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.count = words[0][0];
+    }
+}
+
+const COUNTING: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.state: array<u32>;
+fn $self.count() -> $type.out {
+    $self.state[0] += 1u;
+    let v = $self.state[0];
+$holds out.twice
+    return $type.out(v, 2u * v + 1u);
+$else
+    return $type.out(v);
+$end
+}
+$holds look.twice
+fn $self.look.look(i: u32, extent: vec2<u32>) -> One1 {
+$else
+fn $self.look.look(i: u32, extent: vec2<u32>) -> One0 {
+$end
+    let v = (i * 7u + 3u) % 61u + $self.state[0];
+$holds look.twice
+    return One1(v, 2u * v + 1u);
+$else
+    return One0(v);
+$end
+}
+";
+
+fn counting() -> Component {
+    let count = FnDecl {
+        name: "count",
+        domain: Domain::Once,
+        reads: vec![Read::State],
+        writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
+        pure: false,
+        apis: vec![apis().0, apis().1],
+    };
+    let mut c = component(vec![], vec![one("out"), look("look")], count, |k| {
+        Box::new(Counting { count: 0, out: k.output_holds(0, "twice"), look: k.output_holds(1, "twice") })
+    }, "", COUNTING);
+    c.functions.push(FnDecl {
+        name: "looks",
+        domain: Domain::Open,
+        reads: vec![Read::State],
+        writes: vec![Write::Output { port: 1, how: Out::Callable }],
+        pure: true,
+        apis: vec![apis().0, apis().1],
+    });
+    c
+}
+
+/// How a call of the node object named crashes next: 0 none, else 10 times the node's number
+/// and 1 (giving its words), 2 (taking them), 3 (made), 4 (dropped).
+static CRASH: AtomicU32 = AtomicU32::new(0);
+
+fn crash(node: u32, how: u32) {
+    if CRASH.compare_exchange(10 * node + how, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        panic!("planted crash");
+    }
+}
+
+/// Node `N`: what it takes, `v` of its first element and its part (0 and none where nothing
+/// arrived), given on; a state (its runs), copied as words.
+struct Relay<const N: u32> {
+    runs: u32,
+    takes: bool,
+    gives: bool,
+}
+
+impl<const N: u32> DynNode for Relay<N> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.runs += 1;
+        let x: Vec<One<Option<u32>>> = elements(io, 0, self.takes);
+        let x = x.into_iter().next().unwrap_or(One { v: 0, twice: self.takes.then_some(0) });
+        put_elements(io, 0, self.gives, &[x], carried);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        crash(N, 1);
+        vec![vec![self.runs]]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        crash(N, 2);
+        self.runs = words[0][0];
+    }
+}
+
+impl<const N: u32> Drop for Relay<N> {
+    fn drop(&mut self) {
+        crash(N, 4);
+    }
+}
+
+fn relay<const N: u32>() -> Component {
+    let f = FnDecl {
+        name: "relay",
+        domain: Domain::Once,
+        reads: vec![Read::State, Read::Input { input: 0, how: Access::AtAny }],
+        writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis().0],
+    };
+    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> {
+        crash(N, 3);
+        Box::new(Relay::<N> { runs: 0, takes: k.input_holds(0, "twice"), gives: k.output_holds(0, "twice") })
+    };
+    component(vec![one("x").asynchronous()], vec![one("out").carries("x")], f, new, "", "")
+}
+
 /// How often the node `kept` gave its value, and its output with the part or without: kept
 /// in its state, copied as words where `WORDS`.
 struct Kept<const WORDS: bool>(u32, bool);
@@ -443,7 +626,7 @@ fn $self.sample(px: vec2<u32>, extent: vec2<u32>) -> u32 {
 
 fn sample_plain() -> Component {
     let f = over_frame("sample", Some(Access::Calls), Out::One);
-    component(vec![list("size"), look("x")], vec![list("out")], f, |k| p::new_sample(k, false), "", SAMPLE_PLAIN)
+    component(vec![list("size"), look("x").asynchronous()], vec![list("out")], f, |k| p::new_sample(k, false), "", SAMPLE_PLAIN)
 }
 
 fn sample_sum() -> Component {
@@ -633,6 +816,10 @@ fn library() -> Library {
         ("any_plain", any_plain),
         ("kept", kept::<true>),
         ("stuck", kept::<false>),
+        ("counting", counting),
+        ("hand", hand),
+        ("relay1", relay::<1>),
+        ("relay2", relay::<2>),
         ("give_two", give_two),
         ("read_a", read_a),
         ("looks", looks),
@@ -1035,13 +1222,10 @@ fn the_demand_crosses_an_asynchronous_edge() {
     let (mut prog, _) = compiled(body).unwrap();
     assert_eq!(holds(&prog, "g.out -> a.x"), ["twice"]);
     let want = expect(|v| 3 * v + 1);
-    for _ in 0..1000 {
-        if frame(&mut prog)[0].1 == want {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let start = std::time::Instant::now();
+    while frame(&mut prog)[0].1 != want {
+        assert!(start.elapsed().as_secs() < 30, "the producer's values never arrived holding the part");
     }
-    panic!("the producer's values never arrived holding the part");
 }
 
 #[test]
@@ -1134,7 +1318,7 @@ fn an_input_node_gives_the_parts_its_readers_read() {
     let (mut prog, _) = compiled(&text(&format!("{head}edge i -> s.x async\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
     prog.set_input("i", &with, wide.clone()).unwrap();
-    assert!((0..100).any(|_| frame(&mut prog) == [("s".to_string(), read.clone())]));
+    assert_eq!(frame(&mut prog), [("s".to_string(), read.clone())]);
 }
 
 /// Observes, under `seen`, the edge of `p` (compiled from `text`) that `from` is the source of,
@@ -1262,7 +1446,9 @@ fn a_producer_s_edge_observed_while_running_holds_all_parts() {
         // Frames until the output's value, and the observed one's, are seen.
         let arrives = |p: &mut Program, seen: bool, at: &str| {
             let (mut value, mut shown) = (false, !seen);
-            for _ in 0..1000 {
+            let start = std::time::Instant::now();
+            while !(value && shown) {
+                assert!(start.elapsed().as_secs() < 30, "{at}: never arrived");
                 let got = frame(p);
                 let a = named(&got, "a");
                 assert!(*a == expect(|v| v) || a.iter().all(|v| *v == 0), "{at}: {a:?}");
@@ -1272,12 +1458,7 @@ fn a_producer_s_edge_observed_while_running_holds_all_parts() {
                     assert!(s.is_empty() || *s == wide, "{at}: {s:?}");
                     shown |= *s == wide;
                 }
-                if value && shown {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            panic!("{at}: never arrived");
         };
         for round in 0..3 {
             arrives(&mut p, false, &format!("{from}, round {round}"));
@@ -1286,6 +1467,211 @@ fn a_producer_s_edge_observed_while_running_holds_all_parts() {
             observe(&mut p, body, from, false).unwrap_or_else(|e| panic!("{from}: {e}"));
         }
     }
+}
+
+/// What the handle of the observed open functions gives in one frame beside `r`, what their
+/// reader gave: the same value at each index, with its part; or the empty value, 0.
+fn seen_through_the_handle(p: &Program, r: &[u32], at: &str) {
+    let h = p.handle("seen").unwrap_or_else(|e| panic!("{at}: {e}"));
+    let look = h.downcast_ref::<p::Looks<W>>().unwrap_or_else(|| panic!("{at}: not the functions with the part"));
+    for (i, &v) in r.iter().enumerate() {
+        let x = look.look(i as u32, SIZE);
+        assert_eq!((x.v, x.twice.0), (v, if r[0] == 0 { 0 } else { 2 * v + 1 }), "{at}, {i}");
+    }
+}
+
+/// Open functions on an edge whose reader reads no part, observed while the program runs, then
+/// no longer: they hold every part, then none, over a state that goes on (counted natively or
+/// on the GPU, called natively or there); a late edge's are empty for a frame, as no functions
+/// of the parts now held were there the frame before.
+#[test]
+fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had() {
+    let _s = serial();
+    let body = "node z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x TIMING\noutput s = s.out\n";
+    for how in [How::CpuApart, How::GpuApart] {
+        for (late, timing) in [(0, ""), (1, "late"), (0, "gate")] {
+            for placed in [[true, true], [true, false], [false, true]] {
+                // Where the node and its reader run.
+                let text: String = text(&body.replace("TIMING", timing), how)
+                    .lines()
+                    .map(|l| {
+                        let here = !(l.starts_with("node k") && !placed[0] || l.starts_with("node s") && !placed[1]);
+                        format!("{}\n", if here { l } else { l.trim_end_matches(" in gpu") })
+                    })
+                    .collect();
+                let Some((mut p, _)) = compiled(&text) else { continue };
+                // The count the reader's functions are over in frame `n` (from 1), 0 empty.
+                let mut n = 0;
+                let mut step = |p: &mut Program, empty: bool, at: &str| {
+                    n += 1;
+                    let count = if empty { 0 } else { n - late };
+                    let want = if count == 0 { vec![0; PIXELS as usize] } else { expect(|v| v + count) };
+                    let got = frame(p);
+                    assert_eq!(*named(&got, "s"), want, "{at}, frame {n}");
+                    want
+                };
+                for round in 0..2 {
+                    let at = format!("{how:?}, {placed:?}, {timing}, round {round}");
+                    step(&mut p, late == 1 && round > 0, &at);
+                    step(&mut p, false, &at);
+                    observe(&mut p, &text, "k.look", true).unwrap_or_else(|e| panic!("{at}: {e}"));
+                    assert!(held(&p).iter().any(|(e, parts)| e.starts_with("k.look") && parts == &["twice"]), "{at}: {:?}", held(&p));
+                    let handed = p.handles().into_iter().all(|(_, h)| h.is_ok());
+                    for k in 0..3 {
+                        let r = step(&mut p, late == 1 && k == 0, &at);
+                        if handed {
+                            seen_through_the_handle(&p, &r, &at);
+                        }
+                    }
+                    observe(&mut p, &text, "k.look", false).unwrap_or_else(|e| panic!("{at}: {e}"));
+                    assert!(held(&p).iter().all(|(_, parts)| parts.is_empty()), "{at}: {:?}", held(&p));
+                }
+            }
+        }
+    }
+}
+
+/// Open functions between programs or within a producer, observed while it runs: each value
+/// arrives in order over the state that goes on, with every part; none of the parts before
+/// is called.
+#[test]
+fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
+    let _s = serial();
+    let crossing = "node y = size\nnode z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x async\noutput s = s.out\n";
+    let within = "node z = size\nnode k = counting\nnode r = sample_plain\nnode h = hand\nedge z.size -> r.size\nedge k.look -> r.x\nedge r.out -> h.x async\noutput s = h.out\n";
+    for how in [How::CpuApart, How::GpuApart] {
+        for (body, inside) in [(crossing, false), (within, true)] {
+            let text = text(body, how).replace("= hand in gpu", "= hand").replace("= counting in gpu", "= counting");
+            let Some((mut p, _)) = compiled(&text) else { continue };
+            let mut last = 0;
+            let mut arrive = |p: &mut Program, seen: bool, at: &str| {
+                let start = std::time::Instant::now();
+                let (mut came, mut shown) = (0, 0);
+                while came < 3 || (seen && shown < 2) {
+                    assert!(start.elapsed().as_secs() < 30, "{at}: {came} came, {shown} shown");
+                    let got = frame(p);
+                    let r = named(&got, "s");
+                    let count = r.first().map_or(0, |v| v.saturating_sub(base(0)));
+                    if count > 0 {
+                        assert_eq!(*r, expect(|v| v + count), "{at}");
+                        assert!(count > last, "{at}: {count} after {last}");
+                        last = count;
+                        came += 1;
+                    }
+                    if !seen {
+                        continue;
+                    }
+                    let h = p.handle("seen").unwrap_or_else(|e| panic!("{at}: {e}"));
+                    let look = h.downcast_ref::<p::Looks<W>>().unwrap_or_else(|| panic!("{at}: not the functions with the part"));
+                    let x = look.look(0, SIZE);
+                    assert_eq!(x.twice.0, if x.v == 0 { 0 } else { 2 * x.v + 1 }, "{at}");
+                    assert!(inside || x.v == if count > 0 { base(0) + count } else { 0 }, "{at}: {x:?} beside {count}");
+                    shown += u32::from(x.v != 0);
+                }
+            };
+            for round in 0..2 {
+                let at = format!("{how:?}, inside {inside}, round {round}");
+                arrive(&mut p, false, &at);
+                observe(&mut p, &text, "k.look", true).unwrap_or_else(|e| panic!("{at}: {e}"));
+                arrive(&mut p, true, &format!("{at}, observed"));
+                observe(&mut p, &text, "k.look", false).unwrap_or_else(|e| panic!("{at}: {e}"));
+            }
+        }
+    }
+}
+
+/// A node whose state is the GPU's, made anew as its values hold other parts, goes on from that
+/// state, read as a value (in the frame and late) and by open functions called natively.
+#[test]
+fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
+    let _s = serial();
+    for (late, timing) in [(0, ""), (1, "late")] {
+        let text = format!(
+            "kernel gpu = gpu\nnode z = size\nnode k = counting in gpu\nnode r = any_plain\nnode s = sample_plain\nedge z.size -> r.size\n\
+             edge z.size -> s.size\nedge k.out -> r.x {timing}\nedge k.look -> s.x\noutput r = r.out\noutput s = s.out\n"
+        );
+        let Some((mut p, _)) = compiled(&text) else { return eprintln!("SKIPPED: no GPU") };
+        let mut n = 0;
+        let mut step = |p: &mut Program, empty: bool, observed: bool, at: &str| {
+            n += 1;
+            let got = frame(p);
+            let count = if empty { 0 } else { n - late };
+            assert_eq!(named(&got, "r")[0], count, "{at}, frame {n}");
+            assert_eq!(*named(&got, "s"), expect(|v| v + n), "{at}, frame {n}");
+            if observed && count > 0 {
+                assert_eq!(*named(&got, "seen"), [count, 2 * count + 1], "{at}, frame {n}");
+            }
+        };
+        for round in 0..2 {
+            let at = format!("{timing}, round {round}");
+            for k in 0..2 {
+                step(&mut p, late == 1 && k == 0, false, &at);
+            }
+            observe(&mut p, &text, "k.out", true).unwrap_or_else(|e| panic!("{at}: {e}"));
+            for k in 0..3 {
+                step(&mut p, late == 1 && k == 0, true, &at);
+            }
+            observe(&mut p, &text, "k.out", false).unwrap_or_else(|e| panic!("{at}: {e}"));
+        }
+    }
+}
+
+/// An observation changing what two producers and the frame hold, where making a node of one
+/// of them anew with its state crashes: refused, every one of them as it was (no value lost,
+/// the edges as before), and made where it crashes no more. Where a node crashes when the
+/// object running before is dropped, all have taken over: the next frame gives the crash.
+#[test]
+fn an_observation_changes_every_producer_or_none() {
+    let _s = serial();
+    // `k`'s producer is read by that of `a`, whose values reach `b` in the frame.
+    let text = "node k = kept\nnode a = relay1\nnode b = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
+        edge k.out -> a.x async\nedge a.out -> b.x async\nedge b.out -> r.x\noutput r = r.out\n";
+    let arrive = |p: &mut Program, last: &mut u32, each: bool, at: &str| {
+        let start = std::time::Instant::now();
+        let mut came = 0;
+        while came < 3 {
+            assert!(start.elapsed().as_secs() < 30, "{at}: after {last}");
+            let v = named(&frame(p), "r")[0];
+            if v > 0 {
+                assert!(if each { v == *last + 1 } else { v > *last }, "{at}: {v} after {last}");
+                *last = v;
+                came += 1;
+            }
+        }
+    };
+    for node in [1, 2] {
+        for how in [1, 2, 3] {
+            let at = format!("node {node}, crash {how}");
+            let (mut p, _) = compiled(text).unwrap();
+            let mut last = 0;
+            for on in [true, false] {
+                arrive(&mut p, &mut last, false, &at);
+                let before = held(&p);
+                CRASH.store(10 * node + how, Ordering::SeqCst);
+                let why = observe(&mut p, text, "b.out", on).expect_err("made anew");
+                assert!(why.contains("planted crash"), "{at}: {why}");
+                assert_eq!(CRASH.load(Ordering::SeqCst), 0, "{at}");
+                assert_eq!(held(&p), before, "{at}");
+                arrive(&mut p, &mut last, true, &format!("{at}, refused"));
+                observe(&mut p, text, "b.out", on).unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert!(held(&p) != before, "{at}");
+            }
+            arrive(&mut p, &mut last, false, &at);
+        }
+    }
+    let (mut p, _) = compiled(text).unwrap();
+    arrive(&mut p, &mut 0, false, "first");
+    CRASH.store(14, Ordering::SeqCst);
+    observe(&mut p, text, "b.out", true).unwrap();
+    assert!(held(&p).iter().filter(|(e, _)| !e.starts_with("z.")).all(|(_, parts)| parts == &["twice"]), "{:?}", held(&p));
+    let start = std::time::Instant::now();
+    let failure = loop {
+        match p.frame() {
+            Ok(_) => assert!(start.elapsed().as_secs() < 30, "the crash was not shown"),
+            Err(f) => break f,
+        }
+    };
+    assert!(failure.reason.contains("planted crash"), "{failure}");
 }
 
 /// A reader of a part bound to an input node of another type, or of a type the library has

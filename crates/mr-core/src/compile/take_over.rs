@@ -1,10 +1,13 @@
 //! A program compiled anew from a running one (an edge observed, or no longer), taking over
 //! what runs.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use crate::{Component, DynNode, Library, asynchronous::Arrival, backend::Plan, gate, graph::Graph, input::InputElement};
-use super::{NodeState, Program, failure::{Invalid, invalid}, options::Options};
+use super::{NodeState, Program, failure::{Invalid, invalid, panic_text}, options::Options};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
 /// takes over from ([`Program::mapping`]).
@@ -93,7 +96,7 @@ impl Program {
             // A node made again is given its words as they cross.
             if stateful(decl) && !self.plan.shadow.contains_key(&n) && !old.dynamic[m].takes_words() {
                 return Err(format!(
-                    "`{}` would be made anew, its values holding other parts, but its state is held in its node object, which takes no words",
+                    "`{}` would be made anew, its values holding other parts, but it has a state and its node object takes no words",
                     self.plan.nodes[n].id
                 ));
             }
@@ -101,20 +104,55 @@ impl Program {
         Ok(Mapping { nodes, slots, anew, held: old.input_elements() })
     }
 
-    /// Takes over what runs in `old` by `map` ([`Program::mapping`]): node objects, state
-    /// copies, slots (late values among them), the words nodes made again were given,
-    /// producers, knobs and input values set, failure. A node or slot `old` has not starts as
-    /// compiled; so does a slot whose value holds other parts than before, and an input node
-    /// whose value was set whole before it did: no value of those parts is there. A node whose
-    /// ports' values hold other parts is made anew and given its state.
-    pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping) {
+    /// Makes ready to take over what runs in `old` by `map` ([`Program::mapping`]), which goes on
+    /// unchanged: everything of it that can fail. A node whose ports' values hold other parts is
+    /// made anew and given its state; code is built with the knobs its state was made with.
+    /// Refused where that fails, a crash in it too.
+    pub(super) fn make_ready(&mut self, old: &mut Program, map: &Mapping) -> Result<(), String> {
+        let made = catch_unwind(AssertUnwindSafe(|| self.make_anew_with_state(old, map)));
+        made.unwrap_or_else(|panic| {
+            let node = old.inside.take().map(|m| &old.plan.nodes[m].id).or_else(|| Some(&self.plan.nodes[self.inside?].id));
+            let what = node.map_or("taking over what runs".into(), |id| format!("making `{id}` anew with its state"));
+            Err(format!("{what} panicked: {}", panic_text(&*panic)))
+        })
+    }
+
+    /// [`Program::make_ready`], a crash not contained.
+    fn make_anew_with_state(&mut self, old: &mut Program, map: &Mapping) -> Result<(), String> {
         let mut words: Vec<(usize, Vec<Vec<u32>>)> = vec![];
         for &n in map.anew.iter().filter(|&&n| stateful(&self.plan.nodes[n].decl)) {
             let m = map.nodes[n].expect("a node of both");
             if old.dynamic[m].takes_words() {
-                words.push((n, old.state_words(m).expect("it takes words")));
+                words.push((n, old.state_words(m)?));
             }
         }
+        // Nodes made again whose state was made with other knobs than now set keep them, as
+        // their objects do, until given state made with these.
+        let of = |p: &Plan, n: usize| -> Vec<f64> { p.nodes[n].knobs.values.iter().map(|(_, v)| *v).collect() };
+        let shadows = map.nodes.iter().enumerate().filter(|(n, _)| self.plan.shadow.contains_key(n));
+        let had: Vec<(usize, Vec<f64>)> = shadows
+            .filter_map(|(n, m)| Some((n, of(&old.plan, (*m)?))))
+            .filter(|(n, knobs)| *knobs != of(&self.plan, *n))
+            .collect();
+        if !had.is_empty() {
+            self.rebuild(&had).map_err(|e| format!("with the knobs it ran with: {e}"))?;
+        }
+        for (n, _) in had.iter().filter(|(n, _)| map.anew.contains(n)) {
+            let node = &self.plan.nodes[*n];
+            self.dynamic[*n] = (node.decl.new)(&node.knobs);
+        }
+        for (n, w) in words {
+            self.with_node(n, |d| d.take_words(w));
+        }
+        Ok(())
+    }
+
+    /// Takes over what runs in `old` by `map`, made ready ([`Program::make_ready`]): node
+    /// objects, state copies, slots (late values among them), the words nodes made again were
+    /// given, producers, knobs and input values set, failure. A node or slot `old` has not
+    /// starts as compiled; so does a slot whose value holds other parts than before, and an
+    /// input node whose value was set whole before it did: no value of those parts is there.
+    pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping) {
         let mut dynamic: Vec<Option<Box<dyn DynNode>>> = std::mem::take(&mut old.dynamic).into_iter().map(Some).collect();
         let mut states: Vec<Option<NodeState>> = std::mem::take(&mut old.states).into_iter().map(Some).collect();
         let back: HashMap<usize, usize> = map.nodes.iter().enumerate().filter_map(|(n, m)| Some(((*m)?, n))).collect();
@@ -156,24 +194,6 @@ impl Program {
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
         self.build_costs = costs;
-        // Nodes made again whose state was made with other knobs than now set keep them, as
-        // their objects do, until given state made with these.
-        let of = |p: &Plan, n: usize| -> Vec<f64> { p.nodes[n].knobs.values.iter().map(|(_, v)| *v).collect() };
-        let shadows = map.nodes.iter().enumerate().filter(|(n, _)| self.plan.shadow.contains_key(n));
-        let had: Vec<(usize, Vec<f64>)> = shadows
-            .filter_map(|(n, m)| Some((n, of(&old.plan, (*m)?))))
-            .filter(|(n, knobs)| *knobs != of(&self.plan, *n))
-            .collect();
-        if !had.is_empty() && let Err(e) = self.rebuild(&had) {
-            panic!("with the knobs it ran with: {e}");
-        }
-        for (n, _) in had.iter().filter(|(n, _)| map.anew.contains(n)) {
-            let node = &self.plan.nodes[*n];
-            self.dynamic[*n] = (node.decl.new)(&node.knobs);
-        }
-        for (n, w) in words {
-            self.with_node(n, |d| d.take_words(w));
-        }
         for set in std::mem::take(&mut old.inputs_set) {
             let was = map.held.iter().find(|(n, _)| *n == set.name).map(|(_, e)| e);
             if self.input_element(&set.name).ok() == was {
@@ -188,10 +208,10 @@ impl Program {
     }
 
     /// A producer's program compiled anew from its part `graph` (the same nodes, other
-    /// observations) on its engines, to take over what runs here ([`Program::become_anew`]);
-    /// refused where it cannot.
+    /// observations) on its engines, made ready to take over what runs here
+    /// ([`Program::become_anew`]), which goes on unchanged; refused where it cannot.
     pub(crate) fn anew(
-        &self,
+        &mut self,
         graph: &Graph,
         lib: &Library,
         options: Options,
@@ -199,8 +219,10 @@ impl Program {
         gates: &[gate::Gate],
         inputs: &[crate::input::Input],
     ) -> Result<(Program, Mapping), Vec<Invalid>> {
-        let program = Program::compile_unguarded(graph, lib, options, arrivals, gates, inputs, &self.engines)?;
-        let map = program.mapping(self).map_err(|e| vec![invalid("the producer's program", e)])?;
+        let mut program = Program::compile_unguarded(graph, lib, options, arrivals, gates, inputs, &self.engines)?;
+        let refused = |e| vec![invalid("the producer's program", e)];
+        let map = program.mapping(self).map_err(refused)?;
+        program.make_ready(self, &map).map_err(refused)?;
         Ok((program, map))
     }
 
@@ -222,7 +244,8 @@ impl Program {
     /// edge are dropped, and an input node whose value was set whole has the one the graph's
     /// text gives until it is set again ([`Program::input_element`] tells what it now holds).
     /// Refused, nothing changed, where the graph has no such edge, the observation cannot be
-    /// (as in the graph's text), or a node to be made anew takes its state from no words.
+    /// (as in the graph's text), a node to be made anew takes its state from no words, or making
+    /// it anew fails (in the frame or in any producer).
     pub fn observe(&mut self, edge: usize, name: Option<&str>) -> Result<(), String> {
         let Some((mut graph, options)) = self.source.clone() else {
             return Err("a producer's program is observed through the program holding the frame".into());

@@ -109,11 +109,12 @@ impl Program {
             let in_frame = std::mem::take(&mut split.edges);
             let old_gives = match old {
                 Some(old) => {
-                    // Nothing changed where it cannot take over: then the queues an
-                    // observation adds, each producer compiled anew on its thread, what the
+                    // Nothing changed where the frame or any producer cannot take over: then each
+                    // producer compiled anew, with the queues an observation adds, what the
                     // frame runs, and the queues no observation needs any more removed.
-                    let map = program.mapping(old).map_err(|e| vec![invalid("the program", e)])?;
-                    split.install();
+                    let refused = |e| vec![invalid("the program", e)];
+                    let map = program.mapping(old).map_err(refused)?;
+                    program.make_ready(old, &map).map_err(refused)?;
                     let paused = split.remake(&mut old.producers, &gated.gates, inputs)?;
                     program.take_over(old, &map);
                     split.prune();
