@@ -1886,3 +1886,66 @@ fn open_functions_crossing_call_late_and_arrived_ones_as_their_sender_held_them(
         }
     }
 }
+
+/// What `t` gives frame by frame, natively or on the GPU, over the library with the reading
+/// parts, until a third value arrived: the k-th of them (of those that arrived themselves where
+/// `arrives`) is `own` k, and, beyond the `shift`-th, at most the next arrived value more, the
+/// j-th being `value` j.
+fn late_open_over_arrived(text: &str, gpu: bool, arrives: bool, own: fn(u32) -> u32, value: fn(u32) -> u32, shift: u32) -> Option<()> {
+    let text = if gpu { format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")) } else { text.to_string() };
+    let mut p = compile(&Graph::parse(&text).unwrap(), &reading())?.unwrap_or_else(|e| panic!("{text}: {e:?}"));
+    let (start, mut got, mut j, mut empty) = (Instant::now(), vec![], 0, 0);
+    while j < 3 {
+        assert!(start.elapsed() < Duration::from_secs(30), "{text}: gave {got:?}");
+        let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{text}: {f}"));
+        let v = out.iter().find(|o| o.0 == "t").expect("an output").1[0];
+        if arrives && v == 0 {
+            continue;
+        }
+        got.push(v);
+        let k = got.len() as u32;
+        let d = v.checked_sub(own(k)).unwrap_or_else(|| panic!("{text}: {got:?}"));
+        if d == 0 || k <= shift {
+            assert_eq!(d, 0, "{text}: {got:?}");
+            empty += 1;
+        } else {
+            j += 1;
+            assert_eq!(d, value(j), "{text}: {got:?}");
+        }
+    }
+    println!("{text}gpu {gpu}: {j} arrived in order, {empty} frames empty");
+    Some(())
+}
+
+/// A late edge whose open functions call, with no gate, ones that arrived: frame k calls them
+/// over the state that arrived in frame k - 1 (the empty value where none did), each arrived
+/// value called once in order; through two late edges that of frame k - 2; what arrived reading
+/// a stored value, or calling late functions of its producer; and in a producer itself.
+#[test]
+fn late_open_functions_call_arrived_ones_as_they_stood_the_frame_before() {
+    // Counts of frame k of one late node, of two in a chain, of one read late and one not.
+    let one = |k: u32| k - 1;
+    let two = |k: u32| if k < 2 { 0 } else { (k - 1) + (k - 2) };
+    let both = |k: u32| k + (k - 1);
+    let hundreds = |j: u32| 100 * j;
+    for gpu in [false, true] {
+        let plain = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n\
+                     edge b.f -> g.b async\nedge g.f -> t.f late\n";
+        let Some(()) = late_open_over_arrived(plain, gpu, false, one, hundreds, 1) else {
+            eprintln!("SKIPPED: on the GPU");
+            continue;
+        };
+        let chain = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
+                     edge b.f -> g.b async\nedge g.f -> h.b late\nedge h.f -> t.f late\n";
+        late_open_over_arrived(chain, gpu, false, two, hundreds, 2).unwrap();
+        let value = "node b = base\nnode c = count\nnode a = reads\nnode g = give\nnode t = take\noutput t = t.out\n\
+                     edge b.f -> a.b\nedge c.out -> a.n\nedge a.f -> g.b async\nedge g.f -> t.f late\n";
+        late_open_over_arrived(value, gpu, false, one, |j| 101 * j, 1).unwrap();
+        let late = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
+                    edge b.f -> g.b late\nedge g.f -> h.b async\nedge h.f -> t.f late\n";
+        late_open_over_arrived(late, gpu, false, one, |j| j + 100 * (j - 1), 1).unwrap();
+        let producer = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
+                        edge b.f -> g.b async\nedge g.f -> h.b late\nedge h.f -> t.f async\n";
+        late_open_over_arrived(producer, gpu, true, both, hundreds, 1).unwrap();
+    }
+}
