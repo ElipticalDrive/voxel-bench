@@ -6,7 +6,8 @@
 //! functions carries them over its node's state as the frame before ended (a volume, a walk:
 //! the world's edits seen a frame late). The first frame takes the empty value of the type (no
 //! items, a grid of empty elements; open functions: every ray misses, so one colour), a grid
-//! also the first after its grid changes size (the frame's size set anew). A camera states no
+//! also the first after its grid changes size (the frame's size set anew; shown on the CPU and
+//! the GPU, fused and not). A camera states no
 //! empty value, so it is refused as a type mismatch. A cycle is
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
 //! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
@@ -191,7 +192,7 @@ fn late_edges_from_one_output_each_carry_its_value() {
 /// A value carried late into a writer compiled into its reader (a second post-processing node
 /// behind the first, reading it fused): frame by frame, as the size changes (to no pixels and
 /// back), what the graph shows unfused, on the CPU and on the GPU (skipped where `gpu` cannot be
-/// opened); the first frame shows the empty value.
+/// opened); the first frame and each first one of another size show the empty value.
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let text = fs::read_to_string(format!("{GRAPHS}/spine-post.graph")).unwrap();
@@ -214,12 +215,16 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
             continue;
         };
         let (mut fused, mut apart) = (fused.unwrap(), apart.unwrap());
+        let mut none = None;
         let into = fused.edges().iter().find(|e| e.edge.contains("-> again.colour")).unwrap().how.clone();
         assert_eq!(into, EdgeHow::Fused, "{api}");
         for (k, size) in [[80, 50], [80, 50], [50, 80], [40, 0], [40, 30], [40, 30]].into_iter().enumerate() {
             let (a, b) = (frames(&mut fused, size, 1).remove(0), frames(&mut apart, size, 1).remove(0));
             assert_eq!(a.rgb, b.rgb, "{api}, frame {k}: fused and apart");
-            assert!(k != 0 || a.rgb.iter().all(|&c| c == a.rgb[0]), "{api}: the first frame is not the empty value");
+            // Whether it shows the grid of empty elements: one colour, the first frame's.
+            let one = *none.get_or_insert_with(|| a.rgb[0]);
+            let empty = a.rgb.iter().all(|&c| c == one);
+            assert_eq!(empty, k != 1 && k != 5, "{api}, frame {k}: the empty value where the size is new, else the frame before's");
         }
         println!("{api}: fused as apart");
     }
