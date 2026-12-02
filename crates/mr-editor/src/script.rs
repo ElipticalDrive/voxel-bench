@@ -18,7 +18,21 @@
 //! run
 //! hold on
 //! show text
+//! show inspector
 //! hide log
+//! pick node n
+//! pick-also edge a.out b.in
+//! pick input i
+//! pick output o
+//! pick -
+//! delete
+//! move node n 120 -40
+//! fold node n on
+//! tidy
+//! zoom 1.5
+//! zoom 2 node n
+//! look 300 120 1
+//! fit
 //! cap 60
 //! want -
 //! fly 1 0 0.5 0.1 -0.1
@@ -75,7 +89,12 @@
 //! flown (lengths, radians). `bind A.out B.in` adds an edge (a bare name is an input node);
 //! `rebind` takes the edge between the first two ends to the last two; a timing is `in-frame`,
 //! `late`, `async` or `iterated`; a fusion mark `rules` (none), `fuse` or `apart`; gates are
-//! counted from 0. `describe` and `replace` take the rest of the line, `\n` ending lines in it.
+//! counted from 0. `pick` selects one item of the canvas (`pick -` none), `pick-also` another
+//! beside it, `delete` removes what is selected. `move` puts a node's top left corner at a
+//! place of the canvas, `fold` folds its knobs (an input's fields) away, `tidy` lays every node
+//! out anew. `zoom` shows an item (or the graph) in the canvas's middle, `look X Y ZOOM` a
+//! point, `fit` the whole graph until the next. The panes are graph, view, inspector, text and
+//! log. A node's knob is set by `knob`. `describe` and `replace` take the rest of the line, `\n` ending lines in it.
 //!
 //! `wait N` waits N of the window's frames; `wait compiled` until every open graph gave a frame
 //! of its newest program, does not compile or failed; `wait SECONDS s` that long. `shot PATH`

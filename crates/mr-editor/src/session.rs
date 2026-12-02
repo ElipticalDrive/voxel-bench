@@ -8,21 +8,24 @@
 //! where they belong. A program that failed is shown failed, and is made anew only by
 //! [`Session::restart`] or an edit that compiles the graph anew.
 //!
-//! What its program is fed is [`Boundary`]'s; when it is asked for frames, [`Live`]'s.
+//! What its program is fed is [`Boundary`]'s; when it is asked for frames, [`Live`]'s, on a
+//! thread of its own ([`drive`]): the window takes the newest frame whenever it draws.
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, Invalid, Knob, Library, Options, Program, Renderer, Reply, Shot, compile::Output, renderer::shoot};
+use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, compile::Output, renderer::shoot};
 use mr_parts::{flown::Pose, paced::Live};
 
 use crate::{boundary::Boundary, describe};
 
 /// A size is applied once it has rested this long.
 const REST: Duration = Duration::from_millis(150);
+/// The running program's status is asked for this often.
+const TOLD: Duration = Duration::from_millis(250);
 /// The stretch frame rates are counted over.
 const STRETCH: Duration = Duration::from_secs(1);
 
@@ -83,22 +86,265 @@ struct Given {
     left_out: Vec<String>,
 }
 
-/// A program in its renderer, and how it is fed and asked.
-struct Run {
-    renderer: Renderer,
-    /// Why its graph did not compile, once it did not.
-    invalid: Arc<Mutex<Vec<Invalid>>>,
-    boundary: Result<Boundary, String>,
-    pace: Live,
-    asked: Option<Reply<Given>>,
+/// What a program's driver is told, and what it got since it was last looked at.
+struct Shares {
+    pose: Option<Pose>,
+    paused: bool,
+    held: bool,
+    size: Option<[u32; 2]>,
     /// Knobs to set before its next frame.
     knobs: Vec<Knob>,
+    pace: Live,
+    stop: bool,
+    /// A frame is under way.
+    asking: bool,
+    got: Got,
+}
+
+/// What a driver got.
+#[derive(Default)]
+struct Got {
+    /// Frames given.
+    frames: u64,
+    /// The newest one's.
+    outputs: Option<Vec<Output>>,
+    /// When each was given, and what it took.
+    times: Vec<(Instant, f64)>,
+    /// The knobs refused; the inputs refused and what else there is to say.
+    refused: Vec<String>,
+    said: Vec<String>,
+    failure: Option<Failure>,
+    building: bool,
+    left_out: Vec<String>,
+    status: Option<Arc<Status>>,
+    /// The nodes with a knob set since the last time nothing was being built.
+    rebuilding: Vec<String>,
+}
+
+/// A program's renderer is driven on a thread of its own: its next frame is asked for as soon
+/// as the last was given (or the cap allows), whenever the window looks.
+struct Shared {
+    shares: Mutex<Shares>,
+    wake: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Shares> {
+        self.shares.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a driver does next.
+enum Next {
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, knobs: Vec<Knob> },
+    Status,
+    Stop,
+}
+
+/// Waits for what there is to do; `first`: no frame was asked for yet; `told`: when the status
+/// was last asked for.
+fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
+    let mut s = shared.lock();
+    loop {
+        if s.stop {
+            return Next::Stop;
+        }
+        if s.got.failure.is_some() {
+            s = shared.wake.wait(s).unwrap_or_else(PoisonError::into_inner);
+            continue;
+        }
+        if first || !s.knobs.is_empty() || !s.paused && s.pace.due() {
+            s.asking = true;
+            let knobs = std::mem::take(&mut s.knobs);
+            s.got.rebuilding.extend(knobs.iter().map(|k| k.0.clone()));
+            return Next::Frame { pose: s.pose, size: s.size, held: s.held, knobs };
+        }
+        let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
+        if stale.is_zero() {
+            return Next::Status;
+        }
+        let due = s.pace.wait().filter(|_| !s.paused).unwrap_or(stale);
+        s = shared.wake.wait_timeout(s, due.min(stale)).unwrap_or_else(PoisonError::into_inner).0;
+    }
+}
+
+/// Drives `renderer`, running `graph`, until told to stop.
+fn drive(shared: &Shared, renderer: &Renderer, graph: &Graph) {
+    let mut boundary = Boundary::of(graph, &mr_parts::library());
+    let (mut first, mut told) = (true, None::<Instant>);
+    loop {
+        let mut given = None;
+        match next(shared, first, told) {
+            Next::Stop => return,
+            Next::Status => {}
+            Next::Frame { pose, size, held, knobs } => {
+                let inputs = match &mut boundary {
+                    Ok(b) => b.values(pose.as_ref(), size, held),
+                    // Its compilation says why, where it belongs.
+                    Err(_) => Ok(vec![]),
+                };
+                let inputs = inputs.unwrap_or_else(|e| {
+                    shared.lock().got.said.push(e);
+                    vec![]
+                });
+                shared.lock().pace.asked();
+                let asked = renderer.ask(move |p| {
+                    let knobs_refused = shoot(p, knobs, vec![], false).refused;
+                    let t = Instant::now();
+                    let shot = shoot(p, vec![], inputs, true);
+                    let left_out = p.features().iter().flat_map(|f| f.left_out.iter().map(|l| format!("{l} ({})", f.output)));
+                    Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), building: p.building(), left_out: left_out.collect() }
+                });
+                given = Some(asked.wait());
+                shared.lock().pace.given();
+            }
+        }
+        let failed = given.as_ref().is_some_and(|g| g.as_ref().map_or(true, |g| g.shot.outputs.is_err()));
+        let mut status = None;
+        if failed || told.is_none_or(|t| t.elapsed() >= TOLD) {
+            status = Some(renderer.status().wait());
+            told = Some(Instant::now());
+        }
+        let mut s = shared.lock();
+        s.asking &= given.is_none();
+        first &= given.is_none();
+        let got = &mut s.got;
+        match given {
+            Some(Ok(given)) => {
+                got.said.extend(given.shot.refused);
+                got.refused.extend(given.knobs_refused);
+                got.building = given.building;
+                got.left_out = given.left_out;
+                match given.shot.outputs {
+                    Ok(outputs) => {
+                        got.frames += 1;
+                        got.outputs = Some(outputs);
+                        got.times.push((Instant::now(), given.seconds));
+                    }
+                    Err(f) => got.failure = Some(f),
+                }
+            }
+            Some(Err(f)) => got.failure = Some(f),
+            None => {}
+        }
+        match status {
+            Some(Ok(status)) => {
+                got.building = status.building;
+                got.failure = got.failure.take().or(status.failure.clone());
+                got.status = Some(Arc::new(status));
+            }
+            Some(Err(f)) => got.failure = got.failure.take().or(Some(f)),
+            None => {}
+        }
+        if !got.building {
+            got.rebuilding.clear();
+        }
+    }
+}
+
+/// A program in its renderer, its driver, and what was last taken from it.
+struct Run {
+    shared: Arc<Shared>,
+    driver: Option<JoinHandle<()>>,
+    /// Frames taken.
+    frames: u64,
     outputs: Vec<Output>,
     failure: Option<Failure>,
     building: bool,
     left_out: Vec<String>,
+    status: Option<Arc<Status>>,
+    rebuilding: Vec<String>,
     /// When each of the last frames was given, and what it took.
     times: VecDeque<(Instant, f64)>,
+}
+
+impl Run {
+    fn start(name: &str, graph: &Graph, size: Option<[u32; 2]>, drive: &Drive) -> Run {
+        let compiled = graph.clone();
+        let renderer = Renderer::start(name, move || Program::compile_with(&compiled, &mr_parts::library(), Options::default()));
+        let shares = Shares {
+            pose: drive.pose.copied(),
+            paused: drive.paused,
+            held: drive.held,
+            size,
+            knobs: vec![],
+            pace: Live::new(name, size, drive.cap, drive.want).expect("rates accepted before"),
+            stop: false,
+            asking: true,
+            got: Got::default(),
+        };
+        let shared = Arc::new(Shared { shares: Mutex::new(shares), wake: Condvar::new() });
+        let (own, graph) = (shared.clone(), graph.clone());
+        let driver = std::thread::Builder::new().name(format!("{name} driven")).spawn(move || self::drive(&own, &renderer, &graph));
+        let (driver, failure) = match driver {
+            Ok(d) => (Some(d), None),
+            Err(e) => (None, Some(Failure { at: "the renderer's driver".into(), reason: e.to_string() })),
+        };
+        shared.lock().got.failure = failure;
+        Run {
+            shared,
+            driver,
+            frames: 0,
+            outputs: vec![],
+            failure: None,
+            building: false,
+            left_out: vec![],
+            status: None,
+            rebuilding: vec![],
+            times: VecDeque::new(),
+        }
+    }
+
+    /// Changes what its driver is told.
+    fn tell(&self, change: impl FnOnce(&mut Shares)) {
+        change(&mut self.shared.lock());
+        self.shared.wake.notify_all();
+    }
+
+    /// Takes what its driver got; the knobs refused, if a frame or a failure came.
+    fn take(&mut self, say: &mut Vec<String>) -> Option<Vec<String>> {
+        let mut s = self.shared.lock();
+        let got = &mut s.got;
+        say.append(&mut got.said);
+        let came = got.frames != self.frames || got.failure.is_some() && self.failure.is_none();
+        self.frames = got.frames;
+        self.failure.clone_from(&got.failure);
+        self.building = got.building;
+        self.left_out.clone_from(&got.left_out);
+        self.status.clone_from(&got.status);
+        self.rebuilding.clone_from(&got.rebuilding);
+        self.times.extend(got.times.drain(..));
+        let now = Instant::now();
+        while self.times.front().is_some_and(|(t, _)| now - *t > STRETCH) {
+            self.times.pop_front();
+        }
+        if let Some(outputs) = got.outputs.take() {
+            self.outputs = outputs;
+        }
+        let refused = std::mem::take(&mut got.refused);
+        self.rebuilding.extend(s.knobs.iter().map(|k| k.0.clone()));
+        came.then_some(refused)
+    }
+
+    /// Whether its program was never made.
+    fn unmade(&self) -> bool {
+        self.failure.is_some() && self.status.as_ref().is_none_or(|s| !s.made)
+    }
+
+    /// Whether a frame is under way, was given and not taken, or is to come for a knob.
+    fn busy(&self) -> bool {
+        let s = self.shared.lock();
+        s.got.failure.is_none() && (s.asking || !s.knobs.is_empty() || s.got.frames != self.frames)
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.tell(|s| s.stop = true);
+        if let Some(d) = self.driver.take() {
+            let _ = d.join();
+        }
+    }
 }
 
 /// Threads dropping renderers (a renderer waits for its thread, which may be compiling).
@@ -119,88 +365,6 @@ impl Leaving {
         for t in all {
             let _ = t.join();
         }
-    }
-}
-
-impl Run {
-    fn start(name: &str, graph: &Graph, lib: &Library, size: Option<[u32; 2]>, drive: &Drive) -> Run {
-        let invalid: Arc<Mutex<Vec<Invalid>>> = Arc::default();
-        let (tell, compiled) = (invalid.clone(), graph.clone());
-        let renderer = Renderer::start(name, move || {
-            Program::compile_with(&compiled, &mr_parts::library(), Options::default()).map_err(|all| {
-                let text = all.iter().map(Invalid::to_string).collect::<Vec<_>>().join("\n");
-                *tell.lock().unwrap_or_else(PoisonError::into_inner) = all;
-                text
-            })
-        });
-        Run {
-            renderer,
-            invalid,
-            boundary: Boundary::of(graph, lib),
-            pace: Live::new(name, size, drive.cap, drive.want).expect("rates accepted before"),
-            asked: None,
-            knobs: vec![],
-            outputs: vec![],
-            failure: None,
-            building: false,
-            left_out: vec![],
-            times: VecDeque::new(),
-        }
-    }
-
-    /// Asks for the next frame.
-    fn ask(&mut self, drive: &Drive, size: Option<[u32; 2]>, say: &mut Vec<String>) {
-        let inputs = match &mut self.boundary {
-            Ok(b) => b.values(drive.pose, size, drive.held),
-            // Its compilation says why, where it belongs.
-            Err(_) => Ok(vec![]),
-        };
-        let inputs = inputs.unwrap_or_else(|e| {
-            say.push(e);
-            vec![]
-        });
-        let knobs = std::mem::take(&mut self.knobs);
-        self.pace.asked();
-        self.asked = Some(self.renderer.ask(move |p| {
-            let knobs_refused = shoot(p, knobs, vec![], false).refused;
-            let t = Instant::now();
-            let shot = shoot(p, vec![], inputs, true);
-            let left_out = p.features().iter().flat_map(|f| f.left_out.iter().map(|l| format!("{l} ({})", f.output)));
-            Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), building: p.building(), left_out: left_out.collect() }
-        }));
-    }
-
-    /// Takes the frame given, if it came: the knobs refused, or the renderer's own failure.
-    fn take(&mut self, say: &mut Vec<String>) -> Option<Result<Vec<String>, Failure>> {
-        let answer = self.asked.as_ref()?.ready()?;
-        self.asked = None;
-        self.pace.given();
-        Some(match answer {
-            Ok(given) => {
-                say.extend(given.shot.refused);
-                self.building = given.building;
-                self.left_out = given.left_out;
-                match given.shot.outputs {
-                    Ok(outputs) => {
-                        self.outputs = outputs;
-                        let now = Instant::now();
-                        self.times.push_back((now, given.seconds));
-                        while self.times.front().is_some_and(|(t, _)| now - *t > STRETCH) {
-                            self.times.pop_front();
-                        }
-                        Ok(given.knobs_refused)
-                    }
-                    Err(f) => {
-                        self.failure = Some(f);
-                        Ok(vec![])
-                    }
-                }
-            }
-            Err(f) => {
-                self.failure = Some(f.clone());
-                Err(f)
-            }
-        })
     }
 }
 
@@ -272,7 +436,7 @@ impl Session {
     /// Makes a program of the graph anew, beside the one running.
     fn compile(&mut self, drive: &Drive) {
         self.started += 1;
-        let run = Run::start(&self.name, &self.graph, &self.lib, self.size, drive);
+        let run = Run::start(&self.name, &self.graph, self.size, drive);
         if let Some(old) = self.next.replace(run) {
             self.leaving.leave(old);
         }
@@ -289,7 +453,7 @@ impl Session {
         match (knobs, self.next.as_mut().or(self.current.as_mut())) {
             // Set on a failed program, a knob would be refused: it is in the graph, for the
             // restart.
-            (Some(knobs), Some(run)) if self.reasons.is_empty() => run.knobs.extend(knobs),
+            (Some(knobs), Some(run)) if self.reasons.is_empty() => run.tell(|s| s.knobs.extend(knobs)),
             _ => self.compile(drive),
         }
     }
@@ -314,7 +478,10 @@ impl Session {
         self.size = Some(size);
         self.resting = None;
         for run in self.current.iter_mut().chain(&mut self.next) {
-            run.pace.resized(self.size);
+            run.tell(|s| {
+                s.size = size.into();
+                s.pace.resized(s.size);
+            });
         }
     }
 
@@ -325,68 +492,55 @@ impl Session {
         {
             self.resize(size);
         }
-        if self.rates != (drive.cap, drive.want) {
-            self.rates = (drive.cap, drive.want);
-            for run in self.current.iter_mut().chain(&mut self.next) {
-                run.pace.set(drive.cap, drive.want);
-            }
+        let rates = (self.rates != (drive.cap, drive.want)).then_some((drive.cap, drive.want));
+        self.rates = (drive.cap, drive.want);
+        for run in self.current.iter_mut().chain(&mut self.next) {
+            run.tell(|s| {
+                (s.pose, s.paused, s.held) = (drive.pose.copied(), drive.paused, drive.held);
+                if let Some((cap, want)) = rates {
+                    s.pace.set(cap, want);
+                }
+            });
         }
-        if let Some(next) = &mut self.next
-            && let Some(first) = next.take(say)
-        {
-            let run = self.next.take().expect("just asked");
-            let invalid = run.invalid.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            match first {
+        if let Some(refused) = self.next.as_mut().and_then(|next| next.take(say)) {
+            let run = self.next.take().expect("just taken from");
+            match &run.failure {
                 // Not compiled (or crashed while compiling): the old program stays.
-                Err(f) if run.times.is_empty() => {
-                    self.reasons = if invalid.is_empty() { vec![Invalid { at: f.at, reason: f.reason }] } else { invalid };
+                Some(f) if run.unmade() => {
+                    let invalid = run.status.as_ref().map_or(vec![], |s| s.invalid.clone());
+                    self.reasons = if invalid.is_empty() { vec![Invalid { at: f.at.clone(), reason: f.reason.clone() }] } else { invalid };
                     say.push(format!("does not compile: {}", self.reasons.iter().map(Invalid::to_string).collect::<Vec<_>>().join("; ")));
                     self.leaving.leave(run);
                 }
-                first => {
+                failure => {
                     self.reasons.clear();
-                    match &run.failure {
+                    match failure {
                         Some(f) => say.push(format!("failed at {}: {}", f.at, f.reason)),
-                        None => {
-                            say.push("compiled".into());
-                            self.frames += 1;
-                        }
+                        None => say.push("compiled".into()),
                     }
+                    self.frames += run.frames;
                     if let Some(old) = self.current.replace(run) {
                         self.leaving.leave(old);
                     }
-                    self.refused(first, drive, say);
+                    self.refused(refused, drive, say);
                 }
             }
         }
-        if let Some(run) = &mut self.current
-            && let Some(given) = run.take(say)
-        {
-            match &run.failure {
-                Some(f) => say.push(format!("failed at {}: {}", f.at, f.reason)),
-                None => self.frames += 1,
+        if let Some(run) = &mut self.current {
+            let before = run.frames;
+            if let Some(refused) = run.take(say) {
+                self.frames += run.frames - before;
+                if let Some(f) = &run.failure {
+                    say.push(format!("failed at {}: {}", f.at, f.reason));
+                }
+                self.refused(refused, drive, say);
             }
-            self.refused(given, drive, say);
-        }
-        let size = self.size;
-        if let Some(next) = &mut self.next
-            && next.asked.is_none()
-        {
-            next.ask(drive, size, say);
-        }
-        if let Some(run) = &mut self.current
-            && run.asked.is_none()
-            && run.failure.is_none()
-            && (!run.knobs.is_empty() || !drive.paused && run.pace.due())
-        {
-            run.ask(drive, size, say);
         }
     }
 
     /// Knobs the current program refused: the graph is compiled anew with them, unless that is
     /// under way.
-    fn refused(&mut self, given: Result<Vec<String>, Failure>, drive: &Drive, say: &mut Vec<String>) {
-        let refused = given.unwrap_or_default();
+    fn refused(&mut self, refused: Vec<String>, drive: &Drive, say: &mut Vec<String>) {
         if !refused.is_empty() {
             say.extend(refused);
             if self.next.is_none() {
@@ -434,8 +588,8 @@ impl Session {
     }
 
     /// The cap and how the rate wanted is kept, when either is given.
-    pub fn paced(&mut self) -> Option<String> {
-        let said = self.current.as_mut()?.pace.said();
+    pub fn paced(&self) -> Option<String> {
+        let said = self.current.as_ref()?.shared.lock().pace.said();
         (self.rates != (None, None)).then(|| said.trim_start_matches([' ', '|']).to_string())
     }
 
@@ -449,9 +603,24 @@ impl Session {
         self.size
     }
 
+    /// What the program shown last told of itself.
+    pub fn status(&self) -> Option<&Status> {
+        self.current.as_ref()?.status.as_deref()
+    }
+
+    /// Its failure, if it failed.
+    pub fn failure(&self) -> Option<&Failure> {
+        self.current.as_ref()?.failure.as_ref()
+    }
+
+    /// The nodes whose code is being built anew for a knob.
+    pub fn rebuilding(&self) -> &[String] {
+        self.current.as_ref().map_or(&[], |r| &r.rebuilding)
+    }
+
     /// Whether something is being compiled or asked of its program.
     pub fn busy(&self) -> bool {
-        self.next.is_some() || self.resting.is_some() || self.current.as_ref().is_some_and(|r| r.failure.is_none() && (r.asked.is_some() || !r.knobs.is_empty()))
+        self.next.is_some() || self.resting.is_some() || self.current.as_ref().is_some_and(Run::busy)
     }
 }
 

@@ -3,7 +3,7 @@
 //! [`crate::script`]'s documentation.
 use mr_core::graph::{End, INPUT_PORT};
 
-use crate::doc::{Edit, EdgeId, Timing};
+use crate::doc::{Edit, EdgeId, Item, Timing};
 
 /// An open graph.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,13 +18,28 @@ pub enum Which {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pane {
+    Graph,
     View,
+    Inspector,
     Text,
     Log,
 }
 
+/// What of the graph its canvas shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Camera {
+    /// All of it.
+    #[default]
+    Fit,
+    /// The point `at` in its middle.
+    At { at: [f32; 2], zoom: f32 },
+    /// An item in its middle (`None`: the whole graph's middle).
+    On { item: Option<Item>, zoom: f32 },
+}
+
 impl Pane {
-    pub const ALL: [(Pane, &'static str); 3] = [(Pane::View, "view"), (Pane::Text, "text"), (Pane::Log, "log")];
+    pub const ALL: [(Pane, &'static str); 5] =
+        [(Pane::Graph, "graph"), (Pane::View, "view"), (Pane::Inspector, "inspector"), (Pane::Text, "text"), (Pane::Log, "log")];
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +77,18 @@ pub enum Command {
     Exact(bool),
     /// The tiles' texts shown or not.
     Overlays(bool),
+    /// Selects items of the shown graph, alone or beside what is selected.
+    Pick { items: Vec<Item>, add: bool },
+    /// Removes what is selected, as one edit.
+    Delete,
+    /// Puts a node of the canvas at a place of its own.
+    Move { item: Item, to: [f32; 2] },
+    /// Folds a node's knobs or fields away, or not.
+    Fold { item: Item, on: bool },
+    /// Every node to where the layout puts it.
+    Tidy,
+    /// What of the graph the canvas shows.
+    Look(Camera),
     /// Closes the editor, asking first if a graph has unsaved edits.
     Quit,
     /// Closes the editor, unsaved edits dropped.
@@ -134,6 +161,26 @@ fn on_off(word: &str) -> Result<bool, String> {
 fn pane(word: &str) -> Result<Pane, String> {
     let all = Pane::ALL.iter().map(|p| p.1).collect::<Vec<_>>().join(", ");
     Pane::ALL.iter().find(|p| p.1 == word).map(|p| p.0).ok_or(format!("no pane `{word}` (there are: {all})"))
+}
+
+/// An item: its kind and its name, or an edge's two ends.
+fn item(words: &[&str]) -> Result<Item, String> {
+    Ok(match words {
+        ["node", id] => Item::Node(id.to_string()),
+        ["input", n] => Item::Input(n.to_string()),
+        ["output", n] => Item::Output(n.to_string()),
+        ["edge", a, b] => Item::Edge(edge(a, b)?),
+        _ => return Err(format!("`{}` is not node ID, input NAME, output NAME or edge A.out B.in", words.join(" "))),
+    })
+}
+
+/// A zoom that can be drawn.
+fn zoom(word: &str) -> Result<f32, String> {
+    let z = given(word)?;
+    if !(0.05..=5.0).contains(&z) {
+        return Err(format!("no zoom from 0.05 to 5: {word}"));
+    }
+    Ok(z as f32)
 }
 
 /// Text in one line: `\n` is a line end, `\\` a backslash.
@@ -240,6 +287,17 @@ impl Command {
             ["hold", w] => Command::Hold(on_off(w)?),
             ["show", p] => Command::Show(pane(p)?, true),
             ["hide", p] => Command::Show(pane(p)?, false),
+            ["pick", "-"] => Command::Pick { items: vec![], add: false },
+            ["pick", w @ ..] => Command::Pick { items: vec![item(w)?], add: false },
+            ["pick-also", w @ ..] => Command::Pick { items: vec![item(w)?], add: true },
+            ["delete"] => Command::Delete,
+            ["move", w @ .., x, y] => Command::Move { item: item(w)?, to: [given(x)? as f32, given(y)? as f32] },
+            ["fold", w @ .., on] => Command::Fold { item: item(w)?, on: on_off(on)? },
+            ["tidy"] => Command::Tidy,
+            ["fit"] => Command::Look(Camera::Fit),
+            ["look", x, y, z] => Command::Look(Camera::At { at: [given(x)? as f32, given(y)? as f32], zoom: zoom(z)? }),
+            ["zoom", z] => Command::Look(Camera::On { item: None, zoom: zoom(z)? }),
+            ["zoom", z, w @ ..] => Command::Look(Camera::On { item: Some(item(w)?), zoom: zoom(z)? }),
             ["cap", v] => Command::Cap(number(v)?),
             ["want", v] => Command::Want(number(v)?),
             ["fly", w @ ..] if w.len() == 5 => {

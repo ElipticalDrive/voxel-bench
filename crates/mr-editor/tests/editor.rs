@@ -1,17 +1,21 @@
 //! The editor without a window: every edit on every shipped graph made, undone and made again,
 //! its text form read back; a session through edits, knobs, failures and a restart; the
-//! script's text form; the UI drawn by a context of no surface, a tile flown by its keys.
+//! script's text form; the UI drawn by a context of no surface, a tile flown by its keys; the
+//! canvas's layout, where reasons land, knobs typed on a node.
 use std::{
     fs,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, graph::{EdgeSpec, End}};
+use mr_core::{Graph, Invalid, Need, Program, graph::{EdgeSpec, End}};
 use mr_editor::{
     App,
     command::{Command, Which},
-    doc::{Content, Document, EdgeId, Edit, Timing, apply},
+    describe::{self, Described},
+    doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
+    layout::Way,
+    scene::{Node, Scene, Shown},
     script::{self, Script, Step},
     session::{Drive, Leaving, Session, State},
 };
@@ -188,6 +192,7 @@ fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session) -> 
 
 /// A frame asked for after now was given.
 fn another(s: &mut Session, drive: &Drive) {
+    s.tick(drive, &mut vec![]);
     let n = s.counts().1;
     until(s, drive, "two more frames", |s| s.counts().1 >= n + 2);
 }
@@ -316,6 +321,11 @@ fn the_script_parses_every_command_it_documents() {
 
 /// A frame of `app` drawn by `ctx`, given `events`; the texts it paints.
 fn drawn(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> String {
+    painted(app, ctx, time, events).into_iter().map(|t| t.0 + "\n").collect()
+}
+
+/// The same, each text with where it is painted.
+fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
         time: Some(time),
@@ -325,10 +335,10 @@ fn drawn(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>
     };
     app.logic(ctx);
     let out = ctx.run_ui(input, |ui| app.draw(ui));
-    let mut texts = String::new();
-    fn gather(s: &egui::Shape, to: &mut String) {
+    let mut texts = vec![];
+    fn gather(s: &egui::Shape, to: &mut Vec<(String, egui::Rect)>) {
         match s {
-            egui::Shape::Text(t) => *to += &format!("{}\n", t.galley.text()),
+            egui::Shape::Text(t) => to.push((t.galley.text().to_string(), t.visual_bounding_rect())),
             egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, to)),
             _ => {}
         }
@@ -341,7 +351,7 @@ fn drawn(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>
 #[test]
 fn the_ui_draws_and_flies_without_a_window() {
     let ctx = egui::Context::default();
-    let steps = script::parse(&format!("wait compiled\nadd-node extra some_component\nwait compiled\nopen {ROOT}/graphs/reference.graph\nselect spine")).unwrap();
+    let steps = script::parse(&format!("show text\nwait compiled\nadd-node extra some_component\nwait compiled\nopen {ROOT}/graphs/reference.graph\nselect spine")).unwrap();
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
     let t = Instant::now();
     let mut time = 0.0;
@@ -363,7 +373,7 @@ fn the_ui_draws_and_flies_without_a_window() {
         }
     }
     // A click gives a tile the keyboard, W moves the pose, Esc gives it back.
-    let at = egui::pos2(900.0, 300.0);
+    let at = egui::pos2(1000.0, 250.0);
     let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
     let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
     let eye = app.editor.pose.unwrap().eye;
@@ -388,4 +398,243 @@ fn the_ui_draws_and_flies_without_a_window() {
     frame(&mut app, vec![key(egui::Key::W, true)]);
     frame(&mut app, vec![]);
     assert_eq!(app.editor.pose.unwrap().eye, moved);
+}
+
+/// The size text takes, as a measure needs no fonts for.
+fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
+    let wide = text.chars().count() as f32 * size * 0.55;
+    [wide.min(width), (wide / width).ceil().max(1.0) * size * 1.25]
+}
+
+fn scene(g: &Graph, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
+    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, edges: &[], rebuilding: &[] }, &mut measure)
+}
+
+/// Whether two boxes are nearer than `gap`.
+fn near(a: &Node, b: &Node, gap: f32) -> bool {
+    (0..2).all(|i| a.at[i] < b.at[i] + b.size[i] + gap && b.at[i] < a.at[i] + a.size[i] + gap)
+}
+
+#[test]
+fn every_shipped_graph_is_laid_out() {
+    let library = Described::new(&mr_parts::library());
+    let none = Layout::default();
+    for path in shipped() {
+        let g = Document::open(&path).unwrap().0.graph().clone();
+        let s = scene(&g, &none, &library, &[]);
+        let name = path.display();
+        assert_eq!((s.nodes.len(), s.lines.len()), (g.inputs.len() + g.nodes.len() + g.outputs.len(), g.edges.len() + g.outputs.len()), "{name}");
+        // The same again, whatever else was laid out.
+        let again = scene(&g, &none, &library, &[]);
+        assert!(s.nodes.iter().zip(&again.nodes).all(|(a, b)| a.at == b.at) && s.lines.iter().zip(&again.lines).all(|(a, b)| a.way == b.way), "{name}");
+        for (i, a) in s.nodes.iter().enumerate() {
+            for b in &s.nodes[i + 1..] {
+                assert!(!near(a, b, 1.0), "{name}: {} and {} overlap", a.title, b.title);
+            }
+            assert!(a.known && !a.faulty, "{name}: {}", a.title);
+        }
+        for l in &s.lines {
+            assert!(l.ty.is_some(), "{name}: {:?}", l.item);
+            if l.timing != Timing::InFrame {
+                continue;
+            }
+            assert!(l.start[0] < l.end[0], "{name}: {:?}", l.item);
+            // It goes rightwards throughout, level where it crosses a column's boxes.
+            let Way::Across(points) = &l.way else { panic!("{name}: {:?}", l.item) };
+            assert!(points.windows(2).all(|w| w[0][0] <= w[1][0]), "{name}: {points:?}");
+            for w in points.windows(2).filter(|w| w[0][1] == w[1][1]) {
+                for n in s.nodes.iter().enumerate().filter(|(i, _)| *i != l.ends.0 && *i != l.ends.1).map(|(_, n)| n) {
+                    let through = w[0][0] < n.at[0] + n.size[0] && n.at[0] < w[1][0] && n.at[1] < w[0][1] && w[0][1] < n.at[1] + n.size[1];
+                    assert!(!through, "{name}: {:?} goes through {}", l.item, n.title);
+                }
+            }
+        }
+        // Moved by hand, a node is where it was put, the others where they were.
+        let first = s.nodes[0].item.clone();
+        let mut moved = Layout::default();
+        moved.place(first.clone(), [-500.0, 70.0]);
+        let m = scene(&g, &moved, &library, &[]);
+        assert_eq!(m.nodes[0].at, [-500.0, 70.0]);
+        assert!(m.nodes.iter().zip(&s.nodes).skip(1).all(|(a, b)| a.at == b.at), "{name}");
+    }
+}
+
+/// A cycle in the frame, a node of no component, an edge to nothing: still laid out.
+#[test]
+fn any_graph_is_laid_out() {
+    let library = Described::new(&mr_parts::library());
+    let g = Graph::parse("node a = c\nnode b = c\nedge a.o -> b.i\nedge b.o -> a.i\nedge a.o -> a.j\nedge z.o -> a.k\noutput p = q.r\n").unwrap();
+    let s = scene(&g, &Layout::default(), &library, &[]);
+    assert_eq!((s.nodes.len(), s.lines.len()), (3, 3));
+    assert!(!near(&s.nodes[0], &s.nodes[1], 1.0) && s.nodes.iter().take(2).all(|n| !n.known));
+    assert_eq!(s.nodes[0].inputs.iter().map(|p| p.about.name.as_str()).collect::<Vec<_>>(), ["i", "j", "k"]);
+    assert!(scene(&Graph::default(), &Layout::default(), &library, &[]).nodes.is_empty());
+}
+
+#[test]
+fn reasons_land_on_the_nodes_and_edges_at_fault() {
+    let library = Described::new(&mr_parts::library());
+    let lib = mr_parts::library();
+    let mut seen = 0;
+    for path in shipped() {
+        let g = Document::open(&path).unwrap().0.graph().clone();
+        let (node, kept) = (&g.nodes[0].id, &g.edges[0]);
+        let other = g.edges.iter().find(|e| library.edge_type(&g, e) != library.edge_type(&g, kept)).unwrap();
+        let wrong = Edit::Rebind { edge: id(kept), to: EdgeId { from: other.from.clone(), to: kept.to.clone() } };
+        let mut broken: Vec<(Edit, Item)> = vec![
+            (wrong, Item::Edge(EdgeId { from: other.from.clone(), to: kept.to.clone() })),
+            (Edit::SetKernel { id: node.clone(), kernel: Some("nowhere".into()) }, Item::Node(node.clone())),
+            (Edit::SetComponent { id: node.clone(), component: "some_component".into() }, Item::Node(node.clone())),
+            (Edit::SetKnob { id: node.clone(), knob: "some_knob".into(), value: Some(1.0) }, Item::Node(node.clone())),
+            (Edit::SetEdgeKnob { edge: id(kept), knob: "some_knob".into(), value: Some(1.0) }, Item::Edge(id(kept))),
+            (Edit::SetInputType { name: g.inputs[0].name.clone(), ty: "SomeType".into() }, Item::Input(g.inputs[0].name.clone())),
+            (Edit::SetOutputFrom { name: g.outputs[0].0.clone(), from: end(node, "nothing") }, Item::Node(node.clone())),
+        ];
+        // The first edge whose input must be bound, taken out.
+        let needed = g.edges.iter().find(|e| {
+            let about = g.nodes.iter().find(|n| n.id == e.to.node).map(|n| library.node(&g, n));
+            let one = g.edges.iter().filter(|f| f.to == e.to).count() == 1;
+            one && about.is_some_and(|a| a.inputs.iter().any(|p| p.name == e.to.port && p.need == Need::Always))
+        });
+        broken.extend(needed.map(|e| (Edit::Unbind(id(e)), Item::Node(e.to.node.clone()))));
+        for (edit, at) in broken {
+            let broken = apply(&Content { header: String::new(), graph: g.clone() }, &edit).unwrap().graph;
+            let Err(reasons) = Program::compile(&broken, &lib) else { panic!("{}: {edit:?} compiles", path.display()) };
+            let s = scene(&broken, &Layout::default(), &library, &reasons);
+            assert_eq!(s.nowhere, Vec::<String>::new(), "{}: {edit:?}", path.display());
+            let node = s.nodes.iter().any(|n| n.item == at && n.faulty);
+            let edge = s.lines.iter().any(|l| l.item == at && !l.reasons.is_empty());
+            assert!(node || edge, "{}: {edit:?}: {reasons:?}", path.display());
+            // Every reason is written somewhere, whole.
+            for r in &reasons {
+                let said = |t: &String| t.ends_with(&r.reason);
+                let on_nodes = s.nodes.iter().flat_map(|n| n.reasons.iter().map(|s| &s.text).chain(n.knobs.iter().flat_map(|k| &k.refused)));
+                assert!(on_nodes.chain(s.lines.iter().flat_map(|l| &l.reasons)).any(said), "{r}");
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+}
+
+#[test]
+fn a_type_has_one_colour_and_types_have_different_ones() {
+    let library = Described::new(&mr_parts::library());
+    let mut types: Vec<String> = vec![];
+    for path in shipped() {
+        let g = Document::open(&path).unwrap().0.graph().clone();
+        types.extend(g.edges.iter().filter_map(|e| library.edge_type(&g, e)));
+    }
+    types.sort();
+    types.dedup();
+    let mut colours: Vec<_> = types.iter().map(|t| describe::colour(t)).collect();
+    colours.sort();
+    colours.dedup();
+    assert_eq!(colours.len(), types.len());
+}
+
+/// Clicks, typed text and keys as a window gives them.
+fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+#[test]
+fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
+    let ctx = egui::Context::default();
+    let steps = script::parse("hide inspector\nwait compiled\nzoom 1.5 node prim").unwrap();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
+    let t = Instant::now();
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, &ctx, time, events)
+    };
+    // Where a text is drawn, the value of the knob left of its name.
+    let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
+    let value = loop {
+        let texts = frame(&mut app, vec![]);
+        if let Some(name) = find(&texts, "tmax")
+            && app.editor.compiled()
+            && !app.editor.shown().unwrap().session.outputs().is_empty()
+            && app.editor.shown().unwrap().session.size().is_some()
+        {
+            break find(&texts, "1000").unwrap_or(name).center();
+        }
+    };
+    let words = |app: &App| app.editor.shown().unwrap().session.outputs()[0].words.clone();
+    let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+    let mut typed = |app: &mut App, text: &str, end: egui::Key| {
+        frame(app, vec![egui::Event::PointerMoved(value)]);
+        frame(app, vec![click(value, true)]);
+        frame(app, vec![click(value, false)]);
+        frame(app, vec![]);
+        frame(app, vec![egui::Event::Text(text.into())]);
+        frame(app, vec![key(end, true), key(end, false)]);
+        frame(app, vec![]);
+        frame(app, vec![])
+    };
+    let text = |app: &App| app.editor.shown().unwrap().doc.text();
+    let before = words(&app);
+    let was = text(&app);
+    // Cancelled, nothing is set.
+    typed(&mut app, "3", egui::Key::Escape);
+    assert_eq!(text(&app), was);
+    // No number: shown refused, nothing is set.
+    let texts = typed(&mut app, "far", egui::Key::Enter);
+    assert!(texts.iter().any(|t| t.0 == "`far` is not a number"), "{texts:?}");
+    assert_eq!(text(&app), was);
+    // Set: in the graph's text, in the running frame, by the same program.
+    typed(&mut app, "1", egui::Key::Enter);
+    assert!(text(&app).contains("node prim = primary tmax=1\n"), "{}", text(&app));
+    while words(&app) == before {
+        app.logic(&ctx);
+        std::thread::sleep(Duration::from_millis(1));
+        assert!(t.elapsed() < Duration::from_secs(120));
+    }
+    assert_eq!(app.editor.shown().unwrap().session.counts().0, 1);
+    // One the program refuses: red on its node, the reason under its row, the graph as typed.
+    app.editor.push(Command::parse("knob prim some_knob 3").unwrap());
+    let texts = loop {
+        app.logic(&ctx);
+        if app.editor.compiled() && !app.editor.shown().unwrap().session.reasons().is_empty() {
+            break typed(&mut app, "1", egui::Key::Escape);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        assert!(t.elapsed() < Duration::from_secs(120));
+    };
+    assert!(texts.iter().any(|t| t.0 == "`primary` has no knob `some_knob`"), "{texts:?}");
+    assert!(text(&app).contains("some_knob=3"));
+}
+
+#[test]
+fn the_canvas_selects_moves_and_removes() {
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let run = |app: &mut App, lines: &[&str]| -> Vec<String> {
+        lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
+        app.editor.frame()
+    };
+    assert!(run(&mut app, &["pick node prim", "pick-also edge cam.camera prim.camera", "pick-also node walk", "pick-also node walk"]).is_empty());
+    let prim = Item::Node("prim".into());
+    let open = |app: &App| app.editor.shown().unwrap().selected.clone();
+    assert_eq!(open(&app).len(), 2);
+    // Moved and folded, renamed with its arrangement, tidied.
+    assert!(run(&mut app, &["move node prim 10 -20", "fold node prim on", "rename-node prim first"]).is_empty());
+    let first = Item::Node("first".into());
+    assert!(open(&app).contains(&first));
+    let layout = |app: &App| app.editor.shown().unwrap().doc.layout.clone();
+    assert!(layout(&app).moved.contains(&(first.clone(), [10.0, -20.0])) && layout(&app).folded.contains(&first));
+    assert!(run(&mut app, &["tidy", "undo"]).is_empty());
+    assert!(layout(&app).moved.is_empty() && layout(&app).folded.contains(&prim));
+    // Removed as one edit.
+    let text = app.editor.shown().unwrap().doc.text();
+    assert!(run(&mut app, &["pick node prim", "pick-also edge cam.camera prim.camera", "delete"]).is_empty());
+    let g = app.editor.shown().unwrap().doc.graph().clone();
+    assert!(!g.nodes.iter().any(|n| n.id == "prim") && !g.edges.iter().any(|e| e.to.node == "prim"));
+    assert!(open(&app).is_empty());
+    assert!(run(&mut app, &["undo"]).is_empty());
+    assert_eq!(app.editor.shown().unwrap().doc.text(), text);
+    // Refused: what the graph has not.
+    assert_eq!(run(&mut app, &["pick node nothing", "move node nothing 1 1", "delete"]).len(), 3);
 }

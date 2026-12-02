@@ -1,0 +1,11 @@
+# The spine with its world streamed, its storage selected, then the asynchronous edge.
+open graphs/spine-async.graph
+wait compiled
+wait 1 s
+pick node store
+wait 10
+shot target/editor/c-spine-async-node.png
+pick edge world.value store.changes
+wait 10
+shot target/editor/c-spine-async-edge.png
+quit

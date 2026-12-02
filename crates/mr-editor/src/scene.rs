@@ -1,0 +1,478 @@
+//! A graph's canvas as boxes and wires: what is in each, how large, where. No UI: what draws
+//! it gives how large text comes out.
+use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, graph::End};
+
+use crate::{
+    describe::{self, Described, FieldAbout, Place, PortAbout},
+    doc::{EdgeId, Item, Layout, Timing},
+    layout::{self, Boxed, Laid, Side, Way, Wire},
+};
+
+/// The size `text` takes at a font size, wrapped at a width.
+pub type Measure<'a> = dyn FnMut(&str, f32, f32) -> [f32; 2] + 'a;
+
+/// The font sizes: a node's id, everything else, a chip.
+pub const TITLE: f32 = 14.5;
+pub const BODY: f32 = 12.5;
+pub const CHIP: f32 = 11.0;
+
+pub const PAD: f32 = 8.5;
+pub const HEAD: f32 = 39.0;
+pub const ROW: f32 = 17.5;
+/// A knob's row: its height, its mark's and its value's widths.
+pub const KNOB: f32 = 21.0;
+pub const MARK: f32 = 5.0;
+pub const VALUE: f32 = 64.0;
+/// A row of an input node's field.
+pub const FIELD: f32 = 16.0;
+const LEAST: f32 = 104.0;
+/// What says a fault is this wide at least.
+const FAULT: f32 = 215.0;
+
+/// What an input port lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lack {
+    Nothing,
+    /// A connection it needs.
+    Needed,
+    /// One it may go without.
+    Optional,
+    /// One to it or another of its group.
+    OneOf,
+}
+
+/// A port drawn, `y` below its box's top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Port {
+    pub about: PortAbout,
+    pub y: f32,
+    pub lack: Lack,
+}
+
+/// Text in a box: its top and height.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub text: String,
+    pub y: f32,
+    pub height: f32,
+}
+
+/// A knob's row in a box.
+#[derive(Clone, Debug)]
+pub struct Knob {
+    pub name: String,
+    pub value: f64,
+    /// `None`: the component declares no such knob.
+    pub decl: Option<KnobDecl>,
+    /// Whether the graph gives it.
+    pub given: bool,
+    pub y: f32,
+    /// The reasons naming it.
+    pub refused: Vec<String>,
+}
+
+/// A node, input node or output node drawn.
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub item: Item,
+    /// Its id; its component, or its type.
+    pub title: String,
+    pub subtitle: String,
+    /// What its component or type declares of itself.
+    pub doc: String,
+    /// Chips of its header: the kernel, the API and devices, others.
+    pub kernel: Option<String>,
+    pub chips: Vec<String>,
+    /// Whether the library has its component.
+    pub known: bool,
+    pub rebuilding: bool,
+    pub reasons: Vec<Said>,
+    pub failures: Vec<Said>,
+    /// Whether a reason names it or its knobs.
+    pub faulty: bool,
+    pub inputs: Vec<Port>,
+    pub outputs: Vec<Port>,
+    /// Where its fold is clicked, if it has one, and what is folded.
+    pub fold: Option<(f32, String)>,
+    pub folded: bool,
+    pub knobs: Vec<Knob>,
+    pub fields: Vec<(FieldAbout, f32)>,
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+}
+
+/// An edge, or what an output node shows.
+#[derive(Clone, Debug)]
+pub struct Line {
+    /// An edge, or the output node.
+    pub item: Item,
+    pub ty: Option<String>,
+    pub timing: Timing,
+    /// The boxes it joins.
+    pub ends: (usize, usize),
+    /// The user's mark, its gates and the name it is observed under.
+    pub marks: Vec<String>,
+    /// How it came out in the running program.
+    pub how: Option<EdgeShown>,
+    pub reasons: Vec<String>,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub way: Way,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    pub nodes: Vec<Node>,
+    pub lines: Vec<Line>,
+    /// The kernels: name, devices, reasons naming them.
+    pub kernels: Vec<(String, Vec<String>, Vec<String>)>,
+    /// The reasons and failures that belong to nothing drawn.
+    pub nowhere: Vec<String>,
+}
+
+/// What a scene is of.
+pub struct Shown<'a> {
+    pub graph: &'a Graph,
+    pub layout: &'a Layout,
+    pub library: &'a Described,
+    pub reasons: &'a [Invalid],
+    pub failure: Option<&'a Failure>,
+    /// How the running program's edges came out.
+    pub edges: &'a [EdgeShown],
+    pub rebuilding: &'a [String],
+}
+
+impl Shown<'_> {
+    /// The lines of the reasons at `item`, the port named first.
+    fn at(&self, item: &Item) -> Vec<String> {
+        let here = |at: &str| describe::places(self.graph, at).into_iter().find_map(|p| match p {
+            Place::Item(i, port) if i == *item => Some(port),
+            _ => None,
+        });
+        let said = |r: &Invalid| here(&r.at).map(|port| port.map_or(r.reason.clone(), |p| format!("{p}: {}", r.reason)));
+        self.reasons.iter().filter_map(said).collect()
+    }
+
+    fn failed(&self, item: &Item) -> Vec<String> {
+        let here = |f: &&Failure| describe::places(self.graph, &f.at).iter().any(|p| matches!(p, Place::Item(i, _) if i == item));
+        self.failure.iter().filter(|f| here(f)).map(|f| format!("failed at {}: {}", f.at, f.reason)).collect()
+    }
+
+    /// The ports of one side, from `y` down.
+    fn ports(&self, node: &str, list: &[PortAbout], inputs: bool, y: f32) -> Vec<Port> {
+        let bound = |p: &PortAbout| describe::bound(self.graph, node, &p.name);
+        let lack = |p: &PortAbout| match p.need {
+            _ if !inputs || bound(p) => Lack::Nothing,
+            Need::Always => Lack::Needed,
+            Need::Optional => Lack::Optional,
+            Need::OneOf(_) if list.iter().any(|q| q.need == p.need && bound(q)) => Lack::Optional,
+            Need::OneOf(_) => Lack::OneOf,
+        };
+        list.iter().enumerate().map(|(i, p)| Port { about: p.clone(), y: y + ROW * (i as f32 + 0.5), lack: lack(p) }).collect()
+    }
+}
+
+/// A node's chips beside its kernel.
+fn chips(n: &mr_core::graph::NodeSpec, reference: bool) -> Vec<String> {
+    let on = (!n.on.is_empty()).then(|| format!("on {}", n.on.join(",")));
+    n.api.clone().into_iter().chain(on).chain(reference.then(|| "reference".to_string())).collect()
+}
+
+/// `texts` under each other from `y` down, and where they end.
+fn said(texts: Vec<String>, width: f32, mut y: f32, measure: &mut Measure) -> (Vec<Said>, f32) {
+    let mut out = vec![];
+    for text in texts {
+        let height = measure(&text, BODY, width)[1] + 3.0;
+        out.push(Said { text, y, height });
+        y += height;
+    }
+    (out, y)
+}
+
+impl Scene {
+    pub fn of(shown: &Shown, measure: &mut Measure) -> Scene {
+        let g = shown.graph;
+        let mut nodes = vec![];
+        for i in &g.inputs {
+            let item = Item::Input(i.name.clone());
+            let fields = shown.library.fields(i);
+            let port = PortAbout { name: String::new(), ty: Some(i.ty.clone()), need: Need::Optional, asynchronous: false, declared: true, notes: vec![] };
+            nodes.push(boxed(shown, item, &i.name, &i.ty, Contents { outputs: vec![port], fields, ..Contents::default() }, measure));
+        }
+        for n in &g.nodes {
+            let about = shown.library.node(g, n);
+            let declared = about.component.as_ref().map_or(&[][..], |c| &c.knobs);
+            let set = |name: &str| n.knobs.iter().rev().find(|k| k.0 == name).map(|k| k.1);
+            let mut knobs: Vec<Knob> = declared
+                .iter()
+                .map(|k| Knob { name: k.name.into(), value: set(k.name).unwrap_or(k.default), decl: Some(k.clone()), given: set(k.name).is_some(), y: 0.0, refused: vec![] })
+                .collect();
+            for (name, value) in &n.knobs {
+                if !knobs.iter().any(|k| k.name == *name) {
+                    knobs.push(Knob { name: name.clone(), value: *value, decl: None, given: true, y: 0.0, refused: vec![] });
+                }
+            }
+            let contents = Contents {
+                doc: about.component.as_ref().map_or("the library has no such component", |c| c.doc).to_string(),
+                kernel: n.kernel.clone(),
+                chips: chips(n, about.component.as_ref().is_some_and(|c| c.reference)),
+                known: about.component.is_some(),
+                inputs: about.inputs,
+                outputs: about.outputs,
+                knobs,
+                fields: vec![],
+            };
+            nodes.push(boxed(shown, Item::Node(n.id.clone()), &n.id, &n.component, contents, measure));
+        }
+        for (name, end) in &g.outputs {
+            let ty = shown.library.carried(g, end, true);
+            let port = PortAbout { name: String::new(), ty: ty.clone(), need: Need::Always, asynchronous: false, declared: true, notes: vec![] };
+            let contents = Contents { inputs: vec![port], ..Contents::default() };
+            nodes.push(boxed(shown, Item::Output(name.clone()), name, ty.as_deref().unwrap_or(""), contents, measure));
+        }
+        let mut scene = Scene { nodes, ..Scene::default() };
+        scene.wire(shown);
+        scene.arrange(shown.layout);
+        for (name, on) in &g.kernels {
+            let here = |at: &str| describe::places(g, at).contains(&Place::Kernel(name.clone()));
+            let reasons = shown.reasons.iter().filter(|r| here(&r.at)).map(|r| r.reason.clone()).collect();
+            scene.kernels.push((name.clone(), on.clone(), reasons));
+        }
+        let drawn = |at: &str| describe::places(g, at).iter().any(|p| match p {
+            Place::Kernel(_) => true,
+            Place::Item(i, _) => scene.nodes.iter().any(|n| n.item == *i) || scene.lines.iter().any(|l| l.item == *i),
+        });
+        let nowhere = shown.reasons.iter().filter(|r| !drawn(&r.at)).map(Invalid::to_string);
+        scene.nowhere = nowhere.chain(shown.failure.iter().filter(|f| !drawn(&f.at)).map(|f| f.to_string())).collect();
+        scene
+    }
+
+    /// The box `end` is at and how far below its top its port is.
+    fn port(&self, end: &End, output: bool) -> Option<(usize, f32)> {
+        let at = self.nodes.iter().position(|n| match &n.item {
+            Item::Node(id) => *id == end.node,
+            Item::Input(name) => output && *name == end.node,
+            _ => false,
+        })?;
+        let n = &self.nodes[at];
+        let ports = if output { &n.outputs } else { &n.inputs };
+        let port = ports.iter().find(|p| matches!(n.item, Item::Input(_)) || p.about.name == end.port)?;
+        Some((at, port.y))
+    }
+
+    /// Joins the boxes by the graph's edges and what its output nodes show.
+    fn wire(&mut self, shown: &Shown) {
+        let g = shown.graph;
+        let mut wires = vec![];
+        for e in &g.edges {
+            let (Some(from), Some(to)) = (self.port(&e.from, true), self.port(&e.to, false)) else { continue };
+            let item = Item::Edge(EdgeId::of(e));
+            let name = EdgeId::of(e).to_string();
+            let mut marks: Vec<String> = e.fuse.map(|f| if f { "fuse" } else { "apart" }.to_string()).into_iter().collect();
+            if !e.gates.is_empty() {
+                marks.push(format!("⛩ {}", e.gates.len()));
+            }
+            marks.extend(e.observe.iter().map(|n| format!("👁 {n}")));
+            let (reasons, timing) = (shown.at(&item), Timing::of(e));
+            let how = shown.edges.iter().find(|s| s.edge == name).cloned();
+            let ty = shown.library.edge_type(g, e);
+            wires.push(Wire { from, to, ahead: timing == Timing::InFrame });
+            let none = Way::Across(vec![]);
+            self.lines.push(Line { item, ty, timing, ends: (from.0, to.0), marks, how, reasons, start: [0.0; 2], end: [0.0; 2], way: none });
+        }
+        for (name, end) in &g.outputs {
+            let item = Item::Output(name.clone());
+            let Some(from) = self.port(end, true) else { continue };
+            let Some(to) = self.nodes.iter().position(|n| n.item == item) else { continue };
+            let ty = shown.library.carried(g, end, true);
+            wires.push(Wire { from, to: (to, self.nodes[to].inputs[0].y), ahead: true });
+            let none = Way::Across(vec![]);
+            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: None, reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: none });
+        }
+        let boxes: Vec<Boxed> = self.nodes.iter().map(|n| Boxed { side: n.side(), size: n.size }).collect();
+        let Laid { at, ways, .. } = layout::lay(&boxes, &wires);
+        for (n, at) in self.nodes.iter_mut().zip(at) {
+            n.at = at;
+        }
+        for ((line, way), w) in self.lines.iter_mut().zip(ways).zip(wires) {
+            let (a, b) = (&self.nodes[w.from.0], &self.nodes[w.to.0]);
+            line.start = [a.at[0] + a.size[0], a.at[1] + w.from.1];
+            line.end = [b.at[0], b.at[1] + w.to.1];
+            line.way = way;
+        }
+    }
+
+    /// Puts the boxes moved by hand where they were put, their wires with them.
+    fn arrange(&mut self, layout: &Layout) {
+        let shift: Vec<Option<[f32; 2]>> = self
+            .nodes
+            .iter()
+            .map(|n| layout.moved.iter().find(|m| m.0 == n.item).map(|m| [m.1[0] - n.at[0], m.1[1] - n.at[1]]))
+            .collect();
+        for (n, s) in self.nodes.iter_mut().zip(&shift) {
+            s.iter().for_each(|s| n.at = [n.at[0] + s[0], n.at[1] + s[1]]);
+        }
+        for l in &mut self.lines {
+            let (a, b) = l.ends;
+            if shift[a].is_none() && shift[b].is_none() {
+                continue;
+            }
+            let by = |p: [f32; 2], s: Option<[f32; 2]>| s.map_or(p, |s| [p[0] + s[0], p[1] + s[1]]);
+            (l.start, l.end) = (by(l.start, shift[a]), by(l.end, shift[b]));
+            let bottom = |n: &Node| n.at[1] + n.size[1];
+            l.way = layout::direct(l.start, l.end, bottom(&self.nodes[a]).max(bottom(&self.nodes[b])));
+        }
+    }
+
+    /// The corners of everything.
+    pub fn extent(&self) -> Option<[[f32; 2]; 2]> {
+        let mut all = self.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]);
+        let first = all.next()?;
+        let mut out = all.fold(first, |a, b| [[a[0][0].min(b[0][0]), a[0][1].min(b[0][1])], [a[1][0].max(b[1][0]), a[1][1].max(b[1][1])]]);
+        for l in &self.lines {
+            if let Way::Around { lane, .. } = l.way {
+                out[1][1] = out[1][1].max(lane);
+            }
+        }
+        Some(out)
+    }
+
+    /// The middle of an item.
+    pub fn middle(&self, item: &Item) -> Option<[f32; 2]> {
+        let node = self.nodes.iter().find(|n| n.item == *item).map(|n| [n.at[0] + n.size[0] / 2.0, n.at[1] + n.size[1] / 2.0]);
+        node.or_else(|| self.lines.iter().find(|l| l.item == *item).map(|l| [(l.start[0] + l.end[0]) / 2.0, (l.start[1] + l.end[1]) / 2.0]))
+    }
+}
+
+impl Node {
+    pub fn side(&self) -> Side {
+        match self.item {
+            Item::Input(_) => Side::Left,
+            Item::Output(_) => Side::Right,
+            _ => Side::Middle,
+        }
+    }
+}
+
+/// What is in a box.
+struct Contents {
+    doc: String,
+    kernel: Option<String>,
+    chips: Vec<String>,
+    known: bool,
+    inputs: Vec<PortAbout>,
+    outputs: Vec<PortAbout>,
+    knobs: Vec<Knob>,
+    fields: Vec<FieldAbout>,
+}
+
+impl Default for Contents {
+    fn default() -> Contents {
+        Contents { doc: String::new(), kernel: None, chips: vec![], known: true, inputs: vec![], outputs: vec![], knobs: vec![], fields: vec![] }
+    }
+}
+
+/// How a number is written.
+pub fn number(v: f64) -> String {
+    format!("{v}")
+}
+
+/// A box with `contents`, sized to them.
+fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Contents, measure: &mut Measure) -> Node {
+    let Contents { doc, kernel, chips, known, inputs, outputs, mut knobs, fields } = contents;
+    let rebuilding = matches!(&item, Item::Node(id) if shown.rebuilding.contains(id));
+    let folded = shown.layout.folded.contains(&item);
+    let mut reasons = shown.at(&item);
+    let failures = shown.failed(&item);
+    let faulty = !reasons.is_empty();
+    // A reason naming a knob belongs to its row.
+    if !folded {
+        for k in &mut knobs {
+            let mine = format!("`{}`", k.name);
+            let (of_it, others): (Vec<_>, Vec<_>) = reasons.into_iter().partition(|r| r.contains("knob") && r.contains(&mine));
+            (k.refused, reasons) = (of_it, others);
+        }
+    }
+    let mut wide = |text: &str, size: f32| measure(text, size, f32::INFINITY)[0];
+    let chip_room: f32 = kernel.iter().chain(&chips).map(|c| wide(c, CHIP) + 13.0).sum();
+    let mut width = wide(title, TITLE) + chip_room + if faulty { 17.0 } else { 0.0 } + if rebuilding { 72.0 } else { 0.0 };
+    width = width.max(wide(subtitle, BODY));
+    for i in 0..inputs.len().max(outputs.len()) {
+        let name = |list: &[PortAbout], wide: &mut dyn FnMut(&str, f32) -> f32| list.get(i).map_or(0.0, |p| wide(&p.name, BODY));
+        let both = name(&inputs, &mut wide) + name(&outputs, &mut wide);
+        let apart = if i < inputs.len() && i < outputs.len() { 18.0 } else { 0.0 };
+        width = width.max(both + apart + 4.0);
+    }
+    if !folded {
+        for k in &knobs {
+            width = width.max(MARK + VALUE + 7.0 + wide(&k.name, BODY));
+        }
+        for f in &fields {
+            width = width.max(wide(&f.name, BODY) + 14.0 + wide(&number(f.value), BODY));
+        }
+    }
+    let faults = faulty || !failures.is_empty();
+    let width = (width + 2.0 * PAD).max(if faults { FAULT } else { LEAST }).ceil();
+    let room = width - 2.0 * PAD;
+    let (failures, y) = said(failures, room, HEAD, measure);
+    let (reasons, mut y) = said(reasons, room, y, measure);
+    // An input's one output is on its header, an output's input too.
+    let margin = !matches!(item, Item::Node(_));
+    let ports_y = if margin { HEAD / 2.0 - ROW / 2.0 } else { y };
+    let name = match &item {
+        Item::Node(n) | Item::Input(n) | Item::Output(n) => n.clone(),
+        Item::Edge(_) => String::new(),
+    };
+    let (inputs, outputs) = match &item {
+        // What an output node shows is bound by itself.
+        Item::Output(_) => (shown.ports(&name, &inputs, false, ports_y), vec![]),
+        _ => (shown.ports(&name, &inputs, true, ports_y), shown.ports(&name, &outputs, false, ports_y)),
+    };
+    if !margin {
+        y += ROW * inputs.len().max(outputs.len()) as f32;
+    }
+    let mut fold = None;
+    if !knobs.is_empty() || !fields.is_empty() {
+        let (n, what) = if knobs.is_empty() { (fields.len(), "fields") } else { (knobs.len(), "knobs") };
+        fold = Some((y, format!("{n} {}", if n == 1 { what.trim_end_matches('s') } else { what })));
+        y += ROW;
+    }
+    let mut rows = vec![];
+    if folded {
+        knobs.clear();
+    } else {
+        for k in &mut knobs {
+            k.y = y;
+            y += KNOB;
+            for r in &k.refused {
+                y += measure(r, BODY, room - MARK)[1] + 3.0;
+            }
+        }
+        for f in fields {
+            rows.push((f, y));
+            y += FIELD;
+        }
+    }
+    let size = [width, (y + 5.0).ceil()];
+    Node {
+        item,
+        title: title.into(),
+        subtitle: subtitle.into(),
+        doc,
+        kernel,
+        chips,
+        known,
+        rebuilding,
+        reasons,
+        failures,
+        faulty,
+        inputs,
+        outputs,
+        fold,
+        folded,
+        knobs,
+        fields: rows,
+        at: [0.0; 2],
+        size,
+    }
+}

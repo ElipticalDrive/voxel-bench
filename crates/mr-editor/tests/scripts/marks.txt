@@ -1,0 +1,13 @@
+# Gates, a fusion mark, an observed edge and a late one.
+open graphs/spine.graph
+wait compiled
+fusion prim.hits shade.hits apart
+observe prim.hits shade.hits seen
+add-gate prim.hits shade.hits
+timing view.value cam.view late
+fold input lighting on
+pick edge prim.hits shade.hits
+wait compiled
+wait 1 s
+shot target/editor/f-marks.png
+quit

@@ -4,7 +4,10 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use egui::{Color32, Panel};
 
+pub mod canvas;
+mod inspector;
 mod keys;
+pub mod knobs;
 mod log;
 mod status;
 mod text;
@@ -22,6 +25,8 @@ use crate::{
 #[derive(Default)]
 pub struct Ui {
     toolbar: toolbar::Toolbar,
+    canvas: canvas::Canvas,
+    inspector: inspector::Inspector,
     /// The text being edited, per open graph.
     texts: HashMap<u64, text::Text>,
     /// The tiles' pictures, by graph and output.
@@ -98,25 +103,44 @@ impl Ui {
         if !self.fullscreen {
             Panel::top("toolbar").show(ui, |ui| self.toolbar.draw(editor, ui));
             let shows = |p| editor.panes.contains(&p);
-            let (text, log, view) = (shows(Pane::Text), shows(Pane::Log), shows(Pane::View));
+            let (graph, view, inspector, text, log) = (shows(Pane::Graph), shows(Pane::View), shows(Pane::Inspector), shows(Pane::Text), shows(Pane::Log));
+            self.flying &= view;
             if log {
                 Panel::bottom("log").resizable(true).default_size(130.0).show(ui, |ui| log::draw(editor, ui));
             }
-            if text && view {
-                Panel::left("text").resizable(true).default_size(470.0).show(ui, |ui| self.text(editor, ui));
+            let width = ui.available_width();
+            if text && (graph || view || inspector) {
+                Panel::left("text").resizable(true).default_size(0.28 * width).show(ui, |ui| self.text(editor, ui));
             } else if text {
                 egui::CentralPanel::default().show(ui, |ui| self.text(editor, ui));
             }
-            if view || !text {
-                egui::CentralPanel::no_frame().show(ui, |ui| match view {
-                    true => self.view(editor, ui),
-                    false => self.flying = false,
-                });
+            // The view and the inspector under it are at the right of the canvas, if it is shown.
+            if graph && (view || inspector) {
+                Panel::right("right").resizable(true).frame(egui::Frame::NONE).default_size(0.4 * width).size_range(120.0..=0.85 * width).show(ui, |ui| self.right(editor, ui, view, inspector));
+            } else if view || inspector {
+                egui::CentralPanel::no_frame().show(ui, |ui| self.right(editor, ui, view, inspector));
+            }
+            if graph {
+                let frame = egui::Frame::NONE.fill(ui.visuals().panel_fill);
+                egui::CentralPanel::no_frame().frame(frame).show(ui, |ui| self.canvas.draw(editor, ui));
             }
         } else {
             egui::CentralPanel::no_frame().show(ui, |ui| self.view(editor, ui));
         }
         ask(editor, &ctx);
+    }
+
+    /// The view, the inspector under it.
+    fn right(&mut self, editor: &mut Editor, ui: &mut egui::Ui, view: bool, inspector: bool) {
+        if inspector && view {
+            let high = ui.available_height();
+            Panel::bottom("inspector").resizable(true).default_size(0.42 * high).size_range(60.0..=0.85 * high).show(ui, |ui| self.inspector.draw(editor, ui));
+        } else if inspector {
+            egui::CentralPanel::default().show(ui, |ui| self.inspector.draw(editor, ui));
+        }
+        if view {
+            egui::CentralPanel::no_frame().show(ui, |ui| self.view(editor, ui));
+        }
     }
 
     /// The shown graph's state, the reasons it does not compile, its text.

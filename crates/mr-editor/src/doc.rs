@@ -58,6 +58,82 @@ pub struct EdgeId {
     pub to: End,
 }
 
+impl EdgeId {
+    pub fn of(e: &EdgeSpec) -> EdgeId {
+        EdgeId { from: e.from.clone(), to: e.to.clone() }
+    }
+}
+
+impl std::fmt::Display for EdgeId {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} -> {}", self.from, self.to)
+    }
+}
+
+/// Something of a graph that can be pointed at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    Node(String),
+    Input(String),
+    Output(String),
+    Edge(EdgeId),
+}
+
+impl Item {
+    /// Whether `g` has it.
+    pub fn is_in(&self, g: &Graph) -> bool {
+        match self {
+            Item::Node(id) => g.nodes.iter().any(|n| n.id == *id),
+            Item::Input(name) => g.inputs.iter().any(|i| i.name == *name),
+            Item::Output(name) => g.outputs.iter().any(|o| o.0 == *name),
+            Item::Edge(id) => g.edges.iter().any(|e| EdgeId::of(e) == *id),
+        }
+    }
+
+    /// The edit taking it out.
+    pub fn removed(&self) -> Edit {
+        match self.clone() {
+            Item::Node(id) => Edit::RemoveNode { id },
+            Item::Input(name) => Edit::RemoveInput { name },
+            Item::Output(name) => Edit::RemoveOutput { name },
+            Item::Edge(id) => Edit::Unbind(id),
+        }
+    }
+}
+
+/// How a graph's canvas is arranged, beside what its file holds (no edit, not undone).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    /// The places of the nodes moved by hand (top left corners).
+    pub moved: Vec<(Item, [f32; 2])>,
+    /// The nodes whose knobs or fields are folded away.
+    pub folded: Vec<Item>,
+}
+
+impl Layout {
+    pub fn place(&mut self, item: Item, at: [f32; 2]) {
+        self.moved.retain(|m| m.0 != item);
+        self.moved.push((item, at));
+    }
+
+    pub fn fold(&mut self, item: Item, on: bool) {
+        self.folded.retain(|f| *f != item);
+        if on {
+            self.folded.push(item);
+        }
+    }
+
+    /// `to` is arranged as `from` is, which keeps its place (the renaming may be undone).
+    fn renamed(&mut self, from: &Item, to: &Item) {
+        if let Some((_, at)) = self.moved.iter().find(|m| m.0 == *from) {
+            self.place(to.clone(), *at);
+        }
+        if self.folded.contains(from) {
+            self.fold(to.clone(), true);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timing {
     InFrame,
@@ -135,6 +211,19 @@ pub enum Edit {
     Replace(String),
     /// Several in order, as one.
     Several(Vec<Edit>),
+}
+
+impl Edit {
+    /// What it renames: from, to.
+    pub fn renames(&self) -> Option<(Item, Item)> {
+        let (item, from, to): (fn(String) -> Item, _, _) = match self {
+            Edit::RenameNode { id, to } => (Item::Node, id, to),
+            Edit::RenameInput { name, to } => (Item::Input, name, to),
+            Edit::RenameOutput { name, to } => (Item::Output, name, to),
+            _ => return None,
+        };
+        Some((item(from.clone()), item(to.clone())))
+    }
 }
 
 /// `list`'s first entry `is` finds, or that there is no `what`.
@@ -400,6 +489,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
 pub struct Document {
     /// Its file; `None`: not saved yet.
     pub path: Option<PathBuf>,
+    pub layout: Layout,
     content: Content,
     /// Its text as the file has it (`None`: no file).
     saved: Option<String>,
@@ -460,6 +550,9 @@ impl Document {
             self.undo.push(std::mem::replace(&mut self.content, to));
             self.redo.clear();
             self.version += 1;
+        }
+        if let Some((from, to)) = edit.renames() {
+            self.layout.renamed(&from, &to);
         }
         Ok(())
     }

@@ -1,0 +1,13 @@
+# Zoomed in on one node with its knobs, one of them set.
+open graphs/columns.graph
+wait compiled
+knob march tilt 1
+wait compiled
+pick node march
+zoom 2 node march
+wait 1 s
+shot target/editor/e-zoomed.png
+zoom 0.5
+wait 10
+shot target/editor/e-zoomed-out.png
+quit

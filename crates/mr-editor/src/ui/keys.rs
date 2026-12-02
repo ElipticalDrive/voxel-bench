@@ -27,6 +27,9 @@ pub fn shortcuts(editor: &mut Editor, ctx: &egui::Context, flying: bool) {
     }
     // A text being edited has its own undo.
     if !typing {
+        if !flying && editor.shown().is_some_and(|o| !o.selected.is_empty()) && pressed(Modifiers::NONE, Key::Delete) {
+            editor.push(Command::Delete);
+        }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
             editor.push(Command::Redo);
         } else if pressed(Modifiers::COMMAND, Key::Z) {

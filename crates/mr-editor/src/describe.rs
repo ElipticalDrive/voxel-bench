@@ -1,7 +1,263 @@
-//! What the library declares, as the editor needs it.
-use mr_core::Library;
+//! What the library declares, as the editor needs it: from declarations only.
+use std::{any::TypeId, collections::HashMap};
+
+use mr_core::{
+    Component, Graph, KnobDecl, Library, Meaning, Need, Number, Port,
+    graph::{EdgeSpec, End, InputSpec, NodeSpec},
+    input, meta,
+};
+
+use crate::doc::{EdgeId, Item, Timing};
 
 /// The declared default of knob `knob` of `component`; `None`: it declares none of that name.
 pub fn knob_default(lib: &Library, component: &str, knob: &str) -> Option<f64> {
     lib.component(component)?.knobs.iter().find(|k| k.name == knob).map(|k| k.default)
+}
+
+/// A port, as its component declares it (or only as an edge names it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortAbout {
+    pub name: String,
+    /// Its type's name; `None`: not declared, no edge at it tells.
+    pub ty: Option<String>,
+    pub need: Need,
+    /// Whether it takes an asynchronous edge.
+    pub asynchronous: bool,
+    /// Whether its component declares it.
+    pub declared: bool,
+    /// What else its declaration says, a line each.
+    pub notes: Vec<String>,
+}
+
+/// A component.
+#[derive(Clone)]
+pub struct About {
+    pub doc: &'static str,
+    pub inputs: Vec<PortAbout>,
+    pub outputs: Vec<PortAbout>,
+    pub knobs: Vec<KnobDecl>,
+    /// Its node type's name and doc, if one is declared for its ports.
+    pub node_type: Option<(&'static str, &'static str)>,
+    /// What it is within its node type: (field, value).
+    pub meta: &'static [(&'static str, &'static str)],
+    /// Whether it is a reference of its type.
+    pub reference: bool,
+}
+
+/// A node of a graph: its component's declaration, and the ports its edges name that it has
+/// not.
+#[derive(Clone)]
+pub struct NodeAbout {
+    /// `None`: the library has no such component.
+    pub component: Option<About>,
+    pub inputs: Vec<PortAbout>,
+    pub outputs: Vec<PortAbout>,
+}
+
+/// A field of an input node's value, as the graph gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldAbout {
+    pub name: String,
+    pub value: f64,
+    /// Whether the graph's text gives it.
+    pub given: bool,
+}
+
+/// Where a reason or a failure belongs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    /// A node or edge, and the port of it, if one is named.
+    Item(Item, Option<String>),
+    Kernel(String),
+}
+
+/// The library described.
+pub struct Described {
+    components: HashMap<&'static str, About>,
+    /// The stored types, by name.
+    types: Vec<(String, Port)>,
+}
+
+/// A port of a component; `name`: its type's.
+fn port(p: &Port, name: String) -> PortAbout {
+    let mut notes = vec![];
+    match p.need {
+        Need::Always => {}
+        Need::Optional => notes.push("may be left unconnected".into()),
+        Need::OneOf(group) => notes.push(format!("one of the group `{group}` must be connected")),
+    }
+    if p.asynchronous {
+        notes.push("takes an async edge".into());
+    }
+    if let Some(f) = &p.only_with {
+        notes.push(format!("exists only with `{}`", f.name));
+    }
+    if !p.offers.is_empty() {
+        notes.push(format!("offers {}", p.offers.join(", ")));
+    }
+    if !p.uses.is_empty() {
+        notes.push(format!("uses {}", p.uses.iter().map(|u| u.0).collect::<Vec<_>>().join(", ")));
+    }
+    if !p.carries.is_empty() {
+        notes.push(format!("carries the features of {}", p.carries.join(", ")));
+    }
+    if !p.reads.is_empty() {
+        notes.push(format!("reads the parts {}", p.reads.iter().map(|r| r.0).collect::<Vec<_>>().join(", ")));
+    }
+    if p.stored.is_none() {
+        notes.push("an open value: functions, not stored".into());
+    }
+    PortAbout { name: p.name.into(), ty: Some(name), need: p.need, asynchronous: p.asynchronous, declared: true, notes }
+}
+
+/// The name of a type of open functions as it is read: `Arc<dyn Trait>`.
+fn readable(name: &str) -> String {
+    name.replace("<dyn", "<dyn ").replace("+Send", "").replace("+Sync", "")
+}
+
+impl Described {
+    pub fn new(lib: &Library) -> Described {
+        let types = input::stored_types(lib);
+        let mut names: HashMap<TypeId, String> = types.iter().map(|(n, p)| (p.ty, n.clone())).collect();
+        let mut about = |c: Component| {
+            let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| readable(&input::type_name(lib, p))).clone())).collect();
+            About {
+                doc: c.doc,
+                inputs: all(&c.inputs),
+                outputs: all(&c.outputs),
+                node_type: meta::type_of(lib, &c).map(|(n, t)| (n, t.doc)),
+                meta: c.meta,
+                reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
+                knobs: c.knobs,
+            }
+        };
+        Described { components: lib.components.iter().map(|(n, make)| (*n, about(make()))).collect(), types }
+    }
+
+    pub fn component(&self, name: &str) -> Option<&About> {
+        self.components.get(name)
+    }
+
+    /// The type an edge's end carries, as its node or input node declares it.
+    pub fn carried(&self, graph: &Graph, end: &End, output: bool) -> Option<String> {
+        if let Some(n) = graph.nodes.iter().find(|n| n.id == end.node) {
+            let c = self.component(&n.component)?;
+            let ports = if output { &c.outputs } else { &c.inputs };
+            return ports.iter().find(|p| p.name == end.port)?.ty.clone();
+        }
+        graph.inputs.iter().find(|i| output && i.name == end.node).map(|i| i.ty.clone())
+    }
+
+    /// The type an edge is of: its source's, else its target's.
+    pub fn edge_type(&self, graph: &Graph, e: &EdgeSpec) -> Option<String> {
+        self.carried(graph, &e.from, true).or_else(|| self.carried(graph, &e.to, false))
+    }
+
+    pub fn node(&self, graph: &Graph, node: &NodeSpec) -> NodeAbout {
+        let component = self.component(&node.component).cloned();
+        let (mut inputs, mut outputs) = component.as_ref().map_or((vec![], vec![]), |c| (c.inputs.clone(), c.outputs.clone()));
+        let named = |list: &mut Vec<PortAbout>, end: &End, ty: Option<String>| {
+            if end.node == node.id && !list.iter().any(|p| p.name == end.port) {
+                list.push(PortAbout { name: end.port.clone(), ty, need: Need::Optional, asynchronous: false, declared: false, notes: vec!["no such port is declared".into()] });
+            }
+        };
+        for e in &graph.edges {
+            named(&mut inputs, &e.to, self.carried(graph, &e.from, true));
+            named(&mut outputs, &e.from, self.carried(graph, &e.to, false));
+        }
+        for (_, end) in &graph.outputs {
+            named(&mut outputs, end, None);
+        }
+        NodeAbout { component, inputs, outputs }
+    }
+
+    /// The fields of input node `i` with their values as the graph gives them (the type's
+    /// empty value where it does not); those the type has not are shown too.
+    pub fn fields(&self, i: &InputSpec) -> Vec<FieldAbout> {
+        let given = |name: &str| i.fields.iter().rev().find(|(n, _)| n == name).map(|f| f.1);
+        let mut out = vec![];
+        if let Some((_, port)) = self.types.iter().find(|(n, _)| *n == i.ty) {
+            let fields = port.stored.map_or(&[][..], |s| s.fields);
+            let words = if fields.is_empty() { vec![] } else { input::empty(port) };
+            for f in fields {
+                let word = words.get(f.word).copied().unwrap_or(0);
+                let empty = match f.number {
+                    Number::F32 => f32::from_bits(word) as f64,
+                    Number::U32 => word as f64,
+                    Number::I32 => word as i32 as f64,
+                };
+                let set = given(f.name);
+                out.push(FieldAbout { name: f.name.into(), value: set.unwrap_or(empty), given: set.is_some() });
+            }
+        }
+        for (name, value) in &i.fields {
+            if !out.iter().any(|f| f.name == *name) {
+                out.push(FieldAbout { name: name.clone(), value: *value, given: true });
+            }
+        }
+        out
+    }
+}
+
+/// Where the place `at`, as the compiler or a failed program writes it, is in `graph`: an edge
+/// (`a.out -> b.in`), a node or a port or function of one (`a`, `a.x`), several of them
+/// between commas, an input or output node, a kernel or a device of kernels. Empty: nowhere.
+pub fn places(graph: &Graph, at: &str) -> Vec<Place> {
+    if let Some((from, to)) = at.split_once(" -> ") {
+        let edge = graph.edges.iter().find(|e| e.from.to_string() == from && e.to.to_string() == to);
+        return match edge {
+            Some(e) => vec![Place::Item(Item::Edge(EdgeId::of(e)), None)],
+            None => [from, to].iter().flat_map(|end| places(graph, end)).collect(),
+        };
+    }
+    let mut out: Vec<Place> = vec![];
+    for part in at.split(", ") {
+        let (name, port) = part.split_once('.').map_or((part, None), |(n, p)| (n, Some(p.to_string())));
+        if graph.nodes.iter().any(|n| n.id == name) {
+            out.push(Place::Item(Item::Node(name.into()), port.clone()));
+        }
+        if graph.inputs.iter().any(|i| i.name == name) {
+            out.push(Place::Item(Item::Input(name.into()), None));
+        }
+        if graph.outputs.iter().any(|(o, _)| o == part) {
+            out.push(Place::Item(Item::Output(part.into()), None));
+        }
+        out.extend(graph.kernels.iter().filter(|(k, on)| k == part || on.iter().any(|d| d == part)).map(|(k, _)| Place::Kernel(k.clone())));
+    }
+    out.dedup();
+    out
+}
+
+/// Whether a port's edges bind it: any but an iterated one, which brings later rounds' values.
+pub fn bound(graph: &Graph, node: &str, port: &str) -> bool {
+    graph.edges.iter().any(|e| e.to.node == node && e.to.port == port && Timing::of(e) != Timing::Iterated)
+}
+
+/// The hash's start: one that spreads the hues of types met together.
+const SEED: u64 = 73_848;
+
+/// A colour of `name`, the same wherever it is shown: its hue from a hash of the name, of one
+/// lightness and saturation, the hues of errors and warnings left out.
+pub fn colour(name: &str) -> [u8; 3] {
+    let hash = name.bytes().fold(SEED, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    let hash = (hash ^ hash >> 29).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let hue = (50.0 + (hash >> 32) as f64 / 2f64.powi(32) * 300.0).to_radians();
+    // OKLCH, which keeps the lightness seen alike over the hues.
+    let (l, a, b) = (0.76, 0.125 * hue.cos(), 0.125 * hue.sin());
+    let cube = |x: f64| x * x * x;
+    let (l, m, s) = (
+        cube(l + 0.396_337_777_4 * a + 0.215_803_757_3 * b),
+        cube(l - 0.105_561_345_8 * a - 0.063_854_172_8 * b),
+        cube(l - 0.089_484_177_5 * a - 1.291_485_548 * b),
+    );
+    let rgb = [
+        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
+        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
+        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_700_9 * s,
+    ];
+    rgb.map(|c: f64| {
+        let c = c.clamp(0.0, 1.0);
+        let c = if c <= 0.003_130_8 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+        (c * 255.0).round() as u8
+    })
 }

@@ -1,0 +1,16 @@
+# The spine after edits that do not compile: an edge of two types and an input bound to
+# nothing, then a kernel there is not and a component the library lacks too.
+open graphs/spine-gpu.graph
+wait compiled
+wait 1 s
+unbind walk.query prim.query
+rebind cam.camera prim.camera store.volume prim.camera
+wait compiled
+wait 10
+shot target/editor/d-does-not-compile.png
+kernel shade nowhere
+component store some_component
+wait compiled
+wait 10
+shot target/editor/d-does-not-compile-more.png
+quit

@@ -1,6 +1,6 @@
 //! A window's pacing: the caps it cycles through, and one renderer's frames asked for when the
 //! cap allows and judged against the rate wanted ([`mr_core::requested`]).
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mr_core::requested::{Circumstance, Judgement, Pacer};
 
@@ -52,6 +52,11 @@ impl Live {
     /// Whether the next frame may be asked for now.
     pub fn due(&self) -> bool {
         self.pacer.due().is_some_and(|t| t <= self.now())
+    }
+
+    /// How long until the next frame may be asked for (`None`: one is under way).
+    pub fn wait(&self) -> Option<Duration> {
+        self.pacer.due().map(|t| Duration::from_secs_f64((t - self.now()).max(0.0)))
     }
 
     /// A frame asked for now.

@@ -9,8 +9,9 @@ use mr_parts::flown::Pose;
 
 use crate::{
     boundary,
-    command::{Command, Pane, Queue, Which},
-    doc::{Document, Edit},
+    command::{Camera, Command, Pane, Queue, Which},
+    describe::Described,
+    doc::{Document, Edit, Item, Layout},
     session::{Drive, Leaving, Session, State},
 };
 
@@ -26,6 +27,10 @@ pub struct Open {
     pub session: Session,
     /// Why the text given for it last was not taken.
     pub text_error: Option<String>,
+    /// What is selected of it.
+    pub selected: Vec<Item>,
+    /// What of it its canvas shows.
+    pub camera: Camera,
     /// The document's change the session follows.
     followed: u64,
 }
@@ -68,6 +73,8 @@ pub struct View {
 }
 
 pub struct Editor {
+    /// What the library declares.
+    pub library: Described,
     pub graphs: Vec<Open>,
     /// The one shown, by its number.
     shown: Option<u64>,
@@ -98,6 +105,7 @@ pub struct Editor {
 impl Default for Editor {
     fn default() -> Editor {
         Editor {
+            library: Described::new(&mr_parts::library()),
             graphs: vec![],
             shown: None,
             opened: 0,
@@ -108,7 +116,7 @@ impl Default for Editor {
             cap: None,
             want: None,
             view: View { overlays: true, ..View::default() },
-            panes: vec![Pane::View, Pane::Text, Pane::Log],
+            panes: vec![Pane::Graph, Pane::View, Pane::Inspector],
             log: vec![],
             refused: None,
             recent: vec![],
@@ -197,6 +205,7 @@ impl Editor {
             if open.followed != open.doc.version() {
                 open.followed = open.doc.version();
                 open.session.follow(open.doc.graph(), &drive);
+                open.selected.retain(|s| s.is_in(open.doc.graph()));
             }
             let mut lines = vec![];
             open.session.tick(&drive, &mut lines);
@@ -216,7 +225,7 @@ impl Editor {
         }
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
         let session = Session::start(&doc.name(), doc.graph(), &drive, self.leaving.clone());
-        self.graphs.push(Open { id, followed: doc.version(), doc, session, text_error: None });
+        self.graphs.push(Open { id, followed: doc.version(), doc, session, text_error: None, selected: vec![], camera: Camera::Fit });
         self.shown = Some(id);
     }
 
@@ -245,6 +254,11 @@ impl Editor {
                     open.text_error = done.as_ref().err().cloned();
                 }
                 done?;
+                if let Some((from, to)) = edit.renames()
+                    && let Some(s) = open.selected.iter_mut().find(|s| **s == from)
+                {
+                    *s = to;
+                }
                 self.steer();
             }
             Command::Undo => {
@@ -317,6 +331,41 @@ impl Editor {
                     self.panes.push(p);
                 }
             }
+            Command::Pick { items, add } => {
+                let open = self.get(&Which::Shown)?;
+                if let Some(no) = items.iter().find(|i| !i.is_in(open.doc.graph())) {
+                    return Err(format!("the graph has no {no:?}"));
+                }
+                match add {
+                    true => items.into_iter().for_each(|i| match open.selected.iter().position(|s| *s == i) {
+                        Some(at) => drop(open.selected.remove(at)),
+                        None => open.selected.push(i),
+                    }),
+                    false => open.selected = items,
+                }
+            }
+            Command::Delete => {
+                let open = self.get(&Which::Shown)?;
+                // The edges first: a node's go with it.
+                let (edges, others): (Vec<_>, Vec<_>) = std::mem::take(&mut open.selected).into_iter().partition(|s| matches!(s, Item::Edge(_)));
+                if edges.is_empty() && others.is_empty() {
+                    return Err("nothing is selected".into());
+                }
+                open.doc.edit(&Edit::Several(edges.iter().chain(&others).map(Item::removed).collect()))?;
+            }
+            Command::Move { item, to } => {
+                let open = self.get(&Which::Shown)?;
+                if !item.is_in(open.doc.graph()) || matches!(item, Item::Edge(_)) {
+                    return Err(format!("the canvas has no box {item:?}"));
+                }
+                open.doc.layout.place(item, to);
+            }
+            Command::Fold { item, on } => self.get(&Which::Shown)?.doc.layout.fold(item, on),
+            Command::Tidy => {
+                let layout = &mut self.get(&Which::Shown)?.doc.layout;
+                *layout = Layout { folded: std::mem::take(&mut layout.folded), ..Layout::default() };
+            }
+            Command::Look(camera) => self.get(&Which::Shown)?.camera = camera,
             Command::Cap(fps) => self.cap = rate(fps)?,
             Command::Want(fps) => self.want = rate(fps)?,
             Command::Fly { go, turn: [yaw, pitch] } => {
