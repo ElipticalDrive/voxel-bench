@@ -20,6 +20,7 @@
 //! meaning nothing to the checks; the check picks its references by the values its nodes
 //! state, refuses a value the form does not allow and a component of no declared type, and a
 //! kind added to that type alone touches no other type or node.
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 use mr_core::check::{Sampling, Score, Stated, adopt, check, policy, reference_of};
@@ -729,31 +730,44 @@ fn otherwise() -> Component {
     c
 }
 
-/// Every case the library's techniques state decided is exercised by the check's inputs: stated
-/// in any other mode of the reference, the technique scores lower than as it states it.
+/// Every case the library's techniques state decided is exercised by the check's inputs at every
+/// placement: stated in any other mode of the reference, the technique scores lower there than
+/// as it states it.
 #[test]
 fn every_decided_case_the_library_states_is_exercised() {
     // Finds the APIs.
     let _ = library();
     let lib = mr_parts::library();
-    let equal = |lib: &mr_core::Library, name: &str| -> usize {
-        let scores = check(lib, name, &Sampling { seeds: vec![1], frames: 4, ways: Sampling::WAYS });
-        scores.iter().filter(|s| s.placement.starts_with(apis().0)).filter_map(|s| s.outcome.as_ref().ok()).map(|i| i.equal).sum()
+    // Per placement the elements equal, every way its inputs are sampled together.
+    let equal = |lib: &mr_core::Library, name: &str| -> BTreeMap<String, usize> {
+        let mut out = BTreeMap::new();
+        for s in check(lib, name, &Sampling { seeds: vec![1], frames: 4, ways: Sampling::WAYS }) {
+            if let Ok(i) = &s.outcome {
+                *out.entry(s.placement.clone()).or_default() += i.equal;
+            }
+        }
+        out
     };
     let mut tried = 0;
     for (name, c, _) in mr_core::meta::meanings(&lib) {
-        let on = |k: &Keeps| k.apis.is_empty() || k.apis.contains(&apis().0);
-        for k in c.cases.keeps.iter().filter(|k| on(k) && c.functions.iter().all(|f| f.apis.contains(&apis().0))) {
-            let r = lib.component(policy(&lib, &c, Some(apis().0)).expect("a reference").reference).expect("listed");
-            let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any == Some(k.mode));
-            for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
-                *OTHERWISE.lock().unwrap() = Some((name, k.case, m.name));
-                let mut planted = lib.clone();
-                planted.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = otherwise;
-                let (as_stated, other) = (equal(&lib, name), equal(&planted, name));
-                println!("{name}: {} {} {as_stated} equal, stated {} {other}", k.case, k.mode, m.name);
-                assert!(other < as_stated, "{name}: {} {} scores as {} does", k.case, m.name, k.mode);
-                tried += 1;
+        for k in &c.cases.keeps {
+            let apis = lib.apis.iter().map(|(a, _)| *a).filter(|a| k.apis.is_empty() || k.apis.contains(a));
+            let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
+            for api in apis {
+                let r = lib.component(policy(&lib, &c, Some(api)).expect("a reference").reference).expect("listed");
+                let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any == Some(k.mode));
+                for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
+                    *OTHERWISE.lock().unwrap() = Some((name, k.case, m.name));
+                    let mut planted = lib.clone();
+                    planted.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = otherwise;
+                    let (as_stated, other) = (equal(&lib, name), equal(&planted, name));
+                    for (placement, &stated) in as_stated.iter().filter(|(p, _)| p.starts_with(api)) {
+                        let other = other[placement];
+                        println!("{name} ({placement}): {} {} {stated} equal, stated {} {other}", k.case, k.mode, m.name);
+                        assert!(other < stated, "{name} ({placement}): {} {} scores as {} does", k.case, m.name, k.mode);
+                        tried += 1;
+                    }
+                }
             }
         }
     }

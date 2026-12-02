@@ -917,8 +917,8 @@ pub struct Case {
     /// equal.
     pub any: Option<&'static str>,
     /// Regions of values that exercise it, each of the type of a value the check makes (an
-    /// input of the node, or what a probe asks of an open output): the check also samples
-    /// inside them, by providers and probes stating they can stay inside ([`Port::within`]).
+    /// input of the node, what a probe asks of an open output, or what an input is made from):
+    /// the check also samples inside them, by providers and probes stating they can stay inside ([`Port::within`]).
     pub made: &'static [Region],
 }
 

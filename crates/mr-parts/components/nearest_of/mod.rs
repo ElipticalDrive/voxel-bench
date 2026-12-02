@@ -4,7 +4,10 @@ mod known;
 
 use std::sync::Arc;
 
-use crate::edges::ray_query::{self, Hit, Orient, Orientation, RayQuery};
+use crate::edges::{
+    ray_query::{self, Hit, Orient, Orientation, RayQuery},
+    triangles,
+};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The two queries, and whether of equal t the second's hit is kept.
@@ -60,6 +63,6 @@ pub fn component() -> Component {
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,
-        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", any: None, made: &[] }], keeps: vec![] },
+        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", any: None, made: &[triangles::CROWDED] }], keeps: vec![] },
     }
 }

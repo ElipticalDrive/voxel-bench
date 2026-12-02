@@ -92,6 +92,20 @@ pub const TOUCHING: mr_core::Region = mr_core::Region {
     },
 };
 
+/// Touching meshes ([`TOUCHING`]) within 6 cells of the origin on every axis, each triangle's
+/// legs 1, 2 or 4 cells long: so few planes and places that any two of them lie on each other in
+/// some, and a ray's distance to the same plane rounds alike for both (divided by a power of two).
+/// Triangles of two meshes are met at one distance.
+pub const CROWDED: mr_core::Region = mr_core::Region {
+    name: "crowded",
+    ty: std::any::TypeId::of::<Value>,
+    contains: |v| {
+        let near = |t: &Triangle| t.corners.iter().flatten().all(|c| c.abs() <= 6.0);
+        let legs = |t: &Triangle| t.corners[1..].iter().flatten().zip(t.corners[0].iter().cycle()).all(|(p, a)| [0.0, 1.0, 2.0, 4.0].contains(&(p - a).abs()));
+        (TOUCHING.contains)(v) && v.downcast_ref::<Value>().is_some_and(|m| m.iter().all(|t| near(t) && legs(t)))
+    },
+};
+
 /// A port carrying triangles; stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).stored(Stored {

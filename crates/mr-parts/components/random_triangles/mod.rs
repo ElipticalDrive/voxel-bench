@@ -5,7 +5,8 @@
 //! triangle in eight is flat in an axis plane, one in sixteen degenerate (two corners the
 //! same). With `touch` 1 they are made to touch instead ([`triangles::TOUCHING`]): squares of 1 to
 //! 4 cells a side on the cell grid, each two triangles, a second square folded up at an edge of
-//! the first, one in four lying on the first instead. `seed` chooses all of it; each frame's mesh
+//! the first, one in four lying on the first instead; with `touch` 2 the squares are of 1, 2 or 4
+//! cells a side and start within 2 cells of the origin ([`triangles::CROWDED`]). `seed` chooses all of it; each frame's mesh
 //! is new.
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ struct Node {
     seed: u32,
     count: u32,
     range: u32,
-    touch: bool,
+    touch: u32,
     frame: u32,
 }
 
@@ -59,8 +60,9 @@ impl Node {
     /// group of four triangles.
     fn touching(&self, k: u32) -> Triangle {
         let r = |j: u32| self.random(16 * (k / 4) + j);
-        let side = (1 + r(3) % 4) as f32;
-        let range = self.range.max(1);
+        let crowded = self.touch == 2;
+        let side = if crowded { 1 << (r(3) % 3) } else { 1 + r(3) % 4 } as f32;
+        let range = if crowded { 2 } else { self.range.max(1) };
         let at = [0, 1, 2].map(|a| (r(a) % (2 * range)) as f32 - range as f32);
         let a = (r(4) % 3) as usize;
         let along = |axes: [usize; 2], by: [f32; 2]| {
@@ -79,7 +81,7 @@ impl Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let tris = (0..self.count).map(|k| if self.touch { self.touching(k) } else { self.triangle(k) }).collect();
+        let tris = (0..self.count).map(|k| if self.touch != 0 { self.touching(k) } else { self.triangle(k) }).collect();
         self.frame += 1;
         io.put::<triangles::Value>(0, Arc::new(tris));
     }
@@ -90,12 +92,12 @@ pub fn component() -> Component {
     Component {
         doc: "Random meshes, for the checks of components.",
         inputs: vec![],
-        outputs: vec![triangles::port("triangles").within(triangles::TOUCHING, &[("touch", 1.0)])],
+        outputs: vec![triangles::port("triangles").within(triangles::TOUCHING, &[("touch", 1.0)]).within(triangles::CROWDED, &[("touch", 2.0)])],
         knobs: vec![
             knob("seed", 1.0, "which sample"),
             knob("count", 24.0, "triangles a frame"),
             knob("range", 8.0, "the box of corners, cells each side of the origin"),
-            knob("touch", 0.0, "1: triangles on the cell grid that touch (share edges, fold, lie on each other)"),
+            knob("touch", 0.0, "1: triangles on the cell grid that touch (share edges, fold, lie on each other); 2: the same, near the origin, so that meshes lie on each other"),
         ],
         functions: vec![FnDecl {
             name: "triangles",
@@ -105,7 +107,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, touch: k.get("touch") == 1.0, frame: 0 }),
+        new: |k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, touch: k.get("touch") as u32, frame: 0 }),
         code: vec![],
         meta: &[("is", "generator")],
         known: mr_core::known::none,

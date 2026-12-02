@@ -108,7 +108,8 @@ pub struct Score {
     pub modes: Vec<(&'static str, &'static str)>,
     /// The regions its inputs were sampled inside (input, region), as it states for those
     /// modes, and those a corner case of the reference is exercised by (an input, or an open
-    /// output whose probe asks inside it); any other input sampled anywhere.
+    /// output whose probe asks inside it, or an input made from values inside it); any other
+    /// input sampled anywhere.
     pub regions: Vec<(&'static str, &'static str)>,
     /// The corner cases the reference was set to as the component keeps them where it runs
     /// (case, mode), its own statement or its API's ([`crate::Cases`]); every other case of
@@ -666,14 +667,27 @@ pub(crate) fn placements(lib: &Library, c: &Component) -> Vec<Place> {
 /// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Graph, String, &'static str);
 
-/// Every way of providing `ty` inside each of `inside` to a node at `place`, at most `depth`
-/// nodes deep, in the order to try: only providers whose output states it stays inside them
-/// (with the knobs it is set so), and by provider (generators, then references, then any other component but probes), each
-/// left to the compiler, then at `place`; a provider's inputs provided the same way (so a chain
-/// can sit wholly at `place`, as when a consumer there calls its input's open functions, which
-/// call theirs). Ways of different providers alternate, so a cap keeps every provider.
-fn providers(lib: &Library, ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, cap: usize) -> Vec<Way> {
-    ways_of(&crate::meta::meanings(lib), ty, inside, place, depth, seed, cap, &mut HashMap::new())
+/// Every way of providing `ty` inside each of `inside` to a node at `place`, what its providers
+/// are fed inside the regions of their types among `made`, at most `depth` nodes deep, in the
+/// order to try: only providers whose output states it stays inside them (with the knobs it is
+/// set so), and by provider (generators, then references, then any other component but probes),
+/// each left to the compiler, then at `place`; a provider's inputs provided the same way (so a
+/// chain can sit wholly at `place`, as when a consumer there calls its input's open functions,
+/// which call theirs). Ways of different providers alternate, so a cap keeps every provider.
+#[allow(clippy::too_many_arguments)]
+fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize) -> Vec<Way> {
+    ways_of(&crate::meta::meanings(lib), ty, inside, made, place, depth, seed, cap, &mut HashMap::new())
+}
+
+/// The regions among `made` of values `c` itself neither takes nor gives: of what its inputs are
+/// made from.
+fn deep(c: &Component, made: &[Region]) -> Vec<Region> {
+    made.iter().filter(|m| !c.inputs.iter().chain(&c.outputs).any(|p| p.ty == (m.ty)())).copied().collect()
+}
+
+/// Whether the way holds a value of each type `made` has regions of: then they lie inside.
+fn makes(lib: &Library, way: &Way, made: &[Region]) -> bool {
+    made.iter().all(|m| way.0.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.outputs.iter().any(|o| o.ty == (m.ty)()))))
 }
 
 /// The knobs a provider's output `port` is set with to stay inside each of `inside`, or `None`
@@ -688,9 +702,10 @@ pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(Stri
 }
 
 /// [`providers`] over the library's `parts`, the ways found per type, regions and depth kept in
-/// `known` (a provider's own inputs sampled anywhere).
+/// `known` (a provider's own inputs sampled inside the regions of their type among `made`, else
+/// anywhere).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
+fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
@@ -714,7 +729,8 @@ fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, ins
                 let mut all = vec![base];
                 let mut fed = true;
                 for (i, input) in c.inputs.iter().enumerate() {
-                    let ways = ways_of(parts, input.ty, &[], place, depth - 1, seed, cap, known);
+                    let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.ty).copied().collect();
+                    let ways = ways_of(parts, input.ty, &within, made, place, depth - 1, seed, cap, known);
                     if ways.is_empty() {
                         if input.need == Need::Always {
                             fed = false;
@@ -861,7 +877,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             base.nodes.last_mut().expect("pushed").knobs.extend(stay.iter().cloned());
             base.edges.push(edge((who, from), (&id, pc.inputs[probed].name)));
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
-                let Some((way, at, port)) = providers(lib, input.ty, &[], place, 3, seed, cap).into_iter().next() else {
+                let Some((way, at, port)) = providers(lib, input.ty, &[], &[], place, 3, seed, cap).into_iter().next() else {
                     if input.need == Need::Always {
                         return Err(format!("nothing provides {} to the probe {probe}", input.ty_name));
                     }
@@ -878,6 +894,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     }
     // Inputs: each fed once, read by both; every way of feeding them tried in turn.
     let mut feeds = vec![];
+    let deep = deep(c, setup.made);
     for (i, input) in c.inputs.iter().enumerate() {
         let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
         let mut inside = regions(c, modes, i);
@@ -888,7 +905,11 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
         let like = c.inputs[..i].iter().filter(|p| p.ty == input.ty).count() as u32;
-        let ways = providers(lib, input.ty, &inside, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
+        let mut ways = providers(lib, input.ty, &inside, &deep, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
+        // An input made from none of it is sampled as usual.
+        if ways.iter().any(|w| makes(lib, w, &deep)) {
+            ways.retain(|w| makes(lib, w, &deep));
+        }
         if ways.is_empty() {
             if input.need == Need::Always {
                 let names: Vec<&str> = inside.iter().map(|r| r.name).collect();
@@ -1032,6 +1053,14 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
                         if !regions.contains(&(p.name, m.name)) {
                             regions.push((p.name, m.name));
                         }
+                    }
+                }
+                // Those of what an input is made from, at each input made from it.
+                let deep = deep(&c, made);
+                for p in c.inputs.iter().filter(|_| !deep.is_empty()) {
+                    let ways = providers(lib, p.ty, &[], &deep, &place, 3, 0, sampling.ways);
+                    if ways.iter().any(|w| makes(lib, w, &deep)) {
+                        regions.extend(deep.iter().map(|m| (p.name, m.name)));
                     }
                 }
                 let setup = Setup { settings: &policy.settings, made };
