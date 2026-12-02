@@ -28,10 +28,18 @@ use std::{
 };
 
 use crate::{
-    compile::{Failure, Output, Program},
-    renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot, keep, lock},
+    compile::{
+        BuildCost, BuildWhen, EdgeHow, EdgeShown, Failure, FnGiven, Given, Invalid, Output, Program,
+        SwapCheck,
+    },
+    features::Supported,
+    renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot, Status, Unmade, keep, lock},
     wire::{In, Out},
 };
+
+/// The kinds of request, the first field of each: a shot, the status.
+const SHOT: u32 = 0;
+const STATUS: u32 = 1;
 
 /// The environment variable telling a worker process where to connect.
 pub const ADDRESS: &str = "MR_WORKER";
@@ -216,6 +224,14 @@ impl Isolated for Worker {
         Reply { answer }
     }
 
+    fn status(&self) -> Reply<Status> {
+        let (tell, answer) = channel();
+        self.hand(Box::new(move |link, _| {
+            let _ = tell.send(Worker::status_of(link));
+        }));
+        Reply { answer }
+    }
+
     /// In a new process, and on a new thread if the one speaking to it died.
     fn restart(&mut self) -> Reply<Vec<String>> {
         if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
@@ -233,6 +249,18 @@ impl Isolated for Worker {
             let _ = tell.send(restarted);
         }));
         Reply { answer }
+    }
+}
+
+impl Worker {
+    /// The status asked of the worker process, which answers with its program's (or, with none,
+    /// why: see [`Isolated::status`]).
+    fn status_of(link: &mut Link) -> Result<Status, Failure> {
+        let mut m = exchange(link, |stream| {
+            Out::new().u32(STATUS).send(stream)?;
+            In::receive(stream)
+        })?;
+        status_in(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))
     }
 }
 
@@ -258,7 +286,7 @@ fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
 }
 
 fn asking(knobs: &[Knob], inputs: &[InputValue], frame: bool) -> Out {
-    let mut m = knobs_out(Out::new(), knobs).u64(inputs.len() as u64);
+    let mut m = knobs_out(Out::new().u32(SHOT), knobs).u64(inputs.len() as u64);
     for (name, words) in inputs {
         m = m.str(name).words(words);
     }
@@ -334,6 +362,264 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
     }))
 }
 
+fn count<T>(m: Out, items: &[T], put: impl FnMut(Out, &T) -> Out) -> Out {
+    items.iter().fold(m.u64(items.len() as u64), put)
+}
+
+fn list<T>(m: &mut In, mut take: impl FnMut(&mut In) -> io::Result<T>) -> io::Result<Vec<T>> {
+    (0..m.u64()?).map(|_| take(m)).collect()
+}
+
+fn option<T>(m: Out, v: &Option<T>, put: impl FnOnce(Out, &T) -> Out) -> Out {
+    match v {
+        None => m.u32(0),
+        Some(v) => put(m.u32(1), v),
+    }
+}
+
+fn optional<T>(m: &mut In, take: impl FnOnce(&mut In) -> io::Result<T>) -> io::Result<Option<T>> {
+    match m.u32()? {
+        0 => Ok(None),
+        _ => take(m).map(Some),
+    }
+}
+
+fn result<T, E>(
+    m: Out,
+    v: &Result<T, E>,
+    ok: impl FnOnce(Out, &T) -> Out,
+    err: impl FnOnce(Out, &E) -> Out,
+) -> Out {
+    match v {
+        Ok(v) => ok(m.u32(1), v),
+        Err(e) => err(m.u32(0), e),
+    }
+}
+
+fn results<T, E>(
+    m: &mut In,
+    ok: impl FnOnce(&mut In) -> io::Result<T>,
+    err: impl FnOnce(&mut In) -> io::Result<E>,
+) -> io::Result<Result<T, E>> {
+    match m.u32()? {
+        0 => err(m).map(Err),
+        _ => ok(m).map(Ok),
+    }
+}
+
+fn invalid_out(m: Out, i: &Invalid) -> Out {
+    m.str(&i.at).str(&i.reason)
+}
+
+fn invalid_in(m: &mut In) -> io::Result<Invalid> {
+    Ok(Invalid {
+        at: m.str()?,
+        reason: m.str()?,
+    })
+}
+
+fn strings_out(m: Out, v: &[String]) -> Out {
+    count(m, v, |m, s| m.str(s))
+}
+
+fn strings_in(m: &mut In) -> io::Result<Vec<String>> {
+    list(m, |m| m.str())
+}
+
+fn names_out(m: Out, v: &[&'static str]) -> Out {
+    count(m, v, |m, s| m.str(s))
+}
+
+fn names_in(m: &mut In) -> io::Result<Vec<&'static str>> {
+    list(m, |m| m.name())
+}
+
+fn counts_out(m: Out, v: &[(String, u64)]) -> Out {
+    count(m, v, |m, (s, n)| m.str(s).u64(*n))
+}
+
+fn counts_in(m: &mut In) -> io::Result<Vec<(String, u64)>> {
+    list(m, |m| Ok((m.str()?, m.u64()?)))
+}
+
+fn pairs_out(m: Out, v: &[(String, String)]) -> Out {
+    count(m, v, |m, (a, b)| m.str(a).str(b))
+}
+
+fn pairs_in(m: &mut In) -> io::Result<Vec<(String, String)>> {
+    list(m, |m| Ok((m.str()?, m.str()?)))
+}
+
+fn edge_out(m: Out, e: &EdgeShown) -> Out {
+    let m = m.str(&e.edge);
+    let m = match &e.how {
+        EdgeHow::Fused => m.u32(0),
+        EdgeHow::Stored(why) => m.u32(1).str(why),
+        EdgeHow::CompiledIn => m.u32(2),
+        EdgeHow::Called => m.u32(3),
+        EdgeHow::Iterated => m.u32(4),
+        EdgeHow::Late => m.u32(5),
+        EdgeHow::Asynchronous { waiting } => option(m.u32(6), waiting, |m, w| m.u64(*w)),
+    };
+    let m = strings_out(m, &e.gates);
+    let m = option(m, &e.forced, |m, r| result(m, r, |m, _| m, |m, why| m.str(why)));
+    let m = option(m.u32(e.replaces as u32), &e.observed, |m, o| m.str(o));
+    let m = count(m, &e.functions, |m, f| {
+        let how = match f.how {
+            Given::Own => 0,
+            Given::Without => 1,
+            Given::Adapter => 2,
+        };
+        m.str(f.name).u32(how)
+    });
+    names_out(m, &e.parts)
+}
+
+fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
+    let edge = m.str()?;
+    let how = match m.u32()? {
+        0 => EdgeHow::Fused,
+        1 => EdgeHow::Stored(m.str()?),
+        2 => EdgeHow::CompiledIn,
+        3 => EdgeHow::Called,
+        4 => EdgeHow::Iterated,
+        5 => EdgeHow::Late,
+        6 => EdgeHow::Asynchronous {
+            waiting: optional(m, |m| m.u64())?,
+        },
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "an edge's way")),
+    };
+    let gates = strings_in(m)?;
+    let forced = optional(m, |m| results(m, |_| Ok(()), |m| m.str()))?;
+    let replaces = m.u32()? != 0;
+    let observed = optional(m, |m| m.str())?;
+    let functions = list(m, |m| {
+        let name = m.name()?;
+        let how = match m.u32()? {
+            0 => Given::Own,
+            1 => Given::Without,
+            2 => Given::Adapter,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "how a function is given")),
+        };
+        Ok(FnGiven { name, how })
+    })?;
+    let parts = names_in(m)?;
+    Ok(EdgeShown {
+        edge,
+        how,
+        gates,
+        forced,
+        replaces,
+        observed,
+        functions,
+        parts,
+    })
+}
+
+fn build_out(m: Out, b: &BuildCost) -> Out {
+    let when = match b.when {
+        BuildWhen::Compile => 0,
+        BuildWhen::Background => 1,
+        BuildWhen::Knob => 2,
+    };
+    let m = m.str(&b.function).str(b.api).u32(when).f64(b.seconds);
+    let m = result(m, &b.how, |m, s| m.str(s), |m, s| m.str(s));
+    option(m, &b.bytes, |m, n| m.u64(*n))
+}
+
+fn build_in(m: &mut In) -> io::Result<BuildCost> {
+    let (function, api) = (m.str()?, m.name()?);
+    let when = match m.u32()? {
+        0 => BuildWhen::Compile,
+        1 => BuildWhen::Background,
+        2 => BuildWhen::Knob,
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "when a build was made")),
+    };
+    let seconds = m.f64()?;
+    let how = results(m, |m| m.str(), |m| m.str())?;
+    let bytes = optional(m, |m| m.u64())?;
+    Ok(BuildCost {
+        function,
+        api,
+        when,
+        seconds,
+        how,
+        bytes,
+    })
+}
+
+fn swap_out(m: Out, c: &SwapCheck) -> Out {
+    let m = m.str(&c.function).u32(c.frames);
+    result(m, &c.equal, |m, e| m.f64(*e), |m, why| m.str(why))
+}
+
+fn swap_in(m: &mut In) -> io::Result<SwapCheck> {
+    Ok(SwapCheck {
+        function: m.str()?,
+        frames: m.u32()?,
+        equal: results(m, |m| m.f64(), |m| m.str())?,
+    })
+}
+
+fn supported_out(m: Out, s: &Supported) -> Out {
+    let m = names_out(m.str(&s.output), &s.supported);
+    let m = names_out(m, &s.left_out);
+    strings_out(names_out(m, &s.unsupported), &s.copies)
+}
+
+fn supported_in(m: &mut In) -> io::Result<Supported> {
+    Ok(Supported {
+        output: m.str()?,
+        supported: names_in(m)?,
+        left_out: names_in(m)?,
+        unsupported: names_in(m)?,
+        copies: strings_in(m)?,
+    })
+}
+
+/// A status, every field in the order of its declaration.
+fn status_out(m: Out, s: &Status) -> Out {
+    let m = count(m.u32(s.made as u32), &s.invalid, invalid_out);
+    let m = option(m, &s.failure, failed);
+    let m = count(m, &s.edges, edge_out);
+    let m = count(m, &s.builds, build_out);
+    let m = count(m.u32(s.building as u32), &s.build_failures, invalid_out);
+    let m = count(m, &s.swap_checks, swap_out);
+    let m = count(m, &s.features, supported_out);
+    let m = count(m, &s.placement, |m, (a, b)| strings_out(m.str(a), b));
+    let m = counts_out(strings_out(m, &s.device_names), &s.replaced);
+    let m = counts_out(m, &s.arrived).u64(s.waits as u64);
+    let m = strings_out(m, &s.calls);
+    let m = count(m, &s.knobs_set, |m, (node, knob, v)| m.str(node).str(knob).f64(*v));
+    let m = pairs_out(pairs_out(m, &s.inputs), &s.outputs);
+    m.u64(s.relayed).u64(s.dropped)
+}
+
+fn status_in(m: &mut In) -> io::Result<Status> {
+    Ok(Status {
+        made: m.u32()? != 0,
+        invalid: list(m, invalid_in)?,
+        failure: optional(m, failure_in)?,
+        edges: list(m, edge_in)?,
+        builds: list(m, build_in)?,
+        building: m.u32()? != 0,
+        build_failures: list(m, invalid_in)?,
+        swap_checks: list(m, swap_in)?,
+        features: list(m, supported_in)?,
+        placement: list(m, |m| Ok((m.str()?, strings_in(m)?)))?,
+        device_names: strings_in(m)?,
+        replaced: counts_in(m)?,
+        arrived: counts_in(m)?,
+        waits: m.u64()? as usize,
+        calls: strings_in(m)?,
+        knobs_set: knobs_in(m)?,
+        inputs: pairs_in(m)?,
+        outputs: pairs_in(m)?,
+        relayed: m.u64()?,
+        dropped: m.u64()?,
+    })
+}
+
 /// Whether this process was started as a worker ([`ADDRESS`] is set).
 pub fn asked_to_serve() -> bool {
     std::env::var_os(ADDRESS).is_some()
@@ -342,8 +628,8 @@ pub fn asked_to_serve() -> bool {
 /// Serves as a worker: connects to [`ADDRESS`], makes the program with `make` from the source
 /// it is handed (in a [`Renderer`], so a crash there is the renderer's failure, answered) and
 /// answers what is asked until the connection closes. An error only if it cannot connect.
-pub fn serve(
-    mut make: impl FnMut(&str) -> Result<Program, String> + Send + 'static,
+pub fn serve<E: Into<Unmade>>(
+    mut make: impl FnMut(&str) -> Result<Program, E> + Send + 'static,
 ) -> Result<(), String> {
     let address = std::env::var(ADDRESS).map_err(|_| format!("{ADDRESS} is not set"))?;
     let cannot = |e: io::Error| format!("cannot connect to {address}: {e}");
@@ -353,6 +639,19 @@ pub fn serve(
     let renderer = Renderer::start("worker", move || make(&source));
     // A message that is not understood ends it: the caller is not what it expects.
     while let Ok(mut m) = In::receive(&mut stream) {
+        match m.u32() {
+            Ok(STATUS) => match renderer.status().wait() {
+                Ok(status) => {
+                    if status_out(Out::new(), &status).send(&mut stream).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                Err(_) => break,
+            },
+            Ok(SHOT) => {}
+            _ => break,
+        }
         let Ok((knobs, inputs, frame)) = asked(&mut m) else {
             break;
         };

@@ -23,7 +23,13 @@ use std::{
     thread::JoinHandle,
 };
 
-use crate::compile::{Failure, Output, Program, panic_text};
+use crate::{
+    compile::{
+        BuildCost, EdgeShown, Failure, Invalid, Output, Program, SwapCheck, panic_text,
+    },
+    features::Supported,
+    gate,
+};
 
 /// A knob to set: node, knob, value.
 pub type Knob = (String, String, f64);
@@ -38,6 +44,130 @@ pub struct Shot {
     pub outputs: Result<Vec<Output>, Failure>,
     pub refused: Vec<String>,
     pub waits: usize,
+}
+
+/// Why a renderer's program was not made: the text its failure carries, and, where the
+/// compiler gave them, the reasons with their places.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Unmade {
+    pub text: String,
+    pub invalid: Vec<Invalid>,
+}
+
+impl Unmade {
+    pub fn new(text: impl ToString, invalid: Vec<Invalid>) -> Unmade {
+        Unmade {
+            text: text.to_string(),
+            invalid,
+        }
+    }
+}
+
+impl From<String> for Unmade {
+    fn from(text: String) -> Unmade {
+        Unmade::new(text, vec![])
+    }
+}
+
+impl From<&str> for Unmade {
+    fn from(text: &str) -> Unmade {
+        Unmade::new(text, vec![])
+    }
+}
+
+/// The reasons of the compiler as one text (each as `place: reason`, joined by "; ") and as
+/// themselves.
+impl From<Vec<Invalid>> for Unmade {
+    fn from(invalid: Vec<Invalid>) -> Unmade {
+        let text = invalid.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("; ");
+        Unmade { text, invalid }
+    }
+}
+
+/// Everything a running renderer reports, as [`Isolated::status`] gives it: what the program
+/// shows ([`Program`]'s accessors, by the same names), or, of a renderer with no program, why
+/// there is none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    /// Whether the renderer has a program (it may have failed: see `failure`).
+    pub made: bool,
+    /// Why there is none, where the compiler gave its reasons, each with its place.
+    pub invalid: Vec<Invalid>,
+    /// The failure of the program or, with none made, of the renderer.
+    pub failure: Option<Failure>,
+    pub edges: Vec<EdgeShown>,
+    pub builds: Vec<BuildCost>,
+    pub building: bool,
+    pub build_failures: Vec<Invalid>,
+    pub swap_checks: Vec<SwapCheck>,
+    pub features: Vec<Supported>,
+    pub placement: Vec<(String, Vec<String>)>,
+    pub device_names: Vec<String>,
+    pub replaced: Vec<(String, u64)>,
+    pub arrived: Vec<(String, u64)>,
+    pub waits: usize,
+    pub calls: Vec<String>,
+    pub knobs_set: Vec<Knob>,
+    pub inputs: Vec<(String, String)>,
+    pub outputs: Vec<(String, String)>,
+    /// Bytes the relays of gates in the process the program runs in have passed on
+    /// ([`gate::relayed`]).
+    pub relayed: u64,
+    /// Pieces they have dropped ([`gate::dropped`]).
+    pub dropped: u64,
+}
+
+impl Status {
+    /// What `program` shows.
+    pub fn of(program: &Program) -> Status {
+        Status {
+            made: true,
+            failure: program.failure().cloned(),
+            edges: program.edges().to_vec(),
+            builds: program.builds().to_vec(),
+            building: program.building(),
+            build_failures: program.build_failures().to_vec(),
+            swap_checks: program.swap_checks().to_vec(),
+            features: program.features().to_vec(),
+            placement: program.placement(),
+            device_names: program.device_names(),
+            replaced: program.replaced(),
+            arrived: program.arrived(),
+            waits: program.waits(),
+            calls: program.calls(),
+            knobs_set: program.knobs_set().to_vec(),
+            inputs: program.inputs(),
+            outputs: program.outputs(),
+            ..Status::unmade(None, vec![])
+        }
+    }
+
+    /// What a renderer with no program shows: `failure`, and the reasons if the compiler gave
+    /// them.
+    pub fn unmade(failure: Option<Failure>, invalid: Vec<Invalid>) -> Status {
+        Status {
+            made: false,
+            invalid,
+            failure,
+            edges: vec![],
+            builds: vec![],
+            building: false,
+            build_failures: vec![],
+            swap_checks: vec![],
+            features: vec![],
+            placement: vec![],
+            device_names: vec![],
+            replaced: vec![],
+            arrived: vec![],
+            waits: 0,
+            calls: vec![],
+            knobs_set: vec![],
+            inputs: vec![],
+            outputs: vec![],
+            relayed: gate::relayed(),
+            dropped: gate::dropped(),
+        }
+    }
 }
 
 /// A renderer isolated from its caller, by a thread ([`Renderer`]) or by a process
@@ -67,6 +197,13 @@ pub trait Isolated {
     /// the failure later answers give too, until a restart succeeds. A failed restart keeps
     /// the knobs, so it may be tried again.
     fn restart(&mut self) -> Reply<Vec<String>>;
+
+    /// Everything the renderer reports ([`Status`]), in one call, as of the work handed to it
+    /// before. Answered by a renderer whose program failed (the status of that program, with
+    /// its failure) and by one whose program was never made (the failure and the reasons
+    /// the compiler gave); the reply is the renderer's own failure only when it cannot answer
+    /// (its thread or process is gone).
+    fn status(&self) -> Reply<Status>;
 }
 
 /// The shot `shoot` asks for, taken on `program` (by work handed to a renderer, as by
@@ -92,7 +229,7 @@ pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, f
 type Job = Box<dyn FnOnce(&mut Result<Program, Failure>) + Send>;
 
 /// What makes a renderer's program, at its start and at every restart.
-type Make = Box<dyn FnMut() -> Result<Program, String> + Send>;
+type Make = Box<dyn FnMut() -> Result<Program, Unmade> + Send>;
 
 /// Where a failure of the renderer itself (not of its program) is said to be.
 const THREAD: &str = "the renderer's thread";
@@ -111,6 +248,8 @@ pub(crate) fn keep(record: &mut Vec<Knob>, set: &[Knob]) {
 pub struct Renderer {
     name: String,
     make: Arc<Mutex<Make>>,
+    /// The reasons the last making of the program gave, where it was not made.
+    reasons: Arc<Mutex<Vec<Invalid>>>,
     /// The knobs set on the program, kept apart from it.
     knobs: Arc<Mutex<Vec<Knob>>>,
     jobs: Option<Sender<Job>>,
@@ -153,14 +292,17 @@ fn ended() -> Failure {
 impl Renderer {
     /// Starts a thread named `name` and makes its program there with `make` (compiling a graph,
     /// say). If `make` gives an error or crashes, every piece of work gives that as the
-    /// renderer's failure, at "making the program". `make` is kept: a restart calls it again.
-    pub fn start(
+    /// renderer's failure, at "making the program" (with the reasons as [`Status::invalid`]
+    /// where `make`'s error gives them: see [`Unmade`]). `make` is kept: a restart calls it
+    /// again.
+    pub fn start<E: Into<Unmade>>(
         name: &str,
-        make: impl FnMut() -> Result<Program, String> + Send + 'static,
+        mut make: impl FnMut() -> Result<Program, E> + Send + 'static,
     ) -> Renderer {
         let mut renderer = Renderer {
             name: name.to_string(),
-            make: Arc::new(Mutex::new(Box::new(make))),
+            make: Arc::new(Mutex::new(Box::new(move || make().map_err(Into::into)))),
+            reasons: Arc::default(),
             knobs: Arc::default(),
             jobs: None,
             thread: None,
@@ -173,12 +315,12 @@ impl Renderer {
     /// doing `restart` (which makes it).
     fn spawn(&mut self, restart: Option<Job>) {
         let (jobs, inbox) = channel::<Job>();
-        let make = self.make.clone();
+        let (make, reasons) = (self.make.clone(), self.reasons.clone());
         self.thread = std::thread::Builder::new()
             .name(self.name.clone())
             .spawn(move || {
                 let mut program = match restart {
-                    None => made(&make),
+                    None => made(&make, &reasons),
                     Some(restart) => {
                         let mut program = Err(ended());
                         restart(&mut program);
@@ -248,15 +390,16 @@ impl Renderer {
 }
 
 /// The program `make` gives, or why there is none.
-fn made(make: &Mutex<Make>) -> Result<Program, Failure> {
+fn made(make: &Mutex<Make>, reasons: &Mutex<Vec<Invalid>>) -> Result<Program, Failure> {
     let mut make = lock(make);
-    match catch_unwind(AssertUnwindSafe(&mut *make)) {
+    let made = match catch_unwind(AssertUnwindSafe(&mut *make)) {
         Ok(made) => made,
-        Err(panic) => Err(format!("panicked: {}", panic_text(&*panic))),
-    }
-    .map_err(|reason| Failure {
+        Err(panic) => Err(format!("panicked: {}", panic_text(&*panic)).into()),
+    };
+    *lock(reasons) = made.as_ref().err().map_or(vec![], |u| u.invalid.clone());
+    made.map_err(|u| Failure {
         at: "making the program".into(),
-        reason,
+        reason: u.text,
     })
 }
 
@@ -271,10 +414,11 @@ fn discard(program: &mut Result<Program, Failure>, why: Failure) {
 fn remake(
     program: &mut Result<Program, Failure>,
     make: &Mutex<Make>,
+    reasons: &Mutex<Vec<Invalid>>,
     record: &Mutex<Vec<Knob>>,
 ) -> Result<Vec<String>, Failure> {
     discard(program, ended());
-    *program = made(make);
+    *program = made(make, reasons);
     let p = program.as_mut().map_err(|f| f.clone())?;
     let knobs = lock(record).clone();
     let refused = knobs
@@ -294,12 +438,32 @@ impl Isolated for Renderer {
         self.ask(move |p| shoot(p, knobs, inputs, frame))
     }
 
+    fn status(&self) -> Reply<Status> {
+        let (tell, answer) = channel();
+        let reasons = self.reasons.clone();
+        let job: Job = Box::new(move |program| {
+            let status = match program {
+                Ok(p) => catch_unwind(AssertUnwindSafe(|| Status::of(p))).map_err(|panic| Failure {
+                    at: THREAD.into(),
+                    reason: format!("panicked: {}", panic_text(&*panic)),
+                }),
+                Err(f) => Ok(Status::unmade(Some(f.clone()), lock(&reasons).clone())),
+            };
+            let _ = tell.send(status);
+        });
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+        Reply { answer }
+    }
+
     /// On the renderer's thread, or on a new one if that died.
     fn restart(&mut self) -> Reply<Vec<String>> {
         let (tell, answer) = channel();
         let (make, record) = (self.make.clone(), self.knobs.clone());
+        let reasons = self.reasons.clone();
         let job: Job = Box::new(move |program| {
-            let _ = tell.send(remake(program, &make, &record));
+            let _ = tell.send(remake(program, &make, &reasons, &record));
         });
         let alive = self.thread.as_ref().is_some_and(|t| !t.is_finished());
         let unsent = match &self.jobs {

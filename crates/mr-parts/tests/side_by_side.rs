@@ -121,7 +121,7 @@ fn one_failing_leaves_the_others_going_on() {
         let g = Graph::parse("node a = no_such_component\noutput image = a.image").map_err(|e| e.to_string())?;
         compile(&g, &mr_parts::library(), Options::default()).unwrap()
     });
-    let making = Renderer::start("crash while making", || panic!("injected crash"));
+    let making = Renderer::start("crash while making", || -> Result<Program, String> { panic!("injected crash") });
 
     let node_failed = in_node.ask(|p| outputs_at(p, SCREEN)).wait().unwrap().expect_err("a crash gave a frame");
     println!("crash in a node: {node_failed}");
@@ -416,4 +416,49 @@ fn outputs_at(p: &mut Program, s: [u32; 2]) -> Result<Vec<mr_core::compile::Outp
     let _ = mr_parts::set_size(p, s);
     let _ = Feeder::of(p).feed(p);
     p.frame()
+}
+
+#[test]
+fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
+    let name = "spine.graph";
+    let Some(Ok(_)) = compile(&graph(name), &mr_parts::library(), Options::default()) else { return };
+    let r = Renderer::start(name, move || {
+        let waiting = Options {
+            builds: mr_core::Builds::Wait,
+            ..Options::default()
+        };
+        Program::compile_with(&graph(name), &mr_parts::library(), waiting)
+    });
+    r.shoot_with(vec![], sized(), true).wait().unwrap();
+    let status = r.status().wait().unwrap();
+    assert!(status.made && status.failure.is_none() && status.invalid.is_empty());
+    assert_eq!(status.edges.len(), graph(name).edges.len(), "every edge, shown");
+    assert!(!status.calls.is_empty() && !status.outputs.is_empty());
+    println!("{name}: {:?}", status.edges.iter().map(|e| (&e.edge, &e.how)).collect::<Vec<_>>());
+
+    // A graph that cannot be compiled: the reasons, each with its place, and the failure text.
+    let mut g = graph(name);
+    g.nodes[0].component = "no_such_component".into();
+    let reasons = Program::compile(&g, &mr_parts::library()).err().expect("invalid");
+    let bad = Renderer::start("invalid", move || Program::compile(&g, &mr_parts::library()));
+    let status = bad.status().wait().unwrap();
+    assert!(!status.made);
+    assert_eq!(status.invalid, reasons);
+    assert!(status.invalid.iter().all(|i| !i.at.is_empty()));
+    let failure = status.failure.expect("the failure of the renderer");
+    assert_eq!(failure.at, "making the program");
+    assert!(failure.reason.contains("no_such_component"), "{failure}");
+    // A program made from a text error has the text only.
+    let text = Renderer::start("text", || Err::<Program, _>("no way".to_string()));
+    let status = text.status().wait().unwrap();
+    assert!(status.invalid.is_empty() && status.failure.unwrap().reason == "no way");
+}
+
+#[test]
+fn a_renderer_failed_by_its_work_reports_the_failure() {
+    let r = Renderer::start("crashed", || compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).unwrap());
+    let failure = r.ask(|_| -> () { panic!("injected crash") }).wait().unwrap_err();
+    let status = r.status().wait().unwrap();
+    assert!(!status.made);
+    assert_eq!(status.failure, Some(failure));
 }

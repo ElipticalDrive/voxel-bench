@@ -16,7 +16,10 @@ use std::{
     sync::OnceLock,
 };
 
-use mr_core::{Component, DynNode, Graph, Io, Isolated, Knob, Library, Options, Program, Renderer, Shot, Worker, worker};
+use mr_core::{
+    Builds, Component, DynNode, Graph, Invalid, Io, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status,
+    Unmade, Worker, worker,
+};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
@@ -29,10 +32,10 @@ fn graph(name: &str) -> Graph {
 }
 
 /// `g` compiled, or `None` where its devices cannot be opened here.
-fn compile(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program, String>> {
+fn compile(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program, Vec<Invalid>>> {
     match Program::compile_with(g, lib, options) {
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
-        made => Some(made.map_err(|e| format!("{e:?}"))),
+        made => Some(made),
     }
 }
 
@@ -87,11 +90,18 @@ fn crashing() -> Component {
 }
 
 /// The program a worker serves: graph `name`, its first node crashing as `crash` says if given.
-fn make(name: &str, crash: Option<&str>) -> Result<Program, String> {
+fn make(name: &str, crash: Option<&str>) -> Result<Program, Vec<Invalid>> {
     let (mut g, mut lib) = (graph(name), mr_parts::library());
     let Some(crash) = crash else {
         return compile(&g, &lib, Options::default()).unwrap();
     };
+    if crash == "wait" {
+        let waiting = Options {
+            builds: Builds::Wait,
+            ..Options::default()
+        };
+        return compile(&g, &lib, waiting).unwrap();
+    }
     if crash == "invalid" {
         g.nodes[0].component = "no_such_component".into();
     } else {
@@ -293,7 +303,7 @@ fn triggered_component() -> Component {
 }
 
 /// The graph `source` says, its node `prim` triggered, compiled unfused.
-fn triggered(source: &str) -> Result<Program, String> {
+fn triggered(source: &str) -> Result<Program, Unmade> {
     let (mut g, mut lib) = (Graph::parse(source)?, mr_parts::library());
     let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
     let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1;
@@ -304,7 +314,7 @@ fn triggered(source: &str) -> Result<Program, String> {
         fuse: false,
         ..Options::default()
     };
-    compile(&g, &lib, unfused).unwrap()
+    Ok(compile(&g, &lib, unfused).unwrap()?)
 }
 
 type Frames = Vec<Vec<mr_core::compile::Output>>;
@@ -449,4 +459,72 @@ fn outputs_at(p: &mut Program, s: [u32; 2]) -> Result<Vec<mr_core::compile::Outp
     let _ = mr_parts::set_size(p, s);
     let _ = Feeder::of(p).feed(p);
     p.frame()
+}
+
+/// A status with what differs run to run set aside: the seconds a build took and how it was
+/// made (compiled, found in this process or in the cache), where it was made.
+fn steady(mut s: Status) -> Status {
+    for b in &mut s.builds {
+        b.seconds = 0.0;
+        b.how = b.how.as_ref().map(|_| String::new()).map_err(Clone::clone);
+    }
+    s
+}
+
+/// A renderer on a thread and a worker process serving `what` (see `CHILD`), each shot as asked
+/// `FRAMES` times, and their statuses.
+fn statuses(name: &'static str, what: &str, crash: Option<&'static str>) -> (Status, Status) {
+    let thread = Renderer::start(name, move || make(name, crash));
+    let worker = start(what);
+    for _ in 0..FRAMES {
+        let (a, b) = (thread.shoot_with(vec![], sized(), true), worker.shoot_with(vec![], sized(), true));
+        assert_eq!(a.wait().map(|s| s.outputs.is_ok()), b.wait().map(|s| s.outputs.is_ok()), "{what}");
+    }
+    let (a, b) = (thread.status().wait().unwrap(), worker.status().wait().unwrap());
+    (steady(a), steady(b))
+}
+
+#[test]
+fn a_worker_reports_what_a_thread_reports() {
+    let mut listed_builds = false;
+    for name in ["spine.graph", "spine-all-gpu.graph", "faces-gpu.graph"] {
+        if compile(&graph(name), &mr_parts::library(), Options::default()).is_none() {
+            continue;
+        }
+        let (thread, worker) = statuses(name, &format!("{name} wait"), Some("wait"));
+        assert_eq!(thread, worker, "{name}: the status of a worker is that of a thread");
+        let g = graph(name);
+        assert!(thread.made && thread.failure.is_none(), "{name}: {:?}", thread.failure);
+        assert_eq!(thread.edges.len(), g.edges.len(), "{name}: every edge of the graph, named and shown");
+        assert!(thread.edges.iter().all(|e| e.edge.contains("->")), "{name}: {:?}", thread.edges);
+        assert!(!thread.calls.is_empty() && !thread.outputs.is_empty(), "{name}");
+        listed_builds |= !thread.builds.is_empty();
+        println!("{name}: {} edges, {} builds, {} calls, equal in a thread and a worker", thread.edges.len(), thread.builds.len(), thread.calls.len());
+    }
+    assert!(listed_builds, "no graph listed a build");
+}
+
+#[test]
+fn a_worker_reports_why_a_graph_does_not_compile_as_a_thread_does() {
+    let name = "spine.graph";
+    let (thread, worker) = statuses(name, &format!("{name} invalid"), Some("invalid"));
+    assert_eq!(thread, worker);
+    assert!(!thread.made);
+    assert!(!thread.invalid.is_empty(), "the reasons are given with their places");
+    assert!(thread.invalid.iter().all(|i| !i.at.is_empty() && !i.reason.is_empty()), "{:?}", thread.invalid);
+    let failure = thread.failure.unwrap();
+    assert!(failure.reason.contains("no_such_component"), "{failure}");
+    println!("not compiled, the same reasons in a thread and a worker: {:?}", thread.invalid);
+}
+
+#[test]
+fn a_worker_reports_the_failure_of_its_program_as_a_thread_does() {
+    let name = "spine.graph";
+    let (thread, worker) = statuses(name, &format!("{name} panic"), Some("panic"));
+    assert_eq!(thread, worker);
+    assert!(thread.made);
+    let failure = thread.failure.as_ref().expect("the program failed");
+    assert!(failure.reason.contains("injected crash"), "{failure}");
+    assert!(!thread.edges.is_empty(), "the failed program still shows its edges");
+    println!("failed, the same status in a thread and a worker: {failure}");
 }

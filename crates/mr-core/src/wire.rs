@@ -2,7 +2,11 @@
 //! anything that carries bytes) is put into a message field by field and sent with its
 //! length; the other side takes the fields out in the same order. Little-endian; names no
 //! type of the library: a value goes as the words of its stored form.
-use std::io::{self, Read, Write};
+use std::{
+    collections::BTreeSet,
+    io::{self, Read, Write},
+    sync::{Mutex, PoisonError},
+};
 
 /// A message being written.
 #[derive(Default)]
@@ -116,6 +120,22 @@ impl In {
 
     pub fn str(&mut self) -> io::Result<String> {
         String::from_utf8(self.bytes()?).map_err(|_| malformed("a string"))
+    }
+
+    /// A string that lives as long as the process, for the names the library holds as
+    /// `&'static str`: each distinct text is kept once, so a repeated one costs nothing more.
+    pub fn name(&mut self) -> io::Result<&'static str> {
+        static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+        let text = self.str()?;
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(match kept.get(text.as_str()) {
+            Some(&k) => k,
+            None => {
+                let k: &'static str = Box::leak(text.into_boxed_str());
+                kept.insert(k);
+                k
+            }
+        })
     }
 
     pub fn words(&mut self) -> io::Result<Vec<u32>> {
