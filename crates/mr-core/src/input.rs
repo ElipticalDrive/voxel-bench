@@ -168,7 +168,7 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    /// Its type's port.
+    /// Its type's port, holding the parts its readers read ([`crate::parts`]).
     pub(crate) fn port(&self) -> &Port {
         &self.port
     }
@@ -188,7 +188,8 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid { at: at.to_string(), reason: reason.to_string() }
 }
 
-/// `graph` with each input node someone reads standing as a node (first), and those nodes;
+/// `graph` (after [`crate::parts::apply`]) with each input node someone reads standing as a
+/// node (first), and those nodes;
 /// an input node nothing reads is dropped.
 pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>), Vec<Invalid>> {
     if graph.inputs.is_empty() {
@@ -205,7 +206,9 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>)
         if !read {
             continue;
         }
-        let made = stored_type(lib, &spec.ty).and_then(|port| Ok((with_fields(&port, None, &spec.fields)?, port)));
+        let made = stored_type(lib, &spec.ty)
+            .map(|port| port.holding(graph.held(&spec.name).output(INPUT_PORT)))
+            .and_then(|port| Ok((with_fields(&port, None, &spec.fields)?, port)));
         match made {
             Ok((given, port)) => {
                 g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], kernel: None, api: None, on: vec![] });

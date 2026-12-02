@@ -144,9 +144,11 @@ fn unread_mismatched_and_shown_inputs() {
     assert!(errors.iter().any(|e| e.reason.contains("mismatched types")), "{errors:?}");
     let direct = format!("input i : {a}\noutput o = i\n");
     let mut p = Program::compile(&Graph::parse(&direct).unwrap(), &lib).unwrap();
-    let words = value(&types()[0].1, 1);
+    // A graph output asks every part its type states, so the value holds them all.
+    let port = types()[0].1.holding(u32::MAX);
+    let words = value(&port, 1);
     p.set_input("i", words.clone()).unwrap();
-    let stored = types()[0].1.stored.unwrap();
+    let stored = port.stored.unwrap();
     assert_eq!(output(&mut p), (stored.upload)(&(stored.download)(&words, None)));
     let unknown = "input i : NoSuchType\noutput o = i\n";
     let errors = Program::compile(&Graph::parse(unknown).unwrap(), &lib).err().expect("an unknown type compiled");

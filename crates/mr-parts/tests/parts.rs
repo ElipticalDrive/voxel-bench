@@ -790,11 +790,50 @@ fn open_functions_carry_the_demand_into_their_callers() {
     }
 }
 
+/// A value an input node gives holds the parts its readers read, as any provider's: the caller
+/// sets it as the element held (read through a passer, gated, late, by a producer; none read:
+/// the element without).
 #[test]
-fn a_part_no_component_gives_is_refused() {
+fn an_input_node_gives_the_parts_its_readers_read() {
     let _s = serial();
-    let e = refused("input i : Vec<One<()>>\nnode z = size\nnode s = sum\nedge z.size -> s.size\nedge i -> s.x\noutput s = s.out\n");
-    assert!(e.contains("s.x") && e.contains("reads the part(s) twice") && e.contains("`i` does not give on demand"), "{e}");
+    let head = "input i : Vec<One<()>>\nnode z = size\nnode s = READER\nedge z.size -> s.size\n";
+    let passed = "node p = pass\nedge z.size -> p.size\nedge i -> p.x\nedge p.out -> s.x MARK\noutput s = s.out\n";
+    let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
+    let narrow: Vec<u32> = (0..PIXELS as u32).map(base).collect();
+    let read: Vec<u32> = (0..PIXELS as u32).map(|i| base(i) + 1000 + i).collect();
+    for how in HOWS {
+        for (edges, late) in [("edge i -> s.x\noutput s = s.out\n", 0), (passed, 0), ("edge i -> s.x gate\noutput s = s.out\n", 0), ("edge i -> s.x late\noutput s = s.out\n", 1)] {
+            for (reader, given, want) in [("sum", &wide, &read), ("plain", &narrow, &narrow)] {
+                let body = format!("{head}{edges}").replace("READER", reader);
+                let Some((mut prog, _)) = compiled(&text(&body, how)) else { continue };
+                prog.set_input("i", given.clone()).unwrap();
+                for _ in 0..late {
+                    frame(&mut prog);
+                }
+                assert_eq!(frame(&mut prog), [("s".into(), want.clone())], "{how:?}, {body}");
+                let held = held(&prog).into_iter().filter(|(e, _)| e.starts_with("i.value") || e.starts_with("p.")).all(|(_, p)| p == if reader == "sum" { vec!["twice"] } else { vec![] });
+                assert!(held, "{how:?}, {body}: {:?}", self::held(&prog));
+            }
+        }
+    }
+    // Part of an element is refused; the empty value holds it too; an asynchronous edge (the
+    // caller is the producer) carries the element held.
+    let (mut prog, _) = compiled(&text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
+    assert!(prog.set_input("i", vec![1]).unwrap_err().contains("elements of 2 words"));
+    let (mut prog, _) = compiled(&text(&format!("{head}edge i -> s.x async\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
+    prog.set_input("i", wide.clone()).unwrap();
+    assert!((0..100).any(|_| frame(&mut prog) == [("s".to_string(), read.clone())]));
+}
+
+/// A reader of a part bound to an input node of another type, or of a type the library has
+/// not: refused for the type.
+#[test]
+fn an_input_of_another_type_is_refused_for_the_type() {
+    let _s = serial();
+    for (ty, why) in [("Vec<u32>", "mismatched types"), ("NoSuchType", "no stored type `NoSuchType`")] {
+        let e = refused(&format!("input i : {ty}\nnode z = size\nnode s = sum\nedge z.size -> s.size\nedge i -> s.x\noutput s = s.out\n"));
+        assert!(e.contains(why) && !e.contains("on demand"), "{e}");
+    }
 }
 
 #[test]
