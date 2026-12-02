@@ -106,7 +106,8 @@ pub(crate) fn checks(lib: &Library, name: &str, t: &NodeType) -> (Vec<&'static s
 }
 
 /// What the library refuses, each in plain words: a component whose ports match no declared
-/// node type, one whose metadata does not fit its type's form, two node types declaring the
+/// node type, one whose metadata does not fit its type's form, one reading a part only with a
+/// feature that is none of its own, two node types declaring the
 /// same edge types (a type is declared in one place), a declared check of a source's type that
 /// is none ([`checks`]).
 pub fn refused(lib: &Library) -> Vec<String> {
@@ -126,7 +127,8 @@ pub fn refused(lib: &Library) -> Vec<String> {
 }
 
 /// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
-/// type, its metadata does not fit its type's form, or its type declares a check that is none.
+/// type, its metadata does not fit its type's form, it reads a part only with a feature none of
+/// its ports exists only with, or its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     misfit(lib, name, c).or_else(|| {
         let (t, ty) = type_of(lib, c)?;
@@ -136,7 +138,8 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 }
 
 /// Why component `name` (`c`) does not fit the library's node types, or a region it states names
-/// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), if so.
+/// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), or
+/// it reads a part only with a feature none of its ports exists only with, if so.
 fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
     match type_of(lib, c) {
         None => Some(format!(
@@ -161,6 +164,15 @@ fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
                 }
                 _ => None,
             }
+        }).or_else(|| {
+            let own = |f: &str| c.inputs.iter().chain(&c.outputs).any(|p| p.only_with.iter().any(|o| o.name == f));
+            c.inputs.iter().find_map(|p| {
+                let (part, f) = p.reads.iter().find_map(|(part, f)| f.filter(|f| !own(f.name)).map(|f| (part, f)))?;
+                Some(format!(
+                    "component `{name}` of node type `{t}`: its input `{}` reads the part `{part}` only with `{}`, a feature none of its ports exists only with",
+                    p.name, f.name
+                ))
+            })
         }),
     }
 }

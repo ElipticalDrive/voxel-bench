@@ -388,7 +388,9 @@ impl Port {
     pub fn reads(self, part: &'static str) -> Port {
         self.reads_part(part, None)
     }
-    /// An input whose node reads the part `part` of its type only with its feature `feature`.
+    /// An input whose node reads the part `part` of its type only with its feature `feature`, one
+    /// a port of it exists only with ([`Port::only_with`](field@Port::only_with)): another is
+    /// refused ([`crate::meta::refused`]).
     pub fn reads_with(self, part: &'static str, feature: Feature) -> Port {
         self.reads_part(part, Some(feature))
     }

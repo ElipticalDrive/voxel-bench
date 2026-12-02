@@ -1784,3 +1784,38 @@ fn an_unknown_giver_is_refused_for_itself_not_for_the_part() {
     let why = refused("node z = size\nnode g = no_such_component\nnode s = sum\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n");
     assert!(why.contains("no_such_component") && !why.contains("on demand"), "{why}");
 }
+
+/// A component of the library reading a part only with a feature, changed by `change`.
+fn reading_with(change: impl FnOnce(&mut Component)) -> Component {
+    let with = |p: &Port| p.reads.iter().any(|(_, f)| f.is_some());
+    let lib = mr_parts::library();
+    let mut c = lib.components.iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(with)).expect("a part read only with a feature");
+    change(&mut c);
+    c
+}
+
+/// A part read only with a feature none of the component's ports exists only with (one nothing
+/// declares, or one other components declare) is refused, naming port, part and feature.
+#[test]
+fn a_part_read_with_a_feature_of_no_port_is_refused() {
+    fn undeclared() -> Component {
+        reading_with(|c| c.inputs.iter_mut().flat_map(|p| &mut p.reads).for_each(|(_, f)| *f = f.map(|_| SHINE)))
+    }
+    fn of_others() -> Component {
+        reading_with(|c| c.inputs.iter_mut().chain(&mut c.outputs).for_each(|p| p.only_with.clear()))
+    }
+    let said = |make: fn() -> Component| {
+        let mut lib = mr_parts::library();
+        lib.components.push(("planted", make));
+        mr_core::meta::refused(&lib)
+    };
+    assert_eq!(said(|| reading_with(|_| ())), Vec::<String>::new(), "a feature of a port of its own");
+    for make in [undeclared, of_others] {
+        let c = make();
+        let (port, part, feature) =
+            c.inputs.iter().find_map(|p| p.reads.iter().find_map(|(part, f)| f.map(|f| (p.name, *part, f.name)))).unwrap();
+        let why = format!("input `{port}` reads the part `{part}` only with `{feature}`, a feature none of its ports exists only with");
+        let said = said(make);
+        assert!(said.len() == 1 && said[0].contains("`planted`") && said[0].contains(&why), "{said:?}");
+    }
+}
