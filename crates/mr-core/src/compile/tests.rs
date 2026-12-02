@@ -1,0 +1,461 @@
+//! Validity from declarations alone, with stand-in components (a number source, a doubler,
+//! and a sink of another type) and stand-in APIs: `native` on the host's device `host`, and
+//! `text` (holding words) on a device `dev`.
+use super::{nodes::check_declaration, *};
+use crate::{Io, Knobs, backend::{ApiFacts, Backend}, graph::Graph, model::{Read, Write}};
+use crate::{ApiDecl, Cache, Component, FnDecl, Out, Port, Reach, model::Access};
+
+struct NativeBackend;
+impl Backend for NativeBackend {
+    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+        node.call(f, io);
+    }
+}
+struct TextBackend;
+impl Backend for TextBackend {}
+
+fn apis() -> Vec<(&'static str, ApiDecl)> {
+    vec![
+        (
+            "native",
+            ApiDecl {
+                facts: ApiFacts {
+                    native: true,
+                    allocates: true,
+                    fuses: false,
+                    ties: &[],
+                    repeats: &[],
+                },
+                reaches: || {
+                    vec![Reach {
+                        device: "host",
+                        host: true,
+                    }]
+                },
+                open: |_| Ok(Box::new(NativeBackend)),
+                cache: Cache::None("a test's"),
+            },
+        ),
+        (
+            "text",
+            ApiDecl {
+                facts: ApiFacts {
+                    native: false,
+                    allocates: false,
+                    fuses: true,
+                    ties: &[],
+                    repeats: &[],
+                },
+                reaches: || {
+                    vec![Reach {
+                        device: "dev",
+                        host: false,
+                    }]
+                },
+                open: |_| Ok(Box::new(TextBackend)),
+                cache: Cache::None("a test's"),
+            },
+        ),
+    ]
+}
+
+struct Num(u32);
+impl DynNode for Num {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = io.inputs.first().map_or(1, |_| *io.input::<u32>(0) * 2);
+        io.put(0, v + self.0);
+    }
+}
+
+fn component(input: bool, out: Port) -> Component {
+    Component {
+        doc: "",
+        inputs: if input {
+            vec![Port::of::<u32>("in")]
+        } else {
+            vec![]
+        },
+        outputs: vec![out],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "f",
+            domain: crate::Domain::Once,
+            reads: if input {
+                vec![Read::Input {
+                    input: 0,
+                    how: Access::AtAny,
+                }]
+            } else {
+                vec![]
+            },
+            writes: vec![Write::Output {
+                port: 0,
+                how: Out::One,
+            }],
+            pure: true,
+            apis: vec!["native"],
+        }],
+        new: |_| Box::new(Num(0)),
+        code: vec![],
+        meta: &[],
+        known: crate::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// Adds what is connected: one of `a` and `b` (alternatives), and `bias` if there.
+struct Sum;
+impl DynNode for Sum {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: u32 = (0..3).filter_map(|i| io.input_if::<u32>(i)).sum();
+        io.put(0, v);
+    }
+}
+
+fn sum() -> Component {
+    let read = |input| Read::Input {
+        input,
+        how: Access::AtAny,
+    };
+    Component {
+        doc: "",
+        inputs: vec![
+            Port::of::<u32>("a").one_of("operand"),
+            Port::of::<u32>("b").one_of("operand"),
+            Port::of::<u32>("bias").optional(),
+        ],
+        outputs: vec![Port::of::<u32>("out")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "f",
+            domain: crate::Domain::Once,
+            reads: vec![read(0), read(1), read(2)],
+            writes: vec![Write::Output {
+                port: 0,
+                how: Out::One,
+            }],
+            pure: true,
+            apis: vec!["native"],
+        }],
+        new: |_| Box::new(Sum),
+        code: vec![],
+        meta: &[],
+        known: crate::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// Sets of numbers, stored one word each.
+type Set = Vec<u32>;
+fn set_port(name: &'static str) -> Port {
+    fn upload(v: &Value) -> Vec<u32> {
+        v.downcast_ref::<Set>().unwrap().clone()
+    }
+    fn download(w: &[u32], _: Option<Value>) -> Value {
+        Box::new(w.to_vec())
+    }
+    Port::of::<Set>(name).stored(crate::Stored {
+        words: 1,
+        types: &[],
+        shared: None,
+        upload,
+        download,
+        measure: None,
+        fields: &[],
+    })
+}
+
+/// Work creating work: each number above 1 is split into two halves for the next round;
+/// ones are done.
+struct Halve;
+impl DynNode for Halve {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (mut next, mut done) = (vec![], vec![]);
+        for &n in io.input::<Set>(0) {
+            if n > 1 {
+                next.extend([n / 2, n - n / 2]);
+            } else {
+                done.push(n);
+            }
+        }
+        io.put(0, next);
+        io.put(1, done);
+    }
+}
+
+fn halve() -> Component {
+    Component {
+        doc: "",
+        inputs: vec![set_port("in")],
+        outputs: vec![set_port("next"), set_port("done")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "f",
+            domain: crate::Domain::Items { input: 0 },
+            reads: vec![Read::Input {
+                input: 0,
+                how: Access::AtOwn,
+            }],
+            writes: vec![
+                Write::Output {
+                    port: 0,
+                    how: Out::Emit,
+                },
+                Write::Output {
+                    port: 1,
+                    how: Out::Emit,
+                },
+            ],
+            pure: true,
+            apis: vec!["native"],
+        }],
+        new: |_| Box::new(Halve),
+        code: vec![],
+        meta: &[],
+        known: crate::known::none,
+        cases: Default::default(),
+    }
+}
+
+struct Seeds;
+impl DynNode for Seeds {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put::<Set>(0, vec![5, 3]);
+    }
+}
+
+struct Count;
+impl DynNode for Count {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, io.input::<Set>(0).len() as u32);
+    }
+}
+
+fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
+    Component {
+        doc: "",
+        inputs: if input { vec![set_port("in")] } else { vec![] },
+        outputs: vec![if input {
+            Port::of::<u32>("out")
+        } else {
+            set_port("out")
+        }],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "f",
+            domain: crate::Domain::Once,
+            reads: if input {
+                vec![Read::Input {
+                    input: 0,
+                    how: Access::AtAny,
+                }]
+            } else {
+                vec![]
+            },
+            writes: vec![Write::Output {
+                port: 0,
+                how: if input { Out::One } else { Out::Emit },
+            }],
+            pure: true,
+            apis: vec!["native"],
+        }],
+        new,
+        code: vec![],
+        meta: &[],
+        known: crate::known::none,
+        cases: Default::default(),
+    }
+}
+
+fn lib() -> Library {
+    Library {
+        components: vec![
+            ("halve", halve),
+            ("seeds", || set_node(false, |_| Box::new(Seeds))),
+            ("count", || set_node(true, |_| Box::new(Count))),
+            ("sum", sum),
+            ("source", || component(false, Port::of::<u32>("out"))),
+            ("double", || component(true, Port::of::<u32>("out"))),
+            ("other", || component(false, Port::of::<f32>("out"))),
+        ],
+        types: vec![],
+        apis: apis(),
+    }
+}
+
+fn compile(text: &str) -> Result<Program, Vec<Invalid>> {
+    Program::compile(&Graph::parse(text).unwrap(), &lib())
+}
+
+fn reasons(text: &str) -> Vec<String> {
+    compile(text)
+        .err()
+        .expect("expected invalid")
+        .into_iter()
+        .map(|e| e.to_string())
+        .collect()
+}
+
+/// The value of node `id`'s first output after one frame.
+fn run(text: &str, id: &str) -> u32 {
+    let mut p = compile(text).unwrap_or_else(|e| panic!("{e:?}"));
+    p.frame().unwrap();
+    let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
+    let slot = p.plan.nodes[n].slots[0];
+    *p.slots[slot]
+        .native
+        .as_ref()
+        .unwrap()
+        .downcast_ref()
+        .unwrap()
+}
+
+#[test]
+fn a_node_needs_only_the_inputs_it_says_it_needs() {
+    let s = "node x = source\nnode s = sum\n";
+    assert_eq!(run(&format!("{s}edge x.out -> s.a\n"), "s"), 1);
+    assert_eq!(run(&format!("{s}edge x.out -> s.b\n"), "s"), 1);
+    let both = format!(
+        "{s}node y = source\nedge x.out -> s.a\nedge y.out -> s.b\nedge y.out -> s.bias\n"
+    );
+    assert_eq!(run(&both, "s"), 3);
+    assert_eq!(
+        reasons(&format!("{s}edge x.out -> s.bias\n")),
+        ["s: needs one of its inputs `a`, `b` connected (operand)"]
+    );
+}
+
+#[test]
+fn a_chain_runs_in_dependency_order_whatever_the_file_order() {
+    let p = compile("node b = double\nnode a = source\nedge a.out -> b.in\n").unwrap();
+    assert_eq!(p.schedule, vec![(1, 0), (0, 0)]);
+}
+
+#[test]
+fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
+    let g = "node s = seeds\nnode h = halve\nnode c = count\nedge s.out -> h.in\n\
+             edge h.done -> c.in\n";
+    let rounds = format!("{g}edge h.next -> h.in iterated\n");
+    // 5 and 3 split down to ones: eight, gathered over the rounds.
+    assert_eq!(run(&rounds, "c"), 8);
+    // Without the iterated edge, one round: nothing is done yet.
+    assert_eq!(run(g, "c"), 0);
+    // Read after the rounds, the fed value joins them too (the last round's is empty).
+    let fed = format!("{rounds}node d = count\nedge h.next -> d.in\n");
+    assert_eq!(run(&fed, "d"), 4 + 6 + 2);
+    assert_eq!(
+        reasons("node h = halve\nnode c = count\nedge h.done -> c.in\nedge h.next -> h.in iterated\n"),
+        [
+            "h.next -> h.in: h.in has no value for the first round: bind it by an edge that is not iterated too",
+            "h: needs input `in`, which is not connected"
+        ]
+    );
+    let r = reasons(&format!("{g}node t = seeds\nedge t.out -> h.in iterated\n"));
+    assert_eq!(r, ["t.out -> h.in: it closes no cycle: `f` reads the input and does not lead to `t.f`, which writes the value"]);
+    let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in\nedge b.out -> b.in iterated\n");
+    assert!(r[0].starts_with("b.out -> b.in: mismatched types: an iterated edge carries a set of items"), "{r:?}");
+}
+
+#[test]
+fn a_scatter_its_api_runs_several_times_per_call_writes_nothing_but_scatters() {
+    // A planted API running a unique scatter's function several times per call.
+    let mut lib = lib();
+    let mut twice = lib.apis.iter().find(|(n, _)| *n == "text").expect("text").1.clone();
+    twice.facts.repeats = &[crate::Combine::Unique];
+    lib.apis.push(("twice", twice));
+    let node = |apis: Vec<&'static str>, beside: Option<Write>| {
+        let mut writes = vec![Write::Output { port: 0, how: Out::Scatter(crate::Combine::Unique, crate::Extent { input: 0, shape: |_| [4, 1] }) }];
+        writes.extend(beside);
+        let mut c = component(false, set_port("grid"));
+        c.inputs = vec![set_port("in")];
+        if matches!(beside, Some(Write::Output { .. })) {
+            c.outputs.push(Port::of::<u32>("one"));
+        }
+        c.functions[0].reads = vec![Read::Input { input: 0, how: Access::AtAny }];
+        c.functions[0].writes = writes;
+        c.functions[0].apis = apis;
+        c
+    };
+    let one = Some(Write::Output { port: 1, how: Out::One });
+    let e = check_declaration(&node(vec!["native", "twice"], one), &lib).expect_err("refused");
+    assert_eq!(
+        e,
+        "`f` scatters into `grid` with Unique in `twice`, which runs such a function several times per call, so it writes nothing but scatters; it writes output `one` too"
+    );
+    let e = check_declaration(&node(vec!["twice"], Some(Write::State)), &lib).expect_err("refused");
+    assert!(e.ends_with("it writes its state too"), "{e}");
+    // Beside other writes in an API running it once per call, or alone in one repeating it:
+    // valid.
+    assert_eq!(check_declaration(&node(vec!["native", "text"], one), &lib), Ok(()));
+    assert_eq!(check_declaration(&node(vec!["twice"], None), &lib), Ok(()));
+}
+
+#[test]
+fn invalid_graphs_say_why_where() {
+    let r = reasons("node a = other\nnode b = double\nedge a.out -> b.in\n");
+    assert!(r[0].starts_with("a.out -> b.in: mismatched types"), "{r:?}");
+    assert_eq!(
+        reasons("node b = double\n"),
+        ["b: needs input `in`, which is not connected"]
+    );
+    assert_eq!(
+        reasons("node a = source k=1\n"),
+        ["a: `source` has no knob `k`"]
+    );
+    assert_eq!(
+        reasons("node a = nothing\n"),
+        ["a: no component `nothing` in the library"]
+    );
+    let r =
+        reasons("node a = double\nnode b = double\nedge a.out -> b.in\nedge b.out -> a.in\n");
+    assert_eq!(r, ["a.f, b.f: a cycle with no timing to break it"]);
+    let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in gate latency=0\n");
+    assert_eq!(
+        r,
+        ["a.out -> b.in: mismatched types: a gate on an edge carrying u32, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form"]
+    );
+    let r = reasons("node a = source\noutput shown = a.out\n");
+    assert!(
+        r[0].starts_with("a.out: mismatched types: output `shown` carries u32, which has no stored form"),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn devices_apis_and_kernels_are_chosen_or_refused_generically() {
+    // The default kernel lives on the host's device, whose only API is `native`.
+    assert_eq!(run("node a = source api native\n", "a"), 1);
+    // An API is refused only for want of a device of the kernel supporting it.
+    assert_eq!(
+        reasons("node a = source api text\n"),
+        ["a: no device of its kernel supports API `text` (`host` supports native)"]
+    );
+    // On a device supporting it, what is missing is the component's code.
+    assert_eq!(
+        reasons("kernel k = dev\nnode a = source in k\n"),
+        ["a.f: runs on `dev` and has no `text` code"]
+    );
+    // A kernel of two devices: the API decides the device where only one supports it.
+    let both = "kernel k = host,dev\nnode a = source in k";
+    assert_eq!(run(&format!("{both}\n"), "a"), 1);
+    assert_eq!(run(&format!("{both} on host\n"), "a"), 1);
+    assert_eq!(
+        reasons(&format!("{both} on dev\n")),
+        ["a.f: runs on `dev` and has no `text` code"]
+    );
+    // Splitting across devices: only per-index work over a grid without state splits.
+    assert_eq!(
+        reasons(&format!("{both} on host,dev\n")),
+        [
+            "a: is split across devices, and `f` is not a function over a grid writing one value per index and no state"
+        ]
+    );
+    assert_eq!(
+        reasons(&format!("{both} on host,host\n")),
+        ["a: device `host` given twice"]
+    );
+    assert_eq!(
+        reasons("kernel k = elsewhere\n"),
+        ["k: no device `elsewhere` in this run (there are: host, dev)"]
+    );
+}

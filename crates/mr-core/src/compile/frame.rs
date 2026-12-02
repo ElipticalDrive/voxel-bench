@@ -1,0 +1,268 @@
+//! Running a frame: the schedule's functions in order, what it gives.
+
+use std::collections::HashMap;
+
+use crate::{asynchronous, model::{Access, Domain, Read}};
+use super::{ALL, Program, failure::Failure};
+
+/// One output of a frame: the output node's name, its type ([`crate::input::type_name`]), its
+/// value in its stored form and, when its writer wrote it over a grid, that grid's width and
+/// height. The program outside decides how to show or save it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub name: String,
+    pub ty: String,
+    pub words: Vec<u32>,
+    pub extent: Option<[u32; 2]>,
+}
+
+impl Program {
+    /// Makes one frame and gives every output ([`Output`]), or why the frame failed.
+    pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
+        self.feed_producers();
+        self.contained(|p| {
+            p.run();
+            p.give();
+            let outputs = p.outputs.clone();
+            outputs
+                .into_iter()
+                .map(|(name, slot)| {
+                    let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
+                    p.bring_native(slot);
+                    let value = p.slots[slot].native.as_ref().expect("an output was not produced");
+                    let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
+                    Output { name, ty, words: (stored.upload)(value), extent: p.slots[slot].extent }
+                })
+                .collect()
+        })
+    }
+
+    /// Runs one frame and gives every output in it: its words and its type's stored form
+    /// (words of one element, measure); or why the frame failed.
+    pub fn frame_stored(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
+        self.feed_producers();
+        self.contained(|p| {
+            p.run();
+            p.give();
+            let outputs = p.outputs.clone();
+            outputs
+                .into_iter()
+                .filter_map(|(name, slot)| {
+                    let stored = p.plan.ports[slot].stored?;
+                    p.bring_native(slot);
+                    let value = p.slots[slot].native.as_ref().expect("an output was not produced");
+                    Some((name, (stored.upload)(value), stored))
+                })
+                .collect()
+        })
+    }
+
+    /// After a frame: what it gives the producers reading it joins what waits for them.
+    fn give(&mut self) {
+        let Some((gives, given)) = self.gives.take() else { return };
+        let mut words: HashMap<&str, asynchronous::Words> = HashMap::new();
+        for (name, slot) in &given {
+            let stored = self.plan.ports[*slot].stored.expect("checked: an asynchronous edge is stored");
+            self.bring_native(*slot);
+            let value = self.slots[*slot].native.as_ref().expect("a given output was not produced");
+            words.insert(name, ((stored.upload)(value), self.slots[*slot].extent));
+        }
+        gives.give(|g| match g {
+            asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
+            asynchronous::Gift::Open(ids, values, empties) => (self.closure_state(ids, values, empties), None),
+        });
+        self.gives = Some((gives, given));
+    }
+
+    /// Per source node in the frame read by a producer, or input node alone on its side of an
+    /// asynchronous edge, the most values a part reading it never took because a newer value
+    /// (the frame's, the caller's) replaced them as they waited.
+    pub fn replaced(&self) -> Vec<(String, u64)> {
+        let mut all = self.gives.as_ref().map_or(vec![], |(g, _)| g.replaced());
+        all.extend(self.producers.iter().flat_map(|p| p.replaced()));
+        all.sort();
+        all
+    }
+
+    /// Tells every producer this program reads that it runs; a producer that failed
+    /// fails the program with its failure. The frame and a producer reading producers alike.
+    fn feed_producers(&mut self) {
+        if self.failed.is_some() {
+            return;
+        }
+        self.failed = self.feeds.iter().find_map(|f| f.frame());
+    }
+
+    /// Per source node of an asynchronous edge, how many of its values have arrived in frames
+    /// so far (each in one frame; a frame in which none arrived holds the empty value).
+    pub fn arrived(&self) -> Vec<(String, u64)> {
+        let mut all: Vec<(String, u64)> = self.producers.iter().flat_map(|p| p.arrived()).collect();
+        all.extend(self.gives.iter().flat_map(|(g, _)| g.arrived()));
+        all.sort();
+        all
+    }
+
+    /// Runs one frame: every function of the schedule.
+    pub(super) fn run(&mut self) {
+        self.take_builds(false);
+        // Last frame's values are gone before this frame starts: nothing reads them, and a node
+        // updating its state in place then owns it alone.
+        for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
+            *l = std::mem::take(s);
+        }
+        self.waits = 0;
+        self.carry_late();
+        self.carry_open();
+        self.carry_arrived();
+        let len = self.schedule.len();
+        let in_rounds = |p: &Program, i: usize| p.rounds.iter().position(|r| r.body.contains(&p.schedule[i]));
+        let mut i = 0;
+        while i < len {
+            let start = i;
+            match in_rounds(self, i) {
+                Some(k) => {
+                    while i < len && in_rounds(self, i) == Some(k) {
+                        i += 1;
+                    }
+                    self.run_rounds(k, start..i);
+                }
+                None => {
+                    while i < len && in_rounds(self, i).is_none() {
+                        i += 1;
+                    }
+                    self.run_span(start..i);
+                }
+            }
+        }
+        if self.checking.is_some() {
+            self.check_built();
+        }
+    }
+
+    /// Runs the functions of `span` of the schedule once, in order.
+    pub(super) fn run_span(&mut self, span: std::ops::Range<usize>) {
+        let all = ALL;
+        let mut i = span.start;
+        while i < span.end {
+            let (n, f) = self.schedule[i];
+            i += 1;
+            if let Some(e) = self.unit_engine(n, f) {
+                // An open function no native caller reads does nothing here (it is compiled
+                // into its callers), so it does not end the unit.
+                let mut calls = vec![(n, f)];
+                while i < span.end {
+                    let (m, g) = self.schedule[i];
+                    if self.unit_engine(m, g) == Some(e) {
+                        calls.push((m, g));
+                    } else if !self.compiled_in(m, g) {
+                        break;
+                    }
+                    i += 1;
+                }
+                for &(m, g) in &calls {
+                    self.fit_late(m, g);
+                }
+                self.keep_starts(&calls);
+                self.running = calls.clone();
+                self.unit(e, &calls, all);
+            } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
+                // Holding its type's empty value (or made for what arrived, none having
+                // arrived), it is not called.
+                let empty = self.arrived_root.get(&n).is_some_and(|r| self.empty_now.contains(r))
+                    || self.plan.nodes[n].slots.iter().any(|s| self.empty_now.contains(s));
+                if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty) {
+                    self.running = vec![(n, f)];
+                    self.take_back(n);
+                    self.native_call(n, f, caller, all);
+                }
+            } else if let [e] = self.exec[n][..] {
+                self.fit_late(n, f);
+                self.keep_starts(&[(n, f)]);
+                self.running = vec![(n, f)];
+                match self.crossings.iter().position(|c| c.gate == n) {
+                    Some(k) => self.cross_closure(k, f, e),
+                    None => self.run_on(n, f, e, all),
+                }
+            } else {
+                self.fit_late(n, f);
+                self.running = vec![(n, f)];
+                self.split_call(n, f);
+            }
+            self.running.clear();
+        }
+    }
+
+    /// Whether function `f` of node `n` is an open function only compiled into its callers.
+    fn compiled_in(&self, n: usize, f: usize) -> bool {
+        self.plan.nodes[n].decl.functions[f].domain == Domain::Open
+            && !self.native_open.contains_key(&(n, f))
+    }
+
+    /// The engine function `f` of node `n` runs on as part of a unit: one engine holding words
+    /// (not split, not an open function).
+    fn unit_engine(&self, n: usize, f: usize) -> Option<usize> {
+        if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
+            return None;
+        }
+        match self.exec[n][..] {
+            [e] if !self.engines[e].facts.native => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Runs function `f` of node `n` (not an open function) on engine `e`, over `rows` of its
+    /// grid if it is a function over a grid.
+    pub(super) fn run_on(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
+        if !self.engines[e].facts.native {
+            return self.unit(e, &[(n, f)], rows);
+        }
+        if self.built.contains_key(&(n, f, e)) {
+            self.group_call(n, f, e, rows);
+            return self.mark_extents(n, f);
+        }
+        for r in self.plan.nodes[n].decl.functions[f].reads.clone() {
+            if let Read::Input { input, how } = r
+                && how != Access::Calls
+                && let Some(slot) = self.plan.nodes[n].bound[input]
+            {
+                self.bring_native(slot);
+            }
+        }
+        self.native_call(n, f, e, rows);
+        self.mark_extents(n, f);
+    }
+
+    /// Runs function `f` of node `n` over a grid, split across its engines: each runs an equal
+    /// share of the grid's rows, and the shares are joined through each output's stored form
+    /// (one value per index, row by row) into the whole grid's value.
+    fn split_call(&mut self, n: usize, f: usize) {
+        let parts = self.exec[n].clone();
+        let outs: Vec<usize> = (0..self.plan.nodes[n].slots.len())
+            .filter(|&p| self.plan.nodes[n].decl.functions[f].writes_output(p))
+            .map(|p| self.plan.nodes[n].slots[p])
+            .collect();
+        let mut joined: Vec<Vec<u32>> = vec![vec![]; outs.len()];
+        let h = self.known_extent(n, f)[1];
+        for (k, &e) in parts.iter().enumerate() {
+            let share = |k: usize| (h as usize * k / parts.len()) as u32;
+            self.run_on(n, f, e, [share(k), share(k + 1)]);
+            for (j, &slot) in outs.iter().enumerate() {
+                let stored = self.plan.ports[slot]
+                    .stored
+                    .expect("checked: split outputs are stored");
+                let s = std::mem::take(&mut self.slots[slot]);
+                joined[j].extend(match (s.native, s.held.first()) {
+                    (Some(v), _) => (stored.upload)(&v),
+                    (None, Some((o, buf, count))) => self.download(*o, buf, count * stored.words),
+                    (None, None) => panic!("a share was not produced"),
+                });
+            }
+        }
+        for (j, &slot) in outs.iter().enumerate() {
+            let stored = self.plan.ports[slot].stored.expect("checked");
+            let reuse = self.last[slot].native.take();
+            self.slots[slot].native = Some((stored.download)(&joined[j], reuse));
+        }
+        self.mark_extents(n, f);
+    }
+}

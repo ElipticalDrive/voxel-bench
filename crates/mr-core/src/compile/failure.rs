@@ -1,0 +1,106 @@
+//! Why a graph cannot run and why a frame failed; crashes contained.
+
+use super::Program;
+
+/// Why a graph cannot run, attached to the node or edge at fault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invalid {
+    pub at: String,
+    pub reason: String,
+}
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}: {}", self.at, self.reason)
+    }
+}
+
+/// A frame that failed (a crash in a node's call or in the system itself): where, and why.
+/// Defined behaviour: the program lives on and keeps giving this failure for every later
+/// frame, since its state may be half-written; compiling the graph again starts it anew (a
+/// held renderer restarts: [`crate::Isolated::restart`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// Where it failed: the node the system was calling into, the calls running
+    /// (`node.function`), or "the system".
+    pub at: String,
+    pub reason: String,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.at, self.reason)
+    }
+}
+
+/// The message a panic carried.
+/// A node's refusal of an input, carried out of the frame as a contained crash is (by
+/// [`refuse`]), read there as `refused: REASON`.
+struct Refusal(String);
+
+/// For a node's native code (any form it runs in: the node's own calls, unfused, or fused into
+/// a generated build): refuses an input outside what the node accepts, with `reason`, and
+/// never returns. The frame fails as a crash does, naming the node the system was calling into
+/// (or the calls running), with the reason `refused: REASON`, the very text a refusal marked
+/// by code in an API holding words gives ([`crate::DynNode::refused`]); the program stays
+/// failed. Nothing is printed: the panic hook is not run. A plain panic stays `panicked: ...`.
+pub fn refuse(reason: impl Into<String>) -> ! {
+    std::panic::resume_unwind(Box::new(Refusal(reason.into())))
+}
+
+pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+pub(super) fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
+    Invalid {
+        at: at.to_string(),
+        reason: reason.to_string(),
+    }
+}
+
+impl Program {
+    /// Why a frame failed, if one did: every later frame gives the same failure.
+    pub fn failure(&self) -> Option<&Failure> {
+        self.failed.as_ref()
+    }
+
+    /// Runs `frame` with a crash in it contained: it becomes this program's failure, naming
+    /// the calls running then (or the system), and the program lives on, failed.
+    pub(super) fn contained<T>(&mut self, frame: impl FnOnce(&mut Self) -> T) -> Result<T, Failure> {
+        if let Some(f) = &self.failed {
+            return Err(f.clone());
+        }
+        self.running.clear();
+        self.inside = None;
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame(&mut *self)));
+        out.map_err(|panic| {
+            let running = self
+                .running
+                .iter()
+                .map(|&(n, f)| {
+                    let node = &self.plan.nodes[n];
+                    format!("{}.{}", node.id, node.decl.functions[f].name)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let at = match (self.inside, running.is_empty()) {
+                (Some(m), true) => self.plan.nodes[m].id.clone(),
+                (Some(m), false) => format!("{} (during {running})", self.plan.nodes[m].id),
+                (None, false) => running,
+                (None, true) => "the system".to_string(),
+            };
+            let reason = match panic.downcast_ref::<Refusal>() {
+                Some(Refusal(why)) => format!("refused: {why}"),
+                None => format!("panicked: {}", panic_text(&*panic)),
+            };
+            let failure = Failure { at, reason };
+            self.failed = Some(failure.clone());
+            failure
+        })
+    }
+}

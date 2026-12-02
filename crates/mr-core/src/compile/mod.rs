@@ -1,0 +1,297 @@
+//! The compiler: checks a graph against what its parts declare, orders every node's functions
+//! from the facts they state, places them on back ends (an API on one of its kernel's devices),
+//! fuses what the general rules allow, and runs the rest with every output stored.
+//!
+//! The order is the general rule: a function runs after the writers of what it reads (the
+//! producers of its inputs; within a node, the functions writing the state it reads). A cycle
+//! of such dependencies that no iterated edge breaks makes the graph invalid.
+//!
+//! Placement: a node's functions run on its back end. An open function runs where its caller
+//! does, compiled into it, so its provider needs code for the caller's API; its state reaches
+//! the caller through the node's own words ([`crate::DynNode::words`]) when the caller's API
+//! holds words. A stored value read by another back end than wrote it crosses through its
+//! type's stored form; Rust values need no crossing between native APIs.
+//!
+//! Control on the device: consecutive calls on one back end holding words run as one unit,
+//! driven from its device. A count the device wrote (items emitted) is read there by the next
+//! call, with no wait for the host; the checks (did an emission outgrow its room, does a state
+//! need to grow) are made once at the unit's end, in one wait, and the unit runs again from the
+//! state it started with when one fails. The host waits only at a unit's end and where a value
+//! crosses to it.
+//!
+//! Fusion (on unless [`Options::fuse`] is off; every valid graph runs either way): a function
+//! over a grid reading an input at its own index computes it in place, calling the writer
+//! compiled in, when the writer is a pure function over the same grid (its extent stated by the
+//! same shape from the same value) writing that one value and reading nothing but at its own
+//! index or by calling, both run on the same one back end, and
+//! its API states it can ([`ApiFacts::fuses`]). A fused value is still stored for every other
+//! reader and output; a writer whose every read is fused is not run. The graph decides per
+//! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
+//!
+//! Rounds: an edge marked `iterated` (carrying a set of emitted items) closes a cycle in the
+//! frame. Its body (the functions on a path from a reader of the input it binds to the writer
+//! of its value) runs as one block, repeated: the input takes its first value from its other
+//! edge, then the value the round before wrote, until a round writes no items. Bodies sharing
+//! a function are one block, repeated until none of its iterated edges carries items, each fed
+//! input taking its own edge's value. An output of the block read after it holds every
+//! round's value joined (emitted items one after the other, a unique scatter each index from
+//! the round that wrote it, a nearest-wins scatter the nearest over all rounds, by the keys
+//! its writer hands when asked, [`Bind::Keys`]); one value at its own index and state are the
+//! last round's.
+//!
+//! Late edges: an edge marked `late` binds its input to a slot of its own, given at the start
+//! of each frame the value its output (its source) held at the end of the frame before; the
+//! input's readers do not wait for the source's writer, so a cycle it closes is valid and runs
+//! once per frame. In the first frame the slot holds the empty value of its type (no items), and
+//! a grid whose grid changed size since (its writer's extent now) holds a grid of empty
+//! elements of the new size where it is read; both made through its stored form. A late edge
+//! carrying open functions binds its input to a shadow of its source ([`Plan::shadow`]): the
+//! same functions over the source's state as it stood at the end of the frame before (and so
+//! for every node they call), the state given at each frame's start, copied only where it is
+//! written in place before a caller runs; natively the source's own value of the frame before,
+//! which holds the state it was made over. In the first frame it is the empty value its type
+//! states ([`crate::Empty`]). A type with neither an empty value nor a stored form, or open
+//! functions whose type states none, is a type mismatch on a late edge.
+//!
+//! Asynchronous edges: an edge marked `async` hands its input each value its producer (the
+//! part of the graph joined to its source by other edges, run as a program of its own on a
+//! thread of its own) finished, in one frame each, oldest first, and the empty value of its
+//! type in a frame in which none arrived; the frame never waits for it. A producer takes
+//! asynchronous edges as the frame does, one value a run of its program. The input must
+//! declare it takes one. Open functions arrive as the state words of the nodes they are made
+//! over, which the reading program makes again ([`arrived_shadows`]). See the `asynchronous`
+//! module.
+//!
+//! Observed edges (`observe NAME` in the graph, or [`Program::observe`] on a running
+//! program): the slot an observed edge's input reads (a late edge's own slot, an arriving
+//! value, the last gate's; an iterated edge's source, joined after the rounds) is an output of
+//! the program like an output node's, so it is stored even where its reader fuses it. An
+//! observed open function is called each frame on a native engine its node runs on and its
+//! callable value handed out ([`Program::handle`]); where its node runs only in an API holding
+//! words, why not is said. An observed value knows the grid its writer wrote it over, past
+//! gates, arrivals and late edges too. An edge a producer reads is observed by the producer's
+//! program, each value it finished reaching the frame's caller as an asynchronous edge's does
+//! (the value arrived this frame, else the empty value), never holding the producer.
+//!
+//! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
+//! here.
+
+mod arrived;
+mod bind;
+mod builds;
+mod carry;
+mod checks;
+mod crossed;
+mod edges;
+mod engines;
+mod extents;
+mod failure;
+mod frame;
+mod fuse;
+mod late;
+mod native;
+mod nodes;
+mod options;
+mod order;
+mod place;
+mod program;
+mod rounds;
+mod settings;
+mod shown;
+mod system;
+mod take_over;
+mod unit;
+mod values;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet};
+
+use crate::{
+    DynNode, Library, Value,
+    asynchronous::{self, Feed, Producer},
+    backend::{Bind, Buf, Built, Plan, PlanNode},
+    graph::Graph,
+    input::InputSet,
+    renderer::Knob,
+};
+use self::{
+    arrived::Arriving,
+    builds::Pending,
+    checks::Checking,
+    crossed::Crossed,
+    rounds::{Keys, Rounds},
+};
+
+pub use builds::{BuildCost, BuildWhen};
+pub use checks::SwapCheck;
+pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
+pub use failure::{Failure, Invalid, refuse};
+pub use frame::Output;
+pub use options::{Builds, OptionDecl, Options};
+pub(crate) use arrived::arrived_id;
+pub(crate) use engines::Engine;
+pub(crate) use failure::panic_text;
+pub(crate) use late::{carried_late, late_id};
+
+type Node = PlanNode;
+
+/// A function of a node: (node, function).
+type Call = (usize, usize);
+
+/// All rows of a grid, whatever its height.
+const ALL: [u32; 2] = [0, u32::MAX];
+
+/// A slot's stored form on an engine: (engine, buffer, number of elements).
+type Held = (usize, Buf, usize);
+
+/// What a slot holds this frame: the Rust value, its stored form on back ends holding words
+/// (with its number of elements), or both.
+#[derive(Default)]
+struct Slot {
+    native: Option<Value>,
+    held: Vec<Held>,
+    /// The width and height of the grid its writer wrote it over, if it did.
+    extent: Option<[u32; 2]>,
+}
+
+/// A node's state as words on one back end, and the version of its words they hold.
+#[derive(Default)]
+struct StateCopy {
+    version: Option<u64>,
+    /// Each binding's buffer and length in words.
+    buffers: Vec<(Buf, usize)>,
+    /// Buffers kept for a unit's next start copies (see [`Program::unit`]), with their length.
+    spare: Vec<(Buf, usize)>,
+}
+
+/// Where a node's state lives. With an owner (a back end holding words where its
+/// state-writing functions run), the owner's copy is the state: uploaded once, then replaced
+/// only when it grows; a copy on another back end holding words follows it through the host.
+/// Without, the node itself holds it and copies follow its words.
+#[derive(Default)]
+struct NodeState {
+    owner: Option<usize>,
+    copies: HashMap<usize, StateCopy>,
+    /// With an owner: the owner's copy changed since the node last took its words back.
+    stale: bool,
+    /// With an owner: how many times its state-writing functions ran there (the version the
+    /// copies on other back ends follow).
+    changes: u64,
+}
+
+/// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
+pub struct Program {
+    plan: Plan,
+    dynamic: Vec<Box<dyn DynNode>>,
+    /// Per node, the engines its functions run on: one, or several sharing its calls (split).
+    exec: Vec<Vec<usize>>,
+    engines: Vec<Engine>,
+    /// (node, function) in the order they run each frame.
+    schedule: Vec<(usize, usize)>,
+    /// The cycles run in rounds; their bodies are blocks of the schedule.
+    rounds: Vec<Rounds>,
+    /// The keys of the nearest-wins scatters the rounds join, by slot, as the last run of its
+    /// writer handed them.
+    keys: HashMap<usize, Keys>,
+    /// Open functions whose callable value a native caller reads, with the caller's engine;
+    /// the others are only compiled into callers.
+    native_open: HashMap<(usize, usize), usize>,
+    /// Per shadow ([`Plan::shadow`]), the engines holding words its open functions are
+    /// compiled into callers on: its state is given there at each frame's start.
+    shadow_engines: HashMap<usize, HashSet<usize>>,
+    /// The (shadow, engine) whose state is given as a copy: its original's state lives there
+    /// and is written before a caller runs. Elsewhere the original's words of the frame's
+    /// start are the shadow's.
+    shadow_copy: HashSet<(usize, usize)>,
+    /// How many frames began.
+    frames_run: u64,
+    /// The slots of [`Plan::empty`] holding their type's empty value this frame.
+    empty_now: HashSet<usize>,
+    /// Open functions arriving from another program: where their words arrive, the slot they
+    /// are read from and the nodes made again for them ([`arrived_shadows`]).
+    arriving: Vec<Arriving>,
+    /// Per node made again for arriving open functions, the slot of those functions.
+    arrived_root: HashMap<usize, usize>,
+    /// Functions of nodes made again with only some of their component's functions, or made
+    /// without a feature, each with its index among the component's own (by which the node
+    /// object is called).
+    own_fn: HashMap<Call, usize>,
+    /// What each output node supports and leaves out ([`crate::features`]).
+    features: Vec<crate::features::Supported>,
+    /// Open functions carried across gates ([`crossed_shadows`]).
+    crossings: Vec<Crossed>,
+    /// Per node made again for open functions that crossed (a gate, or from another program),
+    /// the state words it was last given.
+    given: HashMap<usize, Vec<Vec<u32>>>,
+    /// Nodes made as their original ended the frame before whose words cross (a gate's, or
+    /// handed to another program): given their original's words at each frame's start.
+    kept: HashSet<usize>,
+    slots: Vec<Slot>,
+    /// Last frame's slots: memory a value of the same size may take again this frame when
+    /// nothing else holds it (buffers, Rust values).
+    last: Vec<Slot>,
+    /// Per slot, the words it was last read back into on the host (memory kept).
+    scratch: Vec<Vec<u32>>,
+    /// Slots whose value the host reads (outputs, inputs of native calls): a unit writing one
+    /// reads it back in the wait that checks the unit's end.
+    host_reads: HashSet<usize>,
+    /// The system's outputs: name, slot, how to show it.
+    outputs: Vec<(String, usize)>,
+    /// The system's nodes handing their one input on as their one output (gates).
+    hands_on: HashSet<usize>,
+    /// Observed edges carrying open functions: name, and the slot whose callable value is
+    /// handed out, or why none can be.
+    handles: Vec<(String, Result<usize, String>)>,
+    /// The graph as given and the options it was compiled with, for compiling it anew
+    /// ([`Program::observe`]); `None` for a producer's program.
+    source: Option<(Graph, Options)>,
+    built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
+    states: Vec<NodeState>,
+    /// Per slot written by emission in an API that cannot allocate while it runs, the room its
+    /// buffer is given (in items): what the last call emitted, grown by readback when a call
+    /// emits more.
+    emit_room: HashMap<usize, usize>,
+    /// How many times this frame waited for a device.
+    waits: usize,
+    /// Every edge of the graph, in its order, and how it came out.
+    edges: Vec<EdgeShown>,
+    /// Per shown edge, the index of the edge of the graph given it comes from (a node made once
+    /// per way makes an edge once per copy of its reader), if it comes from one.
+    edge_of: Vec<Option<usize>>,
+    /// The fused form being built in the background, while the dynamic form runs.
+    pending: Option<Pending>,
+    /// Why the fused form could not be built (the dynamic form runs on).
+    build_failures: Vec<Invalid>,
+    /// Every build made for the program, in order, and what it cost.
+    build_costs: Vec<BuildCost>,
+    /// Counts knob changes, so a build begun before one is not swapped in.
+    knob_changes: u64,
+    /// Built code being compared with the dynamic form it replaces.
+    checking: Option<Checking>,
+    swap_checks: u32,
+    checks: Vec<SwapCheck>,
+    /// While checking: the state each compared state-writing function's node had before it
+    /// ran this frame (or why it could not be copied).
+    starts: HashMap<usize, Result<Vec<Vec<u32>>, String>>,
+    /// The calls running now (node, function), so a crash names them.
+    running: Vec<(usize, usize)>,
+    /// The node the system is calling into now outside its functions (its words, growth),
+    /// so a crash there names it.
+    inside: Option<usize>,
+    /// Why a frame failed; every later frame gives it again.
+    failed: Option<Failure>,
+    /// The parts of the graph producing values for asynchronous edges, each on a thread of
+    /// its own, at any depth: owned by the program holding the frame.
+    producers: Vec<Producer>,
+    /// The producers whose values this program's arriving nodes hand on.
+    feeds: Vec<Feed>,
+    /// What the frame gives the producers reading it, and the slots of the outputs it gives.
+    gives: Option<(asynchronous::Gives, Vec<(String, usize)>)>,
+    /// The knobs set since compilation ([`Program::knobs_set`]).
+    knobs_set: Vec<Knob>,
+    /// The inputs set since compilation ([`Program::inputs_set`]).
+    inputs_set: Vec<InputSet>,
+    /// The library it was compiled with, for naming types.
+    lib: Library,
+}

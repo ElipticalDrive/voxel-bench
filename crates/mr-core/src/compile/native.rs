@@ -1,0 +1,117 @@
+//! Calls on native engines.
+
+use crate::{DynNode, Extent, Group, Io, Value, backend::Bind, model::{Bound, Combine, Out, Write}};
+use super::{Program, Slot, rounds::Keys};
+
+impl Program {
+    /// Runs the code native engine `e` built for function `f` of node `n` (it has fused reads):
+    /// its bindings bound to node objects, slots' Rust values and outputs to write.
+    pub(super) fn group_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
+        let binds = self.built[&(n, f, e)].1.clone();
+        for b in &binds {
+            if let Bind::Input(slot) = *b
+                && !self.slots[slot].held.is_empty()
+            {
+                self.bring_native(slot);
+            }
+        }
+        let extent = self.known_extent(n, f);
+        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
+        let stated: Vec<Extent> = self.plan.nodes[n].decl.functions[f].extents().collect();
+        let extents = stated.into_iter().map(|x| self.extent_now(n, x).unwrap_or([0, 0])).collect();
+        let fitted: Vec<(usize, Value)> = self
+            .fitted(n, f, extent)
+            .into_iter()
+            .filter_map(|(i, v)| Some((self.plan.nodes[n].bound[i]?, v)))
+            .collect();
+        let wanted: Vec<bool> = binds.iter().map(|b| matches!(*b, Bind::Keys(s) if self.keyed(s))).collect();
+        // Each node is bound once at most (a build binds what it needs once).
+        let mut objects: Vec<Option<&mut Box<dyn DynNode>>> =
+            self.dynamic.iter_mut().map(Some).collect();
+        let mut group = Group {
+            binds: binds
+                .iter()
+                .enumerate()
+                .map(|(k, b)| match *b {
+                    // Through the trait object, not the box: the node's own type.
+                    Bind::State(m, _) => Bound::Node(crate::AsAny::as_any_mut(
+                        &mut **objects[m].take().expect("a node bound once"),
+                    )),
+                    Bind::Input(slot) => Bound::Input(
+                        fitted.iter().find(|x| x.0 == slot).map(|x| &x.1).or(self.slots[slot].native.as_ref()),
+                    ),
+                    Bind::Output(_) => Bound::Output(None),
+                    Bind::Keys(_) => Bound::Keys(wanted[k], None),
+                    _ => Bound::Other,
+                })
+                .collect(),
+            extent,
+            extents,
+            rows,
+        };
+        self.engines[e]
+            .backend
+            .call_built(&self.built[&(n, f, e)].0, &mut group);
+        let mut outs: Vec<(usize, Option<Value>)> = vec![];
+        for (b, v) in binds.iter().zip(group.binds) {
+            match (*b, v) {
+                (Bind::Output(slot), Bound::Output(v)) => outs.push((slot, v)),
+                (Bind::Keys(slot), Bound::Keys(true, keys)) => {
+                    let keys = keys.unwrap_or_else(|| panic!("{} did not hand the keys of its nearest-wins scatter", self.plan.name(n, f)));
+                    self.keys.insert(slot, Keys::Handed(keys));
+                }
+                _ => {}
+            }
+        }
+        for (slot, v) in outs {
+            let v = v.unwrap_or_else(|| panic!("{} did not write slot {slot}", self.plan.name(n, f)));
+            self.slots[slot] = Slot { native: Some(v), ..Slot::default() };
+        }
+    }
+
+    /// Calls function `f` of node `n` through native engine `e`.
+    pub(super) fn native_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
+        let extent = self.known_extent(n, f);
+        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
+        let fitted = self.fitted(n, f, extent);
+        let node = &self.plan.nodes[n];
+        let mut io = Io {
+            inputs: node
+                .bound
+                .iter()
+                .enumerate()
+                .map(|(i, s)| fitted.iter().find(|x| x.0 == i).map(|x| &x.1).or_else(|| s.and_then(|s| self.slots[s].native.as_ref())))
+                .collect(),
+            outputs: (0..node.slots.len()).map(|_| None).collect(),
+            extent,
+            rows,
+            keys_wanted: node.slots.iter().enumerate().map(|(p, &s)| {
+                matches!(node.decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
+                    Some(Write::Output { how: Out::Scatter(Combine::Nearest, _), .. })) && self.keyed(s)
+            }).collect(),
+            keys: (0..node.slots.len()).map(|_| None).collect(),
+        };
+        self.engines[e]
+            .backend
+            .call(self.dynamic[n].as_mut(), self.own_fn.get(&(n, f)).copied().unwrap_or(f), &mut io);
+        let wanted = std::mem::take(&mut io.keys_wanted);
+        for (p, keys) in std::mem::take(&mut io.keys).into_iter().enumerate() {
+            if wanted[p] {
+                let keys = keys.unwrap_or_else(|| panic!("{} did not hand the keys of its nearest-wins scatter `{}`", node.id, node.decl.outputs[p].name));
+                self.keys.insert(node.slots[p], Keys::Handed(keys));
+            }
+        }
+        for (p, v) in io.outputs.into_iter().enumerate() {
+            if let Some(v) = v {
+                assert!(
+                    node.decl.functions[f].writes_output(p),
+                    "{} wrote output {p}, which `{}` does not declare",
+                    node.id,
+                    node.decl.functions[f].name
+                );
+                // A value written replaces every form of the slot's last one (a round's).
+                self.slots[node.slots[p]] = Slot { native: Some(v), ..Slot::default() };
+            }
+        }
+    }
+}

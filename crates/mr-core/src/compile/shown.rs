@@ -1,0 +1,123 @@
+//! What a program says of itself: where its nodes run, its ports, calls, handles.
+
+use crate::{Value, check::Stated};
+use super::Program;
+
+impl Program {
+    /// The callable value of the open function observed as `name` in the last frame (the
+    /// edge type's Rust value, as its native readers get it), or why there is none: no such
+    /// observation, no frame yet, or the facts of where the function runs.
+    pub fn handle(&self, name: &str) -> Result<&Value, String> {
+        let (_, slot) = self
+            .handles
+            .iter()
+            .find(|(n, _)| n == name)
+            .ok_or(format!("no observed open function `{name}`"))?;
+        let slot = *slot.as_ref().map_err(Clone::clone)?;
+        match &self.slots[slot].native {
+            Some(v) => Ok(v),
+            None if self.empty_now.contains(&slot) => {
+                Err(format!("`{name}`: nothing arrived from its producer this frame, and its type states no empty value"))
+            }
+            None => Err(format!("`{name}` has no value before a frame")),
+        }
+    }
+
+    /// The observed open functions: name, and whether a handle is handed out or why not.
+    pub fn handles(&self) -> Vec<(String, Result<(), String>)> {
+        self.handles.iter().map(|(n, h)| (n.clone(), h.as_ref().map(|_| ()).map_err(Clone::clone))).collect()
+    }
+
+    /// The names of the devices the program opened back ends on, where a device has a name of
+    /// its own ([`Backend::device_name`]), each once, in the order opened.
+    pub fn device_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = vec![];
+        for e in &self.engines {
+            let name = e.backend.device_name();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// Where each node runs: its id and its engines (`API on DEVICE`, several when split).
+    pub fn placement(&self) -> Vec<(String, Vec<String>)> {
+        self.plan
+            .nodes
+            .iter()
+            .zip(&self.exec)
+            .map(|(n, e)| (n.id.clone(), e.iter().map(|&e| format!("{} on {}", self.engines[e].api, self.engines[e].device)).collect()))
+            .collect()
+    }
+
+    /// The modes its nodes keep of corner cases, as each states them where it is placed
+    /// ([`crate::check::stated`]); those its producers run too.
+    pub fn stated(&self) -> Vec<Stated> {
+        let mut out: Vec<Stated> = vec![];
+        for (n, node) in self.plan.nodes.iter().enumerate() {
+            // A shadow is another node's, which states them itself.
+            if self.plan.shadow.contains_key(&n) {
+                continue;
+            }
+            for &e in &self.exec[n] {
+                let api = self.engines[e].api;
+                let kept = crate::check::stated(&self.lib, &node.decl, Some(api));
+                out.extend(kept.into_iter().map(|(c, m)| Stated { node: node.id.clone(), api: api.into(), case: c.into(), mode: m.into() }));
+            }
+        }
+        for p in &self.producers {
+            out.extend(p.stated.iter().cloned());
+        }
+        // A node split over devices of one API states each once.
+        let mut once: Vec<Stated> = vec![];
+        for s in out {
+            if !once.contains(&s) {
+                once.push(s);
+            }
+        }
+        once
+    }
+
+    /// Per output node, the features it supports, those left out and those of the library
+    /// nothing on its path gives ([`crate::features`]).
+    pub fn features(&self) -> &[crate::features::Supported] {
+        &self.features
+    }
+
+    /// The output nodes: name and type ([`crate::input::type_name`]).
+    pub fn outputs(&self) -> Vec<(String, String)> {
+        self.outputs.iter().map(|(name, slot)| (name.clone(), crate::input::type_name(&self.lib, &self.plan.ports[*slot]))).collect()
+    }
+
+    /// The input nodes it reads: name and type ([`crate::input::type_name`]).
+    pub fn inputs(&self) -> Vec<(String, String)> {
+        let mut all = vec![];
+        for (n, d) in self.dynamic.iter().enumerate() {
+            let id = &self.plan.nodes[n].id;
+            // An input node a producer reads is the producer's: here it stands for its values.
+            if let Some(g) = d.as_any().downcast_ref::<crate::input::Giver>()
+                && !self.producers.iter().any(|p| p.has(id))
+            {
+                all.push((id.clone(), g.ty.clone()));
+            }
+        }
+        all.extend(self.producers.iter().flat_map(|p| p.inputs.iter().cloned()));
+        all
+    }
+
+    /// The functions run each frame, in order, as `node.function` (fused writers are not
+    /// among them unless something reads their output stored).
+    pub fn calls(&self) -> Vec<String> {
+        self.schedule
+            .iter()
+            .map(|&(n, f)| self.plan.name(n, f))
+            .collect()
+    }
+
+    /// How many times the last frame waited for a device (to read a value back, or to check a
+    /// unit's end).
+    pub fn waits(&self) -> usize {
+        self.waits
+    }
+}
