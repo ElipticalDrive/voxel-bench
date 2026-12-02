@@ -11,21 +11,23 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-/// Where a ray enters the box `[lo, hi)` within `[0, tmax]`: `(t_in, t_out, axis entered)`,
-/// the axis `None` when it starts inside.
+/// Where a ray enters the box `[lo, hi)` within `[0, tmax]`: `(t_in, t_out, axis entered)`, the
+/// axis `None` when it starts inside (each axis `[lo, hi)`: from `hi` a ray going down enters
+/// across it at once), of axes entered at once the highest (crossed last).
 fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, Option<usize>)> {
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
     for a in 0..3 {
         let (o, d) = (ray.origin[a], ray.dir[a]);
+        let (before, past) = if d > 0.0 { (o < lo[a], o >= hi[a]) } else { (o >= hi[a], o < lo[a]) };
+        if past || (d == 0.0 && before) {
+            return None;
+        }
         if d == 0.0 {
-            if o < lo[a] || o >= hi[a] {
-                return None;
-            }
             continue;
         }
-        let (ta, tb) = ((lo[a] - o) / d, (hi[a] - o) / d);
-        let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
-        if near > t0 {
+        let (near, far) = if d > 0.0 { (lo[a], hi[a]) } else { (hi[a], lo[a]) };
+        let (near, far) = ((near - o) / d, (far - o) / d);
+        if before && near >= t0 {
             (t0, axis) = (near, Some(a));
         }
         t1 = t1.min(far);
@@ -51,13 +53,30 @@ impl<const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O> for Walk<SKIP,
         let (mut t, t_out, axis) = enter(ray, lof, hif, tmax)?;
         let (o, d) = (ray.origin, ray.dir);
         let step = d.map(|v| if v > 0.0 { 1 } else { -1 });
+        // The distance to face `f` of axis `a` (where a cell index changes), as each step
+        // computes it.
+        let face = |a: usize, f: i32| if d[a] == 0.0 { f32::INFINITY } else { (f as f32 - o[a]) / d[a] };
+        // The cell entered: on every other axis the one reached by the faces crossed before the
+        // axis entered (nearer, or as near and the axis lower), found from the point of entry.
         let mut cell = [0; 3];
         for a in 0..3 {
-            cell[a] = if axis == Some(a) {
-                if step[a] > 0 { lo[a] } else { hi[a] - 1 }
-            } else {
-                ((o[a] + d[a] * t).floor() as i32).clamp(lo[a], hi[a] - 1)
-            };
+            let first = if step[a] > 0 { (o[a].floor() as i32).max(lo[a]) } else { (o[a].floor() as i32).min(hi[a] - 1) };
+            cell[a] = first;
+            let Some(e) = axis.filter(|&e| e != a && d[a] != 0.0) else { continue };
+            let crossed = |f: i32| face(a, f) < t || (face(a, f) == t && a < e);
+            cell[a] = ((o[a] + d[a] * t).floor() as i32).clamp(lo[a], hi[a] - 1);
+            if (cell[a] - first) * step[a] < 0 {
+                cell[a] = first;
+            }
+            while cell[a] != first && !crossed(cell[a] + (step[a] < 0) as i32) {
+                cell[a] -= step[a];
+            }
+            while (lo[a]..hi[a]).contains(&cell[a]) && crossed(cell[a] + (step[a] > 0) as i32) {
+                cell[a] += step[a];
+            }
+            if cell[a] < lo[a] || cell[a] >= hi[a] {
+                return None;
+            }
         }
         let mut normal = [0i8; 3];
         if let Some(a) = axis {
@@ -65,9 +84,6 @@ impl<const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O> for Walk<SKIP,
         }
         // Each step leaves the box through one face; at most the sum of its sides.
         let limit = (0..3).map(|a| (hi[a] - lo[a]) as usize).sum::<usize>() + 1;
-        // The distance to face `f` of axis `a` (where a cell index changes), as each step
-        // computes it.
-        let face = |a: usize, f: i32| if d[a] == 0.0 { f32::INFINITY } else { (f as f32 - o[a]) / d[a] };
         // The cube last asked.
         let mut asked = [i32::MIN; 3];
         let mut at = Cursor::default();
@@ -141,15 +157,13 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
     var t1 = tmax;
     var axis = -1;
     for (var a = 0; a < 3; a++) {
-        if (d[a] == 0.0) {
-            if (o[a] < lof[a] || o[a] >= hif[a]) { return miss; }
-            continue;
-        }
-        let ta = (lof[a] - o[a]) / d[a];
-        let tb = (hif[a] - o[a]) / d[a];
-        let near = select(tb, ta, ta < tb);
-        let far = select(ta, tb, ta < tb);
-        if (near > t0) { t0 = near; axis = a; }
+        let under = o[a] < lof[a];
+        let over = o[a] >= hif[a];
+        if (select(under, over, d[a] > 0.0) || (d[a] == 0.0 && over)) { return miss; }
+        if (d[a] == 0.0) { continue; }
+        let near = (select(hif[a], lof[a], d[a] > 0.0) - o[a]) / d[a];
+        let far = (select(lof[a], hif[a], d[a] > 0.0) - o[a]) / d[a];
+        if (select(over, under, d[a] > 0.0) && near >= t0) { t0 = near; axis = a; }
         t1 = min(t1, far);
     }
     if (!(t0 <= t1)) { return miss; }
@@ -160,13 +174,29 @@ $holds query.orientation
     var normal = vec3<i32>(0);
 $end
     for (var a = 0; a < 3; a++) {
+        let at = i32(floor(o[a]));
+        let first = select(min(at, hi[a] - 1), max(at, lo[a]), step[a] > 0);
+        cell[a] = first;
         if (axis == a) {
-            cell[a] = select(hi[a] - 1, lo[a], step[a] > 0);
 $holds query.orientation
             normal[a] = -step[a];
 $end
-        } else {
-            cell[a] = clamp(i32(floor(o[a] + d[a] * t)), lo[a], hi[a] - 1);
+            continue;
+        }
+        if (axis < 0 || d[a] == 0.0) { continue; }
+        cell[a] = clamp(i32(floor(o[a] + d[a] * t)), lo[a], hi[a] - 1);
+        if ((cell[a] - first) * step[a] < 0) { cell[a] = first; }
+        loop {
+            if (cell[a] == first) { break; }
+            let tx = (f32(cell[a] + select(1, 0, step[a] > 0)) - o[a]) / d[a];
+            if (tx < t || (tx == t && a < axis)) { break; }
+            cell[a] -= step[a];
+        }
+        loop {
+            let tx = (f32(cell[a] + select(0, 1, step[a] > 0)) - o[a]) / d[a];
+            if (!(tx < t || (tx == t && a < axis))) { break; }
+            cell[a] += step[a];
+            if (cell[a] < lo[a] || cell[a] >= hi[a]) { return miss; }
         }
     }
     let limit = (hi.x - lo.x) + (hi.y - lo.y) + (hi.z - lo.z) + 1;
@@ -288,9 +318,54 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
-        // Measured: for rays inside the volume's bounds it visits exactly the cells of a walk
-        // stepping face by face, scalar and wgsl alike.
+        // It visits exactly the cells of a walk stepping face by face, from outside the bounds
+        // too: measured on scalar; wgsl scores below that, differing mostly in t by a rounding
+        // step.
         cases: mr_core::Cases { decides: vec![], keeps: vec![mr_core::Keeps { case: "contact", mode: "step", apis: &[] }] },
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edges::ray_query::{Contact, Orientation, axis_hit, nearest_cell_in};
+    use std::sync::Arc;
+
+    const CELLS: [[i32; 3]; 2] = [[0, 0, 1], [1, 1, 0]];
+
+    /// The hit of a ray in the bounds `[0, 2)` per axis holding [`CELLS`], by each walk, which
+    /// must be the bits of the reference's stepping.
+    fn cast(origin: [f32; 3], dir: [f32; 3]) -> Option<Hit<Orientation>> {
+        let cells = CELLS.map(|c| (c, 1)).to_vec();
+        let ray = Ray { origin, dir };
+        let want = nearest_cell_in::<Orientation>(&cells, &ray, 1000.0, Contact::Step);
+        let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells });
+        let got: Option<Hit<Orientation>> = Walk::<false, false>(volume.clone()).cast(&ray, 1000.0);
+        let skipping: Option<Hit<Orientation>> = Walk::<true, false>(volume).cast(&ray, 1000.0);
+        let bits = |h: Option<Hit<Orientation>>| h.map(|h| (h.t.to_bits(), h.cell, h.orientation.0.map(f32::to_bits)));
+        assert_eq!(bits(got), bits(want), "{ray:?}");
+        assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
+        got
+    }
+
+    /// A ray starting on the bounds' upper face z = 2: it is outside (each axis [lo, hi)), so
+    /// going down it enters [0, 0, 1] across that face at t = (2 - 2) / -1 = -0; going up, or
+    /// along the face, it never meets the bounds. On the lower face z = 0 it is inside.
+    #[test]
+    fn a_ray_starting_on_the_face_of_the_bounds() {
+        assert_eq!(cast([0.5, 0.5, 2.0], [0.0, 0.0, -1.0]), Some(axis_hit(-0.0, [0, 0, 1], [0, 0, 1], 1)));
+        assert_eq!(cast([0.5, 0.5, 2.0], [0.0, 0.0, 1.0]), None);
+        assert_eq!(cast([0.5, 0.5, 2.0], [0.25, 0.0, 0.0]), None);
+        assert_eq!(cast([1.5, 1.5, 0.0], [0.0, 0.0, 1.0]), Some(axis_hit(0.0, [1, 1, 0], [0, 0, 0], 1)));
+    }
+
+    /// Entering the bounds through an edge, x is crossed before y: from (3, 3, 0.5) along
+    /// (-1, -1, 0) at t = 1 into [1, 1, 0], last across y. From (1, -1, 1.5) along (-1, 1, 0)
+    /// at t = 1 the ray crosses x = 0, the bounds' own face, before it enters across y: a miss.
+    #[test]
+    fn a_ray_entering_the_bounds_through_an_edge() {
+        assert_eq!(cast([3.0, 3.0, 0.5], [-1.0, -1.0, 0.0]), Some(axis_hit(1.0, [1, 1, 0], [0, 1, 0], 1)));
+        assert_eq!(cast([1.0, -1.0, 1.5], [-1.0, 1.0, 0.0]), None);
+    }
+}
