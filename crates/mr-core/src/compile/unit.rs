@@ -207,16 +207,20 @@ impl Program {
     /// `read` (node, binding) at the unit's end.
     fn refusals(&mut self, e: usize, refusers: &[usize], read: &HashMap<(usize, usize), Vec<u32>>) {
         for &n in refusers {
+            let mut waited = 0;
             let backend = &self.engines[e].backend;
             let copy = &self.states[n].copies[&e];
             let mut words = |k: usize| {
                 read.get(&(n, k)).cloned().unwrap_or_else(|| {
+                    waited += 1;
                     let (buf, words) = &copy.buffers[k];
                     backend.download(buf, *words)
                 })
             };
             self.inside = Some(n);
-            if let Some(reason) = self.dynamic[n].refused(&mut words) {
+            let refused = self.dynamic[n].refused(&mut words);
+            self.waits += waited;
+            if let Some(reason) = refused {
                 refuse(reason);
             }
             self.inside = None;

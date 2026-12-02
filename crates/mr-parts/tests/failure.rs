@@ -584,6 +584,76 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
     assert!(shown >= 3, "a differing build shown {shown} times");
 }
 
+/// A planted node whose code may mark a refusal, in bindings 0 and 1: the second is not among
+/// those it names for the unit's checks, read beside them where `BESIDE`.
+struct Marks<const BESIDE: bool>;
+
+impl<const BESIDE: bool> DynNode for Marks<BESIDE> {
+    fn call(&mut self, _: usize, _: &mut Io) {}
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![0], vec![0]]
+    }
+    fn refusal_reads(&self) -> Vec<usize> {
+        vec![0]
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        let marked = read(0)[0] != 0 || BESIDE && read(1)[0] != 0;
+        marked.then(|| "marked".into())
+    }
+}
+
+fn marks<const BESIDE: bool>() -> Component {
+    use mr_core::{Domain, FnDecl, Out, Port, Read, Stored, Write};
+    let api = mr_parts::library().apis.iter().find(|(_, a)| !a.facts.native).expect("an API holding words").0;
+    static TYPES: std::sync::OnceLock<[mr_core::ApiType; 1]> = std::sync::OnceLock::new();
+    let numbers = Port::of::<Vec<u32>>("out").stored(Stored {
+        words: 1,
+        types: TYPES.get_or_init(|| [mr_core::ApiType { api, name: "u32", decls: "" }]),
+        shared: None,
+        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+        download: |w, _| Box::new(w.to_vec()),
+        measure: None,
+        fields: &[],
+    });
+    Component {
+        doc: "A planted node.",
+        inputs: vec![],
+        outputs: vec![numbers],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "run",
+            domain: Domain::Once,
+            reads: vec![Read::State],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
+            apis: vec![api],
+        }],
+        new: |_| Box::new(Marks::<BESIDE>),
+        code: vec![(api, "@group(0) @binding($bind.0) var<storage, read_write> $self.a: array<u32>;\n\
+             @group(0) @binding($bind.1) var<storage, read_write> $self.b: array<u32>;\n\
+             fn $self.run() -> u32 { return 5u + $self.a[0] + $self.b[0]; }\n")],
+        meta: &[],
+        known: mr_core::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// Reading a refusal in a binding beside those read with the unit's checks waits once more.
+#[test]
+fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
+    let _serial = serial();
+    let mut lib = mr_parts::library();
+    lib.components.extend([("named", marks::<false> as fn() -> Component), ("beside", marks::<true>)]);
+    let mut waits = vec![];
+    for node in ["named", "beside"] {
+        let g = Graph::parse(&format!("kernel gpu = gpu\nnode m = {node} in gpu\noutput out = m.out\n")).unwrap();
+        let Some(mut p) = compile(&g, &lib) else { return };
+        assert_eq!(frame_stored(&mut p, SCREEN).unwrap()[0].1, [5]);
+        waits.push(p.waits());
+    }
+    assert_eq!(waits, [1, 2]);
+}
+
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
 /// shows, as images.
 #[allow(dead_code)]
