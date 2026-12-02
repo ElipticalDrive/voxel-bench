@@ -143,6 +143,9 @@ fn call_all(c: &Component, node: &mut dyn crate::DynNode, order: &[usize], input
                 if !c.functions[f].writes_output(p) {
                     return Err(format!("`{}` wrote output {p}, which it does not declare", c.functions[f].name));
                 }
+                if let Some(why) = c.outputs[p].refuses(&v) {
+                    return Err(format!("`{}` {why}", c.functions[f].name));
+                }
                 outputs[p] = Some(v);
             }
         }

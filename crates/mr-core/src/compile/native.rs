@@ -65,6 +65,9 @@ impl Program {
         }
         for (slot, v) in outs {
             let v = v.unwrap_or_else(|| panic!("{} did not write slot {slot}", self.plan.name(n, f)));
+            if let Some(why) = self.plan.ports[slot].refuses(&v) {
+                panic!("{} {why}", self.plan.name(n, f));
+            }
             self.slots[slot] = Slot { native: Some(v), ..Slot::default() };
         }
     }
@@ -109,6 +112,9 @@ impl Program {
                     node.id,
                     node.decl.functions[f].name
                 );
+                if let Some(why) = node.decl.outputs[p].refuses(&v) {
+                    panic!("{} {why}", self.plan.name(n, f));
+                }
                 // A value written replaces every form of the slot's last one (a round's).
                 self.slots[node.slots[p]] = Slot { native: Some(v), ..Slot::default() };
             }

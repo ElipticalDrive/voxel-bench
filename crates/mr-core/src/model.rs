@@ -364,6 +364,11 @@ impl Port {
         self.reads.push((part, feature));
         self
     }
+    /// Why `value`, put on this output, is none: its Rust type is not the one the port carries.
+    pub(crate) fn refuses(&self, value: &Value) -> Option<String> {
+        // The value's own type, not the box's.
+        ((**value).type_id() != self.ty).then(|| format!("put a value of another type on output `{}`, which carries {}", self.name, self.ty_name))
+    }
     /// This port as the variant of its type holding `held` ([`Parts::variant`]): its type's
     /// Rust type, stored form, declarations and functions, the node's facts kept.
     pub fn holding(&self, held: u32) -> Port {

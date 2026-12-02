@@ -269,6 +269,8 @@ enum Mode {
     /// A build of a function with fused reads runs as if the screen were twice as tall: a
     /// build that differs, its outputs of the same size.
     FusedBuildDiffers,
+    /// What built native code puts, put again as a value of another type.
+    BuiltPutsAnother,
 }
 
 static MODE: AtomicU8 = AtomicU8::new(Mode::Nothing as u8);
@@ -278,7 +280,7 @@ static INNER: Mutex<Option<Open>> = Mutex::new(None);
 type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
 
 fn mode() -> Mode {
-    const ALL: [Mode; 9] = [
+    const ALL: [Mode; 10] = [
         Mode::Nothing,
         Mode::FusedBuildFails,
         Mode::FusedBuildPanics,
@@ -288,6 +290,7 @@ fn mode() -> Mode {
         Mode::BeyondSize,
         Mode::BeyondDispatch,
         Mode::FusedBuildDiffers,
+        Mode::BuiltPutsAnother,
     ];
     ALL[MODE.load(Ordering::SeqCst) as usize]
 }
@@ -303,6 +306,16 @@ static DIFFERING: AtomicUsize = AtomicUsize::new(0);
 
 /// A build that differs (see [`Mode::FusedBuildDiffers`]): the wrapped API's own.
 struct Differs(Built);
+
+/// A value of a type no port declares.
+struct Another;
+
+/// A build of the wrapped API's own (see [`Mode::BuiltPutsAnother`]), with the first output it
+/// binds.
+struct Misputs(Built, usize);
+
+/// How many times [`Another`] was put.
+static MISPUT: AtomicUsize = AtomicUsize::new(0);
 
 /// The grid a differing build runs over: twice as tall.
 fn taller(extent: [u32; 2]) -> [u32; 2] {
@@ -339,13 +352,20 @@ impl Backend for Injecting {
                 DIFFERING.fetch_add(1, Ordering::SeqCst);
                 Ok((Box::new(Differs(built)), binds))
             }
+            Mode::BuiltPutsAnother => {
+                let (built, binds) = self.0.build(plan, n, f)?;
+                match binds.iter().position(|b| matches!(b, Bind::Output(_))) {
+                    Some(k) => Ok((Box::new(Misputs(built, k)), binds)),
+                    None => Ok((built, binds)),
+                }
+            }
             _ => self.0.build(plan, n, f),
         }
     }
     fn build_note(&self, built: &Built) -> String {
         match built.downcast_ref::<Differs>() {
             Some(Differs(b)) => self.0.build_note(b),
-            None => self.0.build_note(built),
+            None => self.0.build_note(built.downcast_ref::<Misputs>().map_or(built, |m| &m.0)),
         }
     }
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
@@ -362,12 +382,18 @@ impl Backend for Injecting {
             group.extent = extent;
             return;
         }
+        if let Some(Misputs(b, k)) = built.downcast_ref::<Misputs>() {
+            self.0.call_built(b, group);
+            MISPUT.fetch_add(1, Ordering::SeqCst);
+            return group.put(*k, Another);
+        }
         self.0.call_built(built, group)
     }
     fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: [u32; 2]) {
         if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
             return self.0.run(b, binds, calls, taller(screen));
         }
+        let built = built.downcast_ref::<Misputs>().map_or(built, |m| &m.0);
         match (mode(), calls) {
             (Mode::BeyondDispatch, Calls::Grid { extent, rows }) => {
                 self.0.run(built, binds, Calls::Grid { extent: [1 << 24, extent[1]], rows }, [1 << 24, screen[1]])
@@ -510,6 +536,102 @@ fn injected_failures_leave_the_program_running() {
             assert!(caught.contains(&m), "{m:?} never injected");
         }
     }
+}
+
+/// How [`Misputting`] puts its value of another type: 0 not, 1 by `Io::put`, 2 by
+/// `Io::put_value`.
+static MISPUTTING: AtomicU8 = AtomicU8::new(0);
+
+/// A node passing every call through to its component's own, then putting [`Another`] on every
+/// output the function writes, each time it is called while [`MISPUTTING`].
+struct Misputting(Box<dyn DynNode>);
+
+impl DynNode for Misputting {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        self.0.call(function, io);
+        let how = MISPUTTING.load(Ordering::SeqCst);
+        let c = wrapped();
+        for p in (0..c.outputs.len()).filter(|&p| how > 0 && c.functions[function].writes_output(p)) {
+            MISPUT.fetch_add(1, Ordering::SeqCst);
+            if how == 1 { io.put(p, Another) } else { io.put_value(p, Box::new(Another)) }
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.0.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.0.words()
+    }
+    fn takes_words(&self) -> bool {
+        self.0.takes_words()
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0.take_words(words);
+    }
+}
+
+fn misputting() -> Component {
+    Component { new: |k| Box::new(Misputting((wrapped().new)(k))), ..wrapped() }
+}
+
+/// A node's native code putting a value of another type than its output declares fails the
+/// frame naming the node and the output: put by the node's own call either way, put by built
+/// code, whoever reads it and whether it is read at all; called alone, the call is refused.
+#[test]
+fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
+    let _serial = serial();
+    let (mut put, mut built) = (0, 0);
+    let names = |name: &str, node: &mr_core::graph::NodeSpec, f: &mr_core::Failure| {
+        println!("{name}, {}: {f}", node.id);
+        let c = mr_parts::library().component(&node.component).unwrap();
+        let output = c.outputs.iter().any(|o| f.reason.contains(&format!("output `{}`", o.name)));
+        assert!(f.reason.contains("another type") && output && f.reason.contains(&node.id), "{name}, {}: {f}", node.id);
+    };
+    for name in GRAPH_NAMES {
+        let g = graph(name);
+        for (i, node) in g.nodes.iter().enumerate() {
+            let mut lib = mr_parts::library();
+            *WRAPPED.lock().unwrap() = Some(lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1);
+            lib.components.push(("misputting", misputting));
+            let mut with = g.clone();
+            with.nodes[i].component = "misputting".into();
+            for how in [1, 2] {
+                let Some(mut p) = compile(&with, &lib) else { return };
+                MISPUT.store(0, Ordering::SeqCst);
+                MISPUTTING.store(how, Ordering::SeqCst);
+                let got = frame(&mut p, SCREEN);
+                MISPUTTING.store(0, Ordering::SeqCst);
+                if MISPUT.load(Ordering::SeqCst) > 0 {
+                    put += 1;
+                    names(name, node, &got.expect_err("a value of another type gave a frame"));
+                }
+            }
+        }
+        for a in 0..mr_parts::library().apis.len() {
+            let lib = with_api_wrapped(a);
+            set_mode(Mode::BuiltPutsAnother);
+            MISPUT.store(0, Ordering::SeqCst);
+            let options = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
+            let got = Program::compile_with(&g, &lib, options).map(Fed::new).map(|mut p| frame(&mut p, SCREEN));
+            set_mode(Mode::Nothing);
+            if MISPUT.load(Ordering::SeqCst) > 0 {
+                let f = got.expect("compiled").expect_err("built code's value of another type gave a frame");
+                let node = g.nodes.iter().find(|n| f.reason.contains(&n.id)).unwrap_or_else(|| panic!("{name}: {f}"));
+                names(name, node, &f);
+                built += 1;
+            }
+        }
+    }
+    assert!(put > 0 && built > 0, "{put} values put by nodes' own code, {built} by built code");
+    // Called alone, outside any program.
+    let lib = mr_parts::library();
+    let (name, make) = lib.components.iter().find(|(_, make)| make().inputs.is_empty() && make().outputs.len() == 1).expect("a component of no inputs");
+    *WRAPPED.lock().unwrap() = Some(*make);
+    MISPUTTING.store(1, Ordering::SeqCst);
+    let alone = mr_core::known::call(&misputting(), &[]);
+    MISPUTTING.store(0, Ordering::SeqCst);
+    let e = alone.err().unwrap_or_else(|| panic!("{name}: a value of another type was given"));
+    assert!(e.contains("another type") && e.contains(&format!("output `{}`", make().outputs[0].name)), "{e}");
 }
 
 /// Built code is compared beside the dynamic form wherever it replaces it: built before the
