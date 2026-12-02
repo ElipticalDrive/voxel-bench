@@ -1,0 +1,595 @@
+# The editor
+
+Reference for a person using the editor: what it shows, what each gesture does and what it
+keeps. The graph is the document: a graph file is what is opened, edited, saved, run and flown.
+Names of parts and graphs in this text are examples of what is typed.
+
+Contents: [Starting it](#starting-it) · [The window](#the-window) · [The canvas](#the-canvas) ·
+[Editing](#editing) · [Knobs](#knobs) · [The boundary](#the-boundary) · [The view](#the-view) ·
+[Status, Library and Log](#status-library-and-log) · [Keys and gestures](#keys-and-gestures) ·
+[Preferences and what is kept](#preferences-and-what-is-kept) ·
+[The script hook](#the-script-hook) · [What it does not do](#what-it-does-not-do)
+
+## Starting it
+
+`multirenderer` alone opens the editor as it was left. `multirenderer edit GRAPH...` opens the
+graph files named, in place of the graphs that were open; how each was arranged last time (its
+node positions, folds, what feeds its inputs, where its outputs go, how it is run and checked)
+is applied to it again. The command line's `run`, `show`, `compare`, `time` and `fly` are
+unchanged.
+
+What is opened again from the last session: the graphs that had a file, the one shown, the
+flown camera and its speed, the frame cap and the rate wanted, the scales, the docks, the
+recent files and which groups of the Status and Library were folded. Graphs with unsaved edits
+when an editor ended without closing (a crash, a kill) are opened again with those edits, and
+a notice at the top says so; the notice goes with its ✖. A proper end asks first, for each
+graph with unsaved edits: Save, Discard or Cancel, and keeps no draft.
+
+With no graph open, the canvas says so and 📂 Open lists what there is.
+
+## The window
+
+A toolbar on top, a centre, and three docks around it: left, right and bottom. The right dock
+holds two groups of tabs, one above the other; the others one. Every pane is in exactly one
+place: the centre, a group of tabs, or a window of its own.
+
+| Pane | Starts in | Shows |
+|---|---|---|
+| Graph | the centre | the shown graph's canvas |
+| View | the right dock, upper | what the open graphs give, flown through |
+| Inspector | the right dock, lower | what is selected, in full |
+| Status | the right dock, lower | how every open graph runs: speed, placement, builds, checks |
+| Keys | the right dock, lower | every key and mouse gesture |
+| Library | the left dock | what there is: components, edge types, APIs, worlds |
+| Text | the left dock | the shown graph's text, and why it does not compile |
+| Log | the bottom dock | what happened, with its time and graph |
+
+The left and bottom docks start collapsed to a strip.
+
+**Moving panes.** Drag a tab to another dock to move the pane there; drag it over the centre
+and it goes into a window of its own; right-click a tab for the same as a menu (show in the
+centre, open in a window of its own, move to a dock). A window of its own has ↙ to put the pane
+back where it came from.
+
+**Docks.** A dock's top has ◀ ▶ ⏷ to collapse it to a strip, 📌 to keep it open while it is
+shown from a strip, and ↗ to put the pane in front into a window. Resting the pointer on a
+strip shows its dock until the pointer leaves; a click on the strip keeps it open. Dragging the
+gap beside a dock sizes it (between 5 % and 85 % of the window); the gap between the two right
+groups sizes the upper one.
+
+**Swapping.** ⇄ in the toolbar puts the View in the centre and the graph where the View was,
+or back. F11 shows the centre pane fullscreen on the display the window is on (the toolbar and
+the docks are hidden); F11 or Esc in a tile leaves it.
+
+**The toolbar,** left to right:
+
+- 📂 Open: a picker of an empty graph (`New`), the file typed if there is one, the recent files
+  and the graphs under `graphs/`. 💾 Save writes the shown graph into its file; Save as asks
+  for a path and says when it replaces a file. ⟲ ⟳ undo and redo.
+- The open graphs as tabs: a dot with the graph's state (below), its name, `*` when it has
+  unsaved edits, ✖ to close it (it asks first when there are unsaved edits). `+` opens a graph
+  beside, even one that is open. Hovering a tab gives its path.
+- ⏸/▶ pauses and runs every renderer; ↻ restarts the shown graph's renderer (F5); `cap fps`
+  and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; applied
+  on Enter or when the field loses focus, Esc takes the typing back, a refused value is red).
+- ⇄ swaps the View and the graph; ⚙ opens the preferences (interface scale, text scale, and
+  Reset); a notice and the reason a command was refused are written at the end.
+
+**A graph's state** is the dot on its tab, the line under the canvas's top edge, in the Status
+and in the View's tiles. It is one of:
+
+| State | Colour | Says |
+|---|---|---|
+| running as shown | green | `runs`, and what its outputs leave out, if anything |
+| compiling | blue | `compiling…`, and that the old program still runs when it does |
+| building | green, a quarter disc in a ring | `runs in its dynamic form; builds under way` |
+| not as shown | orange | `does not compile (N reasons); still running the last graph that did` |
+| nothing runs | orange | `does not compile (N reasons)` |
+| failed | red | `failed at NODE: REASON`, with a `↻ restart` button |
+
+## The canvas
+
+The graph is drawn from the input nodes on the left to the output nodes on the right: columns
+by the longest path from the inputs (edges marked late, async or iterated do not count), rows
+ordered to keep wires short and uncrossed. A node that was moved keeps its place; `tidy` (under
+the canvas's top edge, and the script's `tidy`) puts every node back where the layout puts it.
+Under the top edge are also the graph's state and `fit`.
+
+**Forms by zoom.** What a node draws, and the room it takes, depends on the zoom: from 0.66 up
+all of it (header, ports, knobs, reasons); from 0.5 its header and ports; below, its header
+alone, larger, with the ports on its sides. Each form is laid out for itself. The wheel and a
+pinch zoom about the pointer (0.05 to 5); dragging the background pans; a double click on the
+background, or `fit`, shows the whole graph. A fit never goes below a zoom at which text is
+readable (0.75) nor above 1.25; a graph too large for that is shown from its input nodes on.
+
+**A node** is a box. Its header holds its id (a double click renames), its component (a click
+opens the picker of components of the same node type), and chips: its kernel (coloured per
+kernel, when not the default one), its API and devices when stated (a click picks them). Input
+ports are on its left edge, output ports on its right, each a dot in its edge type's colour
+with its name; hovering a port says its type and what its declaration says. Its knobs are rows
+under the ports. Where a function of it is being built, `◔ building` is on its upper edge.
+
+**What the marks mean.**
+
+| Mark | Means |
+|---|---|
+| a red hollow ring on an input port | it needs a connection and has none |
+| a grey hollow ring | it may go without one |
+| an orange hollow ring | one of its group (`one_of`) is needed, none bound |
+| a red outline, `⚠`, red text under the header | a reason names the node (its whole text) |
+| `failed at NODE: REASON` in white | the running program failed in the node |
+| a dim knob | it is at its default |
+| a bright knob | it differs from its default |
+| a wire in its type's colour | the edge carries that type; grey where the type is not known |
+| a solid wire | in the frame (also `iterated`, which has a `↻ iterated` badge) |
+| a dashed wire | `late` |
+| a dotted wire | `async` |
+| a red wire with the reason beside it | a reason names the edge |
+| a thick white-haloed wire | selected |
+| `fused`, `stored`, `compiled in`, `called` | how it came out compiled (hover: the program's reason) |
+| `fuse`, `apart` | the user's own fusion mark |
+| `⛩ N` | N gates on the edge |
+| `👁 NAME` | the edge is observed under NAME |
+
+Badges sit at the middle of a wire where they cover no box; they show at the full form. A wire
+dragged lights where it fits, and says beside the pointer what a drop would do or why it cannot.
+
+**Reasons in place.** Every reason the compiler gives is written where it belongs: on the node,
+the port, the edge, the knob row, or, where it names nothing drawn, under the canvas's top edge.
+Nothing is only on hover. A graph that does not compile is shown as it is, with the program of
+the last graph that did compile still running (the state says so).
+
+**The kernels strip** is at the canvas's top: `default kernel = DEVICE` (the host's device, which
+the graph cannot change), then each kernel as `kernel NAME = devices` with its colour chip.
+Clicking a kernel's name renames it or removes it (a node in a removed kernel stays in it, and
+says so); clicking its devices edits them; `+ kernel` adds one by a name and a picker of the
+first device.
+
+**Input and output nodes** are boxes of their own shape holding the rows of the boundary (below).
+They start folded: one line says who sets what; ⏵ opens, ⏷ folds, and every fold is kept.
+
+## Editing
+
+Every change is an edit of the graph's text, exactly as asked: nothing is filled in, dropped or
+rewritten. All edits of a graph are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y). Any
+edit other than a knob compiles the graph anew on the renderer's thread (the window does not
+stall); the new program replaces the old one when it gave its first frame.
+
+**On the canvas** (the full list of keys and gestures is under [Keys and
+gestures](#keys-and-gestures)):
+
+- *Wires.* Drag from an output port to an input port, or the other way, to bind. A port already
+  bound is rebound (one edge per input, except that a wire which closes a cycle is bound beside
+  the first as an iterated edge). Drag a wire's end off its port and drop it on nothing to
+  unbind. Drop a new wire on empty canvas to open the picker of components with a port it fits,
+  and make a node there, bound. Esc lets go of the wire.
+- *Pickers.* One widget for every list of choices (components, stored types, outputs, kernels,
+  APIs, devices, graph files, worlds, where an output goes, the reference graph): a filter field
+  with the keyboard in it (words, each anywhere in an entry, any case), entries grouped (components
+  by node type), an entry's documentation on hover, ✔ at what is chosen now. What cannot fit comes
+  last, dim, with the reason in words; picking it still makes the edit, and the compile says what
+  is wrong. Up, Down, PageUp, PageDown move, Enter or a click picks, Esc closes.
+- *A component changed.* Click a node's component: another of the same node type is picked, and
+  the knobs it does not declare and the edges at ports it has not are dropped, which the log
+  says; an output node at a port it has not stays and says so.
+- *Background menu* (right click): add a node, add an input node (its type is picked), add an
+  output node (what it shows is picked), paste.
+- *Node menu:* component, kernel, API and devices (each a picker; devices only where the
+  kernel has several or some are stated), rename, copy, duplicate, remove (an output node has no
+  copy or duplicate). An input node's menu has its type; an output node's, what it shows.
+- *Edge menu:* timing (in frame, late, async, iterated), fusion (as the rules decide, `fuse`,
+  `apart`; an edge has one mark, so a timing takes the place of a fusion mark and back), the
+  edge's own knobs and each gate's knobs as rows, add a gate, a gate's ✖, `observe as` a name,
+  `show in the view`, `to X.port instead` / `from X.port instead` for the other ports the edge
+  fits, remove.
+- *Port menu:* on an output port, `output` (an output node of it) and `show in the view`; on any
+  port, each wire there moved to another port it fits, or unbound.
+- *Selecting.* A click selects, Shift+click adds or takes away, Shift+drag on the background
+  selects what a rectangle holds; dragging a selected node moves all that is selected.
+- *Copy, paste, duplicate, delete.* Ctrl+C copies the selected nodes with the kernels they use,
+  the edges among them and the output nodes showing them, as graph text on the clipboard.
+  Ctrl+V pastes text from the clipboard (from here or another editor), renaming what is named
+  alike with a number; the right-click paste puts it at the pointer. Ctrl+D duplicates;
+  Delete removes the selection with its edges. These keys are the window's while a text is
+  not being typed; a tile that has the keyboard keeps its own keys.
+- *The Text pane.* The graph's text, editable: Apply (Ctrl+Enter) reads it as one edit, Revert
+  gives the graph's text back; a text that does not read is refused with its error in red, and
+  the graph stays as it was. When the graph changed meanwhile the pane says so.
+- *The Inspector.* What is selected in full: a node's component, node type, placement (kernel,
+  devices and API asked for, what it runs in), ports with what is bound, knobs; an edge's type,
+  timing, fusion, whether observed, knobs, gates and how it came out; nothing selected: the
+  graph's own page (below).
+
+## Knobs
+
+Wherever values are listed (node knobs, input fields, world settings, an edge's and a gate's
+knobs, features, compile options) they are rows: a mark that says who sets the value (empty
+where nothing applies), the value, the name (its documentation on hover). A knob with declared
+modes is a menu of their names; on/off is a tick; a number is a text field. A number applies
+on Enter or when the field loses focus, never per keystroke; Esc takes the typing back. A value
+that differs from its default is bright, one at its default dim; right-click on a row opens
+`back to default`. A refused value stays in the field, red, with the reason under the row, until
+it is changed.
+
+**What a live change does.** A node's knob is set on the running program: the node is remade and
+code holding its values rebuilt (the node shows `◔ building` meanwhile), and the value is written
+into the graph. Nothing is compiled anew when a node's knobs are all that changed. The other
+knobs (an edge's, a gate's, a feature's, an input field typed in the graph) are edits that
+compile the graph anew. A change of a world, a world's setting, the isolation or a compile
+option also compiles anew.
+
+## The boundary
+
+The editor owns what is beyond the graph: what each input node is fed and where each output
+goes.
+
+**An input node** shows its name, its type and a row per field of its type. The mark in front
+of a field says who sets it:
+
+| Mark | Who sets the field |
+|---|---|
+| 🔒 | the value typed, kept in the graph's text as `field=value` |
+| ✈ | flown: follows the camera flown in the View (all graphs share one) |
+| ⛶ | follows the view: the size of the graph's first tile, once a resize rested 150 ms |
+
+A click on the mark switches between what drives the field and 🔒; the field then holds the
+value it had. At a first open, viewpoint fields are flown and size fields follow the view.
+An input that a world feeds shows `world: NAME` (a picker of the worlds that feed its type), the
+world's settings as rows and `paused` (P in the View holds every world's values); one world
+feeds every input of the types it offers, and the others say `fed by the same world`. An input
+nothing feeds, with no fields, says `empty value`; one the graph does not read says `not read:
+dropped when compiled` and is dim.
+
+**An output node** shows its name, its type, where it goes (`to view`, `to file PATH`, `to
+nowhere`: a picker; `view` where a tile can show the value), and the graph's features as rows,
+one per feature its path supports (on or off), `left out: ...` for what the output leaves out
+and, dim, `FEATURE: not supported here`. For a file there is `write` (every frame) and `write
+one` (the frame shown), and what was last written.
+
+**The graph's own page** (the Inspector with nothing selected): the file's leading comment,
+editable; `run`: `isolation` (a thread of its own, or a worker process, whose crash of any kind
+leaves the editor running) and the compile options with their documentation (`fuse`, `builds`
+in the background or waiting, `swap checks`, `for this machine`, `gates async`); `checked`:
+`check` (the first frame after each compile is compared with a reference renderer, on a thread
+of its own, given every value the worlds gave), `reference` (a picker: the default, or a graph
+file), `check now` (C in the View) and its result: for each output the share equal to the
+reference and each kind of difference with its count and largest. The result is also in the
+tile and the log. A worker process tells its reasons with their places like a thread does.
+
+## The view
+
+A tile per output that goes to the view and per observed edge shown, of every open graph, side
+by side. A tile shows its value scaled to fit, and in its corner: graph, output name and type;
+frames per second and the frame time; the graph's state when it is not plain `runs` (a failure
+whole, with `↻ restart`); what the output leaves out; the share equal to the reference after a
+check; the element under the pointer (each field of it by name and value). O hides these texts.
+
+**Flying.** A click on a tile gives it the keyboard (it says so, with the speed). W A S D fly
+ahead, left, back and right; Space up, Shift down, Ctrl five times as fast; the wheel changes
+the speed; dragging with any button, or the arrow keys, looks around. Esc leaves a fullscreen,
+then the large tile, then gives the keyboard back. 1 to 9 or Tab show one tile large and
+all again; Z shows one frame pixel per screen pixel (cropped) or scaled to fit; R restarts the
+tile's renderer; C checks the frame shown; P holds the worlds' values. Ctrl+S is "save" except
+while a tile has the keyboard.
+
+**Looking inside.** A tile's menu (its upper right corner) says how its value is shown:
+
+- `image`: the picture its type's observer makes; the default where there is one;
+- a **field** of the elements of a value written over a grid, each field its type declares (a
+  type that declares none gives its words, each as an unsigned and as a float), mapped through
+  one colour ramp (Turbo) from 0 to a maximum. The maximum is typed (`max`) or, by default, the
+  99th percentile of the frame's finite values (`max from each frame` goes back). Above the
+  maximum is white, below 0 black, a value that is not finite magenta. A whole-number field
+  with few values in a frame is shown as categories; `a ramp instead of categories` changes
+  that. The legend shows the ramp with its ends, and marks the value of the element under the
+  pointer;
+- `table`: a set of items: how many, and rows with a column per field, drawn on demand.
+
+The choice and the maximum are kept per graph and output. An open value (no stored form) says
+it cannot be shown, and why. `save picture` writes the tile as it is shown, with the words of the
+value beside it, into `runs/`. `remove the tile` sends the output nowhere; for an observed edge
+it can also stop observing.
+
+**Observing an edge.** `show in the view` on an edge adds `observe NAME` to the graph (an edit
+like any other) and gives it a tile; what is observed takes no part in the check. On an output
+port it uses an output node or an edge of the port that there is, and adds an output node where
+there is neither.
+
+## Status, Library and Log
+
+**Status.** For each open graph, foldable, its name and state; each group below is foldable
+and remembered. `What follows is of the last graph that compiled` appears when the shown graph
+does not compile. The groups: `what is wrong` (where, why); `frames` (per recent period: frames
+per second, mean, 99th percentile, worst, count, and a plot of the last 10 seconds with the rate
+wanted marked); `against the rate wanted` (the judgements per circumstance: speed, lateness,
+interval); `counts` (device waits, functions called, bytes passed on and pieces dropped by
+gates); `asynchronous values` (arrived and replaced); `devices`; `placement` (each node's
+component, kernel and what it runs in); `builds` (function, API, when, seconds, size, how;
+failures and those under way); `swap checks`; `features` (per output: supported, left out,
+unsupported, copies); `edges` (how each came out; folded at first); `builds kept on disk` (per
+API, with the limit, and `clear`); `check against the reference` (per output, the equal share
+and each kind of difference). A node's or edge's name in a table selects it on the canvas.
+
+**Library.** What there is, filtered by words typed (each anywhere): components by node type
+with their form, ports, knobs (default, modes, documentation), APIs they have code for and
+recorded scores; the node types (what each takes and gives, optional functions, parts given
+on demand, the fields it states); edge types; APIs (with the device slots reached here and, for
+each, the device's name); worlds (what they feed, their settings). Dragging a component onto
+the canvas adds a node of it there.
+
+**Log.** Every event with its time in seconds, graph, kind and text, newest at the bottom.
+The kinds are `compiled`, `reasons`, `refused`, `failures`, `restarts`, `builds`, `swaps`,
+`checks`, `files`, `commands` and `other`, each with a tick to show or hide it. `copy` puts the
+lines shown on the clipboard. A line that names a node or edge, a click selects it on the canvas
+(showing its graph). Reasons, refused knobs and failures are red.
+
+## Keys and gestures
+
+The Keys pane lists the same table. `Ctrl` is the platform's command key.
+
+**Everywhere**
+
+| Key or gesture | Does |
+|---|---|
+| Ctrl+S | save the shown graph (not while a tile has the keyboard) |
+| Ctrl+Z | undo |
+| Ctrl+Shift+Z, Ctrl+Y | redo |
+| F5 | restart the shown graph's renderer |
+| F11 | the centre pane fullscreen, or not |
+| Ctrl+Plus, Ctrl+Equals | a larger interface |
+| Ctrl+Minus | a smaller interface |
+| Ctrl+0 | the interface at its own size |
+
+**Panes**
+
+| Key or gesture | Does |
+|---|---|
+| left drag | a tab: to another dock; over the centre, into a window of its own |
+| right click | a tab: where its pane can go |
+| rest | a dock's strip: shows the dock until the pointer leaves |
+| left click | a dock's strip: opens the dock |
+| left drag | the gap beside a dock: its size |
+
+**The graph's canvas**
+
+| Key or gesture | Does |
+|---|---|
+| left click | select a node or wire; on the background, none |
+| Shift+left click | select it too, or not any more |
+| Shift+left drag | on the background: select what a rectangle holds |
+| left drag, middle drag, right drag | on the background: move the view |
+| wheel, pinch | zoom about the pointer |
+| left double click | on the background: the whole graph |
+| left drag | a node: move it and what is selected with it |
+| left double click | a node: rename it |
+| left drag | from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node |
+| Escape | let go of the wire dragged |
+| right click | what can be done with a node, wire, port or the background |
+| Delete | remove what is selected |
+| Ctrl+C | copy what is selected |
+| Ctrl+V | paste what was copied |
+| Ctrl+D | another of what is selected |
+
+**A tile of the view**
+
+| Key or gesture | Does |
+|---|---|
+| left click | gives the tile the keyboard, for the keys below |
+| left drag, right drag, middle drag | look around |
+| wheel | the speed flown at |
+| W | fly ahead |
+| S | fly backwards |
+| A | fly to the left |
+| D | fly to the right |
+| Space | fly up |
+| Shift | fly down |
+| Ctrl | held: five times as fast |
+| Left | turn left |
+| Right | turn right |
+| Up | look up |
+| Down | look down |
+| 1, 2, 3, 4, 5, 6, 7, 8, 9 | that tile large, or all |
+| Tab | the next tile large |
+| Z | one frame pixel per screen pixel, or scaled to fit |
+| O | the tiles' texts, or not |
+| P | hold the worlds' values, or let them go on |
+| C | check the frame shown against the reference renderer |
+| R | restart the tile's renderer |
+| Escape | leave fullscreen, the large tile, then give the keyboard back |
+
+**Values and names typed**
+
+| Key or gesture | Does |
+|---|---|
+| left click | type a value, or change it where there are few |
+| left click | a field's mark: typed, or what drives it |
+| Enter | set what was typed (so does a click elsewhere) |
+| Escape | leave it as it was |
+| right click | back to its default |
+
+**A picker**
+
+| Key or gesture | Does |
+|---|---|
+| Down | the next entry |
+| Up | the one before |
+| PageDown | a page on |
+| PageUp | a page back |
+| Enter, left click | pick the entry |
+| Escape | close it |
+
+**The graph's text**
+
+| Key or gesture | Does |
+|---|---|
+| Ctrl+Enter | the graph as the text says, as one edit |
+
+**The status, the library, the log**
+
+| Key or gesture | Does |
+|---|---|
+| left click | a node's or edge's name, a line of the log naming one: select it on the canvas |
+| left drag | a component of the library: onto the canvas, a node of it there |
+
+## Preferences and what is kept
+
+⚙ in the toolbar (or Ctrl+Plus, Ctrl+Minus, Ctrl+0) sets the interface scale and, apart from
+it, the text scale, each from 0.5 to 3; `Reset` sets both to 1.
+
+What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set, else
+`multirenderer/` in `$XDG_CONFIG_HOME` (or `$HOME/.config`), on Windows in `%APPDATA%`.
+
+| File | Holds |
+|---|---|
+| `scales` | the interface and text scales |
+| `docks` | each pane's place, the tabs in front, collapsed docks, sizes |
+| `recent` | the recent graph files |
+| `sections` | the groups of the Status and Library opened and folded |
+| `session` | the open graphs and how each is arranged, fed, run, checked; the camera, speed, cap, rate |
+| `drafts/` | per running editor: the text of graphs with unsaved edits, and a lock |
+| `editor.ron` | the window's place and how far panes are scrolled |
+
+Each file is lines of text; one that does not read is ignored and the log says so. A file is
+written when what it says has changed, at most once a second. A draft whose editor's lock is
+free is of an editor that ended without closing, and the next editor to start opens it again.
+A script keeps nothing unless `MR_EDITOR_CONFIG` is set.
+
+## The script hook
+
+`MR_EDITOR_SCRIPT=FILE` plays a script: one command per line, blank lines and lines starting
+with `#` skipped. The commands are those the interface gives, acting on the graph shown, plus
+waits, `window`, `shot` and `quit`; they are for checks and for showing how things look.
+`MR_EDITOR_SECONDS=N` closes the editor after N seconds. A line that is no command refuses the
+script whole before the window opens; a command that cannot be made is said in the log and on
+the error output, and the script goes on. In arguments, `-` takes a value out (its default, or
+none); `ITEM` is `node ID`, `input NAME`, `output NAME` or `edge A.out B.in`; `A.out` is a node's
+port (a bare name is an input node); a node's or a kernel's devices are comma-separated.
+
+| Command | Arguments | Does |
+|---|---|---|
+| `open` | `PATH` | show the graph in that file, opening it if it is not open |
+| `open-beside` | `PATH` | open the file another time, beside the one open |
+| `new` |  | an empty graph |
+| `select` | `NAME` | show the open graph of that name |
+| `save` |  | save the shown graph in its file |
+| `save-as` | `PATH` | save the shown graph in another file |
+| `close` |  | close the shown graph (asks first when it has unsaved edits) |
+| `discard` |  | close the shown graph, its unsaved edits dropped |
+| `undo` |  | undo the last edit of the shown graph |
+| `redo` |  | redo it |
+| `restart` |  | restart the shown graph's renderer |
+| `pause` |  | stop every renderer asking for frames |
+| `run` |  | let them ask again |
+| `hold` | `on/off` | hold the worlds' values, or let them go on |
+| `show` | `PANE` | bring a pane in front, opening its dock |
+| `front` | `PANE` | bring a pane in front of its tabs |
+| `dock` | `PANE PLACE` | take a pane to left, right, right-lower, bottom, centre or window |
+| `collapse` | `SIDE on/off` | make a dock (left, right, bottom) a strip, or open it |
+| `dock-size` | `SIDE SHARE` | a dock's share of the window |
+| `split` | `SHARE` | the upper right tabs' share of the right dock |
+| `swap` |  | the view and the graph change places (the toolbar's arrows) |
+| `scale` | `N` | the interface scale (0.5 to 3) |
+| `text-scale` | `N` | the text scale beside it (0.5 to 3) |
+| `preferences` | `on/off` | the preferences window |
+| `heard` |  | take the notice of a start away |
+| `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of GRAPH` shows that graph |
+| `pick-also` | `ITEM` | select another beside what is selected |
+| `delete` |  | remove what is selected |
+| `move` | `ITEM X Y` | put an item's top left corner at a place of the canvas |
+| `fold` | `ITEM on/off` | fold an item's knobs (an input's fields) away, or open them |
+| `tidy` |  | lay every node out anew |
+| `add-at` | `COMPONENT X Y` | a node of a component at a place, as one dragged from the library |
+| `section` | `KEY on/off` | open or fold a group of the status or the library |
+| `filter` | `WORDS` | the words the library's entries must have |
+| `log-kind` | `KIND on/off` | show the log's lines of a kind, or not |
+| `copy-log` |  | copy the log's lines shown |
+| `clear-builds` |  | remove every build kept on disk |
+| `zoom` | `N [ITEM]` | show an item, or the graph, in the canvas's middle at a zoom |
+| `look` | `X Y ZOOM` | show a point of the canvas |
+| `fit` |  | the whole graph, until the next |
+| `ask` | `WHAT [filter WORDS]` | open a picker (component, input, kernel, api, world, ...) |
+| `choose` | `KEY` | pick an entry of the open picker by its key (`-`: none stated) |
+| `menu` | `WHERE` | open a menu: background X Y, node, input, output, edge, out A.out, in B.in |
+| `dismiss` |  | close the open picker or menu |
+| `connect` | `A.out B.in` | bind as a wire dropped on an input does (what is there gives way) |
+| `rewire` | `A.out B.in C.out D.in` | take an edge to other ends likewise |
+| `drag` | `WHAT X Y or -` | hold a wire at a place of the canvas (`-`: let it go, nothing done) |
+| `copy` |  | copy what is selected |
+| `paste` | `[X Y]` | paste what was copied, at a place if given |
+| `duplicate` |  | another of what is selected |
+| `cap` | `FPS or -` | the frame cap (`-`: none) |
+| `want` | `FPS or -` | the rate wanted (`-`: none) |
+| `fly` | `AHEAD RIGHT UP YAW PITCH` | move and turn the pose flown (lengths, radians) |
+| `speed` | `N` | the speed flown at |
+| `large` | `N or -` | show tile N large (`-`: all) |
+| `fullscreen` | `on/off` | the centre pane fullscreen, or not |
+| `exact` | `on/off` | one frame pixel per screen pixel, or scaled to fit |
+| `overlays` | `on/off` | the tiles' texts, or not |
+| `add-node` | `ID COMPONENT` | add a node |
+| `remove-node` | `ID` | remove a node with its edges |
+| `rename-node` | `ID NEW` | rename a node |
+| `duplicate-node` | `ID NEW` | a copy of a node under another id |
+| `component` | `ID COMPONENT` | change a node's component |
+| `kernel` | `ID KERNEL or -` | put a node in a kernel (`-`: the default one) |
+| `api` | `ID API or -` | state a node's API (`-`: none) |
+| `on` | `ID DEV,DEV or -` | state the devices a node runs on (`-`: none) |
+| `knob` | `ID NAME VALUE or -` | set a node's knob (`-`: its default) |
+| `bind` | `A.out B.in` | add an edge (a bare name is an input node) |
+| `unbind` | `A.out B.in` | remove an edge |
+| `rebind` | `A.out B.in C.out D.in` | take an edge to the last two ends |
+| `timing` | `A.out B.in T` | in-frame, late, async or iterated |
+| `fusion` | `A.out B.in F` | rules (none), fuse or apart |
+| `edge-knob` | `A.out B.in NAME VALUE or -` | set an edge's knob |
+| `add-gate` | `A.out B.in` | add a gate to an edge |
+| `remove-gate` | `A.out B.in N` | remove gate N (counted from 0) |
+| `gate-knob` | `A.out B.in N NAME VALUE or -` | set a gate's knob |
+| `observe` | `A.out B.in NAME or -` | observe an edge under a name (`-`: stop) |
+| `add-kernel` | `NAME DEV,DEV` | add a kernel with its devices |
+| `remove-kernel` | `NAME` | remove a kernel |
+| `rename-kernel` | `NAME NEW` | rename a kernel |
+| `devices` | `NAME DEV,DEV or -` | a kernel's devices |
+| `add-input` | `NAME TYPE` | add an input node |
+| `remove-input` | `NAME` | remove an input node |
+| `rename-input` | `NAME NEW` | rename an input node |
+| `input-type` | `NAME TYPE` | change an input node's type |
+| `input-field` | `NAME FIELD VALUE or -` | type a field of an input node into the graph |
+| `add-output` | `NAME A.out` | add an output node showing a port |
+| `remove-output` | `NAME` | remove an output node |
+| `rename-output` | `NAME NEW` | rename an output node |
+| `output-from` | `NAME A.out` | what an output node shows |
+| `output-knob` | `NAME FEATURE VALUE or -` | set a feature of an output node |
+| `lock` | `INPUT FIELD [VALUE]` | make a field the value typed (the one it has, or the one given) |
+| `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
+| `world` | `INPUT WORLD` | which world feeds an input |
+| `setting` | `WORLD NAME VALUE or -` | set one of a world's settings |
+| `goes` | `OUTPUT WHERE` | where an output goes: view, nowhere or file PATH |
+| `show-as` | `OUTPUT HOW` | image, by FIELD, table or `-` (as its type is): how a value is shown |
+| `max` | `OUTPUT FIELD VALUE` | a ramp's largest value (`-`: the 99th percentile of each frame) |
+| `show-edge` | `A.out B.in` | observe an edge and show it in the view |
+| `show-port` | `A.out` | show what an output port hands on |
+| `save-picture` | `OUTPUT PATH` | save a tile as it is shown, and beside it the value's words |
+| `point` | `TILE X Y or -` | show the element at a pixel of a tile (from 0) as if pointed at |
+| `write` | `OUTPUT on/off` | whether an output's file is written every frame |
+| `write-one` | `OUTPUT` | write the frame shown to the output's file |
+| `isolate` | `thread/process` | how the graph is run |
+| `option` | `NAME VALUE or -` | a compile option |
+| `check` | `on/off/now` | the check after each compile; `now`: of the frame shown |
+| `reference` | `PATH or -` | the reference graph (`-`: the default) |
+| `describe` | `TEXT` | the graph's description (`\n` ends a line) |
+| `insert` | `TEXT` | add a graph's text to what is there (`\n` ends a line) |
+| `replace` | `TEXT` | the graph as that text says (`\n` ends a line) |
+| `wait` | `N/compiled/SECONDS s` | N frames; until all graphs compiled or failed; that long |
+| `window` | `W H` | ask for that window size |
+| `shot` | `PATH` | save the window as a PNG |
+| `quit` |  | close the editor, unsaved edits dropped |
+
+## What it does not do
+
+- It does not try every choice before offering it: a choice that fits by type may still not
+  compile, and the compile after the edit says so.
+- It has no fix-it buttons.
+- It shows no per-node cost on the canvas.
+- It shows no preview of a choice on hover.
+- It has no HDR output and no game controller input.
+- It has no plan, benchmark or tuner panes: `time --judge`, `scores` and `fuzz` stay on the
+  command line.

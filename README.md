@@ -14,13 +14,26 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 - `crates/mr-parts`: the library. One directory per component (`components/<name>/`) and per
   edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory.
 - `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [GRAPH...]`):
-  graphs opened, edited as text, run side by side and flown.
+  graphs built on a canvas or as text, every edit and knob live, several graphs run side by side
+  and flown, any value looked into, with the boundary, status, library and log in panes.
+  Described in [docs/editor.md](docs/editor.md).
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
 - `graphs/`: renderers as graph files.
 - `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`, `compare`,
   `time` and `fly` take graph files (`fly` opens a window to fly in); `builds` lists the
   builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
   4 GB by default).
+
+## Trying it
+
+    cargo build --release
+    target/release/multirenderer edit graphs/spine.graph
+
+The graph opens on a canvas with its renderer running; the View shows what it gives. A first
+few things to do: click a tile of the View and fly with W A S D and the mouse (Esc gives the
+keyboard back); click a knob's value on a node, type a number and press Enter; drag from an
+output port to an input port to rewire, or right-click the background to add a node; Ctrl+S
+saves, Ctrl+Z undoes. The Keys pane lists every key and gesture.
 
 ## Checking
 

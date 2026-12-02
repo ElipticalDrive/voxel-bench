@@ -1368,3 +1368,31 @@ fn a_click_on_a_mark_switches_who_sets_a_field() {
     assert_eq!(marks(&texts, "✈").len(), 6);
     assert!(app.editor.shown().unwrap().around.typed.is_empty());
 }
+
+/// The document of the editor.
+fn reference() -> String {
+    fs::read_to_string(format!("{ROOT}/docs/editor.md")).unwrap()
+}
+
+#[test]
+fn the_document_names_every_pane_key_and_command() {
+    let text = reference();
+    let lines: Vec<&str> = text.lines().collect();
+    let has = |line: String| assert!(lines.contains(&line.as_str()), "docs/editor.md lacks: {line}");
+    for p in Pane::all() {
+        let about = p.about();
+        assert!(lines.iter().any(|l| l.starts_with(&format!("| {} | ", about.title))), "no row of pane {}", about.title);
+        assert!(text.contains(about.doc), "pane {}: {}", about.title, about.doc);
+    }
+    for g in keys::ALL {
+        has(format!("| {} | {} |", g.names(), g.doc));
+    }
+    // Every command the text form shows is in the table, and the table has no other.
+    let shown: std::collections::BTreeSet<&str> = documented().iter().map(|l| l.split(' ').next().unwrap().to_string()).map(|s| &*Box::leak(s.into_boxed_str())).collect();
+    let table: std::collections::BTreeSet<&str> = script::COMMANDS.iter().map(|c| c.0).collect();
+    assert_eq!(shown, table);
+    for (name, args, does) in script::COMMANDS {
+        let args = if args.is_empty() { String::new() } else { format!("`{args}`") };
+        has(format!("| `{name}` | {args} | {does} |"));
+    }
+}
