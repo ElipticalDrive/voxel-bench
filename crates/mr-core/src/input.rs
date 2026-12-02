@@ -152,8 +152,11 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
 /// whole last, if any, and the fields set since, each once with its latest value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputSet {
+    /// The input node's name.
     pub name: String,
+    /// The value set whole, in its stored words, last time it was.
     pub words: Option<Arc<Vec<u32>>>,
+    /// The fields set since, by name.
     pub fields: Vec<(String, f64)>,
 }
 

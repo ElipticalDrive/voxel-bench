@@ -30,16 +30,22 @@ pub const NODE_SCORES: &str = "records/node-scores.txt";
 /// how many elements differ so and, for a kind in steps, the largest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
+    /// The output's name.
     pub name: String,
+    /// The elements equal to the reference's.
     pub equal: usize,
+    /// The elements compared.
     pub total: usize,
+    /// The kinds of difference of the others.
     pub kinds: Vec<Kind>,
 }
 
 /// One kind of difference as recorded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kind {
+    /// The kind of difference.
     pub name: String,
+    /// The elements differing so.
     pub count: usize,
     /// For a kind in steps, the largest, and how many differ by 0 steps, 1, 2-3, 4-7, ...
     pub steps: Option<(u64, Vec<usize>)>,
@@ -74,6 +80,7 @@ pub type Recorded = Vec<Output>;
 pub enum Verdict {
     /// No record of the key yet: reported, never a failure.
     New,
+    /// The score equals the record's.
     Equal,
     /// Better in what is said and worse in nothing.
     Better(String),
@@ -86,9 +93,13 @@ pub enum Verdict {
 /// One score judged.
 #[derive(Clone, Debug)]
 pub struct Judged {
+    /// The key of the score.
     pub key: String,
+    /// The score, if it ran.
     pub now: Option<Recorded>,
+    /// The score recorded for the key, if any.
     pub was: Option<Recorded>,
+    /// What the score is, against the record.
     pub verdict: Verdict,
 }
 

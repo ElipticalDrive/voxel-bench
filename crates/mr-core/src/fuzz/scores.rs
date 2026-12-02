@@ -26,11 +26,14 @@ pub fn kind(name: &str) -> String {
 /// A share: `equal` of `total`, ordered by its size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Share {
+    /// The elements equal to the reference's.
     pub equal: usize,
+    /// The elements compared.
     pub total: usize,
 }
 
 impl Share {
+    /// The fraction of equal elements, `equal / total`; `total` must not be 0.
     pub fn value(&self) -> f64 {
         self.equal as f64 / self.total as f64
     }
@@ -51,7 +54,9 @@ impl PartialOrd for Share {
 /// One measure's distribution: the seeds counted, and how often each score occurred.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Measure {
+    /// The seeds counted.
     pub seeds: BTreeSet<u32>,
+    /// How often each score occurred.
     pub scores: BTreeMap<Share, u64>,
 }
 
@@ -149,7 +154,9 @@ fn count(measures: &mut Measures, seed: u32, o: &crate::guard::Output) {
 /// The record: per component the next seed to fuzz it at, and per key its measures.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Distributions {
+    /// Per component, the next seed to fuzz it at.
     pub next: BTreeMap<String, u32>,
+    /// Per key, its measures (by output and measure's name).
     pub keys: BTreeMap<String, Measures>,
 }
 

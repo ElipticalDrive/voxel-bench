@@ -65,15 +65,19 @@ pub fn checked(lib: &Library) -> Vec<&'static str> {
 /// Scores of one key found worse, with what replays them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
+    /// The component whose key was found worse, by name.
     pub component: String,
     /// The seeds it was found at: those failing, or the whole set judged worse.
     pub seeds: BTreeSet<u32>,
+    /// The frames each run lasted.
     pub frames: usize,
+    /// The key of the scores (node check, placement and output it names).
     pub key: String,
     /// What is worse: the output and how.
     pub why: String,
     /// What was recorded for the key's output when found, and what was found.
     pub recorded: String,
+    /// What is now found.
     pub now: String,
 }
 
@@ -133,7 +137,9 @@ fn append(path: &Path, f: &Finding) -> Result<(), String> {
 /// One key's scores of a run: the component, and the score at each seed.
 #[derive(Clone, Debug, Default)]
 pub struct Fuzzed {
+    /// The component scored, by name.
     pub component: String,
+    /// The scores, each at the seed that gave it.
     pub scores: Vec<(u32, Recorded)>,
 }
 
@@ -143,12 +149,15 @@ pub type Set = BTreeMap<String, Fuzzed>;
 /// One output of one key whose new scores are better than recorded: they replace it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Improved {
+    /// The key.
     pub key: String,
+    /// The output.
     pub output: String,
     /// The seeds of the new scores.
     pub seeds: BTreeSet<u32>,
     /// The summaries of what was recorded and of what is now.
     pub recorded: String,
+    /// What is found now.
     pub now: String,
     /// The chance by the rank test.
     pub chance: f64,
@@ -163,6 +172,7 @@ impl std::fmt::Display for Improved {
 /// A set judged.
 #[derive(Clone, Debug, Default)]
 pub struct Judgement {
+    /// The outputs found worse than recorded.
     pub findings: Vec<Finding>,
     /// Outputs found better than recorded (to replace what is recorded of them).
     pub better: Vec<Improved>,
@@ -295,23 +305,29 @@ pub fn judge(record: &Distributions, fixed: &Records, set: &Set, level: f64, fra
 /// How long a run goes on: rounds, time, or both (whichever first).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Limit {
+    /// The most rounds, if limited.
     pub rounds: Option<u64>,
+    /// The most seconds, if limited.
     pub seconds: Option<f64>,
 }
 
 /// A fuzz run's setting.
 pub struct Fuzz<'a> {
+    /// The library the components are of.
     pub lib: &'a Library,
     /// The scores recorded at the fixed seeds.
     pub fixed: &'a Records,
     /// The components fuzzed, in the order ties go.
     pub components: Vec<&'static str>,
+    /// The file findings are appended to.
     pub findings: PathBuf,
     /// Where the distributions live.
     pub scores: PathBuf,
     /// The seed to start every component at instead of where the record left it.
     pub seed: Option<u32>,
+    /// The frames of each run.
     pub frames: usize,
+    /// The chance of any false finding in the run ([`judge`]'s `level`).
     pub level: f64,
 }
 

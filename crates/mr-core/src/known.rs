@@ -14,13 +14,16 @@ use crate::{Component, Io, Knobs, Value};
 pub struct Known {
     /// What the case exercises, for reports.
     pub name: &'static str,
+    /// The frames, run in this order on one node (state carries from frame to frame).
     pub frames: Vec<Frame>,
 }
 
 /// One frame of a case: a value per input (`None`: not connected) and per output what is
 /// expected of it (`None`: not looked at in this frame).
 pub struct Frame {
+    /// The value of each input of the node, in its order.
     pub inputs: Vec<Option<Value>>,
+    /// What is expected of each output of the node, in its order.
     pub expect: Vec<Option<Expect>>,
 }
 

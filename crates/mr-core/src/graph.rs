@@ -69,9 +69,13 @@
 use crate::{KnobDecl, Library, asynchronous};
 
 #[derive(Clone, Debug, PartialEq)]
+/// A node as a graph file states it.
 pub struct NodeSpec {
+    /// The node's name in the graph.
     pub id: String,
+    /// The component it is an instance of, by name.
     pub component: String,
+    /// The knob values set, by name; the others stay at their defaults.
     pub knobs: Vec<(String, f64)>,
     /// The kernel driving it (`None`: the default kernel).
     pub kernel: Option<String>,
@@ -84,7 +88,9 @@ pub struct NodeSpec {
 /// One end of an edge: a node's port by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct End {
+    /// The node's name.
     pub node: String,
+    /// The port's name on it.
     pub port: String,
 }
 
@@ -95,8 +101,11 @@ impl std::fmt::Display for End {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// An edge as a graph file states it.
 pub struct EdgeSpec {
+    /// The output end.
     pub from: End,
+    /// The input end.
     pub to: End,
     /// `Some(true)`: marked `fuse`; `Some(false)`: marked `apart`; `None`: the rules decide.
     pub fuse: Option<bool>,
@@ -117,6 +126,7 @@ pub struct EdgeSpec {
 /// A gate on an edge: its knobs as set, by name ([`crate::gate::KNOBS`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GateSpec {
+    /// The knobs set on the edge, by name.
     pub knobs: Vec<(String, f64)>,
 }
 
@@ -162,8 +172,11 @@ impl EdgeSpec {
 /// An input node: its name, the name of its type and the fields its value is given with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputSpec {
+    /// The input node's name.
     pub name: String,
+    /// The name of its type.
     pub ty: String,
+    /// The fields the value is given with, by name.
     pub fields: Vec<(String, f64)>,
 }
 
@@ -171,12 +184,15 @@ pub struct InputSpec {
 pub const INPUT_PORT: &str = "value";
 
 #[derive(Clone, Debug, Default, PartialEq)]
+/// The whole of a graph file: kernels, input nodes, nodes, edges and outputs, by names.
 pub struct Graph {
     /// Kernels by name, with their devices.
     pub kernels: Vec<(String, Vec<String>)>,
     /// Input nodes, set by the program's caller.
     pub inputs: Vec<InputSpec>,
+    /// The nodes, in the order the file gives.
     pub nodes: Vec<NodeSpec>,
+    /// The edges, in the order the file gives.
     pub edges: Vec<EdgeSpec>,
     /// Named outputs of the system and the output ports they show.
     pub outputs: Vec<(String, End)>,

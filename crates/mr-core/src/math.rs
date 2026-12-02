@@ -1,24 +1,30 @@
 //! Values every part may share: small vector helpers and rays. None of these
 //! is an edge type; edge types are built from them.
 
+/// Three components: a position, direction or colour, in `f32`.
 pub type Vec3 = [f32; 3];
 
+/// The sum, componentwise.
 pub fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
+/// `a - b`, componentwise.
 pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
+/// `a` times `s`, componentwise.
 pub fn scale(a: Vec3, s: f32) -> Vec3 {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 
+/// The dot product.
 pub fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// The cross product `a × b` (right-handed).
 pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
         a[1] * b[2] - a[2] * b[1],
@@ -27,6 +33,7 @@ pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     ]
 }
 
+/// `a` with length 1; not defined for a zero vector (the result is NaN).
 pub fn normalize(a: Vec3) -> Vec3 {
     scale(a, 1.0 / dot(a, a).sqrt())
 }
@@ -34,11 +41,14 @@ pub fn normalize(a: Vec3) -> Vec3 {
 /// A ray: `origin + t * dir` for `t >= 0`. `dir` need not be normalised; `t` is in its units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {
+    /// Where the ray starts.
     pub origin: Vec3,
+    /// The direction `t` is counted along; not necessarily of length 1.
     pub dir: Vec3,
 }
 
 impl Ray {
+    /// The point at `t`.
     pub fn at(&self, t: f32) -> Vec3 {
         add(self.origin, scale(self.dir, t))
     }

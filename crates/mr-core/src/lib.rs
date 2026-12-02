@@ -10,18 +10,12 @@ pub mod sample;
 #[allow(missing_docs)]
 pub mod compile;
 pub mod features;
-#[allow(missing_docs)]
 pub mod fuzz;
 pub mod gate;
-#[allow(missing_docs)]
 pub mod graph;
-#[allow(missing_docs)]
 pub mod guard;
-#[allow(missing_docs)]
 pub mod input;
-#[allow(missing_docs)]
 pub mod known;
-#[allow(missing_docs)]
 pub mod math;
 pub mod meta;
 #[allow(missing_docs)]
