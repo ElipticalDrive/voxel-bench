@@ -12,9 +12,10 @@ use mr_editor::{
     boundary::{Around, Change, Checked},
     command::{Command, Which},
     describe::Described,
-    doc::EdgeId,
+    doc::{EdgeId, Item},
     editor::Editor,
-    gesture,
+    gesture, report,
+    scene::{self, Form, Scene},
     values::{self, BELOW, Column, Legend, Look, NOT_FINITE, OVER, Shown},
 };
 
@@ -442,4 +443,53 @@ fn a_tile_of_an_edge_observed_once_per_way_stops_observing() {
     assert!(texts.iter().any(|x| x.0 == stop) && texts.iter().any(|x| x.0 == "remove the tile, the edge still observed"), "{texts:?}");
     pressed(&mut app, stop);
     assert!(app.editor.shown().unwrap().doc.graph().edges.iter().all(|e| e.observe.is_none()));
+}
+
+#[test]
+fn how_an_edge_made_once_per_way_came_out_is_shown() {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("both-ways-made.graph");
+    fs::write(&path, both_ways()).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[path.display().to_string()], None);
+    let edge = "prim.hits -> shade.hits";
+    let t = Instant::now();
+    let mut time = 0.0;
+    let mut frame = |app: &mut App| {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, &ctx, time, vec![])
+    };
+    while app.editor.shown().is_none() {
+        frame(&mut app);
+    }
+    for c in ["pick edge prim.hits shade.hits", "check off"] {
+        app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));
+    }
+    while !(app.editor.compiled() && observed(&app.editor).len() == 2) {
+        frame(&mut app);
+    }
+    frame(&mut app);
+    let texts = frame(&mut app);
+    let o = app.editor.shown().unwrap();
+    let status = o.session.status().unwrap();
+    assert_eq!(status.made_from.len(), status.edges.len());
+    let made: Vec<_> = status.edges.iter().zip(&status.made_from).filter(|m| m.1 == edge).map(|m| m.0.clone()).collect();
+    assert!(made.len() == 2 && made.iter().all(|m| m.edge != edge), "{made:?}");
+    // The inspector: each of them, by its own ends.
+    assert!(!texts.iter().any(|x| x.0 == "nothing yet"), "{texts:?}");
+    for m in &made {
+        assert!(texts.iter().any(|x| x.0 == m.edge), "{}: {texts:?}", m.edge);
+    }
+    // The canvas: what its wire says.
+    let scene = scene::Shown { graph: o.doc.graph(), layout: &o.doc.layout, library: &app.editor.library, reasons: &[], failure: None, status: Some(status), building: &[], form: Form::Full, outside: app.editor.outside(o) };
+    let scene = Scene::of(&scene, &mut |_, _, _| [10.0, 10.0]);
+    let line = scene.lines.iter().find(|l| matches!(&l.item, Item::Edge(id) if id.to_string() == edge)).unwrap();
+    assert_eq!(line.how, made);
+    // The status pane: each of its rows is the edge.
+    let rows = report::groups(o, &app.editor.library, None).into_iter().find(|g| g.key == "edges").unwrap().rows;
+    for m in &made {
+        let row = rows.iter().find(|r| r[0].text == m.edge).unwrap();
+        assert!(matches!(&row[0].item, Some(Item::Edge(id)) if id.to_string() == edge), "{:?}", row[0].item);
+    }
 }

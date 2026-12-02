@@ -418,7 +418,7 @@ fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
 }
 
 fn scene(g: &Graph, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
-    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, edges: &[], building: &[], form: Form::Full, outside: Outside::of(&Around::default()) }, &mut measure)
+    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, status: None, building: &[], form: Form::Full, outside: Outside::of(&Around::default()) }, &mut measure)
 }
 
 /// Whether two boxes are nearer than `gap`.
@@ -479,7 +479,7 @@ fn every_form_is_laid_out_for_itself() {
         let name = path.display();
         let mut layout = Layout::default();
         let of = |layout: &Layout, form: Form, building: &[String]| {
-            Scene::of(&Shown { graph: &g, layout, library: &library, reasons: &[], failure: None, edges: &[], building, form, outside: Outside::of(&around) }, &mut measure)
+            Scene::of(&Shown { graph: &g, layout, library: &library, reasons: &[], failure: None, status: None, building, form, outside: Outside::of(&around) }, &mut measure)
         };
         let full = of(&layout, Form::Full, &[]);
         // Input and output nodes are folded at first, saying in a line what they are set by.

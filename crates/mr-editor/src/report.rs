@@ -158,6 +158,7 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         invalid: _,
         failure: _,
         edges,
+        made_from,
         builds,
         building,
         build_failures,
@@ -262,10 +263,10 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
     const FEATURES: &[Column] = &[("output", false), ("supported", false), ("left out", false), ("unsupported", false), ("copies", false)];
     out.push(Group::new("features", "features", FEATURES, rows.collect()));
 
-    let rows = edges.iter().map(|e| {
+    let rows = edges.iter().zip(made_from).map(|(e, of)| {
         let said = e.to_string();
         let how = said.strip_prefix(&e.edge).map_or(said.as_str(), |s| s.trim_start_matches(": "));
-        vec![Cell::at(graph, &e.edge), Cell::new(how)]
+        vec![Cell { text: e.edge.clone(), ..Cell::at(graph, of) }, Cell::new(how)]
     });
     out.push(Group::new("edges", "edges", &[("edge", false), ("how it came out", false)], rows.collect()).folded());
 }

@@ -591,7 +591,7 @@ fn supported_in(m: &mut In) -> io::Result<Supported> {
 fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m.u32(s.made as u32), &s.invalid, invalid_out);
     let m = option(m, &s.failure, failed);
-    let m = count(m, &s.edges, edge_out);
+    let m = strings_out(count(m, &s.edges, edge_out), &s.made_from);
     let m = count(m, &s.builds, build_out);
     let m = count(strings_out(m, &s.building), &s.build_failures, invalid_out);
     let m = count(m, &s.swap_checks, swap_out);
@@ -613,6 +613,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         invalid: list(m, invalid_in)?,
         failure: optional(m, failure_in)?,
         edges: list(m, edge_in)?,
+        made_from: strings_in(m)?,
         builds: list(m, build_in)?,
         building: strings_in(m)?,
         build_failures: list(m, invalid_in)?,

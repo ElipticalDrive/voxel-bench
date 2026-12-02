@@ -241,7 +241,7 @@ fn inputs_nothing_feeds_or_reads_say_so() {
     let o = open(&e);
     let mut opened = o.doc.layout.clone();
     opened.fold(Item::Input("view".into()), false);
-    let shown = scene::Shown { graph: o.doc.graph(), layout: &opened, library: &e.library, reasons: o.session.reasons(), failure: None, edges: &[], building: &[], form: scene::Form::Full, outside: e.outside(o) };
+    let shown = scene::Shown { graph: o.doc.graph(), layout: &opened, library: &e.library, reasons: o.session.reasons(), failure: None, status: None, building: &[], form: scene::Form::Full, outside: e.outside(o) };
     let s = scene::Scene::of(&shown, &mut |t, size, _| [t.len() as f32 * size * 0.5, size * 1.25]);
     let node = |name: &str| s.nodes.iter().find(|n| n.item == Item::Input(name.into())).unwrap();
     assert!(node("nobodys").dropped && !node("view").dropped);

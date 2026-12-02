@@ -206,7 +206,10 @@ fn badges(line: &Line) -> Vec<String> {
         Timing::Async => Some("async"),
         Timing::Iterated => Some("↻ iterated"),
     };
-    let how = line.how.as_ref().and_then(|h| outcome(&h.how));
+    // Once per way it was made, each outcome once.
+    let mut how: Vec<_> = line.how.iter().filter_map(|h| outcome(&h.how)).collect();
+    how.sort_unstable();
+    how.dedup();
     timing.into_iter().chain(how).map(str::to_string).chain(line.marks.iter().cloned()).collect()
 }
 
@@ -228,7 +231,11 @@ fn wire_tip(ui: &mut Ui, line: &Line) {
     }
     let ty = line.ty.as_deref();
     ui.label(RichText::new(ty.unwrap_or("type not known")).color(type_colour(ty)));
-    if let Some(how) = &line.how {
+    for how in &line.how {
+        // Made once per way: each by its own ends.
+        if line.how.len() > 1 {
+            ui.strong(&how.edge);
+        }
         // What the program says of it, without its ends again.
         let said = how.to_string();
         let said = said.strip_prefix(&how.edge).map_or(said.as_str(), |s| s.trim_start_matches(": "));
@@ -285,7 +292,7 @@ impl Canvas {
             reasons: session.reasons(),
             failure: session.failure(),
             // Of a graph that does not compile none came out: what runs is another.
-            edges: session.status().filter(|_| session.reasons().is_empty()).map_or(&[], |s| &s.edges),
+            status: session.status().filter(|_| session.reasons().is_empty()),
             building: session.building(),
             form,
             outside: editor.outside(open),

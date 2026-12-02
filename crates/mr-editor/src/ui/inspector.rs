@@ -247,25 +247,18 @@ impl Inspector {
             }
         }
         head(ui, "how it came out");
-        let shown = open.session.status().and_then(|s| s.edges.iter().find(|s| s.edge == id.to_string()));
         let compiles = open.session.reasons().is_empty();
-        let Some(how) = shown.filter(|_| compiles) else {
+        let status = open.session.status().filter(|_| compiles);
+        let made: Vec<_> = status.map_or(vec![], |s| s.edges_of(&id.to_string()).collect());
+        if made.is_empty() {
             ui.weak(if compiles { "nothing yet" } else { "the graph does not compile" });
-            return;
-        };
-        // What the program says of it, without its ends again, its functions and parts apart.
-        let bare = mr_core::EdgeShown { functions: vec![], parts: vec![], ..how.clone() }.to_string();
-        for s in bare.strip_prefix(&how.edge).map_or(bare.as_str(), |s| s.trim_start_matches(": ")).split("; ") {
-            ui.add(egui::Label::new(s).wrap());
         }
-        if !how.parts.is_empty() {
-            line(ui, "holds the parts", how.parts.join(", "));
-        }
-        if !how.functions.is_empty() {
-            head(ui, "optional functions");
-            how.functions.iter().for_each(|f| {
-                ui.add(egui::Label::new(f.to_string()).wrap());
-            });
+        for how in &made {
+            // Made once per way: each by its own ends.
+            if made.len() > 1 {
+                ui.strong(&how.edge);
+            }
+            came_out(ui, how);
         }
     }
 
@@ -304,5 +297,23 @@ impl Inspector {
             head(ui, "failed");
             said(ui, &[f.to_string()]);
         }
+    }
+}
+
+/// How an edge made came out.
+fn came_out(ui: &mut Ui, how: &mr_core::EdgeShown) {
+    // What the program says of it, without its ends again, its functions and parts apart.
+    let bare = mr_core::EdgeShown { functions: vec![], parts: vec![], ..how.clone() }.to_string();
+    for s in bare.strip_prefix(&how.edge).map_or(bare.as_str(), |s| s.trim_start_matches(": ")).split("; ") {
+        ui.add(egui::Label::new(s).wrap());
+    }
+    if !how.parts.is_empty() {
+        line(ui, "holds the parts", how.parts.join(", "));
+    }
+    if !how.functions.is_empty() {
+        head(ui, "optional functions");
+        how.functions.iter().for_each(|f| {
+            ui.add(egui::Label::new(f.to_string()).wrap());
+        });
     }
 }

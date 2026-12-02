@@ -105,6 +105,8 @@ pub struct Status {
     pub failure: Option<Failure>,
     /// Every edge of the graph and how it came out ([`Program::edges`]).
     pub edges: Vec<EdgeShown>,
+    /// Per edge of `edges`, the edge of the graph it is made from ([`Program::made_from`]).
+    pub made_from: Vec<String>,
     /// Every build made so far and what it cost ([`Program::builds`]).
     pub builds: Vec<BuildCost>,
     /// The functions being built; none: no build is under way.
@@ -153,6 +155,7 @@ impl Status {
             made: true,
             failure: program.failure().cloned(),
             edges: program.edges().to_vec(),
+            made_from: program.made_from(),
             builds: program.builds().to_vec(),
             building: program.building(),
             build_failures: program.build_failures().to_vec(),
@@ -174,6 +177,12 @@ impl Status {
         }
     }
 
+    /// How the edges made from `edge` of the graph, `A.x -> B.y`, came out: one, one per copy of
+    /// its reader when that is made once per way, none when a feature left it out.
+    pub fn edges_of(&self, edge: &str) -> impl Iterator<Item = &EdgeShown> {
+        self.edges.iter().zip(&self.made_from).filter(move |(_, of)| *of == edge).map(|(e, _)| e)
+    }
+
     /// What a renderer with no program shows: `failure`, and the reasons if the compiler gave
     /// them.
     pub fn unmade(failure: Option<Failure>, invalid: Vec<Invalid>) -> Status {
@@ -182,6 +191,7 @@ impl Status {
             invalid,
             failure,
             edges: vec![],
+            made_from: vec![],
             builds: vec![],
             building: vec![],
             build_failures: vec![],

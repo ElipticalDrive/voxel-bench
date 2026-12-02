@@ -126,7 +126,7 @@ under the ports. Where a function of it is being built, `◔ building` is on its
 | a dotted wire | `async` |
 | a red wire with the reason beside it | a reason names the edge |
 | a thick white-haloed wire | selected |
-| `fused`, `stored`, `compiled in`, `called` | how it came out compiled (hover: the program's reason) |
+| `fused`, `stored`, `compiled in`, `called` | how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way) |
 | `fuse`, `apart` | the user's own fusion mark |
 | `⛩ N` | N gates on the edge |
 | `👁 NAME` | the edge is observed under NAME |

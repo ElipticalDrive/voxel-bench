@@ -1,6 +1,6 @@
 //! A graph's canvas as boxes and wires: what is in each, how large, where. No UI: what draws
 //! it gives how large text comes out.
-use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, graph::End};
+use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, Status, graph::End};
 
 use crate::{
     boundary::{self, Outside},
@@ -174,8 +174,8 @@ pub struct Line {
     pub ends: (usize, usize),
     /// The user's mark, its gates and the name it is observed under.
     pub marks: Vec<String>,
-    /// How it came out in the running program.
-    pub how: Option<EdgeShown>,
+    /// How it came out in the running program, per edge made from it.
+    pub how: Vec<EdgeShown>,
     pub reasons: Vec<String>,
     pub start: [f32; 2],
     pub end: [f32; 2],
@@ -201,8 +201,8 @@ pub struct Shown<'a> {
     pub library: &'a Described,
     pub reasons: &'a [Invalid],
     pub failure: Option<&'a Failure>,
-    /// How the running program's edges came out.
-    pub edges: &'a [EdgeShown],
+    /// What the running program reports.
+    pub status: Option<&'a Status>,
     /// The functions being built.
     pub building: &'a [String],
     pub form: Form,
@@ -350,7 +350,7 @@ impl Scene {
             }
             marks.extend(e.observe.iter().map(|n| format!("👁 {n}")));
             let (reasons, timing) = (shown.at(&item), Timing::of(e));
-            let how = shown.edges.iter().find(|s| s.edge == name).cloned();
+            let how = shown.status.map_or(vec![], |s| s.edges_of(&name).cloned().collect());
             let ty = shown.library.edge_type(g, e);
             wires.push(Wire { from, to, ahead: timing == Timing::InFrame });
             let none = Way::Across(vec![]);
@@ -363,7 +363,7 @@ impl Scene {
             let ty = shown.library.carried(g, end, true);
             wires.push(Wire { from, to: (to, self.nodes[to].inputs[0].y), ahead: true });
             let none = Way::Across(vec![]);
-            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: None, reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: none });
+            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: vec![], reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: none });
         }
         let boxes: Vec<Boxed> = self.nodes.iter().map(|n| Boxed { side: n.side(), size: n.size }).collect();
         let Laid { at, ways, .. } = layout::lay(&boxes, &wires);
