@@ -118,6 +118,15 @@ const USAGE: &str = "usage:
                                                frame after each compile and restart only)
   --reference=PATH (anywhere)                  run and fly: the reference renderer's graph (default
                                                graphs/reference.graph)
+  --reference-for=GRAPH=PATH (anywhere)        run and fly: the reference graph one pipeline is
+                                               checked against, GRAPH as given on the command
+                                               line (each pipeline may name its own; the others
+                                               use --reference's or the default). A pipeline with
+                                               post-processing is named a reference graph stating
+                                               the same post-processing in reference components
+                                               (graphs/spine-post.graph with
+                                               graphs/reference-post.graph); against the plain
+                                               one it differs and scores low, as measured
   --process (anywhere)                         run and fly: each graph in a worker process of its
                                                own instead of a thread (survives any crash there,
                                                an abort or a segfault too; costs the world made
@@ -139,9 +148,14 @@ fn no_check() -> bool {
     std::env::args().any(|a| a == "--no-check")
 }
 
-/// The reference renderer's graph: `--reference=PATH`, else `graphs/reference.graph`.
-fn reference() -> String {
-    std::env::args().find_map(|a| a.strip_prefix("--reference=").map(str::to_string)).unwrap_or("graphs/reference.graph".into())
+/// The reference renderer's graph for the pipeline given as `graph`: the one named for it
+/// (`--reference-for=GRAPH=PATH`), else `--reference=PATH`, else `graphs/reference.graph`.
+fn reference(graph: &str) -> String {
+    let args: Vec<String> = std::env::args().collect();
+    let named = |prefix: &str, f: &dyn Fn(&str) -> Option<String>| args.iter().find_map(|a| a.strip_prefix(prefix).and_then(f));
+    named("--reference-for=", &|rest| rest.rsplit_once('=').filter(|(g, _)| *g == graph).map(|(_, p)| p.to_string()))
+        .or_else(|| named("--reference=", &|p| Some(p.to_string())))
+        .unwrap_or("graphs/reference.graph".into())
 }
 
 /// Whether `--process` was given.
@@ -400,13 +414,13 @@ fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Fed, String> {
     Ok(Fed { program, feeder })
 }
 
-/// The reference renderer's graph, unless `--no-check` was given; when it cannot be read, why
-/// is said and there is no check.
-fn reference_graph() -> Option<Graph> {
+/// The reference renderer's graph for the pipeline `graph` ([`reference`]), unless `--no-check`
+/// was given; when it cannot be read, why is said and there is no check.
+fn reference_graph(graph: &str) -> Option<Graph> {
     if no_check() {
         return None;
     }
-    let path = reference();
+    let path = reference(graph);
     match read(&path).and_then(|t| Graph::parse(&t).map_err(|e| format!("{path}: {e}"))) {
         Ok(r) => Some(r),
         Err(e) => {
@@ -434,15 +448,15 @@ fn with_fields(mut graph: Graph) -> Result<Graph, String> {
 /// not checked.
 fn report(name: &str, check: &Result<mr_parts::pipeline::Check, String>) {
     match check {
-        Ok(c) => println!("{name}: pipeline check against {}: {}", reference(), c.said()),
-        Err(why) => eprintln!("{name}: pipeline check against {}: {why}", reference()),
+        Ok(c) => println!("{name}: pipeline check against {}: {}", reference(name), c.said()),
+        Err(why) => eprintln!("{name}: pipeline check against {}: {why}", reference(name)),
     }
 }
 
 /// One frame of the graph at `path` (as [`frame`]), checked against the reference renderer
 /// unless `--no-check` was given: the check's result printed, or why it was not made.
 fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<Output>, String> {
-    let reference_graph = reference_graph();
+    let reference_graph = reference_graph(path);
     let (graph, program) = compile(path)?;
     let feeder = feeder(&program.inputs())?;
     let graph = with_fields(graph)?;
@@ -455,7 +469,7 @@ fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<Output>, Stri
     }
     let outputs = checked.frame().map_err(|f| format!("{path}: {f}"))?;
     if let Some(c) = checked.check() {
-        println!("{path}: pipeline check against {}: {}", reference(), c.said());
+        println!("{path}: pipeline check against {}: {}", reference(path), c.said());
     }
     Ok(outputs)
 }
@@ -679,14 +693,14 @@ fn run(args: &[String]) -> Result<(), String> {
                     eprintln!("{}", window::KEYS);
                     // A renderer of its own, compiled anew: checked again.
                     let flown = vec![(graph, isolated(path, Ok(text))?, fed)];
-                    window::fly(flown, s, None, Some(vec![windowed]), reference_graph(), true)?;
+                    window::fly(flown, s, None, Some(vec![windowed]), vec![reference_graph(path)], true)?;
                 }
                 return Ok(());
             }
             // Side by side (or one in a worker process): every renderer started (compiling on
             // its own thread or in its own process) before any is waited for; each checked here
             // against the reference renderer, given the values it was given.
-            let reference = reference_graph();
+            let references: Vec<_> = paths.iter().map(|p| reference_graph(p)).collect();
             let renderers = paths
                 .iter()
                 .map(|p| isolated(p, read(p)))
@@ -704,8 +718,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 };
                 asked.push((graph, inputs));
             }
-            let asked: Vec<_> = renderers.iter().zip(&asked).map(|(r, (g, i))| (&**r, g, i.clone())).collect();
-            let shown = mr_parts::pipeline::side_by_side(&asked, reference.as_ref());
+            let asked: Vec<_> = renderers.iter().zip(&asked).zip(&references).map(|((r, (g, i)), c)| (&**r, g, i.clone(), c.as_ref())).collect();
+            let shown = mr_parts::pipeline::side_by_side_each(&asked);
             let mut failed = vec![];
             let mut windowed = vec![];
             let one = paths.len() == 1;
@@ -733,7 +747,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 let (flown, names) = windowed.into_iter().unzip();
                 eprintln!("{}", window::KEYS);
                 // Checked above; again after a restart.
-                window::fly(flown, s, None, Some(names), reference, false)?;
+                window::fly(flown, s, None, Some(names), references, false)?;
             }
             if !failed.is_empty() {
                 return Err(format!("failed: {}", failed.join(", ")));
@@ -820,7 +834,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 flown.push((graph, isolated(path, Ok(text))?, fed));
             }
             eprintln!("{}", window::KEYS);
-            window::fly(flown, size(rest.first())?, rest.get(1).map(String::as_str), None, reference_graph(), true)?;
+            window::fly(flown, size(rest.first())?, rest.get(1).map(String::as_str), None, paths.iter().map(|p| reference_graph(p)).collect(), true)?;
         }
         Some("time") if args.len() >= 2 => {
             let mut program = compile_sized(&args[1], size(args.get(2))?)?;

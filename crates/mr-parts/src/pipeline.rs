@@ -246,11 +246,22 @@ pub struct Shown {
 /// graph ([`Check::beside`]) and given the same values: one check per renderer, in the order
 /// given. A renderer that failed is not checked.
 pub fn side_by_side(renderers: &[(&dyn Isolated, &Graph, Vec<InputValue>)], reference: Option<&Graph>) -> Vec<Shown> {
-    let replies: Vec<_> = renderers.iter().map(|(r, _, inputs)| r.shoot_with(vec![], inputs.clone(), true)).collect();
+    let each: Vec<_> = renderers.iter().map(|(r, g, i)| (*r, *g, i.clone(), reference)).collect();
+    side_by_side_each(&each)
+}
+
+/// A renderer asked for a frame: its graph, its input values and its reference (`None`: not
+/// checked).
+pub type Asked<'a> = (&'a dyn Isolated, &'a Graph, Vec<InputValue>, Option<&'a Graph>);
+
+/// As [`side_by_side`], each renderer with the reference graph of its own (`None`: not
+/// checked): what a pipeline is checked against is named for that pipeline.
+pub fn side_by_side_each(renderers: &[Asked]) -> Vec<Shown> {
+    let replies: Vec<_> = renderers.iter().map(|(r, _, inputs, _)| r.shoot_with(vec![], inputs.clone(), true)).collect();
     renderers
         .iter()
         .zip(replies)
-        .map(|((_, graph, inputs), reply)| {
+        .map(|((_, graph, inputs, reference), reply)| {
             let outputs = reply.wait().and_then(|shot| shot.outputs);
             let check = match (&outputs, reference) {
                 (Ok(ours), Some(r)) => Some(Check::beside(graph, r).and_then(|mut c| c.compare(inputs.clone(), ours).map(|()| c))),
