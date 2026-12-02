@@ -15,8 +15,8 @@ Contents: [Starting it](#starting-it) · [The window](#the-window) · [The canva
 `multirenderer` alone opens the editor as it was left. `multirenderer edit GRAPH...` opens the
 graph files named, in place of the graphs that were open; how each was arranged last time (its
 node positions, folds, what feeds its inputs, where its outputs go, how it is run and checked)
-is applied to it again. The command line's `run`, `show`, `compare`, `time` and `fly` are
-unchanged.
+is applied to it again. The command line's `run`, `show`, `compare`, `time` and `fly` stand
+beside it.
 
 What is opened again from the last session: the graphs that had a file, the one shown, the
 flown camera and its speed, the frame cap and the rate wanted, the scales, the docks, the
