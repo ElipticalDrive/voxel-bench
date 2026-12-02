@@ -57,6 +57,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mr_parts::image::Image;
+use mr_parts::planted::within;
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, InputElement, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
 
@@ -389,57 +390,61 @@ fn wrapped_spine() -> (Graph, Library) {
 #[test]
 fn a_slow_producer_never_holds_the_frame_up() {
     let _serial = serial();
-    ARMED.store(false, Ordering::SeqCst);
-    DELAY.store(0, Ordering::SeqCst);
-    let (g, lib) = wrapped_spine();
-    let_all();
-    LET.store(0, Ordering::SeqCst);
-    SOURCE_RUNS.store(0, Ordering::SeqCst);
-    let mut p = compile(&g, &lib).unwrap().unwrap();
-    for k in 0..3 {
-        frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == k + 1, "the next run never began");
-        frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-        assert_eq!(arrived(&p), k, "a run under way gave its value");
-        LET.store(k + 1, Ordering::SeqCst);
-        frames_until(&mut p, |p| arrived(p) == k + 1, "no value arrived");
-    }
-    let_all();
+    within(Duration::from_secs(60), let_all, || {
+        ARMED.store(false, Ordering::SeqCst);
+        DELAY.store(0, Ordering::SeqCst);
+        let (g, lib) = wrapped_spine();
+        let_all();
+        LET.store(0, Ordering::SeqCst);
+        SOURCE_RUNS.store(0, Ordering::SeqCst);
+        let mut p = compile(&g, &lib).unwrap().unwrap();
+        for k in 0..3 {
+            frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == k + 1, "the next run never began");
+            frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            assert_eq!(arrived(&p), k, "a run under way gave its value");
+            LET.store(k + 1, Ordering::SeqCst);
+            frames_until(&mut p, |p| arrived(p) == k + 1, "no value arrived");
+        }
+        let_all();
+    });
 }
 
 #[test]
 fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
     let _serial = serial();
-    DELAY.store(0, Ordering::SeqCst);
-    ARMED.store(false, Ordering::SeqCst);
-    let (g, lib) = wrapped_spine();
-    let mut p = compile(&g, &lib).unwrap().unwrap();
-    while arrived(&p) < 2 {
-        frame(&mut p, SCREEN).unwrap();
-    }
-    p.set_knob("world", "edits", 3.0).unwrap();
-    assert!(p.set_knob("world", "nothing", 1.0).is_err());
-    p.set_knob("prim", "tmax", 50.0).unwrap();
-    ARMED.store(true, Ordering::SeqCst);
-    let start = Instant::now();
-    let failure = loop {
-        match frame(&mut p, SCREEN) {
-            Ok(_) => assert!(
-                start.elapsed() < Duration::from_secs(30),
-                "the crash was not shown"
-            ),
-            Err(f) => break f,
+    within(Duration::from_secs(60), let_all, || {
+        DELAY.store(0, Ordering::SeqCst);
+        ARMED.store(false, Ordering::SeqCst);
+        let (g, lib) = wrapped_spine();
+        let mut p = compile(&g, &lib).unwrap().unwrap();
+        while arrived(&p) < 2 {
+            frame(&mut p, SCREEN).unwrap();
         }
-    };
-    ARMED.store(false, Ordering::SeqCst);
-    assert!(failure.at.starts_with("world."), "{failure}");
-    assert!(failure.reason.contains("injected crash"), "{failure}");
-    assert_eq!(frame(&mut p, SCREEN).unwrap_err(), failure);
-    assert!(p.set_knob("prim", "tmax", 40.0).is_err());
-    // Compiled anew, it runs.
-    let mut p = compile(&g, &lib).unwrap().unwrap();
-    while arrived(&p) < 1 {
-        frame(&mut p, SCREEN).unwrap();
-    }
+        p.set_knob("world", "edits", 3.0).unwrap();
+        assert!(p.set_knob("world", "nothing", 1.0).is_err());
+        p.set_knob("prim", "tmax", 50.0).unwrap();
+        ARMED.store(true, Ordering::SeqCst);
+        let start = Instant::now();
+        let failure = loop {
+            match frame(&mut p, SCREEN) {
+                Ok(_) => assert!(
+                    start.elapsed() < Duration::from_secs(30),
+                    "the crash was not shown"
+                ),
+                Err(f) => break f,
+            }
+        };
+        ARMED.store(false, Ordering::SeqCst);
+        assert!(failure.at.starts_with("world."), "{failure}");
+        assert!(failure.reason.contains("injected crash"), "{failure}");
+        assert_eq!(frame(&mut p, SCREEN).unwrap_err(), failure);
+        assert!(p.set_knob("prim", "tmax", 40.0).is_err());
+        // Compiled anew, it runs.
+        let mut p = compile(&g, &lib).unwrap().unwrap();
+        while arrived(&p) < 1 {
+            frame(&mut p, SCREEN).unwrap();
+        }
+    });
 }
 
 #[test]
@@ -684,40 +689,42 @@ fn wrapped_relayed_spine() -> (Graph, Library) {
 #[test]
 fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
     let _serial = serial();
-    DELAY.store(0, Ordering::SeqCst);
-    ARMED.store(false, Ordering::SeqCst);
-    let (g, lib) = wrapped_relayed_spine();
-    let mut p = compile(&g, &lib).unwrap().unwrap();
-    let until = |p: &mut Program, n: u64| {
+    within(Duration::from_secs(60), let_all, || {
+        DELAY.store(0, Ordering::SeqCst);
+        ARMED.store(false, Ordering::SeqCst);
+        let (g, lib) = wrapped_relayed_spine();
+        let mut p = compile(&g, &lib).unwrap().unwrap();
+        let until = |p: &mut Program, n: u64| {
+            let start = Instant::now();
+            while arrived(p) < n {
+                frame(p, SCREEN).unwrap();
+                assert!(start.elapsed() < Duration::from_secs(30), "values stopped arriving");
+            }
+            image(p)
+        };
+        until(&mut p, 2);
+        assert!(p.set_knob("world", "nothing", 1.0).is_err());
+        // No edits from the next value on: once those reached the frame, it stays the same.
+        p.set_knob("world", "edits", 0.0).unwrap();
+        let n = arrived(&p);
+        let settled = until(&mut p, n + 3);
+        assert!(until(&mut p, n + 6).rgb == settled.rgb, "the knob did not reach the world");
+        ARMED.store(true, Ordering::SeqCst);
         let start = Instant::now();
-        while arrived(p) < n {
-            frame(p, SCREEN).unwrap();
-            assert!(start.elapsed() < Duration::from_secs(30), "values stopped arriving");
-        }
-        image(p)
-    };
-    until(&mut p, 2);
-    assert!(p.set_knob("world", "nothing", 1.0).is_err());
-    // No edits from the next value on: once those reached the frame, it stays the same.
-    p.set_knob("world", "edits", 0.0).unwrap();
-    let n = arrived(&p);
-    let settled = until(&mut p, n + 3);
-    assert!(until(&mut p, n + 6).rgb == settled.rgb, "the knob did not reach the world");
-    ARMED.store(true, Ordering::SeqCst);
-    let start = Instant::now();
-    let failure = loop {
-        match frame(&mut p, SCREEN) {
-            Ok(_) => assert!(
-                start.elapsed() < Duration::from_secs(30),
-                "the crash was not shown"
-            ),
-            Err(f) => break f,
-        }
-    };
-    ARMED.store(false, Ordering::SeqCst);
-    assert!(failure.at.starts_with("world."), "{failure}");
-    assert!(failure.reason.contains("injected crash"), "{failure}");
-    assert_eq!(frame(&mut p, SCREEN).unwrap_err(), failure);
+        let failure = loop {
+            match frame(&mut p, SCREEN) {
+                Ok(_) => assert!(
+                    start.elapsed() < Duration::from_secs(30),
+                    "the crash was not shown"
+                ),
+                Err(f) => break f,
+            }
+        };
+        ARMED.store(false, Ordering::SeqCst);
+        assert!(failure.at.starts_with("world."), "{failure}");
+        assert!(failure.reason.contains("injected crash"), "{failure}");
+        assert_eq!(frame(&mut p, SCREEN).unwrap_err(), failure);
+    });
 }
 
 #[test]
@@ -1011,81 +1018,85 @@ fn in_order(values: &[u32], what: &str) {
 #[test]
 fn every_part_reading_a_source_gets_each_value_once_oldest_first() {
     let _serial = serial();
-    const INF: Option<f64> = Some(f64::INFINITY);
-    let cases = [
-        [None; 4],
-        [Some(4.0), Some(2.0), Some(3.0), Some(2.0)],
-        [Some(2.0), Some(4.0), Some(5.0), None],
-        [INF, Some(3.0), Some(1.0), None],
-        [INF, INF, Some(2.0), Some(3.0)],
-    ];
-    for waiting in cases {
-        let most = |w: Option<f64>| w.unwrap_or(1.0);
-        let [f, h, q, g] = waiting.map(most);
-        let frame_most = f.min(h);
-        let mut p = fanned(waiting, false);
-        let of = |p: &Program, node: &str| {
-            p.arrived().iter().find(|(n, _)| n == node).map_or(0, |a| a.1)
-        };
-        // The first frame gives the producers their size.
-        taken(&mut p);
-        let start = Instant::now();
-        while got(0).len() < 8 || got(2).len() < 8 || got(3).len() < 8 {
-            assert!(start.elapsed() < Duration::from_secs(60), "{waiting:?}: values stopped arriving");
-            // No frame taken: q finishes as many as may wait for the frame, then the source
-            // as many as the part furthest behind lets wait.
-            runs_stop_at_with(|| logged(2) as u64, || of(&p, "q") + g as u64, "the producer");
-            let (by_frame, by_q) = (got(0).len(), got(2).len());
-            let want = (by_frame as f64 + frame_most).min(by_q as f64 + q) as u64;
-            runs_stop_at(&SOURCE_RUNS, || want, "the source");
-            assert_eq!(of(&p, "src"), by_frame.min(by_q) as u64);
-            let q_taken = of(&p, "q") as usize;
-            let [in_f, in_h, in_g] = taken(&mut p);
-            assert_eq!(in_f, in_h, "{waiting:?}: one value per reading part");
-            // One waited for the frame: it takes the oldest. None did: nothing, unless one
-            // finished meanwhile.
-            let next = vec![by_frame as u32 + 1];
-            if want > by_frame as u64 {
-                assert_eq!(in_f, next, "{waiting:?}");
-            } else {
-                assert!(in_f.is_empty() || in_f == next, "{waiting:?}: {in_f:?}");
+    within(Duration::from_secs(120), let_all, || {
+        const INF: Option<f64> = Some(f64::INFINITY);
+        let cases = [
+            [None; 4],
+            [Some(4.0), Some(2.0), Some(3.0), Some(2.0)],
+            [Some(2.0), Some(4.0), Some(5.0), None],
+            [INF, Some(3.0), Some(1.0), None],
+            [INF, INF, Some(2.0), Some(3.0)],
+        ];
+        for waiting in cases {
+            let most = |w: Option<f64>| w.unwrap_or(1.0);
+            let [f, h, q, g] = waiting.map(most);
+            let frame_most = f.min(h);
+            let mut p = fanned(waiting, false);
+            let of = |p: &Program, node: &str| {
+                p.arrived().iter().find(|(n, _)| n == node).map_or(0, |a| a.1)
+            };
+            // The first frame gives the producers their size.
+            taken(&mut p);
+            let start = Instant::now();
+            while got(0).len() < 8 || got(2).len() < 8 || got(3).len() < 8 {
+                assert!(start.elapsed() < Duration::from_secs(60), "{waiting:?}: values stopped arriving");
+                // No frame taken: q finishes as many as may wait for the frame, then the source
+                // as many as the part furthest behind lets wait.
+                runs_stop_at_with(|| logged(2) as u64, || of(&p, "q") + g as u64, "the producer");
+                let (by_frame, by_q) = (got(0).len(), got(2).len());
+                let want = (by_frame as f64 + frame_most).min(by_q as f64 + q) as u64;
+                runs_stop_at(&SOURCE_RUNS, || want, "the source");
+                assert_eq!(of(&p, "src"), by_frame.min(by_q) as u64);
+                let q_taken = of(&p, "q") as usize;
+                let [in_f, in_h, in_g] = taken(&mut p);
+                assert_eq!(in_f, in_h, "{waiting:?}: one value per reading part");
+                // One waited for the frame: it takes the oldest. None did: nothing, unless one
+                // finished meanwhile.
+                let next = vec![by_frame as u32 + 1];
+                if want > by_frame as u64 {
+                    assert_eq!(in_f, next, "{waiting:?}");
+                } else {
+                    assert!(in_f.is_empty() || in_f == next, "{waiting:?}: {in_f:?}");
+                }
+                // The frame takes the producer's next value, whatever it held.
+                assert_eq!(of(&p, "q"), q_taken as u64 + 1, "{waiting:?}");
+                assert_eq!(in_g, LOGS.lock().unwrap()[2][q_taken], "{waiting:?}: q's value {q_taken}");
             }
-            // The frame takes the producer's next value, whatever it held.
-            assert_eq!(of(&p, "q"), q_taken as u64 + 1, "{waiting:?}");
-            assert_eq!(in_g, LOGS.lock().unwrap()[2][q_taken], "{waiting:?}: q's value {q_taken}");
+            for (log, what) in ["f", "h", "q", "g"].into_iter().enumerate() {
+                in_order(&got(log), what);
+            }
+            println!(
+                "{waiting:?}: f got {}, q got {}, g got {} values, each once, oldest first",
+                got(0).len(),
+                got(2).len(),
+                got(3).len()
+            );
         }
-        for (log, what) in ["f", "h", "q", "g"].into_iter().enumerate() {
-            in_order(&got(log), what);
-        }
-        println!(
-            "{waiting:?}: f got {}, q got {}, g got {} values, each once, oldest first",
-            got(0).len(),
-            got(2).len(),
-            got(3).len()
-        );
-    }
+    });
 }
 
 #[test]
 fn a_slow_producer_reading_a_source_never_holds_the_frame_up() {
     let _serial = serial();
-    let_all();
-    LET.store(0, Ordering::SeqCst);
-    let mut p = fanned([None; 4], true);
-    let mut k = 0;
-    // Its first runs may have begun before the source's first value.
-    while got(2).len() < 3 {
-        frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == k + 1, "the producer's next run never began");
-        taken(&mut p);
-        assert_eq!(logged(2) as u64, k, "a run held went on");
-        k += 1;
-        LET.store(k, Ordering::SeqCst);
-        frames_until(&mut p, |_| logged(2) as u64 == k, "the producer's run never ended");
-    }
-    let_all();
-    for (log, what) in ["f", "h", "q", "g"].into_iter().enumerate() {
-        in_order(&got(log), what);
-    }
+    within(Duration::from_secs(60), let_all, || {
+        let_all();
+        LET.store(0, Ordering::SeqCst);
+        let mut p = fanned([None; 4], true);
+        let mut k = 0;
+        // Its first runs may have begun before the source's first value.
+        while got(2).len() < 3 {
+            frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == k + 1, "the producer's next run never began");
+            taken(&mut p);
+            assert_eq!(logged(2) as u64, k, "a run held went on");
+            k += 1;
+            LET.store(k, Ordering::SeqCst);
+            frames_until(&mut p, |_| logged(2) as u64 == k, "the producer's run never ended");
+        }
+        let_all();
+        for (log, what) in ["f", "h", "q", "g"].into_iter().enumerate() {
+            in_order(&got(log), what);
+        }
+    });
 }
 
 /// A change asked of a producer during its run, whose thread then dies (the crash of the run
@@ -1280,35 +1291,37 @@ fn stays(log: usize) -> usize {
 #[test]
 fn a_cycle_of_producers_runs_each_taking_the_others_values_once() {
     let _serial = serial();
-    for waiting in [1, 3] {
-        let mut p = planted(&format!(
-            "node a = tick base=100 log=0\nnode b = tick base=200 log=1\nnode f = note log=2\n\
-             edge a.out -> b.in async waiting={waiting}\nedge b.out -> a.in async waiting={waiting}\n\
-             edge a.out -> f.in async waiting={waiting}\noutput f = f.out\n"
-        ), 3);
-        let start = Instant::now();
-        while each_once_in_order(0, 200, "a") < 10 || each_once_in_order(1, 100, "b") < 10 {
-            assert!(start.elapsed() < Duration::from_secs(60), "{waiting}: the cycle stopped");
-            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    within(Duration::from_secs(60), let_all, || {
+        for waiting in [1, 3] {
+            let mut p = planted(&format!(
+                "node a = tick base=100 log=0\nnode b = tick base=200 log=1\nnode f = note log=2\n\
+                 edge a.out -> b.in async waiting={waiting}\nedge b.out -> a.in async waiting={waiting}\n\
+                 edge a.out -> f.in async waiting={waiting}\noutput f = f.out\n"
+            ), 3);
+            let start = Instant::now();
+            while each_once_in_order(0, 200, "a") < 10 || each_once_in_order(1, 100, "b") < 10 {
+                assert!(start.elapsed() < Duration::from_secs(60), "{waiting}: the cycle stopped");
+                frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            }
+            for log in [0, 1] {
+                assert_eq!(LOGS.lock().unwrap()[log][0], Vec::<u32>::new(), "the first run reads empty");
+            }
+            // No frame taking: a finishes as many as may wait for the frame, and both stop.
+            let taken = each_once_in_order(2, 100, "f");
+            runs_stop_at_with(|| logged(0) as u64, || (taken + waiting) as u64, "a");
+            let b = stays(1);
+            assert!(b <= logged(0) + waiting + 1, "{waiting}: b ran {b} times, a {}", logged(0));
+            // Taken again, they go on.
+            let before = each_once_in_order(1, 100, "b");
+            while each_once_in_order(1, 100, "b") < before + 5 {
+                assert!(start.elapsed() < Duration::from_secs(60), "{waiting}: the cycle stopped");
+                frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            }
+            each_once_in_order(0, 200, "a");
+            println!("waiting={waiting}: a took {}, b {}, the frame {} values, each once in order",
+                each_once_in_order(0, 200, "a"), each_once_in_order(1, 100, "b"), each_once_in_order(2, 100, "f"));
         }
-        for log in [0, 1] {
-            assert_eq!(LOGS.lock().unwrap()[log][0], Vec::<u32>::new(), "the first run reads empty");
-        }
-        // No frame taking: a finishes as many as may wait for the frame, and both stop.
-        let taken = each_once_in_order(2, 100, "f");
-        runs_stop_at_with(|| logged(0) as u64, || (taken + waiting) as u64, "a");
-        let b = stays(1);
-        assert!(b <= logged(0) + waiting + 1, "{waiting}: b ran {b} times, a {}", logged(0));
-        // Taken again, they go on.
-        let before = each_once_in_order(1, 100, "b");
-        while each_once_in_order(1, 100, "b") < before + 5 {
-            assert!(start.elapsed() < Duration::from_secs(60), "{waiting}: the cycle stopped");
-            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-        }
-        each_once_in_order(0, 200, "a");
-        println!("waiting={waiting}: a took {}, b {}, the frame {} values, each once in order",
-            each_once_in_order(0, 200, "a"), each_once_in_order(1, 100, "b"), each_once_in_order(2, 100, "f"));
-    }
+    });
 }
 
 #[test]
@@ -1447,50 +1460,52 @@ fn from_the_frame(waiting: &str, delay: u64) -> Program {
 #[test]
 fn a_producer_reading_the_frame_never_holds_it_and_replaced_values_are_counted() {
     let _serial = serial();
-    // One may wait: the producer, ten times slower than needed, sees values in order with
-    // gaps, the frame never held; every value given was replaced, taken or waits.
-    let mut p = from_the_frame("1", 100);
-    let start = Instant::now();
-    let mut given = 1;
-    // Held at each of its frames, it would give no value replacing another.
-    while of(&p.replaced(), "src") == 0 || of(&p.arrived(), "src") < 2 {
-        assert!(start.elapsed() < Duration::from_secs(30), "replaced {:?}, taken {:?}", p.replaced(), p.arrived());
-        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-        given += 1;
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let (replaced, taken) = (of(&p.replaced(), "src"), of(&p.arrived(), "src"));
-    assert!(replaced + taken <= given && given - replaced - taken <= 1, "replaced {replaced} + taken {taken} vs given {given}");
-    let got = numbers_got(0);
-    assert!(got.windows(2).all(|w| w[0] < w[1]) && got.len() < given as usize, "{got:?}");
-    // What the producer gave reaches the frame.
-    while numbers_got(1).is_empty() {
-        assert!(start.elapsed() < Duration::from_secs(30), "nothing came back");
-        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let back = numbers_got(1);
-    assert!(back.windows(2).all(|w| w[0] < w[1]) && back.iter().all(|v| numbers_got(0).contains(v)), "{back:?}");
-    println!("waiting=1: {} of {given} given taken, {replaced} replaced; came back {back:?}", got.len());
-    drop(p);
+    within(Duration::from_secs(60), let_all, || {
+        // One may wait: the producer, ten times slower than needed, sees values in order with
+        // gaps, the frame never held; every value given was replaced, taken or waits.
+        let mut p = from_the_frame("1", 100);
+        let start = Instant::now();
+        let mut given = 1;
+        // Held at each of its frames, it would give no value replacing another.
+        while of(&p.replaced(), "src") == 0 || of(&p.arrived(), "src") < 2 {
+            assert!(start.elapsed() < Duration::from_secs(30), "replaced {:?}, taken {:?}", p.replaced(), p.arrived());
+            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            given += 1;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (replaced, taken) = (of(&p.replaced(), "src"), of(&p.arrived(), "src"));
+        assert!(replaced + taken <= given && given - replaced - taken <= 1, "replaced {replaced} + taken {taken} vs given {given}");
+        let got = numbers_got(0);
+        assert!(got.windows(2).all(|w| w[0] < w[1]) && got.len() < given as usize, "{got:?}");
+        // What the producer gave reaches the frame.
+        while numbers_got(1).is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(30), "nothing came back");
+            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let back = numbers_got(1);
+        assert!(back.windows(2).all(|w| w[0] < w[1]) && back.iter().all(|v| numbers_got(0).contains(v)), "{back:?}");
+        println!("waiting=1: {} of {given} given taken, {replaced} replaced; came back {back:?}", got.len());
+        drop(p);
 
-    // Any number may wait: every value once in order, none replaced.
-    let mut p = from_the_frame("inf", 5);
-    for _ in 0..29 {
-        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-    }
-    let start = Instant::now();
-    while numbers_got(0).len() < 30 {
-        assert!(start.elapsed() < Duration::from_secs(30), "stopped at {:?}", numbers_got(0));
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(numbers_got(0), (1..=30).collect::<Vec<u32>>());
-    assert_eq!((of(&p.replaced(), "src"), of(&p.arrived(), "src")), (0, 30));
-    while numbers_got(1).len() < 30 {
-        assert!(start.elapsed() < Duration::from_secs(30), "came back {:?}", numbers_got(1));
-        frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-    }
-    assert_eq!(numbers_got(1)[..30], (1..=30).collect::<Vec<u32>>());
+        // Any number may wait: every value once in order, none replaced.
+        let mut p = from_the_frame("inf", 5);
+        for _ in 0..29 {
+            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        }
+        let start = Instant::now();
+        while numbers_got(0).len() < 30 {
+            assert!(start.elapsed() < Duration::from_secs(30), "stopped at {:?}", numbers_got(0));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(numbers_got(0), (1..=30).collect::<Vec<u32>>());
+        assert_eq!((of(&p.replaced(), "src"), of(&p.arrived(), "src")), (0, 30));
+        while numbers_got(1).len() < 30 {
+            assert!(start.elapsed() < Duration::from_secs(30), "came back {:?}", numbers_got(1));
+            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        }
+        assert_eq!(numbers_got(1)[..30], (1..=30).collect::<Vec<u32>>());
+    });
 }
 
 /// A planted type of open functions (natively a function of a number).
@@ -2271,78 +2286,80 @@ fn adding() -> Library {
 #[test]
 fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again() {
     let _serial = serial();
-    const ADD: u32 = 2_000_000_000;
-    let nodes = "node b = added\nnode t = take\noutput o = t.out\n";
-    let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";
-    let chain = "node b = added\nnode g = give\nnode h = give\nnode t = take\noutput o = t.out\n";
-    let fed = "node b = added\nnode t = take\nnode q = take\nnode n = note\noutput at = t.out\noutput o = n.out\nedge b.f -> t.f\n";
-    for text in [
-        format!("{nodes}edge b.f -> t.f\n"),
-        format!("{nodes}edge b.f -> t.f late\n"),
-        format!("{nodes}edge b.f -> t.f gate\n"),
-        format!("{nodes}edge b.f -> t.f gate gate\n"),
-        format!("{nodes}edge b.f -> t.f late gate\n"),
-        format!("{nodes}edge b.f -> t.f async\n"),
-        format!("{nodes}edge b.f -> t.f async gate\n"),
-        format!("{over}edge b.f -> g.b late\nedge g.f -> t.f late\n"),
-        format!("{over}edge b.f -> g.b late\nedge g.f -> t.f gate\n"),
-        format!("{over}edge b.f -> g.b async\nedge g.f -> t.f late\n"),
-        format!("{over}edge b.f -> g.b async\nedge g.f -> t.f gate\n"),
-        format!("{over}edge b.f -> g.b late\nedge g.f -> t.f async\n"),
-        format!("{over}edge b.f -> g.b async waiting=3\nedge g.f -> t.f async waiting=3\n"),
-        format!("{chain}edge b.f -> g.b late\nedge g.f -> h.b late\nedge h.f -> t.f late\n"),
-        format!("{fed}edge b.f -> q.f async\nedge q.out -> n.in async\n"),
-    ] {
-        for gpu in [false, true] {
-            let graph = match gpu {
-                true => format!("kernel gpu = gpu\n{}", text.replace("= take", "= take in gpu")),
-                false => text.clone(),
-            };
-            *LOGS.lock().unwrap() = vec![vec![]; 1];
-            let Some(p) = compile(&Graph::parse(&graph).unwrap(), &adding()) else {
-                eprintln!("SKIPPED: on the GPU");
-                continue;
-            };
-            let mut p = p.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
-            let start = Instant::now();
-            // What was counted, where something was.
-            let mut got: Vec<u32> = vec![];
-            let run = |p: &mut Program, got: &mut Vec<u32>, till: &dyn Fn(&[u32]) -> bool| {
-                while !till(got) {
-                    assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
-                    let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
-                    let o = &out.iter().find(|o| o.0 == "o").expect("an output").1;
-                    got.extend(o.first().filter(|&&v| v >= STEP));
-                    // However late a producer runs: within the time limit no count comes to
-                    // what tells it from the knob, or the ones from the steps.
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-            };
-            run(&mut p, &mut got, &|v| v.len() >= 8);
-            p.set_knob("b", "add", ADD as f64).unwrap_or_else(|e| panic!("{graph}: {e}"));
-            let before = got.len();
-            run(&mut p, &mut got, &|v| v.iter().filter(|&&v| v >= ADD).count() >= 8);
-            // First those of before the change, then those of after it, which count anew: never
-            // the one's state with the other's knob.
-            let new = got.iter().position(|&v| v >= ADD).expect("the knob arrived");
-            let counted: Vec<u32> = got.iter().map(|v| v % ADD / STEP).collect();
-            assert!(got[new..].iter().all(|&v| v >= ADD), "{graph}: {got:?}");
-            // How soon is bounded by the run's time limit alone: how many frames pass while code
-            // is built anew depends on the machine.
-            assert!(new >= before, "{graph}: {got:?}");
-            assert!(counted[..new].is_sorted() && counted[new..].is_sorted(), "{graph}: {got:?}");
-            assert!(counted[new] < counted[new - 1], "{graph}: {got:?}");
-            // A value its code does not build with, wherever that code is, is refused: the
-            // program runs on with the one before.
-            if gpu {
-                let e = p.set_knob("b", "add", 3e9).expect_err("refused");
-                assert!(e.starts_with("knob `add` of `b` refused: "), "{graph}: {e}");
+    within(Duration::from_secs(60), let_all, || {
+        const ADD: u32 = 2_000_000_000;
+        let nodes = "node b = added\nnode t = take\noutput o = t.out\n";
+        let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";
+        let chain = "node b = added\nnode g = give\nnode h = give\nnode t = take\noutput o = t.out\n";
+        let fed = "node b = added\nnode t = take\nnode q = take\nnode n = note\noutput at = t.out\noutput o = n.out\nedge b.f -> t.f\n";
+        for text in [
+            format!("{nodes}edge b.f -> t.f\n"),
+            format!("{nodes}edge b.f -> t.f late\n"),
+            format!("{nodes}edge b.f -> t.f gate\n"),
+            format!("{nodes}edge b.f -> t.f gate gate\n"),
+            format!("{nodes}edge b.f -> t.f late gate\n"),
+            format!("{nodes}edge b.f -> t.f async\n"),
+            format!("{nodes}edge b.f -> t.f async gate\n"),
+            format!("{over}edge b.f -> g.b late\nedge g.f -> t.f late\n"),
+            format!("{over}edge b.f -> g.b late\nedge g.f -> t.f gate\n"),
+            format!("{over}edge b.f -> g.b async\nedge g.f -> t.f late\n"),
+            format!("{over}edge b.f -> g.b async\nedge g.f -> t.f gate\n"),
+            format!("{over}edge b.f -> g.b late\nedge g.f -> t.f async\n"),
+            format!("{over}edge b.f -> g.b async waiting=3\nedge g.f -> t.f async waiting=3\n"),
+            format!("{chain}edge b.f -> g.b late\nedge g.f -> h.b late\nedge h.f -> t.f late\n"),
+            format!("{fed}edge b.f -> q.f async\nedge q.out -> n.in async\n"),
+        ] {
+            for gpu in [false, true] {
+                let graph = match gpu {
+                    true => format!("kernel gpu = gpu\n{}", text.replace("= take", "= take in gpu")),
+                    false => text.clone(),
+                };
+                *LOGS.lock().unwrap() = vec![vec![]; 1];
+                let Some(p) = compile(&Graph::parse(&graph).unwrap(), &adding()) else {
+                    eprintln!("SKIPPED: on the GPU");
+                    continue;
+                };
+                let mut p = p.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+                let start = Instant::now();
+                // What was counted, where something was.
+                let mut got: Vec<u32> = vec![];
+                let run = |p: &mut Program, got: &mut Vec<u32>, till: &dyn Fn(&[u32]) -> bool| {
+                    while !till(got) {
+                        assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
+                        let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
+                        let o = &out.iter().find(|o| o.0 == "o").expect("an output").1;
+                        got.extend(o.first().filter(|&&v| v >= STEP));
+                        // However late a producer runs: within the time limit no count comes to
+                        // what tells it from the knob, or the ones from the steps.
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                };
+                run(&mut p, &mut got, &|v| v.len() >= 8);
+                p.set_knob("b", "add", ADD as f64).unwrap_or_else(|e| panic!("{graph}: {e}"));
                 let before = got.len();
-                run(&mut p, &mut got, &|v| v.len() >= before + 8);
-                assert!(got[before..].iter().all(|v| *v >= ADD), "{graph}: {got:?}");
+                run(&mut p, &mut got, &|v| v.iter().filter(|&&v| v >= ADD).count() >= 8);
+                // First those of before the change, then those of after it, which count anew: never
+                // the one's state with the other's knob.
+                let new = got.iter().position(|&v| v >= ADD).expect("the knob arrived");
+                let counted: Vec<u32> = got.iter().map(|v| v % ADD / STEP).collect();
+                assert!(got[new..].iter().all(|&v| v >= ADD), "{graph}: {got:?}");
+                // How soon is bounded by the run's time limit alone: how many frames pass while code
+                // is built anew depends on the machine.
+                assert!(new >= before, "{graph}: {got:?}");
+                assert!(counted[..new].is_sorted() && counted[new..].is_sorted(), "{graph}: {got:?}");
+                assert!(counted[new] < counted[new - 1], "{graph}: {got:?}");
+                // A value its code does not build with, wherever that code is, is refused: the
+                // program runs on with the one before.
+                if gpu {
+                    let e = p.set_knob("b", "add", 3e9).expect_err("refused");
+                    assert!(e.starts_with("knob `add` of `b` refused: "), "{graph}: {e}");
+                    let before = got.len();
+                    run(&mut p, &mut got, &|v| v.len() >= before + 8);
+                    assert!(got[before..].iter().all(|v| *v >= ADD), "{graph}: {got:?}");
+                }
             }
         }
-    }
+    });
 }
 
 /// The nodes made again are the system's, over the state of a node of the graph: they take its

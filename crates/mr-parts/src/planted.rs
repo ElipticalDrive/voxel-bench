@@ -1,11 +1,34 @@
 //! Shapes planted by this crate's tests (`tests/shapes.rs`, `tests/rounds.rs`), compiled into the library only
 //! with the feature `planted` (the crate's own tests turn it on), so that code the scalar API
-//! builds can call them as it calls parts' code. Not parts: no directory, in no list of the
-//! library; the tests declare the components around these node objects.
+//! builds can call them as it calls parts' code; and a time limit of a test ([`within`]). Not
+//! parts: no directory, in no list of the library; the tests declare the components around these
+//! node objects.
 // The scalar convention passes the carried value (`&Vec<u32>`) and one argument per read and write.
 #![allow(clippy::ptr_arg, clippy::too_many_arguments)]
 
+use std::sync::mpsc;
+use std::time::Duration;
+
 use mr_core::{DynNode, Io};
+
+/// Runs `test` on a thread of its own and fails with what it fails with, or, where it takes
+/// longer than `limit`, at that: a wait within one of its frames that no check between two frames
+/// ends. Then, its thread left where it waits, `free` lets go of whatever the test holds back,
+/// as when it ends.
+pub fn within(limit: Duration, free: fn(), test: fn()) {
+    let (ended, end) = mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        // Dropped once the test ended, however it did.
+        let _ended = ended;
+        test();
+    });
+    let late = end.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout);
+    free();
+    assert!(!late, "the test still waits after {limit:?}");
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
 
 /// The planted flat grid stated from a size's words (width, height): one row of one index per
 /// pixel.

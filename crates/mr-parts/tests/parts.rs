@@ -25,6 +25,7 @@ use mr_core::{
     TypePart, Value, Write,
 };
 use mr_parts::planted;
+use mr_parts::planted::within;
 use mr_parts::planted::parts::{self as p, Elem, One, Two, W};
 
 const SIZE: [u32; 2] = [16, 12];
@@ -466,6 +467,12 @@ static HOLD: AtomicU32 = AtomicU32::new(0);
 /// Whether a run is held; whether it may go on.
 static HELD: AtomicBool = AtomicBool::new(false);
 static LET: AtomicBool = AtomicBool::new(false);
+
+/// Nothing held.
+fn let_go() {
+    HOLD.store(0, Ordering::SeqCst);
+    LET.store(true, Ordering::SeqCst);
+}
 
 fn hold_then_crash(node: u32) {
     if HOLD.compare_exchange(node, 0, Ordering::SeqCst, Ordering::SeqCst).is_err() {
@@ -1425,32 +1432,34 @@ fn a_node_made_anew_by_an_observation_keeps_its_state() {
 #[test]
 fn an_input_s_edge_observed_while_running_holds_all_parts() {
     let _s = serial();
-    let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
-    let narrow: Vec<u32> = (0..PIXELS as u32).map(base).collect();
-    let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
-    for mark in ["", "gate", "async"] {
-        let text = format!("input i : Vec<One<()>>\nnode z = size\nnode s = any_plain\nedge z.size -> s.size\nedge i -> s.x {mark}\noutput s = s.out\n");
-        let (mut p, _) = compiled(&text).unwrap();
-        for round in 0..2 {
-            let at = format!("{mark}, round {round}");
-            assert_eq!(p.input_element("i"), Ok(&without), "{at}");
-            p.set_input("i", &without, narrow.clone()).unwrap();
-            assert_eq!(frame(&mut p), [("s".into(), narrow.clone())], "{at}");
-            // Waiting on the asynchronous edge.
-            p.set_input("i", &without, narrow.clone()).unwrap();
-            observe(&mut p, &text, "i.value", true).unwrap_or_else(|e| panic!("{at}: {e}"));
-            assert_eq!(p.input_element("i"), Ok(&with), "{at}");
-            for _ in 0..2 {
+    within(std::time::Duration::from_secs(60), let_go, || {
+        let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
+        let narrow: Vec<u32> = (0..PIXELS as u32).map(base).collect();
+        let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
+        for mark in ["", "gate", "async"] {
+            let text = format!("input i : Vec<One<()>>\nnode z = size\nnode s = any_plain\nedge z.size -> s.size\nedge i -> s.x {mark}\noutput s = s.out\n");
+            let (mut p, _) = compiled(&text).unwrap();
+            for round in 0..2 {
+                let at = format!("{mark}, round {round}");
+                assert_eq!(p.input_element("i"), Ok(&without), "{at}");
+                p.set_input("i", &without, narrow.clone()).unwrap();
+                assert_eq!(frame(&mut p), [("s".into(), narrow.clone())], "{at}");
+                // Waiting on the asynchronous edge.
+                p.set_input("i", &without, narrow.clone()).unwrap();
+                observe(&mut p, &text, "i.value", true).unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert_eq!(p.input_element("i"), Ok(&with), "{at}");
+                for _ in 0..2 {
+                    let got = frame(&mut p);
+                    assert_eq!((named(&got, "s"), named(&got, "seen")), (&vec![0; narrow.len()], &vec![]), "{at}");
+                }
+                assert!(p.set_input("i", &without, narrow.clone()).is_err(), "{at}");
+                p.set_input("i", &with, wide.clone()).unwrap();
                 let got = frame(&mut p);
-                assert_eq!((named(&got, "s"), named(&got, "seen")), (&vec![0; narrow.len()], &vec![]), "{at}");
+                assert_eq!((named(&got, "s"), named(&got, "seen")), (&narrow, &wide), "{at}");
+                observe(&mut p, &text, "i.value", false).unwrap_or_else(|e| panic!("{at}: {e}"));
             }
-            assert!(p.set_input("i", &without, narrow.clone()).is_err(), "{at}");
-            p.set_input("i", &with, wide.clone()).unwrap();
-            let got = frame(&mut p);
-            assert_eq!((named(&got, "s"), named(&got, "seen")), (&narrow, &wide), "{at}");
-            observe(&mut p, &text, "i.value", false).unwrap_or_else(|e| panic!("{at}: {e}"));
         }
-    }
+    });
 }
 
 /// An edge from or within a producer, observed while it runs: the producer, compiled anew on
@@ -1643,55 +1652,57 @@ fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
 #[test]
 fn an_observation_changes_every_producer_or_none() {
     let _s = serial();
-    // `k`'s producer is read by that of `a`, whose values reach `b` in the frame.
-    let text = "node k = kept\nnode a = relay1\nnode b = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
-        edge k.out -> a.x async\nedge a.out -> b.x async\nedge b.out -> r.x\noutput r = r.out\n";
-    let arrive = |p: &mut Program, last: &mut u32, each: bool, at: &str| {
-        let start = std::time::Instant::now();
-        let mut came = 0;
-        while came < 3 {
-            assert!(start.elapsed().as_secs() < 30, "{at}: after {last}");
-            let v = named(&frame(p), "r")[0];
-            if v > 0 {
-                assert!(if each { v == *last + 1 } else { v > *last }, "{at}: {v} after {last}");
-                *last = v;
-                came += 1;
+    within(std::time::Duration::from_secs(60), let_go, || {
+        // `k`'s producer is read by that of `a`, whose values reach `b` in the frame.
+        let text = "node k = kept\nnode a = relay1\nnode b = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
+            edge k.out -> a.x async\nedge a.out -> b.x async\nedge b.out -> r.x\noutput r = r.out\n";
+        let arrive = |p: &mut Program, last: &mut u32, each: bool, at: &str| {
+            let start = std::time::Instant::now();
+            let mut came = 0;
+            while came < 3 {
+                assert!(start.elapsed().as_secs() < 30, "{at}: after {last}");
+                let v = named(&frame(p), "r")[0];
+                if v > 0 {
+                    assert!(if each { v == *last + 1 } else { v > *last }, "{at}: {v} after {last}");
+                    *last = v;
+                    came += 1;
+                }
             }
-        }
-    };
-    for node in [1, 2] {
-        for how in [1, 2, 3] {
-            let at = format!("node {node}, crash {how}");
-            let (mut p, _) = compiled(text).unwrap();
-            let mut last = 0;
-            for on in [true, false] {
+        };
+        for node in [1, 2] {
+            for how in [1, 2, 3] {
+                let at = format!("node {node}, crash {how}");
+                let (mut p, _) = compiled(text).unwrap();
+                let mut last = 0;
+                for on in [true, false] {
+                    arrive(&mut p, &mut last, false, &at);
+                    let before = held(&p);
+                    CRASH.store(10 * node + how, Ordering::SeqCst);
+                    let why = observe(&mut p, text, "b.out", on).expect_err("made anew");
+                    assert!(why.contains("planted crash"), "{at}: {why}");
+                    assert_eq!(CRASH.load(Ordering::SeqCst), 0, "{at}");
+                    assert_eq!(held(&p), before, "{at}");
+                    arrive(&mut p, &mut last, true, &format!("{at}, refused"));
+                    observe(&mut p, text, "b.out", on).unwrap_or_else(|e| panic!("{at}: {e}"));
+                    assert!(held(&p) != before, "{at}");
+                }
                 arrive(&mut p, &mut last, false, &at);
-                let before = held(&p);
-                CRASH.store(10 * node + how, Ordering::SeqCst);
-                let why = observe(&mut p, text, "b.out", on).expect_err("made anew");
-                assert!(why.contains("planted crash"), "{at}: {why}");
-                assert_eq!(CRASH.load(Ordering::SeqCst), 0, "{at}");
-                assert_eq!(held(&p), before, "{at}");
-                arrive(&mut p, &mut last, true, &format!("{at}, refused"));
-                observe(&mut p, text, "b.out", on).unwrap_or_else(|e| panic!("{at}: {e}"));
-                assert!(held(&p) != before, "{at}");
             }
-            arrive(&mut p, &mut last, false, &at);
         }
-    }
-    let (mut p, _) = compiled(text).unwrap();
-    arrive(&mut p, &mut 0, false, "first");
-    CRASH.store(14, Ordering::SeqCst);
-    observe(&mut p, text, "b.out", true).unwrap();
-    assert!(held(&p).iter().filter(|(e, _)| !e.starts_with("z.")).all(|(_, parts)| parts == &["twice"]), "{:?}", held(&p));
-    let start = std::time::Instant::now();
-    let failure = loop {
-        match p.frame() {
-            Ok(_) => assert!(start.elapsed().as_secs() < 30, "the crash was not shown"),
-            Err(f) => break f,
-        }
-    };
-    assert!(failure.reason.contains("planted crash"), "{failure}");
+        let (mut p, _) = compiled(text).unwrap();
+        arrive(&mut p, &mut 0, false, "first");
+        CRASH.store(14, Ordering::SeqCst);
+        observe(&mut p, text, "b.out", true).unwrap();
+        assert!(held(&p).iter().filter(|(e, _)| !e.starts_with("z.")).all(|(_, parts)| parts == &["twice"]), "{:?}", held(&p));
+        let start = std::time::Instant::now();
+        let failure = loop {
+            match p.frame() {
+                Ok(_) => assert!(start.elapsed().as_secs() < 30, "the crash was not shown"),
+                Err(f) => break f,
+            }
+        };
+        assert!(failure.reason.contains("planted crash"), "{failure}");
+    });
 }
 
 /// An observation asked while a run of one of two producers is under way, which then crashes:
@@ -1699,38 +1710,40 @@ fn an_observation_changes_every_producer_or_none() {
 #[test]
 fn an_observation_is_refused_where_a_run_under_way_fails() {
     let _s = serial();
-    let text = "node k = kept\nnode a = relay1\nnode c = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
-        edge k.out -> a.x async\nedge a.out -> c.x async\nedge c.out -> r.x async\noutput r = r.out\n";
-    for (node, at) in [(1, "a.relay"), (2, "c.relay")] {
-        let (mut p, _) = compiled(text).unwrap();
-        HELD.store(false, Ordering::SeqCst);
-        LET.store(false, Ordering::SeqCst);
-        HOLD.store(node, Ordering::SeqCst);
-        let start = std::time::Instant::now();
-        while !HELD.load(Ordering::SeqCst) {
-            assert!(start.elapsed().as_secs() < 30, "{at}: no run");
-            frame(&mut p);
-        }
-        let before = held(&p);
-        std::thread::spawn(|| {
-            // While the observation waits for the run to end.
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            LET.store(true, Ordering::SeqCst);
-        });
-        let why = observe(&mut p, text, "c.out", true).expect_err("the run failed");
-        assert!(why.contains(at) && why.contains("planted crash of a run"), "{why}");
-        assert_eq!(held(&p), before, "{at}");
-        assert!(p.edges().iter().all(|e| e.observed.is_none()), "{at}");
-        // A producer's failure reaches the frame through the producer reading it.
-        let failure = loop {
-            match p.frame() {
-                Ok(_) => assert!(start.elapsed().as_secs() < 30, "{at}: the crash was not shown"),
-                Err(f) => break f,
+    within(std::time::Duration::from_secs(60), let_go, || {
+        let text = "node k = kept\nnode a = relay1\nnode c = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
+            edge k.out -> a.x async\nedge a.out -> c.x async\nedge c.out -> r.x async\noutput r = r.out\n";
+        for (node, at) in [(1, "a.relay"), (2, "c.relay")] {
+            let (mut p, _) = compiled(text).unwrap();
+            HELD.store(false, Ordering::SeqCst);
+            LET.store(false, Ordering::SeqCst);
+            HOLD.store(node, Ordering::SeqCst);
+            let start = std::time::Instant::now();
+            while !HELD.load(Ordering::SeqCst) {
+                assert!(start.elapsed().as_secs() < 30, "{at}: no run");
+                frame(&mut p);
             }
-        };
-        assert!(failure.at == at && failure.reason.contains("planted crash of a run"), "{failure}");
-        assert!(observe(&mut p, text, "c.out", true).unwrap_err().contains("planted crash of a run"), "{at}");
-    }
+            let before = held(&p);
+            std::thread::spawn(|| {
+                // While the observation waits for the run to end.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                LET.store(true, Ordering::SeqCst);
+            });
+            let why = observe(&mut p, text, "c.out", true).expect_err("the run failed");
+            assert!(why.contains(at) && why.contains("planted crash of a run"), "{why}");
+            assert_eq!(held(&p), before, "{at}");
+            assert!(p.edges().iter().all(|e| e.observed.is_none()), "{at}");
+            // A producer's failure reaches the frame through the producer reading it.
+            let failure = loop {
+                match p.frame() {
+                    Ok(_) => assert!(start.elapsed().as_secs() < 30, "{at}: the crash was not shown"),
+                    Err(f) => break f,
+                }
+            };
+            assert!(failure.at == at && failure.reason.contains("planted crash of a run"), "{failure}");
+            assert!(observe(&mut p, text, "c.out", true).unwrap_err().contains("planted crash of a run"), "{at}");
+        }
+    });
 }
 
 /// A reader of a part bound to an input node of another type, or of a type the library has

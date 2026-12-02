@@ -23,6 +23,7 @@ use mr_core::graph::{End, GateSpec};
 use mr_core::compile::Output;
 use mr_core::{Builds, Graph, Invalid, Library, Options, Program, Value};
 use mr_parts::Fed;
+use mr_parts::planted::within;
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SIZE: [u32; 2] = [48, 32];
@@ -144,82 +145,84 @@ fn every_edge_observed_in_turn() {
 
 #[test]
 fn observed_with_every_timing() {
-    let g = graph("spine.graph", 24.0);
-    let lib = mr_parts::library();
-    let (mut late, mut late_open, mut gated) = (0, 0, 0);
-    for k in 0..g.edges.len() {
-        let edge = shown(&g.edges[k]);
-        // Late: the value its source held at the end of the frame before.
-        let mut obs = g.clone();
-        obs.edges[k].late = true;
-        obs.edges[k].observe = Some(SEEN.into());
-        if open(&lib, &g, &g.edges[k].from) {
-            // Open functions: a handle, the source's functions over its state as the frame
-            // before ended (the empty value in the first frame), or refused as a mismatch
-            // (a type stating no empty value).
-            if let Some(n) = late_handle(&lib, &g, k) {
-                late_open += n;
-            }
-            continue;
-        }
-        match compile(&obs, true).unwrap() {
-            Err(e) => panic!("{edge} late: {e:?}"),
-            Ok(mut p) => {
-                let want = as_output(&g, &g.edges[k].from, FRAMES);
-                let got = run(&mut p, FRAMES);
-                for i in 1..FRAMES {
-                    assert_eq!(named(&got[i], SEEN), named(&want[i - 1], SEEN), "{edge} late, frame {i}");
+    within(std::time::Duration::from_secs(60), || (), || {
+        let g = graph("spine.graph", 24.0);
+        let lib = mr_parts::library();
+        let (mut late, mut late_open, mut gated) = (0, 0, 0);
+        for k in 0..g.edges.len() {
+            let edge = shown(&g.edges[k]);
+            // Late: the value its source held at the end of the frame before.
+            let mut obs = g.clone();
+            obs.edges[k].late = true;
+            obs.edges[k].observe = Some(SEEN.into());
+            if open(&lib, &g, &g.edges[k].from) {
+                // Open functions: a handle, the source's functions over its state as the frame
+                // before ended (the empty value in the first frame), or refused as a mismatch
+                // (a type stating no empty value).
+                if let Some(n) = late_handle(&lib, &g, k) {
+                    late_open += n;
                 }
-                late += 1;
+                continue;
             }
-        }
-        // Gated: the value after the gate.
-        let mut obs = g.clone();
-        obs.edges[k].gates = vec![GateSpec { knobs: vec![("latency".into(), 0.0)] }];
-        obs.edges[k].observe = Some(SEEN.into());
-        match compile(&obs, true).unwrap() {
-            Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("mismatched types: a gate")), "{edge} gated: {e:?}"),
-            Ok(mut p) => {
-                let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
-                assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");
-                assert_eq!(report.gates.len(), 1);
-                let want = as_output(&g, &g.edges[k].from, FRAMES);
-                let got = run(&mut p, FRAMES);
-                for i in 0..FRAMES {
-                    assert_eq!(named(&got[i], SEEN), named(&want[i], SEEN), "{edge} gated, frame {i}");
+            match compile(&obs, true).unwrap() {
+                Err(e) => panic!("{edge} late: {e:?}"),
+                Ok(mut p) => {
+                    let want = as_output(&g, &g.edges[k].from, FRAMES);
+                    let got = run(&mut p, FRAMES);
+                    for i in 1..FRAMES {
+                        assert_eq!(named(&got[i], SEEN), named(&want[i - 1], SEEN), "{edge} late, frame {i}");
+                    }
+                    late += 1;
                 }
-                gated += 1;
+            }
+            // Gated: the value after the gate.
+            let mut obs = g.clone();
+            obs.edges[k].gates = vec![GateSpec { knobs: vec![("latency".into(), 0.0)] }];
+            obs.edges[k].observe = Some(SEEN.into());
+            match compile(&obs, true).unwrap() {
+                Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("mismatched types: a gate")), "{edge} gated: {e:?}"),
+                Ok(mut p) => {
+                    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+                    assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");
+                    assert_eq!(report.gates.len(), 1);
+                    let want = as_output(&g, &g.edges[k].from, FRAMES);
+                    let got = run(&mut p, FRAMES);
+                    for i in 0..FRAMES {
+                        assert_eq!(named(&got[i], SEEN), named(&want[i], SEEN), "{edge} gated, frame {i}");
+                    }
+                    gated += 1;
+                }
             }
         }
-    }
-    // Asynchronous (the world unchanging after its first frame): each frame the value that
-    // arrived, one the source gave, or the empty value.
-    let g = graph("spine.graph", 0.0);
-    let mut streamed = 0;
-    for k in 0..g.edges.len() {
-        let edge = shown(&g.edges[k]);
-        let mut obs = g.clone();
-        obs.edges[k].asynchronous = true;
-        obs.edges[k].observe = Some(SEEN.into());
-        let Ok(mut p) = compile(&obs, true).unwrap() else { continue };
-        let want = as_output(&g, &g.edges[k].from, FRAMES);
-        let (mut arrived, mut i) = (0, 0);
-        let start = std::time::Instant::now();
-        while arrived == 0 || i < 8 {
-            assert!(start.elapsed().as_secs() < 30, "{edge} async: nothing arrived");
-            let got = if i == 0 { frame(&mut p) } else { frame_on(&mut p) };
-            let seen = named(&got, SEEN).unwrap_or_else(|| panic!("{edge} async: not observed"));
-            if !seen.words.is_empty() {
-                assert!(want.iter().any(|w| named(w, SEEN) == Some(seen)), "{edge} async, frame {i}: a value the source never gave");
-                arrived += 1;
+        // Asynchronous (the world unchanging after its first frame): each frame the value that
+        // arrived, one the source gave, or the empty value.
+        let g = graph("spine.graph", 0.0);
+        let mut streamed = 0;
+        for k in 0..g.edges.len() {
+            let edge = shown(&g.edges[k]);
+            let mut obs = g.clone();
+            obs.edges[k].asynchronous = true;
+            obs.edges[k].observe = Some(SEEN.into());
+            let Ok(mut p) = compile(&obs, true).unwrap() else { continue };
+            let want = as_output(&g, &g.edges[k].from, FRAMES);
+            let (mut arrived, mut i) = (0, 0);
+            let start = std::time::Instant::now();
+            while arrived == 0 || i < 8 {
+                assert!(start.elapsed().as_secs() < 30, "{edge} async: nothing arrived");
+                let got = if i == 0 { frame(&mut p) } else { frame_on(&mut p) };
+                let seen = named(&got, SEEN).unwrap_or_else(|| panic!("{edge} async: not observed"));
+                if !seen.words.is_empty() {
+                    assert!(want.iter().any(|w| named(w, SEEN) == Some(seen)), "{edge} async, frame {i}: a value the source never gave");
+                    arrived += 1;
+                }
+                i += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            i += 1;
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            streamed += 1;
         }
-        streamed += 1;
-    }
-    assert!(late > 0 && late_open > 0 && gated > 0 && streamed > 0, "late {late} ({late_open} open), gated {gated}, async {streamed}");
-    println!("spine: observed late {late} stored, {late_open} open, gated {gated}, async {streamed} of {} edges", g.edges.len());
+        assert!(late > 0 && late_open > 0 && gated > 0 && streamed > 0, "late {late} ({late_open} open), gated {gated}, async {streamed}");
+        println!("spine: observed late {late} stored, {late_open} open, gated {gated}, async {streamed} of {} edges", g.edges.len());
+    });
 }
 
 /// Edge `k` of `g`, carrying open functions, observed late: with a probe of its type (its
