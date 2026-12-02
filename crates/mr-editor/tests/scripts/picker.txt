@@ -1,0 +1,13 @@
+# The picker of a wire's new node, a filter typed; that of another component; of files.
+open graphs/spine.graph
+wait compiled
+ask node 650 380 from walk.query filter ray
+wait 0.5 s
+shot target/editor/g-picker-wire.png
+ask component prim filter ray
+wait 0.5 s
+shot target/editor/g-picker-component.png
+ask file filter gpu
+wait 0.5 s
+shot target/editor/g-picker-file.png
+quit

@@ -1,0 +1,21 @@
+# The menus of an edge with a gate, of a node, of a port, of the background.
+open graphs/spine-gpu.graph
+wait compiled
+add-gate prim.hits shade.hits
+observe prim.hits shade.hits seen
+wait compiled
+pick edge prim.hits shade.hits
+menu edge prim.hits shade.hits
+wait 0.5 s
+shot target/editor/g-menu-edge.png
+pick node prim
+menu node prim
+wait 0.5 s
+shot target/editor/g-menu-node.png
+menu out prim.hits
+wait 0.5 s
+shot target/editor/g-menu-port.png
+ask devices gpu
+wait 0.5 s
+shot target/editor/g-picker-devices.png
+quit

@@ -207,6 +207,8 @@ pub enum Edit {
 
     /// The leading comment.
     Describe(String),
+    /// A graph's kernels, nodes, edges and outputs beside those there, none of a name taken.
+    Insert(Box<Graph>),
     /// The whole graph, read from text.
     Replace(String),
     /// Several in order, as one.
@@ -473,6 +475,31 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
         Edit::Describe(text) => {
             let line = |l: &str| format!("# {l}").trim_end().to_string() + "\n";
             c.header = text.trim().lines().map(line).collect();
+        }
+        Edit::Insert(more) => {
+            for k in &more.kernels {
+                unused("a kernel", &k.0, g.kernels.iter().map(|k| &k.0))?;
+                g.kernels.push(k.clone());
+            }
+            for i in &more.inputs {
+                free(g, &i.name)?;
+                g.inputs.push(i.clone());
+            }
+            for n in &more.nodes {
+                free(g, &n.id)?;
+                g.nodes.push(n.clone());
+            }
+            for e in &more.edges {
+                if g.edges.iter().any(|f| f.from == e.from && f.to == e.to) {
+                    return Err(format!("`{}` is an edge already", EdgeId::of(e)));
+                }
+                g.edges.push(e.clone());
+            }
+            for o in &more.outputs {
+                unused("an output node", &o.0, g.outputs.iter().map(|o| &o.0))?;
+                g.outputs.push(o.clone());
+            }
+            g.output_knobs.extend(more.output_knobs.iter().cloned());
         }
         Edit::Replace(text) => *c = Content::parse(text)?,
         Edit::Several(edits) => {

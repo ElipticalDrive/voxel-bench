@@ -23,6 +23,8 @@ pub struct PortAbout {
     pub need: Need,
     /// Whether it takes an asynchronous edge.
     pub asynchronous: bool,
+    /// Whether its type has a stored form (a value an output node can hand out).
+    pub stored: bool,
     /// Whether its component declares it.
     pub declared: bool,
     /// What else its declaration says, a line each.
@@ -42,6 +44,18 @@ pub struct About {
     pub meta: &'static [(&'static str, &'static str)],
     /// Whether it is a reference of its type.
     pub reference: bool,
+    /// The APIs it has code in.
+    pub apis: Vec<&'static str>,
+}
+
+/// A device slot of this host.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub name: &'static str,
+    /// Whether the default kernel lives on it.
+    pub host: bool,
+    /// The APIs that reach it.
+    pub apis: Vec<&'static str>,
 }
 
 /// A node of a graph: its component's declaration, and the ports its edges name that it has
@@ -76,6 +90,26 @@ pub struct Described {
     components: HashMap<&'static str, About>,
     /// The stored types, by name.
     types: Vec<(String, Port)>,
+    pub apis: Vec<&'static str>,
+    pub devices: Vec<Device>,
+}
+
+/// The device slots some API of `lib` reaches here, the default kernel's the first that is a host.
+fn devices(lib: &Library) -> Vec<Device> {
+    let mut out: Vec<Device> = vec![];
+    for (api, decl) in &lib.apis {
+        for reach in (decl.reaches)() {
+            let host = reach.host && !out.iter().any(|d| d.host);
+            match out.iter_mut().find(|d| d.name == reach.device) {
+                Some(d) => {
+                    d.apis.push(api);
+                    d.host |= host;
+                }
+                None => out.push(Device { name: reach.device, host, apis: vec![api] }),
+            }
+        }
+    }
+    out
 }
 
 /// A port of a component; `name`: its type's.
@@ -107,12 +141,7 @@ fn port(p: &Port, name: String) -> PortAbout {
     if p.stored.is_none() {
         notes.push("an open value: functions, not stored".into());
     }
-    PortAbout { name: p.name.into(), ty: Some(name), need: p.need, asynchronous: p.asynchronous, declared: true, notes }
-}
-
-/// The name of a type of open functions as it is read: `Arc<dyn Trait>`.
-fn readable(name: &str) -> String {
-    name.replace("<dyn", "<dyn ").replace("+Send", "").replace("+Sync", "")
+    PortAbout { name: p.name.into(), ty: Some(name), need: p.need, asynchronous: p.asynchronous, stored: p.stored.is_some(), declared: true, notes }
 }
 
 impl Described {
@@ -120,7 +149,8 @@ impl Described {
         let types = input::stored_types(lib);
         let mut names: HashMap<TypeId, String> = types.iter().map(|(n, p)| (p.ty, n.clone())).collect();
         let mut about = |c: Component| {
-            let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| readable(&input::type_name(lib, p))).clone())).collect();
+            let apis = lib.apis.iter().map(|a| a.0).filter(|a| lib.has_code(&c, a)).collect();
+            let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| input::type_name(lib, p)).clone())).collect();
             About {
                 doc: c.doc,
                 inputs: all(&c.inputs),
@@ -129,9 +159,46 @@ impl Described {
                 meta: c.meta,
                 reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
                 knobs: c.knobs,
+                apis,
             }
         };
-        Described { components: lib.components.iter().map(|(n, make)| (*n, about(make()))).collect(), types }
+        Described { components: lib.components.iter().map(|(n, make)| (*n, about(make()))).collect(), types, apis: lib.apis.iter().map(|a| a.0).collect(), devices: devices(lib) }
+    }
+
+    /// Every component, by name.
+    pub fn components(&self) -> Vec<(&'static str, &About)> {
+        let mut all: Vec<_> = self.components.iter().map(|(n, a)| (*n, a)).collect();
+        all.sort_by_key(|c| c.0);
+        all
+    }
+
+    /// Every stored type an input node may be of: its name, its fields' names.
+    pub fn stored_types(&self) -> Vec<(&str, Vec<&'static str>)> {
+        let fields = |p: &Port| p.stored.map_or(vec![], |s| s.fields.iter().map(|f| f.name).collect());
+        self.types.iter().map(|(n, p)| (n.as_str(), fields(p))).collect()
+    }
+
+    /// The device the default kernel lives on.
+    pub fn host(&self) -> Option<&Device> {
+        self.devices.iter().find(|d| d.host)
+    }
+
+    /// The devices of a node's kernel (those of them this host has).
+    pub fn devices_of(&self, graph: &Graph, kernel: Option<&str>) -> Vec<&Device> {
+        match kernel {
+            None => self.host().into_iter().collect(),
+            Some(k) => {
+                let on = graph.kernels.iter().find(|(n, _)| n == k).map_or(&[][..], |k| &k.1);
+                on.iter().filter_map(|d| self.devices.iter().find(|e| e.name == d)).collect()
+            }
+        }
+    }
+
+    /// Whether what an output hands on has a stored form (`true` where that is not known).
+    pub fn stored(&self, graph: &Graph, from: &End) -> bool {
+        let Some(n) = graph.nodes.iter().find(|n| n.id == from.node) else { return true };
+        let port = self.component(&n.component).and_then(|c| c.outputs.iter().find(|p| p.name == from.port));
+        port.is_none_or(|p| p.stored)
     }
 
     pub fn component(&self, name: &str) -> Option<&About> {
@@ -158,7 +225,7 @@ impl Described {
         let (mut inputs, mut outputs) = component.as_ref().map_or((vec![], vec![]), |c| (c.inputs.clone(), c.outputs.clone()));
         let named = |list: &mut Vec<PortAbout>, end: &End, ty: Option<String>| {
             if end.node == node.id && !list.iter().any(|p| p.name == end.port) {
-                list.push(PortAbout { name: end.port.clone(), ty, need: Need::Optional, asynchronous: false, declared: false, notes: vec!["no such port is declared".into()] });
+                list.push(PortAbout { name: end.port.clone(), ty, need: Need::Optional, asynchronous: false, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
             }
         };
         for e in &graph.edges {

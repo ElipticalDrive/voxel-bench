@@ -9,6 +9,8 @@ mod inspector;
 mod keys;
 pub mod knobs;
 mod log;
+mod menu;
+mod picker;
 mod status;
 mod text;
 mod toolbar;
@@ -27,6 +29,8 @@ pub struct Ui {
     toolbar: toolbar::Toolbar,
     canvas: canvas::Canvas,
     inspector: inspector::Inspector,
+    picker: picker::Picker,
+    menu: menu::Menu,
     /// The text being edited, per open graph.
     texts: HashMap<u64, text::Text>,
     /// The tiles' pictures, by graph and output.
@@ -127,7 +131,22 @@ impl Ui {
         } else {
             egui::CentralPanel::no_frame().show(ui, |ui| self.view(editor, ui));
         }
+        self.asked(editor, ui);
+        if let Some(text) = editor.to_clipboard.take() {
+            ctx.copy_text(text);
+        }
         ask(editor, &ctx);
+    }
+
+    /// The picker or menu open.
+    fn asked(&mut self, editor: &mut Editor, ui: &egui::Ui) {
+        let under_toolbar = ui.ctx().content_rect().left_top() + egui::vec2(8.0, 30.0);
+        let on_canvas = !self.fullscreen && editor.panes.contains(&Pane::Graph);
+        let pos = self.canvas.asked(editor).filter(|_| on_canvas).unwrap_or(under_toolbar);
+        self.picker.draw(editor, ui, pos);
+        if let Some(item) = self.menu.draw(editor, ui, pos) {
+            self.canvas.rename_item(item);
+        }
     }
 
     /// The view, the inspector under it.

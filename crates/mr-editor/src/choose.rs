@@ -1,0 +1,359 @@
+//! What a picker lists and what picking an entry makes: components, stored types, outputs,
+//! kernels, APIs, devices, graph files. Entries that cannot fit come last, with why; they may
+//! be picked all the same, the compile saying what is wrong.
+use std::path::{Path, PathBuf};
+
+use mr_core::{Graph, graph::{End, NodeSpec}};
+
+use crate::{
+    command::{Command, Which},
+    describe::{About, Described, PortAbout},
+    doc::{Content, EdgeId, Edit, Item},
+    gesture::{self, Loose},
+};
+
+/// A choice to be made.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Choice {
+    /// The component of a new node at a place of the canvas, bound to a wire's end.
+    Node { at: [f32; 2], wire: Option<Loose> },
+    /// Another component of a node.
+    Component { id: String },
+    /// The type of a new input node; of one there.
+    Input { at: [f32; 2] },
+    InputType { name: String },
+    /// What a new output node shows; one there.
+    Output { at: [f32; 2] },
+    OutputFrom { name: String },
+    Kernel { id: String },
+    Api { id: String },
+    /// The devices a node runs on: each put in or taken out.
+    Devices { id: String },
+    KernelDevices { name: String },
+    /// The first device of a new kernel.
+    NewKernel { name: String },
+    /// A graph file to open; `beside`: another time even if it is open.
+    File { beside: bool },
+}
+
+impl Choice {
+    /// Whether an entry is put in or taken out, the picker staying open.
+    pub fn several(&self) -> bool {
+        matches!(self, Choice::Devices { .. } | Choice::KernelDevices { .. })
+    }
+}
+
+/// What can be picked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entry {
+    pub key: String,
+    pub text: String,
+    pub doc: String,
+    pub marks: Vec<String>,
+    /// Whether it is what there is now.
+    pub now: bool,
+    /// Why it cannot fit.
+    pub no: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Group {
+    pub name: String,
+    pub doc: String,
+    pub entries: Vec<Entry>,
+}
+
+/// What choices are made among.
+pub struct Offer<'a> {
+    pub library: &'a Described,
+    pub graph: &'a Graph,
+    pub recent: &'a [PathBuf],
+    /// What is typed in the picker (a file may be named by its path).
+    pub typed: &'a str,
+}
+
+/// What picking an entry makes.
+pub struct Picked {
+    pub commands: Vec<Command>,
+    /// What it does not keep.
+    pub said: Vec<String>,
+}
+
+/// The key of taking a value out, of opening an empty graph.
+const NONE: &str = "-";
+const NEW: &str = "New";
+
+/// The graph files of `graphs/`.
+fn shipped() -> Vec<PathBuf> {
+    let graph = |p: &PathBuf| p.extension().is_some_and(|x| x == "graph");
+    let mut all: Vec<PathBuf> = std::fs::read_dir("graphs").map_or(vec![], |d| d.flatten().map(|e| e.path()).filter(graph).collect());
+    all.sort();
+    all
+}
+
+/// A graph file, with its leading comment.
+fn file(path: &Path) -> Entry {
+    let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Content::parse(&t));
+    let (doc, no) = match read {
+        Ok(c) => (c.description(), None),
+        Err(e) => (String::new(), Some(e)),
+    };
+    let text = path.to_string_lossy().into_owned();
+    Entry { key: text.clone(), text, doc, no, ..Entry::default() }
+}
+
+/// The first of `list` carrying `ty` (any, where it is not known).
+fn port<'a>(list: &'a [PortAbout], ty: Option<&String>) -> Option<&'a PortAbout> {
+    list.iter().find(|p| ty.is_none() || p.ty.as_ref() == ty)
+}
+
+/// Every component by node type, with why one does not fit.
+fn components(library: &Described, now: Option<&str>, no: &dyn Fn(&About) -> Option<String>) -> Vec<Group> {
+    let mut out: Vec<Group> = vec![];
+    for (name, about) in library.components() {
+        let (ty, doc) = about.node_type.unwrap_or(("no node type declared", ""));
+        let marks = about.reference.then(|| "reference".to_string()).into_iter().collect();
+        let entry = Entry { key: name.into(), text: name.into(), doc: about.doc.into(), marks, now: now == Some(name), no: no(about) };
+        match out.iter_mut().find(|g| g.name == ty) {
+            Some(g) => g.entries.push(entry),
+            None => out.push(Group { name: ty.into(), doc: doc.into(), entries: vec![entry] }),
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Every output of the graph, by node.
+fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
+    let mut out = vec![];
+    let entry = |end: End, name: &str, ty: &str| Entry {
+        key: end.to_string(),
+        text: name.into(),
+        doc: ty.into(),
+        now: now == Some(&end),
+        no: gesture::handed_out(o.library, o.graph, &end).err(),
+        ..Entry::default()
+    };
+    for n in &o.graph.nodes {
+        let about = o.library.node(o.graph, n);
+        let end = |p: &PortAbout| End { node: n.id.clone(), port: p.name.clone() };
+        let entries = about.outputs.iter().map(|p| entry(end(p), &format!("{}.{}", n.id, p.name), p.ty.as_deref().unwrap_or("")));
+        out.push(Group { name: format!("{} ({})", n.id, n.component), doc: about.component.map_or("", |c| c.doc).into(), entries: entries.collect() });
+    }
+    let end = |name: &String| End { node: name.clone(), port: mr_core::graph::INPUT_PORT.into() };
+    let inputs = o.graph.inputs.iter().map(|i| entry(end(&i.name), &i.name, &i.ty)).collect();
+    out.push(Group { name: "inputs".into(), doc: "the values given to the graph".into(), entries: inputs });
+    out
+}
+
+fn node<'a>(graph: &'a Graph, id: &str) -> Option<&'a NodeSpec> {
+    graph.nodes.iter().find(|n| n.id == id)
+}
+
+fn one(name: &str, doc: &str, entries: Vec<Entry>) -> Vec<Group> {
+    vec![Group { name: name.into(), doc: doc.into(), entries }]
+}
+
+/// Everything the choice is among, what fits first.
+pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
+    let plain = |key: &str, text: String, doc: String| Entry { key: key.into(), text, doc, ..Entry::default() };
+    let all = match choice {
+        Choice::Node { wire, .. } => {
+            let no = |about: &About| {
+                let (list, end, output, what) = match wire.as_ref()? {
+                    Loose::From(end) => (&about.inputs, end, true, "takes"),
+                    Loose::Into(end) => (&about.outputs, end, false, "gives"),
+                };
+                let ty = o.library.carried(o.graph, end, output);
+                match port(list, ty.as_ref()) {
+                    Some(_) => None,
+                    None => Some(format!("no port of it {what} {}", ty.unwrap_or("anything".into()))),
+                }
+            };
+            components(o.library, None, &no)
+        }
+        Choice::Component { id } => {
+            let now = node(o.graph, id).map(|n| n.component.as_str());
+            let of = now.and_then(|n| o.library.component(n)).and_then(|a| a.node_type).map(|t| t.0);
+            let no = |about: &About| match (of, about.node_type.map(|t| t.0)) {
+                (Some(a), Some(b)) if a != b => Some(format!("of node type {b}; the node is of type {a}")),
+                _ => None,
+            };
+            components(o.library, now, &no)
+        }
+        Choice::Input { .. } | Choice::InputType { .. } => {
+            let now = match choice {
+                Choice::InputType { name } => o.graph.inputs.iter().find(|i| i.name == *name).map(|i| i.ty.as_str()),
+                _ => None,
+            };
+            let entry = |(name, fields): (&str, Vec<&str>)| {
+                let doc = if fields.is_empty() { "no fields: its value is given whole".into() } else { format!("fields: {}", fields.join(", ")) };
+                Entry { now: now == Some(name), ..plain(name, name.into(), doc) }
+            };
+            one("stored types", "what an input node may carry", o.library.stored_types().into_iter().map(entry).collect())
+        }
+        Choice::Output { .. } => outputs(o, None),
+        Choice::OutputFrom { name } => outputs(o, o.graph.outputs.iter().find(|p| p.0 == *name).map(|p| &p.1)),
+        Choice::Kernel { id } => {
+            let Some(n) = node(o.graph, id) else { return vec![] };
+            let about = o.library.component(&n.component);
+            let no = |kernel: Option<&str>| {
+                let devices = o.library.devices_of(o.graph, kernel);
+                let has = |a: &About| devices.iter().any(|d| d.apis.iter().any(|api| a.apis.contains(api)));
+                let of = devices.iter().map(|d| format!("{}: {}", d.name, d.apis.join(", "))).collect::<Vec<_>>().join("; ");
+                about.filter(|a| !has(a)).map(|_| format!("`{}` has code in none of its devices' APIs ({of})", n.component))
+            };
+            let host = o.library.host().map_or("", |d| d.name);
+            let default = Entry { now: n.kernel.is_none(), no: no(None), ..plain(NONE, "the default kernel".into(), format!("lives on the host's device, {host}")) };
+            let named = o.graph.kernels.iter().map(|(k, on)| Entry { now: n.kernel.as_ref() == Some(k), no: no(Some(k)), ..plain(k, k.clone(), format!("on {}", on.join(", "))) });
+            one("kernels", "a domain of separate control, on one or more devices", std::iter::once(default).chain(named).collect())
+        }
+        Choice::Api { id } => {
+            let Some(n) = node(o.graph, id) else { return vec![] };
+            let about = o.library.component(&n.component);
+            let devices = o.library.devices_of(o.graph, n.kernel.as_deref());
+            let no = |api: &&str| match () {
+                _ if about.is_some_and(|a| !a.apis.contains(api)) => Some(format!("`{}` has no code in it", n.component)),
+                _ if !devices.iter().any(|d| d.apis.contains(api)) => Some("no device of its kernel supports it".into()),
+                _ => None,
+            };
+            let default = Entry { now: n.api.is_none(), ..plain(NONE, "not stated".into(), "the one that fits, where one does".into()) };
+            let reached = |api: &&str| o.library.devices.iter().filter(|d| d.apis.contains(api)).map(|d| d.name).collect::<Vec<_>>().join(", ");
+            let named = o.library.apis.iter().map(|a| Entry { now: n.api.as_deref() == Some(a), no: no(a), ..plain(a, a.to_string(), format!("reaches {}", reached(a))) });
+            one("APIs", "what a node's code is in", std::iter::once(default).chain(named).collect())
+        }
+        Choice::Devices { id } => {
+            let Some(n) = node(o.graph, id) else { return vec![] };
+            let devices = o.library.devices_of(o.graph, n.kernel.as_deref());
+            let about = o.library.component(&n.component);
+            let entry = |d: &crate::describe::Device| {
+                let no = match () {
+                    _ if !devices.iter().any(|e| e.name == d.name) => Some("not a device of its kernel".into()),
+                    _ if about.is_some_and(|a| !d.apis.iter().any(|api| a.apis.contains(api))) => Some(format!("`{}` has code in none of its APIs", n.component)),
+                    _ => None,
+                };
+                Entry { now: n.on.iter().any(|e| e == d.name), no, ..plain(d.name, d.name.into(), format!("APIs: {}", d.apis.join(", "))) }
+            };
+            let default = Entry { now: n.on.is_empty(), ..plain(NONE, "not stated".into(), "the one that fits, where one does".into()) };
+            one("devices", "several: its calls are split across them", std::iter::once(default).chain(o.library.devices.iter().map(entry)).collect())
+        }
+        Choice::KernelDevices { .. } | Choice::NewKernel { .. } => {
+            let now = match choice {
+                Choice::KernelDevices { name } => o.graph.kernels.iter().find(|k| k.0 == *name).map(|k| &k.1[..]),
+                _ => None,
+            };
+            let now = now.unwrap_or(&[]);
+            let entry = |d: &crate::describe::Device| Entry { now: now.iter().any(|n| n == d.name), ..plain(d.name, d.name.into(), format!("APIs: {}", d.apis.join(", "))) };
+            let known = o.library.devices.iter().map(entry);
+            // Those it names that this host has not stay to be taken out.
+            let missing = now.iter().filter(|n| !o.library.devices.iter().any(|d| d.name == **n));
+            let missing = missing.map(|n| Entry { now: true, no: Some("no API of the library reaches it here".into()), ..plain(n, n.clone(), String::new()) });
+            one("devices", "the device slots the library's APIs reach here", known.chain(missing).collect())
+        }
+        Choice::File { .. } => {
+            let mut out = one("", "", vec![plain(NEW, NEW.into(), "an empty graph".into())]);
+            let typed = Path::new(o.typed.trim());
+            let shipped = shipped();
+            if typed.is_file() && !o.recent.iter().chain(&shipped).any(|p| p == typed) {
+                out.push(Group { name: "the file typed".into(), entries: vec![file(typed)], ..Group::default() });
+            }
+            out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p)).collect() });
+            let rest = shipped.iter().filter(|p| !o.recent.contains(p));
+            out.push(Group { name: "graphs/".into(), doc: "the graphs shipped".into(), entries: rest.map(|p| file(p)).collect() });
+            out
+        }
+    };
+    let part = |fitting: bool| {
+        let of = |g: &Group| Group { entries: g.entries.iter().filter(|e| e.no.is_none() == fitting).cloned().collect(), ..g.clone() };
+        all.iter().map(of).filter(|g| !g.entries.is_empty()).collect::<Vec<_>>()
+    };
+    part(true).into_iter().chain(part(false)).collect()
+}
+
+/// The entries of `groups` whose text has each word of `filter`, anywhere, in any case.
+pub fn filtered(groups: &[Group], filter: &str) -> Vec<Group> {
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    let shows = |g: &Group, e: &Entry| {
+        let text = format!("{} {} {} {}", g.name, e.text, e.marks.join(" "), e.doc).to_lowercase();
+        words.iter().all(|w| text.contains(w))
+    };
+    let of = |g: &Group| Group { entries: g.entries.iter().filter(|e| shows(g, e)).cloned().collect(), ..g.clone() };
+    groups.iter().map(of).filter(|g| !g.entries.is_empty()).collect()
+}
+
+/// `list` with `name` put in or taken out.
+fn toggled(list: &[String], name: &str) -> Vec<String> {
+    match list.iter().any(|n| n == name) {
+        true => list.iter().filter(|n| *n != name).cloned().collect(),
+        false => list.iter().cloned().chain([name.to_string()]).collect(),
+    }
+}
+
+/// What picking `key` makes.
+pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
+    if !groups(o, choice).iter().any(|g| g.entries.iter().any(|e| e.key == key)) {
+        return Err(format!("the picker has no `{key}`"));
+    }
+    let name = (key != NONE).then(|| key.to_string());
+    let edit = |e| Command::Edit(Which::Shown, e);
+    let placed = |item: Item, at: [f32; 2], e| vec![edit(e), Command::Move { item: item.clone(), to: at }, Command::Pick { items: vec![item], add: false }];
+    let end = || {
+        let (node, port) = key.split_once('.').unwrap_or((key, mr_core::graph::INPUT_PORT));
+        End { node: node.into(), port: port.into() }
+    };
+    let mut said = vec![];
+    let commands = match choice {
+        Choice::Node { at, wire } => {
+            let id = gesture::new_id(o.graph, key);
+            let about = o.library.component(key);
+            let mut edits = vec![Edit::AddNode { id: id.clone(), component: key.into() }];
+            let mut at = *at;
+            let ty = |end: &End, output| o.library.carried(o.graph, end, output);
+            let new = |p: &PortAbout| End { node: id.clone(), port: p.name.clone() };
+            match wire {
+                Some(Loose::From(from)) => {
+                    let p = about.and_then(|a| port(&a.inputs, ty(from, true).as_ref()));
+                    edits.extend(p.map(|p| Edit::Bind(EdgeId { from: from.clone(), to: new(p) })));
+                    at[1] -= crate::scene::HEAD;
+                }
+                Some(Loose::Into(to)) => {
+                    let p = about.and_then(|a| port(&a.outputs, ty(to, false).as_ref()));
+                    edits.extend(p.map(|p| gesture::connect(o.graph, EdgeId { from: new(p), to: to.clone() })));
+                    at = [at[0] - 150.0, at[1] - crate::scene::HEAD];
+                }
+                None => {}
+            }
+            placed(Item::Node(id), at, Edit::Several(edits))
+        }
+        Choice::Component { id } => {
+            let (e, not_kept) = gesture::change_component(o.library, o.graph, id, key);
+            said = not_kept;
+            vec![edit(e)]
+        }
+        Choice::Input { at } => {
+            let name = gesture::new_input(o.graph, key);
+            placed(Item::Input(name.clone()), *at, Edit::AddInput { name, ty: key.into() })
+        }
+        Choice::InputType { name } => vec![edit(Edit::SetInputType { name: name.clone(), ty: key.into() })],
+        Choice::Output { at } => {
+            let name = gesture::new_output(o.graph, &end());
+            placed(Item::Output(name.clone()), *at, Edit::AddOutput { name, from: end() })
+        }
+        Choice::OutputFrom { name } => vec![edit(Edit::SetOutputFrom { name: name.clone(), from: end() })],
+        Choice::Kernel { id } => vec![edit(Edit::SetKernel { id: id.clone(), kernel: name })],
+        Choice::Api { id } => vec![edit(Edit::SetApi { id: id.clone(), api: name })],
+        Choice::Devices { id } => {
+            let on = node(o.graph, id).map_or(&[][..], |n| &n.on);
+            let on = name.map_or(vec![], |d| toggled(on, &d));
+            vec![edit(Edit::SetDevices { id: id.clone(), on })]
+        }
+        Choice::KernelDevices { name } => {
+            let on = o.graph.kernels.iter().find(|k| k.0 == *name).map_or(&[][..], |k| &k.1);
+            vec![edit(Edit::SetKernelDevices { name: name.clone(), devices: toggled(on, key) })]
+        }
+        Choice::NewKernel { name } => vec![edit(Edit::AddKernel { name: name.clone(), devices: vec![key.into()] })],
+        Choice::File { .. } if key == NEW => vec![Command::New],
+        Choice::File { beside } => vec![Command::Open { path: key.into(), beside: *beside }],
+    };
+    Ok(Picked { commands, said })
+}

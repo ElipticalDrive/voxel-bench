@@ -20,7 +20,7 @@ pub struct Inspector {
 
 /// The rows of `declared` knobs as `set` gives them, and those it sets that are not declared;
 /// the one changed.
-fn rows(ui: &mut Ui, id: Id, declared: &[KnobDecl], set: &[(String, f64)], reasons: &[String]) -> Option<(String, Option<f64>)> {
+pub fn rows(ui: &mut Ui, id: Id, declared: &[KnobDecl], set: &[(String, f64)], reasons: &[String]) -> Option<(String, Option<f64>)> {
     let mut out = None;
     let value = |name: &str| set.iter().rev().find(|k| k.0 == name).map(|k| k.1);
     let undeclared = set.iter().filter(|k| !declared.iter().any(|d| d.name == k.0)).map(|k| (k.0.as_str(), None));

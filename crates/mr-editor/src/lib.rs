@@ -10,10 +10,12 @@ use std::{
 };
 
 pub mod boundary;
+pub mod choose;
 pub mod command;
 pub mod describe;
 pub mod doc;
 pub mod editor;
+pub mod gesture;
 pub mod layout;
 pub mod prefs;
 pub mod scene;

@@ -71,6 +71,14 @@ pub struct Knob {
     pub refused: Vec<String>,
 }
 
+/// What a chip says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chip {
+    Api,
+    Devices,
+    Reference,
+}
+
 /// A node, input node or output node drawn.
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -82,7 +90,7 @@ pub struct Node {
     pub doc: String,
     /// Chips of its header: the kernel, the API and devices, others.
     pub kernel: Option<String>,
-    pub chips: Vec<String>,
+    pub chips: Vec<(Chip, String)>,
     /// Whether the library has its component.
     pub known: bool,
     pub rebuilding: bool,
@@ -126,6 +134,8 @@ pub struct Scene {
     pub lines: Vec<Line>,
     /// The kernels: name, devices, reasons naming them.
     pub kernels: Vec<(String, Vec<String>, Vec<String>)>,
+    /// The device of the default kernel, if this host has one.
+    pub host: Option<String>,
     /// The reasons and failures that belong to nothing drawn.
     pub nowhere: Vec<String>,
 }
@@ -173,9 +183,10 @@ impl Shown<'_> {
 }
 
 /// A node's chips beside its kernel.
-fn chips(n: &mr_core::graph::NodeSpec, reference: bool) -> Vec<String> {
-    let on = (!n.on.is_empty()).then(|| format!("on {}", n.on.join(",")));
-    n.api.clone().into_iter().chain(on).chain(reference.then(|| "reference".to_string())).collect()
+fn chips(n: &mr_core::graph::NodeSpec, reference: bool) -> Vec<(Chip, String)> {
+    let on = (!n.on.is_empty()).then(|| (Chip::Devices, format!("on {}", n.on.join(","))));
+    let api = n.api.clone().map(|a| (Chip::Api, a));
+    api.into_iter().chain(on).chain(reference.then(|| (Chip::Reference, "reference".to_string()))).collect()
 }
 
 /// `texts` under each other from `y` down, and where they end.
@@ -196,7 +207,7 @@ impl Scene {
         for i in &g.inputs {
             let item = Item::Input(i.name.clone());
             let fields = shown.library.fields(i);
-            let port = PortAbout { name: String::new(), ty: Some(i.ty.clone()), need: Need::Optional, asynchronous: false, declared: true, notes: vec![] };
+            let port = PortAbout { name: String::new(), ty: Some(i.ty.clone()), need: Need::Optional, asynchronous: false, stored: true, declared: true, notes: vec![] };
             nodes.push(boxed(shown, item, &i.name, &i.ty, Contents { outputs: vec![port], fields, ..Contents::default() }, measure));
         }
         for n in &g.nodes {
@@ -226,11 +237,12 @@ impl Scene {
         }
         for (name, end) in &g.outputs {
             let ty = shown.library.carried(g, end, true);
-            let port = PortAbout { name: String::new(), ty: ty.clone(), need: Need::Always, asynchronous: false, declared: true, notes: vec![] };
+            let port = PortAbout { name: String::new(), ty: ty.clone(), need: Need::Always, asynchronous: false, stored: true, declared: true, notes: vec![] };
             let contents = Contents { inputs: vec![port], ..Contents::default() };
             nodes.push(boxed(shown, Item::Output(name.clone()), name, ty.as_deref().unwrap_or(""), contents, measure));
         }
-        let mut scene = Scene { nodes, ..Scene::default() };
+        let host = shown.library.host().map(|d| d.name.to_string());
+        let mut scene = Scene { nodes, host, ..Scene::default() };
         scene.wire(shown);
         scene.arrange(shown.layout);
         for (name, on) in &g.kernels {
@@ -258,6 +270,13 @@ impl Scene {
         let ports = if output { &n.outputs } else { &n.inputs };
         let port = ports.iter().find(|p| matches!(n.item, Item::Input(_)) || p.about.name == end.port)?;
         Some((at, port.y))
+    }
+
+    /// Where the port `end` is.
+    pub fn place(&self, end: &End, output: bool) -> Option<[f32; 2]> {
+        let (n, y) = self.port(end, output)?;
+        let n = &self.nodes[n];
+        Some([n.at[0] + if output { n.size[0] } else { 0.0 }, n.at[1] + y])
     }
 
     /// Joins the boxes by the graph's edges and what its output nodes show.
@@ -358,7 +377,7 @@ impl Node {
 struct Contents {
     doc: String,
     kernel: Option<String>,
-    chips: Vec<String>,
+    chips: Vec<(Chip, String)>,
     known: bool,
     inputs: Vec<PortAbout>,
     outputs: Vec<PortAbout>,
@@ -394,7 +413,7 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         }
     }
     let mut wide = |text: &str, size: f32| measure(text, size, f32::INFINITY)[0];
-    let chip_room: f32 = kernel.iter().chain(&chips).map(|c| wide(c, CHIP) + 13.0).sum();
+    let chip_room: f32 = kernel.iter().chain(chips.iter().map(|c| &c.1)).map(|c| wide(c, CHIP) + 13.0).sum();
     let mut width = wide(title, TITLE) + chip_room + if faulty { 17.0 } else { 0.0 } + if rebuilding { 72.0 } else { 0.0 };
     width = width.max(wide(subtitle, BODY));
     for i in 0..inputs.len().max(outputs.len()) {

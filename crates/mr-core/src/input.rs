@@ -14,32 +14,75 @@ use crate::{
 /// The name a type has in graph text, among the library's stored types ([`stored_types`]):
 /// its carried Rust type's name with spaces and module paths dropped (`Field<Hit>`,
 /// `Arc<Vec<Change>>`), as much of each path kept as tells it from the others
-/// (`Arc<Field<faces::Sample>>`).
+/// (`Arc<Field<faces::Sample>>`). A type without a stored form is named likewise, its auto
+/// traits dropped (`Arc<dyn Volume>`): never in a graph's text, which has no word for it.
 pub fn type_name(lib: &Library, port: &Port) -> String {
-    let types = stored_types(lib);
-    types.into_iter().find(|(_, p)| p.ty == port.ty).map_or_else(|| shortened(port.ty_name, 1), |(n, _)| n)
+    let stored = stored_types(lib);
+    if let Some((name, _)) = stored.iter().find(|(_, p)| p.ty == port.ty) {
+        return name.clone();
+    }
+    let mut open: Vec<(TypeId, &'static str)> = vec![];
+    for (_, make) in &lib.components {
+        let c = make();
+        for p in c.inputs.iter().chain(&c.outputs).filter(|p| p.stored.is_none()) {
+            if !open.iter().any(|o| o.0 == p.ty) {
+                open.push((p.ty, p.ty_name));
+            }
+        }
+    }
+    let taken: Vec<String> = stored.into_iter().map(|s| s.0).collect();
+    let mut all: Vec<&'static str> = open.iter().map(|o| o.1).collect();
+    let at = open.iter().position(|o| o.0 == port.ty).unwrap_or_else(|| {
+        all.push(port.ty_name);
+        all.len() - 1
+    });
+    unique(&all, &taken).swap_remove(at)
 }
 
-/// `ty_name` without spaces, each path cut to its last `keep` segments.
+/// The auto traits a type of open functions names, which tell no two apart.
+const AUTO: [&str; 5] = ["marker::Send", "marker::Sync", "marker::Unpin", "panic::unwind_safe::UnwindSafe", "panic::unwind_safe::RefUnwindSafe"];
+
+/// `ty_name` without auto traits and spaces (but after `dyn`), each path cut to its last
+/// `keep` segments.
 fn shortened(ty_name: &str, keep: usize) -> String {
+    let mut name = ty_name.to_string();
+    for auto in AUTO {
+        name = name.replace(&format!(" + core::{auto}"), "");
+    }
     let mut out = String::new();
     let mut path = String::new();
     let last = |p: &str| {
         let segments: Vec<&str> = p.split("::").collect();
         segments[segments.len().saturating_sub(keep)..].join("::")
     };
-    for c in ty_name.chars() {
+    for c in name.chars() {
         if c.is_alphanumeric() || c == '_' || c == ':' {
             path.push(c);
         } else {
             out.push_str(&last(&path));
-            path.clear();
-            if c != ' ' {
+            if c != ' ' || path == "dyn" {
                 out.push(c);
             }
+            path.clear();
         }
     }
     out + &last(&path)
+}
+
+/// Each of `all` as short as tells it from the others and from `taken`.
+fn unique(all: &[&'static str], taken: &[String]) -> Vec<String> {
+    let mut keep = vec![1; all.len()];
+    loop {
+        let names: Vec<String> = all.iter().zip(&keep).map(|(n, k)| shortened(n, *k)).collect();
+        let clashes = |k: &usize| taken.contains(&names[*k]) || names.iter().filter(|n| **n == names[*k]).count() > 1;
+        let clashing: Vec<usize> = (0..all.len()).filter(clashes).collect();
+        if clashing.iter().all(|&k| keep[k] > all[k].len()) {
+            return names;
+        }
+        for k in clashing {
+            keep[k] += 1;
+        }
+    }
 }
 
 /// Every stored type the library's components carry, each once, by name ([`type_name`]), as
@@ -57,19 +100,9 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
             }
         }
     }
-    // Each name as short as tells it from the others.
-    let mut keep = vec![1; out.len()];
-    loop {
-        for (k, (name, p)) in out.iter_mut().enumerate() {
-            *name = shortened(p.ty_name, keep[k]);
-        }
-        let clashing: Vec<usize> = (0..out.len()).filter(|&k| out.iter().filter(|(n, _)| *n == out[k].0).count() > 1).collect();
-        if clashing.is_empty() || clashing.iter().all(|&k| keep[k] > out[k].1.ty_name.len()) {
-            break;
-        }
-        for k in clashing {
-            keep[k] += 1;
-        }
+    let names = unique(&out.iter().map(|o| o.1.ty_name).collect::<Vec<_>>(), &[]);
+    for (o, name) in out.iter_mut().zip(names) {
+        o.0 = name;
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out

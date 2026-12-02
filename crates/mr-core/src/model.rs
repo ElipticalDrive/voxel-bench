@@ -1145,4 +1145,11 @@ impl Library {
             .find(|(n, _)| *n == name)
             .map(|(_, f)| f())
     }
+
+    /// Whether `decl` has code in API `api` for every function it runs itself.
+    pub fn has_code(&self, decl: &Component, api: &str) -> bool {
+        let Some((name, api)) = self.apis.iter().find(|(n, _)| *n == api) else { return false };
+        let mut called = decl.functions.iter().filter(|f| f.domain != Domain::Open);
+        called.all(|f| f.apis.contains(name)) && (api.facts.native || decl.code(name).is_some())
+    }
 }

@@ -1,12 +1,12 @@
 //! The toolbar: files, undo, the open graphs, run and pause, the rates.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use egui::{Key, RichText, TextEdit};
 
 use super::{RED, dot};
 use crate::{
-    command::{Command, Pane, Which},
-    doc::Content,
+    choose::Choice,
+    command::{Ask, Command, Pane, Which},
     editor::Editor,
 };
 
@@ -15,10 +15,8 @@ pub const SAVE_AS: &str = "save as";
 
 #[derive(Default)]
 pub struct Toolbar {
-    /// What is typed: a path to open, one to save as, the filter of the files, the rates.
-    path: String,
+    /// What is typed: a path to save as, the rates.
     save_as: Option<String>,
-    filter: String,
     cap: Rate,
     want: Rate,
 }
@@ -61,56 +59,7 @@ impl Rate {
     }
 }
 
-/// The graph files of `graphs/`.
-fn shipped() -> Vec<PathBuf> {
-    let mut all: Vec<PathBuf> = std::fs::read_dir("graphs")
-        .map_or(vec![], |d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "graph")).collect());
-    all.sort();
-    all
-}
-
 impl Toolbar {
-    /// The menu of files; `beside`: opened another time even if open.
-    fn files(&mut self, editor: &mut Editor, ui: &mut egui::Ui, beside: bool) {
-        ui.set_min_width(260.0);
-        if ui.button("New").clicked() {
-            editor.push(Command::New);
-            ui.close();
-        }
-        let typed = ui.add(TextEdit::singleline(&mut self.path).hint_text("a path to open").desired_width(250.0));
-        if typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.path.is_empty() {
-            editor.push(Command::Open { path: std::mem::take(&mut self.path), beside });
-            ui.close();
-        }
-        ui.add(TextEdit::singleline(&mut self.filter).hint_text("filter").desired_width(250.0));
-        let words: Vec<String> = self.filter.split_whitespace().map(str::to_lowercase).collect();
-        let fits = |p: &Path| words.iter().all(|w| p.to_string_lossy().to_lowercase().contains(w));
-        let recent = editor.recent.clone();
-        let shipped = shipped();
-        egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
-            for (title, list) in [("recent", &recent), ("graphs/", &shipped)] {
-                if !list.is_empty() {
-                    ui.weak(title);
-                }
-                for p in list.iter().filter(|p| fits(p)) {
-                    let r = ui.button(p.to_string_lossy());
-                    let clicked = r.clicked();
-                    r.on_hover_ui(|ui| {
-                        let said = std::fs::read_to_string(p).map_err(|e| e.to_string());
-                        match said.and_then(|t| Content::parse(&t)) {
-                            Ok(c) => ui.label(c.description()),
-                            Err(e) => ui.label(RichText::new(e).color(RED)),
-                        };
-                    });
-                    if clicked {
-                        editor.push(Command::Open { path: p.to_string_lossy().into_owned(), beside });
-                        ui.close();
-                    }
-                }
-            }
-        });
-    }
-
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         let asked = ui.data_mut(|d| d.remove_temp::<bool>(SAVE_AS.into()));
         let open = editor.shown();
@@ -121,7 +70,9 @@ impl Toolbar {
         }
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
-            ui.menu_button("📂 Open", |ui| self.files(editor, ui, false));
+            if ui.button("📂 Open").on_hover_text("a graph file, or an empty graph").clicked() {
+                editor.push(Command::Ask(Ask::pick(Choice::File { beside: false }, None)));
+            }
             if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).on_hover_text("Ctrl+S").clicked() {
                 editor.push(Command::Save);
             }
@@ -188,7 +139,9 @@ impl Toolbar {
                 editor.push(Command::Close(Which::Id(id)));
             }
         }
-        ui.menu_button("+", |ui| self.files(editor, ui, true)).response.on_hover_text("open another beside");
+        if ui.button("+").on_hover_text("open another beside").clicked() {
+            editor.push(Command::Ask(Ask::pick(Choice::File { beside: true }, None)));
+        }
     }
 
     /// The question where to save.

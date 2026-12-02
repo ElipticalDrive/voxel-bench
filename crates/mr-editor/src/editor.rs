@@ -9,9 +9,11 @@ use mr_parts::flown::Pose;
 
 use crate::{
     boundary,
-    command::{Camera, Command, Pane, Queue, Which},
+    choose::{self, Offer},
+    command::{Ask, Asked, Camera, Command, Pane, Queue, Which},
     describe::Described,
     doc::{Document, Edit, Item, Layout},
+    gesture::{self, Drag},
     session::{Drive, Leaving, Session, State},
 };
 
@@ -36,6 +38,18 @@ pub struct Open {
 }
 
 impl Open {
+    /// An edge moved stays selected.
+    fn rewired(&mut self, edit: &Edit) {
+        match edit {
+            Edit::Rebind { edge, to } => {
+                let (from, to) = (Item::Edge(edge.clone()), Item::Edge(to.clone()));
+                self.selected.iter_mut().filter(|s| **s == from).for_each(|s| *s = to.clone());
+            }
+            Edit::Several(all) => all.iter().for_each(|e| self.rewired(e)),
+            _ => {}
+        }
+    }
+
     /// Its name among the open graphs (numbered where two share one).
     pub fn name(&self, all: &[Open]) -> String {
         let same = all.iter().take_while(|o| o.id != self.id).filter(|o| o.doc.name() == self.doc.name()).count();
@@ -96,6 +110,14 @@ pub struct Editor {
     pub recent: Vec<PathBuf>,
     pub queue: Queue,
     pub asking: Option<Asking>,
+    /// The picker or menu open, counted.
+    pub asked: Option<(u64, Ask)>,
+    asks: u64,
+    /// The wire dragged.
+    pub drag: Option<Drag>,
+    /// What was copied last, as graph text, and whether the window's clipboard is to have it.
+    copied: String,
+    pub to_clipboard: Option<String>,
     /// The editor is to close.
     pub leave: bool,
     started: Instant,
@@ -122,6 +144,11 @@ impl Default for Editor {
             recent: vec![],
             queue: Queue::default(),
             asking: None,
+            asked: None,
+            asks: 0,
+            drag: None,
+            copied: String::new(),
+            to_clipboard: None,
             leave: false,
             started: Instant::now(),
             leaving: Leaving::default(),
@@ -217,6 +244,53 @@ impl Editor {
         refused
     }
 
+    /// Picks an entry of the open picker.
+    fn choose(&mut self, key: &str) -> Result<(), String> {
+        let Some((_, Ask { asked: Asked::Pick(choice), filter, .. })) = self.asked.clone() else {
+            return Err("no picker is open".into());
+        };
+        let picked = choose::pick(&self.offer(&filter), &choice, key)?;
+        if !choice.several() {
+            self.asked = None;
+        }
+        for c in picked.commands {
+            self.make(c)?;
+        }
+        let name = self.shown().map_or(String::new(), |o| o.name(&self.graphs));
+        picked.said.into_iter().for_each(|s| self.say(&name, s));
+        Ok(())
+    }
+
+    /// What a picker chooses among, `typed` in its filter.
+    pub fn offer<'a>(&'a self, typed: &'a str) -> Offer<'a> {
+        static EMPTY: std::sync::LazyLock<mr_core::Graph> = std::sync::LazyLock::new(Default::default);
+        let graph = self.shown().map_or(&*EMPTY, |o| o.doc.graph());
+        Offer { library: &self.library, graph, recent: &self.recent, typed }
+    }
+
+    /// Puts the graph `more` beside what the shown one has, a single node of it at `at`.
+    fn paste(&mut self, more: &mr_core::Graph, at: Option<[f32; 2]>) -> Result<(), String> {
+        let open = self.get(&Which::Shown)?;
+        let (edit, items) = gesture::paste(open.doc.graph(), more);
+        open.doc.edit(&edit)?;
+        if let ([one], Some(at)) = (items.as_slice(), at) {
+            open.doc.layout.place(one.clone(), at);
+        }
+        open.selected = items;
+        self.steer();
+        Ok(())
+    }
+
+    /// What is selected, its edges among them with it.
+    fn selection(&mut self) -> Result<mr_core::Graph, String> {
+        let open = self.get(&Which::Shown)?;
+        let part = gesture::fragment(open.doc.graph(), &open.selected);
+        match part.nodes.is_empty() && part.inputs.is_empty() {
+            true => Err("no node is selected".into()),
+            false => Ok(part),
+        }
+    }
+
     fn add(&mut self, doc: Document) {
         self.opened += 1;
         let id = self.opened;
@@ -259,6 +333,7 @@ impl Editor {
                 {
                     *s = to;
                 }
+                open.rewired(&edit);
                 self.steer();
             }
             Command::Undo => {
@@ -315,6 +390,7 @@ impl Editor {
             Command::Select(which) => {
                 let at = self.find(&which)?;
                 self.shown = Some(self.graphs[at].id);
+                (self.asked, self.drag) = (None, None);
             }
             Command::Restart(which) => {
                 let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
@@ -366,6 +442,41 @@ impl Editor {
                 *layout = Layout { folded: std::mem::take(&mut layout.folded), ..Layout::default() };
             }
             Command::Look(camera) => self.get(&Which::Shown)?.camera = camera,
+            Command::Ask(ask) => {
+                self.asks += 1;
+                self.asked = Some((self.asks, ask));
+            }
+            Command::Dismiss => self.asked = None,
+            Command::Choose(key) => self.choose(&key)?,
+            Command::Connect(id) => {
+                let open = self.get(&Which::Shown)?;
+                let edit = gesture::connect(open.doc.graph(), id);
+                open.doc.edit(&edit)?;
+                self.steer();
+            }
+            Command::Rewire { edge, to } => {
+                let open = self.get(&Which::Shown)?;
+                let edit = gesture::rewire(open.doc.graph(), &edge, to);
+                open.doc.edit(&edit)?;
+                open.rewired(&edit);
+            }
+            Command::Drag(drag) => self.drag = drag,
+            Command::Copy => {
+                self.copied = self.selection()?.to_string();
+                self.to_clipboard = Some(self.copied.clone());
+            }
+            Command::Paste { text, at } => {
+                let text = text.unwrap_or_else(|| self.copied.clone());
+                let more = mr_core::Graph::parse(&text).map_err(|e| format!("what was copied is no graph text: {e}"))?;
+                if more == mr_core::Graph::default() {
+                    return Err("nothing was copied".into());
+                }
+                self.paste(&more, at)?;
+            }
+            Command::Duplicate => {
+                let part = self.selection()?;
+                self.paste(&part, None)?;
+            }
             Command::Cap(fps) => self.cap = rate(fps)?,
             Command::Want(fps) => self.want = rate(fps)?,
             Command::Fly { go, turn: [yaw, pitch] } => {

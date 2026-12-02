@@ -1,8 +1,8 @@
 //! Keys: the window's shortcuts, and flying from a tile that has the keyboard.
-use egui::{Key, KeyboardShortcut, Modifiers};
+use egui::{Event, Key, KeyboardShortcut, Modifiers};
 
 use crate::{
-    command::{Command, Which},
+    command::{Command, Pane, Which},
     editor::Editor,
 };
 
@@ -29,6 +29,19 @@ pub fn shortcuts(editor: &mut Editor, ctx: &egui::Context, flying: bool) {
     if !typing {
         if !flying && editor.shown().is_some_and(|o| !o.selected.is_empty()) && pressed(Modifiers::NONE, Key::Delete) {
             editor.push(Command::Delete);
+        }
+        if !flying && editor.panes.contains(&Pane::Graph) {
+            // The window gives copying and pasting as what they are, not as keys.
+            for e in ctx.input(|i| i.events.clone()) {
+                match e {
+                    Event::Copy if editor.shown().is_some_and(|o| !o.selected.is_empty()) => editor.push(Command::Copy),
+                    Event::Paste(text) => editor.push(Command::Paste { text: Some(text), at: None }),
+                    _ => {}
+                }
+            }
+            if pressed(Modifiers::COMMAND, Key::D) {
+                editor.push(Command::Duplicate);
+            }
         }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
             editor.push(Command::Redo);

@@ -1,0 +1,13 @@
+# A wire held over empty canvas, over a port that fits, over one that does not.
+open graphs/spine.graph
+wait compiled
+drag from cam.camera 420 420
+wait 10
+shot target/editor/g-drag.png
+drag edge walk.query prim.query into 900 130
+wait 10
+shot target/editor/g-drag-edge.png
+drag from cam.camera 794 289
+wait 10
+shot target/editor/g-drag-not.png
+quit

@@ -355,7 +355,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         } else if how != Some(Out::Callable) && port.stored.is_none() {
             Some(format!(
                 "mismatched types: a gate on an edge carrying {}, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form",
-                port.ty_name
+                crate::input::type_name(lib, &port)
             ))
         } else {
             settings.as_ref().err().cloned()

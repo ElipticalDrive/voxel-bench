@@ -671,6 +671,7 @@ impl Tap {
 /// its reader's program takes from another), over the nodes made again as they arrived
 /// ([`crate::compile::arrived_id`]); either may hold its type's empty value ([`Called::empties`]).
 fn closure(
+    lib: &Library,
     graph: &Graph,
     component: &dyn Fn(&NodeSpec) -> Option<Component>,
     at: &dyn Fn(&End) -> Option<usize>,
@@ -679,7 +680,7 @@ fn closure(
     f: usize,
 ) -> Result<Vec<Called>, String> {
     let mut called = vec![];
-    visit(graph, component, at, gates, arrives, (f, Made::Itself), &mut called, &mut HashMap::new(), &mut vec![])?;
+    visit(lib, graph, component, at, gates, arrives, (f, Made::Itself), &mut called, &mut HashMap::new(), &mut vec![])?;
     Ok(called)
 }
 
@@ -712,6 +713,7 @@ fn append(called: &mut Vec<Called>, read: &mut Vec<Option<End>>, made: Vec<Calle
 /// arrived); returns its place.
 #[allow(clippy::too_many_arguments)]
 fn visit(
+    lib: &Library,
     graph: &Graph,
     component: &dyn Fn(&NodeSpec) -> Option<Component>,
     at: &dyn Fn(&End) -> Option<usize>,
@@ -729,7 +731,7 @@ fn visit(
     if how != Made::Itself {
         // The nodes made again over what its program holds for it: the state it ended the
         // frame before with, or the state that arrived.
-        let made = closure(graph, component, at, gates, arrives, n)?;
+        let made = closure(lib, graph, component, at, gates, arrives, n)?;
         let first = match how {
             Made::Late => append(called, read, made, crate::compile::late_id),
             _ => append(called, read, made, crate::compile::arrived_id),
@@ -741,7 +743,7 @@ fn visit(
         // The nodes made again across the gate, over what crossed it.
         let into = graph.edges.iter().find(|e| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
         let source = at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
-        let made = closure(graph, component, at, gates, arrives, source)?;
+        let made = closure(lib, graph, component, at, gates, arrives, source)?;
         let first = append(called, read, made, |id| crate::gate::across(id, &spec.id));
         index.insert((n, how), first);
         return Ok(first);
@@ -771,7 +773,7 @@ fn visit(
                 if port.stored.is_none() {
                     return Err(format!(
                         "mismatched types: open functions handed between programs read {}, which has no stored form to hand beside their state ({}.{name})",
-                        port.ty_name, spec.id
+                        crate::input::type_name(lib, port), spec.id
                     ));
                 }
                 if !reads.iter().any(|r| r.0 == input) {
@@ -801,7 +803,7 @@ fn visit(
                 (false, true) => Made::Late,
                 _ => Made::Itself,
             };
-            let to = visit(graph, component, at, gates, arrives, (p, made), called, index, read)?;
+            let to = visit(lib, graph, component, at, gates, arrives, (p, made), called, index, read)?;
             if made != Made::Itself && !called[to].empties.contains(&port) {
                 called[to].empties.push(port);
             }
@@ -966,7 +968,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let refused = if out.ty != inp.ty {
             Some(format!(
                 "mismatched types: {} carries {}, {} takes {}",
-                e.from, out.ty_name, e.to, inp.ty_name
+                e.from, crate::input::type_name(lib, out), e.to, crate::input::type_name(lib, inp)
             ))
         } else if !inp.asynchronous {
             Some(format!(
@@ -974,7 +976,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 e.to
             ))
         } else {
-            crate::compile::carried_late(out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", e.from))
+            crate::compile::carried_late(lib, out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", e.from))
         };
         match (refused, waiting(e)) {
             (Some(reason), _) | (None, Err(reason)) => errors.push(invalid(shown, reason)),
@@ -1002,7 +1004,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         if t.4 == Some(Out::Callable) {
             let e = &graph.edges[t.0];
             let f = at(&e.from).expect("found above");
-            match closure(graph, &component, &at, gates, &arrives, f) {
+            match closure(lib, graph, &component, &at, gates, &arrives, f) {
                 Ok(c) => t.6 = Some(c),
                 Err(reason) => errors.push(invalid(format!("{} -> {}", e.from, e.to), reason)),
             }
@@ -1200,7 +1202,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let node = format!("observed {name}");
         let (gift, out, opened) = if c.functions.iter().any(|f| f.writes.contains(&Write::Output { port: o, how: Out::Callable })) {
             let f = at(&e.from).expect("its component found");
-            match closure(graph, &component, &at, gates, &arrives, f) {
+            match closure(lib, graph, &component, &at, gates, &arrives, f) {
                 Ok(called) => (Gift::Open(called.iter().map(|n| n.id.clone()).collect(), values(&called), empties(&called)), Out::Callable, Some(called)),
                 Err(reason) => {
                     errors.push(invalid(&shown, reason));

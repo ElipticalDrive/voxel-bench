@@ -662,7 +662,7 @@ fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
     let r: Vec<String> = Program::compile(&graph(text, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
     assert_eq!(
         r,
-        ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (alloc::vec::Vec<u32>) is not items emitted"]
+        ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (Vec<u32>) is not items emitted"]
     );
 }
 
@@ -675,7 +675,7 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
     let r = reasons("node s = seed\nnode x = step_bare_a\nedge s.out -> x.in\nedge x.a -> x.in iterated\noutput last = x.last\n");
     assert_eq!(
         r,
-        ["x.a -> x.in: mismatched types: an iterated edge needs the stored form of its items (the system counts, copies and joins them only through it), and x.a (alloc::vec::Vec<u32>) has none"]
+        ["x.a -> x.in: mismatched types: an iterated edge needs the stored form of its items (the system counts, copies and joins them only through it), and x.a (Vec<u32>) has none"]
     );
     // Items emitted in the rounds and read after them, by another node.
     let r = reasons(
@@ -683,7 +683,7 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
     );
     assert_eq!(
         r,
-        ["x.seen: mismatched types: read after the rounds of x.a -> x.in, its rounds' values are joined, and the system joins values only through their stored form, of which alloc::vec::Vec<u32> has none"]
+        ["x.seen: mismatched types: read after the rounds of x.a -> x.in, its rounds' values are joined, and the system joins values only through their stored form, of which Vec<u32> has none"]
     );
     // Not read after the rounds, the same node runs.
     let text = "node s = seed\nnode x = step_bare_seen\nedge s.out -> x.in\nedge x.a -> x.in iterated\noutput last = x.last\n";

@@ -3,7 +3,11 @@
 //! [`crate::script`]'s documentation.
 use mr_core::graph::{End, INPUT_PORT};
 
-use crate::doc::{Edit, EdgeId, Item, Timing};
+use crate::{
+    choose::Choice,
+    doc::{Edit, EdgeId, Item, Timing},
+    gesture::{Drag, Held, Loose},
+};
 
 /// An open graph.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +39,43 @@ pub enum Camera {
     At { at: [f32; 2], zoom: f32 },
     /// An item in its middle (`None`: the whole graph's middle).
     On { item: Option<Item>, zoom: f32 },
+}
+
+/// What a menu is of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Of {
+    /// The canvas, at a place.
+    Background([f32; 2]),
+    Item(Item),
+    /// A node's port.
+    Port { end: End, output: bool },
+}
+
+/// A picker or a menu open.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asked {
+    Pick(Choice),
+    Menu(Of),
+}
+
+/// A picker or a menu to be opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub asked: Asked,
+    /// Where on the canvas; `None`: at what it is of.
+    pub at: Option<[f32; 2]>,
+    /// What a picker's filter starts as.
+    pub filter: String,
+}
+
+impl Ask {
+    pub fn pick(choice: Choice, at: Option<[f32; 2]>) -> Ask {
+        Ask { asked: Asked::Pick(choice), at, filter: String::new() }
+    }
+
+    pub fn menu(of: Of, at: Option<[f32; 2]>) -> Ask {
+        Ask { asked: Asked::Menu(of), at, filter: String::new() }
+    }
 }
 
 impl Pane {
@@ -89,6 +130,24 @@ pub enum Command {
     Tidy,
     /// What of the graph the canvas shows.
     Look(Camera),
+    /// Opens a picker or a menu.
+    Ask(Ask),
+    /// Closes the one open.
+    Dismiss,
+    /// Picks an entry of the open picker, by its key.
+    Choose(String),
+    /// Binds an output to an input, in place of what is bound there ([`crate::gesture::connect`]).
+    Connect(EdgeId),
+    /// Takes an edge to other ends, in place of what is bound there.
+    Rewire { edge: EdgeId, to: EdgeId },
+    /// A wire is dragged, or none is.
+    Drag(Option<Drag>),
+    /// Keeps what is selected, to be pasted.
+    Copy,
+    /// Pastes what was copied last, or the graph text given; a single node at a place.
+    Paste { text: Option<String>, at: Option<[f32; 2]> },
+    /// Another of what is selected, beside it.
+    Duplicate,
     /// Closes the editor, asking first if a graph has unsaved edits.
     Quit,
     /// Closes the editor, unsaved edits dropped.
@@ -254,10 +313,62 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["rename-output", n, to] => Edit::RenameOutput { name: s(n), to: s(to) },
         ["output-from", n, from] => Edit::SetOutputFrom { name: s(n), from: end(from)? },
         ["output-knob", n, knob, v] => Edit::SetOutputKnob { name: s(n), knob: s(knob), value: number(v)? },
+        ["insert", ..] => Edit::Insert(Box::new(mr_core::Graph::parse(&lines(rest))?)),
         ["describe", ..] => Edit::Describe(lines(rest)),
         ["replace", ..] => Edit::Replace(lines(rest)),
         _ => return Ok(None),
     }))
+}
+
+fn place(x: &str, y: &str) -> Result<[f32; 2], String> {
+    Ok([given(x)? as f32, given(y)? as f32])
+}
+
+fn loose(words: &[&str]) -> Result<Loose, String> {
+    match words {
+        ["from", e] => Ok(Loose::From(end(e)?)),
+        ["into", e] => Ok(Loose::Into(end(e)?)),
+        _ => Err(format!("`{}` is not from A.out or into B.in", words.join(" "))),
+    }
+}
+
+/// A picker to be opened: what is chosen, then `filter` and what it starts as.
+fn ask(words: &[&str]) -> Result<Ask, String> {
+    let at = words.iter().position(|w| *w == "filter").unwrap_or(words.len());
+    let filter = words.get(at + 1..).map_or(String::new(), |f| f.join(" "));
+    let s = |w: &&str| w.to_string();
+    let choice = match &words[..at] {
+        ["node", x, y] => Choice::Node { at: place(x, y)?, wire: None },
+        ["node", x, y, w @ ..] => Choice::Node { at: place(x, y)?, wire: Some(loose(w)?) },
+        ["component", id] => Choice::Component { id: s(id) },
+        ["input", x, y] => Choice::Input { at: place(x, y)? },
+        ["input-type", n] => Choice::InputType { name: s(n) },
+        ["output", x, y] => Choice::Output { at: place(x, y)? },
+        ["output-from", n] => Choice::OutputFrom { name: s(n) },
+        ["kernel", id] => Choice::Kernel { id: s(id) },
+        ["api", id] => Choice::Api { id: s(id) },
+        ["on", id] => Choice::Devices { id: s(id) },
+        ["devices", n] => Choice::KernelDevices { name: s(n) },
+        ["new-kernel", n] => Choice::NewKernel { name: s(n) },
+        ["file"] => Choice::File { beside: false },
+        ["file-beside"] => Choice::File { beside: true },
+        w => return Err(format!("nothing to choose: `{}`", w.join(" "))),
+    };
+    let at = match choice {
+        Choice::Node { at, .. } | Choice::Input { at } | Choice::Output { at } => Some(at),
+        _ => None,
+    };
+    Ok(Ask { filter, ..Ask::pick(choice, at) })
+}
+
+fn drag(words: &[&str]) -> Result<Drag, String> {
+    let (held, x, y) = match words {
+        ["edge", a, b, which @ ("from" | "into"), x, y] => (Held::Edge { edge: edge(a, b)?, target: *which == "into" }, x, y),
+        ["output", n, x, y] => (Held::Shown { output: n.to_string() }, x, y),
+        [w @ .., x, y] => (Held::New(loose(w)?), x, y),
+        _ => return Err(format!("`{}` is no wire dragged to X Y", words.join(" "))),
+    };
+    Ok(Drag { held, to: place(x, y)? })
 }
 
 impl Command {
@@ -298,6 +409,21 @@ impl Command {
             ["look", x, y, z] => Command::Look(Camera::At { at: [given(x)? as f32, given(y)? as f32], zoom: zoom(z)? }),
             ["zoom", z] => Command::Look(Camera::On { item: None, zoom: zoom(z)? }),
             ["zoom", z, w @ ..] => Command::Look(Camera::On { item: Some(item(w)?), zoom: zoom(z)? }),
+            ["ask", w @ ..] => Command::Ask(ask(w)?),
+            ["menu", "out", e] => Command::Ask(Ask::menu(Of::Port { end: end(e)?, output: true }, None)),
+            ["menu", "in", e] => Command::Ask(Ask::menu(Of::Port { end: end(e)?, output: false }, None)),
+            ["menu", "background", x, y] => Command::Ask(Ask::menu(Of::Background(place(x, y)?), Some(place(x, y)?))),
+            ["menu", w @ ..] => Command::Ask(Ask::menu(Of::Item(item(w)?), None)),
+            ["dismiss"] => Command::Dismiss,
+            ["choose", _, ..] => Command::Choose(rest.into()),
+            ["connect", a, b] => Command::Connect(edge(a, b)?),
+            ["rewire", a, b, c, d] => Command::Rewire { edge: edge(a, b)?, to: edge(c, d)? },
+            ["drag", "-"] => Command::Drag(None),
+            ["drag", w @ ..] => Command::Drag(Some(drag(w)?)),
+            ["copy"] => Command::Copy,
+            ["paste"] => Command::Paste { text: None, at: None },
+            ["paste", x, y] => Command::Paste { text: None, at: Some(place(x, y)?) },
+            ["duplicate"] => Command::Duplicate,
             ["cap", v] => Command::Cap(number(v)?),
             ["want", v] => Command::Want(number(v)?),
             ["fly", w @ ..] if w.len() == 5 => {

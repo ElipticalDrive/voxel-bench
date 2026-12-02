@@ -195,7 +195,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
                 format!(
                     "reads the part(s) {} of {}, which `{}` does not give on demand (no component gives it)",
                     names(port, r & !has).join(", "),
-                    port.ty_name,
+                    crate::input::type_name(lib, port),
                     e.from.node
                 ),
             ));

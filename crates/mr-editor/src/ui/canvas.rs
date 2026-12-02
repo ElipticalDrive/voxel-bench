@@ -1,18 +1,18 @@
 //! The shown graph's canvas: its nodes and wires, where they can be read, what is wrong with
 //! them, selected and moved.
-use std::collections::HashMap;
-
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Key, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
-use mr_core::EdgeHow;
+use mr_core::{EdgeHow, graph::End};
 
 use super::{ORANGE, RED, colour, dot, knobs};
 use crate::{
-    command::{Camera, Command, Which},
+    choose::Choice,
+    command::{Ask, Asked, Camera, Command, Of, Which},
     describe,
-    doc::{Edit, Item, Timing},
+    doc::{EdgeId, Edit, Item, Timing},
     editor::Editor,
+    gesture::{self, Drag, Held, Loose, Target},
     layout::Way,
-    scene::{BODY, CHIP, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
+    scene::{BODY, CHIP, Chip, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
     session::State,
 };
 
@@ -54,12 +54,38 @@ pub struct Canvas {
     from: Option<Pos2>,
     /// The node being renamed, and what is typed.
     renaming: Option<(Item, String)>,
-    /// A kernel's devices being typed; a new kernel's name and devices.
-    devices: HashMap<String, String>,
+    /// A kernel's name being typed; a new one's.
     kernel: (String, String),
+    new_kernel: String,
+    /// The wire the pointer drags.
+    held: Option<Held>,
+    /// The ports drawn, with where.
+    ports: Vec<PortAt>,
+    /// Where it was drawn last.
+    last: Option<Frame>,
+    /// Where the open picker or menu is.
+    asked: Option<Pos2>,
+}
+
+/// A port drawn: what a wire dropped on it is dropped on.
+struct PortAt {
+    target: Target,
+    at: Pos2,
+    /// Where it is dropped on.
+    rect: Rect,
+}
+
+/// What a wire dragged does to the ports.
+#[derive(Clone, Copy, PartialEq)]
+enum Lit {
+    /// None is dragged.
+    No,
+    Fits,
+    Not,
 }
 
 /// Where the canvas is drawn.
+#[derive(Clone, Copy)]
 struct Frame {
     rect: Rect,
     at: Pos2,
@@ -210,7 +236,33 @@ fn wire_tip(ui: &mut Ui, line: &Line) {
     });
 }
 
+/// What of the editor the canvas draws.
+struct Drawn<'a> {
+    selected: &'a [Item],
+    camera: &'a Camera,
+    drag: Option<&'a Drag>,
+    /// Whether the wire dragged fits; `None`: none is.
+    fits: &'a dyn Fn(&Target) -> Option<Result<(), String>>,
+    /// What the open menu or picker is of, where that is where it is drawn.
+    menu: Option<&'a Of>,
+}
+
 impl Canvas {
+    /// Where the open picker or menu is, if at something drawn here.
+    pub fn asked(&self, editor: &Editor) -> Option<Pos2> {
+        let at = editor.asked.as_ref()?.1.at;
+        match (at, self.last) {
+            (Some(at), Some(frame)) => Some(frame.screen(at)),
+            _ => self.asked,
+        }
+    }
+
+    /// A node's id is to be typed where it is drawn.
+    pub fn rename_item(&mut self, item: Item) {
+        let (Item::Node(n) | Item::Input(n) | Item::Output(n)) = &item else { return };
+        self.renaming = Some((item.clone(), n.clone()));
+    }
+
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut Ui) {
         let Some(open) = editor.shown() else {
             ui.centered_and_justified(|ui| ui.label("No graph is open: 📂 Open"));
@@ -231,12 +283,26 @@ impl Canvas {
         let mut measure = |text: &str, size: f32, width: f32| painter.layout(text.into(), FontId::proportional(size), TEXT, width).size().into();
         let scene = Scene::of(&shown, &mut measure);
         let (state, selected, camera, id) = (session.state(), open.selected.clone(), open.camera.clone(), open.id);
+        let drag = editor.drag.clone();
+        let menu = match &editor.asked {
+            Some((_, Ask { asked: Asked::Menu(of), at: None, .. })) => Some(of.clone()),
+            Some((_, Ask { asked: Asked::Pick(choice), at: None, .. })) => match choice {
+                Choice::Component { id } | Choice::Kernel { id } | Choice::Api { id } | Choice::Devices { id } => Some(Of::Item(Item::Node(id.clone()))),
+                Choice::InputType { name } => Some(Of::Item(Item::Input(name.clone()))),
+                Choice::OutputFrom { name } => Some(Of::Item(Item::Output(name.clone()))),
+                _ => None,
+            },
+            _ => None,
+        };
+        let fits = |t: &Target| drag.as_ref().map(|d| gesture::fits(&editor.library, graph, &d.held, t));
         let mut done = Done::default();
         self.state(ui, &state, &scene, &mut done);
-        self.kernels(ui, id, &scene, &mut done);
+        self.kernels(ui, &scene, &mut done);
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
-        ui.push_id(("canvas", id), |ui| self.graph(ui, rect, &scene, &selected, &camera, &mut done));
+        self.asked = None;
+        ui.push_id(("canvas", id), |ui| self.graph(ui, rect, &scene, &Drawn { selected: &selected, camera: &camera, drag: drag.as_ref(), fits: &fits, menu: menu.as_ref() }, &mut done));
+        self.wire(ui, &editor.library, graph, &scene, drag.as_ref(), &mut done);
         done.0.into_iter().for_each(|c| editor.push(c));
     }
 
@@ -267,43 +333,60 @@ impl Canvas {
         }
     }
 
-    /// The kernels, each with its colour and its devices.
-    fn kernels(&mut self, ui: &mut Ui, graph: u64, scene: &Scene, done: &mut Done) {
+    /// The kernels, each with its colour and its devices: the default one first.
+    fn kernels(&mut self, ui: &mut Ui, scene: &Scene, done: &mut Done) {
+        // A picker opened from the strip is under what opened it.
+        let last = self.last;
+        let under = |r: &egui::Response| last.map(|f| f.world(r.rect.left_bottom()).into());
         ui.horizontal_wrapped(|ui| {
             ui.add_space(4.0);
+            let why = "A node of no kernel of its own is in the default kernel. It lives on the host's device, the one the system itself runs on: the graph does not say it and cannot change it.";
+            let host = scene.host.as_deref().unwrap_or("none: no API of the library reaches the host");
+            ui.label(RichText::new(format!("default kernel = {host}")).color(knobs::DIM)).on_hover_text(why);
+            ui.add_space(8.0);
             for (name, on, reasons) in &scene.kernels {
                 let (chip, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                 ui.painter().rect_filled(chip, 2.0, kernel_colour(name));
-                ui.label(format!("kernel {name} ="));
-                let key = format!("{graph} {name}");
-                let now = on.join(",");
-                let field = Id::new(("devices", &key));
-                // Kept while it is typed in.
-                let mut typed = self.devices.remove(&key).unwrap_or_else(|| now.clone());
-                let wrong = (!reasons.is_empty()).then_some(RED);
-                let r = ui.add(TextEdit::singleline(&mut typed).id(field).desired_width(64.0).text_color_opt(wrong)).on_hover_text("the devices driving it, between commas");
-                if r.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape)) && typed != now {
-                    let devices = typed.split(',').map(|d| d.trim().to_string()).collect();
-                    done.edit(Edit::SetKernelDevices { name: name.clone(), devices });
-                } else if r.has_focus() {
-                    self.devices.insert(key, typed);
+                ui.menu_button(format!("kernel {name}"), |ui| {
+                    if self.kernel.0 != *name {
+                        self.kernel = (name.clone(), name.clone());
+                    }
+                    ui.horizontal(|ui| {
+                        ui.weak("name");
+                        let field = ui.add(TextEdit::singleline(&mut self.kernel.1).desired_width(110.0));
+                        let to = self.kernel.1.trim().to_string();
+                        if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !to.is_empty() {
+                            if to != *name {
+                                done.edit(Edit::RenameKernel { name: name.clone(), to });
+                            }
+                            ui.close();
+                        }
+                    });
+                    if ui.button("remove").on_hover_text("a node in it stays in it, and says so").clicked() {
+                        done.edit(Edit::RemoveKernel { name: name.clone() });
+                        ui.close();
+                    }
+                });
+                let wrong = if reasons.is_empty() { knobs::BRIGHT } else { RED };
+                let devices = ui.button(RichText::new(format!("= {}", on.join(","))).color(wrong)).on_hover_text("the devices driving it");
+                if devices.clicked() {
+                    done.0.push(Command::Ask(Ask::pick(Choice::KernelDevices { name: name.clone() }, under(&devices))));
                 }
                 reasons.iter().for_each(|r| {
                     ui.label(RichText::new(r).color(RED));
                 });
                 ui.add_space(8.0);
             }
-            ui.menu_button("+ kernel", |ui| {
-                ui.add(TextEdit::singleline(&mut self.kernel.0).hint_text("name").desired_width(120.0));
-                ui.add(TextEdit::singleline(&mut self.kernel.1).hint_text("devices, between commas").desired_width(160.0));
-                let filled = !self.kernel.0.is_empty() && !self.kernel.1.is_empty();
-                let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                if filled && (ui.button("Add").clicked() || enter) {
-                    let (name, on) = std::mem::take(&mut self.kernel);
-                    done.edit(Edit::AddKernel { name, devices: on.split(',').map(|d| d.trim().to_string()).collect() });
-                    ui.close();
-                }
+            let button = ui.menu_button("+ kernel", |ui| {
+                let field = ui.add(TextEdit::singleline(&mut self.new_kernel).hint_text("name").desired_width(120.0));
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let named = !self.new_kernel.trim().is_empty();
+                (named && (ui.button("its device ⏵").clicked() || enter)).then(|| ui.close()).is_some()
             });
+            if button.inner == Some(true) {
+                let name = std::mem::take(&mut self.new_kernel).trim().to_string();
+                done.0.push(Command::Ask(Ask::pick(Choice::NewKernel { name }, under(&button.response))));
+            }
         });
         ui.add_space(2.0);
     }
@@ -324,9 +407,12 @@ impl Canvas {
         Frame { rect, at, zoom }
     }
 
-    fn graph(&mut self, ui: &mut Ui, rect: Rect, scene: &Scene, selected: &[Item], camera: &Camera, done: &mut Done) {
-        let frame = self.frame(rect, scene, camera);
+    fn graph(&mut self, ui: &mut Ui, rect: Rect, scene: &Scene, drawn: &Drawn, done: &mut Done) {
+        let selected = drawn.selected;
+        let frame = self.frame(rect, scene, drawn.camera);
+        self.last = Some(frame);
         self.selected = selected.to_vec();
+        self.ports = port_places(scene, &frame);
         let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
         let ui = &mut ui;
         ui.set_clip_rect(rect.intersect(ui.clip_rect()));
@@ -342,16 +428,32 @@ impl Canvas {
             all.filter(|d| d.0 < 6.0).min_by(|a, b| a.0.total_cmp(&b.0)).map(|d| d.1)
         });
         self.background(ui, &back, &frame, scene, near, &boxes, done);
+        self.asked = drawn.menu.and_then(|of| match of {
+            Of::Background(at) => Some(frame.screen(*at)),
+            Of::Item(item) => {
+                let wire = scene.lines.iter().position(|l| l.item == *item && matches!(item, Item::Edge(_)));
+                let node = || scene.nodes.iter().position(|n| n.item == *item).map(|n| boxes[n].left_bottom());
+                wire.map(|w| along(&paths[w], 0.5)).or_else(node)
+            }
+            Of::Port { end, output } => scene.place(end, *output).map(|p| frame.screen(p)),
+        });
+        // The edge whose end is dragged is drawn where it was, dim.
+        let moved = drawn.drag.map(|d| match &d.held {
+            Held::Edge { edge, .. } => Item::Edge(edge.clone()),
+            Held::Shown { output } => Item::Output(output.clone()),
+            Held::New(_) => Item::Node(String::new()),
+        });
 
         for (i, line) in scene.lines.iter().enumerate() {
             let picked = selected.contains(&line.item);
             // Where a node is selected, its wires stand out.
             let of_picked = [line.ends.0, line.ends.1].iter().any(|n| selected.contains(&scene.nodes[*n].item));
-            wire(ui, line, &paths[i], &frame, picked, near == Some(i) || of_picked);
+            let dim = moved.as_ref() == Some(&line.item);
+            wire(ui, line, &paths[i], &frame, picked, near == Some(i) || of_picked, dim);
         }
         self.badges(ui, scene, &paths, &boxes, &frame);
         for (node, r) in scene.nodes.iter().zip(&boxes) {
-            self.node(ui, node, *r, &frame, selected.contains(&node.item), scene, done);
+            self.node(ui, node, *r, &frame, drawn, scene, done);
         }
         if let Some(i) = near
             && !back.dragged()
@@ -382,10 +484,42 @@ impl Canvas {
                 done.0.push(Command::Look(Camera::At { at: at.into(), zoom }));
             }
         }
-        if back.drag_started() && shift {
+        let hand = |done: &mut Done, p: Pos2| {
+            let at: [f32; 2] = frame.world(p).into();
+            let of = match near {
+                Some(i) => Of::Item(scene.lines[i].item.clone()),
+                None => Of::Background(at),
+            };
+            done.0.push(Command::Ask(Ask::menu(of, Some(at))));
+        };
+        if back.secondary_clicked()
+            && let Some(p) = back.interact_pointer_pos()
+        {
+            if let Some(i) = near {
+                done.0.push(Command::Pick { items: vec![scene.lines[i].item.clone()], add: false });
+            }
+            hand(done, p);
+        }
+        // A wire dragged by its nearer end.
+        if back.drag_started_by(PointerButton::Primary)
+            && !shift
+            && let Some(p) = ui.input(|i| i.pointer.press_origin())
+            && !boxes.iter().any(|b| b.contains(p))
+        {
+            let all = scene.lines.iter().map(|l| (distance(&path(l, frame), p), l));
+            if let Some((_, l)) = all.filter(|d| d.0 < 6.0).min_by(|a, b| a.0.total_cmp(&b.0)) {
+                let target = p.distance(frame.screen(l.end)) < p.distance(frame.screen(l.start));
+                self.held = match &l.item {
+                    Item::Edge(edge) => Some(Held::Edge { edge: edge.clone(), target }),
+                    Item::Output(name) => Some(Held::Shown { output: name.clone() }),
+                    _ => None,
+                };
+            }
+        }
+        if back.drag_started_by(PointerButton::Primary) && shift {
             self.from = ui.input(|i| i.pointer.press_origin());
         }
-        if back.dragged() && self.from.is_none() && back.drag_delta() != Vec2::ZERO {
+        if back.dragged() && self.from.is_none() && self.held.is_none() && back.drag_delta() != Vec2::ZERO {
             let at = frame.at - back.drag_delta() / frame.zoom;
             done.0.push(Command::Look(Camera::At { at: at.into(), zoom: frame.zoom }));
         }
@@ -476,7 +610,8 @@ impl Canvas {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn node(&mut self, ui: &mut Ui, node: &Node, r: Rect, frame: &Frame, picked: bool, scene: &Scene, done: &mut Done) {
+    fn node(&mut self, ui: &mut Ui, node: &Node, r: Rect, frame: &Frame, drawn: &Drawn, scene: &Scene, done: &mut Done) {
+        let picked = drawn.selected.contains(&node.item);
         if !r.expand(40.0).intersects(frame.rect) {
             return;
         }
@@ -487,6 +622,13 @@ impl Canvas {
         let shift = ui.input(|i| i.modifiers.shift);
         if whole.clicked() || whole.drag_started() && !picked {
             done.0.push(Command::Pick { items: vec![node.item.clone()], add: shift && whole.clicked() });
+        }
+        if whole.secondary_clicked() {
+            if !picked {
+                done.0.push(Command::Pick { items: vec![node.item.clone()], add: false });
+            }
+            let at = whole.interact_pointer_pos().map(|p| frame.world(p).into());
+            done.0.push(Command::Ask(Ask::menu(Of::Item(node.item.clone()), at)));
         }
         if whole.dragged_by(PointerButton::Primary) && whole.drag_delta() != Vec2::ZERO {
             let by = whole.drag_delta() / z;
@@ -534,13 +676,20 @@ impl Canvas {
             painter.rect_stroke(r.expand(2.5), corners, Stroke::new(1.5, PICKED.gamma_multiply(0.7)), StrokeKind::Outside);
         }
         if readable {
-            self.inside(ui, node, r, frame, id, done);
+            self.inside(ui, node, r, frame, (id, drawn), done);
         } else {
             collapsed(ui, node, r, frame);
         }
         for (ports, x, input) in [(&node.inputs, r.min.x, true), (&node.outputs, r.max.x, false)] {
             for p in ports {
-                port(ui, p, Pos2::new(x, r.min.y + p.y * z), z, input, readable, r, id);
+                let target = target(&node.item, &p.about.name, input);
+                let lit = match (drawn.fits)(&target) {
+                    None => Lit::No,
+                    Some(Ok(())) => Lit::Fits,
+                    Some(Err(_)) => Lit::Not,
+                };
+                let at = Pos2::new(x, r.min.y + p.y * z);
+                self.port(ui, p, at, frame, (input, readable, lit), r, id, (&target, scene), done);
             }
         }
         whole.on_hover_ui(|ui| {
@@ -551,6 +700,171 @@ impl Canvas {
             }
         });
         self.rename(ui, node, r, frame, done);
+    }
+
+    /// A port's dot: a wire is dragged from it.
+    #[allow(clippy::too_many_arguments)]
+    fn port(&mut self, ui: &mut Ui, p: &crate::scene::Port, at: Pos2, frame: &Frame, (input, readable, lit): (bool, bool, Lit), r: Rect, id: Id, (target, scene): (&Target, &Scene), done: &mut Done) {
+        let z = frame.zoom;
+        let size = (4.5 * z).max(2.0);
+        let dim = |c: Color32| if lit == Lit::Not { c.gamma_multiply(0.3) } else { c };
+        let colour = dim(type_colour(p.about.ty.as_deref()));
+        let ring = match p.lack {
+            _ if !p.about.declared => Some(RED),
+            Lack::Nothing => None,
+            Lack::Needed => Some(RED),
+            Lack::Optional => Some(Color32::from_gray(130)),
+            Lack::OneOf => Some(ORANGE),
+        };
+        if lit == Lit::Fits {
+            ui.painter().circle(at, size + 4.0 * z.max(0.7), type_colour(p.about.ty.as_deref()).gamma_multiply(0.35), Stroke::new((1.8 * z).max(1.0), PICKED));
+        }
+        match ring {
+            Some(c) => {
+                ui.painter().circle(at, size, BACK, Stroke::new((1.8 * z).max(1.0), dim(c)));
+            }
+            None => {
+                ui.painter().circle(at, size, colour, Stroke::new(1.0, BACK));
+            }
+        }
+        let dragged = ui.interact(Rect::from_center_size(at, Vec2::splat((20.0 * z).max(10.0))), id.with(("dot", input, &p.about.name)), Sense::click_and_drag());
+        if dragged.hovered() && lit == Lit::No {
+            ui.painter().circle_stroke(at, size + 2.0, Stroke::new(1.5, PICKED));
+        }
+        if dragged.drag_started_by(PointerButton::Primary) {
+            self.held = match target {
+                Target::Out(end) => Some(Held::New(Loose::From(end.clone()))),
+                // A bound input's wire is picked up by its end.
+                Target::In(end) => {
+                    let edges = scene.lines.iter().filter_map(|l| match &l.item {
+                        Item::Edge(e) if e.to == *end => Some((l.timing == Timing::Iterated, e)),
+                        _ => None,
+                    });
+                    let first = edges.min_by_key(|e| e.0).map(|e| Held::Edge { edge: e.1.clone(), target: true });
+                    Some(first.unwrap_or(Held::New(Loose::Into(end.clone()))))
+                }
+                Target::Shown(output) => Some(Held::Shown { output: output.clone() }),
+            };
+        }
+        let mut asked = dragged.secondary_clicked();
+        if !readable || p.about.name.is_empty() {
+            dragged.on_hover_ui(|ui| port_tip(ui, &p.about));
+        } else {
+            let row = match input {
+                true => Rect::from_min_max(at - Vec2::new(size, 7.0 * z), Pos2::new(r.center().x, at.y + 7.0 * z)),
+                false => Rect::from_min_max(Pos2::new(r.center().x, at.y - 7.0 * z), at + Vec2::new(size, 7.0 * z)),
+            };
+            let named = ui.interact(row, id.with((input, &p.about.name)), Sense::hover());
+            asked |= named.contains_pointer() && ui.input(|i| i.pointer.secondary_clicked());
+            named.on_hover_ui(|ui| port_tip(ui, &p.about));
+        }
+        let of = match target {
+            Target::Out(end) => Some(Of::Port { end: end.clone(), output: true }),
+            Target::In(end) => Some(Of::Port { end: end.clone(), output: false }),
+            // An input node's menu is its own; its port's is an output's.
+            Target::Shown(_) => None,
+        };
+        if let Some(of) = of.filter(|_| asked) {
+            done.0.push(Command::Ask(Ask::menu(of, Some(frame.world(at).into()))));
+        }
+    }
+
+    /// The wire dragged: drawn to where it is, dropped where the pointer lets go.
+    fn wire(&mut self, ui: &mut Ui, library: &describe::Described, graph: &mr_core::Graph, scene: &Scene, drag: Option<&Drag>, done: &mut Done) {
+        let Some(frame) = self.last else { return };
+        if let Some(held) = self.held.clone() {
+            let (at, released, escape) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_released(), i.key_pressed(Key::Escape)));
+            let lost = !ui.input(|i| i.pointer.primary_down());
+            let Some(at) = at else { return };
+            if released || lost || escape {
+                self.held = None;
+                done.0.push(Command::Drag(None));
+                if released && !escape && frame.rect.contains(at) {
+                    self.drop_wire(library, graph, scene, &frame, &held, at, done);
+                }
+            } else {
+                done.0.push(Command::Drag(Some(Drag { held, to: frame.world(at).into() })));
+            }
+            ui.ctx().request_repaint();
+        }
+        let Some(Drag { held, to }) = drag else { return };
+        let to = frame.screen(*to);
+        let painter = ui.painter_at(frame.rect);
+        let shown = |output: &String| graph.outputs.iter().find(|o| o.0 == *output);
+        // From the end that stays; where it carries, to the right.
+        let (end, output) = match held {
+            Held::New(Loose::From(end)) => (end.clone(), true),
+            Held::New(Loose::Into(end)) => (end.clone(), false),
+            Held::Edge { edge, target: true } => (edge.from.clone(), true),
+            Held::Edge { edge, target: false } => (edge.to.clone(), false),
+            Held::Shown { output } => match shown(output) {
+                Some(o) => (o.1.clone(), false),
+                None => return,
+            },
+        };
+        let from = match held {
+            Held::Shown { output } => scene.nodes.iter().find(|n| n.item == Item::Output(output.clone())).map(|n| [n.at[0], n.at[1] + n.inputs[0].y]),
+            _ => scene.place(&end, output),
+        };
+        let Some(from) = from.map(|p| frame.screen(p)) else { return };
+        let carried = match held {
+            Held::Shown { .. } => library.carried(graph, &end, true),
+            _ => library.carried(graph, &end, output),
+        };
+        let colour = type_colour(carried.as_deref());
+        let way = if output { 1.0 } else { -1.0 };
+        let reach = Vec2::new(way * ((to.x - from.x).abs() * 0.5).max(30.0 * frame.zoom), 0.0);
+        let bezier = CubicBezierShape::from_points_stroke([from, from + reach, to - reach, to], false, Color32::TRANSPARENT, Stroke::new(2.5 * frame.zoom.clamp(0.6, 1.6), colour));
+        painter.add(bezier);
+        painter.circle_filled(to, 4.0, colour);
+        let said = match self.under(to) {
+            Some(p) => gesture::fits(library, graph, held, &p.target).err().map(|no| (no, RED)),
+            None if scene.nodes.iter().any(|n| frame.rect(n.at, n.size).contains(to)) => None,
+            None => Some((
+                match held {
+                    Held::New(Loose::From(_)) => "a new node taking it".to_string(),
+                    Held::New(Loose::Into(_)) => "a new node giving it".into(),
+                    Held::Edge { .. } => "unbind".into(),
+                    Held::Shown { .. } => "an output node always shows something: remove it by Delete".into(),
+                },
+                WEAK,
+            )),
+        };
+        if let Some((text, colour)) = said {
+            let g = painter.layout(text, FontId::proportional(13.0), colour, 300.0);
+            // Beside the pointer, inside the canvas.
+            let size = g.size() + Vec2::new(10.0, 6.0);
+            let right = Rect::from_min_size(to + Vec2::new(16.0, 8.0), size);
+            let at = if right.max.x <= frame.rect.max.x { right } else { Rect::from_min_size(to + Vec2::new(-16.0 - size.x, 8.0), size) };
+            painter.rect(at, 4.0, Color32::from_black_alpha(230), Stroke::new(1.0, colour.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.galley(at.min + Vec2::new(5.0, 3.0), g, colour);
+        }
+    }
+
+    /// The port a wire at `p` is dropped on: that whose dot is nearest.
+    fn under(&self, p: Pos2) -> Option<&PortAt> {
+        self.ports.iter().filter(|t| t.rect.contains(p)).min_by(|a, b| a.at.distance(p).total_cmp(&b.at.distance(p)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drop_wire(&self, library: &describe::Described, graph: &mr_core::Graph, scene: &Scene, frame: &Frame, held: &Held, p: Pos2, done: &mut Done) {
+        if let Some(port) = self.under(p) {
+            if gesture::fits(library, graph, held, &port.target).is_ok()
+                && let Some(e) = gesture::dropped(graph, held, &port.target)
+            {
+                done.edit(e);
+            }
+            return;
+        }
+        if scene.nodes.iter().any(|n| frame.rect(n.at, n.size).contains(p)) {
+            return;
+        }
+        let at: [f32; 2] = frame.world(p).into();
+        match held {
+            Held::New(loose) => done.0.push(Command::Ask(Ask::pick(Choice::Node { at, wire: Some(loose.clone()) }, Some(at)))),
+            Held::Edge { edge, .. } => done.edit(Edit::Unbind(edge.clone())),
+            Held::Shown { .. } => {}
+        }
     }
 
     /// Whether `n` is selected together with the node dragged (the selection as it was drawn).
@@ -585,7 +899,7 @@ impl Canvas {
     }
 
     /// A node's texts and rows.
-    fn inside(&mut self, ui: &mut Ui, node: &Node, r: Rect, frame: &Frame, id: Id, done: &mut Done) {
+    fn inside(&mut self, ui: &mut Ui, node: &Node, r: Rect, frame: &Frame, (id, drawn): (Id, &Drawn), done: &mut Done) {
         let z = frame.zoom;
         let painter = ui.painter_at(r.expand(1.0));
         let at = |x: f32, y: f32| r.min + Vec2::new(x, y) * z;
@@ -596,17 +910,43 @@ impl Canvas {
         }
         painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE), Color32::WHITE);
         let below = if node.known { WEAK } else { RED };
-        painter.text(at(PAD, 27.0), Align2::LEFT_CENTER, &node.subtitle, frame.font(BODY), below);
+        let words = painter.layout_no_wrap(node.subtitle.clone(), frame.font(BODY), below);
+        let row = Rect::from_min_size(at(PAD, 27.0) - Vec2::new(0.0, words.size().y / 2.0), words.size());
+        let choice = match &node.item {
+            Item::Node(n) => Choice::Component { id: n.clone() },
+            Item::Input(n) => Choice::InputType { name: n.clone() },
+            Item::Output(n) | Item::Edge(EdgeId { to: End { node: n, .. }, .. }) => Choice::OutputFrom { name: n.clone() },
+        };
+        let change = ui.interact(row, id.with("component"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if change.hovered() {
+            painter.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, below));
+        }
+        painter.galley(row.min, words, below);
+        if change.clicked() {
+            done.0.push(Command::Ask(Ask::pick(choice, Some(frame.world(row.left_bottom()).into()))));
+        }
         // The chips, from the right.
         let mut right = r.max.x - (PAD - 3.0) * z;
-        let chips = node.kernel.iter().map(|k| (k, kernel_colour(k))).chain(node.chips.iter().map(|c| (c, WEAK)));
-        for (text, colour) in chips.collect::<Vec<_>>().into_iter().rev() {
+        let kernel = node.kernel.iter().map(|k| (None, k, kernel_colour(k)));
+        let chips = kernel.chain(node.chips.iter().map(|(c, text)| (Some(*c), text, WEAK)));
+        for (what, text, colour) in chips.collect::<Vec<_>>().into_iter().rev() {
             let g = painter.layout_no_wrap(text.clone(), frame.font(CHIP), colour);
             let size = g.size() + Vec2::new(8.0, 2.0) * z;
             let chip = Rect::from_min_size(Pos2::new(right - size.x, r.min.y + 12.5 * z - size.y / 2.0), size);
             painter.rect(chip, 3.0 * z, Color32::from_black_alpha(110), Stroke::new(1.0, colour), StrokeKind::Inside);
             painter.galley(chip.min + Vec2::new(4.0, 1.0) * z, g, colour);
             right = chip.min.x - 4.0 * z;
+            let Item::Node(n) = &node.item else { continue };
+            let choice = match what {
+                None => Choice::Kernel { id: n.clone() },
+                Some(Chip::Api) => Choice::Api { id: n.clone() },
+                Some(Chip::Devices) => Choice::Devices { id: n.clone() },
+                Some(Chip::Reference) => continue,
+            };
+            let r = ui.interact(chip, id.with(("chip", text)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if r.clicked() {
+                done.0.push(Command::Ask(Ask::pick(choice, Some(frame.world(chip.left_bottom()).into()))));
+            }
         }
         if node.rebuilding {
             painter.text(Pos2::new(right, r.min.y + 12.5 * z), Align2::RIGHT_CENTER, "◔ rebuilding", frame.font(CHIP), super::GREEN);
@@ -619,7 +959,9 @@ impl Canvas {
         if matches!(node.item, Item::Node(_)) {
             for (ports, side, align) in [(&node.inputs, PAD, Align2::LEFT_CENTER), (&node.outputs, r.width() / z - PAD, Align2::RIGHT_CENTER)] {
                 for p in ports {
+                    let fits = (drawn.fits)(&target(&node.item, &p.about.name, align == Align2::LEFT_CENTER));
                     let colour = match p.lack {
+                        _ if matches!(fits, Some(Err(_))) => Color32::from_gray(80),
                         _ if !p.about.declared => RED,
                         Lack::Needed => RED,
                         Lack::OneOf => ORANGE,
@@ -710,42 +1052,44 @@ fn collapsed(ui: &Ui, node: &Node, r: Rect, frame: &Frame) {
     }
 }
 
-/// A port's dot.
-#[allow(clippy::too_many_arguments)]
-fn port(ui: &mut Ui, p: &crate::scene::Port, at: Pos2, z: f32, input: bool, readable: bool, r: Rect, id: Id) {
-    let size = (4.5 * z).max(2.0);
-    let colour = type_colour(p.about.ty.as_deref());
-    let ring = match p.lack {
-        _ if !p.about.declared => Some(RED),
-        Lack::Nothing => None,
-        Lack::Needed => Some(RED),
-        Lack::Optional => Some(Color32::from_gray(130)),
-        Lack::OneOf => Some(ORANGE),
-    };
-    match ring {
-        Some(c) => {
-            ui.painter().circle(at, size, BACK, Stroke::new((1.8 * z).max(1.0), c));
-        }
-        None => {
-            ui.painter().circle(at, size, colour, Stroke::new(1.0, BACK));
-        }
-    }
-    if readable {
-        let row = match input {
-            true => Rect::from_min_max(at - Vec2::new(size, 7.0 * z), Pos2::new(r.center().x, at.y + 7.0 * z)),
-            false => Rect::from_min_max(Pos2::new(r.center().x, at.y - 7.0 * z), at + Vec2::new(size, 7.0 * z)),
-        };
-        if !p.about.name.is_empty() {
-            ui.interact(row, id.with((input, &p.about.name)), Sense::hover()).on_hover_ui(|ui| port_tip(ui, &p.about));
-        }
+/// What a port of `item` is to a wire.
+fn target(item: &Item, port: &str, input: bool) -> Target {
+    match item {
+        Item::Output(name) => Target::Shown(name.clone()),
+        Item::Input(name) => Target::Out(End { node: name.clone(), port: mr_core::graph::INPUT_PORT.into() }),
+        Item::Node(id) if input => Target::In(End { node: id.clone(), port: port.into() }),
+        Item::Node(id) => Target::Out(End { node: id.clone(), port: port.into() }),
+        Item::Edge(e) => Target::In(e.to.clone()),
     }
 }
 
+/// Where every port is, and where a wire is dropped on it.
+fn port_places(scene: &Scene, frame: &Frame) -> Vec<PortAt> {
+    let z = frame.zoom;
+    let mut out = vec![];
+    for n in &scene.nodes {
+        let r = frame.rect(n.at, n.size);
+        for (ports, x, input) in [(&n.inputs, r.min.x, true), (&n.outputs, r.max.x, false)] {
+            for p in ports {
+                let at = Pos2::new(x, r.min.y + p.y * z);
+                // The dot and the half of its row.
+                let (dot, high) = ((11.0 * z).max(8.0), (crate::scene::ROW / 2.0 * z).max(4.0));
+                let far = if matches!(n.item, Item::Node(_)) { r.center().x } else if input { r.max.x } else { r.min.x };
+                let (a, b) = if input { (at.x - dot, far) } else { (far, at.x + dot) };
+                let rect = Rect::from_min_max(Pos2::new(a, at.y - high), Pos2::new(b, at.y + high));
+                out.push(PortAt { target: target(&n.item, &p.about.name, input), at, rect });
+            }
+        }
+    }
+    out
+}
+
 /// A wire in its type's colour and its timing's style.
-fn wire(ui: &Ui, line: &Line, path: &[Pos2], frame: &Frame, picked: bool, bright: bool) {
+fn wire(ui: &Ui, line: &Line, path: &[Pos2], frame: &Frame, picked: bool, bright: bool, dim: bool) {
     let painter = ui.painter();
     let wrong = !line.reasons.is_empty();
     let colour = if wrong { RED } else { type_colour(line.ty.as_deref()) };
+    let colour = if dim { colour.gamma_multiply(0.3) } else { colour };
     let z = frame.zoom.clamp(0.6, 1.6);
     let wide = if picked || bright { 3.0 } else { 2.0 } * z;
     if picked {

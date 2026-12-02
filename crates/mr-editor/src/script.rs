@@ -33,6 +33,41 @@
 //! zoom 2 node n
 //! look 300 120 1
 //! fit
+//! ask node 120 -40
+//! ask node 120 -40 from a.out filter some words
+//! ask node 120 -40 into b.in
+//! ask component n
+//! ask input 0 0
+//! ask input-type i
+//! ask output 300 0
+//! ask output-from o
+//! ask kernel n
+//! ask api n
+//! ask on n
+//! ask devices k
+//! ask new-kernel k
+//! ask file filter some
+//! ask file-beside
+//! choose some_component
+//! menu background 0 0
+//! menu node n
+//! menu input i
+//! menu output o
+//! menu edge a.out b.in
+//! menu out a.out
+//! menu in b.in
+//! dismiss
+//! connect a.out b.in
+//! rewire a.out b.in a.out c.in
+//! drag from a.out 120 -40
+//! drag into b.in 120 -40
+//! drag edge a.out b.in into 120 -40
+//! drag output o 120 -40
+//! drag -
+//! copy
+//! paste
+//! paste 120 -40
+//! duplicate
 //! cap 60
 //! want -
 //! fly 1 0 0.5 0.1 -0.1
@@ -76,6 +111,7 @@
 //! output-from o n.out
 //! output-knob o some_feature 0
 //! describe The first line.\nThe second.
+//! insert node n = some_component\nnode m = some_component
 //! replace # A graph.\ninput i : SomeType\nnode n = some_component
 //! wait 10
 //! wait compiled
@@ -95,6 +131,18 @@
 //! out anew. `zoom` shows an item (or the graph) in the canvas's middle, `look X Y ZOOM` a
 //! point, `fit` the whole graph until the next. The panes are graph, view, inspector, text and
 //! log. A node's knob is set by `knob`. `describe` and `replace` take the rest of the line, `\n` ending lines in it.
+//!
+//!
+//! `ask` opens a picker (`filter` and the words typed in it last): of the component of a new
+//! node at a place, bound by a wire from an output or into an input; of another component of a
+//! node; of a new input node's type or one's there; of what a new output node or one there
+//! shows; of a node's kernel, API or devices; of a kernel's devices, or the first of a new
+//! kernel; of a graph file. `choose` picks one of its entries by its key (its name; `-`: none
+//! stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes either. `connect` binds
+//! as a wire dropped on an input does (what is bound there gives way); `rewire` takes an edge
+//! to other ends likewise; `drag` holds a wire at a place of the canvas (a new one, an edge's
+//! end, what an output node shows), `drag -` lets it go with nothing done. `copy`, `paste` and
+//! `duplicate` are of what is selected; `insert` adds a graph's text to what is there.
 //!
 //! `wait N` waits N of the window's frames; `wait compiled` until every open graph gave a frame
 //! of its newest program, does not compile or failed; `wait SECONDS s` that long. `shot PATH`

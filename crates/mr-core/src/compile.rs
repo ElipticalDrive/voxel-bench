@@ -600,16 +600,6 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     }
 }
 
-/// Whether a component has code in API `a` for every function it runs itself.
-fn fits(lib: &Library, decl: &crate::Component, a: usize) -> bool {
-    let (name, api) = &lib.apis[a];
-    decl.functions
-        .iter()
-        .filter(|f| f.domain != Domain::Open)
-        .all(|f| f.apis.contains(name))
-        && (api.facts.native || decl.code(name).is_some())
-}
-
 /// How a graph is compiled.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -1269,7 +1259,7 @@ impl Program {
                     &at,
                     format!(
                         "mismatched types: {} carries {}, {} takes {}",
-                        edge.from, out.ty_name, edge.to, inp.ty_name
+                        edge.from, crate::input::type_name(lib, out), edge.to, crate::input::type_name(lib, inp)
                     ),
                 ));
             } else if edge.iterated {
@@ -1291,7 +1281,7 @@ impl Program {
                 let open = nodes[from.0].decl.functions.iter().any(|f| {
                     f.writes.contains(&Write::Output { port: from.1, how: Out::Callable })
                 });
-                if let Some(reason) = carried_late(out, open) {
+                if let Some(reason) = carried_late(lib, out, open) {
                     errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", edge.from)));
                 }
                 // Bound once every edge is: an open value to the node of the source's state as
@@ -1468,7 +1458,7 @@ impl Program {
                 Ok((n, p)) => {
                     let port = &nodes[n].decl.outputs[p];
                     if port.stored.is_none() {
-                        errors.push(invalid(e, format!("mismatched types: output `{name}` carries {}, which has no stored form", port.ty_name)));
+                        errors.push(invalid(e, format!("mismatched types: output `{name}` carries {}, which has no stored form", crate::input::type_name(lib, port))));
                     }
                     outputs.push((name.clone(), nodes[n].slots[p]));
                     for &x in &exec[n] {
@@ -1479,7 +1469,7 @@ impl Program {
                                 format!(
                                     "output `{name}` is in {} and {} has no stored form to bring it back",
                                     engine.on(),
-                                    port.ty_name
+                                    crate::input::type_name(lib, port)
                                 ),
                             ));
                         }
@@ -1518,7 +1508,7 @@ impl Program {
             } else if port.stored.is_none() {
                 errors.push(invalid(&at, format!(
                     "observed, and it carries {}, which has no stored form to hand out",
-                    port.ty_name
+                    crate::input::type_name(lib, port)
                 )));
             } else {
                 outputs.push((name.clone(), slot));
@@ -1609,7 +1599,7 @@ impl Program {
             }
         }
         let (mut schedule, blocks) = order(&plan, &iterated, &given_after)?;
-        let rounds = rounds_of(&plan, &iterated, blocks, &outputs)?;
+        let rounds = rounds_of(lib, &plan, &iterated, blocks, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
             .iter()
@@ -3881,7 +3871,7 @@ fn choose_among(
     let fitting: Vec<_> = pairs
         .iter()
         .copied()
-        .filter(|&(_, a)| fits(lib, decl, a))
+        .filter(|&(_, a)| lib.has_code(decl, lib.apis[a].0))
         .collect();
     match (fitting.as_slice(), pairs.as_slice()) {
         ([one], _) | ([], [one]) => Ok(*one),
@@ -3977,15 +3967,15 @@ fn writers(nodes: &[Node]) -> HashMap<usize, (usize, usize)> {
 /// Why a late or asynchronous edge cannot carry what output `out` gives (open functions if
 /// `open`): it holds the empty value of its type in a frame with no value, so an open type
 /// states one, and any other has a stored form to make it from and to keep it in.
-pub(crate) fn carried_late(out: &crate::Port, open: bool) -> Option<String> {
+pub(crate) fn carried_late(lib: &Library, out: &crate::Port, open: bool) -> Option<String> {
     match (open, out.empty.is_some(), out.stored.is_some()) {
         (true, false, _) => Some(format!(
             "{}, open functions whose type states no empty value (what a late or asynchronous edge holds in a frame with no value)",
-            out.ty_name
+            crate::input::type_name(lib, out)
         )),
         (false, _, false) => Some(format!(
             "{}, which has neither an empty value nor a stored form (one of which a late or asynchronous edge needs)",
-            out.ty_name
+            crate::input::type_name(lib, out)
         )),
         _ => None,
     }
@@ -4393,7 +4383,7 @@ fn crossed_shadows(
                                 if nodes[m].bound[input].is_some() && port.stored.is_none() {
                                     return Err(format!(
                                         "mismatched types: open functions carried across a gate read {}, which has no stored form to cross beside their state ({}.{name})",
-                                        port.ty_name, nodes[m].id
+                                        crate::input::type_name(lib, port), nodes[m].id
                                     ));
                                 }
                                 if nodes[m].bound[input].is_some() && !values.contains(&(m, input)) {
@@ -5443,6 +5433,7 @@ fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
 /// What each block run in rounds feeds and joins after its rounds; an iterated edge carrying
 /// other than emitted items is a type mismatch; refuses what it cannot run yet.
 fn rounds_of(
+    lib: &Library,
     plan: &Plan,
     iterated: &[Iterated],
     blocks: Vec<Block>,
@@ -5467,14 +5458,14 @@ fn rounds_of(
             if how_written(wn, wf, p) != Some(Out::Emit) {
                 errors.push(invalid(
                     &it.at,
-                    format!("mismatched types: an iterated edge carries a set of items, and {from} ({}) is not items emitted", port.ty_name),
+                    format!("mismatched types: an iterated edge carries a set of items, and {from} ({}) is not items emitted", crate::input::type_name(lib, port)),
                 ));
             } else if port.stored.is_none() {
                 errors.push(invalid(
                     &it.at,
                     format!(
                         "mismatched types: an iterated edge needs the stored form of its items (the system counts, copies and joins them only through it), and {from} ({}) has none",
-                        port.ty_name
+                        crate::input::type_name(lib, port)
                     ),
                 ));
             }
@@ -5515,7 +5506,7 @@ fn rounds_of(
                         collect.push((slot, how));
                         continue;
                     }
-                    Out::Emit | Out::Scatter(..) => plan.ports[slot].ty_name,
+                    Out::Emit | Out::Scatter(..) => crate::input::type_name(lib, &plan.ports[slot]),
                 };
                 errors.push(invalid(
                     format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),

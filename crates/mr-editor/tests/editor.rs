@@ -1,7 +1,8 @@
 //! The editor without a window: every edit on every shipped graph made, undone and made again,
 //! its text form read back; a session through edits, knobs, failures and a restart; the
 //! script's text form; the UI drawn by a context of no surface, a tile flown by its keys; the
-//! canvas's layout, where reasons land, knobs typed on a node.
+//! canvas's layout, where reasons land, knobs typed on a node; graphs built from nothing by the
+//! gestures' commands, pickers, components changed, copying, wires dragged by the pointer.
 use std::{
     fs,
     path::PathBuf,
@@ -11,8 +12,10 @@ use std::{
 use mr_core::{Graph, Invalid, Need, Program, graph::{EdgeSpec, End}};
 use mr_editor::{
     App,
-    command::{Command, Which},
+    choose::{self, Choice, Offer},
+    command::{Asked, Command, Which},
     describe::{self, Described},
+    gesture::{self, Drag, Held, Loose, Target},
     doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
     layout::Way,
     scene::{Node, Scene, Shown},
@@ -91,6 +94,7 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
         vec![Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: Some(0.0) }, Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: None }],
         vec![Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: Some(0.0) }, Edit::RemoveOutput { name: o.clone() }],
         vec![Edit::SetOutputFrom { name: o, from: end(&n, "x") }],
+        vec![Edit::Insert(Box::new(Graph::parse("kernel kk = a\ninput ii : T\nnode nn = c in kk\nedge ii -> nn.x late\noutput oo = nn.y f=0\n").unwrap()))],
         vec![Edit::Describe(s("What it is.\n\nAnd more."))],
         vec![Edit::Replace(s("# Another.\nnode a = some_component k=2\noutput o = a.x\n"))],
         vec![Edit::Several(vec![Edit::AddNode { id: s("nn"), component: s("c") }, Edit::Bind(EdgeId { from: end("nn", "x"), to: end(&n, "y") })])],
@@ -501,6 +505,8 @@ fn reasons_land_on_the_nodes_and_edges_at_fault() {
             let broken = apply(&Content { header: String::new(), graph: g.clone() }, &edit).unwrap().graph;
             let Err(reasons) = Program::compile(&broken, &lib) else { panic!("{}: {edit:?} compiles", path.display()) };
             let s = scene(&broken, &Layout::default(), &library, &reasons);
+            // Types are named as they are read, their paths and auto traits left out.
+            assert!(!reasons.iter().any(|r| r.reason.contains("mismatched types") && (r.reason.contains("core::") || r.reason.contains("alloc::"))), "{reasons:?}");
             assert_eq!(s.nowhere, Vec::<String>::new(), "{}: {edit:?}", path.display());
             let node = s.nodes.iter().any(|n| n.item == at && n.faulty);
             let edge = s.lines.iter().any(|l| l.item == at && !l.reasons.is_empty());
@@ -637,4 +643,365 @@ fn the_canvas_selects_moves_and_removes() {
     assert_eq!(app.editor.shown().unwrap().doc.text(), text);
     // Refused: what the graph has not.
     assert_eq!(run(&mut app, &["pick node nothing", "move node nothing 1 1", "delete"]).len(), 3);
+}
+
+/// Makes the commands of `line`; every change it makes is undone by one step and made again.
+fn step(app: &mut App, line: &str) {
+    let text = |app: &App| app.editor.shown().map_or(String::new(), |o| o.doc.text());
+    let before = text(app);
+    let make = |app: &mut App, line: &str| {
+        app.editor.push(Command::parse(line).unwrap());
+        assert_eq!(app.editor.frame(), Vec::<String>::new(), "{line}");
+    };
+    make(app, line);
+    let after = text(app);
+    if after != before && app.editor.shown().is_some_and(|o| o.doc.can_undo()) {
+        make(app, "undo");
+        assert_eq!(text(app), before, "{line}, undone");
+        make(app, "redo");
+        assert_eq!(text(app), after, "{line}, made again");
+    }
+}
+
+/// `g` with its parts in an order of their own.
+fn sorted(g: &Graph) -> Graph {
+    let mut g = g.clone();
+    g.kernels.sort();
+    g.inputs.sort_by_key(|i| i.name.clone());
+    g.nodes.sort_by_key(|n| n.id.clone());
+    g.edges.sort_by_key(|e| id(e).to_string());
+    g.outputs.sort_by_key(|o| o.0.clone());
+    g
+}
+
+/// Builds `g` from an empty graph by the commands of the canvas's gestures.
+fn built(g: &Graph) -> Graph {
+    let mut app = App::new(&[], None);
+    let s = &mut |app: &mut App, line: String| step(app, &line);
+    s(&mut app, "new".into());
+    let now = |app: &App| app.editor.shown().unwrap().doc.graph().clone();
+    for (k, on) in &g.kernels {
+        s(&mut app, format!("ask new-kernel {k}"));
+        s(&mut app, format!("choose {}", on[0]));
+        for d in &on[1..] {
+            s(&mut app, format!("ask devices {k}"));
+            s(&mut app, format!("choose {d}"));
+        }
+    }
+    for i in &g.inputs {
+        s(&mut app, "ask input 0 0".into());
+        s(&mut app, format!("choose {}", i.ty));
+        let made = now(&app).inputs.last().unwrap().name.clone();
+        s(&mut app, format!("rename-input {made} {}", i.name));
+        for (f, v) in &i.fields {
+            s(&mut app, format!("input-field {} {f} {v}", i.name));
+        }
+    }
+    // A node is made by a wire of its own dropped beside what is there, where there is one.
+    let mut waiting: Vec<_> = g.nodes.iter().collect();
+    while !waiting.is_empty() {
+        let has = |e: &End| now(&app).nodes.iter().any(|n| n.id == e.node) || now(&app).inputs.iter().any(|i| i.name == e.node);
+        let wired = |n: &&mr_core::graph::NodeSpec| g.edges.iter().any(|e| e.to.node == n.id && Timing::of(e) == Timing::InFrame && has(&e.from));
+        let at = waiting.iter().position(wired).unwrap_or(0);
+        let n = waiting.remove(at);
+        let edge = g.edges.iter().find(|e| e.to.node == n.id && Timing::of(e) == Timing::InFrame && has(&e.from));
+        match edge {
+            Some(e) => s(&mut app, format!("ask node 300 40 from {}", e.from)),
+            None => s(&mut app, "ask node 300 40".into()),
+        }
+        s(&mut app, format!("choose {}", n.component));
+        let made = now(&app).nodes.last().unwrap().id.clone();
+        s(&mut app, format!("rename-node {made} {}", n.id));
+        if let Some(e) = edge {
+            // Bound by the first port that fits: to the one meant, if that is another.
+            let bound = id(now(&app).edges.last().unwrap());
+            assert_eq!((&bound.from, &bound.to.node), (&e.from, &n.id));
+            if bound != id(e) {
+                s(&mut app, format!("rewire {} {} {} {}", bound.from, bound.to, e.from, e.to));
+            }
+        }
+        if let Some(k) = &n.kernel {
+            s(&mut app, format!("ask kernel {}", n.id));
+            s(&mut app, format!("choose {k}"));
+        }
+        for (k, v) in &n.knobs {
+            s(&mut app, format!("knob {} {k} {v}", n.id));
+        }
+    }
+    let mut edges: Vec<_> = g.edges.iter().collect();
+    edges.sort_by_key(|e| e.iterated);
+    for e in edges {
+        if !now(&app).edges.iter().any(|f| id(f) == id(e)) {
+            s(&mut app, format!("connect {} {}", e.from, e.to));
+        }
+        let ends = format!("{} {}", e.from, e.to);
+        if Timing::of(e) != Timing::InFrame {
+            s(&mut app, format!("timing {ends} {}", e.timing()));
+        }
+        for (k, gate) in e.gates.iter().enumerate() {
+            s(&mut app, format!("add-gate {ends}"));
+            for (name, v) in &gate.knobs {
+                s(&mut app, format!("gate-knob {ends} {k} {name} {v}"));
+            }
+        }
+    }
+    for (name, from) in &g.outputs {
+        s(&mut app, "ask output 900 40".into());
+        s(&mut app, format!("choose {from}"));
+        let made = now(&app).outputs.last().unwrap().0.clone();
+        s(&mut app, format!("rename-output {made} {name}"));
+    }
+    now(&app)
+}
+
+#[test]
+fn graphs_are_built_anew_from_nothing() {
+    let mut gated = graph("discover.graph");
+    let edge = gated.edges.iter().position(|e| Timing::of(e) == Timing::InFrame).unwrap();
+    gated.edges[edge].gates.push(mr_core::graph::GateSpec { knobs: vec![("latency".into(), 20.0)] });
+    assert!(gated.edges.iter().any(|e| e.iterated));
+    let gpu = graph("spine-gpu.graph");
+    assert!(!gpu.kernels.is_empty());
+    for g in [graph("spine.graph"), gpu, gated] {
+        assert_eq!(sorted(&built(&g)).to_string(), sorted(&g).to_string());
+    }
+}
+
+#[test]
+fn the_picker_filters_and_lists_what_fits_first() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("spine.graph");
+    let offer = Offer { library: &library, graph: &g, recent: &[], typed: "" };
+    let entries = |choice: &Choice| choose::groups(&offer, choice).into_iter().flat_map(|g| g.entries).collect::<Vec<_>>();
+    // Every component once, under its node type.
+    let all = entries(&Choice::Node { at: [0.0; 2], wire: None });
+    assert_eq!(all.len(), library.components().len());
+    assert!(all.iter().all(|e| e.no.is_none()));
+    for g in choose::groups(&offer, &Choice::Node { at: [0.0; 2], wire: None }) {
+        for e in &g.entries {
+            assert_eq!(library.component(&e.key).unwrap().node_type.map_or("no node type declared", |t| t.0), g.name);
+            assert!(!library.component(&e.key).unwrap().reference || !e.marks.is_empty());
+        }
+    }
+    // From every output and into every input of the graph: those with a port of its type, then
+    // the others with why.
+    let ends = g.edges.iter().flat_map(|e| [Loose::From(e.from.clone()), Loose::Into(e.to.clone())]);
+    for wire in ends {
+        let (ty, output) = match &wire {
+            Loose::From(e) => (library.carried(&g, e, true), true),
+            Loose::Into(e) => (library.carried(&g, e, false), false),
+        };
+        let list = entries(&Choice::Node { at: [0.0; 2], wire: Some(wire) });
+        assert_eq!(list.len(), all.len());
+        let first = list.iter().position(|e| e.no.is_some()).unwrap();
+        assert!(first > 0 && list[first..].iter().all(|e| e.no.is_some()));
+        for e in &list {
+            let about = library.component(&e.key).unwrap();
+            let ports = if output { &about.inputs } else { &about.outputs };
+            assert_eq!(ports.iter().any(|p| p.ty == ty), e.no.is_none(), "{e:?}");
+        }
+    }
+    // Words, each anywhere, in any case.
+    let groups = choose::groups(&offer, &Choice::Node { at: [0.0; 2], wire: None });
+    let count = |f: &str| choose::filtered(&groups, f).iter().map(|g| g.entries.len()).sum::<usize>();
+    assert_eq!((count(""), count("no such words in any")), (all.len(), 0));
+    for e in &all {
+        let mut letters = e.text.chars();
+        let part: String = letters.by_ref().skip(1).take(4).collect();
+        let found = choose::filtered(&groups, &format!("{} {}", e.text.to_uppercase(), part));
+        assert!(found.iter().any(|g| g.entries.iter().any(|f| f.key == e.key)), "{}", e.text);
+        let doc = e.doc.split_whitespace().next_back().unwrap_or("");
+        assert!((1..=all.len()).contains(&count(&format!("{} {doc}", e.text))), "{doc}");
+    }
+    // Of another component: those of its node type, the one there marked.
+    for n in &g.nodes {
+        let of = library.component(&n.component).unwrap().node_type;
+        let list = entries(&Choice::Component { id: n.id.clone() });
+        assert!(list.iter().all(|e| e.no.is_none() == (library.component(&e.key).unwrap().node_type == of)));
+        assert_eq!(list.iter().filter(|e| e.now).map(|e| e.key.as_str()).collect::<Vec<_>>(), [n.component.as_str()]);
+    }
+    // An id of one word, no one's yet.
+    for (name, _) in library.components() {
+        let new = gesture::new_id(&g, name);
+        assert!(!g.nodes.iter().any(|n| n.id == new) && !new.contains('_'), "{name}: {new}");
+    }
+}
+
+#[test]
+fn a_component_changed_keeps_what_both_have() {
+    let library = Described::new(&mr_parts::library());
+    let mut changed = 0;
+    let mut dropped = 0;
+    for path in shipped() {
+        let mut g = Document::open(&path).unwrap().0.graph().clone();
+        for k in 0..g.nodes.len() {
+            let about = library.component(&g.nodes[k].component).unwrap().clone();
+            g.nodes[k].knobs = about.knobs.iter().map(|d| (d.name.to_string(), d.default)).collect();
+            let n = g.nodes[k].clone();
+            for (other, to) in library.components() {
+                let (edit, said) = gesture::change_component(&library, &g, &n.id, other);
+                let content = Content { header: String::new(), graph: g.clone() };
+                let now = apply(&content, &edit).unwrap().graph;
+                let kept: Vec<_> = n.knobs.iter().filter(|k| to.knobs.iter().any(|d| d.name == k.0)).cloned().collect();
+                let node = now.nodes.iter().find(|m| m.id == n.id).unwrap();
+                assert_eq!((node.component.as_str(), &node.knobs, &node.kernel), (other, &kept, &n.kernel));
+                let has = |list: &[describe::PortAbout], e: &End| e.node != n.id || list.iter().any(|p| p.name == e.port);
+                let edges: Vec<_> = g.edges.iter().filter(|e| has(&to.inputs, &e.to) && has(&to.outputs, &e.from)).cloned().collect();
+                assert_eq!((&now.edges, &now.outputs, &now.inputs), (&edges, &g.outputs, &g.inputs));
+                // Each thing not kept is said, and nothing else.
+                assert_eq!(said.len(), n.knobs.len() - kept.len() + g.edges.len() - edges.len());
+                changed += 1;
+                dropped += said.len();
+            }
+        }
+    }
+    assert!(changed > 100 && dropped > 100);
+    // By the picker, said in the log.
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    app.editor.frame();
+    let id = app.editor.shown().unwrap().doc.graph().nodes[0].clone();
+    let of = library.component(&id.component).unwrap().node_type;
+    let other = library.components().into_iter().find(|(_, a)| a.node_type != of && a.inputs.is_empty()).unwrap_or(library.components()[0]).0;
+    let gone = gesture::change_component(&library, app.editor.shown().unwrap().doc.graph(), &id.id, other).1;
+    step(&mut app, &format!("ask component {}", id.id));
+    app.editor.push(Command::Choose(other.into()));
+    app.editor.frame();
+    for g in &gone {
+        assert!(app.editor.log.iter().any(|l| l.text == *g), "{g}");
+    }
+    assert!(app.editor.asked.is_none());
+}
+
+#[test]
+fn wires_give_way_and_stand_beside() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("discover.graph");
+    let iterated = g.edges.iter().find(|e| e.iterated).unwrap();
+    let first = g.edges.iter().find(|e| e.to == iterated.to && !e.iterated).unwrap();
+    let without = apply(&Content { header: String::new(), graph: g.clone() }, &Edit::Unbind(id(iterated))).unwrap().graph;
+    // The one closing a cycle stands beside the first; any other takes its place.
+    assert_eq!(gesture::connect(&without, id(iterated)), Edit::Bind(id(iterated)));
+    let other = End { node: without.inputs[0].name.clone(), port: mr_core::graph::INPUT_PORT.into() };
+    let to = EdgeId { from: other, to: first.to.clone() };
+    assert_eq!(gesture::connect(&g, to.clone()), Edit::Rebind { edge: id(first), to: to.clone() });
+    // An edge moved to a bound input takes its place.
+    let moved = gesture::rewire(&g, &id(iterated), EdgeId { from: iterated.from.clone(), to: g.edges[0].to.clone() });
+    assert!(apply(&Content { header: String::new(), graph: g.clone() }, &moved).is_ok());
+    // Fits by type, in the right direction; refused with both types.
+    for e in &g.edges {
+        let held = Held::New(Loose::From(e.from.clone()));
+        assert_eq!(gesture::fits(&library, &g, &held, &Target::In(e.to.clone())), Ok(()));
+        assert!(gesture::fits(&library, &g, &held, &Target::Out(e.from.clone())).is_err());
+        for f in &g.edges {
+            let (a, b) = (library.carried(&g, &e.from, true).unwrap(), library.carried(&g, &f.to, false).unwrap());
+            let fits = gesture::fits(&library, &g, &held, &Target::In(f.to.clone()));
+            assert_eq!(fits, if a == b { Ok(()) } else { Err(format!("carries {a}, takes {b}")) });
+        }
+        // Dropped where it is, nothing is changed.
+        let held = Held::Edge { edge: id(e), target: true };
+        assert_eq!(gesture::dropped(&g, &held, &Target::In(e.to.clone())), None);
+    }
+}
+
+#[test]
+fn copied_nodes_are_pasted_under_names_of_their_own() {
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine-gpu.graph")], None);
+    app.editor.frame();
+    let g = app.editor.shown().unwrap().doc.graph().clone();
+    let inside = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.from.node) && g.nodes.iter().any(|n| n.id == e.to.node)).unwrap();
+    let nodes = [&inside.from.node, &inside.to.node];
+    step(&mut app, &format!("pick node {}", nodes[0]));
+    step(&mut app, &format!("pick-also node {}", nodes[1]));
+    for line in ["copy", "paste", "paste"] {
+        step(&mut app, line);
+    }
+    let now = app.editor.shown().unwrap().doc.graph().clone();
+    assert_eq!((now.nodes.len(), now.edges.len(), &now.kernels), (g.nodes.len() + 4, g.edges.len() + 2, &g.kernels));
+    for (k, id) in nodes.iter().enumerate() {
+        let of = |id: &str| now.nodes.iter().find(|n| n.id == id).unwrap().clone();
+        for n in [2, 3] {
+            let copy = of(&format!("{id}{n}"));
+            assert_eq!(mr_core::graph::NodeSpec { id: id.to_string(), ..copy }, of(id), "{k}");
+        }
+    }
+    app.editor.push(Command::Paste { text: None, at: None });
+    app.editor.frame();
+    let pasted = app.editor.shown().unwrap().selected.clone();
+    assert_eq!(pasted.len(), 2);
+    app.editor.push(Command::Duplicate);
+    assert_eq!(app.editor.frame(), Vec::<String>::new());
+    assert_eq!(app.editor.shown().unwrap().doc.graph().nodes.len(), now.nodes.len() + 4);
+    // Into another graph, with its kernel; what is no graph is refused.
+    step(&mut app, "new");
+    step(&mut app, "paste");
+    let other = app.editor.shown().unwrap().doc.graph().clone();
+    assert_eq!((other.nodes.len(), other.edges.len()), (2, 1));
+    assert!(other.nodes.iter().all(|n| n.kernel.as_ref().is_none_or(|k| other.kernels.iter().any(|o| o.0 == *k))));
+    app.editor.push(Command::Paste { text: Some("not a graph".into()), at: None });
+    assert_eq!(app.editor.frame().len(), 1);
+}
+
+#[test]
+fn wires_are_dragged_by_the_pointer() {
+    let ctx = egui::Context::default();
+    let steps = script::parse("hide inspector\nhide view\nwait 3").unwrap();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
+    let start = Instant::now();
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 1.0 / 60.0;
+        painted(app, &ctx, time, events)
+    };
+    frame(&mut app, vec![]);
+    let text = |app: &App| app.editor.shown().unwrap().doc.text();
+    let was = text(&app);
+    let g = app.editor.shown().unwrap().doc.graph().clone();
+    let edge = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.to.node)).unwrap().clone();
+    // The input's dot is left of its name, in the box of its node.
+    let dot = |texts: Vec<(String, egui::Rect)>| {
+        let node = texts.iter().find(|t| t.0 == edge.to.node).unwrap().1;
+        let far = |r: &egui::Rect| r.center().distance(node.center());
+        let ports = texts.iter().filter(|t| t.0 == edge.to.port && t.1.min.y > node.min.y);
+        let name = ports.map(|t| t.1).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        egui::pos2(name.min.x - 9.0, name.center().y)
+    };
+    let empty = egui::pos2(850.0, 140.0);
+    app.editor.push(Command::parse(&format!("zoom 1 node {}", edge.to.node)).unwrap());
+    let mut drag = |app: &mut App, to: egui::Pos2| {
+        // What the compile says of the last edit is drawn: nothing moves meanwhile.
+        for k in 0.. {
+            frame(app, vec![]);
+            std::thread::sleep(Duration::from_millis(1));
+            assert!(start.elapsed() < Duration::from_secs(120));
+            if k > 20 && app.editor.compiled() {
+                break;
+            }
+        }
+        let from = dot(frame(app, vec![]));
+        frame(app, vec![egui::Event::PointerMoved(from)]);
+        frame(app, vec![click(from, true)]);
+        for k in 1..=5 {
+            frame(app, vec![egui::Event::PointerMoved(from.lerp(to, k as f32 / 5.0))]);
+        }
+        let held = app.editor.drag.clone();
+        let seen = frame(app, vec![]);
+        frame(app, vec![click(to, false)]);
+        frame(app, vec![]);
+        frame(app, vec![]);
+        (held, seen)
+    };
+    // A bound input's wire, dropped on nothing: unbound.
+    let (held, seen) = drag(&mut app, empty);
+    assert!(matches!(&held, Some(Drag { held: Held::Edge { edge: e, target: true }, .. }) if *e == id(&edge)), "{held:?}");
+    assert!(seen.iter().any(|t| t.0 == "unbind"), "{seen:?}");
+    assert!(!app.editor.shown().unwrap().doc.graph().edges.iter().any(|e| id(e) == id(&edge)));
+    assert!(app.editor.drag.is_none());
+    // Not bound any more: a new wire, dropped on nothing: the picker of what gives it.
+    let (held, _) = drag(&mut app, empty);
+    assert!(matches!(&held, Some(Drag { held: Held::New(Loose::Into(e)), .. }) if *e == edge.to), "{held:?}");
+    assert!(matches!(&app.editor.asked, Some((_, a)) if matches!(&a.asked, Asked::Pick(Choice::Node { wire: Some(_), .. }))));
+    app.editor.push(Command::Dismiss);
+    app.editor.push(Command::Undo);
+    app.editor.frame();
+    assert_eq!(text(&app), was);
 }
