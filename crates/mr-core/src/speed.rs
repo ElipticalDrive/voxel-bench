@@ -41,38 +41,38 @@ pub struct Measure {
 }
 
 /// The time a frame takes, seconds.
-pub const FRAME_TIME: Measure = Measure { name: "frame time", unit: "s", exact: false };
+pub(crate) const FRAME_TIME: Measure = Measure { name: "frame time", unit: "s", exact: false };
 /// The time a build takes, seconds.
-pub const BUILD_TIME: Measure = Measure { name: "build time", unit: "s", exact: false };
+pub(crate) const BUILD_TIME: Measure = Measure { name: "build time", unit: "s", exact: false };
 /// The size of what a build made, bytes (the API says what: a library on disk, a shader's
 /// source).
-pub const BUILD_SIZE: Measure = Measure { name: "build size", unit: "bytes", exact: true };
+pub(crate) const BUILD_SIZE: Measure = Measure { name: "build size", unit: "bytes", exact: true };
 
 /// Every measure this build knows; more is worse for each.
-pub const MEASURES: &[Measure] = &[FRAME_TIME, BUILD_TIME, BUILD_SIZE];
+pub(crate) const MEASURES: &[Measure] = &[FRAME_TIME, BUILD_TIME, BUILD_SIZE];
 
 /// Each frame timed on the caller's clock from its request to its end, after unmeasured
 /// warm-up frames, paced.
-pub const PER_FRAME: &str = "clock per frame, paced, after warm-up";
+pub(crate) const PER_FRAME: &str = "clock per frame, paced, after warm-up";
 /// One build timed on the wall from its start to its end.
-pub const PER_BUILD: &str = "wall clock per build";
+pub(crate) const PER_BUILD: &str = "wall clock per build";
 /// The bytes a build made, as its API counts them.
-pub const BUILT_BYTES: &str = "bytes as built";
+pub(crate) const BUILT_BYTES: &str = "bytes as built";
 
 /// Every method this build knows.
-pub const METHODS: &[&str] = &[PER_FRAME, PER_BUILD, BUILT_BYTES];
+pub(crate) const METHODS: &[&str] = &[PER_FRAME, PER_BUILD, BUILT_BYTES];
 
 /// The environment setting naming the record's directory.
-pub const DIR_SETTING: &str = "MR_PERF_RECORDS";
+pub(crate) const DIR_SETTING: &str = "MR_PERF_RECORDS";
 /// The record's directory unless [`DIR_SETTING`] names another, from the repository's root.
-pub const DIR: &str = "records/perf";
+pub(crate) const DIR: &str = "records/perf";
 /// The record's file in its directory.
 pub const FILE: &str = "speed.txt";
 /// The environment setting giving the fewest runs a pool of an inexact measure needs to be
 /// judged by.
-pub const LEAST_SETTING: &str = "MR_SPEED_LEAST_RUNS";
+pub(crate) const LEAST_SETTING: &str = "MR_SPEED_LEAST_RUNS";
 /// The fewest runs a pool needs unless [`LEAST_SETTING`] says otherwise.
-pub const LEAST_DEFAULT: usize = 3;
+pub(crate) const LEAST_DEFAULT: usize = 3;
 
 /// The record's directory: [`DIR_SETTING`], else [`DIR`].
 pub fn dir() -> PathBuf {

@@ -57,7 +57,7 @@ impl Default for Sampling {
 pub struct Breach(pub u32);
 
 /// The kind of difference of two [`Breach`] elements.
-pub const BREACH: &str = "breach";
+pub(crate) const BREACH: &str = "breach";
 
 /// Whether every output of `r` gives breaches of a contract: stored elements whose measure
 /// tells a kept value (zero words) from another only as a [`BREACH`].

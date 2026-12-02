@@ -14,7 +14,7 @@ fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
 }
 
 /// Whether `c`'s ports take and give exactly what `t` declares (port names and order aside).
-pub fn fits_ports(t: &NodeType, c: &Component) -> bool {
+pub(crate) fn fits_ports(t: &NodeType, c: &Component) -> bool {
     sorted(t.inputs.iter().map(|e| e.ty)) == sorted(c.inputs.iter().map(|p| p.ty)) && sorted(t.outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.ty))
 }
 

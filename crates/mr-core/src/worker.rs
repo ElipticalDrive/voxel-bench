@@ -44,7 +44,7 @@ const SHOT: u32 = 0;
 const STATUS: u32 = 1;
 
 /// The environment variable telling a worker process where to connect.
-pub const ADDRESS: &str = "MR_WORKER";
+pub(crate) const ADDRESS: &str = "MR_WORKER";
 
 /// Where a failure of the worker process itself is said to be.
 const PROCESS: &str = "the worker process";

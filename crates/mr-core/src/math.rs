@@ -1,7 +1,7 @@
 //! Values every part may share: small vector helpers and rays. None of these
 //! is an edge type; edge types are built from them.
 
-/// Three components: a position, direction or colour, in `f32`.
+/// Three `f32` components: a position or a direction.
 pub type Vec3 = [f32; 3];
 
 /// The sum, componentwise.
