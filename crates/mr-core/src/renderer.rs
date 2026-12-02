@@ -137,6 +137,8 @@ pub struct Status {
     pub outputs: Vec<(String, String)>,
     /// The observed open functions: name, and whether a handle is handed out or why not.
     pub handles: Vec<(String, Result<(), String>)>,
+    /// What is observed: the name, and the edge of the graph it is of ([`Program::observed`]).
+    pub observed: Vec<(String, String)>,
     /// Bytes the relays of gates in the process the program runs in have passed on
     /// ([`gate::relayed`]).
     pub relayed: u64,
@@ -167,6 +169,7 @@ impl Status {
             inputs: program.inputs(),
             outputs: program.outputs(),
             handles: program.handles(),
+            observed: program.observed(),
             ..Status::unmade(None, vec![])
         }
     }
@@ -195,6 +198,7 @@ impl Status {
             inputs: vec![],
             outputs: vec![],
             handles: vec![],
+            observed: vec![],
             relayed: gate::relayed(),
             dropped: gate::dropped(),
         }

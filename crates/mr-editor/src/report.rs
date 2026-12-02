@@ -175,6 +175,7 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         inputs: _,
         outputs: _,
         handles: _,
+        observed: _,
         relayed,
         dropped,
     } = status;

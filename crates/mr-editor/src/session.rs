@@ -901,6 +901,11 @@ impl Session {
         self.current.as_ref()?.status.as_deref()
     }
 
+    /// What it says it observes: the name, and the edge of its graph ([`Status::observed`]).
+    pub fn observed(&self) -> &[(String, String)] {
+        self.status().map_or(&[], |s| &s.observed)
+    }
+
     /// Its failure, if it failed.
     pub fn failure(&self) -> Option<&Failure> {
         self.current.as_ref()?.failure.as_ref()

@@ -215,7 +215,8 @@
 //! type is), `max` the largest value of a field's ramp (`-`: the 99th percentile of each frame's
 //! finite values). `show-edge` observes an edge and shows it in the view, `show-port` what an
 //! output port hands on; `save-picture` saves a tile as it is shown and beside it the value's
-//! words, `point` shows the element at a pixel of a tile (counted from 0) as if pointed at.
+//! words, `point` shows the element at a pixel of a tile (counted from 0) as if pointed at. A
+//! space in the name of a value is written `\s` (an edge observed once per way has such names).
 //! `isolate` and `option` say how the graph is run and compiled, `check` whether the
 //! first frame after each compile is compared with the reference renderer's (`check now`: the
 //! frame shown), `reference` what that is (`-`: the default).

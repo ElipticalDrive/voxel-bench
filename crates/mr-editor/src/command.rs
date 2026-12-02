@@ -248,6 +248,28 @@ fn names(word: &str) -> Vec<String> {
     name(word).map_or(vec![], |w| w.split(',').map(str::to_string).collect())
 }
 
+/// A value's name as one word: a space in it is `\s`, a backslash `\\`.
+pub fn word(name: &str) -> String {
+    name.replace('\\', "\\\\").replace(' ', "\\s")
+}
+
+/// The name `word` says, as [`word`] wrote it.
+pub fn named(word: &str) -> String {
+    let mut out = String::new();
+    let mut rest = word;
+    while let Some((before, after)) = rest.split_once('\\') {
+        out.push_str(before);
+        let (c, skipped) = match after.chars().next() {
+            Some('s') => (' ', 1),
+            Some('\\') => ('\\', 1),
+            _ => ('\\', 0),
+        };
+        out.push(c);
+        rest = &after[skipped..];
+    }
+    out + rest
+}
+
 pub fn on_off(word: &str) -> Result<bool, String> {
     match word {
         "on" => Ok(true),
@@ -400,7 +422,7 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
         ["file"] => Choice::File { beside: false },
         ["file-beside"] => Choice::File { beside: true },
         ["world", n] => Choice::World { input: s(n) },
-        ["goes", n] => Choice::Goes { output: s(n) },
+        ["goes", n] => Choice::Goes { output: named(n) },
         ["reference"] => Choice::Reference,
         w => return Err(format!("nothing to choose: `{}`", w.join(" "))),
     };
@@ -448,13 +470,13 @@ impl Command {
             ["restart"] => Command::Restart(Which::Shown),
             ["show-edge", a, b] => Command::SeeEdge(edge(a, b)?),
             ["show-port", a] => Command::SeePort(end(a)?),
-            ["save-picture", o, _, ..] => Command::SavePicture(Which::Shown, o.to_string(), rest.split_once(char::is_whitespace).map_or("", |r| r.1).trim().into()),
+            ["save-picture", o, _, ..] => Command::SavePicture(Which::Shown, named(o), rest.split_once(char::is_whitespace).map_or("", |r| r.1).trim().into()),
             ["point", "-"] => Command::Point(None),
             ["point", tile, x, y] => {
                 let pixel = |w: &str| w.parse().map_err(|_| format!("`{w}` is no pixel's place"));
                 Command::Point(Some((index(tile)?, [pixel(x)?, pixel(y)?])))
             }
-            ["write-one", o] => Command::WriteOne(Which::Shown, o.to_string()),
+            ["write-one", o] => Command::WriteOne(Which::Shown, named(o)),
             ["check", "now"] => Command::CheckNow(Which::Shown),
             ["pause"] => Command::Pause(true),
             ["run"] => Command::Pause(false),

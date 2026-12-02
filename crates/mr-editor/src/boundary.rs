@@ -24,7 +24,7 @@ use mr_parts::{
 
 use crate::{
     choose::Choice,
-    command::{Command, Which, given, number, on_off},
+    command::{self, Command, Which, given, number, on_off},
     describe::{Described, FieldAbout, WorldAbout},
     doc::{Edit, Item},
     gesture,
@@ -140,16 +140,17 @@ impl Change {
     /// Reads its text form ([`crate::script`]); `None`: the words are no change.
     pub fn parse(words: &[&str], rest: &str) -> Result<Option<Change>, String> {
         let s = |w: &&str| w.to_string();
+        let o = |w: &&str| command::named(w);
         Ok(Some(match words {
             ["lock", input, field] => Change::Lock { input: s(input), field: s(field), value: None },
             ["lock", input, field, v] => Change::Lock { input: s(input), field: s(field), value: Some(given(v)?) },
             ["drive", input, field] => Change::Drive { input: s(input), field: s(field) },
             ["world", input, world] => Change::World { input: s(input), world: s(world) },
             ["setting", world, setting, v] => Change::Setting { world: s(world), setting: s(setting), value: number(v)? },
-            ["goes", output, _, ..] => Change::Goes { output: s(output), to: parse_sink(rest.split_once(char::is_whitespace).map_or("", |r| r.1))? },
-            ["show-as", output, "-"] => Change::Look { output: s(output), look: None },
-            ["show-as", output, w @ ..] => Change::Look { output: s(output), look: Some(Look::parse(w)?) },
-            ["max", output, field, v] => Change::Max { output: s(output), field: s(field), max: number(v)? },
+            ["goes", output, _, ..] => Change::Goes { output: o(output), to: parse_sink(rest.split_once(char::is_whitespace).map_or("", |r| r.1))? },
+            ["show-as", output, "-"] => Change::Look { output: o(output), look: None },
+            ["show-as", output, w @ ..] => Change::Look { output: o(output), look: Some(Look::parse(w)?) },
+            ["max", output, field, v] => Change::Max { output: o(output), field: s(field), max: number(v)? },
             ["write", output, w] => Change::Write { output: s(output), on: on_off(w)? },
             ["isolate", "thread"] => Change::Process(false),
             ["isolate", "process"] => Change::Process(true),
@@ -161,11 +162,15 @@ impl Change {
         }))
     }
 
-    /// Why it cannot be made on `graph`, if it cannot.
-    pub fn refused(&self, graph: &Graph, library: &Described) -> Result<(), String> {
+    /// Why it cannot be made on `graph`, if it cannot; `observed`: what its program says it
+    /// observes ([`Status::observed`]).
+    pub fn refused(&self, graph: &Graph, library: &Described, observed: &[(String, String)]) -> Result<(), String> {
         let input = |name: &str| graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"));
         let output = |name: &str| graph.outputs.iter().find(|o| o.0 == name).ok_or(format!("no output node `{name}`"));
-        let value = |name: &str| gesture::names_values(graph, name).then_some(()).ok_or(format!("no output node or observed edge `{name}`"));
+        let value = |name: &str| {
+            let named = gesture::names_values(graph, name) || observed.iter().any(|o| o.0 == name);
+            named.then_some(()).ok_or(format!("no output node or observed edge `{name}`"))
+        };
         let names = |all: Vec<&str>| all.join(", ");
         match self {
             Change::Lock { input: name, field, .. } => {
@@ -258,9 +263,9 @@ impl Around {
         let mut out: Vec<String> = self.typed.iter().map(|(i, f)| format!("lock {i} {f}")).collect();
         out.extend(self.worlds.iter().map(|(i, w)| format!("world {i} {w}")));
         out.extend(self.settings.iter().map(|(w, s, v)| format!("setting {w} {s} {v}")));
-        out.extend(self.sinks.iter().map(|(o, to)| format!("goes {o} {}", sink(to))));
-        out.extend(self.looks.iter().map(|(o, l)| format!("show-as {o} {l}")));
-        out.extend(self.maxima.iter().map(|(o, f, m)| format!("max {o} {f} {m}")));
+        out.extend(self.sinks.iter().map(|(o, to)| format!("goes {} {}", command::word(o), sink(to))));
+        out.extend(self.looks.iter().map(|(o, l)| format!("show-as {} {l}", command::word(o))));
+        out.extend(self.maxima.iter().map(|(o, f, m)| format!("max {} {f} {m}", command::word(o))));
         if self.process {
             out.push("isolate process".into());
         }

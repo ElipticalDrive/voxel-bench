@@ -14,7 +14,7 @@ use crate::{
     choose::{self, Choice, Offer},
     command::{Ask, Asked, Camera, Command, Queue, Which},
     describe::Described,
-    doc::{Document, Edit, Item, Layout},
+    doc::{Document, Edit, EdgeId, Item, Layout},
     docks::Docks,
     gesture::{self, Drag},
     kept::{self, Disk, Names},
@@ -376,7 +376,7 @@ impl Editor {
     /// Makes `change` of the graph at `at`.
     fn around(&mut self, at: usize, change: &Change) -> Result<(), String> {
         let open = &self.graphs[at];
-        change.refused(open.doc.graph(), &self.library)?;
+        change.refused(open.doc.graph(), &self.library, open.session.observed())?;
         let mut change = change.clone();
         // A field locked has the value it had, in the graph's text.
         if let Change::Lock { input, field, value } = &mut change {
@@ -726,8 +726,13 @@ impl Editor {
         if let Some(edit) = edit {
             open.doc.edit(&edit)?;
         }
-        if open.around.goes(&name) != Sink::Window {
-            open.around.sinks.retain(|s| s.0 != name);
+        // An edge observed is seen under every name its program gives it.
+        let edge = open.doc.graph().edges.iter().find(|e| e.observe.as_deref() == Some(&name)).map(|e| EdgeId::of(e).to_string());
+        let names = open.session.observed().iter().filter(|o| Some(&o.1) == edge.as_ref()).map(|o| o.0.clone());
+        for name in std::iter::once(name).chain(names) {
+            if open.around.goes(&name) != Sink::Window {
+                open.around.sinks.retain(|s| s.0 != name);
+            }
         }
         self.docks.show(Pane::VIEW);
         Ok(())

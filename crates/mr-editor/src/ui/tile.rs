@@ -319,7 +319,8 @@ pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<C
             }
         };
         let away = || around(Change::Goes { output: name(), to: Sink::Nowhere });
-        match open.doc.graph().edges.iter().find(|e| e.observe.as_deref() == Some(&output.name)) {
+        let edge = open.session.observed().iter().find(|o| o.0 == output.name).map(|o| &o.1);
+        match edge.and_then(|of| open.doc.graph().edges.iter().find(|e| EdgeId::of(e).to_string() == *of)) {
             None => gone(ui, "remove the tile", away()),
             Some(e) => {
                 gone(ui, "remove the tile and stop observing", Command::Edit(which(), Edit::Observe { edge: EdgeId::of(e), name: None }));

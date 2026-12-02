@@ -244,4 +244,13 @@ impl Program {
     pub fn edges_of(&self, i: usize) -> impl Iterator<Item = &EdgeShown> {
         self.edges.iter().zip(&self.edge_of).filter(move |(_, o)| **o == i).map(|(e, _)| e)
     }
+
+    /// What it observes: per edge made observed, the name it is observed under and the edge of
+    /// the graph compiled it is made from, `A.x -> B.y` (one made once per way is observed once
+    /// per copy of its reader, each under a name of its own).
+    pub fn observed(&self) -> Vec<(String, String)> {
+        let Some((graph, _)) = &self.source else { return vec![] };
+        let of = |i: usize| format!("{} -> {}", graph.edges[i].from, graph.edges[i].to);
+        self.edges.iter().zip(&self.edge_of).filter_map(|(e, &i)| Some((e.observed.clone()?, of(i)))).collect()
+    }
 }
