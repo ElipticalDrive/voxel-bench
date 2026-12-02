@@ -1,6 +1,6 @@
 //! The tools' sizes are settings: the checker's `ways` (how many ways of providing one type it
 //! tries) of its sampling, the sampler's size of graph. One way compares fewer
-//! elements of `dda` (several providers of an input) than the default, none more.
+//! elements of a component with several providers of an input than the default, none more.
 use mr_core::check::{Sampling, check};
 
 fn total(name: &str, ways: usize) -> usize {
@@ -10,9 +10,19 @@ fn total(name: &str, ways: usize) -> usize {
 
 #[test]
 fn fewer_ways_compare_fewer_elements() {
-    let (one, two, many) = (total("dda", 1), total("dda", 2), total("dda", Sampling::WAYS));
-    assert!(0 < one && one < many, "one way: {one}, the default: {many}");
-    assert!(one <= two && two <= many, "{one} {two} {many}");
+    let lib = mr_parts::library();
+    let mut fewer = None;
+    for (name, _) in &lib.components {
+        let (one, many) = (total(name, 1), total(name, Sampling::WAYS));
+        assert!(one <= many, "{name}: one way {one}, the default {many}");
+        if 0 < one && one < many {
+            let two = total(name, 2);
+            assert!(one <= two && two <= many, "{name}: {one} {two} {many}");
+            fewer = Some(name);
+            break;
+        }
+    }
+    assert!(fewer.is_some(), "no component compares fewer elements with one way than with the default");
 }
 
 /// The sampler's size of graph is a setting: the largest graph of many seeds grows with it, and

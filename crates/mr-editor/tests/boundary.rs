@@ -451,7 +451,7 @@ fn a_check_names_the_corner_cases_the_reference_is_set_to() {
     until(&mut e, odd, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
     let Checked::Done { outputs, cases, .. } = open(&e).session.checked().unwrap() else { panic!("not done") };
     assert!(outputs[0].1 == outputs[0].2, "{outputs:?}");
-    assert_eq!(*cases, ["contact = step (set on cells)"]);
+    assert_eq!(*cases, ["contact = step (set on cells)", "crossing = xyz (set on cells)"]);
     let (_, page) = boundary::page(&e.outside(open(&e)));
     assert!(says(&page, "corner case contact = step (set on cells)"), "{page:?}");
     let groups = mr_editor::report::groups(open(&e), &e.library, None);
