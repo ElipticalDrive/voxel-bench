@@ -274,6 +274,33 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     g
 }
 
+/// Sizes (width, height) for a graph sampled from `seed` to run at, `steps` of them one after
+/// the other, each side at most `most`: per step one of each of `inputs` inputs stating a size,
+/// mostly the same (the frame's), sometimes one of its own. A step's is any other, the one
+/// before turned (as many elements in another shape), the one before with one side changed, or
+/// a side of none to two.
+pub fn sizes(seed: u64, steps: usize, inputs: usize, most: u32) -> Vec<Vec<[u32; 2]>> {
+    // Numbers of its own: the graph of the seed takes none of them.
+    let mut rng = Rng(!seed);
+    let side = |rng: &mut Rng| 1 + rng.below(most as usize) as u32;
+    let mut size = [side(&mut rng), side(&mut rng)];
+    (0..steps)
+        .map(|step| {
+            size = match rng.below(8) {
+                0 if step > 0 => [size[1], size[0]],
+                1 if step > 0 => [size[0], side(&mut rng)],
+                2 => {
+                    let mut few = [side(&mut rng), rng.below(3) as u32];
+                    few.rotate_left(rng.below(2));
+                    few
+                }
+                _ => [side(&mut rng), side(&mut rng)],
+            };
+            (0..inputs).map(|_| if rng.one_in(4) { [side(&mut rng), side(&mut rng)] } else { size }).collect()
+        })
+        .collect()
+}
+
 /// Values for the input nodes of a graph, frame by frame, as the generators of the library make
 /// them: each input fed by the first generator with nothing to read giving its type, seeded,
 /// run as a program of its own whose value holds exactly the parts the input holds
@@ -331,5 +358,15 @@ mod tests {
     fn the_generator_is_deterministic() {
         let (mut a, mut b) = (super::Rng(7), super::Rng(7));
         assert!((0..100).all(|_| a.next() == b.next()));
+    }
+
+    #[test]
+    fn sizes_are_a_seeds_own_and_bounded_and_change() {
+        let all: Vec<_> = (0..200).map(|seed| super::sizes(seed, 3, 2, 32)).collect();
+        assert_eq!(all[7], super::sizes(7, 3, 2, 32));
+        assert!(all.iter().flatten().flatten().flatten().all(|&side| side <= 32));
+        assert!(all.iter().flatten().any(|step| step[0] != step[1]), "inputs of sizes of their own");
+        assert!(all.iter().any(|g| g[0] != g[1]), "sizes that change");
+        assert!(all.iter().flatten().flatten().any(|s| s.contains(&0)), "no elements");
     }
 }

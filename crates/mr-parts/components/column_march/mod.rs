@@ -100,7 +100,7 @@ impl Node {
     /// One screen column: its pixels' hits, top to bottom.
     fn column<O: Orient>(&self, cam: &dyn Camera, field: &dyn Heightfield, c: u32, screen: [u32; 2], out: &mut [Hit<O>]) {
         let mut rays = camera::column(cam, c, screen);
-        let (g, o0) = camera::column_plane(&rays);
+        let Some((g, o0)) = camera::column_plane(&rays) else { return };
         let n = [-g[1], g[0]];
         let off = |r: &Ray| (r.origin[0] - o0[0]) as f64 * n[0] + (r.origin[2] - o0[2]) as f64 * n[1];
         if self.project {

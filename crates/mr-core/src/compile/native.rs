@@ -19,11 +19,7 @@ impl Program {
         let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
         let stated: Vec<Extent> = self.plan.nodes[n].decl.functions[f].extents().collect();
         let extents = stated.into_iter().map(|x| self.extent_now(n, x).unwrap_or([0, 0])).collect();
-        let fitted: Vec<(usize, Value)> = self
-            .fitted(n, f, extent)
-            .into_iter()
-            .filter_map(|(i, v)| Some((self.plan.nodes[n].bound[i]?, v)))
-            .collect();
+        let fitted = self.fitted_together(n, f, extent);
         let wanted: Vec<bool> = binds.iter().map(|b| matches!(*b, Bind::Keys(s) if self.keyed(s))).collect();
         // Each node is bound once at most (a build binds what it needs once).
         let mut objects: Vec<Option<&mut Box<dyn DynNode>>> =

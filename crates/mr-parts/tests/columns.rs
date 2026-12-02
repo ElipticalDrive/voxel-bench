@@ -114,6 +114,27 @@ fn level_columns_of(name: &str) {
     }
 }
 
+/// An output with no rows, with no columns and with neither, in both ways of treating tilted
+/// cameras, on the CPU and on the GPU (skipped where `gpu` cannot be opened): an image of no
+/// pixels, and at a size with pixels the image is again that of a program never run at none.
+#[test]
+fn an_output_of_no_pixels_is_an_image_of_none() {
+    for name in ["columns.graph", "columns-gpu.graph"] {
+        for tilt in [0.0, 1.0] {
+            let g = set(&graph(name), &[("march", "tilt", tilt)]);
+            let Some(whole) = frames(&g) else { break };
+            let mut p = Program::compile(&g, &mr_parts::library()).map(Fed::new).unwrap();
+            for size in [[5, 0], [0, 5], [0, 0]] {
+                let out = frame(&mut p, size).unwrap_or_else(|f| panic!("{name}, tilt {tilt}, {size:?}: {f}"));
+                assert!(out.iter().all(|(_, i)| i.rgb.is_empty()), "{name}, tilt {tilt}, {size:?}: pixels");
+            }
+            let out = frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, tilt {tilt}: {f}"));
+            let image = &out.iter().find(|(n, _)| n == "image").unwrap().1;
+            assert_eq!(whole[1].matching(image), 1.0, "{name}, tilt {tilt}");
+        }
+    }
+}
+
 /// A tilted camera projected on the GPU: the same image as on the CPU.
 #[test]
 fn tilted_camera_projected_on_the_gpu() {

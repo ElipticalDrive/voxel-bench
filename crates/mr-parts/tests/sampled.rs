@@ -3,9 +3,10 @@
 //! ([`mr_core::sample::sample`]: components wired by type alone). Each is compiled unfused:
 //! refused, every reason must be one the document lists as making a graph invalid (any other,
 //! "not yet" included, is a finding); valid, it runs a few
-//! frames at two sizes (its input nodes fed values the library's generators make,
-//! [`mr_core::sample::Feeds`]), where a node refusing an input outside the region it states is a
-//! defined failure (counted) and any other failure is a finding. Then it is compiled fused
+//! frames at each of a few sizes its seed gives (changing while it runs, no elements among them,
+//! an input stating one sometimes of its own: [`mr_core::sample::sizes`]; its input nodes fed
+//! values the library's generators make, [`mr_core::sample::Feeds`]), where a node refusing an
+//! input outside the region it states is a defined failure (counted) and any other failure is a finding. Then it is compiled fused
 //! (builds waited for) and runs the same frames; each output is compared with the unfused one
 //! in its type's own measure ([`Compared`]) and the ideal-ness printed per graph and in total,
 //! no tolerance asserted; a difference of a kind not counted in steps is a finding. Findings
@@ -15,11 +16,10 @@
 //! always run beside them; seeds in [`LEFT_OUT`] are left
 //! out of the default set, each with its finding written beside it.
 
-use mr_parts::image::Image;
 use std::collections::BTreeMap;
 
 use mr_core::check::Compared;
-use mr_core::sample::{Feeds, sample};
+use mr_core::sample::{Feeds, sample, sizes};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Meaning, MetaField,
     MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, Write, input,
@@ -39,10 +39,13 @@ const LEFT_OUT: &[(u64, &str)] = &[(
 const REPLAY: &[(u64, &str)] = &[
     (153, "a GPU node bound to an empty state buffer smaller than one element the shader declares"),
     (205, "the same as seed 153, through another world"),
+    (1161, "a march by screen columns panicked at an output of columns without rows"),
+    (3557, "a late value not fitted to its grid, read by a writer compiled into its reader"),
 ];
 
-/// The sizes each valid graph runs at, frames per size.
-const SIZES: [[u32; 2]; 2] = [[24, 16], [40, 24]];
+/// How many sizes each valid graph runs at, the longest side of one, frames per size.
+const SIZES: usize = 3;
+const MOST: u32 = 32;
 const FRAMES: usize = 2;
 
 /// The reasons the document lists as making a graph invalid, each with the beginnings of the
@@ -66,15 +69,34 @@ fn classify(reason: &str) -> Option<&'static str> {
 /// and those the frame replaced untaken (named `replaced NODE`).
 type Frame = (Vec<(String, Vec<u32>, Stored)>, Vec<(String, u64)>);
 
-/// Runs `p` over [`SIZES`], its input nodes fed generated values: every frame, or the failure
-/// that stopped it.
-fn run(p: &mut Program, feeds: &mut Feeds) -> Result<Vec<Frame>, String> {
+/// Per input node whose type states a size: its name, its type's port and the fields to set.
+type Size = Vec<(String, Port, Vec<(String, f64)>)>;
+
+/// The sizes graph `g` of seed `seed` runs at, one after the other.
+fn sized(g: &Graph, seed: u64) -> Vec<Size> {
+    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let stating = mr_parts::dimensioned(&inputs);
+    let port = |name: &str| input::stored_type(&mr_parts::library(), &g.inputs.iter().find(|i| i.name == name).unwrap().ty).unwrap();
+    sizes(seed, SIZES, stating.len(), MOST)
+        .into_iter()
+        .map(|step| stating.iter().zip(step).map(|((name, d), size)| (name.clone(), port(name), d.set(size))).collect())
+        .collect()
+}
+
+/// Runs `p` over `sizes`, its input nodes fed generated values of them: every frame, or the
+/// failure that stopped it.
+fn run(p: &mut Program, feeds: &mut Feeds, sizes: &[Size]) -> Result<Vec<Frame>, String> {
     let mut frames = vec![];
-    for screen in SIZES {
+    for size in sizes {
         for _ in 0..FRAMES {
-            // A failed program refuses inputs; its frame says why.
-            let _ = feeds.feed(p);
-            let out = frame_stored(p, screen).map_err(|f| f.to_string())?;
+            for (name, element, mut words) in feeds.values().map_err(|f| f.to_string())? {
+                if let Some((_, port, fields)) = size.iter().find(|(n, ..)| *n == name) {
+                    words = input::with_fields(port, Some(words), fields)?.expect("a value given");
+                }
+                // A failed program refuses inputs; its frame says why.
+                let _ = p.set_input(&name, &element, words);
+            }
+            let out = p.frame_stored().map_err(|f| f.to_string())?;
             let replaced = p.replaced().into_iter().map(|(n, k)| (format!("replaced {n}"), k));
             frames.push((out, p.arrived().into_iter().chain(replaced).collect()));
         }
@@ -138,29 +160,34 @@ fn one(t: &mut Tally, seed: u64) {
         }
     };
     t.valid += 1;
+    let sizes = sized(&g, seed);
+    let finding = |t: &mut Tally, what: String| {
+        let shown: Vec<String> = sizes.iter().map(|step| step.iter().map(|(n, _, f)| format!("{n} {}x{}", f[0].1, f[1].1)).collect::<Vec<_>>().join(", ")).collect();
+        finding(t, seed, &g, format!("{what}\nsizes: {}", shown.join("; ")));
+    };
     let Some(mut feeds) = fed(t, &p) else { return };
-    let plain = match run(&mut p, &mut feeds) {
+    let plain = match run(&mut p, &mut feeds, &sizes) {
         Ok(frames) => frames,
         Err(f) if f.contains("failed: refused: ") => {
             t.refused_in_region += 1;
             println!("seed {seed}: valid, refused an input outside its region: {f}");
             return;
         }
-        Err(f) => return finding(t, seed, &g, format!("valid, unfused, and a frame failed: {f}")),
+        Err(f) => return finding(t, format!("valid, unfused, and a frame failed: {f}")),
     };
     drop(p);
     t.ran += 1;
     let fused = Options { fuse: true, builds: Builds::Wait, ..Options::default() };
     let mut q = match Program::compile_with(&g, &lib, fused) {
         Ok(q) => q,
-        Err(e) => return finding(t, seed, &g, format!("runs unfused, refused fused: {}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
+        Err(e) => return finding(t, format!("runs unfused, refused fused: {}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
     };
     t.fused += q.edges().iter().filter(|e| e.how == EdgeHow::Fused).count();
     t.builds += q.builds().len();
     let Some(mut feeds) = fed(t, &q) else { return };
-    let built = match run(&mut q, &mut feeds) {
+    let built = match run(&mut q, &mut feeds, &sizes) {
         Ok(frames) => frames,
-        Err(f) => return finding(t, seed, &g, format!("runs unfused, a fused frame failed: {f}")),
+        Err(f) => return finding(t, format!("runs unfused, a fused frame failed: {f}")),
     };
     let mut compared: Vec<Compared> = vec![];
     let mut uncompared = 0;
@@ -191,7 +218,7 @@ fn one(t: &mut Tally, seed: u64) {
     t.uncompared += uncompared;
     for c in &compared {
         for k in c.kinds.iter().filter(|k| k.largest.is_none()) {
-            finding(t, seed, &g, format!("fused output {} differs from unfused by {} ({} elements), not in steps", c.output, k.name, k.count));
+            finding(t, format!("fused output {} differs from unfused by {} ({} elements), not in steps", c.output, k.name, k.count));
         }
     }
 }
@@ -338,21 +365,4 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         t.builds,
     );
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
 }

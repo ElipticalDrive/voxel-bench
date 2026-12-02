@@ -188,6 +188,43 @@ fn late_edges_from_one_output_each_carry_its_value() {
     }
 }
 
+/// A value carried late into a writer compiled into its reader (a second post-processing node
+/// behind the first, reading it fused): frame by frame, as the size changes (to no pixels and
+/// back), what the graph shows unfused, on the CPU and on the GPU (skipped where `gpu` cannot be
+/// opened); the first frame shows the empty value.
+#[test]
+fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
+    let text = fs::read_to_string(format!("{GRAPHS}/spine-post.graph")).unwrap();
+    let post = Graph::parse(&text).unwrap();
+    let component = &post.nodes.iter().find(|n| n.id == "post").unwrap().component;
+    let mut twice: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
+    twice += &format!("kernel gpu = gpu\nnode again = {component}\nedge post.toned -> again.colour\nedge view -> again.view\noutput image = again.toned\n");
+    let mut g = Graph::parse(&twice).unwrap();
+    g.edges.iter_mut().find(|e| e.to.to_string() == "post.colour").unwrap().late = true;
+    let lib = mr_parts::library();
+    let made = lib.components.iter().find(|(n, _)| n == component).unwrap().1();
+    for &api in &made.functions[0].apis {
+        let native = lib.apis.iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
+        for n in g.nodes.iter_mut().filter(|n| ["post", "again"].contains(&n.id.as_str())) {
+            n.api = Some(api.into());
+            n.kernel = (!native).then(|| "gpu".into());
+        }
+        let (Some(fused), Some(apart)) = (compile(&g, true), compile(&g, false)) else {
+            eprintln!("SKIPPED: {api}");
+            continue;
+        };
+        let (mut fused, mut apart) = (fused.unwrap(), apart.unwrap());
+        let into = fused.edges().iter().find(|e| e.edge.contains("-> again.colour")).unwrap().how.clone();
+        assert_eq!(into, EdgeHow::Fused, "{api}");
+        for (k, size) in [[80, 50], [80, 50], [50, 80], [40, 0], [40, 30], [40, 30]].into_iter().enumerate() {
+            let (a, b) = (frames(&mut fused, size, 1).remove(0), frames(&mut apart, size, 1).remove(0));
+            assert_eq!(a.rgb, b.rgb, "{api}, frame {k}: fused and apart");
+            assert!(k != 0 || a.rgb.iter().all(|&c| c == a.rgb[0]), "{api}: the first frame is not the empty value");
+        }
+        println!("{api}: fused as apart");
+    }
+}
+
 #[test]
 fn a_cycle_needs_a_timing() {
     for name in ["discover.graph", "discover-gpu.graph"] {

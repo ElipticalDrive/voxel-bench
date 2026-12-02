@@ -40,19 +40,19 @@ pub const IN_PLANE: f32 = 1e-4;
 
 /// The vertical plane a screen column's rays (top to bottom) are taken to lie in: the ground
 /// direction of its most horizontal ray (unit; `[1, 0]` when every ray is vertical) and the
-/// first ray's origin.
-pub fn column_plane(rays: &[Ray]) -> ([f64; 2], Vec3) {
+/// first ray's origin. `None` for a column of no pixels.
+pub fn column_plane(rays: &[Ray]) -> Option<([f64; 2], Vec3)> {
     let flat = |r: &Ray| (r.dir[0] as f64).hypot(r.dir[2] as f64);
-    let widest = rays.iter().max_by(|a, b| flat(a).total_cmp(&flat(b))).expect("a column has pixels");
+    let widest = rays.iter().max_by(|a, b| flat(a).total_cmp(&flat(b)))?;
     let len = flat(widest);
     let g = if len > 0.0 { [widest.dir[0] as f64 / len, widest.dir[2] as f64 / len] } else { [1.0, 0.0] };
-    (g, rays[0].origin)
+    Some((g, rays[0].origin))
 }
 
 /// The first ray of a screen column's `rays` not in the column's vertical plane
 /// ([`column_plane`], within `in_plane`), if any.
 pub fn off_plane(rays: &[Ray], in_plane: f32) -> Option<usize> {
-    let (g, o0) = column_plane(rays);
+    let (g, o0) = column_plane(rays)?;
     let n = [-g[1], g[0]];
     let room = (in_plane * (1.0 + o0.iter().map(|v| v.abs()).sum::<f32>())) as f64;
     rays.iter().position(|r| {

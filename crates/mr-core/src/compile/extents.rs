@@ -2,7 +2,7 @@
 //! fitted to them.
 
 use crate::{Extent, Value, model::{Access, Domain, Out, Read, Write}};
-use super::{Program, Slot};
+use super::{Call, Program, Slot};
 
 /// The extent of the grid function `f` writes output `port` over, if it does: its own grid
 /// for one value at its own index, a scatter's grid.
@@ -15,11 +15,35 @@ fn grid_of(f: &crate::FnDecl, port: usize) -> Option<Extent> {
 }
 
 impl Program {
-    /// Before function `f` of node `n` runs: each late slot it reads holding a grid of another
-    /// size than its grid has now (or none yet) holds the empty grid of that size. Its grid: the
-    /// one its writer writes it over, else, read at its own index by a function over a grid,
-    /// that function's.
+    /// Function `f` of node `n` and those compiled into it: the writers of what it, and they,
+    /// read fused.
+    fn compiled_together(&self, n: usize, f: usize) -> Vec<Call> {
+        let mut all = vec![(n, f)];
+        let mut k = 0;
+        while let Some(&(m, g)) = all.get(k) {
+            for &(_, _, i) in self.plan.inline.iter().filter(|&&(a, b, _)| (a, b) == (m, g)) {
+                let writer = self.plan.writer[&self.plan.nodes[m].bound[i].expect("a fused read is bound")];
+                if !all.contains(&writer) {
+                    all.push(writer);
+                }
+            }
+            k += 1;
+        }
+        all
+    }
+
+    /// Before function `f` of node `n` runs: each late slot it, or a function compiled into it,
+    /// reads holding a grid of another size than its grid has now (or none yet) holds the empty
+    /// grid of that size. Its grid: the one its writer writes it over, else, read at its own
+    /// index by a function over a grid, that function's.
     pub(super) fn fit_late(&mut self, n: usize, f: usize) {
+        for (m, g) in self.compiled_together(n, f) {
+            self.fit_late_of(m, g);
+        }
+    }
+
+    /// [`Program::fit_late`] for what function `f` of node `n` reads itself.
+    fn fit_late_of(&mut self, n: usize, f: usize) {
         for i in 0..self.plan.nodes[n].bound.len() {
             let Some(l) = self.plan.nodes[n].bound[i] else { continue };
             let Some(&source) = self.plan.late.get(&l) else { continue };
@@ -64,6 +88,18 @@ impl Program {
         }
         let v = self.slots[slot].native.as_ref().or(self.last[slot].native.as_ref())?;
         Some((e.shape)(&(stored.upload)(v)))
+    }
+
+    /// [`Program::fitted`] for function `f` of node `n` and those compiled into it (over the
+    /// same grid): (slot, value).
+    pub(super) fn fitted_together(&mut self, n: usize, f: usize, extent: [u32; 2]) -> Vec<(usize, Value)> {
+        let mut out = vec![];
+        for (m, g) in self.compiled_together(n, f) {
+            for (i, v) in self.fitted(m, g, extent) {
+                out.extend(self.plan.nodes[m].bound[i].map(|slot| (slot, v)));
+            }
+        }
+        out
     }
 
     /// The values function `f` of node `n` (over a grid `extent` wide and high) reads at its own
