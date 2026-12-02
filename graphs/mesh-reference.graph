@@ -1,0 +1,22 @@
+# The reference of mesh.graph: the mesh alone asked by reference components (the camera, the
+# triangles tried in turn, each pixel's camera ray, a colour per material under the world's
+# lights). What a pipeline of a mesh alone is checked against, when the user names it for that
+# pipeline.
+input view : View w=320 h=200
+input mesh : Arc<Vec<Triangle>> ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
+node cam = pinhole_reference
+edge view -> cam.view
+node tris = triangle_walk
+node rays = pixel_rays
+node shade = material_shade
+edge mesh -> tris.triangles
+edge cam.camera -> rays.camera
+edge tris.query -> rays.query
+edge view -> rays.view
+edge rays.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> shade.view
+output image = shade.colour

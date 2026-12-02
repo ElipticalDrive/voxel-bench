@@ -421,6 +421,32 @@ fn a_scatters_tie_is_adopted_by_the_reference() {
     assert!(c.check().unwrap().said().contains("tie = any: free"), "{}", c.check().unwrap().said());
 }
 
+/// The plain reference renderer has no mesh: it decides none of the cases a pipeline with one
+/// states, and reads not its input. Checked against the reference graph named for it, every
+/// case the pipeline's nodes state is one that graph decides, set on it or left free, and the
+/// result is clean.
+#[test]
+fn a_mesh_pipelines_cases_are_decided_by_the_reference_named_for_it() {
+    let lib = mr_parts::library();
+    for (name, named) in [("mesh.graph", "mesh-reference.graph"), ("spine-mesh.graph", "spine-mesh-reference.graph")] {
+        let g = graph(name);
+        let stated = compiled(&g, &lib).unwrap().stated();
+        assert!(checked(&g, &lib, true).unwrap().not_checked.is_some_and(|why| why.contains("node `mesh")), "{name}");
+        let plain = mr_core::check::adopt(&lib, &stated, &reference()).1;
+        assert!(!plain.undeclared.is_empty(), "{name}: {plain}");
+        let mut c = Checked::new(Fed::new(compiled(&g, &lib).unwrap()), &g, Some(&graph(named)));
+        c.set_size(SIZE).unwrap();
+        for _ in 0..FRAMES {
+            c.frame().unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+        let check = c.check().unwrap_or_else(|| panic!("{name}: {:?}", c.not_checked));
+        println!("{name}: {}", check.said());
+        assert!(check.cases.undeclared.is_empty() && check.cases.set.iter().any(|(case, ..)| case == "edge"), "{name}: {}", check.said());
+        assert!(check.cases.free.iter().any(|(case, _)| case == "overlap"), "{name}: {}", check.said());
+        assert!(clean(check), "{name}: {}", check.said());
+    }
+}
+
 /// The component made to state a mode, and that mode of a case.
 static STATING: OnceLock<(&'static str, Keeps)> = OnceLock::new();
 
