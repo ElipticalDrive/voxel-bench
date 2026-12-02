@@ -431,6 +431,59 @@ fn open_functions_of_a_node_made_without_a_feature_cross_as_themselves() {
     }
 }
 
+/// `spark` (only with `shine`): 1000 times the number; `plain`: the number and 1, made with
+/// `shine` also 100 times what its input `glow` gives.
+struct Tints(bool);
+impl DynNode for Tints {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            return io.put::<Opened>(0, std::sync::Arc::new(|x| 1000 * x));
+        }
+        let glow = self.0.then(|| io.input::<Opened>(0).clone());
+        io.put::<Opened>(1, std::sync::Arc::new(move |x| x + 1 + glow.as_ref().map_or(0, |g| 100 * g(x))));
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, _: Vec<Vec<u32>>) {}
+}
+
+fn tints() -> Component {
+    let mut c = opens();
+    c.inputs = vec![opened("glow").only_with(SHINE)];
+    c.functions[1].reads = vec![Read::Input { input: 0, how: Access::Calls }];
+    c.new = |k| Box::new(Tints(k.with(SHINE.name)));
+    c
+}
+
+/// `asks`, carrying the features of what it calls.
+fn asks_carrying() -> Component {
+    let mut c = asks();
+    c.outputs = vec![words("out").carries("f")];
+    c
+}
+
+#[test]
+fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made_with() {
+    let _s = serial();
+    let mut lib = library();
+    lib.components.extend([("opens", opens as fn() -> Component), ("tints", tints), ("asks", asks_carrying)]);
+    for (shine, want) in [("", 7 + 1 + 100 * 8), (" shine=0", 7 + 1)] {
+        for timing in ["", "late", "gate", "gate gate", "late gate", "async", "async gate"] {
+            let text = format!("node o = opens\nnode t = tints\nnode a = asks\nedge o.f -> t.glow\nedge t.f -> a.f {timing}\noutput out = a.out{shine}\n");
+            let mut p = compiled(&parse(&text), &lib).unwrap_or_else(|e| panic!("{timing}{shine}: {e}"));
+            let start = std::time::Instant::now();
+            let mut got = 0;
+            // The empty value gives 0 until a value is there.
+            while got == 0 {
+                assert!(start.elapsed().as_secs() < 30, "{timing}{shine}: nothing came");
+                got = frame(&mut p)[0].1;
+            }
+            assert_eq!(got, want, "{timing}{shine}");
+        }
+    }
+}
+
 // ---- Lighting, with the library: sources recorded by wrapping every API's back end.
 
 static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);

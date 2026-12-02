@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::asynchronous::{self, Arrival, Called};
+use crate::{Knobs, asynchronous::{self, Arrival, Called}};
 use super::{
     Call, Node,
     failure::{Invalid, invalid},
@@ -107,11 +107,12 @@ fn called_again(
 ) -> Vec<(Call, usize)> {
     let mut own = vec![];
     for c in called {
-        let Some(mut decl) = m.lib.component(&c.component).map(|d| crate::parts::declared(d, &c.held)) else {
+        let Some(decl) = m.lib.component(&c.component).map(|d| crate::parts::declared(d, &c.held)) else {
             errors.push(invalid(&c.id, format!("no component `{}` in the library", c.component)));
             continue;
         };
-        let mut knobs = crate::parts::knobs(default_knobs(&decl), &decl, &c.held);
+        let (mut decl, all) = crate::features::strip(decl, &c.without);
+        let mut knobs = crate::parts::knobs(Knobs { without: c.without.clone(), ..default_knobs(&decl) }, &decl, &c.held);
         for (name, value) in &c.knobs {
             if let Some(k) = knobs.values.iter_mut().find(|(k, _)| k == name) {
                 k.1 = *value;
@@ -121,7 +122,7 @@ fn called_again(
         decl.functions = open.iter().map(|&f| decl.functions[f].clone()).collect();
         let object = (decl.new)(&knobs);
         let s = m.add(arrived_id(&c.id), decl, knobs, object, m.exec[beside].clone());
-        own.extend(open.into_iter().enumerate().map(|(g, f)| ((s, g), f)));
+        own.extend(open.into_iter().enumerate().map(|(g, f)| ((s, g), all[f])));
         shadow.insert(s, s);
     }
     own

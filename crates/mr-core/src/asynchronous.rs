@@ -637,6 +637,8 @@ pub(crate) struct Called {
     pub(crate) origin: String,
     pub(crate) component: String,
     pub(crate) knobs: Vec<(String, f64)>,
+    /// The features it is made without.
+    pub(crate) without: Vec<&'static str>,
     pub(crate) calls: Vec<(usize, usize, usize)>,
     pub(crate) reads: Vec<(usize, usize)>,
     pub(crate) empties: Vec<usize>,
@@ -769,6 +771,7 @@ fn visit(
         return Ok(first);
     }
     let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
+    let (decl, _) = crate::features::strip(decl, &graph.without(&spec.id));
     let k = called.len();
     index.insert((n, how), k);
     called.push(Called {
@@ -776,6 +779,7 @@ fn visit(
         origin: spec.id.clone(),
         component: spec.component.clone(),
         knobs: spec.knobs.clone(),
+        without: graph.without(&spec.id),
         calls: vec![],
         reads: vec![],
         empties: vec![],
