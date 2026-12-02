@@ -300,6 +300,9 @@ pub(crate) struct Expanded {
 struct Gated {
     shown: String,
     pieces: Vec<String>,
+    /// Its source, and each gate's end handing it on.
+    source: String,
+    ends: Vec<String>,
     gates: Vec<String>,
     forced: Option<Result<(), String>>,
 }
@@ -385,7 +388,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         // Each gate a node; the value passes them in turn within the frame, then the edge's
         // own timing takes it to its input.
         let mut from = e.from.clone();
-        let mut pieces = vec![];
+        let (mut pieces, mut ends) = (vec![], vec![]);
         for (i, setting) in settings.iter().enumerate() {
             let node = format!("gate {} of {shown}", i + 1);
             out.graph.nodes.push(NodeSpec {
@@ -423,6 +426,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 gates: vec![],
                 observe: None,
             });
+            ends.push(to.to_string());
             from = to;
         }
         last.from = from;
@@ -431,6 +435,8 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         out.edges.push(Gated {
             shown,
             pieces,
+            source: e.from.to_string(),
+            ends,
             gates: settings.iter().map(Setting::to_string).collect(),
             forced,
         });
@@ -443,9 +449,15 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
 }
 
 impl Expanded {
-    /// Problems found on the edges a gated edge became, said of that edge.
+    /// Problems found on the edges a gated edge became, said of that edge: its source, not the
+    /// gate's node handing its value on.
     pub(crate) fn rename(&self, errors: &mut [Invalid]) {
         for e in errors {
+            for g in &self.edges {
+                for (i, end) in g.ends.iter().enumerate() {
+                    e.reason = e.reason.replace(end, &format!("{} (through gate {})", g.source, i + 1));
+                }
+            }
             if let Some(g) = self.edges.iter().find(|g| g.pieces.contains(&e.at)) {
                 e.at = g.shown.clone();
             }

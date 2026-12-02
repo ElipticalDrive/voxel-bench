@@ -724,11 +724,12 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
                         assert!(same(&frames(&mut lg), &frames(&mut l)), "{name}, {edge} late, gated at {latency} ms: frames differ");
                     }
                     (Err(a), Err(b)) => {
-                        // What it carries, said of the edge's source or of its gate.
-                        let reasons = |e: &[mr_core::Invalid]| {
-                            e.iter().map(|e| e.reason.split_once(" carries ").map(|(_, r)| r.to_string())).collect::<Vec<_>>()
+                        // Said of the edge and its source, gated or not.
+                        let said = |e: &[mr_core::Invalid]| {
+                            e.iter().map(|e| (e.at.clone(), e.reason.replace(" (through gate 1)", ""))).collect::<Vec<_>>()
                         };
-                        assert_eq!(reasons(&a), reasons(&b), "{name}, {edge} late");
+                        assert_eq!(said(&a), said(&b), "{name}, {edge} late");
+                        assert!(b[0].reason.contains(&format!("{} (through gate 1) carries", g.edges[k].from)), "{b:?}");
                     }
                     (l, lg) => panic!("{name}, {edge} late: ungated {:?}, gated {:?}", l.err(), lg.err()),
                 }
