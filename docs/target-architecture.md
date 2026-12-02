@@ -425,9 +425,9 @@ such as a coprocessor.
 - Every API whose values are words in the device's buffers runs by these two rules, whatever
   its code can do. Whether an API's code can allocate while it runs matters only for an API
   whose values are its own language's (owner, 2026-12-01).
-- APIs and nodes may hold state and memory of their own, as long as it is owned by the
-  execution unit that is running the graph; some APIs rely on such things (owner,
-  2026-12-01).
+- APIs and nodes may hold state and memory of their own; some APIs rely on such things. A
+  node is agnostic to any state changing except that which an edge connecting it to that
+  state explicitly describes (owner, 2026-12-01).
 
 ## Control and compilation
 

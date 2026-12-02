@@ -475,8 +475,9 @@ D15 p  must   all f: Function | writes(f, Emit) and not allocates(api(node(f))) 
 D15a p may    all f: Function | writes(f, Emit) and writes(f, OwnState)
 D15b o:12-01 must all a: Api | not native_values(a) => "a runs by [D14] and [D15], whatever its code can do"
               -- allocates(a) matters only when native_values(a)
-D15c o:12-01 may  all x | "x is an API or a node" => "x holds state and memory of its own, owned by the execution unit that is running the graph"
+D15c o:12-01 may  all x | "x is an API or a node" => "x holds state and memory of its own"
               -- some APIs rely on such things
+D15d o:12-01 must all n: Node | "n is agnostic to any state changing except that which an edge connecting n to that state explicitly describes"
 
 ## Control and compilation
 enum Outcome = Fused | StoredWhy | OpenCompiledIn | OpenCalled
