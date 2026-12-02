@@ -55,3 +55,17 @@ pub fn answers() -> Vec<Known> {
         ),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
+        ray_query::worked::check(super::super::component(), |cells| {
+            let column = |&([x, y, z], material): &([i32; 3], u16)| ([x, z], Column { bottom: y, top: y, material });
+            let h: heightfield::Value = Arc::new(Given { bounds: ([-1; 2], [4; 2]), columns: cells.iter().map(column).collect() });
+            given(h)
+        });
+    }
+}

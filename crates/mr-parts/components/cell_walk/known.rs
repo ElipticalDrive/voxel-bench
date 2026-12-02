@@ -54,3 +54,16 @@ pub fn answers() -> Vec<Known> {
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
+        ray_query::worked::check(super::super::component(), |cells| {
+            let changes: world_changes::Value = Arc::new(cells.iter().map(|&(cell, material)| Change { cell, material }).collect());
+            given(changes)
+        });
+    }
+}

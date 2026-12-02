@@ -517,6 +517,145 @@ pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> mr_core::kno
     })
 }
 
+/// The walk references' modes of their cases, worked by hand.
+#[cfg(test)]
+pub mod worked {
+    use super::*;
+    use mr_core::known::{Frame, Known, run};
+
+    /// The cells of a world (at most one run of cells over any (x, z)) and the rays asked of it.
+    type World = (Vec<Cell>, Vec<Asked>);
+
+    /// A cell and its material.
+    pub type Cell = ([i32; 3], u16);
+
+    /// A ray, its `tmax` and the hit expected.
+    type Asked = (Ray, f32, Option<Hit<Orientation>>);
+
+    const X: usize = 0;
+    const Y: usize = 1;
+    const Z: usize = 2;
+
+    /// What mode `mode` of case `case` decides where the rays meet cells as `contact` says, every
+    /// other knob at its default.
+    fn decided(case: &str, mode: &str, contact: &str) -> Vec<World> {
+        let ray = |origin, dir| Ray { origin, dir };
+        let hit = |t, cell, normal| Some(axis_hit(t, cell, normal, 1));
+        let step = match contact {
+            "touch" => false,
+            "step" => true,
+            _ => panic!("no answers for contact {contact}"),
+        };
+        let one = |cell: [i32; 3], asked| (vec![(cell, 1)], asked);
+        match (case, mode) {
+            ("contact", "touch" | "step") => {
+                // From (1, 0.5, 0.5), on the face x = 1 of the cell at 0: closed, the cell holds the
+                // point, hit at 0 whichever way. Half-open, the point is in (1, 0, 0): +x leaves the
+                // cell behind, -x enters it at once by the face x = 1. From x = -2 its face x = 0 is
+                // met at t = 2, nothing touched.
+                let on = [1.0, 0.5, 0.5];
+                let inside = hit(0.0, [0; 3], [0; 3]);
+                let (ahead, back) = if step { (None, hit(0.0, [0; 3], [1, 0, 0])) } else { (inside, inside) };
+                let start = one(
+                    [0; 3],
+                    vec![
+                        (ray(on, [1.0, 0.0, 0.0]), 100.0, ahead),
+                        (ray(on, [-1.0, 0.0, 0.0]), 100.0, back),
+                        (ray([-2.0, 0.5, 0.5], [1.0, 0.0, 0.0]), 100.0, hit(2.0, [0; 3], [-1, 0, 0])),
+                    ],
+                );
+                // From the middle of (0, 0, 0) along (1, 1, 0), through the edge x = y = 1 at t = 0.5,
+                // x before y. Closed, the cells across x, across y and across both are each touched
+                // there (the last by the axis crossed first, x). Stepping goes across x, then across
+                // y: the cell across y alone is never in, the one across both entered by y.
+                let edge = |want| vec![(ray([0.5; 3], [1.0, 1.0, 0.0]), 100.0, want)];
+                vec![
+                    start,
+                    one([1, 0, 0], edge(hit(0.5, [1, 0, 0], [-1, 0, 0]))),
+                    one([0, 1, 0], edge(if step { None } else { hit(0.5, [0, 1, 0], [0, -1, 0]) })),
+                    one([1, 1, 0], edge(hit(0.5, [1, 1, 0], if step { [0, -1, 0] } else { [-1, 0, 0] }))),
+                    // Too far at tmax 0.25, met at tmax 0.5 itself.
+                    one([1, 0, 0], vec![(ray([0.5; 3], [1.0, 1.0, 0.0]), 0.25, None), (ray([0.5; 3], [1.0, 1.0, 0.0]), 0.5, hit(0.5, [1, 0, 0], [-1, 0, 0]))]),
+                ]
+            }
+            ("crossing", _) => {
+                // The order the axes are crossed in, as the mode's name says it.
+                let order = match mode {
+                    "xyz" => [X, Y, Z],
+                    "xzy" => [X, Z, Y],
+                    "yxz" => [Y, X, Z],
+                    "yzx" => [Y, Z, X],
+                    "zxy" => [Z, X, Y],
+                    "zyx" => [Z, Y, X],
+                    _ => panic!("no answers for {case} {mode}"),
+                };
+                // From the middle of (0, 0, 0) along (1, 1, 1), through the corner (1, 1, 1) at
+                // t = 0.5: three faces at once. Stepping is in the cell across the first axis, then
+                // the one across the first two, then the one across all three, each entered by the
+                // axis just crossed, and in no other cell of the corner. Closed, all seven are
+                // touched, each entered by the first of the axes it lies across.
+                let across = |axes: &[usize]| [X, Y, Z].map(|a| axes.contains(&a) as i32);
+                let by = |a: usize| [X, Y, Z].map(|b| -((a == b) as i8));
+                let corner = |cell, want| one(cell, vec![(ray([0.5; 3], [1.0; 3]), 100.0, want)]);
+                let mut worlds = vec![];
+                for axes in [&[X][..], &[Y], &[Z], &[X, Y], &[X, Z], &[Y, Z], &[X, Y, Z]] {
+                    let cell = across(axes);
+                    let first = *order.iter().find(|a| axes.contains(a)).expect("one");
+                    let visited = cell == across(&order[..axes.len()]);
+                    let want = match step {
+                        true => visited.then(|| axis_hit(0.5, cell, by(order[axes.len() - 1]), 1)),
+                        false => hit(0.5, cell, by(first)),
+                    };
+                    worlds.push(corner(cell, want));
+                }
+                // One face alone: nothing is met at once.
+                worlds.push(one([2, 0, 0], vec![(ray([0.5; 3], [1.0, 0.0, 0.0]), 100.0, hit(1.5, [2, 0, 0], [-1, 0, 0]))]));
+                worlds
+            }
+            ("tie", "held" | "first") => {
+                // Down the plane x = 1 from (1, 3, 1), on the plane z = 1 too, onto tops at y = 1
+                // (t = 2). Half-open the line is in the cell (1, 0, 1) alone. Closed it is in (0, 0, 1)
+                // and (1, 0, 1), (1, 0, 0) as well: of equal t the lowest (x, y, z). A walk stepping is
+                // half-open in either mode.
+                let down = ray([1.0, 3.0, 1.0], [0.0, -1.0, 0.0]);
+                let up = |cell, material| Some(axis_hit(2.0, cell, [0, 1, 0], material));
+                let first = mode == "first" && !step;
+                vec![
+                    (vec![([0, 0, 1], 1), ([1, 0, 1], 2)], vec![(down, 100.0, if first { up([0, 0, 1], 1) } else { up([1, 0, 1], 2) })]),
+                    (vec![([1, 0, 0], 2), ([0, 0, 1], 1)], vec![(down, 100.0, if first { up([0, 0, 1], 1) } else { None })]),
+                    // Off the planes one cell is met alone.
+                    (vec![([0, 0, 1], 1), ([1, 0, 1], 2)], vec![(ray([0.5, 3.0, 1.5], [0.0, -1.0, 0.0]), 100.0, up([0, 0, 1], 1))]),
+                ]
+            }
+            _ => panic!("no answers for {case} {mode}"),
+        }
+    }
+
+    /// Runs walk reference `c` with every mode of every case it decides set, where rays meet
+    /// cells in either way, on the worlds above, each given by `given`; a mode without answers
+    /// fails.
+    pub fn check(c: mr_core::Component, given: fn(&[Cell]) -> Option<mr_core::Value>) {
+        let set = |c: &mut mr_core::Component, knob: &str, value: f64| {
+            let k = c.knobs.iter().position(|k| k.name == knob).expect("a knob per case");
+            c.knobs[k].default = value;
+        };
+        for d in &c.cases.decides {
+            let k = c.knobs.iter().position(|k| k.name == d.knob).expect("a knob per case");
+            for m in c.knobs[k].modes {
+                for way in Contact::MODES.iter().filter(|w| d.knob != "contact" || w.value == m.value) {
+                    let mut c = c.clone();
+                    set(&mut c, "contact", way.value);
+                    set(&mut c, d.knob, m.value);
+                    for (cells, asked) in decided(d.knob, m.name, way.name) {
+                        let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(answers(asked))] }];
+                        run(&c, &Known { name: m.name, frames }).unwrap_or_else(|e| panic!("{} {} ({}), {cells:?}: {e}", d.knob, m.name, way.name));
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
