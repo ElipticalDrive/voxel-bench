@@ -175,15 +175,10 @@ impl Backend for Wgsl {
         if drawn(plan, n, f) && decl.writes.iter().any(one) {
             return Err("no implementation in wgsl: its code is in the raster form, which runs once per pixel an item covers (none or many for an item) and returns nothing, so it cannot write one value at its own index".into());
         }
-        // Nearest wins runs the function three times per call (module doc): it must be pure,
-        // and only scatters, which land the same each time, may go beside it.
-        if scatters(Some(Combine::Nearest)) {
-            if !decl.pure {
-                return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
-            }
-            if decl.writes.iter().any(|w| !matches!(w, Write::Output { how: Out::Scatter(..), .. })) {
-                return Err("no implementation in wgsl: its nearest-wins scatter runs the function several times per call, so it writes nothing but scatters".into());
-            }
+        // Nearest wins runs the function three times per call (module doc): it must be pure
+        // (that it writes nothing but scatters the declaration check holds, from the facts).
+        if scatters(Some(Combine::Nearest)) && !decl.pure {
+            return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
         }
         Ok(())
     }
@@ -386,6 +381,8 @@ pub fn api() -> ApiDecl {
             fuses: true,
             // Invocations race for an index: of values at the same distance any may win.
             ties: &[Tie { combine: Combine::Nearest, case: "tie", mode: "any" }],
+            // Nearest wins runs in three passes (module doc).
+            repeats: &[Combine::Nearest],
         },
         reaches: || {
             vec![Reach {

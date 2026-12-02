@@ -44,6 +44,10 @@ pub struct ApiFacts {
     /// How each combine it implements decides a tie ([`Tie`]); a component scattering through
     /// one of them keeps that mode of that case.
     pub ties: &'static [Tie],
+    /// The combines of scatters for which it runs a function several times per call (each run
+    /// landing the same values); such a function writes nothing but scatters, which the
+    /// declaration check holds every component to.
+    pub repeats: &'static [Combine],
 }
 
 /// How an API's code of a scatter's combine decides values tied at one index: the mode `mode`

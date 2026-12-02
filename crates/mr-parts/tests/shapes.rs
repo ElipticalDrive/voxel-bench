@@ -869,10 +869,16 @@ fn drawn_functions_write_on_the_rasteriser_as_on_the_cpu() {
 #[test]
 fn what_a_drawn_function_cannot_write_is_refused() {
     let lib = library();
-    for (component, says) in [
-        ("drawn_one", "no implementation in wgsl: its code is in the raster form"),
-        ("drawn_two", "no implementation in wgsl: its code is in the raster form"),
-        ("drawn_near_state", "no implementation in wgsl: its nearest-wins scatter runs the function several times"),
+    // A nearest-wins scatter beside other writes in wgsl, which runs such a function several
+    // times per call (its stated fact), is a wrong declaration, refused for the node.
+    for (component, at, says) in [
+        ("drawn_one", "d.draw", "no implementation in wgsl: its code is in the raster form"),
+        ("drawn_two", "d.draw", "no implementation in wgsl: its code is in the raster form"),
+        (
+            "drawn_near_state",
+            "d",
+            "component `drawn_near_state` declares itself wrongly: `draw` scatters into `near` with Nearest in `wgsl`, which runs such a function several times per call, so it writes nothing but scatters; it writes its state too",
+        ),
     ] {
         let g = Graph::parse(&format!(
             "kernel gpu = gpu\nnode s = seed\nnode d = {component} in gpu\nedge s.a -> d.v\nedge s.size -> d.size\n"
@@ -886,7 +892,7 @@ fn what_a_drawn_function_cannot_write_is_refused() {
             made => made.err().unwrap_or_else(|| panic!("{component} compiled")),
         };
         println!("{component}: {}", e[0]);
-        assert!(e.len() == 1 && e[0].at == "d.draw" && e[0].reason.starts_with(says), "{component}: {e:?}");
+        assert!(e.len() == 1 && e[0].at == at && e[0].reason.starts_with(says), "{component}: {e:?}");
     }
 }
 

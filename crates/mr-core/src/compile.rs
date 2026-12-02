@@ -1028,7 +1028,7 @@ impl Program {
                 ));
                 continue;
             };
-            if let Err(e) = check_declaration(&decl) {
+            if let Err(e) = check_declaration(&decl, lib) {
                 errors.push(invalid(
                     &spec.id,
                     format!(
@@ -4960,8 +4960,8 @@ fn splits(c: &crate::Component) -> Result<(), String> {
     Ok(())
 }
 
-/// What a component must say of itself for the system to drive it.
-fn check_declaration(c: &crate::Component) -> Result<(), String> {
+/// What a component must say of itself for the system to drive it (in `lib`'s APIs).
+fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(), String> {
     for (p, port) in c.outputs.iter().enumerate() {
         let writers = c.functions.iter().filter(|f| f.writes_output(p)).count();
         if writers != 1 {
@@ -5011,6 +5011,26 @@ fn check_declaration(c: &crate::Component) -> Result<(), String> {
                 "mismatch of facts: `{}` runs once a frame and has no index, but states it reads input `{}` at its own index (it reads the whole of an input: at any index)",
                 f.name, c.inputs[input].name
             ));
+        }
+        // A scatter of a combine its API runs the function several times per call for: the
+        // function writes nothing but scatters.
+        for api in &f.apis {
+            let Some((_, decl)) = lib.apis.iter().find(|(n, _)| n == api) else { continue };
+            let repeated = f.writes.iter().find_map(|w| match *w {
+                Write::Output { port, how: Out::Scatter(k, _) } if decl.facts.repeats.contains(&k) => Some((port, k)),
+                _ => None,
+            });
+            let other = f.writes.iter().find(|w| !matches!(w, Write::Output { how: Out::Scatter(..), .. }));
+            if let (Some((port, k)), Some(other)) = (repeated, other) {
+                let other = match *other {
+                    Write::Output { port, .. } => format!("output `{}`", c.outputs[port].name),
+                    _ => "its state".to_string(),
+                };
+                return Err(format!(
+                    "`{}` scatters into `{}` with {k:?} in `{api}`, which runs such a function several times per call, so it writes nothing but scatters; it writes {other} too",
+                    f.name, c.outputs[port].name
+                ));
+            }
         }
         if let Domain::Items { input } = f.domain
             && !f.reads_input(input)
@@ -5594,6 +5614,7 @@ mod tests {
                         allocates: true,
                         fuses: false,
                         ties: &[],
+                        repeats: &[],
                     },
                     reaches: || {
                         vec![Reach {
@@ -5613,6 +5634,7 @@ mod tests {
                         allocates: false,
                         fuses: true,
                         ties: &[],
+                        repeats: &[],
                     },
                     reaches: || {
                         vec![Reach {
@@ -5922,6 +5944,40 @@ mod tests {
         assert_eq!(r, ["t.out -> h.in: it closes no cycle: `f` reads the input and does not lead to `t.f`, which writes the value"]);
         let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in\nedge b.out -> b.in iterated\n");
         assert!(r[0].starts_with("b.out -> b.in: mismatched types: an iterated edge carries a set of items"), "{r:?}");
+    }
+
+    #[test]
+    fn a_scatter_its_api_runs_several_times_per_call_writes_nothing_but_scatters() {
+        // A planted API running a unique scatter's function several times per call.
+        let mut lib = lib();
+        let mut twice = lib.apis.iter().find(|(n, _)| *n == "text").expect("text").1.clone();
+        twice.facts.repeats = &[crate::Combine::Unique];
+        lib.apis.push(("twice", twice));
+        let node = |apis: Vec<&'static str>, beside: Option<Write>| {
+            let mut writes = vec![Write::Output { port: 0, how: Out::Scatter(crate::Combine::Unique, crate::Extent { input: 0, shape: |_| [4, 1] }) }];
+            writes.extend(beside);
+            let mut c = component(false, set_port("grid"));
+            c.inputs = vec![set_port("in")];
+            if matches!(beside, Some(Write::Output { .. })) {
+                c.outputs.push(Port::of::<u32>("one"));
+            }
+            c.functions[0].reads = vec![Read::Input { input: 0, how: Access::AtAny }];
+            c.functions[0].writes = writes;
+            c.functions[0].apis = apis;
+            c
+        };
+        let one = Some(Write::Output { port: 1, how: Out::One });
+        let e = check_declaration(&node(vec!["native", "twice"], one), &lib).expect_err("refused");
+        assert_eq!(
+            e,
+            "`f` scatters into `grid` with Unique in `twice`, which runs such a function several times per call, so it writes nothing but scatters; it writes output `one` too"
+        );
+        let e = check_declaration(&node(vec!["twice"], Some(Write::State)), &lib).expect_err("refused");
+        assert!(e.ends_with("it writes its state too"), "{e}");
+        // Beside other writes in an API running it once per call, or alone in one repeating it:
+        // valid.
+        assert_eq!(check_declaration(&node(vec!["native", "text"], one), &lib), Ok(()));
+        assert_eq!(check_declaration(&node(vec!["twice"], None), &lib), Ok(()));
     }
 
     #[test]

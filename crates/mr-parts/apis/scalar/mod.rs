@@ -771,6 +771,8 @@ pub fn api() -> ApiDecl {
             // A value landing on an index another holds at the same distance loses: the first
             // to land wins (the node's own code and the built loop alike).
             ties: &[Tie { combine: Combine::Nearest, case: "tie", mode: "first" }],
+            // Each function runs once per call, whatever it scatters.
+            repeats: &[],
         },
         reaches: || {
             vec![Reach {

@@ -67,7 +67,7 @@ fn planted_clear() -> Result<Kept, String> {
 /// An API that runs on no device and keeps builds.
 fn planted() -> (&'static str, ApiDecl) {
     let api = ApiDecl {
-        facts: ApiFacts { native: false, allocates: false, fuses: false, ties: &[] },
+        facts: ApiFacts { native: false, allocates: false, fuses: false, ties: &[], repeats: &[] },
         reaches: Vec::new,
         open: |_| Err("planted: runs nowhere".into()),
         cache: Cache::Kept { list: planted_list, remove: planted_remove, clear: planted_clear },
