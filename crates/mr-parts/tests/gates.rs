@@ -6,7 +6,9 @@
 //! passed over B (the relay's sockets are real: it passes bytes every frame). The world's
 //! asynchronous edge of spine-async.graph gated: the first frame runs before any value arrives,
 //! which takes at least the latency, and each frame shows the plain graph's world after some
-//! number of its values, never fewer than before and never more than arrived. With the option to make gated edges asynchronous, every in-frame
+//! number of its values, never fewer than before and never more than arrived, each value set
+//! once the one before is shown (one set again before the producer's next run starts is none of
+//! its values). With the option to make gated edges asynchronous, every in-frame
 //! edge gated is either made so (and streams) or reported with why not, the world's edge made
 //! so. The iterated edge of discover.graph (on the CPU) and discover-gpu.graph gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
@@ -253,7 +255,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     sync.edges[k].asynchronous = false;
     sync.edges[k].knobs.clear();
     let mut plain = compile(&sync, &lib).unwrap().unwrap();
-    let plain: Vec<Vec<Image>> = (0..2 * VALUES).map(|_| shot(&mut plain)).collect();
+    let plain: Vec<Vec<Image>> = (0..VALUES).map(|_| shot(&mut plain)).collect();
     let mut late = sync.clone();
     late.edges[k].late = true;
     let empty = shot(&mut compile(&late, &lib).unwrap().unwrap());
@@ -269,12 +271,22 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     // was waited for.
     assert!(same(&[shot(&mut p)], std::slice::from_ref(&empty)) && arrived(&p) == 0, "{edge}: the frame waited for the gate");
     // The world's values a frame shows: never fewer than before, never more than arrived (one
-    // more than once where the gate is passed again before the next is set).
-    let (mut shows, mut first) = (0, None);
+    // more than once where the gate is passed again before the next is set). An input holds the
+    // value set last, and each run of the producer passes the gate with what it holds when the
+    // run starts: a value set again before that is none of its values. So the next is set once
+    // the last is shown, and the frames between are run without setting any.
+    let (mut shows, mut set, mut first) = (0, 1, None);
     while shows < VALUES {
         assert!(start.elapsed() < Duration::from_secs(60), "{edge}: values stopped arriving");
-        let shown = shot(&mut p);
-        let most = (arrived(&p) as usize).min(plain.len());
+        if shows == set {
+            p.feeder.feed(&mut p.program).unwrap();
+            set += 1;
+        }
+        let shown: Vec<Image> = match p.program.frame() {
+            Ok(o) => mr_parts::images(&o, Some(SCREEN)).into_iter().map(|(_, i)| i).collect(),
+            Err(f) => panic!("{f}"),
+        };
+        let most = (arrived(&p) as usize).min(set);
         shows = (shows..=most)
             .find(|&m| same(std::slice::from_ref(&shown), std::slice::from_ref(if m == 0 { &empty } else { &plain[m - 1] })))
             .unwrap_or_else(|| panic!("{edge}: the frame shows none of {shows}..={most} values"));
