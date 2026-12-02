@@ -1682,6 +1682,39 @@ fn late_open_functions_read_what_they_read_as_it_stood_the_frame_before() {
     }
 }
 
+#[test]
+fn late_open_functions_call_late_ones_as_they_stood_the_frame_before() {
+    // Frame k: `b` counts 100 k, `g` and `h` count k. `t` calls `g` late, which calls `b`
+    // late: `g` as it stood at the end of frame k - 1 (k - 1), over `b` as `g` then called it,
+    // at the end of frame k - 2 (100 (k - 2)); the first frame calls the empty value (0), the
+    // second `g` calling `b` empty.
+    let two = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\nedge b.f -> g.b late\nedge g.f -> t.f late\n";
+    // A chain of three: `h` (k - 1) calls `g` (k - 2) calls `b` (100 (k - 3)).
+    let three = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
+                 edge b.f -> g.b late\nedge g.f -> h.b late\nedge h.f -> t.f late\n";
+    let five = |v: &[u32]| v.len() == 5;
+    for gpu in [false, true] {
+        let Some(got) = given_by_t(two, gpu, five) else {
+            eprintln!("SKIPPED: on the GPU");
+            continue;
+        };
+        assert_eq!(got, vec![0, 1, 102, 203, 304], "two, gpu {gpu}");
+        assert_eq!(given_by_t(three, gpu, five).unwrap(), vec![0, 1, 3, 105, 207], "three, gpu {gpu}");
+    }
+    // `b` raised on the GPU, its state written there in place: the words of two frames before
+    // are a copy of their own.
+    let on_gpu = format!("kernel gpu = gpu\n{}", two.replace("node b = base", "node b = ticking in gpu").replace("node t = take", "node t = take in gpu"));
+    if let Some(p) = compile(&Graph::parse(&on_gpu).unwrap(), &wordless()) {
+        let mut p = p.unwrap_or_else(|e| panic!("{e:?}"));
+        let got: Vec<u32> = (0..5).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
+        assert_eq!(got, vec![0, 1, 102, 203, 304], "b ticking on the GPU");
+    }
+    // Late edges calling each other in a cycle would need as many frames as have run.
+    let cycle = "node g = give\nnode h = give\nnode t = take\noutput t = t.out\nedge g.f -> h.b late\nedge h.f -> g.b late\nedge h.f -> t.f late\n";
+    let e = compile(&Graph::parse(cycle).unwrap(), &opened(true)).unwrap().err().expect("refused");
+    assert!(!e.is_empty() && e.iter().all(|e| e.reason.contains("through a cycle of late edges")), "{e:?}");
+}
+
 /// A planted node as `Counter`, except that it cannot take its words back.
 struct NoWords(Counter);
 

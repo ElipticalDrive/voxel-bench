@@ -69,6 +69,7 @@ const LIFTED: &[&str] = &[
     "and they read",
     "and the node cannot take",
     "takes its first value from a slot another input",
+    "itself carried late (functions two frames old)",
 ];
 
 /// What a reason is: `Ok(lasting reason)`, `Err(Some(gap))` for a stated gap, `Err(None)` for

@@ -1254,8 +1254,18 @@ impl Program {
             errors.extend(e);
             Default::default()
         });
-        let rest: Vec<_> = late_open.iter().zip(&late_done).filter(|(_, done)| !**done).map(|(l, _)| *l).collect();
-        if let Err(e) = shadows(&mut nodes, &mut exec, &mut dynamic, &mut slot_count, &mut late_stored, &rest, lib, &mut late_of, &mut empty) {
+        let rest: Vec<usize> = (0..late_open.len()).filter(|&l| !late_done[l]).collect();
+        if let Err(e) = shadows_in_order(
+            &mut nodes,
+            &mut exec,
+            &mut dynamic,
+            &mut slot_count,
+            &mut late_stored,
+            (&late_open, &mut late_done, &rest),
+            lib,
+            &mut late_of,
+            &mut empty,
+        ) {
             errors.extend(e);
         }
         shadow.extend(late_of.iter().map(|(&o, &s)| (s, o)));
@@ -1451,12 +1461,22 @@ impl Program {
             })
             .collect();
         let (mut native_open, mut shadow_engines) = place(&plan, &engines, &exec, &states, &dynamic, &mut errors);
-        // A shadow of a node made again for what crossed or arrived takes its words on the
-        // engines it is called on: that node is given them there too.
-        for (s, es) in shadow_engines.clone() {
-            let o = plan.shadow[&s];
-            if o != s && plan.shadow.get(&o) == Some(&o) {
-                shadow_engines.entry(o).or_default().extend(es);
+        // A shadow of a node made again for what crossed or arrived, or of another shadow,
+        // takes its words on the engines it is called on: that node is given them there too
+        // (along a chain of shadows, each).
+        loop {
+            let mut grew = false;
+            for (s, es) in shadow_engines.clone() {
+                let o = plan.shadow[&s];
+                if o != s && plan.shadow.contains_key(&o) {
+                    let to = shadow_engines.entry(o).or_default();
+                    let before = to.len();
+                    to.extend(es);
+                    grew |= to.len() > before;
+                }
+            }
+            if !grew {
+                break;
             }
         }
         if !errors.is_empty() {
@@ -2278,7 +2298,9 @@ impl Program {
             self.slots[slot] = Slot { native: Some(native), ..Slot::default() };
         }
         let mut given: Vec<(usize, usize)> = self.shadow_engines.iter().flat_map(|(&s, es)| es.iter().map(move |&e| (s, e))).collect();
-        given.sort();
+        // Latest made first: a shadow of a shadow (made after it) takes that one's words as
+        // they stood the frame before, before that one is given this frame's.
+        given.sort_by(|a, b| b.cmp(a));
         given.retain(|&(s, _)| self.plan.shadow[&s] != s);
         for (s, e) in given {
             let o = self.plan.shadow[&s];
@@ -3908,6 +3930,34 @@ fn shadow_copies(
             }
         }
     }
+    // A shadow of a shadow holds that one's words of the frame before: copied where those
+    // are the words of a node writing its state in place (not a copy of their own), along the
+    // chain; earlier made first.
+    let mut chained: Vec<(usize, usize)> = shadow_engines
+        .iter()
+        .filter(|&(&s, _)| plan.shadow[&s] != s && plan.shadow.get(&plan.shadow[&s]).is_some_and(|&o| o != plan.shadow[&s]))
+        .flat_map(|(&s, es)| es.iter().map(move |&e| (s, e)))
+        .collect();
+    chained.sort();
+    for (s, e) in chained {
+        // Whether shadow `x`'s words on `e` are those of a node writing them in place.
+        let mut x = plan.shadow[&s];
+        let aliases = loop {
+            if copy.contains(&(x, e)) {
+                break false;
+            }
+            let o = plan.shadow[&x];
+            match plan.shadow.get(&o) {
+                Some(&y) if y != o => x = o,
+                // Made again for what crossed or arrived: its words are given, copied to be safe.
+                Some(_) => break true,
+                None => break states[o].owner == Some(e),
+            }
+        };
+        if aliases {
+            copy.insert((s, e));
+        }
+    }
     copy
 }
 
@@ -4255,9 +4305,8 @@ fn crossed_shadows(
                     continue;
                 }
                 Ok(Walk::Late(l)) => {
-                    late_done[l] = true;
-                    let entry = [late_open[l]];
-                    if let Err(e) = shadows(nodes, exec, dynamic, slot_count, late_stored, &entry, lib, of, empty) {
+                    let late = (&*late_open, &mut *late_done, &[l][..]);
+                    if let Err(e) = shadows_in_order(nodes, exec, dynamic, slot_count, late_stored, late, lib, of, empty) {
                         errors.extend(e);
                         pending.remove(k);
                     }
@@ -4523,6 +4572,71 @@ enum LateOf {
     Input(usize, usize),
 }
 
+/// Makes the nodes of the late edges `which` (indices into `all`, `done` marking those made)
+/// as [`shadows`] does, each once the open functions of its source, at any depth, call none
+/// through a late edge not made yet: that one is made first, so the nodes made as the source
+/// ended the frame before call the nodes made as that edge's source's did (functions two
+/// frames old, and so on along a chain of late edges). Late edges calling each other in a
+/// cycle would need as many frames as have run, and are refused by [`shadows`].
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn shadows_in_order(
+    nodes: &mut Vec<Node>,
+    exec: &mut Vec<Vec<usize>>,
+    dynamic: &mut Vec<Box<dyn DynNode>>,
+    slot_count: &mut usize,
+    late_stored: &mut Vec<((usize, usize), LateOf)>,
+    (all, done, which): (&[((usize, usize), (usize, usize))], &mut [bool], &[usize]),
+    lib: &Library,
+    of: &mut HashMap<usize, usize>,
+    empty: &mut HashMap<usize, usize>,
+) -> Result<(), Vec<Invalid>> {
+    let mut errors = vec![];
+    let mut stack: Vec<usize> = which.iter().rev().copied().collect();
+    while let Some(&l) = stack.last() {
+        if done[l] {
+            stack.pop();
+            continue;
+        }
+        // A late edge not made yet that the source's open functions call through.
+        let mut waits = None;
+        let (mut seen, mut todo) = (HashSet::from([all[l].1.0]), vec![all[l].1.0]);
+        while let Some(m) = todo.pop() {
+            for f in nodes[m].decl.functions.iter().filter(|f| f.domain == Domain::Open) {
+                for r in &f.reads {
+                    let Read::Input { input, how: Access::Calls } = *r else { continue };
+                    match nodes[m].bound[input] {
+                        None => {}
+                        Some(usize::MAX) => {
+                            if let Some(j) = all.iter().position(|x| x.0 == (m, input)).filter(|&j| !done[j]) {
+                                waits.get_or_insert(j);
+                            }
+                        }
+                        Some(slot) => {
+                            if let Some((p, _)) = output_of(nodes, slot)
+                                && seen.insert(p)
+                            {
+                                todo.push(p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        match waits {
+            Some(j) if !stack.contains(&j) => stack.push(j),
+            // In a cycle: made as far as it can be, the call through the cycle refused.
+            _ => {
+                done[l] = true;
+                stack.pop();
+                if let Err(e) = shadows(nodes, exec, dynamic, slot_count, late_stored, &[all[l]], lib, of, empty) {
+                    errors.extend(e);
+                }
+            }
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
 /// Binds each input of a late edge carrying open functions (`late_open`: input, source node
 /// and output) to the output of a node the system makes as its source's state as it ended the
 /// frame before ([`Plan::shadow`]): the same component, its open functions only. Every node
@@ -4559,10 +4673,11 @@ fn shadows(
             for r in &f.reads {
                 let Read::Input { input, how } = *r else { continue };
                 match original.bound[input] {
+                    // Made first unless the late edges call each other in a cycle.
                     Some(usize::MAX) if how == Access::Calls => errors.push(invalid(
                         &original.id,
                         format!(
-                            "not yet: its open functions are carried late, and they call {}, itself carried late (functions two frames old)",
+                            "not yet: its open functions are carried late, and they call {}, carried late through a cycle of late edges calling each other (functions as many frames old as frames have run)",
                             original.decl.inputs[input].name
                         ),
                     )),
