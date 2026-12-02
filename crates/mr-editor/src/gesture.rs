@@ -88,7 +88,7 @@ pub fn new_output(graph: &Graph, from: &End) -> String {
 }
 
 /// Whether an output node or an observed edge has the name.
-fn names_values(graph: &Graph, name: &str) -> bool {
+pub fn names_values(graph: &Graph, name: &str) -> bool {
     graph.outputs.iter().any(|o| o.0 == name) || graph.edges.iter().any(|e| e.observe.as_deref() == Some(name))
 }
 
@@ -275,19 +275,33 @@ pub fn paste(graph: &Graph, more: &Graph) -> (Edit, Vec<Item>) {
     (Edit::Insert(Box::new(out)), items)
 }
 
-/// An edge seen while it runs: observed, under a name of its own (`None`: it is).
-pub fn observe(graph: &Graph, id: &EdgeId) -> Option<Edit> {
-    let e = edge(graph, id).filter(|e| e.observe.is_none())?;
-    let name = unique(&e.from.port, |n| names_values(graph, n));
-    Some(Edit::Observe { edge: id.clone(), name: Some(name) })
+/// An edge seen while it runs: the name it is observed under (one derived from its ends, where
+/// it is not yet), and the edit that takes.
+pub fn observe(graph: &Graph, id: &EdgeId) -> Option<(String, Option<Edit>)> {
+    let e = edge(graph, id)?;
+    if let Some(name) = &e.observe {
+        return Some((name.clone(), None));
+    }
+    let from = match graph.inputs.iter().any(|i| i.name == e.from.node) {
+        true => e.from.node.clone(),
+        false => format!("{}_{}", e.from.node, e.from.port),
+    };
+    let name = unique(&format!("{from}_{}", e.to.node), |n| names_values(graph, n));
+    Some((name.clone(), Some(Edit::Observe { edge: id.clone(), name: Some(name) })))
 }
 
-/// What output `from` hands on, seen: an output node of it (`None`: it has one).
-pub fn show(graph: &Graph, from: &End) -> Option<Edit> {
-    if graph.outputs.iter().any(|o| o.1 == *from) {
-        return None;
+/// What output `from` hands on, seen: by an output node it has, an edge of it, or a new output
+/// node where it has neither; as [`observe`].
+pub fn show(graph: &Graph, from: &End) -> (String, Option<Edit>) {
+    if let Some((name, _)) = graph.outputs.iter().find(|o| o.1 == *from) {
+        return (name.clone(), None);
     }
-    Some(Edit::AddOutput { name: new_output(graph, from), from: from.clone() })
+    let mine = || graph.edges.iter().filter(|e| e.from == *from);
+    let first = mine().find(|e| e.observe.is_some()).or_else(|| mine().next());
+    first.and_then(|e| observe(graph, &EdgeId::of(e))).unwrap_or_else(|| {
+        let name = new_output(graph, from);
+        (name.clone(), Some(Edit::AddOutput { name, from: from.clone() }))
+    })
 }
 
 /// The other ports of the edge's node (`target`: at its input) that it fits, as it would be there.

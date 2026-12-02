@@ -1,0 +1,36 @@
+# Looking inside: the hits' edge by distance and by material beside the image, the element at a
+# pixel; discover's tiles as a table; a tile saved.
+window 1700 950
+dock view centre
+dock graph right
+open graphs/spine-gpu.graph
+wait compiled
+show-edge prim.hits shade.hits
+show-as prim_hits_shade by t
+wait compiled
+wait 2 s
+point 1 430 180
+wait 5
+shot target/editor/j-distance.png
+save-picture prim_hits_shade target/editor/j-saved.png
+wait 1 s
+show-as prim_hits_shade by material
+wait 1 s
+shot target/editor/j-material.png
+point 0 430 180
+show-as prim_hits_shade by cy
+wait 1 s
+large 1
+wait 5
+shot target/editor/j-cy.png
+large -
+point -
+close
+discard
+open graphs/discover.graph
+wait compiled
+show-edge seed.tiles disc.tiles
+wait compiled
+wait 2 s
+shot target/editor/j-table.png
+quit

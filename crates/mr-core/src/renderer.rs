@@ -110,6 +110,8 @@ pub struct Status {
     pub knobs_set: Vec<Knob>,
     pub inputs: Vec<(String, String)>,
     pub outputs: Vec<(String, String)>,
+    /// The observed open functions: name, and whether a handle is handed out or why not.
+    pub handles: Vec<(String, Result<(), String>)>,
     /// Bytes the relays of gates in the process the program runs in have passed on
     /// ([`gate::relayed`]).
     pub relayed: u64,
@@ -138,6 +140,7 @@ impl Status {
             knobs_set: program.knobs_set().to_vec(),
             inputs: program.inputs(),
             outputs: program.outputs(),
+            handles: program.handles(),
             ..Status::unmade(None, vec![])
         }
     }
@@ -164,6 +167,7 @@ impl Status {
             knobs_set: vec![],
             inputs: vec![],
             outputs: vec![],
+            handles: vec![],
             relayed: gate::relayed(),
             dropped: gate::dropped(),
         }

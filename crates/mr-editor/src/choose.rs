@@ -297,10 +297,9 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             let Some((_, end)) = o.graph.outputs.iter().find(|p| p.0 == *output) else { return vec![] };
             let ty = o.library.carried(o.graph, end, true);
             let shown = ty.as_ref().is_some_and(|ty| o.library.shows(ty));
-            let now = o.around.goes(output, shown);
+            let now = o.around.goes(output);
             let entry = |to: Sink, doc: &str| Entry { now: to == now, ..plain(&boundary::sink(&to), boundary::sink(&to), doc.into()) };
-            let no = (!shown).then(|| format!("no observer shows {}", ty.unwrap_or("it".into())));
-            let view = Entry { no, ..entry(Sink::Window, "a tile of the view") };
+            let view = entry(Sink::Window, "a tile of the view");
             let typed = o.typed.trim().trim_start_matches("file ").trim();
             let mut paths: Vec<PathBuf> = vec![];
             for p in [now.clone(), Sink::File(typed.into()), Sink::File(boundary::file_of(output, shown))] {

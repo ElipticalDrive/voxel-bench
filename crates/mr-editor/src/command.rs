@@ -163,6 +163,15 @@ pub enum Command {
     Paste { text: Option<String>, at: Option<[f32; 2]> },
     /// Another of what is selected, beside it.
     Duplicate,
+    /// Shows an edge in the view: observed, a tile its own.
+    SeeEdge(EdgeId),
+    /// Shows what an output port hands on in the view.
+    SeePort(End),
+    /// Saves the tile of an output or observed edge as it is shown (a PNG), the value's words
+    /// beside it.
+    SavePicture(Which, String, String),
+    /// The element at a pixel of a tile's picture (counted from 0) is shown as if pointed at.
+    Point(Option<(usize, [u32; 2])>),
     /// Closes the editor, asking first if a graph has unsaved edits.
     Quit,
     /// Closes the editor, unsaved edits dropped.
@@ -418,6 +427,14 @@ impl Command {
             ["discard"] => Command::Discard(Which::Shown),
             ["select", _, ..] => Command::Select(Which::Named(rest.into())),
             ["restart"] => Command::Restart(Which::Shown),
+            ["show-edge", a, b] => Command::SeeEdge(edge(a, b)?),
+            ["show-port", a] => Command::SeePort(end(a)?),
+            ["save-picture", o, _, ..] => Command::SavePicture(Which::Shown, o.to_string(), rest.split_once(char::is_whitespace).map_or("", |r| r.1).trim().into()),
+            ["point", "-"] => Command::Point(None),
+            ["point", tile, x, y] => {
+                let pixel = |w: &str| w.parse().map_err(|_| format!("`{w}` is no pixel's place"));
+                Command::Point(Some((index(tile)?, [pixel(x)?, pixel(y)?])))
+            }
             ["write-one", o] => Command::WriteOne(Which::Shown, o.to_string()),
             ["check", "now"] => Command::CheckNow(Which::Shown),
             ["pause"] => Command::Pause(true),

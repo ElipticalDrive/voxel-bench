@@ -2,7 +2,7 @@
 use egui::{Id, Popup, PopupCloseBehavior, Pos2, RichText, TextEdit, Ui};
 use mr_core::{Graph, graph::{EdgeSpec, End}};
 
-use super::{ORANGE, inspector, keys, panes::Pane};
+use super::{ORANGE, inspector, keys};
 use crate::{
     choose::Choice,
     command::{Ask, Asked, Command, Of, Which},
@@ -157,8 +157,7 @@ impl Menu {
                 given.edit(Edit::Observe { edge: id.clone(), name: (!to.is_empty()).then_some(to) });
             }
         });
-        let seen = gesture::observe(graph, &id).map(|e| Command::Edit(Which::Shown, e));
-        shown(ui, library, graph, &e.from, seen, given);
+        shown(ui, library, graph, &e.from, Command::SeeEdge(id.clone()), given);
         for target in [true, false] {
             for (port, to) in gesture::elsewhere(library, graph, &id, target) {
                 let node = if target { &id.to.node } else { &id.from.node };
@@ -172,9 +171,9 @@ impl Menu {
 }
 
 /// `show in the view`, which an open value cannot be.
-fn shown(ui: &mut Ui, library: &Described, graph: &Graph, from: &End, seen: Option<Command>, given: &mut Given) {
+fn shown(ui: &mut Ui, library: &Described, graph: &Graph, from: &End, see: Command, given: &mut Given) {
     match gesture::handed_out(library, graph, from) {
-        Ok(()) => given.entry(ui, "show in the view", seen.into_iter().chain([Command::Show(Pane::VIEW)])),
+        Ok(()) => given.entry(ui, "show in the view", [see]),
         Err(no) => {
             ui.weak("show in the view");
             ui.label(RichText::new(no).small().color(ORANGE));
@@ -226,15 +225,8 @@ fn port(ui: &mut Ui, library: &Described, graph: &Graph, end: &End, output: bool
     ui.strong(end.to_string());
     if output {
         let add = Edit::AddOutput { name: gesture::new_output(graph, end), from: end.clone() };
-        let no = gesture::handed_out(library, graph, end).err();
-        if let Some(no) = &no {
-            ui.label(RichText::new(no).small().color(ORANGE));
-        }
         given.entry(ui, "output", [Command::Edit(Which::Shown, add)]);
-        if no.is_none() {
-            let seen = gesture::show(graph, end).map(|e| Command::Edit(Which::Shown, e));
-            shown(ui, library, graph, end, seen, given);
-        }
+        shown(ui, library, graph, end, Command::SeePort(end.clone()), given);
     }
     let here: Vec<EdgeId> = graph.edges.iter().filter(|e| if output { e.from == *end } else { e.to == *end }).map(EdgeId::of).collect();
     if here.is_empty() {

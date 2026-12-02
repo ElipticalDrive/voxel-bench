@@ -5,7 +5,7 @@ use std::{
 };
 
 use mr_core::{
-    Component, Feature, Graph, KnobDecl, Library, Meaning, Need, Number, Port,
+    Component, Feature, Graph, KnobDecl, Library, Meaning, Need, Number, Port, Stored,
     graph::{EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
 };
@@ -115,6 +115,8 @@ pub struct Described {
     pub features: BTreeMap<&'static str, Feature>,
     viewpoints: Vec<Viewpoint>,
     dimensions: Vec<Dimensions>,
+    /// Every stored type a program may give, by name: also those holding parts of one.
+    values: HashMap<String, Stored>,
     /// The types an observer shows, by name.
     shown: HashSet<String>,
 }
@@ -135,6 +137,18 @@ fn devices(lib: &Library) -> Vec<Device> {
         }
     }
     out
+}
+
+/// The stored form of every type a port of `lib` carries, or a variant of it holding parts.
+fn values(lib: &Library) -> HashMap<String, Stored> {
+    let types = input::stored_types(lib);
+    let variants = types.iter().flat_map(|(_, p)| {
+        let parts = p.parts;
+        parts.into_iter().flat_map(|parts| (1..1u32 << parts.parts.len()).map(move |held| (parts.variant)(held)))
+    });
+    let variants = variants.map(|p| (input::type_name(lib, &p), p));
+    let all = types.iter().cloned().chain(variants);
+    all.filter_map(|(name, p)| Some((name, p.stored?))).collect()
 }
 
 /// A port of a component; `name`: its type's.
@@ -192,6 +206,7 @@ impl Described {
         Described {
             components: lib.components.iter().map(|(n, make)| (*n, about(make()))).collect(),
             shown: types.iter().filter(|(_, p)| observers.iter().any(|o| o.ty == p.ty)).map(|t| t.0.clone()).collect(),
+            values: values(lib),
             types,
             apis: lib.apis.iter().map(|a| a.0).collect(),
             devices: devices(lib),
@@ -218,6 +233,11 @@ impl Described {
     /// The stored type named `ty`.
     fn stored_type(&self, ty: &str) -> Option<TypeId> {
         self.types.iter().find(|t| t.0 == ty).map(|t| t.1.ty)
+    }
+
+    /// The stored form of values of type `ty` a program gives.
+    pub fn value(&self, ty: &str) -> Option<&Stored> {
+        self.values.get(ty)
     }
 
     /// Whether an observer shows values of type `ty`.

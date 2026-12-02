@@ -290,8 +290,8 @@ fn outputs_go_where_they_are_told() {
     fs::create_dir_all(&dir).unwrap();
     let mut e = editor(&(shipped("spine.graph") + "output hits = prim.hits\n"));
     settled(&mut e, SIZE);
-    assert!(says(&lines(&e, "image"), "to view") && says(&lines(&e, "hits"), "to nowhere"));
-    assert!(refused(&mut e, "goes hits view").contains("no observer"));
+    assert!(says(&lines(&e, "image"), "to view") && says(&lines(&e, "hits"), "to view"));
+    assert!(refused(&mut e, "goes seen view").contains("no output node or observed edge"));
     assert!(refused(&mut e, "write-one image").contains("goes to no file"));
     // By the picker, the path typed in it.
     let typed = format!("file {}", ppm.display());

@@ -592,6 +592,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = strings_out(m, &s.calls);
     let m = count(m, &s.knobs_set, |m, (node, knob, v)| m.str(node).str(knob).f64(*v));
     let m = pairs_out(pairs_out(m, &s.inputs), &s.outputs);
+    let m = count(m, &s.handles, |m, (name, h)| result(m.str(name), h, |m, ()| m, |m, why| m.str(why)));
     m.u64(s.relayed).u64(s.dropped)
 }
 
@@ -615,6 +616,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         knobs_set: knobs_in(m)?,
         inputs: pairs_in(m)?,
         outputs: pairs_in(m)?,
+        handles: list(m, |m| Ok((m.str()?, results(m, |_| Ok(()), |m| m.str())?)))?,
         relayed: m.u64()?,
         dropped: m.u64()?,
     })

@@ -1,28 +1,75 @@
-//! The view: a tile per output of every open graph's program that an observer shows.
+//! The view: a tile per output and observed edge of every open graph's program that goes there.
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 
-use super::{Ui, colour, keys};
-use mr_parts::sink::Sink;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use mr_core::compile::Output;
+use mr_parts::{image::Image, sink::Sink};
+
+use super::{Ui, colour, keys, tile};
 
 use crate::{
     boundary::{Checked, percent},
     command::{Command, Which},
     editor::Editor,
     session::State,
-    values,
+    values::{self, Column, Legend, Look, Shown},
 };
 
-/// A tile's picture, of the session's frame it counts.
+/// A tile's picture, what it was made of, and the field it shows.
 pub struct Picture {
     texture: TextureHandle,
-    frame: u64,
+    /// The session's frame it counts, the look and the ramp's typed maximum.
+    made: (u64, Look, Option<f64>),
+    field: Option<(Column, Legend)>,
 }
 
-/// One tile: a graph, and an output its program gives (`None`: none yet).
+/// A tile being saved: it shows its value as it was until the window's picture came.
+pub struct Saving {
+    graph: u64,
+    output: Output,
+    path: PathBuf,
+    since: Instant,
+    /// Its words are written and the window's picture asked for.
+    drawn: bool,
+}
+
+/// A picture of the window is wanted of a tile at this place.
+struct Wanted {
+    rect: Rect,
+    path: PathBuf,
+}
+
+/// How long the window's picture is waited for.
+const PATIENCE: Duration = Duration::from_secs(3);
+
+/// What a tile shows.
+#[derive(Clone)]
+enum Of {
+    /// An output or observed edge: its name and type.
+    Value(String, String),
+    /// An observed edge of open functions, and why they are not shown.
+    Open(String, String),
+    Nothing,
+}
+
+/// One tile: a graph, and a value its program gives.
 struct Tile {
     graph: u64,
     name: String,
-    output: Option<(String, String)>,
+    of: Of,
+}
+
+impl Tile {
+    fn value(&self) -> Option<&str> {
+        match &self.of {
+            Of::Value(name, _) => Some(name),
+            _ => None,
+        }
+    }
 }
 
 /// The shape a frame is thought to have where its tile decides.
@@ -44,16 +91,22 @@ impl Ui {
         for o in &editor.graphs {
             let name = o.name(&editor.graphs);
             let outputs = o.session.outputs();
-            let viewed = |name: &str, shows: bool| o.around.goes(name, shows) == Sink::Window;
-            let shown: Vec<_> = outputs.iter().filter(|v| self.shown.shows(&v.ty) && viewed(&v.name, true)).collect();
+            let viewed = |name: &str| o.around.goes(name) == Sink::Window;
+            let shown: Vec<_> = outputs.iter().filter(|v| viewed(&v.name)).collect();
+            let handles = o.session.status().map_or(&[][..], |s| &s.handles);
+            let open: Vec<_> = handles.iter().filter(|h| viewed(&h.0)).collect();
             // All goes elsewhere, or is nothing to be shown: nothing but what is wrong is said.
-            let elsewhere = !outputs.is_empty() && outputs.iter().all(|v| o.around.sinks.iter().any(|s| s.0 == v.name && s.1 != Sink::Window));
+            let elsewhere = !outputs.is_empty() && shown.is_empty();
             let runs = matches!(o.session.state(), State::Runs { .. } | State::Building | State::Compiling { .. });
-            if shown.is_empty() && !(elsewhere && runs) {
-                tiles.push(Tile { graph: o.id, name: name.clone(), output: None });
+            if shown.is_empty() && open.is_empty() && !(elsewhere && runs) {
+                tiles.push(Tile { graph: o.id, name: name.clone(), of: Of::Nothing });
             }
             for v in shown {
-                tiles.push(Tile { graph: o.id, name: name.clone(), output: Some((v.name.clone(), v.ty.clone())) });
+                tiles.push(Tile { graph: o.id, name: name.clone(), of: Of::Value(v.name.clone(), v.ty.clone()) });
+            }
+            for (edge, handle) in open {
+                let why = handle.as_ref().map_or_else(Clone::clone, |()| "its functions are called by the program outside; there is no value to show".into());
+                tiles.push(Tile { graph: o.id, name: name.clone(), of: Of::Open(edge.clone(), why) });
             }
         }
         tiles
@@ -89,7 +142,7 @@ impl Ui {
             // A graph's frames are of the size of its first tile's; those of a graph whose frames
             // are not shown stay of the last.
             let given = editor.graphs.iter().any(|o| o.id == tiles[i].graph && !o.session.outputs().is_empty());
-            let sizes = tiles[i].output.is_some() || !given;
+            let sizes = tiles[i].value().is_some() || !given;
             if sizes && !sized.contains(&tiles[i].graph) {
                 sized.push(tiles[i].graph);
                 let pixels = (rect.size() * ppp).round();
@@ -97,12 +150,15 @@ impl Ui {
                     o.session.shown_at([pixels.x as u32, pixels.y as u32]);
                 }
             }
-            self.tile(editor, ui, &tiles[i], rect, tiles.len());
+            self.tile(editor, ui, &tiles[i], rect, i, tiles.len());
         }
     }
 
-    fn tile(&mut self, editor: &mut Editor, ui: &mut egui::Ui, tile: &Tile, rect: Rect, tiles: usize) {
-        let label = tile.output.as_ref().map(|o| &o.0);
+    fn tile(&mut self, editor: &mut Editor, ui: &mut egui::Ui, tile: &Tile, rect: Rect, index: usize, tiles: usize) {
+        let label = match &tile.of {
+            Of::Value(name, _) | Of::Open(name, _) => Some(name),
+            Of::Nothing => None,
+        };
         let id = ui.id().with(("tile", tile.graph, label));
         let r = ui.interact(rect, id, Sense::click_and_drag());
         if keys::FLY.clicked_at_all(&r) || keys::LOOK.started(&r) {
@@ -123,62 +179,91 @@ impl Ui {
                 editor.push(Command::Fly { go: [0.0; 3], turn: [look.x as f64, -look.y as f64] });
             }
         }
-        if r.hovered() {
+        let mut did = vec![];
+        let open = editor.graphs.iter().find(|o| o.id == tile.graph);
+        let value = open.zip(tile.value()).and_then(|(o, name)| o.session.outputs().iter().find(|v| v.name == name).map(|v| (o, v)));
+        // How it is shown, and its stored form.
+        let shown = value.and_then(|(o, v)| {
+            let stored = editor.library.value(&v.ty)?;
+            let look = o.around.look(&v.name).cloned().unwrap_or_else(|| values::usual(v, stored, editor.library.shows(&v.ty)));
+            let max = if let Look::Field(f) = &look { o.around.max(&v.name, f) } else { None };
+            Some((*stored, look, max))
+        });
+        let tabled = shown.as_ref().is_some_and(|s| s.1 == Look::Table);
+        if r.hovered() && !tabled {
             let wheel = ui.input(|i| keys::SPEED.turned(i));
             if wheel != 0.0 {
-                editor.push(Command::Speed((editor.speed * 1.1f64.powf(wheel as f64 / 40.0)).clamp(0.1, 10_000.0)));
+                did.push(Command::Speed((editor.speed * 1.1f64.powf(wheel as f64 / 40.0)).clamp(0.1, 10_000.0)));
             }
         }
         let overlays = editor.view.overlays;
         let exact = editor.view.exact;
         let speed = editor.speed;
         let held = editor.held;
-        let Some(open) = editor.graphs.iter_mut().find(|o| o.id == tile.graph) else { return };
-        let session = &mut open.session;
+        let Some(open) = editor.graphs.iter().find(|o| o.id == tile.graph) else { return };
+        let session = &open.session;
         let painter = ui.painter_at(rect);
         let mut said = vec![];
-        if let Some((name, ty)) = &tile.output {
+        let mut line = match label {
+            Some(name) => format!("{} · {name}", tile.name),
+            None => tile.name.clone(),
+        };
+        if let Of::Value(_, ty) = &tile.of {
+            line += &format!(" · {ty}");
+            if let Some((fps, seconds)) = session.speed() {
+                line += &format!("   {fps:.0} fps  {:.2} ms", seconds * 1e3);
+            }
+        }
+        said.push((line, Color32::WHITE));
+        if let Of::Open(_, why) = &tile.of {
+            said.push((format!("cannot be shown: {why}"), super::ORANGE));
+        }
+        let key = value.map(|(_, v)| (tile.graph, v.name.clone()));
+        if let Some(asked) = editor.view.to_save.take_if(|s| Some((s.0, &s.1)) == value.map(|(_, v)| (tile.graph, &v.name))) {
+            let output = value.expect("just compared").1.clone();
+            self.saving = Some(Saving { graph: asked.0, output, path: asked.2, since: Instant::now(), drawn: false });
+        }
+        let saving = self.saving.as_ref().filter(|s| Some((s.graph, s.output.name.as_str())) == key.as_ref().map(|k| (k.0, k.1.as_str())));
+        let frozen = saving.map(|s| s.output.clone());
+        let value = value.map(|(_, v)| frozen.as_ref().unwrap_or(v));
+        let mut pointed = None;
+        if let (Some(v), Some((stored, look, max)), Some(key)) = (value, &shown, &key) {
             let (frame, size) = (session.counts().1, session.size());
-            let key = (tile.graph, name.clone());
-            let output = session.outputs().iter().find(|o| o.name == *name);
-            if let Some(output) = output.filter(|_| self.pictures.get(&key).is_none_or(|p| p.frame != frame)) {
-                match values::picture(output, size) {
-                    Ok(image) => {
-                        let rgb: Vec<u8> = image.rgb.iter().flatten().copied().collect();
-                        let image = egui::ColorImage::from_rgb([image.w as usize, image.h as usize], &rgb);
-                        match self.pictures.get_mut(&key) {
-                            Some(p) => {
-                                p.texture.set(image, TextureOptions::NEAREST);
-                                p.frame = frame;
-                            }
-                            None => {
-                                let texture = ui.ctx().load_texture(format!("{}/{name}", tile.graph), image, TextureOptions::NEAREST);
-                                self.pictures.insert(key.clone(), Picture { texture, frame });
-                            }
-                        }
-                    }
+            let stale = self.pictures.get(key).is_none_or(|p| (&p.made.1, p.made.2) != (look, *max) || p.made.0 != frame && frozen.is_none());
+            if stale {
+                let made = (frame, look.clone(), *max);
+                match values::show(v, stored, look, *max, size) {
+                    Ok(Shown::Table) => drop(self.pictures.remove(key)),
+                    Ok(Shown::Image(image)) => self.picture(ui, key, image, made, None),
+                    Ok(Shown::Field { image, column, legend }) => self.picture(ui, key, image, made, Some((column, legend))),
                     Err(why) => {
-                        self.pictures.remove(&key);
+                        self.pictures.remove(key);
                         said.push((format!("not shown: {why}"), Color32::GRAY));
                     }
                 }
             }
-            if let Some(p) = self.pictures.get(&key) {
+            if let Some(p) = self.pictures.get(key) {
                 let ppp = ui.ctx().pixels_per_point();
                 let pixels = p.texture.size_vec2();
                 let fit = (rect.size() / pixels).min_elem();
                 let size = if exact { pixels / ppp } else { pixels * fit };
                 let min = ((rect.center() - size / 2.0) * ppp).round() / ppp;
+                let place = Rect::from_min_size(min, size);
                 let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                painter.image(p.texture.id(), Rect::from_min_size(min, size), uv, Color32::WHITE);
+                painter.image(p.texture.id(), place, uv, Color32::WHITE);
+                let under = r.hover_pos().filter(|at| place.contains(*at) && !r.dragged()).map(|at| {
+                    let at = (at - place.min) / size * pixels;
+                    [at.x as u32, at.y as u32]
+                });
+                let at = under.or_else(|| editor.view.pointed.filter(|(t, _)| *t == index).map(|p| p.1));
+                if let Some(at) = at
+                    && let Some(e) = values::at(v, stored, at)
+                {
+                    let fields: Vec<_> = values::columns(stored).into_iter().map(|c| (c.of(e), c)).map(|(v, c)| (c, v)).collect();
+                    let middle = min + (Vec2::new(at[0] as f32, at[1] as f32) + Vec2::splat(0.5)) / pixels * size;
+                    pointed = Some((at, middle, fields));
+                }
             }
-            let mut line = format!("{} · {name} · {ty}", tile.name);
-            if let Some((fps, seconds)) = session.speed() {
-                line += &format!("   {fps:.0} fps  {:.2} ms", seconds * 1e3);
-            }
-            said.insert(0, (line, Color32::WHITE));
-        } else {
-            said.push((tile.name.clone(), Color32::WHITE));
         }
         if let Some(paced) = session.paced() {
             said.push((paced, Color32::LIGHT_GRAY));
@@ -187,21 +272,23 @@ impl Ui {
         if !matches!(state, State::Runs { .. }) {
             said.push((state.to_string(), colour(&state)));
         }
-        if let Some((name, _)) = &tile.output {
-            let features = session.status().and_then(|s| s.features.iter().find(|f| f.output == *name));
+        if let Some(name) = tile.value() {
+            let features = session.status().and_then(|s| s.features.iter().find(|f| f.output == name));
             if let Some(f) = features.filter(|f| !f.left_out.is_empty()) {
                 said.push((format!("left out: {}", f.left_out.join(", ")), super::ORANGE));
             }
-            match session.checked() {
+            // An edge observed is compared with nothing.
+            let compared = open.doc.graph().outputs.iter().any(|o| o.0 == name);
+            match session.checked().filter(|_| compared) {
                 Some(Checked::Done { outputs, .. }) => {
-                    let mine = outputs.iter().find(|o| o.0 == *name);
+                    let mine = outputs.iter().find(|o| o.0 == name);
                     said.extend(mine.map(|(_, equal, total)| (format!("{} as the reference", percent(*equal, *total)), Color32::WHITE)));
                 }
                 Some(c) => said.push((c.to_string(), Color32::GRAY)),
                 None => {}
             }
-        } else if matches!(state, State::Runs { .. }) {
-            said.push(("gives nothing an observer shows".into(), Color32::GRAY));
+        } else if matches!((&tile.of, &state), (Of::Nothing, State::Runs { .. })) {
+            said.push(("gives no value".into(), Color32::GRAY));
         }
         if r.has_focus() {
             let held = if held { " · worlds held (P)" } else { "" };
@@ -209,10 +296,20 @@ impl Ui {
         }
         // A failure is said whatever is hidden.
         let failed = matches!(state, State::Failed(_));
+        let scale = super::text_scale(ui);
+        let picture = key.as_ref().and_then(|k| self.pictures.get(k));
+        let field = picture.and_then(|p| p.field.as_ref()).map(|(c, l)| (c, l));
+        let mut y = rect.min.y + 4.0;
         if overlays || failed {
-            let mut y = rect.min.y + 4.0;
+            let mut room = rect.width() - 16.0;
+            if let (true, Some(v), Some((stored, look, _))) = (overlays, value, &shown) {
+                let shows = tile::Shows { output: v, stored, image: editor.library.shows(&v.ty), look, field };
+                let (commands, wide) = tile::menu(ui, rect, open, &shows);
+                did.extend(commands);
+                room -= wide + 8.0;
+            }
             for (line, colour) in said {
-                let galley = painter.layout(line, FontId::monospace(12.0 * super::text_scale(ui)), colour, (rect.width() - 16.0).max(40.0));
+                let galley = painter.layout(line, FontId::monospace(12.0 * scale), colour, room.max(40.0));
                 let back = Rect::from_min_size(Pos2::new(rect.min.x + 4.0, y), galley.size() + Vec2::new(8.0, 4.0));
                 painter.rect_filled(back, 2.0, Color32::from_black_alpha(170));
                 painter.galley(back.min + Vec2::new(4.0, 2.0), galley, colour);
@@ -221,11 +318,80 @@ impl Ui {
             if failed {
                 let at = Rect::from_min_size(Pos2::new(rect.min.x + 4.0, y + 2.0), Vec2::new(80.0, 22.0));
                 if ui.put(at, egui::Button::new("↻ restart")).clicked() {
-                    editor.push(Command::Restart(Which::Id(tile.graph)));
+                    did.push(Command::Restart(Which::Id(tile.graph)));
                 }
+                y = at.max.y + 2.0;
+            }
+        }
+        if let (true, Some(v), Some((stored, ..))) = (tabled, value, &shown) {
+            tile::table(ui, Rect::from_min_max(Pos2::new(rect.min.x, y + 3.0), rect.max), id.with("table"), v, stored);
+        }
+        if overlays {
+            let marked = field.zip(pointed.as_ref()).and_then(|((c, _), p)| p.2.iter().find(|f| f.0 == *c).map(|f| f.1));
+            let legend = field.map(|(c, l)| tile::legend(&painter, rect, c, l, marked, scale));
+            if let Some((at, middle, fields)) = &pointed {
+                painter.circle_stroke(*middle, 5.0, Stroke::new(2.5, Color32::BLACK));
+                painter.circle_stroke(*middle, 5.0, Stroke::new(1.0, Color32::WHITE));
+                tile::element(&painter, rect, *at, fields, field.map(|f| f.0.name.as_str()), legend, scale);
             }
         }
         let edge = if r.has_focus() { Stroke::new(2.0, Color32::from_rgb(120, 170, 255)) } else { Stroke::new(1.0, Color32::from_gray(50)) };
         painter.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);
+        did.into_iter().for_each(|c| editor.push(c));
+        if frozen.is_some() {
+            self.save(editor, ui, rect, &tile.name);
+        }
+    }
+
+    /// Shows `image` as the picture of `key`.
+    fn picture(&mut self, ui: &egui::Ui, key: &(u64, String), image: Image, made: (u64, Look, Option<f64>), field: Option<(Column, Legend)>) {
+        let rgb: Vec<u8> = image.rgb.iter().flatten().copied().collect();
+        let image = egui::ColorImage::from_rgb([image.w as usize, image.h as usize], &rgb);
+        match self.pictures.get_mut(key) {
+            Some(p) => {
+                p.texture.set(image, TextureOptions::NEAREST);
+                (p.made, p.field) = (made, field);
+            }
+            None => {
+                let texture = ui.ctx().load_texture(format!("{}/{}", key.0, key.1), image, TextureOptions::NEAREST);
+                self.pictures.insert(key.clone(), Picture { texture, made, field });
+            }
+        }
+    }
+
+    /// Goes on saving the tile in `rect`: its words at once, its picture once the window's came.
+    fn save(&mut self, editor: &mut Editor, ui: &egui::Ui, rect: Rect, graph: &str) {
+        let Some(s) = &mut self.saving else { return };
+        if !s.drawn {
+            s.drawn = true;
+            let words = s.path.with_extension("words");
+            let of = s.output.extent.map_or(String::new(), |[w, h]| format!(" ({w} x {h})"));
+            match mr_parts::sink::deliver(&s.output, &Sink::File(words.clone()), None) {
+                Ok(_) => editor.say(graph, format!("saved {}{of}", words.display())),
+                Err(e) => editor.say(graph, e),
+            }
+            let wanted = Wanted { rect, path: s.path.clone() };
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(wanted)));
+        }
+        ui.ctx().request_repaint();
+        let shot = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { user_data, image, .. } => {
+                    let wanted = user_data.data.as_ref()?.downcast_ref::<Wanted>()?;
+                    (wanted.path == s.path).then(|| image.region(&wanted.rect, Some(i.pixels_per_point())))
+                }
+                _ => None,
+            })
+        });
+        let done = match shot {
+            Some(image) => match crate::save_png(&s.path, &image) {
+                Ok(()) => format!("saved {}", s.path.display()),
+                Err(e) => format!("{}: {e}", s.path.display()),
+            },
+            None if s.since.elapsed() > PATIENCE => format!("{}: the window gave no picture", s.path.display()),
+            None => return,
+        };
+        editor.say(graph, done);
+        self.saving = None;
     }
 }

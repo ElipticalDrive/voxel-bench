@@ -27,6 +27,8 @@ use crate::{
     command::{Command, Which, given, number, on_off},
     describe::{Described, FieldAbout, WorldAbout},
     doc::{Edit, Item},
+    gesture,
+    values::Look,
 };
 
 /// What sets a field of an input node.
@@ -69,6 +71,10 @@ pub struct Around {
     pub settings: Vec<(String, String, f64)>,
     /// Where outputs go, where that is said.
     pub sinks: Vec<(String, Sink)>,
+    /// How values are shown in the view, where that is chosen: output, how.
+    pub looks: Vec<(String, Look)>,
+    /// The largest values typed of fields' ramps: output, field, value.
+    pub maxima: Vec<(String, String, f64)>,
     /// The outputs whose file is written every frame.
     pub write: Vec<String>,
     /// Whether it runs in a process of its own.
@@ -82,7 +88,7 @@ pub struct Around {
 
 impl Default for Around {
     fn default() -> Around {
-        Around { typed: vec![], worlds: vec![], settings: vec![], sinks: vec![], write: vec![], process: false, options: Options::default(), check: true, reference: None }
+        Around { typed: vec![], worlds: vec![], settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], process: false, options: Options::default(), check: true, reference: None }
     }
 }
 
@@ -97,6 +103,10 @@ pub enum Change {
     /// `None`: its default.
     Setting { world: String, setting: String, value: Option<f64> },
     Goes { output: String, to: Sink },
+    /// How an output or observed edge is shown (`None`: as its type is by itself).
+    Look { output: String, look: Option<Look> },
+    /// The largest value of a field's ramp (`None`: found from each frame).
+    Max { output: String, field: String, max: Option<f64> },
     Write { output: String, on: bool },
     Process(bool),
     /// `None`: its default.
@@ -137,6 +147,9 @@ impl Change {
             ["world", input, world] => Change::World { input: s(input), world: s(world) },
             ["setting", world, setting, v] => Change::Setting { world: s(world), setting: s(setting), value: number(v)? },
             ["goes", output, _, ..] => Change::Goes { output: s(output), to: parse_sink(rest.split_once(char::is_whitespace).map_or("", |r| r.1))? },
+            ["show-as", output, "-"] => Change::Look { output: s(output), look: None },
+            ["show-as", output, w @ ..] => Change::Look { output: s(output), look: Some(Look::parse(w)?) },
+            ["max", output, field, v] => Change::Max { output: s(output), field: s(field), max: number(v)? },
             ["write", output, w] => Change::Write { output: s(output), on: on_off(w)? },
             ["isolate", "thread"] => Change::Process(false),
             ["isolate", "process"] => Change::Process(true),
@@ -152,6 +165,7 @@ impl Change {
     pub fn refused(&self, graph: &Graph, library: &Described) -> Result<(), String> {
         let input = |name: &str| graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"));
         let output = |name: &str| graph.outputs.iter().find(|o| o.0 == name).ok_or(format!("no output node `{name}`"));
+        let value = |name: &str| gesture::names_values(graph, name).then_some(()).ok_or(format!("no output node or observed edge `{name}`"));
         let names = |all: Vec<&str>| all.join(", ");
         match self {
             Change::Lock { input: name, field, .. } => {
@@ -174,13 +188,11 @@ impl Change {
                 let all = || names(w.settings.iter().map(|s| s.0).collect());
                 w.settings.iter().find(|s| s.0 == setting).map(drop).ok_or_else(|| format!("world `{world}` has no setting `{setting}` (it has: {})", all()))
             }
-            Change::Goes { output: name, to } => {
-                let ty = library.carried(graph, &output(name)?.1, true);
-                match ty {
-                    Some(ty) if *to == Sink::Window && !library.shows(&ty) => Err(format!("output node `{name}`: the view shows no {ty} (no observer of it)")),
-                    _ => Ok(()),
-                }
-            }
+            Change::Goes { output: name, .. } | Change::Look { output: name, .. } => value(name),
+            Change::Max { output: name, max, .. } => match max {
+                Some(m) if !(m.is_finite() && *m > 0.0) => Err(format!("a ramp goes from 0 to a number above it: {m}")),
+                _ => value(name),
+            },
             Change::Write { output: name, .. } => output(name).map(drop),
             Change::Option { name, value } => match value {
                 Some(v) => Options::default().with(name, *v).map(drop),
@@ -214,6 +226,14 @@ impl Around {
                 self.sinks.retain(|s| s.0 != output);
                 self.sinks.push((output, to));
             }
+            Change::Look { output, look } => {
+                self.looks.retain(|l| l.0 != output);
+                self.looks.extend(look.map(|l| (output, l)));
+            }
+            Change::Max { output, field, max } => {
+                self.maxima.retain(|m| (&m.0, &m.1) != (&output, &field));
+                self.maxima.extend(max.map(|m| (output, field, m)));
+            }
             Change::Write { output, on } => {
                 self.write.retain(|o| *o != output);
                 if on {
@@ -239,6 +259,8 @@ impl Around {
         out.extend(self.worlds.iter().map(|(i, w)| format!("world {i} {w}")));
         out.extend(self.settings.iter().map(|(w, s, v)| format!("setting {w} {s} {v}")));
         out.extend(self.sinks.iter().map(|(o, to)| format!("goes {o} {}", sink(to))));
+        out.extend(self.looks.iter().map(|(o, l)| format!("show-as {o} {l}")));
+        out.extend(self.maxima.iter().map(|(o, f, m)| format!("max {o} {f} {m}")));
         if self.process {
             out.push("isolate process".into());
         }
@@ -270,6 +292,12 @@ impl Around {
                 let sinks: Vec<_> = self.sinks.iter().filter(|s| s.0 == *a).map(|s| (b.clone(), s.1.clone())).collect();
                 self.sinks.retain(|s| s.0 != *b);
                 self.sinks.extend(sinks);
+                let looks: Vec<_> = self.looks.iter().filter(|l| l.0 == *a).map(|l| (b.clone(), l.1.clone())).collect();
+                let maxima: Vec<_> = self.maxima.iter().filter(|m| m.0 == *a).map(|m| (b.clone(), m.1.clone(), m.2)).collect();
+                self.looks.retain(|l| l.0 != *b);
+                self.maxima.retain(|m| m.0 != *b);
+                self.looks.extend(looks);
+                self.maxima.extend(maxima);
                 if self.write.contains(a) && !self.write.contains(b) {
                     self.write.push(b.clone());
                 }
@@ -300,10 +328,19 @@ impl Around {
         chosen.or(feeding.first()).copied()
     }
 
-    /// Where `output` of type `ty` goes.
-    pub fn goes(&self, output: &str, shown: bool) -> Sink {
-        let said = self.sinks.iter().find(|s| s.0 == output).map(|s| s.1.clone());
-        said.unwrap_or(if shown { Sink::Window } else { Sink::Nowhere })
+    /// Where `output` goes: to the view, where nothing is said.
+    pub fn goes(&self, output: &str) -> Sink {
+        self.sinks.iter().find(|s| s.0 == output).map_or(Sink::Window, |s| s.1.clone())
+    }
+
+    /// How `output` is shown, where that is chosen.
+    pub fn look(&self, output: &str) -> Option<&Look> {
+        self.looks.iter().find(|l| l.0 == output).map(|l| &l.1)
+    }
+
+    /// The largest value typed of the ramp of `output`'s field `field`.
+    pub fn max(&self, output: &str, field: &str) -> Option<f64> {
+        self.maxima.iter().find(|m| m.0 == output && m.1 == field).map(|m| m.2)
     }
 
     /// The file `output` goes to.
@@ -491,9 +528,10 @@ pub fn input(graph: &Graph, library: &Described, o: &Outside, i: &InputSpec) -> 
 
 /// The lines of output node `name`.
 pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Vec<Line> {
-    let Some((_, end)) = graph.outputs.iter().find(|g| g.0 == name) else { return vec![] };
-    let shown = library.carried(graph, end, true).is_some_and(|ty| library.shows(&ty));
-    let to = o.around.goes(name, shown);
+    if !graph.outputs.iter().any(|g| g.0 == name) {
+        return vec![];
+    }
+    let to = o.around.goes(name);
     let mut out = vec![Line::Pick { text: format!("to {}", sink(&to)), choice: Choice::Goes { output: name.into() } }];
     if let Sink::File(_) = to {
         let on = o.around.write.iter().any(|w| w == name);
@@ -716,7 +754,9 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
             }
             last = next;
         }
-        check.compare(of.driven.iter().chain(&last).cloned().collect(), &of.outputs)?;
+        // An edge observed is looked at, not compared: the reference has no such output.
+        let outputs: Vec<Output> = of.outputs.iter().filter(|o| of.graph.outputs.iter().any(|g| g.0 == o.name)).cloned().collect();
+        check.compare(of.driven.iter().chain(&last).cloned().collect(), &outputs)?;
         if let Some(f) = &check.failed {
             return Err(format!("the reference failed: {f}"));
         }

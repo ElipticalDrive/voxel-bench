@@ -4,8 +4,8 @@ use std::{
     time::Instant,
 };
 
-use mr_core::requested::Grid;
-use mr_parts::flown::Pose;
+use mr_core::{graph::End, requested::Grid};
+use mr_parts::{flown::Pose, sink::Sink};
 
 use crate::{
     boundary::{self, Around, Change, Outside},
@@ -89,6 +89,10 @@ pub struct View {
     pub fullscreen: bool,
     pub exact: bool,
     pub overlays: bool,
+    /// A tile and the pixel of its picture pointed at by command.
+    pub pointed: Option<(usize, [u32; 2])>,
+    /// The tile to be saved once it is drawn: graph, output, file.
+    pub to_save: Option<(u64, String, PathBuf)>,
 }
 
 pub struct Editor {
@@ -579,6 +583,27 @@ impl Editor {
             Command::Fullscreen(f) => self.view.fullscreen = f,
             Command::Exact(e) => self.view.exact = e,
             Command::Overlays(o) => self.view.overlays = o,
+            Command::SeeEdge(id) => {
+                let graph = self.get(&Which::Shown)?.doc.graph();
+                let seen = gesture::observe(graph, &id).ok_or(format!("the graph has no edge {id}"))?;
+                self.see(&id.from, seen)?;
+            }
+            Command::SeePort(from) => {
+                let seen = gesture::show(self.get(&Which::Shown)?.doc.graph(), &from);
+                self.see(&from, seen)?;
+            }
+            Command::SavePicture(which, output, path) => {
+                let open = self.get(&which)?;
+                if !open.session.outputs().iter().any(|o| o.name == output) {
+                    return Err(format!("no frame gave `{output}` yet"));
+                }
+                let path = PathBuf::from(path);
+                if path.extension().is_none_or(|e| e != "png") {
+                    return Err(format!("{}: a picture is saved as a .png", path.display()));
+                }
+                self.view.to_save = Some((open.id, output, path));
+            }
+            Command::Point(at) => self.view.pointed = at,
             Command::Quit => match self.unsaved() {
                 true => self.asking = Some(Asking::Quit),
                 false => self.leave = true,
@@ -586,6 +611,21 @@ impl Editor {
             Command::Leave => self.leave = true,
             Command::Stay => self.asking = None,
         }
+        Ok(())
+    }
+
+    /// Shows what `from` hands on, named and made so by `seen`, in the view.
+    fn see(&mut self, from: &End, (name, edit): (String, Option<Edit>)) -> Result<(), String> {
+        let open = &self.graphs[self.find(&Which::Shown)?];
+        gesture::handed_out(&self.library, open.doc.graph(), from).map_err(|no| format!("{from} cannot be shown: it {no}"))?;
+        let open = self.get(&Which::Shown)?;
+        if let Some(edit) = edit {
+            open.doc.edit(&edit)?;
+        }
+        if open.around.goes(&name) != Sink::Window {
+            open.around.sinks.retain(|s| s.0 != name);
+        }
+        self.docks.show(Pane::VIEW);
         Ok(())
     }
 

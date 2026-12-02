@@ -130,6 +130,17 @@
 //! setting some_world size 64
 //! setting some_world size -
 //! goes o view
+//! show-as o image
+//! show-as o by t
+//! show-as o table
+//! show-as o -
+//! max o t 40
+//! max o t -
+//! show-edge a.out b.in
+//! show-port a.out
+//! save-picture o target/o.png
+//! point 0 120 40
+//! point -
 //! goes o file target/some.ppm
 //! goes o nowhere
 //! write o on
@@ -186,7 +197,12 @@
 //! in the graph's text, `drive` what drives it again (the pose flown, the size of the view);
 //! `world` says which world feeds an input, `setting` sets one of a world's settings. `goes` says
 //! where an output goes, `write` whether its file is written every frame, `write-one` writes the
-//! frame shown. `isolate` and `option` say how the graph is run and compiled, `check` whether the
+//! frame shown. `show-as` says how an output or observed edge is shown in the view (`-`: as its
+//! type is), `max` the largest value of a field's ramp (`-`: the 99th percentile of each frame's
+//! finite values). `show-edge` observes an edge and shows it in the view, `show-port` what an
+//! output port hands on; `save-picture` saves a tile as it is shown and beside it the value's
+//! words, `point` shows the element at a pixel of a tile (counted from 0) as if pointed at.
+//! `isolate` and `option` say how the graph is run and compiled, `check` whether the
 //! first frame after each compile is compared with the reference renderer's (`check now`: the
 //! frame shown), `reference` what that is (`-`: the default).
 //!

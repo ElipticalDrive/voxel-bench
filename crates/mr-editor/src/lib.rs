@@ -132,7 +132,7 @@ impl eframe::App for App {
 }
 
 /// Saves the window's picture.
-fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
+pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

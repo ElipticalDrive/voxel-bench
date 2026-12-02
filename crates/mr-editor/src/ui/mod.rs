@@ -17,6 +17,7 @@ mod picker;
 mod preferences;
 mod status;
 mod text;
+mod tile;
 mod toolbar;
 mod viewport;
 
@@ -25,7 +26,6 @@ use crate::{
     docks::Place,
     editor::{Asking, Editor},
     session::State,
-    values::Shown,
 };
 use panes::Pane;
 
@@ -43,7 +43,8 @@ pub struct Ui {
     texts: HashMap<u64, text::Text>,
     /// The tiles' pictures, by graph and output.
     pictures: HashMap<(u64, String), viewport::Picture>,
-    shown: Shown,
+    /// The tile being saved.
+    saving: Option<viewport::Saving>,
     /// Where the graphs with no file are to be saved, asked before closing.
     files: HashMap<u64, String>,
     /// Whether a tile has the keyboard.
@@ -132,6 +133,9 @@ impl Ui {
         }
         if let Some(text) = editor.to_clipboard.take() {
             ctx.copy_text(text);
+        }
+        if let Some((_, output, _)) = editor.view.to_save.take() {
+            editor.say("", format!("the picture of {output} is not saved: the view shows no tile of it"));
         }
         preferences::window(editor, &ctx);
         self.ask(editor, &ctx);

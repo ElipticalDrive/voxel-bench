@@ -1,0 +1,359 @@
+//! Looking inside, without a window: every type and value of the shipped graphs shown some way;
+//! a field's colours, legend and categories; the element at a pixel; edges observed by the
+//! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+
+use mr_core::{Field, Graph, Number, Program, Stored, Value, compile::Output, input};
+use mr_editor::{
+    App,
+    boundary::{Around, Checked},
+    command::Command,
+    describe::Described,
+    doc::EdgeId,
+    editor::Editor,
+    gesture,
+    values::{self, BELOW, Column, Legend, Look, NOT_FINITE, OVER, Shown},
+};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const SIZE: [u32; 2] = [48, 32];
+
+fn shipped() -> Vec<(String, Graph)> {
+    let mut all: Vec<_> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).collect();
+    all.retain(|p| p.extension().is_some_and(|x| x == "graph"));
+    all.sort();
+    let read = |p: &std::path::PathBuf| (p.file_name().unwrap().to_string_lossy().into_owned(), Graph::parse(&fs::read_to_string(p).unwrap()).unwrap());
+    all.iter().map(read).collect()
+}
+
+fn stored(words: usize, fields: &'static [Field]) -> Stored {
+    fn upload(_: &Value) -> Vec<u32> {
+        vec![]
+    }
+    fn download(_: &[u32], _: Option<Value>) -> Value {
+        Box::new(())
+    }
+    Stored { words, types: &[], shared: None, upload, download, measure: None, fields }
+}
+
+fn output(words: Vec<u32>, extent: Option<[u32; 2]>) -> Output {
+    Output { name: "o".into(), ty: "planted".into(), words, extent }
+}
+
+/// Shows `v` every way there is; the ways that do.
+fn ways(library: &Described, v: &Output) -> Vec<Look> {
+    let s = *library.value(&v.ty).unwrap_or_else(|| panic!("no stored type {}", v.ty));
+    let looks = [Look::Image, Look::Table].into_iter().chain(values::columns(&s).into_iter().map(|c| Look::Field(c.name)));
+    let of = looks.filter(|l| values::show(v, &s, l, None, Some(SIZE)).is_ok()).collect();
+    for i in [0, 1, usize::MAX] {
+        values::element(v, &s, i);
+    }
+    values::at(v, &s, [0, 0]);
+    of
+}
+
+#[test]
+fn every_value_of_the_shipped_graphs_is_shown() {
+    let lib = mr_parts::library();
+    let library = Described::new(&lib);
+    // Each stored type that a port carries: empty, and on a grid of 0 x 0.
+    for (name, port) in input::stored_types(&lib) {
+        for (words, extent) in [(vec![], None), (vec![], Some([0, 0])), (input::empty(&port), Some([3, 0])), (vec![7], Some([1, 1]))] {
+            assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), words, extent }).contains(&Look::Table), "{name}");
+        }
+    }
+    let (mut seen, mut fields) = (0, 0);
+    for (name, mut g) in shipped() {
+        // Its outputs and its edges, those of open functions apart.
+        for k in 0..g.edges.len() {
+            if gesture::handed_out(&library, &g, &g.edges[k].from).is_ok() {
+                g.edges[k].observe = Some(format!("seen{k}"));
+            }
+        }
+        for i in &mut g.inputs {
+            let Some(d) = library.dimensions(&i.ty) else { continue };
+            i.fields.retain(|f| !d.fields.contains(&f.0.as_str()));
+            i.fields.extend(d.set(SIZE));
+        }
+        let mut p = match Program::compile(&g, &lib) {
+            Ok(p) => p,
+            Err(e) => panic!("{name}: {e:?}"),
+        };
+        for v in p.frame().unwrap_or_else(|f| panic!("{name}: {f}")) {
+            let s = *library.value(&v.ty).unwrap_or_else(|| panic!("{name}: no stored type {}", v.ty));
+            let ways = ways(&library, &v);
+            let usual = values::usual(&v, &s, library.shows(&v.ty));
+            assert!(ways.contains(&usual), "{name}: {} ({}) is not shown as {usual}: {ways:?}", v.name, v.ty);
+            seen += 1;
+            fields += matches!(usual, Look::Field(_)) as usize;
+        }
+    }
+    println!("{seen} values shown, {fields} by a field at first");
+    assert!(seen > 100 && fields > 10, "{seen} {fields}");
+}
+
+const PLANTED: &[Field] = &[
+    Field { name: "far", word: 0, number: Number::F32 },
+    Field { name: "kind", word: 1, number: Number::U32 },
+    Field { name: "side", word: 2, number: Number::I32 },
+];
+
+#[test]
+fn a_field_has_the_colours_of_its_values() {
+    let s = stored(3, PLANTED);
+    let far = [0.0f32, 1.0, 2.5, 5.0, 10.0, 10.5, -1.0, f32::INFINITY];
+    let words: Vec<u32> = far.iter().enumerate().flat_map(|(i, v)| [v.to_bits(), [7, 19][i % 2], (i as i32 - 4) as u32]).collect();
+    let v = output(words, Some([4, 2]));
+    let columns = values::columns(&s);
+    let show = |look: &str, max| match values::show(&v, &s, &Look::Field(look.into()), max, None) {
+        Ok(Shown::Field { image, legend, .. }) => (image, legend),
+        other => panic!("{other:?}"),
+    };
+    // Typed: the ramp's ends are 0 and it; above, below and no number are apart.
+    let (image, legend) = show("far", Some(10.0));
+    assert_eq!(legend, Legend::Ramp { max: 10.0, auto: false, over: true, below: true, not_finite: true });
+    assert_eq!((image.w, image.h), (4, 2));
+    let ramp = values::ramp;
+    assert_eq!(image.rgb, [ramp(0.0), ramp(0.1), ramp(0.25), ramp(0.5), ramp(1.0), OVER, BELOW, NOT_FINITE]);
+    // Turbo, from near black over green to dark red, every step of it another colour.
+    let of = [0.0, 0.5, 1.0].map(ramp);
+    assert!(of[0].iter().all(|c| *c < 70) && of[1][1] > 230 && of[2][0] > 120 && of[2][1] < 30, "{of:?}");
+    // Found: the 99th percentile of the finite ones.
+    let hundred = output((1..=200).map(|i| (i as f32).to_bits()).chain([f32::NAN.to_bits()]).collect(), Some([201, 1]));
+    let one = stored(1, &[Field { name: "v", word: 0, number: Number::F32 }]);
+    let c = &values::columns(&one)[0];
+    let (_, legend) = values::coloured(&hundred, &one, c, None).unwrap();
+    assert_eq!(legend, Legend::Ramp { max: 198.0, auto: true, over: true, below: false, not_finite: true });
+    // Nothing above 0: a ramp all the same.
+    let (_, legend) = values::coloured(&output(vec![0; 4], Some([2, 2])), &one, c, None).unwrap();
+    assert!(matches!(legend, Legend::Ramp { max: 1.0, .. }));
+    // Few whole numbers: categories, each a colour of its own though 7 and 19 want the same.
+    let (image, legend) = show("kind", None);
+    let Legend::Categories(all) = &legend else { panic!("{legend:?}") };
+    assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), [7.0, 19.0]);
+    assert_ne!(all[0].1, all[1].1);
+    assert_eq!(image.rgb, (0..8).map(|i| all[i % 2].1).collect::<Vec<_>>());
+    let (image, legend) = show("side", None);
+    let Legend::Categories(all) = &legend else { panic!("{legend:?}") };
+    assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), (-4..4).map(f64::from).collect::<Vec<_>>());
+    let mut colours = image.rgb.clone();
+    colours.sort();
+    colours.dedup();
+    assert_eq!(colours.len(), 8);
+    // Twelve are categories, thirteen and floats are not; a typed maximum asks for the ramp.
+    let whole = stored(1, &[Field { name: "n", word: 0, number: Number::U32 }]);
+    let c = &values::columns(&whole)[0];
+    let count = |n: u32| values::coloured(&output((0..n).collect(), Some([n, 1])), &whole, c, None).unwrap().1;
+    assert!(matches!(count(12), Legend::Categories(_)) && matches!(count(13), Legend::Ramp { .. }));
+    assert!(matches!(show("kind", Some(20.0)).1, Legend::Ramp { max: 20.0, .. }));
+    // The element at a pixel.
+    let e = values::at(&v, &s, [1, 1]).unwrap();
+    assert_eq!(columns.iter().map(|c| (c.name.as_str(), c.of(e))).collect::<Vec<_>>(), [("far", 10.5), ("kind", 19.0), ("side", 1.0)]);
+    assert!(values::at(&v, &s, [4, 0]).is_none() && values::at(&v, &s, [0, 2]).is_none());
+    assert_eq!(columns[0].said(0.1f32 as f64), "0.1");
+    // No fields declared: its words, each both ways.
+    let bare = stored(1, &[]);
+    let names: Vec<String> = values::columns(&bare).into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["word0:u32", "word0:f32"]);
+    let half = output(vec![0.5f32.to_bits()], Some([1, 1]));
+    let of = |c: &Column| c.of(values::at(&half, &bare, [0, 0]).unwrap());
+    assert_eq!(values::columns(&bare).iter().map(of).collect::<Vec<_>>(), [0.5f32.to_bits() as f64, 0.5]);
+    // No grid, an empty one, words that do not fill it: said, not shown.
+    for (v, s) in [(output(vec![1], None), whole), (output(vec![], Some([0, 0])), whole), (output(vec![1], Some([2, 2])), whole)] {
+        assert!(values::show(&v, &s, &Look::Field("n".into()), None, None).is_err());
+    }
+    assert!(values::show(&output(vec![1], Some([1, 1])), &whole, &Look::Field("m".into()), None, None).unwrap_err().contains("no field `m`"));
+}
+
+fn make(e: &mut Editor, line: &str) -> Vec<String> {
+    e.push(Command::parse(line).unwrap());
+    e.frame()
+}
+
+fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
+    let t = Instant::now();
+    loop {
+        e.graphs.iter_mut().for_each(|o| o.session.shown_at(SIZE));
+        e.frame();
+        if done(e) {
+            return;
+        }
+        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {}", e.shown().unwrap().session.state());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn named<'a>(e: &'a Editor, name: &str) -> Option<&'a Output> {
+    e.shown().unwrap().session.outputs().iter().find(|o| o.name == name)
+}
+
+#[test]
+fn every_edge_of_the_spine_is_seen() {
+    let mut e = Editor::default();
+    assert!(make(&mut e, &format!("open {ROOT}/graphs/spine.graph")).is_empty());
+    make(&mut e, "hold on");
+    make(&mut e, "reference graphs/reference.graph");
+    until(&mut e, "a frame", |e| e.compiled() && named(e, "image").is_some_and(|o| o.extent == Some(SIZE)));
+    let n = e.shown().unwrap().session.counts().1;
+    until(&mut e, "more", |e| e.shown().unwrap().session.counts().1 > n + 1);
+    let image = named(&e, "image").unwrap().words.clone();
+    let g = e.shown().unwrap().doc.graph().clone();
+    let (mut seen, mut open) = (0, 0);
+    for edge in &g.edges {
+        let line = format!("show-edge {} {}", edge.from, edge.to);
+        let said = make(&mut e, &line);
+        let name = e.shown().unwrap().doc.graph().edges.iter().find(|x| EdgeId::of(x) == EdgeId::of(edge)).unwrap().observe.clone();
+        if gesture::handed_out(&e.library, &g, &edge.from).is_err() {
+            assert!(name.is_none() && said.len() == 1 && said[0].contains("cannot be shown") && said[0].contains("open functions"), "{said:?}");
+            open += 1;
+            continue;
+        }
+        assert!(said.is_empty(), "{said:?}");
+        let name = name.unwrap();
+        assert!(name.contains(&edge.to.node) && name.contains(&edge.from.node), "{name}");
+        until(&mut e, &line, |e| e.compiled() && named(e, &name).is_some());
+        let n = e.shown().unwrap().session.counts().1;
+        until(&mut e, &line, |e| e.shown().unwrap().session.counts().1 > n + 1);
+        assert_eq!(named(&e, "image").unwrap().words, image, "{line}: the frame is another");
+        assert_eq!(e.shown().unwrap().around.goes(&name), mr_parts::sink::Sink::Window);
+        seen += 1;
+        // Taken out of the view it is put back by the same command, and no edit.
+        make(&mut e, &format!("goes {name} nowhere"));
+        let version = e.shown().unwrap().doc.version();
+        assert!(make(&mut e, &line).is_empty());
+        assert_eq!((e.shown().unwrap().around.goes(&name), e.shown().unwrap().doc.version()), (mr_parts::sink::Sink::Window, version));
+        // Observed no longer, the graph is as it was.
+        make(&mut e, "undo");
+        assert_eq!(*e.shown().unwrap().doc.graph(), g);
+    }
+    assert!(seen >= 5 && open >= 2, "{seen} {open}");
+    // A port: its edge observed, or an output node where it has none.
+    assert!(make(&mut e, "show-port prim.hits").is_empty());
+    assert!(e.shown().unwrap().doc.graph().edges.iter().any(|x| x.observe.as_deref() == Some("prim_hits_shade")));
+    // What is observed takes no part in the check.
+    until(&mut e, "compiled", |e| e.compiled() && named(e, "prim_hits_shade").is_some());
+    std::env::set_current_dir(ROOT).unwrap();
+    make(&mut e, "check now");
+    until(&mut e, "checked", |e| matches!(e.shown().unwrap().session.checked(), Some(Checked::Done { .. } | Checked::Not(_))));
+    assert!(matches!(e.shown().unwrap().session.checked(), Some(Checked::Done { .. })), "{:?}", e.shown().unwrap().session.checked());
+    // An open edge observed by name: the program says what there is of it.
+    let edge = g.edges.iter().find(|x| gesture::handed_out(&e.library, &g, &x.from).is_err()).unwrap();
+    assert!(make(&mut e, &format!("observe {} {} calls", edge.from, edge.to)).is_empty());
+    until(&mut e, "the handle", |e| e.shown().unwrap().session.status().is_some_and(|s| s.handles.iter().any(|h| h.0 == "calls")));
+    // What an edge of the graph is not.
+    assert!(make(&mut e, "show-edge prim.hits prim.hits")[0].contains("no edge"));
+}
+
+#[test]
+fn looks_and_maxima_are_kept() {
+    let mut around = Around::default();
+    let lines = ["show-as o by t", "show-as p table", "max o t 40", "max o material 3.5"];
+    for l in lines {
+        let Command::Around(_, c) = Command::parse(l).unwrap() else { panic!("{l}") };
+        around.take(&c);
+    }
+    assert_eq!(around.lines(), lines);
+    assert_eq!((around.look("o"), around.max("o", "t"), around.max("p", "t")), (Some(&Look::Field("t".into())), Some(40.0), None));
+    let mut e = Editor::default();
+    make(&mut e, &format!("open {ROOT}/graphs/spine.graph"));
+    for no in ["show-as nothing table", "max image t 0", "max image t -1", "max nothing t 2"] {
+        assert_eq!(make(&mut e, no).len(), 1, "{no}");
+    }
+    assert!(make(&mut e, "show-as image table").is_empty() && make(&mut e, "max image x 2").is_empty());
+    make(&mut e, "rename-output image picture");
+    // What was said of it goes with it (and stays, the renaming being undone).
+    let a = &e.shown().unwrap().around;
+    assert_eq!((a.look("picture"), a.max("picture", "x")), (Some(&Look::Table), Some(2.0)));
+    assert_eq!(make(&mut e, "save-picture nothing a.png").len(), 1);
+}
+
+/// A frame of `app` drawn by `ctx`; the texts it paints, with where.
+fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+        time: Some(time),
+        events,
+        focused: true,
+        ..Default::default()
+    };
+    app.logic(ctx);
+    let out = ctx.run_ui(input, |ui| app.draw(ui));
+    let mut texts = vec![];
+    fn gather(s: &egui::Shape, to: &mut Vec<(String, egui::Rect)>) {
+        match s {
+            egui::Shape::Text(t) => to.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, to)),
+            _ => {}
+        }
+    }
+    out.shapes.iter().for_each(|s| gather(&s.shape, &mut texts));
+    out.drop_without_applying_deltas();
+    texts
+}
+
+#[test]
+fn a_tile_is_shown_as_its_menu_says() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let t = Instant::now();
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, &ctx, time, events)
+    };
+    app.editor.push(Command::parse("dock view centre").unwrap());
+    app.editor.push(Command::parse("show-edge prim.hits shade.hits").unwrap());
+    let button = "t ⏷";
+    let place = loop {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        let texts = frame(&mut app, vec![]);
+        if let Some(at) = texts.iter().find(|x| x.0 == button) {
+            break at.1.center();
+        }
+    };
+    let texts = frame(&mut app, vec![]);
+    // The legend: the field, 0 and the largest value.
+    assert!(texts.iter().any(|x| x.0 == "max: 99th percentile") && texts.iter().any(|x| x.0 == "0"));
+    let click = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let mut at = |app: &mut App, pos: egui::Pos2| {
+        frame(app, vec![egui::Event::PointerMoved(pos)]);
+        frame(app, vec![click(pos, true)]);
+        frame(app, vec![click(pos, false)]);
+        frame(app, vec![]);
+        frame(app, vec![])
+    };
+    let texts = at(&mut app, place);
+    let material = texts.iter().find(|x| x.0 == "material").unwrap_or_else(|| panic!("{texts:?}"));
+    let texts = at(&mut app, material.1.center());
+    assert_eq!(app.editor.shown().unwrap().around.look("prim_hits_shade"), Some(&Look::Field("material".into())));
+    assert!(texts.iter().any(|x| x.0 == "material ⏷"), "{texts:?}");
+    // The element at a pixel, each field; then as a table.
+    for l in ["point 1 5 5", "pause"] {
+        app.editor.push(Command::parse(l).unwrap());
+    }
+    let texts = at(&mut app, egui::pos2(5.0, 790.0));
+    let names: Vec<&str> = texts.iter().map(|x| x.0.as_str()).collect();
+    assert!(["5, 5", "cx", "cy", "cz", "nx", "ny", "nz"].iter().all(|n| names.contains(n)), "{names:?}");
+    app.editor.push(Command::parse("show-as prim_hits_shade table").unwrap());
+    let texts = at(&mut app, egui::pos2(5.0, 790.0));
+    assert!(texts.iter().any(|x| x.0.contains(" elements, ")) && texts.iter().any(|x| x.0 == "1,0"), "{texts:?}");
+    // Saved: its words at once, as a words file has them (a window's picture never comes here).
+    let file = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tile.png");
+    let words = file.with_extension("words");
+    let _ = fs::remove_file(&words);
+    app.editor.push(Command::parse(&format!("save-picture prim_hits_shade {}", file.display())).unwrap());
+    at(&mut app, egui::pos2(5.0, 790.0));
+    let shown = named(&app.editor, "prim_hits_shade").unwrap().words.clone();
+    assert_eq!(mr_parts::sink::words_of(&fs::read(&words).unwrap()), shown);
+    // A tile taken out of the view, and what is not shown not saved.
+    app.editor.push(Command::parse("goes prim_hits_shade nowhere").unwrap());
+    at(&mut app, egui::pos2(5.0, 790.0));
+    app.editor.push(Command::parse(&format!("save-picture prim_hits_shade {}", file.display())).unwrap());
+    let texts = at(&mut app, egui::pos2(5.0, 790.0));
+    assert!(!texts.iter().any(|x| x.0.contains(" elements, ")));
+    assert!(app.editor.log.iter().any(|l| l.text.contains("the view shows no tile of it")));
+}
