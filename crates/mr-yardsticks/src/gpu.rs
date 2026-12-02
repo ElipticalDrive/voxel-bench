@@ -78,9 +78,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let right = vec3<f32>(cam[6], cam[7], cam[8]);
     let up = vec3<f32>(cam[9], cam[10], cam[11]);
     let half = cam[12];
-    let aspect = f32(params.w) / f32(params.h);
-    let u = ((f32(id.x) + 0.5) / f32(params.w) * 2.0 - 1.0) * half * aspect;
-    let v = (1.0 - (f32(id.y) + 0.5) / f32(params.h) * 2.0) * half;
+    // From the frame's middle, divided last: a division may round here where the CPU's is exact,
+    // and the middle (0) must stay it.
+    let u = (f32(id.x) * 2.0 + 1.0 - f32(params.w)) / f32(params.h) * half;
+    let v = (f32(params.h) - 1.0 - f32(id.y) * 2.0) / f32(params.h) * half;
     let dir = forward + (right * u + up * v);
     var n = vec3<i32>(0);
     let m = walk(eye, dir * (1.0 / sqrt(dot(dir, dir))), params.tmax, &n);
