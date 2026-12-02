@@ -110,3 +110,72 @@ pub fn answers() -> Vec<Known> {
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mr_core::known::run;
+
+    /// What every mode of every case decides, worked by hand on T above (its corners (0, 0), (4, 0),
+    /// (0, 4) at z = 5). A ray up through (x, y) is in T's plane at t = 5 wherever it is.
+    fn decided(case: &str, mode: &str) -> Vec<Frame> {
+        let t = |dz: f32, material| tri([0.0, 0.0, 5.0 + dz], [4.0, 0.0, 5.0 + dz], [0.0, 4.0, 5.0 + dz], material);
+        let up = |x, y| ray([x, y, 0.0], [0.0, 0.0, 1.0]);
+        let down = |x, y| ray([x, y, 10.0], [0.0, 0.0, -1.0]);
+        match (case, mode) {
+            // (2, 0) on the edge y = 0, (0, 2) on x = 0, (2, 2) on x + y = 4, (0, 0) and (4, 0) the
+            // corners a and b: of each, one side function is 0 and the others not negative, so the
+            // point is T's when edges are its own, and T's of none when not. (1, 1) is strictly inside
+            // (all three positive) and hit either way; (2, 2.5) is outside (x + y > 4) either way.
+            ("edge", "closed" | "open") => {
+                let on = |x, y, cell| (up(x, y), 100.0, if mode == "closed" { hit(5.0, cell, DOWN, 2) } else { None });
+                vec![frame(
+                    vec![t(0.0, 2)],
+                    vec![
+                        on(2.0, 0.0, [2, 0, 5]),
+                        on(0.0, 2.0, [0, 2, 5]),
+                        on(2.0, 2.0, [2, 2, 5]),
+                        on(0.0, 0.0, [0, 0, 5]),
+                        on(4.0, 0.0, [4, 0, 5]),
+                        (up(1.0, 1.0), 100.0, hit(5.0, [1, 1, 5], DOWN, 2)),
+                        (up(2.0, 2.5), 100.0, None),
+                    ],
+                )]
+            }
+            // Materials 2, 3, 4 listed in this order at z = 5, 5, 3. Down from z = 10: 2 and 3 are both
+            // at t = 5 and 4 behind them at t = 7; the first listed of the two is 2, the last 3 (not 4,
+            // listed later still but farther). Up from z = 0: 4 at t = 3 is alone nearest.
+            ("overlap", "first" | "last") => vec![frame(
+                vec![t(0.0, 2), t(0.0, 3), t(-2.0, 4)],
+                vec![
+                    (down(1.0, 1.0), 100.0, hit(5.0, [1, 1, 4], UP, if mode == "first" { 2 } else { 3 })),
+                    (up(1.0, 1.0), 100.0, hit(3.0, [1, 1, 3], DOWN, 4)),
+                ],
+            )],
+            // In the plane z = 5 itself, from outside T towards it, from inside it, and along the edge
+            // y = 0: n . d = 0, met nowhere. Through the plane, off it by 1 in z per 1 in x from
+            // (0, 1, 4): t = 1 at (1, 1, 5), inside; met from behind n, so the normal is turned down.
+            ("plane", "miss") => {
+                let along = |x, y| (ray([x, y, 5.0], [1.0, 0.0, 0.0]), 100.0, None);
+                vec![frame(
+                    vec![t(0.0, 2)],
+                    vec![along(-1.0, 1.0), along(1.0, 1.0), along(-1.0, 0.0), (ray([0.0, 1.0, 4.0], [1.0, 0.0, 1.0]), 100.0, hit(1.0, [1, 1, 5], DOWN, 2))],
+                )]
+            }
+            _ => panic!("no answers for {case} {mode}"),
+        }
+    }
+
+    #[test]
+    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
+        let c = super::super::component();
+        for d in &c.cases.decides {
+            let k = c.knobs.iter().position(|k| k.name == d.knob).expect("a knob per case");
+            for m in c.knobs[k].modes {
+                let mut set = c.clone();
+                set.knobs[k].default = m.value;
+                run(&set, &Known { name: m.name, frames: decided(d.knob, m.name) }).unwrap_or_else(|e| panic!("{} {e}", d.knob));
+            }
+        }
+    }
+}
