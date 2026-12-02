@@ -39,6 +39,16 @@ impl DynNode for Node {
             ray_query::put(io, 0, self.2, Cells(cells, self.1.clone()));
         }
     }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.0.iter().flat_map(|(k, m)| [k[0] as u32, k[1] as u32, k[2] as u32, *m as u32]).collect()]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        let cells = words[0].as_chunks::<4>().0;
+        self.0 = cells.iter().map(|w| ([w[0] as i32, w[1] as i32, w[2] as i32], w[3] as u16)).collect();
+    }
 }
 
 pub fn component() -> Component {

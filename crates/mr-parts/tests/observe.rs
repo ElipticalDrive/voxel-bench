@@ -389,18 +389,26 @@ fn an_open_edge_is_called_from_outside() {
 
 #[test]
 fn observing_on_and_off_while_running() {
-    for name in ["spine.graph", "spine-all-gpu.graph"] {
-        let g = graph(name, 24.0);
+    let of = [("spine.graph", "prim"), ("spine-all-gpu.graph", "prim"), ("reference.graph", "rays"), ("spine-mesh.graph", "prim")];
+    // Without lighting nothing reads the hits' orientation: observed, they hold it from then
+    // on, and what gives it is made anew with its state (a world's cells, a mesh).
+    for ((name, from), lit) in of.into_iter().flat_map(|g| [(g, true), (g, false)]) {
+        let mut g = graph(name, 24.0);
+        if !lit {
+            g.output_knobs = vec![("image".into(), vec![("lighting".into(), 0.0)])];
+        }
         let Some(plain) = compile(&g, true) else {
             eprintln!("SKIPPED: {name}");
             continue;
         };
         let plain = run(&mut plain.unwrap(), 6);
-        let k = g.edges.iter().position(|e| e.from.node == "prim").expect("an edge from prim");
+        let k = g.edges.iter().position(|e| e.from.node == from).expect("an edge from it");
         let edge = shown(&g.edges[k]);
         let want = as_output(&g, &g.edges[k].from, 6);
         let mut p = compile(&g, true).unwrap().unwrap();
-        let how = p.edges().iter().find(|e| e.edge == edge).unwrap().how.clone();
+        let before = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        let how = before.how.clone();
+        assert_eq!(before.parts.is_empty(), !lit, "{name}: {before}");
         for (i, plain) in plain.iter().enumerate().take(2) {
             assert_eq!(&frame(&mut p), plain, "{name}, frame {i}");
         }
@@ -409,6 +417,7 @@ fn observing_on_and_off_while_running() {
         p.observe(k, Some(SEEN)).unwrap_or_else(|e| panic!("{name}: {e}"));
         let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
         assert_eq!((report.how.clone(), report.observed.as_deref()), (how, Some(SEEN)), "{report}");
+        assert!(!report.parts.is_empty(), "{name}: {report}");
         for i in 2..4 {
             let got = frame(&mut p);
             same_frames(&got, &plain[i], &format!("{name}, observed, frame {i}"));

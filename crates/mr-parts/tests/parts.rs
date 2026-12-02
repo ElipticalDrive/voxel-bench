@@ -12,7 +12,8 @@
 //! (compiled into their callers on the GPU); a provider split over two devices joins the
 //! element held. Frames are equal on the CPU apart and fused (the scalar build) and on the
 //! GPU apart and fused. Where fused, a writer is computed in place in each reader, as the
-//! element its slot holds.
+//! element its slot holds. An edge observed on a running program holds every part from then
+//! on: what gives it (a generator, an input, a producer) and reads it goes on.
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -303,6 +304,63 @@ fn any() -> Component {
     )
 }
 
+/// `v` of input 1, read at any index (0 past the end); reads no part.
+struct Any(bool);
+
+impl DynNode for Any {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (extent, rows) = (io.extent, io.rows);
+        let x = elements(io, 1, self.0);
+        let v: Vec<u32> = (rows[0] * extent[0]..rows[1] * extent[0]).map(|i| x.get(i as usize).map_or(0, |x| x.v)).collect();
+        io.put(0, v);
+    }
+}
+
+/// `plain` reading at any index, its input taking an asynchronous edge (CPU only).
+fn any_plain() -> Component {
+    component(
+        vec![list("size"), one("x").asynchronous()],
+        vec![list("out")],
+        over_frame("any", Some(Access::AtAny), Out::One),
+        |k| Box::new(Any(k.input_holds(1, "twice"))),
+        "",
+        "",
+    )
+}
+
+/// How often the node `kept` gave its value, and its output with the part or without: kept
+/// in its state, copied as words where `WORDS`.
+struct Kept<const WORDS: bool>(u32, bool);
+
+impl<const WORDS: bool> DynNode for Kept<WORDS> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        put_elements(io, 0, self.1, &[One { v: self.0, twice: () }], counted);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.0]]
+    }
+    fn takes_words(&self) -> bool {
+        WORDS
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0 = words[0][0];
+    }
+}
+
+/// A source counting its frames, the part on demand.
+fn kept<const WORDS: bool>() -> Component {
+    let f = FnDecl {
+        name: "count",
+        domain: Domain::Once,
+        reads: vec![Read::State],
+        writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis().0],
+    };
+    component(vec![], vec![one("out")], f, |k| Box::new(Kept::<WORDS>(0, k.output_holds(0, "twice"))), "", "")
+}
+
 const GIVE_TWO: &str = "
 fn $self.give_two(px: vec2<u32>, extent: vec2<u32>) -> $type.out {
     let v = ((px.y * extent.x + px.x) * 7u + 3u) % 61u;
@@ -572,6 +630,9 @@ fn library() -> Library {
         ("sum", sum),
         ("lit", lit),
         ("any", any),
+        ("any_plain", any_plain),
+        ("kept", kept::<true>),
+        ("stuck", kept::<false>),
         ("give_two", give_two),
         ("read_a", read_a),
         ("looks", looks),
@@ -1074,6 +1135,157 @@ fn an_input_node_gives_the_parts_its_readers_read() {
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
     prog.set_input("i", &with, wide.clone()).unwrap();
     assert!((0..100).any(|_| frame(&mut prog) == [("s".to_string(), read.clone())]));
+}
+
+/// Observes, under `seen`, the edge of `p` (compiled from `text`) that `from` is the source of,
+/// or no longer.
+fn observe(p: &mut Program, text: &str, from: &str, on: bool) -> Result<(), String> {
+    let g = Graph::parse(text).unwrap();
+    let k = g.edges.iter().position(|e| e.from.to_string() == from).unwrap_or_else(|| panic!("no edge from {from}"));
+    p.observe(k, on.then_some("seen"))
+}
+
+/// The output `name` of a frame's.
+fn named<'a>(frame: &'a [(String, Vec<u32>)], name: &str) -> &'a Vec<u32> {
+    &frame.iter().find(|o| o.0 == name).unwrap_or_else(|| panic!("no output {name}")).1
+}
+
+/// An edge whose readers read no part, observed while the program runs, then no longer: it
+/// holds every part, then none; the frames stay as they were, of a generator and of what
+/// carries its value alike.
+#[test]
+fn a_generator_s_edge_observed_while_running_holds_all_parts() {
+    let _s = serial();
+    let direct = "node z = size\nnode g = give\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
+        edge g.out -> r.x MARK\noutput r = r.out\n";
+    let passed = "node z = size\nnode g = give\nnode p = pass\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
+        edge z.size -> p.size\nedge g.out -> p.x MARK\nedge p.out -> r.x MARK\noutput r = r.out\n";
+    let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 2 * base(i) + 1]).collect();
+    for how in HOWS {
+        for (body, from) in [(direct, "g.out"), (passed, "g.out"), (passed, "p.out")] {
+            let text = text(body, how);
+            let Some((mut p, _)) = compiled(&text) else { continue };
+            for round in 0..2 {
+                let at = format!("{how:?} {from} round {round}: {body}");
+                for _ in 0..2 {
+                    assert_eq!(frame(&mut p), [("r".into(), expect(|v| v))], "{at}");
+                }
+                observe(&mut p, &text, from, true).unwrap_or_else(|e| panic!("{at}: {e}"));
+                for _ in 0..2 {
+                    let got = frame(&mut p);
+                    assert_eq!((named(&got, "r"), named(&got, "seen")), (&expect(|v| v), &wide), "{at}");
+                }
+                assert!(held(&p).iter().any(|(e, parts)| e.starts_with(from) && parts == &["twice"]), "{at}: {:?}", held(&p));
+                observe(&mut p, &text, from, false).unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert!(held(&p).iter().all(|(_, parts)| parts.is_empty()), "{at}: {:?}", held(&p));
+            }
+        }
+    }
+}
+
+/// A node whose values hold other parts from now on is made anew with its state; one whose
+/// state no words are taken of is not, and the observation is refused, the program as it was.
+/// The value a late edge held before is none of the parts now held: the empty value for a frame.
+#[test]
+fn a_node_made_anew_by_an_observation_keeps_its_state() {
+    let _s = serial();
+    let text = |node: &str, mark: &str| format!(
+        "node z = size\nnode k = {node}\nnode r = any_plain\nedge z.size -> r.size\nedge k.out -> r.x {mark}\noutput r = r.out\n"
+    );
+    let first = |p: &mut Program| named(&frame(p), "r")[0];
+    let plain = text("kept", "");
+    let (mut p, _) = compiled(&plain).unwrap();
+    assert_eq!([first(&mut p), first(&mut p)], [1, 2]);
+    observe(&mut p, &plain, "k.out", true).unwrap();
+    let got = frame(&mut p);
+    assert_eq!((named(&got, "r")[0], named(&got, "seen")), (3, &vec![3, 7]));
+    observe(&mut p, &plain, "k.out", false).unwrap();
+    assert_eq!(first(&mut p), 4);
+    let late = text("kept", "late");
+    let (mut p, _) = compiled(&late).unwrap();
+    assert_eq!([first(&mut p), first(&mut p), first(&mut p)], [0, 1, 2]);
+    observe(&mut p, &late, "k.out", true).unwrap();
+    assert_eq!([first(&mut p), first(&mut p), first(&mut p)], [0, 4, 5]);
+    let stuck = text("stuck", "");
+    let (mut p, _) = compiled(&stuck).unwrap();
+    assert_eq!(first(&mut p), 1);
+    let why = observe(&mut p, &stuck, "k.out", true).expect_err("its state was lost");
+    assert!(why.contains("`k` would be made anew"), "{why}");
+    assert_eq!(first(&mut p), 2);
+}
+
+/// An input's edge observed while the program runs: the input holds every part, and tells so;
+/// the value set before is none of it (the empty value until set again); no longer observed,
+/// it holds none again. Read in the frame, or by a program of its own (the caller the
+/// producer), where what waited is dropped.
+#[test]
+fn an_input_s_edge_observed_while_running_holds_all_parts() {
+    let _s = serial();
+    let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
+    let narrow: Vec<u32> = (0..PIXELS as u32).map(base).collect();
+    let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
+    for mark in ["", "gate", "async"] {
+        let text = format!("input i : Vec<One<()>>\nnode z = size\nnode s = any_plain\nedge z.size -> s.size\nedge i -> s.x {mark}\noutput s = s.out\n");
+        let (mut p, _) = compiled(&text).unwrap();
+        for round in 0..2 {
+            let at = format!("{mark}, round {round}");
+            assert_eq!(p.input_element("i"), Ok(&without), "{at}");
+            p.set_input("i", &without, narrow.clone()).unwrap();
+            assert_eq!(frame(&mut p), [("s".into(), narrow.clone())], "{at}");
+            // Waiting on the asynchronous edge.
+            p.set_input("i", &without, narrow.clone()).unwrap();
+            observe(&mut p, &text, "i.value", true).unwrap_or_else(|e| panic!("{at}: {e}"));
+            assert_eq!(p.input_element("i"), Ok(&with), "{at}");
+            for _ in 0..2 {
+                let got = frame(&mut p);
+                assert_eq!((named(&got, "s"), named(&got, "seen")), (&vec![0; narrow.len()], &vec![]), "{at}");
+            }
+            assert!(p.set_input("i", &without, narrow.clone()).is_err(), "{at}");
+            p.set_input("i", &with, wide.clone()).unwrap();
+            let got = frame(&mut p);
+            assert_eq!((named(&got, "s"), named(&got, "seen")), (&narrow, &wide), "{at}");
+            observe(&mut p, &text, "i.value", false).unwrap_or_else(|e| panic!("{at}: {e}"));
+        }
+    }
+}
+
+/// An edge from or within a producer, observed while it runs: the producer, compiled anew on
+/// its thread, gives every part from then on, what it gave before read as nothing.
+#[test]
+fn a_producer_s_edge_observed_while_running_holds_all_parts() {
+    let _s = serial();
+    let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 2 * base(i) + 1]).collect();
+    let body = "node y = size\nnode z = size\nnode g = give\nnode p = pass\nnode a = any_plain\n\
+        edge y.size -> g.size\nedge y.size -> p.size\nedge z.size -> a.size\nedge g.out -> p.x\nedge p.out -> a.x async\noutput a = a.out\n";
+    for from in ["g.out", "p.out"] {
+        let (mut p, _) = compiled(body).unwrap();
+        // Frames until the output's value, and the observed one's, are seen.
+        let arrives = |p: &mut Program, seen: bool, at: &str| {
+            let (mut value, mut shown) = (false, !seen);
+            for _ in 0..1000 {
+                let got = frame(p);
+                let a = named(&got, "a");
+                assert!(*a == expect(|v| v) || a.iter().all(|v| *v == 0), "{at}: {a:?}");
+                value |= *a == expect(|v| v);
+                if seen {
+                    let s = named(&got, "seen");
+                    assert!(s.is_empty() || *s == wide, "{at}: {s:?}");
+                    shown |= *s == wide;
+                }
+                if value && shown {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("{at}: never arrived");
+        };
+        for round in 0..3 {
+            arrives(&mut p, false, &format!("{from}, round {round}"));
+            observe(&mut p, body, from, true).unwrap_or_else(|e| panic!("{from}: {e}"));
+            arrives(&mut p, true, &format!("{from} observed, round {round}"));
+            observe(&mut p, body, from, false).unwrap_or_else(|e| panic!("{from}: {e}"));
+        }
+    }
 }
 
 /// A reader of a part bound to an input node of another type, or of a type the library has

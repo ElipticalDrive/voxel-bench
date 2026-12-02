@@ -808,6 +808,26 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
     assert_eq!(f.reason, format!("input node `{name}` holds `{ty}`, given `{world}`"));
 }
 
+/// A value a world feeds which the reference refuses, its input holding another element, ends
+/// the check, saying why; a value it takes does not.
+#[test]
+fn a_value_the_reference_refuses_ends_the_check_saying_why() {
+    let _serial = serial();
+    let g = graph(GRAPH_NAMES[0]);
+    let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
+    let inputs = p.inputs();
+    let (_, world) = inputs.iter().find(|(n, _)| p.feeder.feeds(n)).unwrap();
+    let (name, ty) = inputs.iter().find(|(n, _)| !p.feeder.feeds(n)).unwrap();
+    let ours = p.frame().unwrap();
+    let mut check = mr_parts::pipeline::Check::beside(&g, &p.stated(), &g).unwrap();
+    check.compare(mr_parts::Feeder::of(&p.program).values(), &ours).unwrap();
+    assert_eq!(check.frames, 1);
+    let other = mr_parts::Feeder::new(&[(name.clone(), world.clone())]).values();
+    let why = check.compare(other, &ours).expect_err("a value of another element was taken");
+    assert!(why.starts_with("not checked: ") && why.ends_with(&format!("input node `{name}` holds `{ty}`, given `{world}`")), "{why}");
+    assert_eq!(check.frames, 1, "compared with nothing after");
+}
+
 /// Reading a refusal in a binding beside those read with the unit's checks waits once more.
 #[test]
 fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {

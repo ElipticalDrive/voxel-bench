@@ -177,6 +177,13 @@ impl DynNode for Node {
         }
         vec![out]
     }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.tris = words[0].as_chunks::<{ Triangle::WORDS }>().0.iter().map(|w| Triangle::read(w)).collect::<Vec<_>>().into();
+        self.version += 1;
+    }
 }
 
 pub fn component() -> Component {

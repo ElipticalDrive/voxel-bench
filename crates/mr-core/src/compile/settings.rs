@@ -104,7 +104,7 @@ impl Program {
     }
 
     /// [`Program::set_input_field`], without keeping what was set.
-    fn give_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
+    pub(crate) fn give_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }

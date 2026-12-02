@@ -133,6 +133,7 @@ pub(crate) use arrived::arrived_id;
 use engines::Engine;
 pub(crate) use failure::panic_text;
 pub(crate) use late::{carried_late, late_id};
+pub(crate) use take_over::Mapping;
 
 /// A node as the compiler places it.
 type Node = PlanNode;

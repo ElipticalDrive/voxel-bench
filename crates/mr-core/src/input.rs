@@ -210,6 +210,11 @@ impl Input {
         &self.port
     }
 
+    /// What its value is made of.
+    pub(crate) fn element(&self) -> &InputElement {
+        &self.element
+    }
+
     /// Its value as the text gives it (`None`: the type's empty value).
     pub(crate) fn given(&self) -> Option<&Vec<u32>> {
         self.given.as_ref()

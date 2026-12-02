@@ -114,9 +114,10 @@ impl Program {
                     // frame runs, and the queues no observation needs any more removed.
                     let map = program.mapping(old).map_err(|e| vec![invalid("the program", e)])?;
                     split.install();
-                    split.remake(&mut old.producers)?;
+                    let paused = split.remake(&mut old.producers, &gated.gates, inputs)?;
                     program.take_over(old, &map);
                     split.prune();
+                    drop(paused);
                     program.gives.take()
                 }
                 None => {
