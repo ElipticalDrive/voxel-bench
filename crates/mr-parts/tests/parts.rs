@@ -7,9 +7,10 @@
 //! exactly on the edges leading there, through a passer, which narrows it again where its own
 //! readers read none. A port read with and without it: one value, the provider run once. Of two
 //! parts only the one read is computed and held. A part read only with a reader's feature is
-//! held only with it on. The demand crosses late, asynchronous and gated edges, and open
-//! functions (compiled into their callers on the GPU); a provider split over two devices joins
-//! the element held. Frames are equal on the CPU apart and fused (the scalar build) and on the
+//! held only with it on. The demand crosses late, asynchronous, gated and iterated edges (a
+//! value read after the rounds holds the part in every round, or in none), and open functions
+//! (compiled into their callers on the GPU); a provider split over two devices joins the
+//! element held. Frames are equal on the CPU apart and fused (the scalar build) and on the
 //! GPU apart and fused. Where fused, a writer is computed in place in each reader, as the
 //! element its slot holds.
 use std::sync::atomic::Ordering;
@@ -392,6 +393,173 @@ fn sample_sum() -> Component {
     component(vec![list("size"), look("x").reads("twice")], vec![list("out")], f, |k| p::new_sample(k, true), "", SAMPLE_SUM)
 }
 
+// ---- Items over rounds.
+
+/// The items `roots` gives.
+const ROOTS: [u32; 3] = [40, 27, 13];
+
+/// The elements of input `i` of `io`, whose value holds the part or not.
+fn elements(io: &Io, i: usize, held: bool) -> Vec<One<Option<u32>>> {
+    if held {
+        io.input::<Vec<One<W>>>(i).iter().map(|x| One { v: x.v, twice: Some(x.twice.0) }).collect()
+    } else {
+        io.input::<Vec<One<()>>>(i).iter().map(|x| One { v: x.v, twice: None }).collect()
+    }
+}
+
+/// Writes `all` to output `o` of `io`, holding the part or not, each one's computed by `twice`.
+fn put_elements<T>(io: &mut Io, o: usize, held: bool, all: &[One<T>], twice: impl Fn(&One<T>) -> u32) {
+    if held {
+        io.put(o, all.iter().map(|x| One { v: x.v, twice: W(twice(x)) }).collect::<Vec<_>>());
+    } else {
+        io.put(o, all.iter().map(|x| One { v: x.v, twice: () }).collect::<Vec<_>>());
+    }
+}
+
+fn counted<T>(x: &One<T>) -> u32 {
+    p::TWICE.fetch_add(1, Ordering::Relaxed);
+    2 * x.v + 1
+}
+
+fn carried(x: &One<Option<u32>>) -> u32 {
+    x.twice.expect("the input holds what the output carrying it holds")
+}
+
+/// [`ROOTS`], the part on demand.
+struct Roots(bool);
+
+impl DynNode for Roots {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        put_elements(io, 0, self.0, &ROOTS.map(|v| One { v, twice: () }), counted);
+    }
+}
+
+fn roots() -> Component {
+    let f = FnDecl {
+        name: "roots",
+        domain: Domain::Once,
+        reads: vec![],
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis().0],
+    };
+    component(vec![], vec![one("out")], f, |k| Box::new(Roots(k.output_holds(0, "twice"))), "", "")
+}
+
+/// A function over the items of input 0.
+fn over_items(name: &'static str, writes: Vec<Write>) -> FnDecl {
+    FnDecl {
+        name,
+        domain: Domain::Items { input: 0 },
+        reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+        writes,
+        pure: true,
+        apis: vec![apis().0, apis().1],
+    }
+}
+
+/// Over its items v: `next` v / 2 for v >= 2, the part computed; `seen` the item, carried.
+struct Halve {
+    read: bool,
+    next: bool,
+    seen: bool,
+}
+
+impl DynNode for Halve {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let items = elements(io, 0, self.read);
+        let next: Vec<One<()>> = items.iter().filter(|x| x.v >= 2).map(|x| One { v: x.v / 2, twice: () }).collect();
+        put_elements(io, 0, self.next, &next, counted);
+        put_elements(io, 1, self.seen, &items, carried);
+    }
+}
+
+const HALVE: &str = "
+fn $self.halve(i: u32, count: u32, area: vec2<u32>, x: $type.in) {
+    if (x.v >= 2u) {
+$holds next.twice
+        $emit.next($type.next(x.v / 2u, 2u * (x.v / 2u) + 1u));
+$else
+        $emit.next($type.next(x.v / 2u));
+$end
+    }
+$holds seen.twice
+    $emit.seen($type.seen(x.v, x.twice));
+$else
+    $emit.seen($type.seen(x.v));
+$end
+}
+";
+
+fn halve() -> Component {
+    let emit = |port| Write::Output { port, how: Out::Emit };
+    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> {
+        Box::new(Halve { read: k.input_holds(0, "twice"), next: k.output_holds(0, "twice"), seen: k.output_holds(1, "twice") })
+    };
+    component(vec![one("in")], vec![one("next"), one("seen").carries("in")], over_items("halve", vec![emit(0), emit(1)]), new, "", HALVE)
+}
+
+/// Its items again, carried.
+struct Again(bool, bool);
+
+impl DynNode for Again {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let items = elements(io, 0, self.0);
+        put_elements(io, 0, self.1, &items, carried);
+    }
+}
+
+const AGAIN: &str = "
+fn $self.again(i: u32, count: u32, area: vec2<u32>, x: $type.x) {
+$holds out.twice
+    $emit.out($type.out(x.v, x.twice));
+$else
+    $emit.out($type.out(x.v));
+$end
+}
+";
+
+fn again() -> Component {
+    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(Again(k.input_holds(0, "twice"), k.output_holds(0, "twice"))) };
+    component(vec![one("x")], vec![one("out").carries("x")], over_items("again", vec![Write::Output { port: 0, how: Out::Emit }]), new, "", AGAIN)
+}
+
+/// Per item v, or v + the part where that is read.
+struct Word {
+    held: bool,
+    reads: bool,
+}
+
+impl DynNode for Word {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let items = elements(io, 0, self.held);
+        io.put(0, items.iter().map(|x| if self.reads { x.v + x.twice.expect("read, so held") } else { x.v }).collect::<Vec<u32>>());
+    }
+}
+
+const ITEM_PLAIN: &str = "
+fn $self.word(i: u32, count: u32, area: vec2<u32>, x: $type.x) -> u32 {
+    return x.v;
+}
+";
+
+const ITEM_SUM: &str = "
+fn $self.word(i: u32, count: u32, area: vec2<u32>, x: $type.x) -> u32 {
+    return x.v + x.twice;
+}
+";
+
+fn item_plain() -> Component {
+    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(Word { held: k.input_holds(0, "twice"), reads: false }) };
+    component(vec![one("x")], vec![list("out")], over_items("word", vec![Write::Output { port: 0, how: Out::One }]), new, "", ITEM_PLAIN)
+}
+
+fn item_sum() -> Component {
+    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(Word { held: k.input_holds(0, "twice"), reads: true }) };
+    let x = one("x").reads("twice");
+    component(vec![x], vec![list("out")], over_items("word", vec![Write::Output { port: 0, how: Out::One }]), new, "", ITEM_SUM)
+}
+
 fn library() -> Library {
     let mut lib = recording();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
@@ -409,6 +577,11 @@ fn library() -> Library {
         ("looks", looks),
         ("sample_plain", sample_plain),
         ("sample_sum", sample_sum),
+        ("roots", roots),
+        ("halve", halve),
+        ("again", again),
+        ("item_plain", item_plain),
+        ("item_sum", item_sum),
     ]);
     lib
 }
@@ -495,14 +668,14 @@ enum How {
 const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFused];
 
 /// `body` (nodes `node ID = COMP`, edges `edge A.x -> B.y MARK`) as `how` says: every node
-/// but the sizes in kernel `gpu` on the GPU, `MARK` replaced by `fuse` or `apart`.
+/// but the sizes and roots in kernel `gpu` on the GPU, `MARK` replaced by `fuse` or `apart`.
 fn text(body: &str, how: How) -> String {
     let gpu = matches!(how, How::GpuApart | How::GpuFused);
     let mark = if matches!(how, How::CpuFused | How::GpuFused) { "fuse" } else { "apart" };
     let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
     for line in body.lines() {
         let line = line.trim();
-        if gpu && line.starts_with("node ") && !line.ends_with("= size") {
+        if gpu && line.starts_with("node ") && !line.ends_with("= size") && !line.ends_with("= roots") {
             out += &format!("{line} in gpu\n");
         } else {
             out += &format!("{}\n", line.replace("MARK", mark));
@@ -721,6 +894,75 @@ fn the_demand_crosses_a_late_edge() {
         assert_eq!(holds(&prog, "g.out -> s.x"), ["twice"], "{how:?}");
         frame(&mut prog);
         assert_eq!(frame(&mut prog), [("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
+    }
+}
+
+/// Every item of the rounds (each root halved down to 1), and those `next` emits of them.
+fn items_of_the_rounds() -> (Vec<u32>, Vec<u32>) {
+    let seen: Vec<u32> = ROOTS.iter().flat_map(|&r| std::iter::successors(Some(r), |v| (*v >= 2).then_some(v / 2))).collect();
+    let next = seen.iter().filter(|v| **v >= 2).map(|v| v / 2).collect();
+    (seen, next)
+}
+
+#[test]
+fn the_demand_crosses_an_iterated_edge() {
+    let _s = serial();
+    let (seen, next) = items_of_the_rounds();
+    let sorted = |mut v: Vec<u32>| {
+        v.sort();
+        v
+    };
+    // A cycle of one function and of two; what is read after the rounds carried round by round,
+    // or computed in each (`next` itself, which the cycle reads too).
+    let one = "edge r.out -> t.in\nedge t.next -> t.in iterated\n";
+    let two = "node a = again\nedge r.out -> t.in\nedge t.next -> a.x\nedge a.out -> t.in iterated\n";
+    let cycles = [(one, &["r.out -> t.in", "t.next -> t.in"][..]), (two, &["r.out -> t.in", "t.next -> a.x", "a.out -> t.in"])];
+    for (cycle, edges) in cycles {
+        for (port, items) in [("seen", &seen), ("next", &next)] {
+            for how in [How::CpuApart, How::GpuApart] {
+                let ran = |readers: &[&str]| {
+                    let mut body = format!("node r = roots\nnode t = halve\n{cycle}");
+                    for c in readers {
+                        body += &format!("node {c} = {c}\nedge t.{port} -> {c}.x\noutput {c} = {c}.out\n");
+                    }
+                    let (mut prog, sources) = compiled(&text(&body, how))?;
+                    let after: Vec<String> = readers.iter().map(|c| format!("t.{port} -> {c}.x")).collect();
+                    for _ in 0..2 {
+                        p::TWICE.store(0, Ordering::Relaxed);
+                        for (name, words) in frame(&mut prog) {
+                            let of = |v: &u32| if name == "item_sum" { 3 * v + 1 } else { *v };
+                            assert_eq!(sorted(words), sorted(items.iter().map(of).collect()), "{how:?} {cycle}{name}");
+                        }
+                    }
+                    let what = format!("{how:?} {readers:?} of {port}, {cycle}{:?}", held(&prog));
+                    let all: Vec<&str> = edges.iter().copied().chain(after.iter().map(String::as_str)).collect();
+                    let held: Vec<bool> = all.iter().map(|e| holds(&prog, e) == ["twice"]).collect();
+                    Some((held, p::TWICE.load(Ordering::Relaxed), sources.join("\n"), what))
+                };
+                let Some((held, computed, all, what)) = ran(&["item_plain"]) else {
+                    eprintln!("{how:?}: no GPU, skipped");
+                    continue;
+                };
+                assert!(held.iter().all(|h| !h) && computed == 0, "{what}");
+                assert!(!all.contains("One1") && !all.contains("twice"), "{what}:\n{all}");
+                for readers in [&["item_sum"][..], &["item_sum", "item_plain"]] {
+                    let (held, computed, all, what) = ran(readers).expect("opened before");
+                    // On every edge of the cycle (what is bound beside an iterated edge is held
+                    // alike) and after it; but the passer narrows `next` again, its readers in
+                    // the cycle reading no part.
+                    let narrowed = port == "next" && cycle == two;
+                    let want: Vec<bool> = edges.iter().map(|e| !narrowed || *e == "t.next -> a.x").chain(readers.iter().map(|_| true)).collect();
+                    assert_eq!(held, want, "{what}");
+                    if matches!(how, How::CpuApart) {
+                        // Once per item holding it: each round's, and the roots'.
+                        assert_eq!(computed as usize, if narrowed { next.len() } else { seen.len() }, "{what}");
+                    } else {
+                        // `seen`, where nothing reads it, stays narrow.
+                        assert!(all.contains("One1") && all.contains("One0") == (port == "next"), "{what}:\n{all}");
+                    }
+                }
+            }
+        }
     }
 }
 
