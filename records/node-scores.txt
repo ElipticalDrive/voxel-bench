@@ -7,9 +7,9 @@ column_march vs height_rays (scalar on cpu; tilt project; fed by random_camera, 
 column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level; fed by random_camera, top_surface, random_changes, random_pose)	hits	10481/12288	t=1807 largest 3 by 0,1585,222
 column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project; fed by random_camera, top_surface, random_changes, random_pose)	hits	3767/12288	wrong cell=4284	t=4237 largest 11496062 by 0,134,48,13,30,41,33,52,103,149,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	orientation=398 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,398
 dda vs brute_walk (scalar on cpu; case contact step; fed by cell_map, random_changes)	query.hits	12288/12288
-dda vs brute_walk (scalar on cpu; query contacts; case contact step; fed by cell_map, random_changes)	query.hits	12275/12288	orientation=7 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7	t=4 largest 1 by 0,4	wrong cell=6
+dda vs brute_walk (scalar on cpu; query contacts; case contact step; fed by cell_map, random_changes)	query.hits	12288/12288
 dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; fed by brick_map, random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
-dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; fed by brick_map, random_changes)	query.hits	10264/12288	t=2006 largest 2 by 0,1994,12	orientation=7 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7	wrong cell=15
+dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; fed by brick_map, random_changes)	query.hits	10272/12288	t=2003 largest 2 by 0,1991,12	orientation=1 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1	wrong cell=12
 dense_grid vs cell_map (scalar on cpu; fed by random_changes)	volume.samples	12288/12288
 dense_grid vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	volume.samples	12288/12288
 exposed_faces vs face_list (scalar on cpu; update patch; fed by random_changes)	faces.samples	12288/12288
