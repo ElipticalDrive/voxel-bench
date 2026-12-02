@@ -16,11 +16,19 @@
 //! its node. A generator with nothing to read, giving a stored value an input takes anywhere,
 //! is an input node instead, fed values of its kind by the caller ([`Feeds`]). The graph shows
 //! some of its stored outputs, unread ones first.
+//!
+//! Wired so, hardly two nodes run over one grid (each has an input node of its own stating it) or
+//! at one place, so hardly an edge is one the fusion rule fuses. The graph of an even seed is
+//! therefore *joined*: its nodes mostly share input nodes and the place of the node they are
+//! wired to, its edges are seldom late, and a node reading a value at its own index is mostly
+//! chosen where one can be, and wired to a writer over a grid. The graph of an odd seed is not.
+
+use std::any::TypeId;
 
 use crate::{
-    Component, Failure, InputElement, InputValue, Library, Meaning, Mode, Need, Out, Program, Write,
-    check::{components, edge, node, placements, regions, staying},
-    graph::{End, Graph, INPUT_PORT, InputSpec},
+    Access, Component, Domain, Failure, InputElement, InputValue, Library, Meaning, Mode, Need, Out, Program, Read, Write,
+    check::{Place, components, edge, node, placements, regions, staying},
+    graph::{EdgeSpec, End, Graph, INPUT_PORT, InputSpec},
 };
 
 /// At most this many nodes per graph unless [`sample_of`] is given another number.
@@ -50,10 +58,12 @@ impl Rng {
     }
 }
 
-/// A node being sampled: its component (index into the parts) and the modes it is made with.
+/// A node being sampled: its component (index into the parts), the modes it is made with and
+/// where it is placed (kernel and API; none: the default kernel).
 struct Made {
     part: usize,
     modes: Vec<(&'static str, Mode)>,
+    place: Option<(Option<String>, &'static str)>,
 }
 
 /// An input to bind (node, input) and the output (node, port) it must be bound to, if any.
@@ -62,6 +72,25 @@ type Pending = (usize, usize, Option<(usize, usize)>);
 /// Whether output `port` of `c` carries emitted items.
 fn items(c: &Component, port: usize) -> bool {
     c.functions.iter().any(|f| f.writes.contains(&Write::Output { port, how: Out::Emit }))
+}
+
+/// Whether `c` has code for an API that compiles code together.
+fn together(lib: &Library, c: &Component) -> bool {
+    lib.apis.iter().any(|(name, a)| a.facts.fuses && c.code.iter().any(|(api, _)| api == name))
+}
+
+/// Whether a function of `c` over a grid, with code for an API that compiles code together,
+/// reads input `input` at its own index.
+fn at_own(lib: &Library, c: &Component, input: usize) -> bool {
+    let read = Read::Input { input, how: Access::AtOwn };
+    together(lib, c) && c.functions.iter().any(|f| matches!(f.domain, Domain::Grid(_)) && f.reads.contains(&read))
+}
+
+/// Whether a function of `c` over a grid, with code for an API that compiles code together,
+/// writes output `port`, one value per index.
+fn over_grid(lib: &Library, c: &Component, port: usize) -> bool {
+    let write = Write::Output { port, how: Out::One };
+    together(lib, c) && c.functions.iter().any(|f| matches!(f.domain, Domain::Grid(_)) && f.writes.contains(&write))
 }
 
 /// Whether node `from` leads to node `to` through the graph's edges (or is it).
@@ -82,6 +111,18 @@ fn leads(g: &Graph, from: &str, to: &str) -> bool {
     false
 }
 
+/// An edge from input node `input` to `port` of `node`: sometimes asynchronous where it takes
+/// that, else late once in `late`.
+fn from_input(rng: &mut Rng, input: &str, node: &str, port: &str, takes_async: bool, late: usize) -> EdgeSpec {
+    let mut e = edge((input, INPUT_PORT), (node, port));
+    if takes_async && rng.one_in(3) {
+        e.asynchronous = true;
+    } else {
+        e.late = rng.one_in(late);
+    }
+    e
+}
+
 /// The graph of `seed` over the components of `lib`, of at most [`NODES`] nodes.
 pub fn sample(lib: &Library, seed: u64) -> Graph {
     sample_of(lib, seed, NODES)
@@ -93,19 +134,34 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     let parts = components(lib);
     let meanings: Vec<Option<Meaning>> = crate::meta::meanings(lib).into_iter().map(|(_, _, m)| m).collect();
     let mut rng = Rng(seed);
+    // Module doc.
+    let joined = seed.is_multiple_of(2);
+    // One in how many edges that could be in this frame is late.
+    let late = if joined { 32 } else { 8 };
     let size = 2 + rng.below(nodes - 1);
     let mut g = Graph::default();
     let mut made: Vec<Made> = vec![];
     // Inputs to bind, in the order met: (node, input, the output it must be bound to if any).
     let mut pending: Vec<Pending> = vec![];
+    // The type each input node carries, in their order.
+    let mut input_types: Vec<TypeId> = vec![];
 
-    let place_node = |g: &mut Graph, made: &mut Vec<Made>, pending: &mut Vec<Pending>, rng: &mut Rng, part: usize| -> usize {
+    // A node of component `part`; in a joined graph mostly placed as node `beside`.
+    let place_node = |g: &mut Graph, made: &mut Vec<Made>, pending: &mut Vec<Pending>, rng: &mut Rng, part: usize, beside: Option<usize>| -> usize {
         let (name, c) = &parts[part];
         let k = made.len();
         let id = format!("n{k}");
         let modes: Vec<(&'static str, Mode)> = c.knobs.iter().filter_map(|d| rng.pick(d.modes).map(|m| (d.name, *m))).collect();
         let places = placements(lib, c);
         let at = rng.below(places.len() + 1).checked_sub(1).map(|i| &places[i]);
+        let same = |p: &&Place, like: &(Option<String>, &'static str)| (p.kernel.as_ref().map(|(k, _)| k), p.api) == (like.0.as_ref(), like.1);
+        let at = match beside.map(|b| &made[b].place) {
+            Some(like) if joined && !rng.one_in(8) => match like {
+                Some(like) => places.iter().find(|p| same(p, like)).or(at),
+                None => None,
+            },
+            _ => at,
+        };
         if let Some((k, d)) = at.and_then(|p| p.kernel.as_ref())
             && !g.kernels.iter().any(|(n, _)| n == k)
         {
@@ -136,14 +192,16 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 pending.push((k, i, None));
             }
         }
-        made.push(Made { part, modes });
+        made.push(Made { part, modes, place: at.map(|p| (p.kernel.as_ref().map(|(k, _)| k.clone()), p.api)) });
         k
     };
 
     // The first node: one with a stored output.
     let starts: Vec<usize> = (0..parts.len()).filter(|&p| parts[p].1.outputs.iter().any(|o| o.stored.is_some())).collect();
+    let reading: Vec<usize> = starts.iter().copied().filter(|&p| (0..parts[p].1.inputs.len()).any(|i| at_own(lib, &parts[p].1, i))).collect();
+    let starts = if joined && !reading.is_empty() && !rng.one_in(4) { reading } else { starts };
     let Some(&first) = rng.pick(&starts) else { return g };
-    place_node(&mut g, &mut made, &mut pending, &mut rng, first);
+    place_node(&mut g, &mut made, &mut pending, &mut rng, first, None);
 
     // Grown upstream (inputs bound) and downstream (a node reading an output added) in turns.
     for _ in 0..4 * nodes {
@@ -159,9 +217,22 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == ty).map(move |(o, _)| (n, o)))
                 .collect();
             let new: Vec<usize> = (0..parts.len()).filter(|&p| parts[p].1.outputs.iter().any(|o| o.ty == ty)).collect();
+            let grids: Vec<usize> = new.iter().copied().filter(|&p| parts[p].1.outputs.iter().enumerate().any(|(o, out)| out.ty == ty && over_grid(lib, &parts[p].1, o))).collect();
+            let new = if joined && at_own(lib, &parts[made[k].part].1, i) && !grids.is_empty() && !rng.one_in(4) { grids } else { new };
             // A needed input gets a new node past the size, up to twice it.
             let needed = parts[made[k].part].1.inputs[i].need == Need::Always;
             let room = made.len() < size || (needed && existing.is_empty() && made.len() < 2 * size);
+            let inside = regions(&parts[made[k].part].1, &made[k].modes, i);
+            // In a joined graph mostly an input node of the type there is already.
+            if given.is_none()
+                && joined
+                && inside.is_empty()
+                && let Some(n) = input_types.iter().position(|t| *t == ty)
+                && !rng.one_in(8)
+            {
+                g.edges.push(from_input(&mut rng, &g.inputs[n].name, &format!("n{k}"), parts[made[k].part].1.inputs[i].name, takes_async, late));
+                continue;
+            }
             let from = if let Some(from) = given {
                 from
             } else if !existing.is_empty() && (new.is_empty() || !room || rng.one_in(3)) {
@@ -170,22 +241,16 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 let part = *rng.pick(&new).unwrap();
                 let c = &parts[part].1;
                 let o = c.outputs.iter().position(|o| o.ty == ty).unwrap();
-                let inside = regions(&parts[made[k].part].1, &made[k].modes, i);
                 // A generator with nothing to read, of a stored value the input takes anywhere:
                 // an input node instead, which the caller feeds such values ([`Feeds`]).
                 if meanings[part] == Some(Meaning::Generator) && c.inputs.is_empty() && c.outputs[o].stored.is_some() && inside.is_empty() {
                     let name = format!("i{}", g.inputs.len());
                     g.inputs.push(InputSpec { name: name.clone(), ty: crate::input::type_name(lib, &c.outputs[o]), fields: vec![] });
-                    let mut e = edge((&name, INPUT_PORT), (&format!("n{k}"), parts[made[k].part].1.inputs[i].name));
-                    if takes_async && rng.one_in(3) {
-                        e.asynchronous = true;
-                    } else {
-                        e.late = rng.one_in(8);
-                    }
-                    g.edges.push(e);
+                    input_types.push(ty);
+                    g.edges.push(from_input(&mut rng, &name, &format!("n{k}"), parts[made[k].part].1.inputs[i].name, takes_async, late));
                     continue;
                 }
-                let n = place_node(&mut g, &mut made, &mut pending, &mut rng, part);
+                let n = place_node(&mut g, &mut made, &mut pending, &mut rng, part, Some(k));
                 // Mostly stay inside the regions the input accepts, where the provider says how.
                 if !inside.is_empty()
                     && !rng.one_in(4)
@@ -205,7 +270,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
             } else if takes_async && rng.one_in(3) {
                 e.asynchronous = true;
             } else {
-                e.late = rng.one_in(8);
+                e.late = rng.one_in(late);
             }
             g.edges.push(e);
         }
@@ -217,8 +282,10 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
         let &(n, o) = rng.pick(&outs).unwrap();
         let ty = parts[made[n].part].1.outputs[o].ty;
         let readers: Vec<(usize, usize)> = (0..parts.len()).flat_map(|p| parts[p].1.inputs.iter().enumerate().filter(|(_, i)| i.ty == ty).map(move |(i, _)| (p, i))).collect();
+        let own: Vec<(usize, usize)> = readers.iter().copied().filter(|&(p, i)| at_own(lib, &parts[p].1, i)).collect();
+        let readers = if joined && over_grid(lib, &parts[made[n].part].1, o) && !own.is_empty() && !rng.one_in(4) { own } else { readers };
         let Some(&(part, i)) = rng.pick(&readers) else { continue };
-        let k = place_node(&mut g, &mut made, &mut pending, &mut rng, part);
+        let k = place_node(&mut g, &mut made, &mut pending, &mut rng, part, Some(n));
         pending.retain(|&(m, j, _)| (m, j) != (k, i));
         pending.insert(0, (k, i, Some((n, o))));
     }

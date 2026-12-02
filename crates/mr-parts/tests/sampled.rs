@@ -9,7 +9,7 @@
 //! input outside the region it states is a defined failure (counted) and any other failure is a finding. Then it is compiled fused
 //! (builds waited for) and runs the same frames; each output is compared with the unfused one
 //! in its type's own measure ([`Compared`]) and the ideal-ness printed per graph and in total,
-//! no tolerance asserted; a difference of a kind not counted in steps is a finding. Findings
+//! no tolerance asserted, with how many graphs fused an edge (a tenth of those run at least); a difference of a kind not counted in steps is a finding. Findings
 //! fail the test with the seed and the graph's text, to be replayed by `MR_SAMPLED_SEED=N`.
 //!
 //! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]), and the seeds in [`REPLAY`]
@@ -115,8 +115,9 @@ struct Tally {
     total: usize,
     /// Frames not compared because their asynchronous edges had delivered differently.
     uncompared: usize,
-    /// Edges the fused programs fused, and builds they made.
+    /// Edges the fused programs fused, the graphs with one, and builds they made.
     fused: usize,
+    fusing: usize,
     builds: usize,
     /// Edges sampled, by timing.
     timings: BTreeMap<&'static str, usize>,
@@ -182,7 +183,9 @@ fn one(t: &mut Tally, seed: u64) {
         Ok(q) => q,
         Err(e) => return finding(t, format!("runs unfused, refused fused: {}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
     };
-    t.fused += q.edges().iter().filter(|e| e.how == EdgeHow::Fused).count();
+    let edges = q.edges().iter().filter(|e| e.how == EdgeHow::Fused).count();
+    t.fused += edges;
+    t.fusing += usize::from(edges > 0);
     t.builds += q.builds().len();
     let Some(mut feeds) = fed(t, &q) else { return };
     let built = match run(&mut q, &mut feeds, &sizes) {
@@ -350,7 +353,7 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     let lasting: Vec<String> = t.lasting.iter().map(|(r, n)| format!("{n}x {r}")).collect();
     let timings: Vec<String> = t.timings.iter().map(|(r, n)| format!("{n} {r}")).collect();
     println!(
-        "sampled {} (edges: {}), valid {}, ran {}, refused in a region {}; invalid for: {}; fused ideal-ness {:.4} % ({} of {}){}, {} edges fused, {} builds",
+        "sampled {} (edges: {}), valid {}, ran {}, refused in a region {}; invalid for: {}; fused ideal-ness {:.4} % ({} of {}){}, {} edges fused in {} graphs, {} builds",
         t.sampled,
         timings.join(", "),
         t.valid,
@@ -362,7 +365,9 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         t.total,
         if t.uncompared > 0 { format!(", {} frames not compared (arrivals differ)", t.uncompared) } else { String::new() },
         t.fused,
+        t.fusing,
         t.builds,
     );
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
+    assert!(t.ran < SEEDS as usize / 2 || 10 * t.fusing >= t.ran, "{} of {} graphs run fused an edge", t.fusing, t.ran);
 }
