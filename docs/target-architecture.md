@@ -563,6 +563,17 @@ is checked at compile time.
   form of that metadata, and each node has its own value of it (owner, 2026-12-01).
 - A node type may have several references, to accommodate different subtypes and policies
   (owner, 2026-12-01).
+- A node type is declared as a library part, in one place: its input and output edge
+  types and the form of its nodes' metadata (the fields, each with its allowed values).
+  The declaration ensures the correctness of what it declares: a component's type is found
+  from its ports, and a component whose ports match no declared type, or whose metadata
+  does not fit its type's form, is refused with a plain message (owner, 2026-12-01).
+- The checks know two more duties a node may have besides the reference and one compared
+  with it: a generator makes sampled values of an edge type, and a probe turns an open
+  output into stored values. A type's metadata form says which of its values carry which
+  of these meanings; a type may add fields of its own (a subtype, a policy). What only
+  probes that a source's output keeps its type's contract is that source type's reference
+  (owner, 2026-12-01).
 - Corner cases and edge cases are the same thing, and may be the domain of any reference.
   Whatever of a node no reference covers is flagged, so that what has references can be
   tracked; references may be a little behind (owner, 2026-12-01).

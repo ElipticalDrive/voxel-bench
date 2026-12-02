@@ -649,6 +649,8 @@ Q15c o:12-01 may "a policy leaves a case free (any of the tied): the reference g
 Q15d o:12-01 must "how a scatter's combine decides a tie is a fact of the API implementing the combine, stated by the API; a component scattering through it inherits it, and the check reads it from the API the component is placed on"
 Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there; the node type describes the metadata's form and each node has its own value of it"
 Q9g o:12-01 may "a node type has several references, to accommodate different subtypes and policies"
+Q9h o:12-01 must "a node type is declared as a library part in one place: its input and output edge types and the form of its nodes' metadata (fields, each with allowed values); a component's type is found from its ports; a component whose ports match no declared type or whose metadata does not fit the form is refused with a plain message"
+Q9i o:12-01 must "the checks know four meanings of what a node is: reference, compared with it, generator (makes sampled values of an edge type), probe (turns an open output into stored values); a type's metadata form says which of its values carry which meaning and may add fields of its own; what only probes a source's contract is that source type's reference"
 Q15e o:12-01 must "corner cases and edge cases are the same thing and may be the domain of any reference; whatever of a node no reference covers is flagged, so that what has references can be tracked; references may be a little behind"
 
 # Pipelines
