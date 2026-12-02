@@ -124,6 +124,19 @@ fn tilted_camera_projected_on_the_gpu() {
     assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
 }
 
+/// The march's `chunk` knob (pixels of a column walked together on the GPU) is set: its image
+/// is the CPU's at chunks of 1 pixel (every pixel walked alone), of 7 (a column's pixels
+/// split unevenly) and of 0 (taken as 1), as at the default of 32.
+#[test]
+fn chunks_of_the_gpu_march_change_nothing_in_the_image() {
+    for chunk in [1.0, 7.0, 0.0, 32.0] {
+        let Some(s) = share_of("columns-gpu.graph", "columns.graph", &[("march", "chunk", chunk)]) else {
+            return;
+        };
+        assert_eq!(s, 1.0, "chunk {chunk}: {:.3} % equal to the CPU", 100.0 * s);
+    }
+}
+
 /// A camera looking down by turning (its screen columns converge): projected, the image is
 /// the classic approximation, close to the reference but not equal.
 #[test]

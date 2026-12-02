@@ -199,13 +199,13 @@ fn refusal(c: u32) -> String {
 }
 
 /// The same in WGSL, one call per screen column. The column's pixels going each way along the
-/// ground line are walked in chunks of `$self.CHUNK` (a call's memory is fixed), each chunk with
+/// ground line are walked in chunks of `$self.CHUNK` pixels, the knob `chunk` (a call's memory is fixed), each chunk with
 /// its own walk; a pixel's hit is the same as in one walk of all. A column refused in exact mode
 /// marks its refusal in binding 0 (one more than the column; nothing can stop a GPU call), read
 /// at the unit's end ([`DynNode::refused`]).
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.refused: array<u32, 1>;
-const $self.CHUNK: u32 = 32u;
+const $self.CHUNK: u32 = max(1u, u32($knob.chunk));
 $holds hits.orientation
 alias $self.Hit = HitN;
 $else
@@ -442,6 +442,7 @@ pub fn component() -> Component {
         outputs: vec![field::parted::<ray_query::Hits>("hits")],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
+            knob("chunk", 32.0, "pixels of a screen column walked together on the GPU (at least 1; the image is the same, the call's memory and the walks' number differ)"),
             KnobDecl {
                 name: "tilt",
                 default: 0.0,
