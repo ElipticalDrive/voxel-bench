@@ -5,10 +5,10 @@
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
 use std::fs;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use mr_parts::{Fed, image::Image};
-use mr_core::{ApiType, Builds, Component, Graph, Library, Options, Program};
+use mr_core::{ApiType, Builds, Component, Graph, Library, Options, Port, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
@@ -294,29 +294,64 @@ static TWICE: OnceLock<(&'static str, &'static str, Vec<MakeComponent>)> = OnceL
 fn alias<const I: usize>() -> Component {
     let (from, to, made) = TWICE.get().expect("set by twice");
     let mut c = made[I]();
-    let code = |code: &mut Vec<(&'static str, &'static str)>| {
-        if let Some(&(_, x)) = code.iter().find(|(a, _)| a == from) {
-            code.push((to, x));
-        }
-    };
-    code(&mut c.code);
+    if let Some(&(_, x)) = c.code.iter().find(|(a, _)| a == from) {
+        c.code.push((to, x));
+    }
     for f in &mut c.functions {
         if f.apis.contains(from) {
             f.apis.push(to);
         }
     }
     for p in c.inputs.iter_mut().chain(&mut c.outputs) {
-        code(&mut p.code);
-        if let Some(stored) = &mut p.stored
-            && let Some(t) = stored.types.iter().find(|t| t.api == *from)
-        {
-            let mut types = stored.types.to_vec();
-            types.push(ApiType { api: to, ..*t });
-            stored.types = Box::leak(types.into_boxed_slice());
-        }
+        alias_port(p);
     }
     c
 }
+
+/// Port `p` with its code and stored form for the API given twice given for the other name too;
+/// the variants of a type stating parts ([`mr_core::Parts`]) alike.
+fn alias_port(p: &mut Port) {
+    let (from, to, _) = TWICE.get().expect("set by twice");
+    if let Some(&(_, x)) = p.code.iter().find(|(a, _)| a == from) {
+        p.code.push((to, x));
+    }
+    if let Some(stored) = &mut p.stored
+        && let Some(t) = stored.types.iter().find(|t| t.api == *from)
+    {
+        let mut types = stored.types.to_vec();
+        types.push(ApiType { api: to, ..*t });
+        stored.types = Box::leak(types.into_boxed_slice());
+    }
+    // Only a type's own variants come here (an aliased variant aliases what its type gives):
+    // each type's variant replaced by its alias, the type known by its declared form.
+    if let Some(parts) = &mut p.parts {
+        let ty = (parts.variant)(0).ty;
+        let mut known = VARIANTS.lock().unwrap();
+        let k = known.iter().position(|(t, _)| *t == ty).unwrap_or_else(|| {
+            known.push((ty, parts.variant));
+            known.len() - 1
+        });
+        assert!(k < VARIANT_ALIASES.len(), "more types with parts than variant aliases");
+        parts.variant = VARIANT_ALIASES[k];
+    }
+}
+
+type Variant = fn(u32) -> Port;
+
+/// The variants (`Parts::variant`) of the library's types stating parts, by their declared
+/// type, as met.
+static VARIANTS: Mutex<Vec<(std::any::TypeId, Variant)>> = Mutex::new(vec![]);
+
+/// Variant `K` of [`VARIANTS`], aliased.
+fn variant_alias<const K: usize>(held: u32) -> Port {
+    let variant = VARIANTS.lock().unwrap()[K].1;
+    let mut p = variant(held);
+    alias_port(&mut p);
+    p
+}
+
+const VARIANT_ALIASES: [Variant; 8] =
+    [variant_alias::<0>, variant_alias::<1>, variant_alias::<2>, variant_alias::<3>, variant_alias::<4>, variant_alias::<5>, variant_alias::<6>, variant_alias::<7>];
 
 macro_rules! aliases {
     ($($i:literal)*) => { [$(alias::<$i> as MakeComponent),*] };

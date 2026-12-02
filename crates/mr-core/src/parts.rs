@@ -184,8 +184,11 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         let port = in_port((n, i));
         let has = given.get(&(n, i)).copied().unwrap_or(0);
         let bound = graph.edges.iter().find(|e| e.to.node == graph.nodes[n].id && e.to.port == port.name);
+        // A source node of no known component is refused for that, not for the parts.
+        let unknown = |e: &&crate::graph::EdgeSpec| node_at(&e.from).is_some_and(|m| comps[m].is_none());
         if let Some(e) = bound
             && r & !has != 0
+            && !unknown(&e)
         {
             errors.push(invalid(
                 &e.to,

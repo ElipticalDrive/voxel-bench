@@ -815,3 +815,12 @@ fn a_provider_split_over_two_devices_joins_the_element_held() {
         assert_eq!(all.contains("One1"), reader == "sum", "{reader}:\n{all}");
     }
 }
+
+/// A reader of a part bound to a node of no known component: refused for the component, not
+/// for a part nobody gives.
+#[test]
+fn an_unknown_giver_is_refused_for_itself_not_for_the_part() {
+    let _s = serial();
+    let why = refused("node z = size\nnode g = no_such_component\nnode s = sum\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n");
+    assert!(why.contains("no_such_component") && !why.contains("on demand"), "{why}");
+}

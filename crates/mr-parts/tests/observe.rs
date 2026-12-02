@@ -247,10 +247,14 @@ fn late_handle(lib: &Library, g: &Graph, k: usize) -> Option<usize> {
             }
         };
         let mut plain = compile(&base, true)?.unwrap_or_else(|e| panic!("{edge}: {e:?}"));
-        let empty = probe.inputs.iter().find(|p| p.ty == ty).and_then(|p| p.empty).expect("compiled late: an empty value");
+        // Called alone, the probe's ports hold every part (`known::call`): its values, stored
+        // forms and empty values are those of the whole component.
+        let whole = mr_core::known::whole(&probe);
+        let at = probe.inputs.iter().position(|p| p.ty == ty).expect("one input of the type");
+        let empty = whole.inputs[at].empty.expect("compiled late: an empty value");
         let empty = (empty.native)();
         let probed = |got: &[Output], open: &Value| -> Vec<u32> {
-            let stored: Vec<Option<Value>> = probe
+            let stored: Vec<Option<Value>> = whole
                 .inputs
                 .iter()
                 .zip(&args)
@@ -258,7 +262,7 @@ fn late_handle(lib: &Library, g: &Graph, k: usize) -> Option<usize> {
                 .collect();
             let inputs: Vec<Option<&Value>> = stored.iter().map(|s| s.as_ref().or(Some(open))).collect();
             let out = mr_core::known::call(&probe, &inputs).unwrap_or_else(|e| panic!("{edge}: {e}"));
-            (probe.outputs[0].stored.unwrap().upload)(out[0].as_ref().unwrap())
+            (whole.outputs[0].stored.unwrap().upload)(out[0].as_ref().unwrap())
         };
         let mut before: Option<Vec<u32>> = None;
         for i in 0..FRAMES {
@@ -354,9 +358,11 @@ fn an_open_edge_is_called_from_outside() {
                     println!("{name}, {edge}: no handle: {why}");
                     continue;
                 }
+                // Called alone, the probe's ports hold every part, as the graph's output shows them.
+                let whole = mr_core::known::whole(&probe);
                 for i in 0..FRAMES {
                     let got = frame(&mut p);
-                    let stored: Vec<Option<Value>> = probe
+                    let stored: Vec<Option<Value>> = whole
                         .inputs
                         .iter()
                         .zip(&args)
@@ -371,7 +377,7 @@ fn an_open_edge_is_called_from_outside() {
                         .map(|(a, s)| s.as_ref().or_else(|| p.handle(a.as_deref()?).ok()))
                         .collect();
                     let outside = mr_core::known::call(&probe, &inputs).unwrap_or_else(|e| panic!("{name}, {edge}: {e}"));
-                    let words = (probe.outputs[0].stored.unwrap().upload)(outside[0].as_ref().unwrap());
+                    let words = (whole.outputs[0].stored.unwrap().upload)(outside[0].as_ref().unwrap());
                     assert_eq!(words, named(&got, "probed").unwrap().words, "{name}, {edge}, frame {i}: called from outside, {probe_name} differs from its node");
                 }
                 agreed += 1;

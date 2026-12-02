@@ -177,10 +177,26 @@ fn broken() -> Component {
     c
 }
 
-/// Each node's code for each API, broken in turn (its text prefixed so it names nothing that
-/// exists and does not parse): refused at compilation where the dynamic form builds it, else
-/// the fused form's build fails and is shown while the dynamic form runs on, its frames those
-/// of the unbroken graph.
+/// `code` broken: its first line of code (not a line choosing code: `$if`, `$with`, `$holds`,
+/// `$else`, `$end`) prefixed so it names nothing that exists and does not parse; the choices
+/// kept, so the code chosen is still broken rather than its choosing.
+fn break_code(code: &str) -> String {
+    let mut done = false;
+    let mut out = String::new();
+    for line in code.split_inclusive('\n') {
+        let directive = ["$if ", "$with ", "$holds ", "$else", "$end"].iter().any(|d| line.trim_start().starts_with(d));
+        if !done && !directive && !line.trim().is_empty() {
+            out.push_str("broken_");
+            done = true;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// Each node's code for each API, broken in turn ([`break_code`]): refused at compilation where the
+/// dynamic form builds it, else the fused form's build fails and is shown while the dynamic
+/// form runs on, its frames those of the unbroken graph.
 #[test]
 fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
     let _serial = serial();
@@ -198,7 +214,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
             let mut lib = mr_parts::library();
             let make = lib.components.iter().find(|(c, _)| *c == node.component).unwrap().1;
             for i in 0..make().code.len() {
-                let text: &'static str = format!("broken_{}", make().code[i].1).leak();
+                let text: &'static str = break_code(make().code[i].1).leak();
                 *BROKEN.lock().unwrap() = Some((make, i, text));
                 lib.components.retain(|(c, _)| *c != "broken");
                 lib.components.push(("broken", broken));

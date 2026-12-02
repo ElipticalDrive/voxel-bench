@@ -73,7 +73,7 @@ fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
 
 /// `c` with every port holding every part its type gives on demand ([`crate::Parts`]), and its
 /// default knobs saying so: known answers state whole values, as a graph's output shows them.
-fn whole(c: &Component) -> (Component, Knobs) {
+fn whole_made(c: &Component) -> (Component, Knobs) {
     let all = |ports: &[crate::Port]| -> Vec<(&'static str, u32)> {
         ports.iter().filter_map(|p| p.parts.map(|parts| (p.name, (1u32 << parts.parts.len()) - 1))).collect()
     };
@@ -83,10 +83,16 @@ fn whole(c: &Component) -> (Component, Knobs) {
     (crate::parts::declared(c.clone(), &held), knobs)
 }
 
+/// `c` with every port holding every part its type gives on demand: the component [`run`] and
+/// [`call`] make nodes of (their values, stored forms and empty values are those of it).
+pub fn whole(c: &Component) -> Component {
+    whole_made(c).0
+}
+
 /// Runs one case on a node of `c`: what differed from the expected outputs, or that the
 /// node failed, else nothing.
 pub fn run(c: &Component, known: &Known) -> Result<(), String> {
-    let (c, knobs) = &whole(c);
+    let (c, knobs) = &whole_made(c);
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
@@ -148,7 +154,7 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
     if inputs.len() != c.inputs.len() {
         return Err(format!("{} inputs given, the node has {}", inputs.len(), c.inputs.len()));
     }
-    let (c, knobs) = &whole(c);
+    let (c, knobs) = &whole_made(c);
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;

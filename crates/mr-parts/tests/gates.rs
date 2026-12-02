@@ -485,25 +485,26 @@ fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_co
 /// The type the planted pass-through carries.
 static PASSED: Mutex<Option<Port>> = Mutex::new(None);
 
-/// A planted node reading its input whole and writing it again through the stored form.
-struct Pass;
+/// A planted node reading its input whole and writing it again through the stored form of the
+/// element its port holds (the bits of the parts held, [`mr_core::Parts`]).
+struct Pass(u32);
 
 impl DynNode for Pass {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let stored = PASSED.lock().unwrap().clone().unwrap().stored.unwrap();
+        let stored = PASSED.lock().unwrap().clone().unwrap().holding(self.0).stored.unwrap();
         let words = (stored.upload)(io.value(0).expect("connected"));
         io.put_value(0, (stored.download)(&words, None));
     }
 }
 
-/// The planted pass-through of the type in [`PASSED`]: input `in`, output `out`.
+/// The planted pass-through of the type in [`PASSED`]: input `in`, output `out` carrying it.
 fn pass() -> Component {
     let ty = PASSED.lock().unwrap().clone().expect("a type to pass");
-    let port = |name| Port { name, within: vec![], ..ty.clone() };
+    let port = |name| Port { name, within: vec![], carries: vec![], ..ty.clone() };
     Component {
         doc: "Passes its input on.",
         inputs: vec![port("in")],
-        outputs: vec![port("out")],
+        outputs: vec![port("out").carries("in")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "pass",
@@ -513,7 +514,10 @@ fn pass() -> Component {
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
         }],
-        new: |_| Box::new(Pass),
+        new: |k| {
+            let parts = PASSED.lock().unwrap().clone().and_then(|p| p.parts).map_or(&[][..], |p| p.parts);
+            Box::new(Pass((0..parts.len()).filter(|&b| k.output_holds(0, parts[b].name)).fold(0, |m, b| m | 1 << b)))
+        },
         code: vec![],
         meta: &[],
         known: mr_core::known::none,
