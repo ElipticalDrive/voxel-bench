@@ -83,7 +83,11 @@ def run_tests(files):
     jobs.sort(key=lambda j: j[0])
     def one(job):
         name = re.sub(r"[^\w]+", "-", " ".join(job[1])).strip("-")
-        return cargo(["test", "-q", *flags, *job[1]], logs / f"test-{name}.log")
+        s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log")
+        if s != 0 and not re.search(r"test result: FAILED", t):
+            # The binary died (a signal, a build error) before totalling: count it as one failure.
+            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({' '.join(job[1])} died)\n"
+        return s, t
 
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         done = list(pool.map(one, jobs))
@@ -91,6 +95,9 @@ def run_tests(files):
         done.append(one((0, ["--test", ALONE])))
     text = "\n".join(d[1] for d in done)
     (logs / "test.log").write_text(text)
+    # The plain dylib must be the one left in `target/verify`: the tests' build, with the
+    # `planted` feature, replaced it, and the binary would not start.
+    cargo(["build", "-q", "--workspace", "--profile", "verify"], logs / "test-rebuild.log")
     return max((d[0] for d in done), default=0), text
 
 
@@ -102,6 +109,8 @@ def tests(name, s, t):
     print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
     for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n)", t, re.M | re.S):
         print(" FAIL", m[1]); print("  " + "\n  ".join(m[2].splitlines()[:8]))
+    for m in re.finditer(r"^test result: FAILED\. 0 passed; 1 failed; 0 ignored \((.*) died\)$", t, re.M):
+        print(" DIED", m[1])
     if s != 0 and p + f == 0:
         print(t[-3000:])
     return s != 0
