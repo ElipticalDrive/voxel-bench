@@ -612,11 +612,15 @@ is checked at compile time.
 - A technique states, as a fact, the region of inputs it accepts (a column march exact only
   for level cameras); generators sample inside it and the score names the region. A knob may
   declare its distinct modes, and the check tries each (owner, 2026-11-30).
+  - A region may take a number from a knob of the node stating it (a tolerance): it names the
+    knob, and the test of membership and the generator staying inside receive the knob's
+    value, so the region follows the variant; the number written in the node is only the
+    knob's default (owner, 2026-12-02).
 - A source has nothing to be compared with: its reference only probes that its output keeps
   its type's contract (owner, 2026-11-30). The source's node type declares what checks its
   contract (owner, 2026-12-02).
-  - **◇** It declares them as node types, by the edge types they take (the source's outputs)
-    and give, never by a component's name; the references of those types check it. A
+  - It declares them as node types, by the edge types they take (the source's outputs) and
+    give, never by a component's name; the references of those types check it. A
     declared node type that takes something else, or of which the library has no reference,
     is refused with a plain message naming the source's type and the edge types. One
     declaring none has no reference, as any other node type without one.

@@ -651,9 +651,10 @@ Q13 o:11-30 must all t: Technique | declares(t, region(t)) and "generators sampl
               -- a column march exact only for level cameras
 Q13a o:11-30 may  all k: Knob | declares(k, modes(k))
 Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
+Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
 Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
 Q14a o:12-02 must "the node type of a source declares what checks its contract"
-Q14b p must   "a source's node type declares its checks as node types, by the edge types they take (the source's outputs) and give, never by a component's name [N5b]; the references of those types check it; a declared type that takes something else, or of which the library has no reference, is refused with a plain message naming the source's type and the edge types; one declaring none has no reference, as any other node type without one"
+Q14b o:12-02 must   "a source's node type declares its checks as node types, by the edge types they take (the source's outputs) and give, never by a component's name [N5b]; the references of those types check it; a declared type that takes something else, or of which the library has no reference, is refused with a plain message naming the source's type and the edge types; one declaring none has no reference, as any other node type without one"
 Q15 o:11-30 must all t: Technique | decides(t, policy(t))    -- a casting algorithm determines its own corner-case policy
 Q15a o:11-30 must all t: Technique | "the reference emulates policy(t) when checking t"   -- no change of architecture
 Q15b o:12-01 must "a technique states its policy and the reference implements every policy stated: the reference of a node type declares each corner case it can decide as a knob with named modes; a technique states the mode it keeps for each case, per API where its implementations differ; the check sets the reference's knobs to what the technique states; a case not stated is checked under the reference's default and scores as measured"
