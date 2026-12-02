@@ -583,6 +583,23 @@ pub struct KnobDecl {
     pub modes: &'static [Mode],
 }
 
+/// The value `word` gives knob `knob` of `decls`: a number, or the name of one of the modes it
+/// declares. A knob `decls` does not declare is given numbers only.
+pub fn knob_value(decls: &[KnobDecl], knob: &str, word: &str) -> Result<f64, String> {
+    if let Ok(v) = word.parse() {
+        return Ok(v);
+    }
+    let modes = decls.iter().find(|k| k.name == knob).map_or(&[][..], |k| k.modes);
+    match modes.iter().find(|m| m.name == word) {
+        Some(m) => Ok(m.value),
+        None if modes.is_empty() => Err(format!("knob `{knob}`: `{word}` is not a number")),
+        None => {
+            let all: Vec<String> = modes.iter().map(|m| format!("{} = {}", m.name, m.value)).collect();
+            Err(format!("knob `{knob}`: `{word}` is neither a number nor one of its modes ({})", all.join(", ")))
+        }
+    }
+}
+
 /// One distinct mode of a knob: the value that picks it and its name, for reports.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mode {

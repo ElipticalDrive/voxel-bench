@@ -99,6 +99,9 @@ const USAGE: &str = "usage:
   multirenderer builds clear [KEY...]          removes the builds of these keys only (an unknown
                                                key: nothing is removed); no key: removes all
   NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size);
+                                               a knob with named modes takes a mode's name for its
+                                               number here and in graph text (an unknown name is
+                                               refused naming the modes);
                                                INPUT.FIELD=VALUE sets a field of an input node's
                                                value; INPUT.SETTING=VALUE a setting of the world
                                                this program feeds an input node of world changes
@@ -110,6 +113,8 @@ const USAGE: &str = "usage:
   outputs                                      run: each output node to its sink (see run);
                                                fly: every output shown by its type's observer, the
                                                others named as not shown
+  --OPTION (anywhere)                          an option the command does not have is refused,
+                                               naming it and the options the command has
   --unfused (anywhere)                         compile with fusion off
   --wait-builds (anywhere)                     build fused code before the first frame (default:
                                                run at once unfused, fused code swapped in when built;
@@ -151,6 +156,44 @@ const USAGE: &str = "usage:
                                                an abort or a segfault too; costs the world made
                                                again there and every frame sent over a local
                                                connection)";
+
+/// The options each command has: the option as written (`=VALUE` where it takes one), and the
+/// commands it is given to (`worker` is what `run` and `fly` start with every option given).
+const OPTIONS: &[(&str, &[&str])] = &[
+    ("--unfused", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--wait-builds", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--swap-checks=N", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--baseline-builds", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--gates-async", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--cap=FPS", &["fly", "time", "worker"]),
+    ("--want=FPS", &["fly", "time", "worker"]),
+    ("--no-check", &["run", "fly", "worker"]),
+    ("--reference=PATH", &["run", "fly", "worker"]),
+    ("--reference-for=GRAPH=PATH", &["run", "fly", "worker"]),
+    ("--process", &["run", "fly"]),
+    ("--judge", &["time"]),
+    ("--record", &["time"]),
+    ("--seconds=N", &["fuzz"]),
+    ("--rounds=N", &["fuzz"]),
+    ("--seed=N", &["fuzz"]),
+    ("--level=P", &["fuzz"]),
+    ("--histogram", &["fuzz"]),
+    ("--replay", &["fuzz"]),
+];
+
+/// Refuses an option `command` does not have, naming it and the options it has.
+fn check_options(command: &str, given: &[String]) -> Result<(), String> {
+    let name = |o: &str| o.split(['=', ' ']).next().unwrap_or(o).to_string();
+    let has: Vec<&str> = OPTIONS.iter().filter(|(_, c)| c.contains(&command)).map(|(o, _)| *o).collect();
+    for a in given.iter().filter(|a| a.starts_with("--")) {
+        let given = a.split('=').next().unwrap_or(a);
+        if !has.iter().any(|o| name(o) == given) {
+            let list = if has.is_empty() { "none".to_string() } else { has.join(", ") };
+            return Err(format!("`{command}` has no option `{given}`; its options: {list}"));
+        }
+    }
+    Ok(())
+}
 
 /// Whether `--unfused` was given.
 fn unfused() -> bool {
@@ -288,8 +331,18 @@ fn swap_checks() -> Result<Option<u32>, String> {
         .transpose()
 }
 
+/// The graph `text` says, a knob's value also written as the name of one of its modes.
+fn parse_graph(text: &str) -> Result<Graph, String> {
+    Graph::parse_in(text, &mr_parts::library())
+}
+
+/// The number `word` of `NODE.KNOB=word`.
+fn number(node: &str, knob: &str, word: &str) -> Result<f64, String> {
+    word.parse().map_err(|_| format!("bad value in `{node}.{knob}={word}`"))
+}
+
 /// The `NODE.KNOB=VALUE` arguments.
-fn knobs() -> Result<Vec<(String, String, f64)>, String> {
+fn knobs() -> Result<Vec<(String, String, String)>, String> {
     std::env::args()
         .skip(1)
         // A name without a dot connects an output (`run`).
@@ -299,8 +352,7 @@ fn knobs() -> Result<Vec<(String, String, f64)>, String> {
             let (node, knob) = k
                 .split_once('.')
                 .ok_or(format!("`{a}` is not NODE.KNOB=VALUE"))?;
-            let v = v.parse().map_err(|_| format!("bad value in `{a}`"))?;
-            Ok((node.to_string(), knob.to_string(), v))
+            Ok((node.to_string(), knob.to_string(), v.to_string()))
         })
         .collect()
 }
@@ -342,7 +394,7 @@ fn compile(path: &str) -> Result<(Graph, Program), String> {
 
 /// The graph `text` (read from `path`) compiled with the options and knobs given.
 fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), Unmade> {
-    let graph = Graph::parse(text).map_err(|e| format!("{path}: {e}"))?;
+    let graph = parse_graph(text).map_err(|e| format!("{path}: {e}"))?;
     let program = compile_graph(path, &graph)?;
     Ok((graph, program))
 }
@@ -375,8 +427,11 @@ fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
         match (fed.feeds(&node), inputs.contains(&node)) {
             // The world's settings are the feeder's (see `feeder`).
             (true, _) => {}
-            (false, true) => program.set_input_field(&node, &knob, v)?,
-            (false, false) => program.set_knob(&node, &knob, v)?,
+            (false, true) => program.set_input_field(&node, &knob, number(&node, &knob, &v)?)?,
+            (false, false) => {
+                let v = program.knob_value(&node, &knob, &v).map_err(|e| format!("{node}.{knob}: {e}"))?;
+                program.set_knob(&node, &knob, v)?
+            }
         }
     }
     Ok(program)
@@ -388,7 +443,7 @@ fn feeder(inputs: &[(String, String)]) -> Result<Feeder, String> {
     let mut fed = Feeder::new(inputs);
     for (node, setting, v) in knobs()? {
         if fed.feeds(&node) {
-            fed.set(&node, &setting, v)?;
+            fed.set(&node, &setting, number(&node, &setting, &v)?)?;
         }
     }
     Ok(fed)
@@ -413,7 +468,7 @@ fn how(h: &EdgeHow) -> String {
 /// The inputs of the graph at `path` given the frame's size `size` (none when `None`): each of
 /// a type an edge type gives as a width and height.
 fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<(String, Vec<u32>)> {
-    let (Some([w, h]), Ok(graph)) = (size, read(path).and_then(|t| Graph::parse(&t))) else {
+    let (Some([w, h]), Ok(graph)) = (size, read(path).and_then(|t| parse_graph(&t))) else {
         return vec![];
     };
     mr_parts::sized(&graph, [w, h]).unwrap_or_default()
@@ -440,7 +495,7 @@ fn reference_graph(graph: &str) -> Option<Graph> {
         return None;
     }
     let path = reference(graph);
-    match read(&path).and_then(|t| Graph::parse(&t).map_err(|e| format!("{path}: {e}"))) {
+    match read(&path).and_then(|t| parse_graph(&t).map_err(|e| format!("{path}: {e}"))) {
         Ok(r) => Some(r),
         Err(e) => {
             eprintln!("pipeline check: not made: {e}");
@@ -457,7 +512,7 @@ fn with_fields(mut graph: Graph) -> Result<Graph, String> {
     for (node, field, v) in knobs()? {
         if let Some(i) = graph.inputs.iter_mut().find(|i| i.name == node && !fed.feeds(&node)) {
             i.fields.retain(|(f, _)| *f != field);
-            i.fields.push((field, v));
+            i.fields.push((field.clone(), number(&node, &field, &v)?));
         }
     }
     Ok(graph)
@@ -731,7 +786,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 let windowed = deliver(out, &outputs, false)?;
                 if !windowed.is_empty() {
                     let text = read(path)?;
-                    let graph = with_fields(Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?)?;
+                    let graph = with_fields(parse_graph(&text).map_err(|e| format!("{path}: {e}"))?)?;
                     let fed = feeder(&mr_parts::inputs_of(&graph))?;
                     eprintln!("{}", window::KEYS);
                     // A renderer of its own, compiled anew: checked again.
@@ -751,7 +806,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut asked = vec![];
             for p in paths {
                 let mut inputs = sized(p, s);
-                let graph = match read(p).and_then(|t| Graph::parse(&t)) {
+                let graph = match read(p).and_then(|t| parse_graph(&t)) {
                     Ok(graph) => {
                         inputs.extend(feeder(&mr_parts::inputs_of(&graph))?.values());
                         with_fields(graph)?
@@ -775,7 +830,7 @@ fn run(args: &[String]) -> Result<(), String> {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         let shown = deliver(&dir, &outputs, !one)?;
                         if !shown.is_empty() {
-                            let graph = with_fields(Graph::parse(&read(path)?).map_err(|e| format!("{path}: {e}"))?)?;
+                            let graph = with_fields(parse_graph(&read(path)?).map_err(|e| format!("{path}: {e}"))?)?;
                             let fed = feeder(&mr_parts::inputs_of(&graph))?;
                             windowed.push(((graph, r, fed), shown));
                         }
@@ -804,11 +859,20 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("show") if args.len() >= 2 => {
             let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
             let (_, mut program) = compile(&args[1])?;
-            let mut edges = program.edges().iter().peekable();
+            // Edges are paired with their lines by the edge of the graph each is made from: a node
+            // made once per way makes one per copy of its reader.
+            let mut at = 0;
             for line in text.lines() {
                 let code = line.split('#').next().unwrap().trim_end();
-                match edges.next_if(|_| code.trim_start().starts_with("edge ")) {
-                    Some(e) => {
+                if !code.trim_start().starts_with("edge ") {
+                    println!("{line}");
+                    continue;
+                }
+                let made: Vec<_> = program.edges_of(at).collect();
+                at += 1;
+                let noted: Vec<String> = made
+                    .iter()
+                    .map(|e| {
                         let mut said = how(&e.how);
                         if e.replaces {
                             said += &format!("; {}", mr_core::REPLACES);
@@ -827,9 +891,13 @@ fn run(args: &[String]) -> Result<(), String> {
                             Some(Err(why)) => said += &format!("; not made asynchronous: {why}"),
                             None => {}
                         }
-                        println!("{code}  # {said}")
-                    }
-                    None => println!("{line}"),
+                        if made.len() > 1 { format!("{}: {said}", e.edge) } else { said }
+                    })
+                    .collect();
+                if noted.is_empty() {
+                    println!("{code}  # made in no copy: a feature left out leaves it out");
+                } else {
+                    println!("{code}  # {}", noted.join(" | "));
                 }
             }
             for (name, ty) in program.inputs() {
@@ -864,7 +932,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let s = size(args.get(3))?;
             let pipeline = compile_sized(&args[1], s)?;
             let text = read(&args[2])?;
-            let reference = Graph::parse(&text).map_err(|e| format!("{}: {e}", args[2]))?;
+            let reference = parse_graph(&text).map_err(|e| format!("{}: {e}", args[2]))?;
             let (reference, cases) = mr_core::check::adopt(&mr_parts::library(), &pipeline.stated(), &reference);
             let reference = compile_graph(&args[2], &reference).map_err(|u| u.text)?;
             for line in cases.lines() {
@@ -881,7 +949,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut flown = vec![];
             for path in paths {
                 let text = read(path)?;
-                let graph = with_fields(Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?)?;
+                let graph = with_fields(parse_graph(&text).map_err(|e| format!("{path}: {e}"))?)?;
                 let fed = feeder(&mr_parts::inputs_of(&graph))?;
                 flown.push((graph, isolated(path, Ok(text))?, fed));
             }
@@ -945,7 +1013,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut size = 32;
             for (node, knob, v) in knobs()? {
                 match (node.as_str(), knob.as_str()) {
-                    ("world", "size") => size = v as i32,
+                    ("world", "size") => size = number(&node, &knob, &v)? as i32,
                     _ => return Err(format!("the yardstick has no knob `{node}.{knob}`")),
                 }
             }
@@ -991,6 +1059,11 @@ fn main() -> ExitCode {
         .skip(1)
         .filter(|a| !a.starts_with("--") && !a.contains('='))
         .collect();
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = check_options(args.first().map_or("edit", String::as_str), &given) {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
     let connected = sink::connections(&std::env::args().skip(1).collect::<Vec<_>>());
     if args.first().is_some_and(|c| c != "run") && connected.is_ok_and(|c| !c.is_empty()) {
         eprintln!("OUTPUT=SINK connects outputs for `run` only");

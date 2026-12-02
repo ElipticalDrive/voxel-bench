@@ -321,7 +321,7 @@ fn the_script_parses_every_command_it_documents() {
         Step::parse(r"replace # A.\nnode a = c").unwrap(),
         Step::Command(Command::Edit(Which::Shown, Edit::Replace("# A.\nnode a = c".into())))
     );
-    for bad in ["nothing", "wait", "wait x", "wait -1 s", "knob a b x", "timing a.o b.i soon", "open", "fly 1 2"] {
+    for bad in ["nothing", "wait", "wait x", "wait -1 s", "timing a.o b.i soon", "open", "fly 1 2"] {
         assert!(Step::parse(bad).is_err(), "{bad}");
     }
     assert!(script::parse("undo\n# said\n\nnothing").unwrap_err().starts_with("line 4"));
@@ -1395,4 +1395,22 @@ fn the_document_names_every_pane_key_and_command() {
         let args = if args.is_empty() { String::new() } else { format!("`{args}`") };
         has(format!("| `{name}` | {args} | {does} |"));
     }
+}
+
+/// A knob with named modes takes a mode's name wherever a value is read: the script's `knob`
+/// command and the graph's text; one that is none of its modes is refused naming them.
+#[test]
+fn a_knob_takes_the_name_of_a_mode_as_well_as_its_number() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs/faces.graph")).unwrap();
+    let g = Graph::parse(&text).unwrap();
+    let by_number = edited(&g, "knob exposed update 0");
+    assert_eq!(edited(&g, "knob exposed update rebuild"), by_number);
+    assert!(by_number.to_string().contains("exposed_faces update=0"), "{by_number}");
+    let named = text.replace("node exposed = exposed_faces", "node exposed = exposed_faces update=rebuild");
+    assert_eq!(Content::parse(&named).unwrap().graph, by_number);
+    let Command::Edit(_, e) = Command::parse("knob exposed update bogus").unwrap() else { panic!() };
+    let said = apply(&Content { header: String::new(), graph: g }, &e).unwrap_err();
+    assert!(said.contains("`bogus`") && said.contains("patch = 1") && said.contains("rebuild = 0"), "{said}");
+    let said = Content::parse(&named.replace("update=rebuild", "update=bogus")).unwrap_err();
+    assert!(said.contains("`bogus`") && said.contains("rebuild = 0"), "{said}");
 }

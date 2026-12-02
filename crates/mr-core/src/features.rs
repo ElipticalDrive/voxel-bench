@@ -148,6 +148,15 @@ impl Traced {
 /// edges into inputs and out of outputs that exist only with a feature off for their node
 /// dropped; with what each output supports.
 pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Vec<Invalid>> {
+    apply_with_origins(graph, lib).map(|(g, s, _)| (g, s))
+}
+
+/// What [`apply_with_origins`] gives: the graph, what each output supports, the node each copy copies.
+pub type Applied = (Graph, Vec<Supported>, HashMap<String, String>);
+
+/// [`apply`], with per copy of a node (by its name) the node of `graph` it copies (by its id);
+/// nodes made once are not named.
+pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<Invalid>> {
     let t = Traced::of(graph, lib);
     let mut errors = vec![];
     for (o, _) in &graph.output_knobs {
@@ -252,7 +261,8 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Ve
         }
         true
     });
-    if errors.is_empty() { Ok((out, report)) } else { Err(errors) }
+    let origins = out.nodes.iter().zip(&src).map(|(n, &s)| (n.id.clone(), graph.nodes[s].id.clone())).collect();
+    if errors.is_empty() { Ok((out, report, origins)) } else { Err(errors) }
 }
 
 /// What one demand on a node asks of it: its own features (those its ports exist only with)

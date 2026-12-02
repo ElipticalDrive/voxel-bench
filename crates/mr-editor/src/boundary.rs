@@ -783,7 +783,7 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
     let checked = || -> Result<Option<Checked>, String> {
         let path = of.around.reference();
         let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        let reference = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+        let reference = Graph::parse_in(&text, &mr_parts::library()).map_err(|e| format!("{path}: {e}"))?;
         let mut check = Check::beside(&of.graph, &of.stated, &reference)?;
         let mut before = Boundary::of(&of.graph, &mr_parts::library(), &Around { typed: vec![], ..(*of.around).clone() })?;
         let mut last = vec![];

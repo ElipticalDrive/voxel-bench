@@ -24,7 +24,7 @@ pub struct Content {
 impl Content {
     /// Read from a file's text.
     pub fn parse(text: &str) -> Result<Content, String> {
-        let graph = Graph::parse(text)?;
+        let graph = Graph::parse_in(text, &mr_parts::library())?;
         let leads = text.split_inclusive('\n').take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#'));
         let mut header: String = leads.collect();
         if !header.is_empty() && !header.ends_with('\n') {
@@ -174,6 +174,8 @@ pub enum Edit {
     SetApi { id: String, api: Option<String> },
     SetDevices { id: String, on: Vec<String> },
     SetKnob { id: String, knob: String, value: Option<f64> },
+    /// The knob given the value of one of its modes, by the mode's name.
+    SetKnobMode { id: String, knob: String, mode: String },
 
     Bind(EdgeId),
     Unbind(EdgeId),
@@ -353,6 +355,12 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
         Edit::SetApi { id, api } => node(g, id)?.api = api.clone(),
         Edit::SetDevices { id, on } => node(g, id)?.on = on.clone(),
         Edit::SetKnob { id, knob, value } => set(&mut node(g, id)?.knobs, knob, *value),
+        Edit::SetKnobMode { id, knob, mode } => {
+            let spec = node(g, id)?;
+            let decls = mr_parts::library().component(&spec.component).map_or(vec![], |c| c.knobs);
+            let value = mr_core::model::knob_value(&decls, knob, mode)?;
+            set(&mut spec.knobs, knob, Some(value));
+        }
 
         Edit::Bind(EdgeId { from, to }) => {
             if g.edges.iter().any(|e| e.from == *from && e.to == *to) {

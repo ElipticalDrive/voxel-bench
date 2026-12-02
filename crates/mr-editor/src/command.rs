@@ -314,7 +314,11 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["kernel", id, k] => Edit::SetKernel { id: s(id), kernel: name(k) },
         ["api", id, a] => Edit::SetApi { id: s(id), api: name(a) },
         ["on", id, devices] => Edit::SetDevices { id: s(id), on: names(devices) },
-        ["knob", id, knob, v] => Edit::SetKnob { id: s(id), knob: s(knob), value: number(v)? },
+        ["knob", id, knob, v] => match number(v) {
+            Ok(value) => Edit::SetKnob { id: s(id), knob: s(knob), value },
+            // Not a number: the name of a mode of the knob, said when the edit is made.
+            Err(_) => Edit::SetKnobMode { id: s(id), knob: s(knob), mode: s(v) },
+        },
         ["bind", a, b] => Edit::Bind(edge(a, b)?),
         ["unbind", a, b] => Edit::Unbind(edge(a, b)?),
         ["rebind", a, b, c, d] => Edit::Rebind { edge: edge(a, b)?, to: edge(c, d)? },
@@ -356,7 +360,7 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["rename-output", n, to] => Edit::RenameOutput { name: s(n), to: s(to) },
         ["output-from", n, from] => Edit::SetOutputFrom { name: s(n), from: end(from)? },
         ["output-knob", n, knob, v] => Edit::SetOutputKnob { name: s(n), knob: s(knob), value: number(v)? },
-        ["insert", ..] => Edit::Insert(Box::new(mr_core::Graph::parse(&lines(rest))?)),
+        ["insert", ..] => Edit::Insert(Box::new(mr_core::Graph::parse_in(&lines(rest), &mr_parts::library())?)),
         ["describe", ..] => Edit::Describe(lines(rest)),
         ["replace", ..] => Edit::Replace(lines(rest)),
         _ => return Ok(None),

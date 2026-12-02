@@ -66,7 +66,7 @@
 //! under `NAME` as an output node's is. An observed edge exists in the compiled program even
 //! where fusion would erase it (see [`crate::Program::observe`]).
 
-use crate::{KnobDecl, asynchronous};
+use crate::{KnobDecl, Library, asynchronous};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeSpec {
@@ -204,16 +204,15 @@ fn end(s: &str, line: usize) -> Result<End, String> {
 }
 
 /// The `name=value` words ending line `line`.
-fn knobs(words: &[&str], line: usize) -> Result<Vec<(String, f64)>, String> {
+///  A value is a number or the name of a mode `decls` declares for the knob.
+fn knobs(words: &[&str], line: usize, decls: &[KnobDecl]) -> Result<Vec<(String, f64)>, String> {
     words
         .iter()
         .map(|k| {
             let (n, v) = k
                 .split_once('=')
                 .ok_or(format!("line {line}: knob `{k}` is not name=value"))?;
-            let v = v
-                .parse()
-                .map_err(|_| format!("line {line}: knob `{n}`: `{v}` is not a number"))?;
+            let v = crate::model::knob_value(decls, n, v).map_err(|e| format!("line {line}: {e}"))?;
             Ok((n.to_string(), v))
         })
         .collect()
@@ -247,7 +246,18 @@ impl Graph {
     pub fn held(&self, node: &str) -> crate::parts::Held {
         self.held.iter().find(|(n, _)| n == node).map_or_else(Default::default, |(_, h)| h.clone())
     }
+    /// The graph `text` says, its knob values numbers.
     pub fn parse(text: &str) -> Result<Graph, String> {
+        Graph::parse_with(text, None)
+    }
+
+    /// [`Graph::parse`], a value of a knob also written as the name of one of its modes
+    /// (`KnobDecl::modes`), as `lib`'s components, edge timings and gates declare them.
+    pub fn parse_in(text: &str, lib: &Library) -> Result<Graph, String> {
+        Graph::parse_with(text, Some(lib))
+    }
+
+    fn parse_with(text: &str, lib: Option<&Library>) -> Result<Graph, String> {
         let mut g = Graph::default();
         for (i, raw) in text.lines().enumerate() {
             let line = i + 1;
@@ -260,7 +270,7 @@ impl Graph {
                 ["input", name, ":", ty, rest @ ..] => g.inputs.push(InputSpec {
                     name: name.to_string(),
                     ty: ty.to_string(),
-                    fields: knobs(rest, line)?,
+                    fields: knobs(rest, line, &[])?,
                 }),
                 ["kernel", name, "=", devices] => g.kernels.push((
                     name.to_string(),
@@ -280,7 +290,8 @@ impl Graph {
                         }
                         rest = more;
                     }
-                    let ks = knobs(rest, line)?;
+                    let decls = lib.and_then(|l| l.component(component)).map_or(vec![], |c| c.knobs);
+                    let ks = knobs(rest, line, &decls)?;
                     g.nodes.push(NodeSpec {
                         id: id.to_string(),
                         component: component.to_string(),
@@ -308,7 +319,7 @@ impl Graph {
                     while let ["gate", more @ ..] = gated {
                         let n = more.iter().take_while(|w| **w != "gate").count();
                         gates.push(GateSpec {
-                            knobs: knobs(&more[..n], line)?,
+                            knobs: knobs(&more[..n], line, crate::gate::KNOBS)?,
                         });
                         gated = &more[n..];
                     }
@@ -330,7 +341,7 @@ impl Graph {
                         iterated: mark == ["iterated"],
                         late: mark == ["late"],
                         asynchronous: mark == ["async"],
-                        knobs: knobs(set, line)?,
+                        knobs: knobs(set, line, if mark == ["async"] { asynchronous::KNOBS } else { &[] })?,
                         gates,
                         observe,
                     })
@@ -338,7 +349,7 @@ impl Graph {
                 ["output", name, "=", from, rest @ ..] => {
                     g.outputs.push((name.to_string(), end(from, line)?));
                     if !rest.is_empty() {
-                        g.output_knobs.push((name.to_string(), knobs(rest, line)?));
+                        g.output_knobs.push((name.to_string(), knobs(rest, line, &[])?));
                     }
                 }
                 _ => {

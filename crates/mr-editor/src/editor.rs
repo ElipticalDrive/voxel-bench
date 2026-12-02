@@ -627,7 +627,7 @@ impl Editor {
             }
             Command::Paste { text, at } => {
                 let text = text.unwrap_or_else(|| self.copied.clone());
-                let more = mr_core::Graph::parse(&text).map_err(|e| format!("what was copied is no graph text: {e}"))?;
+                let more = mr_core::Graph::parse_in(&text, &mr_parts::library()).map_err(|e| format!("what was copied is no graph text: {e}"))?;
                 if more == mr_core::Graph::default() {
                     return Err("nothing was copied".into());
                 }

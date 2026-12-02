@@ -376,6 +376,9 @@ pub struct Program {
     waits: usize,
     /// Every edge of the graph, in its order, and how it came out.
     edges: Vec<EdgeShown>,
+    /// Per shown edge, the index of the edge of the graph given it comes from (a node made once
+    /// per way makes an edge once per copy of its reader), if it comes from one.
+    edge_of: Vec<Option<usize>>,
     /// The fused form being built in the background, while the dynamic form runs.
     pending: Option<Pending>,
     /// Why the fused form could not be built (the dynamic form runs on).
@@ -896,7 +899,7 @@ impl Program {
         old: Option<&mut Program>,
     ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (featured, features) = crate::features::apply(graph, lib)?;
+            let (featured, features, origins) = crate::features::apply_with_origins(graph, lib)?;
             let featured = crate::parts::apply(&featured, lib)?;
             let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
             let gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
@@ -956,6 +959,7 @@ impl Program {
             }
             gated.show(&mut program.edges);
             in_graph_order(&mut program.edges, expanded);
+            program.edge_of = edge_origins(&program.edges, graph, &featured, &origins);
             program.source = Some((graph.clone(), options));
             program.features = features;
             Ok(program)
@@ -1841,6 +1845,7 @@ impl Program {
             handles,
             source: None,
             features: vec![],
+            edge_of: vec![],
             built,
             states,
             emit_room: HashMap::new(),
@@ -3016,6 +3021,13 @@ impl Program {
         }
     }
 
+    /// The value `word` gives knob `knob` of node `node`: a number, or the name of one of the
+    /// modes the knob declares.
+    pub fn knob_value(&self, node: &str, knob: &str, word: &str) -> Result<f64, String> {
+        let n = self.plan.nodes.iter().find(|p| p.id == node).ok_or(format!("no node `{node}`"))?;
+        crate::model::knob_value(&n.decl.knobs, knob, word)
+    }
+
     /// Sets knob `knob` of node `node` to `value`, live: the node is made anew from its knobs
     /// (its state starts over, as at the first frame), its words are uploaded again where
     /// used, and code holding knob values (by [`Backend::bakes_knobs`]) is rebuilt on its
@@ -3211,6 +3223,12 @@ impl Program {
     /// why), or an open function compiled in or called.
     pub fn edges(&self) -> &[EdgeShown] {
         &self.edges
+    }
+
+    /// The edges shown that are made from edge `i` of the graph compiled: one, one per copy
+    /// of its reader when that is made once per way, none when a feature left it out.
+    pub fn edges_of(&self, i: usize) -> impl Iterator<Item = &EdgeShown> {
+        self.edges.iter().zip(&self.edge_of).filter(move |(_, o)| **o == Some(i)).map(|(e, _)| e)
     }
 
     /// How many times the last frame waited for a device (to read a value back, or to check a
@@ -5464,6 +5482,22 @@ fn in_graph_order(edges: &mut Vec<EdgeShown>, graph: &Graph) {
             edges.push(gathered.remove(k));
         }
     }
+}
+
+/// Per edge shown, the index of the edge of `graph` it is made from: `featured` is `graph`
+/// with its nodes made once per way (`origins` names the node each copy copies).
+fn edge_origins(shown: &[EdgeShown], graph: &Graph, featured: &Graph, origins: &HashMap<String, String>) -> Vec<Option<usize>> {
+    let original = |end: &End| format!("{}.{}", origins.get(&end.node).unwrap_or(&end.node), end.port);
+    let text = |e: &crate::graph::EdgeSpec| format!("{} -> {}", e.from, e.to);
+    let from: HashMap<String, usize> = featured
+        .edges
+        .iter()
+        .filter_map(|e| {
+            let key = format!("{} -> {}", original(&e.from), original(&e.to));
+            graph.edges.iter().position(|g| text(g) == key).map(|i| (text(e), i))
+        })
+        .collect();
+    shown.iter().map(|s| from.get(&s.edge).copied()).collect()
 }
 
 /// How each edge of `graph` came out (see [`EdgeHow`]); `ends` gives the input each binds.

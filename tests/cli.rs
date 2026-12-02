@@ -55,3 +55,87 @@ fn run_to_a_file_ends() {
     let _ = std::fs::remove_file(&out);
     assert!(status.success() && wrote, "{status:?}, wrote: {wrote}");
 }
+
+fn multirenderer(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// An option a command does not have is refused, naming it and the options the command has.
+#[test]
+fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
+    for (args, has) in [
+        (&["show", "graphs/spine.graph", "--bogus"][..], "--unfused"),
+        (&["run", "graphs/spine.graph", "--bogus=3"], "--reference=PATH"),
+        (&["fuzz", "--histogram", "--bogus"], "--seconds=N"),
+        (&["time", "graphs/spine.graph", "--seconds=3"], "--judge"),
+        (&["parts", "--unfused"], "none"),
+        (&["--bogus"], "none"),
+    ] {
+        let (ok, _, said) = multirenderer(args);
+        let name = args.iter().rev().find(|a| a.starts_with("--")).unwrap().split('=').next().unwrap();
+        assert!(!ok && said.contains(&format!("no option `{name}`")) && said.contains(has), "{args:?}: {said}");
+    }
+    // Options it has are not refused.
+    let (_, _, said) = multirenderer(&["show", "graphs/spine.graph", "--unfused"]);
+    assert!(!said.contains("no option"), "{said}");
+}
+
+/// A knob given on the command line or in graph text by a mode's name is the mode's number;
+/// one that is none of the modes is refused naming them.
+#[test]
+fn a_knob_takes_the_name_of_a_mode() {
+    let dir = std::env::temp_dir().join(format!("mr-cli-modes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/faces.graph")).unwrap();
+    let (named, number) = (dir.join("named.graph"), dir.join("number.graph"));
+    let with = |v: &str| text.replace("node exposed = exposed_faces", &format!("node exposed = exposed_faces update={v}"));
+    std::fs::write(&named, with("rebuild")).unwrap();
+    std::fs::write(&number, with("0")).unwrap();
+    let (ok, a, said) = multirenderer(&["show", named.to_str().unwrap()]);
+    assert!(ok, "{said}");
+    let (_, b, _) = multirenderer(&["show", number.to_str().unwrap()]);
+    assert_eq!(a.lines().filter(|l| l.starts_with("edge")).collect::<Vec<_>>(), b.lines().filter(|l| l.starts_with("edge")).collect::<Vec<_>>());
+    let (ok, _, said) = multirenderer(&["show", "graphs/faces.graph", "exposed.update=rebuild"]);
+    assert!(ok, "{said}");
+    let (ok, _, said) = multirenderer(&["show", "graphs/faces.graph", "exposed.update=bogus"]);
+    assert!(!ok && said.contains("`bogus`") && said.contains("rebuild = 0"), "{said}");
+    std::fs::write(&named, with("bogus")).unwrap();
+    let (ok, _, said) = multirenderer(&["show", named.to_str().unwrap()]);
+    assert!(!ok && said.contains("`bogus`") && said.contains("patch = 1"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `show` writes each edge's notes on its own line though a node made once per way makes an
+/// edge per copy of its reader, or a feature left out leaves one out.
+#[test]
+fn show_pairs_edges_with_their_lines_by_identity() {
+    let dir = std::env::temp_dir().join(format!("mr-cli-show-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/spine.graph")).unwrap();
+    let both = dir.join("both.graph");
+    std::fs::write(&both, format!("{text}output plain = shade.colour lighting=0\n")).unwrap();
+    let (ok, said, err) = multirenderer(&["show", both.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
+    // Made once per way: both copies' notes on the one line, each named.
+    let hits = line("edge prim.hits -> shade.hits");
+    assert!(hits.contains("shade with lighting.hits: fused") && hits.contains("shade without lighting.hits: fused"), "{hits}");
+    // What follows is not shifted onto a copy's note.
+    assert!(line("edge lighting -> shade.lights").contains("`shade with lighting` reads it"), "{said}");
+    assert!(line("edge view -> prim.view").contains("`prim` reads it"), "{said}");
+    // A feature left out leaves an edge out: the line says so, the others keep their notes.
+    let off = dir.join("off.graph");
+    std::fs::write(&off, text.replace("output image = shade.colour", "output image = shade.colour lighting=0")).unwrap();
+    let (ok, said, err) = multirenderer(&["show", off.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
+    assert!(line("edge lighting -> shade.lights").contains("made in no copy"), "{said}");
+    assert!(line("edge view -> shade.view").contains("`shade` reads it"), "{said}");
+    assert!(line("edge view -> prim.view").contains("`prim` reads it"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

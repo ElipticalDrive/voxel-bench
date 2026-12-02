@@ -535,7 +535,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `kernel` | `ID KERNEL or -` | put a node in a kernel (`-`: the default one) |
 | `api` | `ID API or -` | state a node's API (`-`: none) |
 | `on` | `ID DEV,DEV or -` | state the devices a node runs on (`-`: none) |
-| `knob` | `ID NAME VALUE or -` | set a node's knob (`-`: its default) |
+| `knob` | `ID NAME VALUE or -` | set a node's knob (`-`: its default); VALUE is a number or the name of one of the knob's modes |
 | `bind` | `A.out B.in` | add an edge (a bare name is an input node) |
 | `unbind` | `A.out B.in` | remove an edge |
 | `rebind` | `A.out B.in C.out D.in` | take an edge to the last two ends |
