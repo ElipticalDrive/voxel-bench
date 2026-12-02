@@ -1,8 +1,8 @@
 //! The fourth binding test: with fusion off, sampled valid graphs run, and their fused outputs'
 //! ideal-ness is measured. Graphs are sampled from the library by seed
 //! ([`mr_core::sample::sample`]: components wired by type alone). Each is compiled unfused:
-//! refused, every reason must be one the document lists as making a graph invalid, or a gap
-//! the system states as not yet built (counted by reason, never hidden); valid, it runs a few
+//! refused, every reason must be one the document lists as making a graph invalid (any other,
+//! "not yet" included, is a finding); valid, it runs a few
 //! frames at two sizes (its input nodes fed values the library's generators make,
 //! [`mr_core::sample::Feeds`]), where a node refusing an input outside the region it states is a
 //! defined failure (counted) and any other failure is a finding. Then it is compiled fused
@@ -52,34 +52,10 @@ const LASTING: &[(&str, &[&str])] = &[
     ("a self-reference", &["a self-reference"]),
 ];
 
-/// Gaps the system once stated and no longer has: one stated again is a finding. An iterated
-/// edge of other than emitted items is now a type mismatch, lasting; so is a late or
-/// asynchronous edge carrying a type with neither an empty value nor a stored form, and late
-/// open functions run, and gated ones; open functions called natively over words their
-/// component cannot rebuild lack an implementation, lasting (said as invalid).
-const LIFTED: &[&str] = &[
-    "cycles of iterated edges sharing functions",
-    "an iterated edge carrying other than emitted items",
-    "and only emitted items and unique scatters with a stored form join their rounds",
-    "a late edge carrying",
-    "an asynchronous edge carrying an open value",
-    "which has no stored form (to hand it between threads)",
-    "an asynchronous edge carrying open functions",
-    "a gate on an edge carrying an open value",
-    "reading a stored value",
-    "and they read",
-    "no code to rebuild its state there",
-    "takes its first value from a slot another input",
-    "itself carried late (functions two frames old)",
-];
-
-/// What a reason is: `Ok(lasting reason)`, `Err(Some(gap))` for a stated gap, `Err(None)` for
-/// neither.
-fn classify(reason: &str) -> Result<&'static str, Option<String>> {
-    if let Some(gap) = reason.strip_prefix("not yet: ") {
-        return Err(Some(gap.to_string()));
-    }
-    LASTING.iter().find(|(_, starts)| starts.iter().any(|s| reason.starts_with(s))).map(|(r, _)| *r).ok_or(None)
+/// The lasting reason a reason is, if it is one; a refusal beginning "not yet" is none (the
+/// system states no gap any more, so one is a finding).
+fn classify(reason: &str) -> Option<&'static str> {
+    LASTING.iter().find(|(_, starts)| starts.iter().any(|s| reason.starts_with(s))).map(|(r, _)| *r)
 }
 
 /// One frame's outputs (name, words, stored form), the values arrived on asynchronous edges
@@ -109,7 +85,6 @@ struct Tally {
     ran: usize,
     refused_in_region: usize,
     lasting: BTreeMap<&'static str, usize>,
-    gaps: BTreeMap<String, usize>,
     equal: usize,
     total: usize,
     /// Frames not compared because their asynchronous edges had delivered differently.
@@ -150,13 +125,8 @@ fn one(t: &mut Tally, seed: u64) {
         Err(invalid) => {
             for i in &invalid {
                 match classify(&i.reason) {
-                    Ok(r) => *t.lasting.entry(r).or_default() += 1,
-                    Err(Some(gap)) if LIFTED.iter().any(|l| gap.contains(l)) => {
-                        finding(t, seed, &g, format!("refused for a gap no longer there: {i}"))
-                    }
-                    // Counted by reason, the graph's node ids aside.
-                    Err(Some(gap)) => *t.gaps.entry(gap.split(' ').map(|w| if g.nodes.iter().any(|n| n.id == w) { "N" } else { w }).collect::<Vec<_>>().join(" ")).or_default() += 1,
-                    Err(None) => finding(t, seed, &g, format!("refused for a reason the document does not list: {i}")),
+                    Some(r) => *t.lasting.entry(r).or_default() += 1,
+                    None => finding(t, seed, &g, format!("refused for a reason the document does not list (a gap stated as \"not yet\" is a finding): {i}")),
                 }
             }
             println!("seed {seed}: invalid: {}", invalid.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "));
@@ -239,18 +209,16 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     for seed in seeds {
         one(&mut t, seed);
     }
-    let gaps: Vec<String> = t.gaps.iter().map(|(g, n)| format!("{n}x not yet: {g}")).collect();
     let lasting: Vec<String> = t.lasting.iter().map(|(r, n)| format!("{n}x {r}")).collect();
     let timings: Vec<String> = t.timings.iter().map(|(r, n)| format!("{n} {r}")).collect();
     println!(
-        "sampled {} (edges: {}), valid {}, ran {}, refused in a region {}; invalid for: {}; gaps: {}; fused ideal-ness {:.4} % ({} of {}){}, {} edges fused, {} builds",
+        "sampled {} (edges: {}), valid {}, ran {}, refused in a region {}; invalid for: {}; fused ideal-ness {:.4} % ({} of {}){}, {} edges fused, {} builds",
         t.sampled,
         timings.join(", "),
         t.valid,
         t.ran,
         t.refused_in_region,
         if lasting.is_empty() { "none".into() } else { lasting.join(", ") },
-        if gaps.is_empty() { "none".into() } else { gaps.join(", ") },
         if t.total == 0 { 100.0 } else { 100.0 * t.equal as f64 / t.total as f64 },
         t.equal,
         t.total,
@@ -258,8 +226,6 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         t.fused,
         t.builds,
     );
-    // The frame read by a producer runs (it once was a gap).
-    assert!(!t.gaps.keys().any(|g| g.contains("in the frame and read by a producer")), "{gaps:?}");
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
 }
 
