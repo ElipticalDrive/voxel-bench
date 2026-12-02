@@ -515,16 +515,40 @@ fn blocks_as_by_hand(text: &str, ids: &[&str], hand: &[Hand]) {
 }
 
 #[test]
+fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
+    // `in` and `more` both read the seed items; `in` is fed `a` from the second round on,
+    // `more` keeps the seed items (m = 3) in every round.
+    let text = "node s0 = seed\nnode s = step\nedge s0.out -> s.in\nedge s0.out -> s.more\nedge s.a -> s.in iterated\n\
+                output seen = s.seen\noutput last = s.last\n";
+    let (mut items, mut seen, mut last) = (SEEDS.to_vec(), vec![], vec![]);
+    let m = SEEDS.len() as u32;
+    while !items.is_empty() {
+        let mut next = vec![];
+        for &v in &items {
+            let (a, _, s, _) = step_of(v, m);
+            next.extend(a);
+            seen.push(s);
+        }
+        // The last round's `last` is what the slot holds after the rounds.
+        last = items.iter().map(|&v| step_of(v, m).3).collect();
+        items = next;
+    }
+    for frame in run(text, 2) {
+        assert_eq!(frame["seen"], sorted(seen.clone()));
+        assert_eq!(frame["last"], sorted(last.clone()));
+    }
+}
+
+#[test]
 fn two_iterated_edges_closing_the_same_function_are_one_block() {
     let text = "node s = seed\nnode x = step\nedge s.out -> x.in\nedge s.more -> x.more\n\
                 edge x.a -> x.in iterated\nedge x.b -> x.more iterated\n";
-    let x = Hand { input: (From::Seed, Some(From::Node(0, 0))), more: Some((From::Seed, Some(From::Node(0, 1)))) };
-    blocks_as_by_hand(text, &["x"], &[x]);
-    // One slot giving both inputs their first values is not yet run (built code binds it once).
+    let x = || Hand { input: (From::Seed, Some(From::Node(0, 0))), more: Some((From::Seed, Some(From::Node(0, 1)))) };
+    blocks_as_by_hand(text, &["x"], &[x()]);
+    // One slot giving both inputs their first values (the seed items, as `s.more` gives):
+    // each still takes its own edge's value from the second round on.
     let shared = text.replace("s.more -> x.more", "s.out -> x.more");
-    let r: Vec<String> = Program::compile(&graph(&shared, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
-    let why = "not yet: the input fed takes its first value from a slot another input of x reads too";
-    assert_eq!(r, [format!("x.a -> x.in: {why}"), format!("x.b -> x.more: {why}")]);
+    blocks_as_by_hand(&shared, &["x"], &[x()]);
 }
 
 #[test]

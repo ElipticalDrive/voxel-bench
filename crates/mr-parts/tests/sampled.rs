@@ -68,6 +68,7 @@ const LIFTED: &[&str] = &[
     "reading a stored value",
     "and they read",
     "and the node cannot take",
+    "takes its first value from a slot another input",
 ];
 
 /// What a reason is: `Ok(lasting reason)`, `Err(Some(gap))` for a stated gap, `Err(None)` for

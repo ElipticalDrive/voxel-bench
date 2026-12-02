@@ -295,6 +295,8 @@ struct Fed {
     input: (usize, usize),
     first: usize,
     slot: usize,
+    /// The slot whose value `first` is given before the first round ([`Plan::copies`]).
+    copy: Option<usize>,
 }
 
 /// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
@@ -1303,7 +1305,21 @@ impl Program {
             ports.push(ports[source].clone());
             writer.insert(l, writer[&source]);
         }
-        let slot_count = slot_count + late.len();
+        let mut slot_count = slot_count + late.len();
+        // A fed input whose node reads its first value's slot on another input too: a slot of
+        // its own, given that value before the first round.
+        let mut copies: HashMap<usize, usize> = HashMap::new();
+        for it in &iterated {
+            let (n, i) = it.input;
+            let Some(first) = nodes[n].bound[i].filter(|&s| s < slot_count) else { continue };
+            if nodes[n].bound.iter().enumerate().any(|(j, b)| j != i && *b == Some(first)) {
+                copies.insert(slot_count, first);
+                ports.push(ports[first].clone());
+                writer.insert(slot_count, writer[&first]);
+                nodes[n].bound[i] = Some(slot_count);
+                slot_count += 1;
+            }
+        }
         // What each input's provider offers of its type's optional functions; a node object
         // made again with it chooses its code (never while running); a reader requiring a
         // function its provider lacks gets the type's adapter, or is refused without one.
@@ -1412,6 +1428,7 @@ impl Program {
             nodes,
             writer,
             late,
+            copies,
             ports,
             shadow,
             empty,
@@ -1463,7 +1480,7 @@ impl Program {
                 }
             }
         }
-        let (mut schedule, blocks) = order(&plan.nodes, &plan.writer, &plan.late, &iterated, &given_after)?;
+        let (mut schedule, blocks) = order(&plan, &iterated, &given_after)?;
         let rounds = rounds_of(&plan, &iterated, blocks, &outputs)?;
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
@@ -1649,6 +1666,7 @@ impl Program {
             nodes: self.plan.nodes.clone(),
             writer: self.plan.writer.clone(),
             late: self.plan.late.clone(),
+            copies: self.plan.copies.clone(),
             ports: self.plan.ports.clone(),
             shadow: self.plan.shadow.clone(),
             empty: self.plan.empty.clone(),
@@ -2209,9 +2227,7 @@ impl Program {
         for (l, source) in late {
             let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
             if let Some(&first) = given.get(&source) {
-                let from = &self.slots[first];
-                let native = from.native.as_ref().map(|v| (stored.download)(&(stored.upload)(v), None));
-                self.slots[l] = Slot { native, held: from.held.clone(), extent: from.extent };
+                self.copy_slot(first, l);
                 continue;
             }
             given.insert(source, l);
@@ -2646,6 +2662,11 @@ impl Program {
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
         // Per nearest-wins scatter: the values joined and the key each index holds.
         let mut nearest: HashMap<usize, (Vec<u32>, Vec<u32>)> = HashMap::new();
+        for f in self.rounds[k].fed.clone() {
+            if let Some(source) = f.copy {
+                self.copy_slot(source, f.first);
+            }
+        }
         loop {
             self.run_span(span.clone());
             for c in 0..self.rounds[k].collect.len() {
@@ -2702,6 +2723,15 @@ impl Program {
             self.slots[slot].held.clear();
             self.host_value(slot, words);
         }
+    }
+
+    /// Gives slot `to` the value slot `from` holds now: its stored form shared where held as
+    /// words, its Rust value made again from words.
+    fn copy_slot(&mut self, from: usize, to: usize) {
+        let stored = self.plan.ports[from].stored.expect("checked: an iterated edge's value has a stored form");
+        let s = &self.slots[from];
+        let native = s.native.as_ref().map(|v| (stored.download)(&(stored.upload)(v), None));
+        self.slots[to] = Slot { native, held: s.held.clone(), extent: s.extent };
     }
 
     /// Whether the rounds ask for the keys of the nearest-wins scatter into `slot`.
@@ -4992,6 +5022,8 @@ fn fusions(
                 });
                 let refused = if plan.late.contains_key(&slot) {
                     Some("late: its value is the previous frame's".to_string())
+                } else if plan.copies.contains_key(&slot) {
+                    Some("fed by an iterated edge: its first value is a copy".to_string())
                 } else if !on {
                     Some("fusion is off".to_string())
                 } else if marks.get(&(n, input)) == Some(&false) {
@@ -5186,16 +5218,7 @@ fn rounds_of(
                 ));
             }
             let first = plan.nodes[it.input.0].bound[it.input.1].expect("checked: bound");
-            // Built code binds a slot once per call: rebinding it for one input would rebind it
-            // for every other input of the node reading it.
-            let node = &plan.nodes[it.input.0];
-            if node.bound.iter().enumerate().any(|(i, b)| i != it.input.1 && *b == Some(first)) {
-                errors.push(invalid(
-                    &it.at,
-                    format!("not yet: the input fed takes its first value from a slot another input of {} reads too", node.id),
-                ));
-            }
-            fed.push(Fed { input: it.input, first, slot: it.slot });
+            fed.push(Fed { input: it.input, first, slot: it.slot, copy: plan.copies.get(&first).copied() });
         }
         let at = &iterated[edges[0]].at;
         // The body's outputs read after its rounds: by functions outside it, or the system.
@@ -5249,13 +5272,8 @@ fn rounds_of(
 /// to the writer of its value); bodies sharing a function, directly or through others, are one
 /// block, which runs after everything any of it depends on and before everything depending on
 /// any of it. Returns the order and each block with its edges.
-fn order(
-    nodes: &[Node],
-    writer_of_slot: &HashMap<usize, (usize, usize)>,
-    late: &HashMap<usize, usize>,
-    iterated: &[Iterated],
-    given_after: &[(Call, Call)],
-) -> Result<Ordered, Vec<Invalid>> {
+fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Call)]) -> Result<Ordered, Vec<Invalid>> {
+    let (nodes, writer_of_slot) = (&plan.nodes, &plan.writer);
     let mut ids = vec![];
     let mut index = HashMap::new();
     for (n, node) in nodes.iter().enumerate() {
@@ -5269,10 +5287,11 @@ fn order(
         for (f, decl) in node.decl.functions.iter().enumerate() {
             let me = index[&(n, f)];
             for (i, slot) in node.bound.iter().enumerate() {
-                // A late slot's value was written the frame before: no wait for its writer.
+                // A late slot's value was written the frame before: no wait for its writer (nor
+                // for a copy of one).
                 if let Some(slot) = slot
                     && decl.reads_input(i)
-                    && !late.contains_key(slot)
+                    && !plan.late.contains_key(plan.copies.get(slot).unwrap_or(slot))
                 {
                     after[me].push(index[&writer_of_slot[slot]]);
                 }

@@ -365,6 +365,11 @@ pub struct Plan {
     /// The slots bound by edges marked `late`, each with the slot it carries from the previous
     /// frame (its source): an output's, or another late slot's (a value two frames old).
     pub late: HashMap<usize, usize>,
+    /// Slots given, before the first round of the rounds feeding them, the value another slot
+    /// (their source) holds then: the first value of an input fed by an iterated edge whose
+    /// node reads the same slot on another input, so rebinding it between rounds rebinds only
+    /// that input (built code binds each slot once).
+    pub copies: HashMap<usize, usize>,
     /// Per slot, its port (for its stored form).
     pub ports: Vec<Port>,
     /// Nodes the system made as others' state as it stood at the end of the frame before (what
@@ -399,10 +404,10 @@ impl Plan {
             })
             .expect("the writer writes it")
     }
-    /// The output's slot a late slot carries, through late slots carrying late ones; any other
-    /// slot itself.
+    /// The output's slot a late slot carries, through late slots carrying late ones and copies
+    /// ([`Plan::copies`]); any other slot itself.
     pub fn late_source(&self, mut slot: usize) -> usize {
-        while let Some(&s) = self.late.get(&slot) {
+        while let Some(&s) = self.late.get(&slot).or(self.copies.get(&slot)) {
             slot = s;
         }
         slot
