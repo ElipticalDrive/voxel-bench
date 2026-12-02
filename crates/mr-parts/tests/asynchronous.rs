@@ -2090,3 +2090,63 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
         }
     }
 }
+
+/// Open functions at two outputs: `f` adds 1, `g` adds 2.
+struct Two;
+
+impl DynNode for Two {
+    fn call(&mut self, k: usize, io: &mut Io) {
+        io.put::<Opened>(k, std::sync::Arc::new(move |x: u32| x + 1 + k as u32));
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, _: Vec<Vec<u32>>) {}
+}
+
+fn two() -> Component {
+    let base = opened_parts(true)[0].clone();
+    let open = |name, port| FnDecl { name, writes: vec![Write::Output { port, how: Out::Callable }], reads: vec![], ..base.functions[1].clone() };
+    Component {
+        outputs: vec![base.outputs[0].clone(), Port { name: "g", ..base.outputs[0].clone() }],
+        functions: vec![open("f", 0), open("g", 1)],
+        new: |_| Box::new(Two),
+        code: vec![(words_api(), "fn $self.f.f(x: u32) -> u32 { return x + 1u; }\nfn $self.g.f(x: u32) -> u32 { return x + 2u; }\n")],
+        ..base
+    }
+}
+
+#[test]
+fn open_functions_arrive_at_the_output_they_left() {
+    let _serial = serial();
+    let mut lib = opened(true);
+    lib.components.push(("two", two));
+    for timing in ["async", "async gate", "async gate gate"] {
+        for outputs in [&["g"][..], &["f"], &["g", "f"], &["f", "g"]] {
+            for gpu in [false, true] {
+                let at = if gpu { " in gpu" } else { "" };
+                let mut text = format!("{}node s = two\n", if gpu { "kernel gpu = gpu\n" } else { "" });
+                for o in outputs {
+                    text += &format!("node t{o} = take{at}\nedge s.{o} -> t{o}.f {timing}\noutput {o} = t{o}.out\n");
+                }
+                let Some(p) = compile(&Graph::parse(&text).unwrap(), &lib) else {
+                    eprintln!("SKIPPED: on the GPU");
+                    continue;
+                };
+                let mut p = p.unwrap_or_else(|e| panic!("{text}: {e:?}"));
+                let start = Instant::now();
+                let mut seen = std::collections::HashSet::new();
+                while seen.len() < outputs.len() {
+                    assert!(start.elapsed() < Duration::from_secs(30), "{text}: seen {seen:?}");
+                    for (name, words, _) in frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{text}: {f}")) {
+                        // The empty value until one arrived.
+                        if words[0] != 0 {
+                            assert_eq!(words[0], if name == "f" { 1 } else { 2 }, "{text}: {name}");
+                            seen.insert(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
