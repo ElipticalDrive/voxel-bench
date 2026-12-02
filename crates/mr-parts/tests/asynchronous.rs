@@ -1823,8 +1823,13 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
 /// empty value), `t` natively or on the GPU, until `enough` holds of what it gave (30 s at
 /// most); `None` where there is no GPU.
 fn given_by_t(text: &str, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
+    given_by_t_of(&opened(true), text, gpu, enough)
+}
+
+/// As [`given_by_t`], over the parts of `lib`.
+fn given_by_t_of(lib: &Library, text: &str, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
     let graph = if gpu { format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")) } else { text.to_string() };
-    let mut p = compile(&Graph::parse(&graph).unwrap(), &opened(true))?.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+    let mut p = compile(&Graph::parse(&graph).unwrap(), lib)?.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
     let (start, mut got) = (Instant::now(), vec![]);
     while !enough(&got) {
         assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
@@ -1905,6 +1910,45 @@ fn open_functions_crossing_call_late_and_arrived_ones_as_their_sender_held_them(
             .unwrap();
             let (j, empty) = arrived_once_in_order(&take(&got), shift, &what);
             println!("{what}: {j} of b arrived in order, {empty} called empty");
+        }
+    }
+}
+
+/// The planted counting parts ([`opened_parts`]), their type's empty value giving 7 for every
+/// number: another than a node not yet run gives.
+fn sevens() -> Library {
+    fn part(k: usize) -> Component {
+        static CODE: std::sync::OnceLock<[(&'static str, &'static str); 1]> = std::sync::OnceLock::new();
+        let code = CODE.get_or_init(|| [(words_api(), "fn $self.value.f(x: u32) -> u32 { return 7u; }\n")]);
+        let mut c = opened_parts(true)[k].clone();
+        for p in c.inputs.iter_mut().chain(&mut c.outputs).filter(|p| p.empty.is_some()) {
+            p.empty = Some(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 7u32) as Opened), code, offers: &[] });
+        }
+        c
+    }
+    let mut lib = mr_parts::library();
+    let parts: [fn() -> Component; 3] = [|| part(0), || part(1), || part(2)];
+    lib.components.extend([("base", parts[0]), ("give", parts[1]), ("take", parts[2])]);
+    lib
+}
+
+#[test]
+fn open_functions_crossing_call_the_empty_value_of_a_late_one_not_its_first_state() {
+    let nodes = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n";
+    // The first of them calls the empty value, the k-th what `b` gave at k - 1.
+    let want: Vec<u32> = (1..=4).map(|k| k + if k == 1 { 7 } else { 100 * (k - 1) }).collect();
+    let lib = sevens();
+    for gpu in [false, true] {
+        for edge in ["", "gate", "gate latency=2", "async", "async gate", "async gate latency=2"] {
+            let text = format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f {edge}\n");
+            // A frame in which none has arrived gives the empty value itself.
+            let arrived = |v: &[u32]| -> Vec<u32> { v.iter().copied().filter(|&x| x != 7).collect() };
+            let Some(got) = given_by_t_of(&lib, &text, gpu, |v| arrived(v).len() == want.len()) else {
+                eprintln!("SKIPPED: on the GPU");
+                continue;
+            };
+            assert_eq!(arrived(&got), want, "`{edge}`, gpu {gpu}");
+            assert!(edge.starts_with("async") || got.len() == want.len(), "`{edge}`, gpu {gpu}: {got:?}");
         }
     }
 }
