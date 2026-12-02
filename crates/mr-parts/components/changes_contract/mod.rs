@@ -40,5 +40,6 @@ pub fn component() -> Component {
         code: vec![],
         standing: mr_core::Standing::Contract,
         known: known::answers,
+        cases: Default::default(),
     }
 }

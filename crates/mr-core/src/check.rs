@@ -79,8 +79,18 @@ pub struct Score {
     /// at its default.
     pub modes: Vec<(&'static str, &'static str)>,
     /// The regions its inputs were sampled inside (input, region), as it states for those
-    /// modes; any other input sampled anywhere.
+    /// modes, and those a corner case of the reference is exercised by (an input, or an open
+    /// output whose probe asks inside it); any other input sampled anywhere.
     pub regions: Vec<(&'static str, &'static str)>,
+    /// The corner cases the reference was set to as the component keeps them where it runs
+    /// (case, mode), its own statement or its API's ([`crate::Cases`]); every other case of
+    /// the reference at its default.
+    pub cases: Vec<(&'static str, &'static str)>,
+    /// The cases among them left free: an element equal to any answer the case allows is equal.
+    pub free: Vec<&'static str>,
+    /// What the component keeps (case, mode) that no reference of its type decides: flagged,
+    /// neither scored nor failed.
+    pub uncovered: Vec<(&'static str, &'static str)>,
     /// Its ideal-ness, or why it could not be checked there (no graph of it compiles, or a
     /// run failed).
     pub outcome: Result<Ideal, String>,
@@ -160,16 +170,27 @@ impl Compared {
     /// Compares one frame's elements, `ours` against `theirs`; gives the index of the first
     /// that differs, if any.
     pub fn add(&mut self, ours: &[u32], theirs: &[u32]) -> Option<usize> {
-        let (a, b) = (ours.chunks(self.words), theirs.chunks(self.words));
+        self.add_any(ours, &[theirs])
+    }
+
+    /// Compares one frame's elements, `ours` against each of `theirs` (the answers a free
+    /// corner case allows, the first the reference's default): an element equal to its
+    /// counterpart in one of them is equal, else measured against the first's. Gives the index
+    /// of the first that differs, if any.
+    pub fn add_any(&mut self, ours: &[u32], theirs: &[&[u32]]) -> Option<usize> {
+        let (a, b) = (ours.chunks(self.words), theirs[0].chunks(self.words));
         let (both, n) = (a.len().min(b.len()), a.len().max(b.len()));
         let mut first = None;
         let mut equal = 0;
+        let (measure, words) = (self.measure, self.words);
+        let differ = |x: &[u32], y: &[u32]| match measure {
+            _ if x == y => vec![],
+            Some(m) => m(x, y),
+            None => vec![Difference { kind: "unequal", steps: None }],
+        };
         for (i, (x, y)) in a.zip(b).enumerate() {
-            let differences = match self.measure {
-                _ if x == y => vec![],
-                Some(m) => m(x, y),
-                None => vec![Difference { kind: "unequal", steps: None }],
-            };
+            let other = |t: &&[u32]| t.chunks(words).nth(i).is_some_and(|z| differ(x, z).is_empty());
+            let differences = if theirs[1..].iter().any(other) { vec![] } else { differ(x, y) };
             if differences.is_empty() {
                 equal += 1;
                 continue;
@@ -249,7 +270,14 @@ impl std::fmt::Display for Score {
         for (input, region) in &self.regions {
             write!(f, "; {input} {region}")?;
         }
+        for (case, mode) in &self.cases {
+            write!(f, "; case {case} {mode}{}", if self.free.contains(case) { " (left free)" } else { "" })?;
+        }
         write!(f, "): ")?;
+        if !self.uncovered.is_empty() {
+            let u: Vec<String> = self.uncovered.iter().map(|(c, m)| format!("{c} {m}")).collect();
+            write!(f, "[flagged: no reference of its type decides {}] ", u.join(", "))?;
+        }
         match &self.outcome {
             Ok(i) => {
                 if i.open_only {
@@ -323,14 +351,102 @@ pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
     lib.components.iter().map(|(n, f)| (*n, f())).collect()
 }
 
-/// The reference of `c`'s type, if the library has one. A source (no inputs) has nothing to be
-/// compared with: its type's reference is a [`Standing::Contract`] taking its outputs as its
-/// inputs; it is never compared with another's output.
-pub fn reference_of(lib: &Library, c: &Component) -> Option<&'static str> {
+/// The references of `c`'s type in the library's order (a type may have several, for subtypes
+/// and policies). A source (no inputs) has nothing to be compared with: its type's references
+/// are [`Standing::Contract`]s taking its outputs as their inputs; it is never compared with
+/// another's output.
+pub fn references_of(lib: &Library, c: &Component) -> Vec<&'static str> {
     let parts = components(lib);
-    let same = parts.iter().find(|(_, r)| matches!(r.standing, Standing::Reference | Standing::Contract) && kind(r) == kind(c));
-    let contract = || parts.iter().find(|(_, r)| r.standing == Standing::Contract && c.inputs.is_empty() && sorted(&r.inputs) == sorted(&c.outputs));
-    same.or_else(contract).map(|(n, _)| *n)
+    let same: Vec<&'static str> = parts.iter().filter(|(_, r)| matches!(r.standing, Standing::Reference | Standing::Contract) && kind(r) == kind(c)).map(|(n, _)| *n).collect();
+    if !same.is_empty() {
+        return same;
+    }
+    parts.iter().filter(|(_, r)| r.standing == Standing::Contract && c.inputs.is_empty() && sorted(&r.inputs) == sorted(&c.outputs)).map(|(n, _)| *n).collect()
+}
+
+/// The reference `c` is checked against wherever it runs on every API alike: the one
+/// [`policy`] picks for what it states itself.
+pub fn reference_of(lib: &Library, c: &Component) -> Option<&'static str> {
+    policy(lib, c, None).map(|p| p.reference)
+}
+
+/// The corner cases `c` keeps when it runs on `api` (case, mode): those it states for every API
+/// or for that one, and for each combine it scatters through there the tie that API states
+/// ([`crate::Tie`]) unless it states that case itself. `None`: what it states for every API.
+pub fn stated(lib: &Library, c: &Component, api: Option<&str>) -> Vec<(&'static str, &'static str)> {
+    let mut out: Vec<(&'static str, &'static str)> = c.cases.keeps.iter().filter(|k| k.apis.is_empty() || api.is_some_and(|a| k.apis.contains(&a))).map(|k| (k.case, k.mode)).collect();
+    let Some((api, decl)) = api.and_then(|a| lib.apis.iter().find(|(n, _)| *n == a)) else { return out };
+    for f in c.functions.iter().filter(|f| f.apis.contains(api)) {
+        for w in &f.writes {
+            let Write::Output { how: Out::Scatter(combine, _), .. } = w else { continue };
+            for t in decl.facts.ties.iter().filter(|t| t.combine == *combine) {
+                if !out.iter().any(|(k, _)| *k == t.case) {
+                    out.push((t.case, t.mode));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What a check of a component sets its reference to: the reference, each case's knob set to
+/// the mode kept, and the cases left free with the modes giving the answers they allow.
+#[derive(Clone, Debug)]
+pub struct Policy {
+    pub reference: &'static str,
+    /// The cases kept (case, mode), in the order stated.
+    pub kept: Vec<(&'static str, &'static str)>,
+    /// Knob settings of the reference: one per answer a free case allows (every combination
+    /// when several are free), each with every case kept set; one when none is free.
+    pub settings: Vec<Vec<(&'static str, f64)>>,
+    pub free: Vec<&'static str>,
+    pub uncovered: Vec<(&'static str, &'static str)>,
+}
+
+/// The mode named `mode` of reference `r`'s case `case`, if `r` decides that case in that mode.
+fn decided(r: &Component, case: &str, mode: &'static str) -> Option<(crate::Case, Mode)> {
+    let decl = *r.cases.decides.iter().find(|d| d.knob == case)?;
+    let knob = r.knobs.iter().find(|k| k.name == case)?;
+    if decl.any == Some(mode) {
+        return Some((decl, Mode { value: knob.default, name: mode }));
+    }
+    knob.modes.iter().find(|m| m.name == mode).map(|m| (decl, *m))
+}
+
+/// The reference `c` is checked against when it runs on `api` (`None`: what it states for every
+/// API), and how it is set: of `c`'s type's references, the one deciding the most of the cases
+/// `c` keeps there (the first in the library's order among equals); what it does not decide is
+/// flagged.
+pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy> {
+    let kept = stated(lib, c, api);
+    let mut best: Option<(&'static str, Component, usize)> = None;
+    for name in references_of(lib, c) {
+        let r = lib.component(name).expect("listed");
+        let n = kept.iter().filter(|(k, m)| decided(&r, k, m).is_some()).count();
+        if best.as_ref().is_none_or(|(_, _, b)| n > *b) {
+            best = Some((name, r, n));
+        }
+    }
+    let (reference, r, _) = best?;
+    let mut fixed = vec![];
+    let mut free: Vec<(&'static str, Vec<Mode>)> = vec![];
+    let mut uncovered = vec![];
+    for &(case, mode) in &kept {
+        match decided(&r, case, mode) {
+            Some((decl, _)) if decl.any == Some(mode) => {
+                let knob = r.knobs.iter().find(|k| k.name == case).expect("decided");
+                free.push((case, knob.modes.iter().filter(|m| m.name != mode).copied().collect()));
+            }
+            Some((_, m)) => fixed.push((case, m.value)),
+            None => uncovered.push((case, mode)),
+        }
+    }
+    let mut settings = vec![fixed];
+    for (case, modes) in &free {
+        settings = settings.into_iter().flat_map(|s| modes.iter().map(move |m| s.iter().copied().chain([(*case, m.value)]).collect())).collect();
+    }
+    let kept = kept.into_iter().filter(|p| !uncovered.contains(p)).collect();
+    Some(Policy { reference, kept, settings, free: free.into_iter().map(|(c, _)| c).collect(), uncovered })
 }
 
 /// Checks every technique of the library whose type has a reference, at every placement its
@@ -342,7 +458,7 @@ pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'stati
         if c.standing != Standing::Technique {
             continue;
         }
-        if reference_of(lib, &c).is_some() {
+        if !references_of(lib, &c).is_empty() {
             scores.extend(check(lib, name, sampling));
         } else {
             uncovered.push(name);
@@ -524,12 +640,30 @@ fn splice(g: &mut Graph, way: &Graph, prefix: &str, id: &str) -> String {
     renamed(id)
 }
 
-/// The graphs comparing `name` (node `c`) with `reference` (node `r`) at `place` for one seed,
-/// in the order to try; outputs named `PORT` and `PORT~reference`. With `whole` the node is
-/// placed there; without, only the probes of its open outputs are (so its open functions run
-/// there, compiled into the probes' code) and the node goes where the compiler puts it.
+/// How a check sets its reference and what it makes: the reference's knob settings, one node
+/// each ([`Policy::settings`]), and the regions of a corner case's made values ([`crate::Case::made`]).
+struct Setup<'a> {
+    settings: &'a [Vec<(&'static str, f64)>],
+    made: &'a [Region],
+}
+
+/// The id of the reference's node with setting `k`: `r`, then `r1`, `r2`, ...
+fn ref_id(k: usize) -> String {
+    if k == 0 { "r".into() } else { format!("r{k}") }
+}
+
+/// The name of reference output `port` of the node with setting `k`.
+fn ref_output(port: &str, k: usize) -> String {
+    if k == 0 { format!("{port}~reference") } else { format!("{port}~reference~{k}") }
+}
+
+/// The graphs comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
+/// setting) at `place` for one seed, in the order to try; outputs named `PORT` and
+/// `PORT~reference` (`PORT~reference~K` for setting `K`). With `whole` the node is placed there;
+/// without, only the probes of its open outputs are (so its open functions run there, compiled
+/// into the probes' code) and the node goes where the compiler puts it.
 #[allow(clippy::too_many_arguments)]
-fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Result<Candidates, String> {
+fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
         return Ok(Candidates { sets: contract_graphs(name, c, reference, r, place, whole, modes).into_iter().map(|g| (g, vec![])).collect() });
     }
@@ -544,11 +678,17 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         base.nodes.push(node("c", name, c, None, None, seed));
     }
     base.nodes[0].knobs.extend(knob_modes(c, modes));
-    base.nodes.push(node("r", reference, r, None, None, seed));
+    let refs: Vec<String> = (0..setup.settings.len().max(1)).map(ref_id).collect();
+    for (k, id) in refs.iter().enumerate() {
+        let mut n = node(id, reference, r, None, None, seed);
+        n.knobs.extend(setup.settings.get(k).into_iter().flatten().map(|(knob, v)| (knob.to_string(), *v)));
+        base.nodes.push(n);
+    }
     // Each node's own iterated edges closed: run to the end of the rounds, what they leave is
     // compared; the outputs fed back are each round's work, the node's own choice, not compared.
     let (ci, ri) = (iterations(c), iterations(r));
-    for (who, n, pairs) in [("c", c, &ci), ("r", r, &ri)] {
+    let nodes: Vec<(&str, &Component, &Pairs)> = std::iter::once(("c", c, &ci)).chain(refs.iter().map(|id| (id.as_str(), r, &ri))).collect();
+    for (who, n, pairs) in nodes {
         for &(o, i) in pairs {
             let mut e = edge((who, n.outputs[o].name), (who, n.inputs[i].name));
             e.iterated = true;
@@ -568,14 +708,22 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         let probe = components(lib).into_iter().find(|(_, p)| p.standing == Standing::Probe && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1);
         if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
-            base.outputs.push((format!("{}~reference", port.name), End { node: "r".into(), port: ro.into() }));
+            for (k, id) in refs.iter().enumerate() {
+                base.outputs.push((ref_output(port.name, k), End { node: id.clone(), port: ro.into() }));
+            }
             continue;
         }
         let (probe, pc) = probe.ok_or(format!("no probe of {}", port.ty_name))?;
         let probed = pc.inputs.iter().position(|i| i.ty == port.ty).expect("found by it");
-        for (who, from, kernel, api) in [("c", port.name, kernel, Some(place.api)), ("r", ro, None, None)] {
+        // The probe asks inside the regions of a corner case made of what it asks.
+        let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.ty).copied().collect();
+        let stay = staying(&pc.inputs[probed], &made).ok_or_else(|| format!("the probe {probe} cannot ask inside {}", made.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
+        let whos = std::iter::once(("c".to_string(), port.name, kernel, Some(place.api))).chain(refs.iter().map(|id| (id.clone(), ro, None, None)));
+        for (k, (who, from, kernel, api)) in whos.enumerate() {
+            let who = who.as_str();
             let id = format!("probe_{who}_{o}");
             base.nodes.push(node(&id, probe, &pc, kernel, api, seed));
+            base.nodes.last_mut().expect("pushed").knobs.extend(stay.iter().cloned());
             base.edges.push(edge((who, from), (&id, pc.inputs[probed].name)));
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
                 let Some((way, at, port)) = providers(lib, input.ty, &[], place, 3, seed).into_iter().next() else {
@@ -584,11 +732,11 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
                     }
                     continue;
                 };
-                let from = splice(&mut base, &way, &format!("q{o}{who}{i}_"), &at);
+                let from = splice(&mut base, &way, &format!("q{o}{who}_{i}_"), &at);
                 base.edges.push(edge((&from, port), (&id, input.name)));
             }
             for out in &pc.outputs {
-                let shown = if who == "c" { format!("{}.{}", port.name, out.name) } else { format!("{}.{}~reference", port.name, out.name) };
+                let shown = if k == 0 { format!("{}.{}", port.name, out.name) } else { ref_output(&format!("{}.{}", port.name, out.name), k - 1) };
                 base.outputs.push((shown, End { node: id.clone(), port: out.name.into() }));
             }
         }
@@ -597,7 +745,12 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     let mut feeds = vec![];
     for (i, input) in c.inputs.iter().enumerate() {
         let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
-        let inside = regions(c, modes, i);
+        let mut inside = regions(c, modes, i);
+        for m in setup.made.iter().filter(|m| (m.ty)() == input.ty) {
+            if !inside.contains(m) {
+                inside.push(*m);
+            }
+        }
         let ways = providers(lib, input.ty, &inside, place, 3, seed);
         if ways.is_empty() {
             if input.need == Need::Always {
@@ -606,16 +759,21 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             }
             continue;
         }
-        feeds.push(Feed { input: i, c: input.name, r: ri, ways });
+        feeds.push(Feed { input: i, c: input.name, r: ri, refs: refs.clone(), ways });
     }
     Ok(Candidates { sets: vec![(base, feeds)] })
 }
+
+/// A node's iterated edges, as [`iterations`] gives them.
+type Pairs = Vec<(usize, usize)>;
 
 /// One input's ways of being fed: input `input` of `c` (port `c`), port `r` of the reference.
 struct Feed {
     input: usize,
     c: &'static str,
     r: &'static str,
+    /// The reference's nodes reading it.
+    refs: Vec<String>,
     ways: Vec<Way>,
 }
 
@@ -653,7 +811,9 @@ impl Candidates {
                 let (way, id, port) = &feed.ways[w];
                 let from = splice(&mut g, way, &format!("i{}w{w}_", feed.input), id);
                 g.edges.push(edge((&from, port), ("c", feed.c)));
-                g.edges.push(edge((&from, port), ("r", feed.r)));
+                for id in &feed.refs {
+                    g.edges.push(edge((&from, port), (id, feed.r)));
+                }
             }
             return g;
         }
@@ -689,29 +849,63 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
         .collect()
 }
 
-/// Checks component `name` against its type's reference at every placement its code offers,
-/// once the reference's known answers passed (else one score saying why it is untrusted).
+/// Checks component `name` against a reference of its type at every placement its code offers
+/// (the one [`policy`] picks for the cases it keeps there, set to them), once that reference's
+/// known answers passed (else one score saying why it is untrusted). Besides its inputs
+/// sampled as usual, once more per corner case of the reference with values made to exercise
+/// it ([`crate::Case::made`]).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
-    let Some(reference) = reference_of(lib, &c) else {
-        return vec![Score { component: name.into(), reference: "-".into(), placement: "-".into(), modes: vec![], regions: vec![], outcome: Err("no reference of its type".into()) }];
-    };
-    let r = lib.component(reference).expect("listed");
-    // Nothing is scored against a reference before its known answers passed in this run.
-    if let Err(e) = crate::known::trust(&r) {
-        return vec![Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], outcome: Err(format!("its reference is untrusted: {e}")) }];
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], outcome: Err(e) };
+    if references_of(lib, &c).is_empty() {
+        return vec![unscored("-", "no reference of its type".into())];
     }
     let mut scores = vec![];
+    // Nothing is scored against a reference before its known answers passed in this run.
+    let mut trusted: Vec<(&'static str, bool)> = vec![];
     for modes in mode_sets(&c) {
         for place in placements(lib, &c) {
-            scores.push(Score {
-                component: name.into(),
-                reference: reference.into(),
-                placement: place.shown.clone(),
-                modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
-                regions: c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, &modes, i).into_iter().map(|r| (p.name, r.name))).collect(),
-                outcome: check_at(lib, name, &c, reference, &r, &place, sampling, &modes),
-            });
+            let policy = policy(lib, &c, Some(place.api)).expect("it has references");
+            let r = lib.component(policy.reference).expect("listed");
+            let ok = match trusted.iter().find(|(n, _)| *n == policy.reference) {
+                Some((_, ok)) => *ok,
+                None => {
+                    let t = crate::known::trust(&r);
+                    if let Err(e) = &t {
+                        scores.push(unscored(policy.reference, format!("its reference is untrusted: {e}")));
+                    }
+                    trusted.push((policy.reference, t.is_ok()));
+                    t.is_ok()
+                }
+            };
+            if !ok {
+                continue;
+            }
+            let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, &modes, i).into_iter().map(|r| (p.name, r.name))).collect();
+            let made = std::iter::once(&[][..]).chain(r.cases.decides.iter().map(|d| d.made).filter(|m| !m.is_empty()));
+            for made in made {
+                let mut regions = own.clone();
+                for m in made {
+                    let probed = |p: &&crate::Port| components(lib).iter().any(|(_, q)| q.standing == Standing::Probe && q.inputs.iter().any(|i| i.ty == p.ty));
+                    for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.ty == (m.ty)()) {
+                        if !regions.contains(&(p.name, m.name)) {
+                            regions.push((p.name, m.name));
+                        }
+                    }
+                }
+                let setup = Setup { settings: &policy.settings, made };
+                scores.push(Score {
+                    component: name.into(),
+                    reference: policy.reference.into(),
+                    placement: place.shown.clone(),
+                    modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
+                    regions,
+                    cases: policy.kept.clone(),
+                    free: policy.free.clone(),
+                    uncovered: policy.uncovered.clone(),
+                    outcome: check_at(lib, name, &c, policy.reference, &r, &place, sampling, &modes, &setup),
+                });
+            }
         }
     }
     scores
@@ -766,7 +960,7 @@ fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)]) -> Result<Ideal, String> {
+fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Ideal, String> {
     let options = Options { fuse: false, ..Options::default() };
     let mut ideal = Ideal::default();
     // The way of feeding found for the first seed is kept for the others.
@@ -774,10 +968,10 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
     let open = c.outputs.iter().any(|o| o.stored.is_none());
     let contract = probes_contract(c, r);
     for &seed in &sampling.seeds {
-        let mut candidates = graphs(lib, name, c, reference, r, place, seed, true, modes)?;
+        let mut candidates = graphs(lib, name, c, reference, r, place, seed, true, modes, setup)?;
         let whole = candidates.len();
         if open {
-            candidates.extend(graphs(lib, name, c, reference, r, place, seed, false, modes)?);
+            candidates.extend(graphs(lib, name, c, reference, r, place, seed, false, modes, setup)?);
         }
         let mut refusals = vec![];
         let mut program = None;
@@ -818,11 +1012,17 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             for (out, words, stored) in &outputs {
                 // A contract is kept where an element is zero words.
                 let kept;
+                let mut alternatives: Vec<&[u32]> = vec![];
                 let theirs = if contract {
                     kept = vec![0; words.len()];
                     &kept
                 } else {
-                    let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == format!("{out}~reference")) else { continue };
+                    let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == ref_output(out, 0)) else { continue };
+                    // A free case's other answers: the reference's nodes of the other settings.
+                    for k in 1.. {
+                        let Some((_, other, _)) = outputs.iter().find(|(n, ..)| *n == ref_output(out, k)) else { break };
+                        alternatives.push(other);
+                    }
                     theirs
                 };
                 let at = match ideal.outputs.iter().position(|c| c.output == *out) {
@@ -834,7 +1034,8 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                 };
                 let c = &mut ideal.outputs[at];
                 let (equal, total) = (c.equal, c.total);
-                let first = c.add(words, theirs);
+                let all: Vec<&[u32]> = std::iter::once(&theirs[..]).chain(alternatives).collect();
+                let first = c.add_any(words, &all);
                 if let Some(i) = first
                     && ideal.first_difference.is_none()
                 {

@@ -200,6 +200,7 @@ impl Input {
             code: vec![],
             standing: Standing::Technique,
             known: crate::known::none,
+            cases: Default::default(),
         }
     }
 

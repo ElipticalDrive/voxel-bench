@@ -669,6 +669,45 @@ pub struct Component {
     /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
     /// through them; others give [`crate::known::none`].
     pub known: fn() -> Vec<crate::known::Known>,
+    /// Its corner cases ([`Cases`]): on a reference, the ones it decides; on a technique, the
+    /// mode it keeps of each.
+    pub cases: Cases,
+}
+
+/// Corner cases (= edge cases): inputs on which several answers are each right by some policy
+/// (a ray starting on a face two cells share, two hits of equal distance). A technique decides
+/// its own policy and states it; a reference of its type decides every policy stated, and the
+/// checks set it to the technique's ([`crate::check`]).
+#[derive(Clone, Debug, Default)]
+pub struct Cases {
+    /// On a reference: each case it can decide, a knob of its own whose modes are the
+    /// policies; the checks do not try them as ordinary modes.
+    pub decides: Vec<Case>,
+    /// On a technique: the mode it keeps of each case it states, by the case's name.
+    pub keeps: Vec<Keeps>,
+}
+
+/// A corner case a reference decides: knob `knob`, its modes the policies.
+#[derive(Clone, Copy, Debug)]
+pub struct Case {
+    pub knob: &'static str,
+    /// The name of its free mode, if it has one: any of the answers the case allows. The
+    /// reference gives them in its other modes, one each; an element equal to one of them is
+    /// equal.
+    pub any: Option<&'static str>,
+    /// Regions of values that exercise it, each of the type of a value the check makes (an
+    /// input of the node, or what a probe asks of an open output): the check also samples
+    /// inside them, by providers and probes stating they can stay inside ([`Port::within`]).
+    pub made: &'static [Region],
+}
+
+/// The mode a technique keeps of a case: the reference's knob `case` set to its mode `mode`
+/// when the technique runs on one of `apis` (empty: every API).
+#[derive(Clone, Copy, Debug)]
+pub struct Keeps {
+    pub case: &'static str,
+    pub mode: &'static str,
+    pub apis: &'static [&'static str],
 }
 
 /// What the checks of components ([`crate::check`]) use a component for. A component's type is

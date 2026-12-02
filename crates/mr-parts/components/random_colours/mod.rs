@@ -51,5 +51,6 @@ pub fn component() -> Component {
         code: vec![],
         standing: mr_core::Standing::Generator,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }

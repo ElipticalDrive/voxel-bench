@@ -517,6 +517,7 @@ fn pass() -> Component {
         code: vec![],
         standing: Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }
 

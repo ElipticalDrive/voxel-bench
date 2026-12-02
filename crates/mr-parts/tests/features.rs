@@ -82,6 +82,7 @@ fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: f
         code: vec![],
         standing: Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }
 

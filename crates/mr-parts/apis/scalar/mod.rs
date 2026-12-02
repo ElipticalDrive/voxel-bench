@@ -48,7 +48,7 @@ use std::time::SystemTime;
 
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Built, Cache, Combine, Domain, DynNode, Group, Invalid, Io, Kept,
-    KeptBuild, Need, Out, Plan, Reach, Read, Write, kept_limit, trim_kept,
+    KeptBuild, Need, Out, Plan, Reach, Read, Tie, Write, kept_limit, trim_kept,
 };
 
 struct Scalar;
@@ -749,6 +749,9 @@ pub fn api() -> ApiDecl {
             // Functions with fused reads are built together (module doc); the rest are called
             // as each node's own Rust object.
             fuses: true,
+            // A value landing on an index another holds at the same distance loses: the first
+            // to land wins (the node's own code and the built loop alike).
+            ties: &[Tie { combine: Combine::Nearest, case: "tie", mode: "first" }],
         },
         reaches: || {
             vec![Reach {

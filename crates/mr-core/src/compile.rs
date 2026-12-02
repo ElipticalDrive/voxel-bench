@@ -4513,6 +4513,7 @@ fn carried_node(
         code: vec![],
         standing: crate::Standing::Technique,
         known: crate::known::none,
+        cases: Default::default(),
     };
     dynamic.push(Box::new(Carried { port, words: vec![] }));
     exec.push(exec[beside].clone());
@@ -4561,6 +4562,7 @@ fn empty_node(port: &crate::Port, empty: crate::Empty, lib: &Library) -> crate::
         code: empty.code.to_vec(),
         standing: crate::Standing::Technique,
         known: crate::known::none,
+        cases: Default::default(),
     }
 }
 
@@ -5575,6 +5577,7 @@ mod tests {
                         native: true,
                         allocates: true,
                         fuses: false,
+                        ties: &[],
                     },
                     reaches: || {
                         vec![Reach {
@@ -5593,6 +5596,7 @@ mod tests {
                         native: false,
                         allocates: false,
                         fuses: true,
+                        ties: &[],
                     },
                     reaches: || {
                         vec![Reach {
@@ -5647,6 +5651,7 @@ mod tests {
             code: vec![],
             standing: crate::Standing::Technique,
             known: crate::known::none,
+            cases: Default::default(),
         }
     }
 
@@ -5688,6 +5693,7 @@ mod tests {
             code: vec![],
             standing: crate::Standing::Technique,
             known: crate::known::none,
+            cases: Default::default(),
         }
     }
 
@@ -5759,6 +5765,7 @@ mod tests {
             code: vec![],
             standing: crate::Standing::Technique,
             known: crate::known::none,
+            cases: Default::default(),
         }
     }
 
@@ -5808,6 +5815,7 @@ mod tests {
             code: vec![],
             standing: crate::Standing::Technique,
             known: crate::known::none,
+            cases: Default::default(),
         }
     }
 

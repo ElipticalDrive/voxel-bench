@@ -12,7 +12,7 @@ impl Backend for Probe {
 
 pub fn api() -> ApiDecl {
     ApiDecl {
-        facts: ApiFacts { native: true, allocates: true, fuses: false },
+        facts: ApiFacts { native: true, allocates: true, fuses: false, ties: &[] },
         reaches: || vec![Reach { device: "probe_device", host: false }],
         open: |_| Ok(Box::new(Probe)),
         cache: Cache::None("it builds nothing"),

@@ -139,5 +139,6 @@ pub fn component() -> Component {
         ],
         standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }

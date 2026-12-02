@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::{
     Component, DynNode, Group, Io, Knobs, Port,
-    model::{Out, Write},
+    model::{Combine, Out, Write},
 };
 
 /// A buffer of words on a back end's device; only that back end looks inside.
@@ -41,6 +41,18 @@ pub struct ApiFacts {
     /// runs it through [`Backend::call_built`]; its other functions are called as the node's
     /// object.
     pub fuses: bool,
+    /// How each combine it implements decides a tie ([`Tie`]); a component scattering through
+    /// one of them keeps that mode of that case.
+    pub ties: &'static [Tie],
+}
+
+/// How an API's code of a scatter's combine decides values tied at one index: the mode `mode`
+/// of the corner case `case` (matched by name with a reference's case, [`crate::Case`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tie {
+    pub combine: Combine,
+    pub case: &'static str,
+    pub mode: &'static str,
 }
 
 /// A device slot an API can run on, on this host.

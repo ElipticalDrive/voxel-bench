@@ -80,5 +80,6 @@ pub fn component() -> Component {
         code: vec![("wgsl", PINHOLE_WGSL)],
         standing: mr_core::Standing::Generator,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }

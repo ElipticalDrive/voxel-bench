@@ -57,5 +57,6 @@ pub fn component() -> Component {
         code: vec![],
         standing: mr_core::Standing::Reference,
         known: known::answers,
+        cases: Default::default(),
     }
 }

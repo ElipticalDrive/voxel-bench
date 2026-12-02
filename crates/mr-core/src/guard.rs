@@ -1,7 +1,8 @@
 //! The guard: a score is no worse than the last one recorded for the same key, with no fixed
 //! floor and no tolerance. A key is what was checked: the component, its reference, the API and
 //! device it ran on (with the device's own name where results may differ by device in
-//! rounding), the mode of each knob declaring modes, the regions sampled, and what fed its
+//! rounding), the mode of each knob declaring modes, the regions sampled, the corner cases the
+//! reference was set to (the component's policy, [`crate::Cases`]), and what fed its
 //! inputs (the providers' components; a component added to the library may feed a check
 //! another way, which measures something else); a knob trading quality is therefore another
 //! key, and a trade never a failure.
@@ -117,6 +118,9 @@ pub fn key(s: &Score) -> String {
     }
     for (input, region) in &s.regions {
         k += &format!("; {input} {region}");
+    }
+    for (case, mode) in &s.cases {
+        k += &format!("; case {case} {mode}");
     }
     if let Ok(i) = &s.outcome
         && !i.fed.is_empty()

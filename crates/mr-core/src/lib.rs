@@ -22,15 +22,15 @@ pub mod wire;
 pub mod worker;
 
 pub use backend::{
-    ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
+    ApiDecl, ApiFacts, Backend, Tie, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
     kept_limit, nearest_key, remove_kept, trim_kept,
 };
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Options, Program, REPLACES, SwapCheck, refuse};
 pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
-    Access, ApiType, AsAny, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, Element, Empty, Extent, Feature, FnDecl, Group, Io,
-    Field, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Standing, Stored, TypeFn, Use, Value, Within, Write,
+    Access, ApiType, AsAny, Case, Cases, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, Element, Empty, Extent, Feature, FnDecl, Group, Io,
+    Field, Keeps, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Standing, Stored, TypeFn, Use, Value, Within, Write,
     chosen, chosen_code, measure_of,
 };
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot};

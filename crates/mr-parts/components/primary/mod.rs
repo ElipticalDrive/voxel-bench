@@ -58,5 +58,6 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{hits}"))],
         standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }

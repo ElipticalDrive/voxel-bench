@@ -147,6 +147,7 @@ fn stream() -> Component {
         code: vec![],
         standing: Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }
 
@@ -505,6 +506,7 @@ fn relay() -> Component {
         code: vec![],
         standing: Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }
 
@@ -908,6 +910,7 @@ fn once(
         code: vec![],
         standing: Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }
 
@@ -1460,6 +1463,7 @@ fn opened_parts(empty: bool) -> [Component; 3] {
             code: vec![(words_api(), if calls { CALLING_CODE } else { COUNTER_CODE })],
             standing: Standing::Technique,
             known: mr_core::known::none,
+            cases: Default::default(),
         }
     };
     let base = counter(false, |_| Box::new(Counter { count: 0, step: 100 }));
@@ -1587,6 +1591,7 @@ fn reading() -> Library {
             code: vec![(words_api(), READS_CODE)],
             standing: Standing::Technique,
             known: mr_core::known::none,
+            cases: Default::default(),
         }
     };
     lib.components.push(("reads", reads));

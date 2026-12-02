@@ -243,6 +243,7 @@ impl Gate {
                 code: vec![],
                 standing: Standing::Technique,
                 known: crate::known::none,
+                cases: Default::default(),
             };
         }
         Component {
@@ -268,6 +269,7 @@ impl Gate {
             code: vec![],
             standing: Standing::Technique,
             known: crate::known::none,
+            cases: Default::default(),
         }
     }
 

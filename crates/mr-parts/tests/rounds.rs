@@ -71,6 +71,7 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new:
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
         standing: Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }
 

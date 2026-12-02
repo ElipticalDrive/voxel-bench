@@ -542,6 +542,12 @@ fn scores(record: bool) -> Result<(), String> {
     for j in &judged {
         println!("{j}");
     }
+    // What a technique keeps that no reference decides: flagged, so what has references is
+    // tracked (neither scored nor failed).
+    for s in scores.iter().filter(|s| !s.uncovered.is_empty()) {
+        let u: Vec<String> = s.uncovered.iter().map(|(c, m)| format!("case {c} {m}")).collect();
+        println!("flagged: {}: no reference of its type decides {}", mr_core::guard::key(s), u.join(", "));
+    }
     if record {
         records.take(&judged);
         for key in records.drop_unjudged(&judged) {

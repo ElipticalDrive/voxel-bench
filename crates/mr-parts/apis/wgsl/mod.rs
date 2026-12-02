@@ -96,7 +96,7 @@ use std::sync::Arc;
 use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Out,
-    Plan, Port, Reach, Read, Use, Write, chosen,
+    Plan, Port, Reach, Read, Tie, Use, Write, chosen,
 };
 
 /// This API's name, as components name it.
@@ -379,6 +379,8 @@ pub fn api() -> ApiDecl {
             native: false,
             allocates: false,
             fuses: true,
+            // Invocations race for an index: of values at the same distance any may win.
+            ties: &[Tie { combine: Combine::Nearest, case: "tie", mode: "any" }],
         },
         reaches: || {
             vec![Reach {

@@ -82,5 +82,6 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         standing: mr_core::Standing::Probe,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }

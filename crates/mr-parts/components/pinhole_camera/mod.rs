@@ -96,5 +96,6 @@ pub fn component() -> Component {
         code: vec![("wgsl", CODE.as_str())],
         standing: mr_core::Standing::Technique,
         known: mr_core::known::none,
+        cases: Default::default(),
     }
 }
