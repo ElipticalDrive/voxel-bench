@@ -16,7 +16,7 @@
 //! on: what gives it (a generator, an input, a producer, open functions, a node whose state is
 //! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
 //! producer, nothing changes anywhere.
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
@@ -461,6 +461,25 @@ fn crash(node: u32, how: u32) {
     }
 }
 
+/// The number of the node whose next run is held until let go on, then crashes (0: none).
+static HOLD: AtomicU32 = AtomicU32::new(0);
+/// Whether a run is held; whether it may go on.
+static HELD: AtomicBool = AtomicBool::new(false);
+static LET: AtomicBool = AtomicBool::new(false);
+
+fn hold_then_crash(node: u32) {
+    if HOLD.compare_exchange(node, 0, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return;
+    }
+    HELD.store(true, Ordering::SeqCst);
+    let start = std::time::Instant::now();
+    while !LET.load(Ordering::SeqCst) {
+        assert!(start.elapsed().as_secs() < 30, "nothing let the run go on");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("planted crash of a run");
+}
+
 /// Node `N`: what it takes, `v` of its first element and its part (0 and none where nothing
 /// arrived), given on; a state (its runs), copied as words.
 struct Relay<const N: u32> {
@@ -471,6 +490,7 @@ struct Relay<const N: u32> {
 
 impl<const N: u32> DynNode for Relay<N> {
     fn call(&mut self, _: usize, io: &mut Io) {
+        hold_then_crash(N);
         self.runs += 1;
         let x: Vec<One<Option<u32>>> = elements(io, 0, self.takes);
         let x = x.into_iter().next().unwrap_or(One { v: 0, twice: self.takes.then_some(0) });
@@ -1672,6 +1692,45 @@ fn an_observation_changes_every_producer_or_none() {
         }
     };
     assert!(failure.reason.contains("planted crash"), "{failure}");
+}
+
+/// An observation asked while a run of one of two producers is under way, which then crashes:
+/// refused saying why, the program as it was, and failed by that crash.
+#[test]
+fn an_observation_is_refused_where_a_run_under_way_fails() {
+    let _s = serial();
+    let text = "node k = kept\nnode a = relay1\nnode c = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
+        edge k.out -> a.x async\nedge a.out -> c.x async\nedge c.out -> r.x async\noutput r = r.out\n";
+    for (node, at) in [(1, "a.relay"), (2, "c.relay")] {
+        let (mut p, _) = compiled(text).unwrap();
+        HELD.store(false, Ordering::SeqCst);
+        LET.store(false, Ordering::SeqCst);
+        HOLD.store(node, Ordering::SeqCst);
+        let start = std::time::Instant::now();
+        while !HELD.load(Ordering::SeqCst) {
+            assert!(start.elapsed().as_secs() < 30, "{at}: no run");
+            frame(&mut p);
+        }
+        let before = held(&p);
+        std::thread::spawn(|| {
+            // While the observation waits for the run to end.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            LET.store(true, Ordering::SeqCst);
+        });
+        let why = observe(&mut p, text, "c.out", true).expect_err("the run failed");
+        assert!(why.contains(at) && why.contains("planted crash of a run"), "{why}");
+        assert_eq!(held(&p), before, "{at}");
+        assert!(p.edges().iter().all(|e| e.observed.is_none()), "{at}");
+        // A producer's failure reaches the frame through the producer reading it.
+        let failure = loop {
+            match p.frame() {
+                Ok(_) => assert!(start.elapsed().as_secs() < 30, "{at}: the crash was not shown"),
+                Err(f) => break f,
+            }
+        };
+        assert!(failure.at == at && failure.reason.contains("planted crash of a run"), "{failure}");
+        assert!(observe(&mut p, text, "c.out", true).unwrap_err().contains("planted crash of a run"), "{at}");
+    }
 }
 
 /// A reader of a part bound to an input node of another type, or of a type the library has

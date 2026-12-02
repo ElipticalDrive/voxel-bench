@@ -4,9 +4,9 @@
 //! (found by trying, none named): latency L makes every frame take at least L with the same
 //! frames, two gates add up, bandwidth B makes every frame take at least the bytes the relay
 //! passed over B (the relay's sockets are real: it passes bytes every frame). The world's
-//! asynchronous edge of spine-async.graph gated: frames run before the first value arrives,
-//! which takes at least the latency, and each frame then shows the plain graph's world after
-//! as many values as arrived. With the option to make gated edges asynchronous, every in-frame
+//! asynchronous edge of spine-async.graph gated: the first frame runs before any value arrives,
+//! which takes at least the latency, and each frame shows the plain graph's world after some
+//! number of its values, never fewer than before and never more than arrived. With the option to make gated edges asynchronous, every in-frame
 //! edge gated is either made so (and streams) or reported with why not, the world's edge made
 //! so. The iterated edge of discover.graph (on the CPU) and discover-gpu.graph gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
@@ -43,6 +43,8 @@ use mr_core::{
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 3;
+/// The world's values the asynchronous edge is seen to show.
+const VALUES: usize = 4;
 
 /// Timings and the relay's byte count are read alone: one test at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -251,7 +253,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     sync.edges[k].asynchronous = false;
     sync.edges[k].knobs.clear();
     let mut plain = compile(&sync, &lib).unwrap().unwrap();
-    let plain: Vec<Vec<Image>> = (0..4).map(|_| shot(&mut plain)).collect();
+    let plain: Vec<Vec<Image>> = (0..2 * VALUES).map(|_| shot(&mut plain)).collect();
     let mut late = sync.clone();
     late.edges[k].late = true;
     let empty = shot(&mut compile(&late, &lib).unwrap().unwrap());
@@ -263,23 +265,26 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
     assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
     assert_eq!(report.gates.len(), 1, "{report}");
-    let (mut before, mut first) = (0, None);
-    while arrived(&p) < plain.len() as u64 {
+    // The producer runs from the first frame on, which takes what waited before: a value in it
+    // was waited for.
+    assert!(same(&[shot(&mut p)], std::slice::from_ref(&empty)) && arrived(&p) == 0, "{edge}: the frame waited for the gate");
+    // The world's values a frame shows: never fewer than before, never more than arrived (one
+    // more than once where the gate is passed again before the next is set).
+    let (mut shows, mut first) = (0, None);
+    while shows < VALUES {
         assert!(start.elapsed() < Duration::from_secs(60), "{edge}: values stopped arriving");
         let shown = shot(&mut p);
-        let n = arrived(&p);
-        let want = if n == 0 { &empty } else { &plain[n as usize - 1] };
-        assert!(same(&[shown], std::slice::from_ref(want)), "{edge}: {n} values arrived");
-        if n == 0 {
-            before += 1;
-        } else if first.is_none() {
-            first = Some(start.elapsed());
+        let most = (arrived(&p) as usize).min(plain.len());
+        shows = (shows..=most)
+            .find(|&m| same(std::slice::from_ref(&shown), std::slice::from_ref(if m == 0 { &empty } else { &plain[m - 1] })))
+            .unwrap_or_else(|| panic!("{edge}: the frame shows none of {shows}..={most} values"));
+        if most > 0 {
+            first.get_or_insert(start.elapsed());
         }
     }
     let first = first.unwrap();
-    assert!(before > 0, "{edge}: the frame waited for the gate");
     assert!(first >= Duration::from_secs_f64(latency / 1e3), "{edge}: arrived after {first:?}");
-    println!("{edge} gated, {latency} ms: {before} frames before the first value ({first:?})");
+    println!("{edge} gated, {latency} ms: the first value after {first:?}");
 }
 
 #[test]

@@ -5,7 +5,9 @@
 //! source's edge streams: its producer runs on a thread of its own, and each frame shows the
 //! world as the plain graph showed it after as many of the source's values as have arrived
 //! (each value in one frame), an empty world before the first; on the CPU, the GPU and across.
-//! A slow producer never holds the frame up; a producer that crashes fails the program, naming
+//! A slow producer never holds the frame up (frames end while its run is held); a change asked
+//! of a producer whose thread then dies is answered; a producer set faster than it runs
+//! delivers; a producer that crashes fails the program, naming
 //! its node; a knob of a producer's node is changed on its thread. A source joined to the
 //! graph's outputs is produced by the frame: each frame's input is the value the source made
 //! in the frame before, the empty value in the first, as over the same edge marked late, a
@@ -300,6 +302,36 @@ static DELAY: AtomicU64 = AtomicU64::new(0);
 /// Set: the source's next call crashes.
 static ARMED: AtomicBool = AtomicBool::new(false);
 
+/// A planted run numbered beyond this (from 1) is held until it is raised.
+static LET: AtomicU64 = AtomicU64::new(u64::MAX);
+/// The number of the run held last.
+static BEGUN: AtomicU64 = AtomicU64::new(0);
+
+/// The run numbered `run` begins, and is held until let go on.
+fn hold(run: u64) {
+    BEGUN.store(run, Ordering::SeqCst);
+    let start = Instant::now();
+    while LET.load(Ordering::SeqCst) < run {
+        assert!(start.elapsed() < Duration::from_secs(30), "nothing let run {run} go on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Nothing held, no run held yet.
+fn let_all() {
+    LET.store(u64::MAX, Ordering::SeqCst);
+    BEGUN.store(0, Ordering::SeqCst);
+}
+
+/// Frames taken until `is`, 30 s at most.
+fn frames_until(p: &mut Program, is: impl Fn(&Program) -> bool, what: &str) {
+    let start = Instant::now();
+    while !is(p) {
+        assert!(start.elapsed() < Duration::from_secs(30), "{what}");
+        frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+    }
+}
+
 /// How many runs of the source and of the relay began.
 static SOURCE_RUNS: AtomicU64 = AtomicU64::new(0);
 static RELAY_RUNS: AtomicU64 = AtomicU64::new(0);
@@ -312,7 +344,7 @@ struct Slowed(Box<dyn DynNode>);
 impl DynNode for Slowed {
     fn call(&mut self, function: usize, io: &mut Io) {
         if function == 0 {
-            SOURCE_RUNS.fetch_add(1, Ordering::SeqCst);
+            hold(SOURCE_RUNS.fetch_add(1, Ordering::SeqCst) + 1);
         }
         std::thread::sleep(Duration::from_millis(DELAY.load(Ordering::SeqCst)));
         if ARMED.load(Ordering::SeqCst) {
@@ -353,35 +385,25 @@ fn wrapped_spine() -> (Graph, Library) {
     (g, lib)
 }
 
+/// Frames go on while a run of the producer is under way, which ends only after them.
 #[test]
 fn a_slow_producer_never_holds_the_frame_up() {
     let _serial = serial();
     ARMED.store(false, Ordering::SeqCst);
-    DELAY.store(400, Ordering::SeqCst);
-    let (g, lib) = wrapped_spine();
-    let mut p = compile(&g, &lib).unwrap().unwrap();
-    let start = Instant::now();
-    let mut before = 0;
-    while arrived(&p) == 0 {
-        frame(&mut p, SCREEN).unwrap();
-        before += 1;
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "no value arrived"
-        );
-    }
-    let first = start.elapsed();
-    let mut between = 0;
-    while arrived(&p) < 2 {
-        frame(&mut p, SCREEN).unwrap();
-        between += 1;
-    }
-    println!("{before} frames before the first value ({first:?}), {between} until the second");
-    assert!(
-        before >= 3 && between >= 3,
-        "frames waited for the producer: {before}, {between}"
-    );
     DELAY.store(0, Ordering::SeqCst);
+    let (g, lib) = wrapped_spine();
+    let_all();
+    LET.store(0, Ordering::SeqCst);
+    SOURCE_RUNS.store(0, Ordering::SeqCst);
+    let mut p = compile(&g, &lib).unwrap().unwrap();
+    for k in 0..3 {
+        frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == k + 1, "the next run never began");
+        frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        assert_eq!(arrived(&p), k, "a run under way gave its value");
+        LET.store(k + 1, Ordering::SeqCst);
+        frames_until(&mut p, |p| arrived(p) == k + 1, "no value arrived");
+    }
+    let_all();
 }
 
 #[test]
@@ -865,16 +887,36 @@ impl DynNode for Number {
     }
 }
 
-/// Hands on what it takes, logging it, after sleeping `delay` ms.
+/// Hands on what it takes, logging it, after sleeping `delay` ms, where told held until let go
+/// on ([`hold`]), then crashing where [`BOMB`] says so.
 struct Note {
     log: usize,
     delay: u64,
+    held: bool,
+}
+
+/// Set: the next run held crashes with what crashes again when dropped ([`Bomb`]).
+static BOMB: AtomicBool = AtomicBool::new(false);
+
+/// A crash's payload whose drop crashes: past what contains a crash in a run.
+struct Bomb;
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        panic!("crashed dropping");
+    }
 }
 
 impl DynNode for Note {
     fn call(&mut self, _: usize, io: &mut Io) {
         let value = io.input::<Vec<u32>>(0).clone();
         std::thread::sleep(Duration::from_millis(self.delay));
+        if self.held {
+            hold(logged(self.log) as u64 + 1);
+            if BOMB.swap(false, Ordering::SeqCst) {
+                std::panic::panic_any(Bomb);
+            }
+        }
         LOGS.lock().unwrap()[self.log].push(value.clone());
         io.put(0, value);
     }
@@ -920,8 +962,8 @@ fn note() -> Component {
     once(
         vec![numbers("in").asynchronous()],
         numbers("out"),
-        vec![knob("log"), knob("delay")],
-        |k| Box::new(Note { log: k.get("log") as usize, delay: k.get("delay") as u64 }),
+        vec![knob("log"), knob("delay"), knob("held")],
+        |k| Box::new(Note { log: k.get("log") as usize, delay: k.get("delay") as u64, held: k.get("held") != 0.0 }),
     )
 }
 
@@ -935,13 +977,15 @@ fn logged(log: usize) -> usize {
 }
 
 /// The source's output into `f` and `h` of the frame and into the producer `q`, which the
-/// frame reads through `g`; each edge saying how many may wait, in that order.
-fn fanned(waiting: [Option<f64>; 4], slow: u64) -> Program {
+/// frame reads through `g`; each edge saying how many may wait, in that order; `q`'s runs held
+/// where `held` ([`hold`]).
+fn fanned(waiting: [Option<f64>; 4], held: bool) -> Program {
     let edges = ["src.out -> f.in", "src.out -> h.in", "src.out -> q.in", "q.out -> g.in"];
     let mut text = format!(
         "node src = number\nnode f = note log=0\nnode h = note log=1\n\
-         node q = note log=2 delay={slow}\nnode g = note log=3\n\
-         output f = f.out\noutput h = h.out\noutput g = g.out\n"
+         node q = note log=2 held={}\nnode g = note log=3\n\
+         output f = f.out\noutput h = h.out\noutput g = g.out\n",
+        u32::from(held)
     );
     for (e, w) in edges.iter().zip(waiting) {
         let w = w.map_or(String::new(), |w| format!(" waiting={w}"));
@@ -979,7 +1023,7 @@ fn every_part_reading_a_source_gets_each_value_once_oldest_first() {
         let most = |w: Option<f64>| w.unwrap_or(1.0);
         let [f, h, q, g] = waiting.map(most);
         let frame_most = f.min(h);
-        let mut p = fanned(waiting, 0);
+        let mut p = fanned(waiting, false);
         let of = |p: &Program, node: &str| {
             p.arrived().iter().find(|(n, _)| n == node).map_or(0, |a| a.1)
         };
@@ -1025,22 +1069,62 @@ fn every_part_reading_a_source_gets_each_value_once_oldest_first() {
 #[test]
 fn a_slow_producer_reading_a_source_never_holds_the_frame_up() {
     let _serial = serial();
-    let mut p = fanned([None; 4], 300);
-    let start = Instant::now();
-    let mut between = 0;
-    while got(2).len() < 2 {
-        taken(&mut p);
-        assert!(start.elapsed() < Duration::from_secs(30), "no value reached the producer");
-    }
+    let_all();
+    LET.store(0, Ordering::SeqCst);
+    let mut p = fanned([None; 4], true);
+    let mut k = 0;
+    // Its first runs may have begun before the source's first value.
     while got(2).len() < 3 {
+        frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == k + 1, "the producer's next run never began");
         taken(&mut p);
-        between += 1;
+        assert_eq!(logged(2) as u64, k, "a run held went on");
+        k += 1;
+        LET.store(k, Ordering::SeqCst);
+        frames_until(&mut p, |_| logged(2) as u64 == k, "the producer's run never ended");
     }
-    assert!(between >= 3, "frames waited for the producer: {between}");
+    let_all();
     for (log, what) in ["f", "h", "q", "g"].into_iter().enumerate() {
         in_order(&got(log), what);
     }
-    println!("{between} frames while the reading producer took one value");
+}
+
+/// A change asked of a producer during its run, whose thread then dies (the crash of the run
+/// crashing again past what contains it), is answered; the program has failed.
+#[test]
+fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
+    let _serial = serial();
+    let_all();
+    LET.store(0, Ordering::SeqCst);
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut p = planted(
+            "input k : Vec<u32>\nnode q = note log=0 held=1\nnode f = note log=1\n\
+             edge k -> q.in\nedge q.out -> f.in async\noutput f = f.out\n",
+            2,
+        );
+        frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == 1, "the run never began");
+        BOMB.store(true, Ordering::SeqCst);
+        std::thread::spawn(|| {
+            // While the change waits for the run to end.
+            std::thread::sleep(Duration::from_millis(300));
+            LET.store(u64::MAX, Ordering::SeqCst);
+        });
+        let answer = p.set_knob("q", "delay", 1.0);
+        let start = Instant::now();
+        let failure = loop {
+            match frame_stored(&mut p, SCREEN) {
+                Ok(_) => assert!(start.elapsed() < Duration::from_secs(30), "the failure was not shown"),
+                Err(f) => break f,
+            }
+        };
+        tell.send((answer, failure, p.set_knob("q", "delay", 2.0))).unwrap();
+    });
+    let (answer, failure, after) = told.recv_timeout(Duration::from_secs(60)).expect("the change is answered");
+    let why = answer.unwrap_err();
+    assert!(why.contains("producer's thread"), "{why}");
+    assert!(failure.at.contains("producer's thread") && failure.reason.contains("crashed dropping"), "{failure}");
+    assert!(after.is_err());
+    let_all();
 }
 
 #[test]
@@ -1277,6 +1361,32 @@ fn an_input_read_by_a_producer_reaches_its_later_runs() {
     let got = LOGS.lock().unwrap()[0].clone();
     assert!(got.len() > from && got[from..].iter().all(|v| *v == [7, 8]), "from run {from}: {got:?}");
     assert!(p.set_input("nobody", &InputElement::of("Vec<u32>", &[]), vec![]).is_err());
+}
+
+/// A producer whose input the caller sets at every frame, more often than it runs, still runs:
+/// the values set arrive, in order.
+#[test]
+fn a_producer_set_faster_than_it_runs_delivers() {
+    let _serial = serial();
+    for text in [
+        "input k : Vec<u32>\nnode q = note log=0 delay=20\nnode f = note log=1\nedge k -> q.in\nedge q.out -> f.in async waiting=inf\noutput f = f.out\n",
+        "input k : Vec<u32>\nnode f = note log=1\nedge k -> f.in async waiting=inf gate latency=20\noutput f = f.out\n",
+    ] {
+        let mut p = planted(text, 2);
+        let start = Instant::now();
+        let mut set = 0;
+        let arrived = || numbers_got(1);
+        while arrived().iter().collect::<std::collections::HashSet<_>>().len() < 5 {
+            assert!(start.elapsed() < Duration::from_secs(30), "{text}: set {set} times, arrived {:?}", arrived());
+            set += 1;
+            p.set_input("k", &InputElement::of("Vec<u32>", &[]), vec![set]).unwrap();
+            frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
+        }
+        // Set no more: the last one set arrives.
+        frames_until(&mut p, |_| arrived().contains(&set), "the last value never arrived");
+        let got = arrived();
+        assert!(got.windows(2).all(|w| w[0] <= w[1]) && got.iter().all(|&v| v >= 1 && v <= set), "{text}: {got:?}");
+    }
 }
 
 /// A source counting its runs read in its producer, observed on and off on the running program:
@@ -1843,6 +1953,44 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
     assert_eq!(got, vec![100, 200, 300]);
     let e = compile(&Graph::parse(&on_gpu.replace("ticking", "ticking_nw")).unwrap(), &wordless()).unwrap().err().expect("refused");
     assert!(e.len() == 1 && e[0].reason.starts_with("invalid in ") && e[0].reason.contains("no code to rebuild that state here"), "{e:?}");
+}
+
+/// Open functions observed whose state arrived, called by their reader in the API holding words:
+/// a handle has a value where their component takes its words; where it takes none it says why,
+/// in the graph's text and observed while running, the reader going on as it did.
+#[test]
+fn a_handle_over_a_state_whose_component_takes_no_words_says_why() {
+    let _serial = serial();
+    for (component, takes) in [("base", true), ("base_nw", false)] {
+        let text = format!("kernel gpu = gpu\nnode b = {component}\nnode t = take in gpu\nedge b.f -> t.f async\noutput t = t.out\n");
+        for written in [true, false] {
+            let mut g = Graph::parse(&text).unwrap();
+            if written {
+                g.edges[0].observe = Some("seen".into());
+            }
+            let Some(p) = compile(&g, &wordless()) else { return eprintln!("SKIPPED: no GPU") };
+            let mut p = p.unwrap_or_else(|e| panic!("{e:?}"));
+            if !written {
+                frames_until(&mut p, |p| of(&p.arrived(), "b") > 0, "nothing arrived");
+                p.observe(0, Some("seen")).unwrap_or_else(|e| panic!("{e}"));
+            }
+            let handles = p.handles();
+            assert!(handles.len() == 1 && handles[0].0 == "seen" && handles[0].1.is_ok() == takes, "{component}: {handles:?}");
+            let start = Instant::now();
+            let mut came = 0;
+            while came < 3 {
+                assert!(start.elapsed() < Duration::from_secs(30), "{component}: {came} came");
+                let v = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}")).iter().find(|o| o.0 == "t").unwrap().1[0];
+                assert!(v.is_multiple_of(100), "{component}: {v}");
+                came += u32::from(v > 0);
+                match p.handle("seen") {
+                    Ok(f) if takes => assert_eq!(f.downcast_ref::<Opened>().expect("open functions")(0), v),
+                    Err(why) if !takes => assert!(why.contains("`b as it arrived.f`") && why.contains("no code to rebuild its state there"), "{why}"),
+                    other => panic!("{component}: {:?}", other.map(|_| "a value")),
+                }
+            }
+        }
+    }
 }
 
 /// What `t` gives frame by frame over `text` (the planted counting parts, [`opened`] with an
