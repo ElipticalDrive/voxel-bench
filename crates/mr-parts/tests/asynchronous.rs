@@ -253,7 +253,7 @@ fn an_asynchronous_edge_streams_from_its_producer() {
                 Ok(p) => p,
                 Err(e) => {
                     assert!(
-                        e.iter().all(|e| e.reason.contains("does not take an asynchronous edge") || e.reason.starts_with("not yet")),
+                        e.iter().all(|e| e.reason.contains("does not take an asynchronous edge")),
                         "{name}, {edge} async: {e:?}"
                     );
                     continue;
@@ -599,10 +599,7 @@ fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
                     Ok(p) => p,
                     Err(e) => {
                         assert!(
-                            e.iter().all(|e| e
-                                .reason
-                                .contains("does not take an asynchronous edge")
-                                || e.reason.starts_with("not yet")),
+                            e.iter().all(|e| e.reason.contains("does not take an asynchronous edge")),
                             "{name}, {pair} async: {e:?}"
                         );
                         continue;

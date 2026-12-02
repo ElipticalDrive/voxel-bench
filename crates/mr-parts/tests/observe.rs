@@ -157,7 +157,7 @@ fn observed_with_every_timing() {
             continue;
         }
         match compile(&obs, true).unwrap() {
-            Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("not yet")), "{edge} late: {e:?}"),
+            Err(e) => panic!("{edge} late: {e:?}"),
             Ok(mut p) => {
                 let want = as_output(&g, &g.edges[k].from, FRAMES);
                 let got = run(&mut p, FRAMES);
@@ -351,11 +351,6 @@ fn an_open_edge_is_called_from_outside() {
                 let Some(made) = compile(&h, true) else { continue };
                 let mut p = match made {
                     Ok(p) => p,
-                    // The probe node beside the graph may be what cannot be placed.
-                    Err(e) if e.iter().all(|e| e.reason.starts_with("not yet")) => {
-                        println!("{name}, {edge}: the probe's node refused: {}", e[0].reason);
-                        continue;
-                    }
                     Err(e) => panic!("{name}, {edge} with probe {probe_name}: {e:?}"),
                 };
                 if let Some((_, Err(why))) = p.handles().into_iter().find(|(n, _)| n == SEEN) {
