@@ -1,14 +1,14 @@
 //! Rays against every triangle of a mesh, brute force (Möller and Trumbore: the ray's
 //! barycentric coordinates in each triangle, edges included, decided before any division), the nearest
 //! kept by the computed t, of equal ones the first listed (so of triangles met at one distance
-//! any, as t rounds). A hit names the cell just behind its point along the ray, and where
-//! asked the triangle's orientation as the edge type of triangles states it. The triangles are kept as the node's state, given to the
+//! any, as t rounds). A hit names the cell just behind its point along the ray (how far, the knob
+//! `behind`), and where asked the triangle's orientation as the edge type of triangles states it. The triangles are kept as the node's state, given to the
 //! device as words.
 use crate::edges::{
     ray_query::{self, Hit, Orient, RayQuery},
     triangles::{self, Triangle},
 };
-use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, Out, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -22,7 +22,8 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-struct Mesh(triangles::Value);
+/// The triangles, and how far past a hit the point naming its cell is taken.
+struct Mesh(triangles::Value, f32);
 
 impl<O: Orient> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -58,7 +59,7 @@ impl<O: Orient> RayQuery<O> for Mesh {
             best = Some((t, tri, det > 0.0));
         }
         best.map(|(t, tri, facing)| {
-            Hit::new(t, ray_query::cell_behind(ray, t), tri.material, || {
+            Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material, || {
                 let [a, b, c] = tri.corners;
                 triangles::orientation32(cross(sub(b, a), sub(c, a)), facing)
             })
@@ -83,10 +84,10 @@ fn $self.dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-// The edge type's cell of a hit (ray_query::cell_behind): the point BEHIND (1/1024) past it.
+// The edge type's cell of a hit (ray_query::cell_behind): the point the knob `behind` past it.
 fn $self.cell_behind(ray: Ray, t: f32) -> vec3<i32> {
     let d = ray.dir;
-    let s = 0.0009765625 / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    let s = f32($knob.behind) / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     return vec3<i32>(floor(ray.origin + d * t + d * s));
 }
 
@@ -150,6 +151,8 @@ struct Node {
     version: u64,
     /// Whether its query's hits hold the orientation.
     oriented: bool,
+    /// How far past a hit the point naming its cell is taken.
+    behind: f32,
 }
 
 impl DynNode for Node {
@@ -161,7 +164,7 @@ impl DynNode for Node {
                 self.version += 1;
             }
         } else {
-            ray_query::put(io, 0, self.oriented, Mesh(self.tris.clone()));
+            ray_query::put(io, 0, self.oriented, Mesh(self.tris.clone(), self.behind));
         }
     }
     fn words_version(&self) -> u64 {
@@ -181,7 +184,12 @@ pub fn component() -> Component {
         doc: "The nearest of a mesh's triangles along the ray, every triangle tried.",
         inputs: vec![triangles::port("triangles")],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![],
+        knobs: vec![KnobDecl {
+            name: "behind",
+            default: ray_query::BEHIND as f64,
+            doc: "how far past a hit along the ray, in units of length, the point naming its cell is taken",
+            modes: &[],
+        }],
         functions: vec![
             FnDecl {
                 name: "update",
@@ -200,7 +208,7 @@ pub fn component() -> Component {
                 apis: vec!["scalar", "wgsl"],
             },
         ],
-        new: |k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), ..Node::default() }),
+        new: |k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), behind: k.get("behind") as f32, ..Node::default() }),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

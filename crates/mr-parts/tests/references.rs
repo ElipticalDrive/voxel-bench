@@ -165,6 +165,58 @@ fn every_technique_scores_against_its_reference() {
     assert!(modes > 0, "no knob of a checked technique declares modes");
 }
 
+/// The technique whose knob is set otherwise: its name, the knob and the value.
+static OTHERWISE: Mutex<Option<(&'static str, &'static str, f64)>> = Mutex::new(None);
+
+/// That technique, the knob's default the value.
+fn set_otherwise() -> Component {
+    let (name, knob, value) = OTHERWISE.lock().unwrap().expect("a technique to set");
+    let mut c = mr_parts::library().component(name).unwrap();
+    c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = value;
+    c
+}
+
+/// A technique's tolerance is a knob of its code on every API: of every technique declaring a
+/// knob `behind`, at the default every score is the library's own, at another value every one is
+/// lower.
+#[test]
+fn a_tolerance_of_another_value_scores_otherwise() {
+    const KNOB: &str = "behind";
+    let mut lib = mr_parts::library();
+    let found: Vec<(&'static str, f64)> = lib
+        .components
+        .iter()
+        .filter_map(|(name, make)| {
+            let c = make();
+            let k = c.knobs.iter().find(|k| k.name == KNOB)?;
+            (meaning(&lib, &c) == Some(Meaning::Compared)).then_some((*name, k.default))
+        })
+        .collect();
+    assert!(!found.is_empty(), "no technique declares the knob `{KNOB}`");
+    let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
+    lib.components.push(("set_otherwise", set_otherwise));
+    for (name, default) in found {
+        let at = |value| {
+            *OTHERWISE.lock().unwrap() = Some((name, KNOB, value));
+            check(&lib, "set_otherwise", &sampling)
+        };
+        let (same, other) = (at(default), at(0.5));
+        let own = check(&lib, name, &sampling);
+        assert!(!own.is_empty() && own.len() == same.len() && own.len() == other.len(), "{name}");
+        for ((own, same), other) in own.iter().zip(&same).zip(&other) {
+            println!("{own}\n  {KNOB} 0.5: {other}");
+            let [a, b, c] = [own, same, other].map(|s| s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")));
+            assert_eq!((a.equal, a.total), (b.equal, b.total), "{same}");
+            assert!(c.total == a.total && c.equal < a.equal, "{other} against {own}");
+        }
+        let apis: Vec<&str> = own.iter().map(|s| s.placement.split(' ').next().unwrap()).collect();
+        let code = lib.component(name).unwrap().functions.into_iter().flat_map(|f| f.apis);
+        for api in code {
+            assert!(apis.contains(&api), "{name}: not scored on {api}");
+        }
+    }
+}
+
 /// The comparer itself: each reference against itself is 100 % wherever it runs.
 #[test]
 fn references_match_themselves() {

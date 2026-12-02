@@ -157,19 +157,19 @@ pub const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: u16) ->
 }
 
 /// How far behind the surface, along the ray (in units of length), the point naming a hit's
-/// cell is taken.
+/// cell is taken: the edge type's contract, which its references keep.
 pub const BEHIND: f32 = 1.0 / 1024.0;
 
 /// The cell of a hit at `t` along `ray` met on a surface that is not a cell's face: the cell
-/// holding the point [`BEHIND`] past the hit along the ray.
+/// holding the point `behind` ([`BEHIND`] by the contract) past the hit along the ray.
 #[inline]
-pub fn cell_behind(ray: &Ray, t: f32) -> [i32; 3] {
+pub fn cell_behind(ray: &Ray, t: f32, behind: f32) -> [i32; 3] {
     let d = ray.dir;
-    let s = BEHIND / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let s = behind / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     [0, 1, 2].map(|a| (ray.origin[a] + d[a] * t + d[a] * s).floor() as i32)
 }
 
-/// [`cell_behind`] in `f64` (the references').
+/// [`cell_behind`] in `f64`, [`BEHIND`] past the hit (the references').
 pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
     let s = f64::from(BEHIND) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     [0, 1, 2].map(|a| (o[a] + d[a] * t + d[a] * s).floor() as i32)
