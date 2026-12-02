@@ -63,6 +63,6 @@ pub fn component() -> Component {
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,
-        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", any: None, made: &[triangles::CROWDED] }], keeps: vec![] },
+        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", any: None, made: &[triangles::CROWDED] }], rank: None, keeps: vec![] },
     }
 }

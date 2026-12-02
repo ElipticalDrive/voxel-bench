@@ -178,4 +178,31 @@ mod tests {
             }
         }
     }
+
+    /// Three triangles in one place, materials 2, 3 and 4 in the order listed, met at t = 5 by a ray
+    /// up: free, each is an answer by its rank, the last again past it. On an edge where that is
+    /// free too, a miss comes after them.
+    #[test]
+    fn free_cases_answers_by_rank() {
+        let three = || [2, 3, 4].map(|m| tri([0.0, 0.0, 5.0], [4.0, 0.0, 5.0], [0.0, 4.0, 5.0], m)).to_vec();
+        let at = |x, y| ray([x, y, 0.0], [0.0, 0.0, 1.0]);
+        for (edge, x, y, cell, want) in [
+            (0.0, 1.0, 1.0, [1, 1, 5], [Some(2), Some(3), Some(4), Some(4)]),
+            (2.0, 2.0, 0.0, [2, 0, 5], [Some(2), Some(3), Some(4), None]),
+        ] {
+            for (rank, want) in want.into_iter().enumerate() {
+                let mut c = super::super::component();
+                for k in &mut c.knobs {
+                    match k.name {
+                        "edge" => k.default = edge,
+                        "overlap" => k.default = 2.0,
+                        "rank" => k.default = rank as f64,
+                        _ => {}
+                    }
+                }
+                let hit = want.and_then(|m| hit(5.0, cell, DOWN, m));
+                run(&c, &Known { name: "free", frames: vec![frame(three(), vec![(at(x, y), 100.0, hit)])] }).unwrap_or_else(|e| panic!("rank {rank}: {e}"));
+            }
+        }
+    }
 }

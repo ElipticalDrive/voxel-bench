@@ -136,7 +136,7 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 }
 
 /// Why component `name` (`c`) does not fit the library's node types, or a region it states names
-/// a knob it does not declare, if so.
+/// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), if so.
 fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
     match type_of(lib, c) {
         None => Some(format!(
@@ -152,6 +152,15 @@ fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
                 }
                 _ => None,
             })
+        }).or_else(|| {
+            let free = c.cases.decides.iter().find(|d| d.any.is_some())?;
+            match c.cases.rank {
+                None => Some(format!("component `{name}` of node type `{t}`: its case `{}` can be left free, and it declares no rank giving the answers allowed", free.knob)),
+                Some(r) if !c.knobs.iter().any(|d| d.name == r.knob) => {
+                    Some(format!("component `{name}` of node type `{t}`: its rank is knob `{}`, which it does not declare", r.knob))
+                }
+                _ => None,
+            }
         }),
     }
 }

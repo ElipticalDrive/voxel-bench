@@ -22,7 +22,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning,
+    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -415,16 +415,17 @@ pub fn stated(lib: &Library, c: &Component, api: Option<&str>) -> Vec<(&'static 
 }
 
 /// What a check of a component sets its reference to: the reference, each case's knob set to
-/// the mode kept, and the cases left free with the modes giving the answers they allow.
+/// the mode kept (its free mode where left free, and the rank giving the answers allowed).
 #[derive(Clone, Debug)]
 pub struct Policy {
     /// The reference the component is checked against, by name.
     pub reference: &'static str,
     /// The cases kept (case, mode), in the order stated.
     pub kept: Vec<(&'static str, &'static str)>,
-    /// Knob settings of the reference: one per answer a free case allows (every combination
-    /// when several are free), each with every case kept set; one when none is free.
-    pub settings: Vec<Vec<(&'static str, f64)>>,
+    /// Knob settings of the reference: every case kept set.
+    pub setting: Vec<(&'static str, f64)>,
+    /// The reference's rank, if a case is left free: each gives other answers they allow.
+    pub rank: Option<Rank>,
     /// The cases left free: an element equal to any answer the case allows is equal.
     pub free: Vec<&'static str>,
     /// The cases kept (case, mode) that the reference decides in no mode: flagged, neither scored
@@ -436,8 +437,8 @@ pub struct Policy {
 fn decided(r: &Component, case: &str, mode: &str) -> Option<(crate::Case, Mode)> {
     let decl = *r.cases.decides.iter().find(|d| d.knob == case)?;
     let knob = r.knobs.iter().find(|k| k.name == case)?;
-    if decl.any == Some(mode) {
-        return Some((decl, Mode { value: knob.default, name: decl.any? }));
+    if let Some(any) = decl.any.filter(|a| a.name == mode) {
+        return Some((decl, any));
     }
     knob.modes.iter().find(|m| m.name == mode).map(|m| (decl, *m))
 }
@@ -457,25 +458,23 @@ pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy>
         }
     }
     let (reference, r, _) = best?;
-    let mut fixed = vec![];
-    let mut free: Vec<(&'static str, Vec<Mode>)> = vec![];
+    let mut setting = vec![];
+    let mut free = vec![];
     let mut uncovered = vec![];
     for &(case, mode) in &kept {
         match decided(&r, case, mode) {
-            Some((decl, _)) if decl.any == Some(mode) => {
-                let knob = r.knobs.iter().find(|k| k.name == case).expect("decided");
-                free.push((case, knob.modes.iter().filter(|m| m.name != mode).copied().collect()));
+            Some((decl, m)) => {
+                setting.push((case, m.value));
+                if decl.any == Some(m) {
+                    free.push(case);
+                }
             }
-            Some((_, m)) => fixed.push((case, m.value)),
             None => uncovered.push((case, mode)),
         }
     }
-    let mut settings = vec![fixed];
-    for (case, modes) in &free {
-        settings = settings.into_iter().flat_map(|s| modes.iter().map(move |m| s.iter().copied().chain([(*case, m.value)]).collect())).collect();
-    }
     let kept = kept.into_iter().filter(|p| !uncovered.contains(p)).collect();
-    Some(Policy { reference, kept, settings, free: free.into_iter().map(|(c, _)| c).collect(), uncovered })
+    let rank = r.cases.rank.filter(|_| !free.is_empty());
+    Some(Policy { reference, kept, setting, rank, free, uncovered })
 }
 
 /// A mode a node of a pipeline keeps of a corner case, stated ([`stated`]) by its component for
@@ -550,7 +549,7 @@ pub fn adopt(lib: &Library, stated: &[Stated], reference: &Graph) -> (Graph, Ado
         for n in &mut out.nodes {
             let Some(r) = lib.component(&n.component) else { continue };
             match decided(&r, case, mode) {
-                Some((decl, _)) if decl.any == Some(mode.as_str()) => free = true,
+                Some((decl, m)) if decl.any == Some(m) => free = true,
                 Some((decl, m)) => {
                     n.knobs.retain(|(k, _)| k != decl.knob);
                     n.knobs.push((decl.knob.into(), m.value));
@@ -782,26 +781,29 @@ fn splice(g: &mut Graph, way: &Graph, prefix: &str, id: &str) -> String {
     renamed(id)
 }
 
-/// How a check sets its reference and what it makes: the reference's knob settings, one node
-/// each ([`Policy::settings`]), and the regions of a corner case's made values ([`crate::Case::made`]).
+/// How a check sets its reference and what it makes: the reference's knob settings and rank
+/// ([`Policy`]), how many ranks (one node each), and the regions of a corner case's made values ([`crate::Case::made`]).
+#[derive(Clone, Copy)]
 struct Setup<'a> {
-    settings: &'a [Vec<(&'static str, f64)>],
+    setting: &'a [(&'static str, f64)],
+    rank: Option<Rank>,
+    ranks: usize,
     made: &'a [Region],
 }
 
-/// The id of the reference's node with setting `k`: `r`, then `r1`, `r2`, ...
+/// The id of the reference's node of rank `k`: `r`, then `r1`, `r2`, ...
 fn ref_id(k: usize) -> String {
     if k == 0 { "r".into() } else { format!("r{k}") }
 }
 
-/// The name of reference output `port` of the node with setting `k`.
+/// The name of reference output `port` of the node of rank `k`.
 fn ref_output(port: &str, k: usize) -> String {
     if k == 0 { format!("{port}~reference") } else { format!("{port}~reference~{k}") }
 }
 
 /// The graphs comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
-/// setting) at `place` for one seed, in the order to try; outputs named `PORT` and
-/// `PORT~reference` (`PORT~reference~K` for setting `K`). With `whole` the node is placed there;
+/// rank) at `place` for one seed, in the order to try; outputs named `PORT` and
+/// `PORT~reference` (`PORT~reference~K` for rank `K`). With `whole` the node is placed there;
 /// without, only the probes of its open outputs are (so its open functions run there, compiled
 /// into the probes' code) and the node goes where the compiler puts it.
 #[allow(clippy::too_many_arguments)]
@@ -820,10 +822,11 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         base.nodes.push(node("c", name, c, None, None, seed));
     }
     base.nodes[0].knobs.extend(knob_modes(c, modes));
-    let refs: Vec<String> = (0..setup.settings.len().max(1)).map(ref_id).collect();
+    let refs: Vec<String> = (0..setup.ranks).map(ref_id).collect();
     for (k, id) in refs.iter().enumerate() {
         let mut n = node(id, reference, r, None, None, seed);
-        n.knobs.extend(setup.settings.get(k).into_iter().flatten().map(|(knob, v)| (knob.to_string(), *v)));
+        n.knobs.extend(setup.setting.iter().map(|(knob, v)| (knob.to_string(), *v)));
+        n.knobs.extend(setup.rank.map(|rank| (rank.knob.to_string(), k as f64)));
         base.nodes.push(n);
     }
     // Each node's own iterated edges closed: run to the end of the rounds, what they leave is
@@ -1023,9 +1026,12 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
             let ok = match trusted.iter().find(|(n, _)| *n == policy.reference) {
                 Some((_, ok)) => *ok,
                 None => {
-                    let t = crate::known::trust(&r);
+                    let t = match crate::meta::refusal(lib, policy.reference, &r) {
+                        Some(why) => Err(why),
+                        None => crate::known::trust(&r).map_err(|e| format!("its reference is untrusted: {e}")),
+                    };
                     if let Err(e) = &t {
-                        scores.push(unscored(policy.reference, format!("its reference is untrusted: {e}")));
+                        scores.push(unscored(policy.reference, e.clone()));
                     }
                     trusted.push((policy.reference, t.is_ok()));
                     t.is_ok()
@@ -1056,7 +1062,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
                         regions.extend(deep.iter().map(|m| (p.name, m.name)));
                     }
                 }
-                let setup = Setup { settings: &policy.settings, made: &made };
+                let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &made };
                 scores.push(Score {
                     component: name.into(),
                     reference: policy.reference.into(),
@@ -1129,15 +1135,29 @@ fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g:
     g
 }
 
+/// Whether rank `k` of `answers` (by rank, of one output of elements of `words` words) answers
+/// some element as no rank before it does.
+fn new_answer(answers: &[&[u32]], k: usize, words: usize) -> bool {
+    let Some(of_k) = answers.get(k) else { return false };
+    of_k.chunks(words).enumerate().any(|(i, x)| answers[..k].iter().all(|a| a.chunks(words).nth(i) != Some(x)))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Ideal, String> {
     let options = Options { fuse: false, ..Options::default() };
-    let mut ideal = Ideal::default();
+    let mut kept = Ideal::default();
     // The way of feeding found for the first seed is kept for the others.
     let mut way = None;
+    // As many ranks as were needed so far: the last gives no answer that is new.
+    let mut ranks = setup.rank.map_or(1, |r| (r.most + 1).min(2));
     let open = c.outputs.iter().any(|o| o.stored.is_none());
     let contract = probes_contract(c, r);
-    for &seed in &sampling.seeds {
+    let mut seeds = sampling.seeds.iter();
+    let mut next = seeds.next();
+    'seeds: while let Some(&seed) = next {
+        let setup = &Setup { ranks, ..*setup };
+        // Kept once the ranks run were enough for every frame.
+        let mut ideal = kept.clone();
         let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup)?;
         let whole = candidates.len();
         if open {
@@ -1179,22 +1199,36 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             let outputs = p
                 .frame_stored()
                 .map_err(|f| format!("seed {seed}, frame {frame}: a run failed: {f}"))?;
+            // The reference's answers of output `out`, by rank.
+            let answers = |out: &str| -> Vec<&[u32]> {
+                let of = |k| outputs.iter().find(|(n, ..)| *n == ref_output(out, k)).map(|(_, w, _)| &w[..]);
+                (0..ranks).map_while(of).collect()
+            };
+            // The ranks before the first giving no answer that is new.
+            let mut allowed = ranks;
+            if let Some(rank) = setup.rank {
+                let news = |k: usize| outputs.iter().any(|(out, _, stored)| new_answer(&answers(out), k, stored.words.max(1)));
+                match (1..ranks).find(|&k| !news(k)) {
+                    Some(k) => allowed = k,
+                    None if ranks > rank.most => {
+                        return Err(format!("its reference gives answers that are new at every rank up to {} of its knob `{}`, the most it declares", rank.most, rank.knob));
+                    }
+                    None => {
+                        ranks = (2 * ranks).min(rank.most + 1);
+                        continue 'seeds;
+                    }
+                }
+            }
             for (out, words, stored) in &outputs {
                 // A contract is kept where an element is zero words.
-                let kept;
-                let mut alternatives: Vec<&[u32]> = vec![];
-                let theirs = if contract {
-                    kept = vec![0; words.len()];
-                    &kept
+                let zeros;
+                let all: Vec<&[u32]> = if contract {
+                    zeros = vec![0; words.len()];
+                    vec![&zeros]
                 } else {
-                    let Some((_, theirs, _)) = outputs.iter().find(|(n, ..)| *n == ref_output(out, 0)) else { continue };
-                    // A free case's other answers: the reference's nodes of the other settings.
-                    for k in 1.. {
-                        let Some((_, other, _)) = outputs.iter().find(|(n, ..)| *n == ref_output(out, k)) else { break };
-                        alternatives.push(other);
-                    }
-                    theirs
+                    answers(out).into_iter().take(allowed).collect()
                 };
+                let Some(&theirs) = all.first() else { continue };
                 let at = match ideal.outputs.iter().position(|c| c.output == *out) {
                     Some(k) => k,
                     None => {
@@ -1204,19 +1238,20 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                 };
                 let c = &mut ideal.outputs[at];
                 let (equal, total) = (c.equal, c.total);
-                let all: Vec<&[u32]> = std::iter::once(&theirs[..]).chain(alternatives).collect();
                 let first = c.add_any(words, &all);
                 if let Some(i) = first
                     && ideal.first_difference.is_none()
                 {
                     let size = stored.words.max(1);
-                    let element = |w: &Vec<u32>| w.chunks(size).nth(i).map_or("none".into(), |e| format!("{e:?}"));
+                    let element = |w: &[u32]| w.chunks(size).nth(i).map_or("none".into(), |e| format!("{e:?}"));
                     ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}, element {i}: {} vs {}", element(words), element(theirs)));
                 }
                 ideal.equal += c.equal - equal;
                 ideal.total += c.total - total;
             }
         }
+        kept = ideal;
+        next = seeds.next();
     }
-    Ok(ideal)
+    Ok(kept)
 }

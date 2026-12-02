@@ -5,22 +5,22 @@ mod known;
 use std::collections::BTreeMap;
 
 use crate::edges::{
-    ray_query::{self, Hit, Orient, RayQuery, Rules},
+    ray_query::{self, Allowed, Hit, Orient, RayQuery, Rules},
     world_changes,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
-struct Cells(Vec<([i32; 3], u16)>, Rules);
+struct Cells(Vec<([i32; 3], u16)>, Allowed);
 
 impl<O: Orient> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        ray_query::nearest_cell_in(&self.0, ray, tmax, self.1)
+        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1)
     }
 }
 
 /// The cells, keyed (z, y, x); how corner cases are decided; whether its query's hits hold the orientation.
-struct Node(BTreeMap<[i32; 3], u16>, Rules, bool);
+struct Node(BTreeMap<[i32; 3], u16>, Allowed, bool);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -36,7 +36,7 @@ impl DynNode for Node {
             }
         } else {
             let cells = self.0.iter().map(|(k, m)| ([k[2], k[1], k[0]], *m)).collect();
-            ray_query::put(io, 0, self.2, Cells(cells, self.1));
+            ray_query::put(io, 0, self.2, Cells(cells, self.1.clone()));
         }
     }
 }
@@ -65,7 +65,7 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
         ],
-        new: |k| Box::new(Node(BTreeMap::new(), Rules::of(k), k.output_holds(0, ray_query::ORIENTATION))),
+        new: |k| Box::new(Node(BTreeMap::new(), Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,

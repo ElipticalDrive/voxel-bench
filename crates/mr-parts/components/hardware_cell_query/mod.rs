@@ -162,6 +162,7 @@ pub fn component() -> Component {
         // only touched is hit or not, and of faces met at once any is crossed first.
         cases: mr_core::Cases {
             decides: vec![],
+            rank: None,
             keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", apis: &[] }).to_vec(),
         },
     }

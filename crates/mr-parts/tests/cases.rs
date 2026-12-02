@@ -6,7 +6,8 @@
 //! values; `pick_ref` decides case `tie` (modes first and last, free mode any) and makes ties by
 //! the region `ties`, which the generator `values` can stay inside. Stated right scores 100 %,
 //! stated wrong lower on the made inputs only, unstated is checked under the default; stated
-//! free scores 100 % whichever it keeps and the score names the case. A second reference of the
+//! free scores 100 % whichever it keeps (of three tied the first, the middle or the last: the
+//! reference gives each by its rank) and the score names the case. A second reference of the
 //! type, `pick_ref_empty`, decides case `empty`; a technique stating it is checked against it,
 //! one stating a mode no reference decides is flagged, not failed. `land` scatters item indices,
 //! nearest value wins, and states nothing: its tie is its API's (first on the CPU, any on the
@@ -27,7 +28,7 @@ use std::sync::{Mutex, OnceLock};
 use mr_core::check::{Sampling, Score, Stated, adopt, check, policy, reference_of};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
-    Access, ApiType, Case, Cases, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Read, Region,
+    Access, ApiType, Case, Cases, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
     Stored, Value, Write, CheckedBy, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
 };
 
@@ -198,7 +199,7 @@ fn planted_type(inputs: Vec<EdgeOf>, outputs: Vec<EdgeOf>) -> NodeType {
 
 const ONE: Write = Write::Output { port: 0, how: Out::One };
 
-/// Twelve distinct values a frame; with `ties`, one value twice and the largest twice.
+/// Twelve distinct values a frame; with `ties`, one value twice and the largest three times.
 struct Values {
     seed: u32,
     ties: bool,
@@ -213,7 +214,7 @@ impl DynNode for Values {
         if self.ties {
             v[3] = v[1];
             let largest = *v.iter().max().unwrap();
-            if largest != v[1] {
+            while v.iter().filter(|x| **x == largest).count() < 3 {
                 v.push(largest);
             }
         }
@@ -232,7 +233,7 @@ fn values() -> Component {
     );
     c.knobs = vec![
         KnobDecl { name: "seed", default: 1.0, doc: "which values", modes: &[] },
-        KnobDecl { name: "ties", default: 0.0, doc: "1: a value twice, the largest twice", modes: &[] },
+        KnobDecl { name: "ties", default: 0.0, doc: "1: a value twice, the largest three times", modes: &[] },
     ];
     c
 }
@@ -243,6 +244,54 @@ fn pick_of(v: &[u32], last: bool, nothing: bool) -> Vec<u32> {
     let Some(&top) = v.iter().max() else { return if nothing { vec![] } else { vec![0] } };
     let mut at = v.iter().enumerate().filter(|(_, x)| **x == top).map(|(i, _)| i as u32);
     vec![if last { at.next_back().unwrap() } else { at.next().unwrap() }]
+}
+
+/// Where of `v` the index picked is, its largest value given; the first largest's if none.
+struct Other(fn(&[u32], u32) -> Option<usize>);
+
+impl DynNode for Other {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let top = v.iter().max().copied().unwrap_or(0);
+        let at = (self.0)(v, top).map_or_else(|| pick_of(v, false, false), |i| vec![i as u32]);
+        io.put(0, at);
+    }
+}
+
+/// Of `tied` answers (one at least) the one the knobs of [`tie`] say: the first, the last, or
+/// where free the one of the rank.
+#[derive(Clone, Copy)]
+struct Tied {
+    tie: f64,
+    rank: usize,
+}
+
+impl Tied {
+    fn of(k: &mr_core::Knobs) -> Tied {
+        Tied { tie: k.get("tie"), rank: k.get("rank") as usize }
+    }
+
+    fn pick(self, tied: &[u32]) -> u32 {
+        let last = tied.len() - 1;
+        tied[match self.tie {
+            0.0 => 0,
+            1.0 => last,
+            _ => self.rank.min(last),
+        }]
+    }
+}
+
+/// `pick`'s reference.
+struct PickRef(Tied);
+
+impl DynNode for PickRef {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let top = v.iter().max();
+        let tied: Vec<u32> = v.iter().enumerate().filter(|(_, x)| Some(*x) == top).map(|(i, _)| i as u32).collect();
+        let at = if tied.is_empty() { 0 } else { self.0.pick(&tied) };
+        io.put(0, vec![at]);
+    }
 }
 
 struct Pick {
@@ -298,6 +347,14 @@ fn pick_free_first() -> Component {
 fn pick_free_last() -> Component {
     pick(last, vec![keeps("tie", "any")])
 }
+/// A `pick` giving the second of three tied, stating it is any of them.
+fn pick_free_middle() -> Component {
+    pick(|_| Box::new(Other(|v, top| v.iter().enumerate().filter(|(_, x)| **x == top).map(|(i, _)| i).nth(1))), vec![keeps("tie", "any")])
+}
+/// A `pick` giving where a value is that is not the largest, stating it is any of the tied.
+fn pick_free_off() -> Component {
+    pick(|_| Box::new(Other(|v, top| v.iter().position(|x| *x != top))), vec![keeps("tie", "any")])
+}
 fn pick_middle() -> Component {
     pick(first, vec![keeps("tie", "middle")])
 }
@@ -309,8 +366,10 @@ const TIE_MODES: &[Mode] = &[Mode { value: 0.0, name: "first" }, Mode { value: 1
 
 /// The tie knob and its case, made by `ties`.
 fn tie(c: &mut Component) {
-    c.knobs.push(KnobDecl { name: "tie", default: 0.0, doc: "of tied values, 0 the first, 1 the last", modes: TIE_MODES });
-    c.cases.decides.push(Case { knob: "tie", any: Some("any"), made: &[TIES] });
+    c.knobs.push(KnobDecl { name: "tie", default: 0.0, doc: "of tied values, 0 the first, 1 the last, 2 any", modes: TIE_MODES });
+    c.knobs.push(KnobDecl { name: "rank", default: 0.0, doc: "which of the tied where any", modes: &[] });
+    c.cases.decides.push(Case { knob: "tie", any: Some(Mode { value: 2.0, name: "any" }), made: &[TIES] });
+    c.cases.rank = Some(Rank { knob: "rank", most: 16 });
 }
 
 fn pick_answers() -> Vec<Known> {
@@ -327,7 +386,7 @@ fn pick_ref() -> Component {
         vec![list("v")],
         vec![list("at")],
         vec![once("pick", 1, vec![ONE])],
-        |k| Box::new(Pick { last: k.get("tie") == 1.0, nothing: false }),
+        |k| Box::new(PickRef(Tied::of(k))),
         REFERENCE,
     );
     tie(&mut c);
@@ -397,7 +456,7 @@ fn land() -> Component {
 }
 
 /// Land's reference: of tied items the first or the last.
-struct LandRef(bool);
+struct LandRef(Tied);
 
 impl DynNode for LandRef {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -406,8 +465,8 @@ impl DynNode for LandRef {
         for k in 0..8u32 {
             let at = v.iter().enumerate().filter(|(_, x)| *x % 8 == k).map(|(i, x)| (*x, i as u32));
             let best = at.clone().map(|(x, _)| x).min();
-            let mut tied = at.filter(|(x, _)| Some(*x) == best).map(|(_, i)| i + 1);
-            out[k as usize] = if self.0 { tied.next_back() } else { tied.next() }.unwrap_or(0);
+            let tied: Vec<u32> = at.filter(|(x, _)| Some(*x) == best).map(|(_, i)| i + 1).collect();
+            out[k as usize] = if tied.is_empty() { 0 } else { self.0.pick(&tied) };
         }
         io.put(0, Near(out));
     }
@@ -419,7 +478,7 @@ fn land_ref() -> Component {
         vec![list("v")],
         vec![near("near")],
         vec![once("land", 1, vec![ONE])],
-        |k| Box::new(LandRef(k.get("tie") == 1.0)),
+        |k| Box::new(LandRef(Tied::of(k))),
         REFERENCE,
     );
     tie(&mut c);
@@ -454,6 +513,8 @@ fn library() -> mr_core::Library {
         ("pick_unstated_last", pick_unstated_last),
         ("pick_free_first", pick_free_first),
         ("pick_free_last", pick_free_last),
+        ("pick_free_middle", pick_free_middle),
+        ("pick_free_off", pick_free_off),
         ("pick_middle", pick_middle),
         ("pick_nothing", pick_nothing),
         ("land", land),
@@ -526,13 +587,74 @@ fn an_unstated_case_is_checked_under_the_reference_default() {
 #[test]
 fn a_free_case_scores_equal_for_each_allowed_answer_and_is_named() {
     let lib = library();
-    for name in ["pick_free_first", "pick_free_last"] {
+    for name in ["pick_free_first", "pick_free_middle", "pick_free_last"] {
         let s = scores(&lib, name);
         let (plain, made) = pair(&s);
         assert_eq!((fraction(plain), fraction(made)), (1.0, 1.0), "{name}");
         assert_eq!(made.free, vec!["tie"]);
         assert!(made.to_string().contains("case tie any (left free)"), "{made}");
     }
+}
+
+#[test]
+fn a_free_case_scores_unequal_what_is_not_tied() {
+    let lib = library();
+    let s = scores(&lib, "pick_free_off");
+    let (_, made) = pair(&s);
+    assert_eq!((fraction(made), made.free.clone()), (0.0, vec!["tie"]));
+}
+
+/// A reference with a case to leave free and no rank.
+fn pick_ref_unranked() -> Component {
+    let mut c = pick_ref();
+    c.cases.rank = None;
+    c
+}
+
+/// Its rank a knob it does not declare.
+fn pick_ref_unknobbed() -> Component {
+    let mut c = pick_ref();
+    c.knobs.retain(|k| k.name != "rank");
+    c
+}
+
+/// A free case's answers without end.
+struct Endless(Tied);
+
+impl DynNode for Endless {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if self.0.tie == 2.0 { io.put(0, vec![self.0.rank as u32]) } else { PickRef(self.0).call(f, io) }
+    }
+}
+
+fn pick_ref_endless() -> Component {
+    Component { new: |k| Box::new(Endless(Tied::of(k))), ..pick_ref() }
+}
+
+#[test]
+fn a_reference_giving_no_rank_or_answers_without_end_is_refused() {
+    let with = |of: fn() -> Component| {
+        let mut lib = library();
+        lib.components.iter_mut().find(|(n, _)| *n == "pick_ref").unwrap().1 = of;
+        lib
+    };
+    let said = "component `pick_ref` of node type `planted_pick`: ";
+    for (of, why) in [
+        (pick_ref_unranked as fn() -> Component, "its case `tie` can be left free, and it declares no rank giving the answers allowed"),
+        (pick_ref_unknobbed, "its rank is knob `rank`, which it does not declare"),
+    ] {
+        let lib = with(of);
+        let why = format!("{said}{why}");
+        assert_eq!(mr_core::meta::refused(&lib), vec![why.clone()]);
+        let s = scores(&lib, "pick_free_first");
+        assert!(s.len() == 1 && s[0].outcome.as_ref().err() == Some(&why), "{s:?}");
+    }
+    let lib = with(pick_ref_endless);
+    let s = scores(&lib, "pick_free_first");
+    let why = "its reference gives answers that are new at every rank up to 16 of its knob `rank`, the most it declares";
+    assert!(s.len() == 2 && s.iter().all(|s| s.outcome.as_ref().err().is_some_and(|e| e == why)), "{s:?}");
+    // Where no case is free no rank is asked for.
+    assert!(scores(&lib, "pick_last").iter().all(|s| fraction(s) == 1.0));
 }
 
 #[test]
@@ -808,7 +930,7 @@ fn every_decided_case_the_library_states_is_exercised() {
             let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
             for api in apis {
                 let r = lib.component(policy(&lib, &c, Some(api)).expect("a reference").reference).expect("listed");
-                let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any == Some(k.mode));
+                let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any.is_some_and(|a| a.name == k.mode));
                 for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
                     *OTHERWISE.lock().unwrap() = Some((name, k.case, m.name));
                     let mut planted = lib.clone();

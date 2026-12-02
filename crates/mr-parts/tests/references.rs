@@ -674,7 +674,7 @@ fn set() -> Component {
     let lib = mr_parts::library();
     let mut c = lib.component(name).expect("listed");
     c.meta = compared(&lib, &c);
-    c.cases = Cases { decides: vec![], keeps: vec![Keeps { case, mode: stated, apis: &[] }] };
+    c.cases = Cases { decides: vec![], rank: None, keeps: vec![Keeps { case, mode: stated, apis: &[] }] };
     for k in &mut c.knobs {
         k.modes = &[];
         if k.name == case {
@@ -700,7 +700,7 @@ fn values_made_for_a_case_meet_it() {
                 |s: &Score| case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
             let knob = r.knobs.iter().find(|k| k.name == case.knob).expect("the case's knob");
             let modes: Vec<Mode> =
-                knob.modes.iter().filter(|m| case.any != Some(m.name)).copied().collect();
+                knob.modes.iter().filter(|m| case.any.is_none_or(|a| a.name != m.name)).copied().collect();
             let mut usual_alike = true;
             for planted in &modes {
                 let mut differs = false;

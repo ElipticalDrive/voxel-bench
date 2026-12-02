@@ -639,7 +639,14 @@ is checked at compile time.
   - A policy may leave a case free ("any of the tied"): the reference then gives every
     answer the case allows, and a result that is one of them scores equal. The score names
     the cases left free; a technique that wants the case decided pays for it and states
-    the decided mode (proposal accepted by the owner, 2026-12-01).
+    the decided mode (proposal accepted by the owner, 2026-12-01). The reference gives them
+    by a rank, a knob it declares: with the case free it answers, of each element, the one
+    of that rank among the distinct answers allowed. The check runs ranks 0, 1, 2, ... until
+    one gives no answer that is new for any element; the union is the answers allowed. A
+    reference with a case that can be left free declares its rank and the most answers it
+    gives of an element, else it is refused naming its node type; one still giving new
+    answers past that many is refused, saying so. It stays a node of the same type, its
+    outputs no sets (owner, 2026-12-02).
   - How a scatter's combine decides a tie is a fact of the API that implements the
     combine (the first value, or any), stated by the API; a component scattering through
     it inherits that for the case, and the check reads it from the API the component is

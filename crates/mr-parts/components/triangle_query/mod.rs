@@ -214,6 +214,7 @@ pub fn component() -> Component {
         known: mr_core::known::none,
         cases: mr_core::Cases {
             decides: vec![],
+            rank: None,
             // Of triangles met at one distance the one whose computed t rounds lower is hit (of
             // equal ones the first listed).
             keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, apis: &[] }).to_vec(),

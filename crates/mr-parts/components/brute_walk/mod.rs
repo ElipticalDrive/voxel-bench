@@ -3,22 +3,22 @@
 mod known;
 
 use crate::edges::{
-    ray_query::{self, Hit, Orient, RayQuery, Rules},
+    ray_query::{self, Allowed, Hit, Orient, RayQuery, Rules},
     voxel_volume,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
-struct Cells(Vec<([i32; 3], u16)>, Rules);
+struct Cells(Vec<([i32; 3], u16)>, Allowed);
 
 impl<O: Orient> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        ray_query::nearest_cell_in(&self.0, ray, tmax, self.1)
+        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1)
     }
 }
 
 /// How corner cases are decided, and whether its query's hits hold the orientation.
-struct Node(Rules, bool);
+struct Node(Allowed, bool);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -35,7 +35,7 @@ impl DynNode for Node {
                 }
             }
         }
-        ray_query::put(io, 0, self.1, Cells(cells, self.0));
+        ray_query::put(io, 0, self.1, Cells(cells, self.0.clone()));
     }
 }
 
@@ -53,7 +53,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node(Rules::of(k), k.output_holds(0, ray_query::ORIENTATION))),
+        new: |k| Box::new(Node(Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,

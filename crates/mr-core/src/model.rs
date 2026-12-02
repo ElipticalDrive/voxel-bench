@@ -942,8 +942,22 @@ pub struct Cases {
     /// On a reference: each case it can decide, a knob of its own whose modes are the
     /// policies; the checks do not try them as ordinary modes.
     pub decides: Vec<Case>,
+    /// On a reference with a case that has a free mode: which of the allowed answers it gives
+    /// where cases are free.
+    pub rank: Option<Rank>,
     /// On a technique: the mode it keeps of each case it states, by the case's name.
     pub keeps: Vec<Keeps>,
+}
+
+/// A reference's rank: with the cases left free set to their free modes ([`Case::any`]), it
+/// gives of each element the answer of this rank among the distinct answers those cases allow
+/// (the last of them where there are fewer); with no case free the rank changes nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Rank {
+    /// The knob of the reference taking the rank: 0, 1, 2, ...
+    pub knob: &'static str,
+    /// The most distinct answers it gives of one element: at this rank none is new.
+    pub most: usize,
 }
 
 /// A corner case a reference decides: knob `knob`, its modes the policies.
@@ -951,10 +965,10 @@ pub struct Cases {
 pub struct Case {
     /// The knob of the reference deciding the case; its modes are the policies.
     pub knob: &'static str,
-    /// The name of its free mode, if it has one: any of the answers the case allows. The
-    /// reference gives them in its other modes, one each; an element equal to one of them is
-    /// equal.
-    pub any: Option<&'static str>,
+    /// Its free mode, if it has one: any of the answers the case allows. A value of the knob
+    /// beside its modes (each of which decides the case): the reference gives them by rank
+    /// ([`Cases::rank`]); an element equal to one of them is equal.
+    pub any: Option<Mode>,
     /// Regions of values that exercise it, each of the type of a value the check makes (an
     /// input of the node, what a probe asks of an open output, or what an input is made from):
     /// the check also samples inside them, by providers and probes stating they can stay inside ([`Port::within`]).
