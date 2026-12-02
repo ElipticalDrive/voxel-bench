@@ -318,3 +318,383 @@ impl DynNode for Dropping {
         self.inner.take_words(words);
     }
 }
+
+/// Planted types stating parts given on demand, and the node objects and scalar code of the
+/// components using them (`tests/parts.rs`). `One<T>`: a word `v` and the part `twice` (2 v + 1)
+/// held where `T` is [`W`]; `Two<A, B>`: `v` and the parts `a` (3 v) and `b` (v + 100). The
+/// extra work of each part is counted ([`TWICE`], [`A`], [`B`]); `()` holds nothing and
+/// computes nothing: its closure is never called, so not in code built with it.
+pub mod parts {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use mr_core::{DynNode, Io, Knobs};
+
+    /// Values of part `twice`, `a` and `b` computed so far by every provider of this process.
+    pub static TWICE: AtomicU64 = AtomicU64::new(0);
+    pub static A: AtomicU64 = AtomicU64::new(0);
+    pub static B: AtomicU64 = AtomicU64::new(0);
+
+    /// A part held (one word, [`W`]) or not (`()`).
+    pub trait Opt: Copy + Default + std::fmt::Debug + PartialEq + Send + Sync + 'static {
+        const WORDS: usize;
+        /// The part, its value computed by `f` only where held.
+        fn make(f: impl FnOnce() -> u32) -> Self;
+        /// Its word; 0 where not held.
+        fn word(self) -> u32;
+        /// As another holding: the part kept where both hold it.
+        fn to<O: Opt>(self) -> O {
+            O::make(|| self.word())
+        }
+    }
+
+    /// A part held: its word.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct W(pub u32);
+
+    impl Opt for () {
+        const WORDS: usize = 0;
+        #[inline]
+        fn make(_: impl FnOnce() -> u32) {}
+        #[inline]
+        fn word(self) -> u32 {
+            0
+        }
+    }
+
+    impl Opt for W {
+        const WORDS: usize = 1;
+        #[inline]
+        fn make(f: impl FnOnce() -> u32) -> W {
+            W(f())
+        }
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
+    /// An element as words.
+    pub trait Elem: Copy + Default + Send + Sync + 'static {
+        const WORDS: usize;
+        fn write(&self, out: &mut Vec<u32>);
+        fn read(words: &[u32]) -> Self;
+    }
+
+    fn put<T: Opt>(t: T, out: &mut Vec<u32>) {
+        if T::WORDS == 1 {
+            out.push(t.word());
+        }
+    }
+
+    /// The part at `words[*at]` where held, `at` moved past it.
+    fn take<T: Opt>(words: &[u32], at: &mut usize) -> T {
+        T::make(|| {
+            *at += 1;
+            words[*at - 1]
+        })
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct One<T> {
+        pub v: u32,
+        pub twice: T,
+    }
+
+    impl<T: Opt> Elem for One<T> {
+        const WORDS: usize = 1 + T::WORDS;
+        fn write(&self, out: &mut Vec<u32>) {
+            out.push(self.v);
+            put(self.twice, out);
+        }
+        fn read(w: &[u32]) -> Self {
+            let mut at = 1;
+            One { v: w[0], twice: take(w, &mut at) }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Two<A, B> {
+        pub v: u32,
+        pub a: A,
+        pub b: B,
+    }
+
+    impl<P: Opt, Q: Opt> Elem for Two<P, Q> {
+        const WORDS: usize = 1 + P::WORDS + Q::WORDS;
+        fn write(&self, out: &mut Vec<u32>) {
+            out.push(self.v);
+            put(self.a, out);
+            put(self.b, out);
+        }
+        fn read(w: &[u32]) -> Self {
+            let mut at = 1;
+            let a = take(w, &mut at);
+            Two { v: w[0], a, b: take(w, &mut at) }
+        }
+    }
+
+    /// Scalar code of a grid of elements of one holding (`Vec<E>`, row by row).
+    macro_rules! grid {
+        ($name:ident, $e:ty) => {
+            pub mod $name {
+                pub const CODE: &str = concat!(module_path!(), "::{at, collect}");
+                #[inline]
+                pub fn at(v: &Vec<$e>, i: usize) -> &$e {
+                    &v[i]
+                }
+                #[inline]
+                pub fn collect(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> $e) -> Vec<$e> {
+                    (rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y])).map(f).collect()
+                }
+            }
+        };
+    }
+    grid!(one0, super::One<()>);
+    grid!(one1, super::One<super::W>);
+    grid!(two0, super::Two<(), ()>);
+    grid!(two1, super::Two<super::W, ()>);
+    grid!(two2, super::Two<(), super::W>);
+    grid!(two3, super::Two<super::W, super::W>);
+
+    /// The base word at pixel `px` of a grid `extent` wide.
+    #[inline]
+    pub fn base(px: [u32; 2], extent: [u32; 2]) -> u32 {
+        ((px[1] * extent[0] + px[0]) * 7 + 3) % 61
+    }
+
+    /// `px` of every index of `rows` of a grid `w` wide.
+    fn pixels(w: u32, rows: [u32; 2]) -> impl Iterator<Item = [u32; 2]> {
+        (rows[0]..rows[1]).flat_map(move |y| (0..w).map(move |x| [x, y]))
+    }
+
+    /// A node object running `run` (chosen by what its ports hold when made).
+    pub struct Run(pub fn(&mut Io));
+
+    impl DynNode for Run {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            (self.0)(io)
+        }
+    }
+
+    // ---- Providers.
+
+    pub const GIVE: &str = concat!(module_path!(), "::{give}");
+
+    /// Over the frame: `v` = [`base`], `twice` on demand.
+    #[inline]
+    pub fn give<T: Opt>(_: &Run, px: [u32; 2], extent: [u32; 2]) -> One<T> {
+        let v = base(px, extent);
+        One {
+            v,
+            twice: T::make(|| {
+                TWICE.fetch_add(1, Ordering::Relaxed);
+                2 * v + 1
+            }),
+        }
+    }
+
+    fn give_run<T: Opt>(io: &mut Io) {
+        let (extent, rows) = (io.extent, io.rows);
+        let r = Run(|_| {});
+        let v: Vec<One<T>> = pixels(extent[0], rows).map(|px| give::<T>(&r, px, extent)).collect();
+        io.put(0, v);
+    }
+
+    /// The provider of `One` over the frame, its output 0 holding what its knobs say.
+    pub fn new_give(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(if k.output_holds(0, "twice") { give_run::<W> } else { give_run::<()> }))
+    }
+
+    pub const GIVE_TWO: &str = concat!(module_path!(), "::{give_two}");
+
+    /// Over the frame: `v` = [`base`], `a` and `b` on demand.
+    #[inline]
+    pub fn give_two<P: Opt, Q: Opt>(_: &Run, px: [u32; 2], extent: [u32; 2]) -> Two<P, Q> {
+        let v = base(px, extent);
+        Two {
+            v,
+            a: P::make(|| {
+                A.fetch_add(1, Ordering::Relaxed);
+                3 * v
+            }),
+            b: Q::make(|| {
+                B.fetch_add(1, Ordering::Relaxed);
+                v + 100
+            }),
+        }
+    }
+
+    fn give_two_run<P: Opt, Q: Opt>(io: &mut Io) {
+        let (extent, rows) = (io.extent, io.rows);
+        let r = Run(|_| {});
+        let v: Vec<Two<P, Q>> = pixels(extent[0], rows).map(|px| give_two::<P, Q>(&r, px, extent)).collect();
+        io.put(0, v);
+    }
+
+    pub fn new_give_two(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(match (k.output_holds(0, "a"), k.output_holds(0, "b")) {
+            (false, false) => give_two_run::<(), ()>,
+            (true, false) => give_two_run::<W, ()>,
+            (false, true) => give_two_run::<(), W>,
+            (true, true) => give_two_run::<W, W>,
+        }))
+    }
+
+    // ---- A passer: input 1 (`x`, after `size`) at its own index, as its output holds it.
+
+    pub const PASS: &str = concat!(module_path!(), "::{pass}");
+
+    #[inline]
+    pub fn pass<I: Opt, O: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &One<I>) -> One<O> {
+        One { v: x.v, twice: x.twice.to() }
+    }
+
+    fn pass_run<I: Opt, O: Opt>(io: &mut Io) {
+        let v: Vec<One<O>> = io.input::<Vec<One<I>>>(1).iter().map(|x| One { v: x.v, twice: x.twice.to() }).collect();
+        io.put(0, v);
+    }
+
+    pub fn new_pass(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(match (k.input_holds(1, "twice"), k.output_holds(0, "twice")) {
+            (true, true) => pass_run::<W, W>,
+            (true, false) => pass_run::<W, ()>,
+            _ => pass_run::<(), ()>,
+        }))
+    }
+
+    // ---- Readers of input 1 (`x`) at its own index, writing a word over the frame.
+
+    pub const PLAIN: &str = concat!(module_path!(), "::{plain}");
+
+    /// `v`; reads no part.
+    #[inline]
+    pub fn plain<T: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &One<T>) -> u32 {
+        x.v
+    }
+
+    pub const SUM: &str = concat!(module_path!(), "::{sum}");
+
+    /// `v` + `twice` (0 where not held: read only with a feature off).
+    #[inline]
+    pub fn sum<T: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &One<T>) -> u32 {
+        x.v + x.twice.word()
+    }
+
+    /// With the planted feature `shine`, [`lit`]; without (its input `glow` not read),
+    /// [`unlit::lit`].
+    pub const LIT: &str = concat!("$with shine\n", module_path!(), "::{lit}\n$else\n", module_path!(), "::unlit::{lit}\n$end\n");
+
+    pub mod unlit {
+        use super::{One, Opt, Run};
+
+        /// `v` (+ `twice` where held).
+        #[inline]
+        pub fn lit<T: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &One<T>) -> u32 {
+            x.v + x.twice.word()
+        }
+    }
+
+    /// [`sum`] of a reader with an optional input `glow` it does not use.
+    #[inline]
+    pub fn lit<T: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &One<T>, _: Option<&Vec<u32>>) -> u32 {
+        x.v + x.twice.word()
+    }
+
+    fn read_run<T: Opt>(io: &mut Io, f: fn(&One<T>) -> u32) {
+        let v: Vec<u32> = io.input::<Vec<One<T>>>(1).iter().map(f).collect();
+        io.put(0, v);
+    }
+
+    pub fn new_plain(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(if k.input_holds(1, "twice") { |io| read_run::<W>(io, |x| x.v) } else { |io| read_run::<()>(io, |x| x.v) }))
+    }
+
+    pub fn new_sum(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(if k.input_holds(1, "twice") {
+            |io| read_run::<W>(io, |x| x.v + x.twice.word())
+        } else {
+            |io| read_run::<()>(io, |x| x.v)
+        }))
+    }
+
+    /// `sum` reading input 1 at any index (its index's element, zero past the end): for an
+    /// asynchronous edge, whose value may be empty.
+    fn any_run<T: Opt>(io: &mut Io) {
+        let (extent, rows) = (io.extent, io.rows);
+        let x = io.input::<Vec<One<T>>>(1);
+        let v: Vec<u32> = pixels(extent[0], rows)
+            .map(|[c, r]| x.get((r * extent[0] + c) as usize).map_or(0, |x| x.v + x.twice.word()))
+            .collect();
+        io.put(0, v);
+    }
+
+    pub fn new_any(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(if k.input_holds(1, "twice") { any_run::<W> } else { any_run::<()> }))
+    }
+
+    pub const READ_A: &str = concat!(module_path!(), "::{read_a}");
+
+    /// `v` + `a`; reads the part `a` only.
+    #[inline]
+    pub fn read_a<P: Opt, Q: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &Two<P, Q>) -> u32 {
+        x.v + x.a.word()
+    }
+
+    fn read_two_run<P: Opt, Q: Opt>(io: &mut Io) {
+        let v: Vec<u32> = io.input::<Vec<Two<P, Q>>>(1).iter().map(|x| x.v + x.a.word()).collect();
+        io.put(0, v);
+    }
+
+    pub fn new_read_a(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(match (k.input_holds(1, "a"), k.input_holds(1, "b")) {
+            (false, false) => read_two_run::<(), ()>,
+            (true, false) => read_two_run::<W, ()>,
+            (false, true) => read_two_run::<(), W>,
+            (true, true) => read_two_run::<W, W>,
+        }))
+    }
+
+    // ---- Open functions: `look(i)`, the element `give` gives at index i of a grid.
+
+    /// The open functions of a `Look` value holding `T`.
+    pub trait Look<T>: Send + Sync {
+        fn look(&self, i: u32, extent: [u32; 2]) -> One<T>;
+    }
+
+    struct Looker;
+
+    impl<T: Opt> Look<T> for Looker {
+        fn look(&self, i: u32, extent: [u32; 2]) -> One<T> {
+            give(&Run(|_| {}), [i % extent[0].max(1), i / extent[0].max(1)], extent)
+        }
+    }
+
+    /// What an edge of `Look` holding `T` carries.
+    pub type Looks<T> = Arc<dyn Look<T>>;
+
+    fn looks_run<T: Opt>(io: &mut Io) {
+        io.put(0, Arc::new(Looker) as Looks<T>);
+    }
+
+    /// The provider of `Look` (its function 0 writes the open output 0).
+    pub fn new_looks(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Run(if k.output_holds(0, "twice") { looks_run::<W> } else { looks_run::<()> }))
+    }
+
+    fn sample_run<T: Opt>(io: &mut Io, f: fn(One<T>) -> u32) {
+        let (extent, rows) = (io.extent, io.rows);
+        let x = io.input::<Looks<T>>(1).clone();
+        let v: Vec<u32> = pixels(extent[0], rows).map(|[c, r]| f(x.look(r * extent[0] + c, extent))).collect();
+        io.put(0, v);
+    }
+
+    /// A reader of `Look` over the frame, calling `look` at its own index: `v` (`sum`: + `twice`).
+    pub fn new_sample(k: &Knobs, sum: bool) -> Box<dyn DynNode> {
+        Box::new(Run(match (k.input_holds(1, "twice"), sum) {
+            (true, false) => |io| sample_run::<W>(io, |x| x.v),
+            (true, true) => |io| sample_run::<W>(io, |x| x.v + x.twice.word()),
+            (false, _) => |io| sample_run::<()>(io, |x| x.v),
+        }))
+    }
+}

@@ -1,0 +1,817 @@
+//! Parts of a type given on demand (`mr_core::Parts`), with planted types and parts (node
+//! objects and scalar code in `mr_parts::planted::parts`): `One`, a word and the part `twice`;
+//! `Two`, a word and the parts `a` and `b`; their providers count the extra work of each part.
+//! A graph nobody reads the part in holds and computes none of it: the edges name no part, the
+//! provider counts nothing, the built code (the scalar build's Rust, the WGSL) names only the
+//! narrow element, and a gate carries the narrow element's bytes. One reader reading it: held
+//! exactly on the edges leading there, through a passer, which narrows it again where its own
+//! readers read none. A port read with and without it: one value, the provider run once. Of two
+//! parts only the one read is computed and held. A part read only with a reader's feature is
+//! held only with it on. The demand crosses late, asynchronous and gated edges, and open
+//! functions (compiled into their callers on the GPU); a provider split over two devices joins
+//! the element held. Frames are equal on the CPU apart and fused (the scalar build) and on the
+//! GPU apart and fused. Where fused, a writer is computed in place in each reader, as the
+//! element its slot holds.
+use std::sync::atomic::Ordering;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use mr_core::{
+    Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, Feature,
+    FnDecl, Graph, Group, Invalid, Io, Library, Options, Out, Parts, Plan, Port, Program, Read, Standing, Stored,
+    TypePart, Value, Write,
+};
+use mr_parts::planted;
+use mr_parts::planted::parts::{self as p, Elem, One, Two, W};
+
+const SIZE: [u32; 2] = [16, 12];
+const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
+const SHINE: Feature = Feature { name: "shine", doc: "planted" };
+
+/// The library's native API and its API holding words, by their facts.
+static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
+
+fn apis() -> (&'static str, &'static str) {
+    *APIS.get().expect("set by `library`")
+}
+
+/// Tests here count the parts computed and record sources: one at a time.
+fn serial() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+// ---- The planted types.
+
+fn upload<E: Elem>(v: &Value) -> Vec<u32> {
+    let mut out = vec![];
+    v.downcast_ref::<Vec<E>>().expect("its elements").iter().for_each(|e| e.write(&mut out));
+    out
+}
+
+fn download<E: Elem>(w: &[u32], _: Option<Value>) -> Value {
+    Box::new(w.chunks_exact(E::WORDS).map(E::read).collect::<Vec<E>>())
+}
+
+/// A grid of `E`, named `wgsl` in WGSL (declared by `decls`), its scalar code `scalar`.
+fn grid<E: Elem>(types: &'static OnceLock<[ApiType; 1]>, wgsl: &'static str, decls: &'static str, scalar: &'static str) -> Port {
+    Port::of::<Vec<E>>("")
+        .stored(Stored {
+            words: E::WORDS,
+            types: types.get_or_init(|| [ApiType { api: apis().1, name: wgsl, decls }]),
+            shared: None,
+            upload: upload::<E>,
+            download: download::<E>,
+            measure: None,
+            fields: &[],
+        })
+        .code(apis().0, scalar)
+}
+
+const ONE_PARTS: &[TypePart] = &[TypePart { name: "twice", doc: "2 v + 1, counted" }];
+const TWO_PARTS: &[TypePart] = &[TypePart { name: "a", doc: "3 v, counted" }, TypePart { name: "b", doc: "v + 100, counted" }];
+
+const ONE0: &str = "struct One0 { v: u32 }";
+const ONE1: &str = "struct One1 { v: u32, twice: u32 }";
+
+fn one_variant(held: u32) -> Port {
+    static T0: OnceLock<[ApiType; 1]> = OnceLock::new();
+    static T1: OnceLock<[ApiType; 1]> = OnceLock::new();
+    let port = match held {
+        0 => grid::<One<()>>(&T0, "One0", ONE0, p::one0::CODE),
+        _ => grid::<One<W>>(&T1, "One1", ONE1, p::one1::CODE),
+    };
+    port.parts(Parts { parts: ONE_PARTS, variant: one_variant })
+}
+
+/// A port of `One` (as declared: holding no part).
+fn one(name: &'static str) -> Port {
+    Port { name, ..one_variant(0) }
+}
+
+fn two_variant(held: u32) -> Port {
+    static T: [OnceLock<[ApiType; 1]>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let port = match held {
+        0 => grid::<Two<(), ()>>(&T[0], "Two0", "struct Two0 { v: u32 }", p::two0::CODE),
+        1 => grid::<Two<W, ()>>(&T[1], "Two1", "struct Two1 { v: u32, a: u32 }", p::two1::CODE),
+        2 => grid::<Two<(), W>>(&T[2], "Two2", "struct Two2 { v: u32, b: u32 }", p::two2::CODE),
+        _ => grid::<Two<W, W>>(&T[3], "Two3", "struct Two3 { v: u32, a: u32, b: u32 }", p::two3::CODE),
+    };
+    port.parts(Parts { parts: TWO_PARTS, variant: two_variant })
+}
+
+fn two(name: &'static str) -> Port {
+    Port { name, ..two_variant(0) }
+}
+
+/// The open type `Look`: `look(i, extent)`, the element of `One` at index i.
+fn look_variant(held: u32) -> Port {
+    let port = match held {
+        0 => Port::of::<p::Looks<()>>("").code(apis().1, "struct One0 { v: u32 }"),
+        _ => Port::of::<p::Looks<W>>("").code(apis().1, "struct One1 { v: u32, twice: u32 }"),
+    };
+    port.parts(Parts { parts: ONE_PARTS, variant: look_variant })
+}
+
+fn look(name: &'static str) -> Port {
+    Port { name, ..look_variant(0) }
+}
+
+fn list_upload(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
+}
+
+fn list_download(w: &[u32], _: Option<Value>) -> Value {
+    Box::new(w.to_vec())
+}
+
+/// A list of words over the frame (or a size), one `u32` per element.
+fn list(name: &'static str) -> Port {
+    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+    Port::of::<Vec<u32>>(name)
+        .stored(Stored {
+            words: 1,
+            types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
+            shared: None,
+            upload: list_upload,
+            download: list_download,
+            measure: None,
+            fields: &[],
+        })
+        .code(apis().0, planted::grid::CODE)
+}
+
+// ---- The planted components.
+
+fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, scalar: &'static str, wgsl: &'static str) -> Component {
+    let mut code = vec![];
+    if !scalar.is_empty() {
+        code.push((apis().0, scalar));
+    }
+    if !wgsl.is_empty() {
+        code.push((apis().1, wgsl));
+    }
+    Component {
+        doc: "A planted part.",
+        inputs,
+        outputs,
+        knobs: vec![],
+        functions: vec![f],
+        new,
+        code,
+        standing: Standing::Technique,
+        known: mr_core::known::none,
+        cases: Default::default(),
+    }
+}
+
+const FRAME: Extent = Extent { input: 0, shape: planted::frame };
+
+/// A function over the frame (stated from input 0) reading input 1 as `how` (none: no input).
+fn over_frame(name: &'static str, how: Option<Access>, out: Out) -> FnDecl {
+    FnDecl {
+        name,
+        domain: Domain::Grid(FRAME),
+        reads: how.map(|how| Read::Input { input: 1, how }).into_iter().collect(),
+        writes: vec![Write::Output { port: 0, how: out }],
+        pure: true,
+        apis: vec![apis().0, apis().1],
+    }
+}
+
+struct Size;
+
+impl DynNode for Size {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, SIZE.to_vec());
+    }
+}
+
+fn size() -> Component {
+    let f = FnDecl {
+        name: "size",
+        domain: Domain::Once,
+        reads: vec![],
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis().0],
+    };
+    component(vec![], vec![list("size")], f, |_| Box::new(Size), "", "")
+}
+
+const GIVE: &str = "
+fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> $type.out {
+    let v = ((px.y * extent.x + px.x) * 7u + 3u) % 61u;
+$holds out.twice
+    return $type.out(v, 2u * v + 1u);
+$else
+    return $type.out(v);
+$end
+}
+";
+
+fn give() -> Component {
+    component(vec![list("size")], vec![one("out")], over_frame("give", None, Out::One), p::new_give, p::GIVE, GIVE)
+}
+
+const PASS: &str = "
+fn $self.pass(px: vec2<u32>, extent: vec2<u32>, x: $type.x) -> $type.out {
+$holds out.twice
+    return $type.out(x.v, x.twice);
+$else
+    return $type.out(x.v);
+$end
+}
+";
+
+fn pass() -> Component {
+    component(
+        vec![list("size"), one("x")],
+        vec![one("out").carries("x")],
+        over_frame("pass", Some(Access::AtOwn), Out::One),
+        p::new_pass,
+        p::PASS,
+        PASS,
+    )
+}
+
+const PLAIN: &str = "
+fn $self.plain(px: vec2<u32>, extent: vec2<u32>, x: $type.x) -> u32 {
+    return x.v;
+}
+";
+
+fn plain() -> Component {
+    component(vec![list("size"), one("x")], vec![list("out")], over_frame("plain", Some(Access::AtOwn), Out::One), p::new_plain, p::PLAIN, PLAIN)
+}
+
+const SUM: &str = "
+fn $self.sum(px: vec2<u32>, extent: vec2<u32>, x: $type.x) -> u32 {
+$holds x.twice
+    return x.v + x.twice;
+$else
+    return x.v;
+$end
+}
+";
+
+fn sum() -> Component {
+    component(
+        vec![list("size"), one("x").reads("twice")],
+        vec![list("out")],
+        over_frame("sum", Some(Access::AtOwn), Out::One),
+        p::new_sum,
+        p::SUM,
+        SUM,
+    )
+}
+
+const LIT: &str = "
+fn $self.lit(px: vec2<u32>, extent: vec2<u32>, x: $type.x) -> u32 {
+$holds x.twice
+    return x.v + x.twice;
+$else
+    return x.v;
+$end
+}
+";
+
+/// `sum`, reading the part only with its feature `shine` (which its optional input `glow`
+/// exists only with).
+fn lit() -> Component {
+    let mut f = over_frame("lit", Some(Access::AtOwn), Out::One);
+    f.reads.push(Read::Input { input: 2, how: Access::AtAny });
+    component(
+        vec![list("size"), one("x").reads_with("twice", SHINE), list("glow").optional().only_with(SHINE)],
+        vec![list("out")],
+        f,
+        p::new_sum,
+        p::LIT,
+        LIT,
+    )
+}
+
+/// `sum` reading at any index, its input taking an asynchronous edge (CPU only).
+fn any() -> Component {
+    component(
+        vec![list("size"), one("x").reads("twice").asynchronous()],
+        vec![list("out")],
+        over_frame("any", Some(Access::AtAny), Out::One),
+        p::new_any,
+        "",
+        "",
+    )
+}
+
+const GIVE_TWO: &str = "
+fn $self.give_two(px: vec2<u32>, extent: vec2<u32>) -> $type.out {
+    let v = ((px.y * extent.x + px.x) * 7u + 3u) % 61u;
+$holds out.a
+$holds out.b
+    return $type.out(v, 3u * v, v + 100u);
+$else
+    return $type.out(v, 3u * v);
+$end
+$else
+$holds out.b
+    return $type.out(v, v + 100u);
+$else
+    return $type.out(v);
+$end
+$end
+}
+";
+
+fn give_two() -> Component {
+    component(vec![list("size")], vec![two("out")], over_frame("give_two", None, Out::One), p::new_give_two, p::GIVE_TWO, GIVE_TWO)
+}
+
+const READ_A: &str = "
+fn $self.read_a(px: vec2<u32>, extent: vec2<u32>, x: $type.x) -> u32 {
+    return x.v + x.a;
+}
+";
+
+fn read_a() -> Component {
+    component(
+        vec![list("size"), two("x").reads("a")],
+        vec![list("out")],
+        over_frame("read_a", Some(Access::AtOwn), Out::One),
+        p::new_read_a,
+        p::READ_A,
+        READ_A,
+    )
+}
+
+const LOOKS: &str = "
+$holds out.twice
+fn $self.out.look(i: u32, extent: vec2<u32>) -> One1 {
+$else
+fn $self.out.look(i: u32, extent: vec2<u32>) -> One0 {
+$end
+    let v = (i * 7u + 3u) % 61u;
+$holds out.twice
+    return One1(v, 2u * v + 1u);
+$else
+    return One0(v);
+$end
+}
+";
+
+fn looks() -> Component {
+    let f = FnDecl {
+        name: "looks",
+        domain: Domain::Open,
+        reads: vec![],
+        writes: vec![Write::Output { port: 0, how: Out::Callable }],
+        pure: true,
+        apis: vec![apis().0, apis().1],
+    };
+    component(vec![], vec![look("out")], f, p::new_looks, "", LOOKS)
+}
+
+const SAMPLE_PLAIN: &str = "
+fn $self.sample(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    return $x.look(px.y * extent.x + px.x, extent).v;
+}
+";
+
+const SAMPLE_SUM: &str = "
+fn $self.sample(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    let e = $x.look(px.y * extent.x + px.x, extent);
+    return e.v + e.twice;
+}
+";
+
+fn sample_plain() -> Component {
+    let f = over_frame("sample", Some(Access::Calls), Out::One);
+    component(vec![list("size"), look("x")], vec![list("out")], f, |k| p::new_sample(k, false), "", SAMPLE_PLAIN)
+}
+
+fn sample_sum() -> Component {
+    let f = over_frame("sample", Some(Access::Calls), Out::One);
+    component(vec![list("size"), look("x").reads("twice")], vec![list("out")], f, |k| p::new_sample(k, true), "", SAMPLE_SUM)
+}
+
+fn library() -> Library {
+    let mut lib = recording();
+    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    APIS.get_or_init(|| (api(true), api(false)));
+    lib.components.extend([
+        ("size", size as fn() -> Component),
+        ("give", give),
+        ("pass", pass),
+        ("plain", plain),
+        ("sum", sum),
+        ("lit", lit),
+        ("any", any),
+        ("give_two", give_two),
+        ("read_a", read_a),
+        ("looks", looks),
+        ("sample_plain", sample_plain),
+        ("sample_sum", sample_sum),
+    ]);
+    lib
+}
+
+// ---- Sources recorded by wrapping every API's back end.
+
+static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
+type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
+static OPENS: OnceLock<Vec<Open>> = OnceLock::new();
+
+struct Recording(Box<dyn Backend>);
+
+impl Backend for Recording {
+    fn device_name(&self) -> String {
+        self.0.device_name()
+    }
+    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+        self.0.offers(plan, n, f)
+    }
+    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
+        self.0.can_fuse(plan, reader, writer)
+    }
+    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
+        if let Some(src) = self.0.source(plan, n, f) {
+            SOURCES.lock().unwrap().push(src);
+        }
+        self.0.build(plan, n, f)
+    }
+    fn build_note(&self, built: &Built) -> String {
+        self.0.build_note(built)
+    }
+    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
+        self.0.bakes_knobs(plan, n)
+    }
+    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+        self.0.call(node, f, io)
+    }
+    fn call_built(&self, built: &Built, group: &mut Group) {
+        self.0.call_built(built, group)
+    }
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
+        self.0.run(built, binds, calls, extent)
+    }
+    fn upload(&self, words: &[u32]) -> Buf {
+        self.0.upload(words)
+    }
+    fn alloc(&self, words: usize) -> Buf {
+        self.0.alloc(words)
+    }
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        self.0.copy(buf, words, into)
+    }
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        self.0.read(bufs, into)
+    }
+}
+
+fn open(k: usize, device: &str) -> Result<Box<dyn Backend>, String> {
+    Ok(Box::new(Recording(OPENS.get().expect("set")[k](device)?)))
+}
+
+fn recording() -> Library {
+    let mut lib = mr_parts::library();
+    let opens: [Open; 4] = [|d| open(0, d), |d| open(1, d), |d| open(2, d), |d| open(3, d)];
+    assert!(lib.apis.len() <= opens.len(), "more APIs than wrappers");
+    OPENS.get_or_init(|| lib.apis.iter().map(|(_, a)| a.open).collect());
+    for (k, (_, api)) in lib.apis.iter_mut().enumerate() {
+        *api = ApiDecl { open: opens[k], ..api.clone() };
+    }
+    lib
+}
+
+// ---- Running graphs.
+
+/// Where a graph's nodes run and how its edges between them are marked.
+#[derive(Clone, Copy, Debug)]
+enum How {
+    CpuApart,
+    CpuFused,
+    GpuApart,
+    GpuFused,
+}
+
+const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFused];
+
+/// `body` (nodes `node ID = COMP`, edges `edge A.x -> B.y MARK`) as `how` says: every node
+/// but the sizes in kernel `gpu` on the GPU, `MARK` replaced by `fuse` or `apart`.
+fn text(body: &str, how: How) -> String {
+    let gpu = matches!(how, How::GpuApart | How::GpuFused);
+    let mark = if matches!(how, How::CpuFused | How::GpuFused) { "fuse" } else { "apart" };
+    let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
+    for line in body.lines() {
+        let line = line.trim();
+        if gpu && line.starts_with("node ") && !line.ends_with("= size") {
+            out += &format!("{line} in gpu\n");
+        } else {
+            out += &format!("{}\n", line.replace("MARK", mark));
+        }
+    }
+    out
+}
+
+/// `text` compiled, the sources built for it; `None` where a device does not open here.
+fn compiled(text: &str) -> Option<(Program, Vec<String>)> {
+    SOURCES.lock().unwrap().clear();
+    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    match Program::compile_with(&g, &library(), Options { builds: Builds::Wait, ..Options::default() }) {
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
+        Ok(p) => Some((p, std::mem::take(&mut *SOURCES.lock().unwrap()))),
+    }
+}
+
+fn refused(text: &str) -> String {
+    let g = Graph::parse(text).unwrap();
+    let e = Program::compile_with(&g, &library(), Options::default()).err().expect("refused");
+    e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
+}
+
+/// Each output's words of one frame, by name.
+fn frame(p: &mut Program) -> Vec<(String, Vec<u32>)> {
+    let mut out: Vec<_> = p.frame().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words)).collect();
+    out.sort();
+    out
+}
+
+/// The parts each edge of `p` holds, by the edge as shown (`A.x -> B.y`).
+fn held(p: &Program) -> Vec<(String, Vec<&'static str>)> {
+    let mut out: Vec<_> = p.edges().iter().map(|e| (e.edge.clone(), e.parts.clone())).collect();
+    out.sort();
+    out
+}
+
+fn holds(p: &Program, edge: &str) -> Vec<&'static str> {
+    held(p).into_iter().find(|(e, _)| e == edge).unwrap_or_else(|| panic!("no edge `{edge}`: {:?}", held(p))).1
+}
+
+fn base(i: u32) -> u32 {
+    (i * 7 + 3) % 61
+}
+
+/// The frame's words: `f` of each pixel's base word.
+fn expect(f: impl Fn(u32) -> u32) -> Vec<u32> {
+    (0..PIXELS as u32).map(|i| f(base(i))).collect()
+}
+
+fn calls_of(p: &Program, node: &str) -> usize {
+    p.calls().iter().filter(|c| c.starts_with(&format!("{node}."))).count()
+}
+
+// ---- The tests.
+
+const NOBODY: &str = "node z = size\nnode g = give\nnode r = plain\nnode q = pass\nnode s = plain\n\
+    edge z.size -> g.size\nedge z.size -> r.size\nedge z.size -> q.size\nedge z.size -> s.size\n\
+    edge g.out -> r.x MARK\nedge g.out -> q.x MARK\nedge q.out -> s.x MARK\noutput r = r.out\noutput s = s.out\n";
+
+#[test]
+fn nobody_reading_the_part_holds_or_computes_none_of_it() {
+    let _s = serial();
+    let mut gpu_seen = false;
+    for how in HOWS {
+        let Some((mut prog, sources)) = compiled(&text(NOBODY, how)) else {
+            eprintln!("{how:?}: no GPU, skipped");
+            continue;
+        };
+        p::TWICE.store(0, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| v))], "{how:?}");
+        }
+        assert_eq!(p::TWICE.load(Ordering::Relaxed), 0, "{how:?}: the part computed");
+        assert!(held(&prog).iter().all(|(_, parts)| parts.is_empty()), "{how:?}: {:?}", held(&prog));
+        assert!(prog.edges().iter().all(|e| !e.to_string().contains("holds")), "{how:?}");
+        // The built code names only the narrow element.
+        let all = sources.join("\n");
+        for trace in ["One1", "one1", "twice"] {
+            assert!(!all.contains(trace), "{how:?}: `{trace}` in a built source:\n{all}");
+        }
+        match how {
+            How::CpuApart => {}
+            How::CpuFused => assert!(all.contains("one0::at"), "{how:?}: no scalar build:\n{all}"),
+            How::GpuApart | How::GpuFused => {
+                gpu_seen = true;
+                assert!(all.contains("One0"), "{how:?}:\n{all}");
+            }
+        }
+    }
+    eprintln!("GPU run: {gpu_seen}");
+}
+
+/// `g` read by `s` (reading the part) through the passer `p`, and directly by `r` (not
+/// reading it); `q` passes `g` on to `t`, neither reading it: `q` narrows. `h` reaches only `u`
+/// through the passer `k`, nobody reading it.
+const ONE_READER: &str = "node z = size\nnode g = give\nnode p = pass\nnode s = sum\nnode r = plain\nnode q = pass\nnode t = plain\n\
+    node h = give\nnode k = pass\nnode u = plain\n\
+    edge z.size -> g.size\nedge z.size -> p.size\nedge z.size -> s.size\nedge z.size -> r.size\nedge z.size -> q.size\nedge z.size -> t.size\n\
+    edge z.size -> h.size\nedge z.size -> k.size\nedge z.size -> u.size\n\
+    edge g.out -> p.x MARK\nedge p.out -> s.x MARK\nedge g.out -> r.x MARK\nedge g.out -> q.x MARK\nedge q.out -> t.x MARK\n\
+    edge h.out -> k.x MARK\nedge k.out -> u.x MARK\n\
+    output s = s.out\noutput r = r.out\noutput t = t.out\noutput u = u.out\n";
+
+#[test]
+fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
+    let _s = serial();
+    let want = vec![
+        ("r".to_string(), expect(|v| v)),
+        ("s".to_string(), expect(|v| 3 * v + 1)),
+        ("t".to_string(), expect(|v| v)),
+        ("u".to_string(), expect(|v| v)),
+    ];
+    for how in HOWS {
+        let Some((mut prog, sources)) = compiled(&text(ONE_READER, how)) else { continue };
+        p::TWICE.store(0, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert_eq!(frame(&mut prog), want, "{how:?}");
+        }
+        let held = held(&prog);
+        let with: Vec<&str> = held.iter().filter(|(_, p)| p == &["twice"]).map(|(e, _)| e.as_str()).collect();
+        assert_eq!(with, ["g.out -> p.x", "g.out -> q.x", "g.out -> r.x", "p.out -> s.x"], "{how:?}: {held:?}");
+        assert!(held.iter().all(|(_, p)| p.is_empty() || p == &["twice"]));
+        if matches!(how, How::CpuApart) {
+            // Computed by `g` alone, once a frame per pixel; nothing of it on `h`'s side.
+            assert_eq!(p::TWICE.load(Ordering::Relaxed), 2 * PIXELS, "{how:?}");
+        } else if matches!(how, How::GpuApart | How::GpuFused) {
+            let all = sources.join("\n");
+            assert!(all.contains("One1") && all.contains("One0"), "{how:?}");
+        }
+        if matches!(how, How::CpuFused) {
+            let all = sources.join("\n");
+            assert!(all.contains("one1::") && all.contains("one0::"), "{all}");
+        }
+    }
+}
+
+#[test]
+fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
+    let _s = serial();
+    let body = "node z = size\nnode g = give\nnode s = sum\nnode r = plain\n\
+        edge z.size -> g.size\nedge z.size -> s.size\nedge z.size -> r.size\n\
+        edge g.out -> s.x MARK\nedge g.out -> r.x MARK\noutput s = s.out\noutput r = r.out\n";
+    for how in HOWS {
+        let Some((mut prog, _)) = compiled(&text(body, how)) else { continue };
+        p::TWICE.store(0, Ordering::Relaxed);
+        assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
+        assert_eq!((holds(&prog, "g.out -> s.x"), holds(&prog, "g.out -> r.x")), (vec!["twice"], vec!["twice"]), "{how:?}");
+        assert!(prog.calls().iter().all(|c| !c.contains(" with")), "{how:?}: a copy made: {:?}", prog.calls());
+        if matches!(how, How::CpuApart) {
+            assert_eq!(calls_of(&prog, "g"), 1, "{:?}", prog.calls());
+            assert_eq!(p::TWICE.load(Ordering::Relaxed), PIXELS);
+        }
+    }
+}
+
+#[test]
+fn of_two_parts_only_the_one_read_is_computed_and_held() {
+    let _s = serial();
+    let body = "node z = size\nnode g = give_two\nnode r = read_a\n\
+        edge z.size -> g.size\nedge z.size -> r.size\nedge g.out -> r.x MARK\noutput r = r.out\n";
+    for how in HOWS {
+        let Some((mut prog, sources)) = compiled(&text(body, how)) else { continue };
+        p::A.store(0, Ordering::Relaxed);
+        p::B.store(0, Ordering::Relaxed);
+        assert_eq!(frame(&mut prog), [("r".into(), expect(|v| 4 * v))], "{how:?}");
+        assert_eq!(holds(&prog, "g.out -> r.x"), ["a"], "{how:?}");
+        let all = sources.join("\n");
+        assert!(!all.contains("Two3") && !all.contains("Two2") && !all.contains("two3") && !all.contains("two2"), "{how:?}:\n{all}");
+        match how {
+            How::CpuApart => assert_eq!((p::A.load(Ordering::Relaxed), p::B.load(Ordering::Relaxed)), (PIXELS, 0)),
+            How::CpuFused => {
+                // Computed in place where fused (as fusion computes a writer), `b` nowhere.
+                assert!(p::A.load(Ordering::Relaxed) >= PIXELS && p::B.load(Ordering::Relaxed) == 0);
+                assert!(all.contains("two1::"), "{all}");
+            }
+            _ => assert!(all.contains("Two1"), "{how:?}:\n{all}"),
+        }
+    }
+    // Shown whole, the value holds both.
+    let Some((mut prog, _)) = compiled(&text(&format!("{body}output g = g.out\n"), How::CpuApart)) else { unreachable!() };
+    p::B.store(0, Ordering::Relaxed);
+    let f = frame(&mut prog);
+    assert_eq!(f[0].1.len() as u64, 3 * PIXELS, "the shown value holds v, a and b");
+    assert_eq!(holds(&prog, "g.out -> r.x"), ["a", "b"]);
+    assert_eq!(p::B.load(Ordering::Relaxed), PIXELS);
+}
+
+#[test]
+fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
+    let _s = serial();
+    let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\nedge g.out -> l.x MARK\n";
+    for how in HOWS {
+        for (knob, parts, want) in [("", vec!["twice"], expect(|v| 3 * v + 1)), (" shine=0", vec![], expect(|v| v))] {
+            let Some((mut prog, sources)) = compiled(&text(&format!("{body}output l = l.out{knob}\n"), how)) else { continue };
+            p::TWICE.store(0, Ordering::Relaxed);
+            assert_eq!(frame(&mut prog), [("l".into(), want)], "{how:?}{knob}");
+            assert_eq!(holds(&prog, "g.out -> l.x"), parts, "{how:?}{knob}");
+            let all = sources.join("\n");
+            if parts.is_empty() {
+                assert!(!all.contains("One1") && !all.contains("one1"), "{how:?}{knob}:\n{all}");
+                assert_eq!(p::TWICE.load(Ordering::Relaxed), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_demand_crosses_a_late_edge() {
+    let _s = serial();
+    let body = "node z = size\nnode g = give\nnode s = sum\nedge z.size -> g.size\nedge z.size -> s.size\nedge g.out -> s.x late\noutput s = s.out\n";
+    for how in [How::CpuApart, How::GpuApart] {
+        let Some((mut prog, _)) = compiled(&text(body, how)) else { continue };
+        assert_eq!(holds(&prog, "g.out -> s.x"), ["twice"], "{how:?}");
+        frame(&mut prog);
+        assert_eq!(frame(&mut prog), [("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
+    }
+}
+
+#[test]
+fn the_demand_crosses_an_asynchronous_edge() {
+    let _s = serial();
+    let body = "node y = size\nnode z = size\nnode g = give\nnode a = any\n\
+        edge y.size -> g.size\nedge z.size -> a.size\nedge g.out -> a.x async\noutput a = a.out\n";
+    let (mut prog, _) = compiled(body).unwrap();
+    assert_eq!(holds(&prog, "g.out -> a.x"), ["twice"]);
+    let want = expect(|v| 3 * v + 1);
+    for _ in 0..1000 {
+        if frame(&mut prog)[0].1 == want {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the producer's values never arrived holding the part");
+}
+
+#[test]
+fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
+    let _s = serial();
+    let bytes = |reader: &str| {
+        let body = format!(
+            "node z = size\nnode g = give\nnode r = {reader}\nedge z.size -> g.size\nedge z.size -> r.size\n\
+             edge g.out -> r.x gate piece=100000000\noutput r = r.out\n"
+        );
+        let (mut prog, _) = compiled(&body).unwrap();
+        let shown = prog.edges().iter().find(|e| e.edge == "g.out -> r.x").map(|e| (e.parts.clone(), e.to_string())).unwrap();
+        let before = mr_core::gate::relayed();
+        let mut out = vec![];
+        for _ in 0..3 {
+            out = frame(&mut prog);
+        }
+        (mr_core::gate::relayed() - before, shown, out)
+    };
+    let (narrow, (none, _), plain) = bytes("plain");
+    let (wide, (parts, text), sum) = bytes("sum");
+    assert_eq!((none, parts), (vec![], vec!["twice"]));
+    assert!(text.contains("holds twice") && text.contains("through gate"), "{text}");
+    assert_eq!((plain[0].1.clone(), sum[0].1.clone()), (expect(|v| v), expect(|v| 3 * v + 1)));
+    assert_eq!(wide - narrow, 3 * PIXELS * 4, "a word more per element crossed: {narrow} against {wide}");
+}
+
+#[test]
+fn open_functions_carry_the_demand_into_their_callers() {
+    let _s = serial();
+    let body = "node z = size\nnode l = looks\nnode s = sample_sum\nnode r = sample_plain\nnode m = looks\nnode n = sample_plain\n\
+        edge z.size -> s.size\nedge z.size -> r.size\nedge z.size -> n.size\n\
+        edge l.out -> s.x\nedge l.out -> r.x\nedge m.out -> n.x\noutput s = s.out\noutput r = r.out\noutput n = n.out\n";
+    let want = vec![("n".to_string(), expect(|v| v)), ("r".to_string(), expect(|v| v)), ("s".to_string(), expect(|v| 3 * v + 1))];
+    for how in [How::CpuApart, How::GpuApart] {
+        let Some((mut prog, sources)) = compiled(&text(body, how)) else { continue };
+        assert_eq!(frame(&mut prog), want, "{how:?}");
+        assert_eq!(
+            (holds(&prog, "l.out -> s.x"), holds(&prog, "l.out -> r.x"), holds(&prog, "m.out -> n.x")),
+            (vec!["twice"], vec!["twice"], vec![]),
+            "{how:?}"
+        );
+        if matches!(how, How::GpuApart) {
+            // `n`'s shader, calling `m`'s look, holds nothing of the part.
+            let n: Vec<&String> = sources.iter().filter(|s| s.contains("One0") || s.contains("One1")).collect();
+            assert!(n.iter().any(|s| s.contains("One0") && !s.contains("One1") && !s.contains("twice")), "{n:?}");
+            assert!(n.iter().any(|s| s.contains("One1") && s.contains("e.twice")), "{n:?}");
+        }
+    }
+}
+
+#[test]
+fn a_part_no_component_gives_is_refused() {
+    let _s = serial();
+    let e = refused("input i : Vec<One<()>>\nnode z = size\nnode s = sum\nedge z.size -> s.size\nedge i -> s.x\noutput s = s.out\n");
+    assert!(e.contains("s.x") && e.contains("reads the part(s) twice") && e.contains("`i` does not give on demand"), "{e}");
+}
+
+#[test]
+fn a_provider_split_over_two_devices_joins_the_element_held() {
+    let _s = serial();
+    for reader in ["sum", "plain"] {
+        let body = format!(
+            "kernel both = cpu,gpu\nnode z = size\nnode g = give in both on cpu,gpu\nnode s = {reader}\n\
+             edge z.size -> g.size\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n"
+        );
+        let Some((mut prog, sources)) = compiled(&body) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let want = if reader == "sum" { expect(|v| 3 * v + 1) } else { expect(|v| v) };
+        assert_eq!(frame(&mut prog), [("s".into(), want)], "{reader}");
+        let all = sources.join("\n");
+        assert_eq!(all.contains("One1"), reader == "sum", "{reader}:\n{all}");
+    }
+}

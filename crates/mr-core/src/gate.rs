@@ -327,7 +327,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         let spec = graph.nodes.iter().find(|n| n.id == end.node)?;
         match inputs.iter().find(|i| i.node == spec.id) {
             Some(i) => Some(i.component(lib)),
-            None => lib.component(&spec.component),
+            None => crate::parts::component(lib, graph, spec),
         }
     };
     for e in &graph.edges {
@@ -459,10 +459,10 @@ impl Expanded {
             let how = edges
                 .iter()
                 .find(|s| s.edge == *last)
-                .map(|s| (s.how.clone(), s.replaces, s.observed.clone(), s.functions.clone()));
+                .map(|s| (s.how.clone(), s.replaces, s.observed.clone(), s.functions.clone(), s.parts.clone()));
             let pieces: HashSet<&String> = g.pieces.iter().collect();
             edges.retain(|s| !pieces.contains(&s.edge));
-            if let Some((how, replaces, observed, functions)) = how {
+            if let Some((how, replaces, observed, functions, parts)) = how {
                 edges.push(EdgeShown {
                     edge: g.shown.clone(),
                     how,
@@ -471,6 +471,7 @@ impl Expanded {
                     replaces,
                     observed,
                     functions,
+                    parts,
                 });
             }
         }

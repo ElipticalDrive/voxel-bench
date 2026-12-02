@@ -28,6 +28,9 @@
 //!   them: never read a count from a binding's size (`arrayLength`), since a buffer may be
 //!   larger than what it holds (an empty value is bound as one element);
 //! - `$knob.NAME`: the knob's value, as a float literal;
+//! - `$type.PORT`: the WGSL type of the element of its input or output `PORT` (by its stored
+//!   form), as the value there holds it: for a type stating parts given on demand
+//!   ([`mr_core::Parts`]), the type holding the parts that value holds;
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
 //! - `$emit.PORT(item)`: emits one item into its output `PORT` (a set of items with a stored
@@ -56,7 +59,9 @@
 //! - lines `$if PORT.NAME`, `$else`, `$end`: code with and without the optional function
 //!   `NAME` of input `PORT`'s type, the one kept chosen by whether the node bound there offers
 //!   it ([`mr_core::chosen_code`]); the other is left out of the shader. Alike, a line `$with
-//!   FEATURE` chooses by whether the node is made with a feature ([`mr_core::chosen`]). Where a node calls
+//!   FEATURE` chooses by whether the node is made with a feature, and a line `$holds PORT.PART`
+//!   by whether the value on its input or output `PORT` holds the part `PART` of its type
+//!   ([`mr_core::chosen`]). Where a node calls
 //!   `$PORT.NAME` of an optional function its provider does not offer, the type's default is
 //!   compiled in as the provider's (its adapter where the node requires the function).
 //!   A cursor ([`mr_core::Cursor`]) is such a function: its provider names its own type
@@ -597,7 +602,11 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let offered = |port: &str, name: &str| {
             node.decl.inputs.iter().position(|p| p.name == port).is_some_and(|i| node.knobs.offered(i, name))
         };
-        let src = chosen(src, offered, |f| node.knobs.with(f)).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        let holds = |port: &str, part: &str| match node.decl.inputs.iter().position(|p| p.name == port) {
+            Some(i) => node.knobs.input_holds(i, part),
+            None => node.decl.outputs.iter().position(|p| p.name == port).is_some_and(|o| node.knobs.output_holds(o, part)),
+        };
+        let src = chosen(src, offered, |f| node.knobs.with(f), holds).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
         let text = gpu::rewrite(&src, |head, name, sub| match head {
             // An open output's function: `$self.PORT.NAME`.
             "self" => Ok(match sub {
@@ -652,6 +661,15 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| (format!("({v:?})"), false))
                 .ok_or(format!("no knob `{name}`")),
+            "type" => node
+                .decl
+                .inputs
+                .iter()
+                .chain(&node.decl.outputs)
+                .find(|p| p.name == name)
+                .and_then(|p| p.stored.and_then(|s| s.element(API)))
+                .map(|t| (t.name.to_string(), false))
+                .ok_or(format!("`$type.{name}`: no port `{name}` with a stored form in WGSL")),
             "bound" => {
                 let i = node
                     .decl

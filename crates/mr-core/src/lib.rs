@@ -15,6 +15,7 @@ pub mod input;
 pub mod known;
 pub mod math;
 pub mod model;
+pub mod parts;
 pub mod renderer;
 pub mod requested;
 pub mod speed;
@@ -30,7 +31,7 @@ pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, Element, Empty, Extent, Feature, FnDecl, Group, Io,
-    Field, Keeps, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Port, Read, Region, Standing, Stored, TypeFn, Use, Value, Within, Write,
+    Field, Keeps, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Parts, Port, Read, Region, Standing, Stored, TypeFn, TypePart, Use, Value, Within, Write,
     chosen, chosen_code, measure_of,
 };
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot};

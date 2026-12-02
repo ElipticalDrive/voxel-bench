@@ -747,6 +747,9 @@ fn run(args: &[String]) -> Result<(), String> {
                         for f in &e.functions {
                             said += &format!("; {f}");
                         }
+                        if !e.parts.is_empty() {
+                            said += &format!("; holds {}", e.parts.join(", "));
+                        }
                         for g in &e.gates {
                             said += &format!("; through {g}");
                         }

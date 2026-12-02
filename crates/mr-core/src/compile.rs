@@ -683,6 +683,8 @@ pub struct EdgeShown {
     pub observed: Option<String>,
     /// Per optional function of its type its reader uses ([`crate::Use`]), how it is given.
     pub functions: Vec<FnGiven>,
+    /// The parts of its type its value holds ([`crate::Parts`]), by name.
+    pub parts: Vec<&'static str>,
 }
 
 /// How an optional function of an edge's type is given to its reader.
@@ -726,6 +728,9 @@ impl std::fmt::Display for EdgeShown {
         }
         for g in &self.functions {
             write!(f, "; {g}")?;
+        }
+        if !self.parts.is_empty() {
+            write!(f, "; holds {}", self.parts.join(", "))?;
         }
         for g in &self.gates {
             write!(f, "; through {g}")?;
@@ -806,6 +811,7 @@ impl Program {
     ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let (featured, features) = crate::features::apply(graph, lib)?;
+            let featured = crate::parts::apply(&featured, lib)?;
             let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
             let gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
             let said = |mut errors: Vec<Invalid>| {
@@ -1014,7 +1020,7 @@ impl Program {
                 .map(|a| a.component(lib))
                 .or_else(|| gate.map(|g| g.component(lib)))
                 .or_else(|| input.map(|i| i.component(lib)))
-                .or_else(|| lib.component(&spec.component))
+                .or_else(|| crate::parts::component(lib, graph, spec))
             else {
                 errors.push(invalid(
                     &spec.id,
@@ -1084,11 +1090,15 @@ impl Program {
             if !errors.is_empty() {
                 continue;
             }
-            let mut knobs = Knobs {
-                values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(),
-                offered: vec![],
-                without: graph.without(&spec.id),
-            };
+            let mut knobs = crate::parts::knobs(
+                Knobs {
+                    values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(),
+                    without: graph.without(&spec.id),
+                    ..Knobs::default()
+                },
+                &decl,
+                &graph.held(&spec.id),
+            );
             for (name, value) in &spec.knobs {
                 match knobs.values.iter_mut().find(|(n, _)| n == name) {
                     Some(k) => k.1 = *value,
@@ -4070,11 +4080,15 @@ fn arrived_shadows(
             let first = nodes.len();
             let mut own = vec![];
             for c in &called {
-                let Some(mut decl) = lib.component(&c.component) else {
+                let Some(mut decl) = lib.component(&c.component).map(|d| crate::parts::declared(d, &c.held)) else {
                     errors.push(invalid(&c.id, format!("no component `{}` in the library", c.component)));
                     continue;
                 };
-                let mut knobs = Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
+                let mut knobs = crate::parts::knobs(
+                    Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() },
+                    &decl,
+                    &c.held,
+                );
                 for (name, value) in &c.knobs {
                     if let Some(k) = knobs.values.iter_mut().find(|(k, _)| k == name) {
                         k.1 = *value;
@@ -5268,6 +5282,7 @@ fn edge_report(
                     },
                 })
                 .collect();
+            let parts = plan.nodes[n].knobs.held_in.iter().filter(|&&(i, _)| i == input).map(|&(_, p)| p).collect();
             EdgeShown {
                 edge,
                 how,
@@ -5276,6 +5291,7 @@ fn edge_report(
                 replaces: false,
                 observed: e.observe.clone(),
                 functions,
+                parts,
             }
         })
         .collect()

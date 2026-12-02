@@ -186,6 +186,9 @@ pub struct Graph {
     /// Per node, the features (by name) it is made without, as [`crate::features::apply`]
     /// traced them from the outputs; set by the compiler, never written in the text.
     pub without: Vec<(String, Vec<&'static str>)>,
+    /// Per node, the parts of their types its ports hold, as [`crate::parts::apply`] traced
+    /// them from the readers; set by the compiler, never written in the text.
+    pub held: Vec<(String, crate::parts::Held)>,
 }
 
 /// `node.port`; a bare name is an input node's output (see [`Graph::parse`]).
@@ -239,6 +242,10 @@ impl Graph {
     /// The features node `node` is made without ([`Graph::without`](field@Graph::without)).
     pub fn without(&self, node: &str) -> Vec<&'static str> {
         self.without.iter().find(|(n, _)| n == node).map_or(vec![], |(_, w)| w.clone())
+    }
+    /// What node `node`'s ports hold ([`Graph::held`](field@Graph::held)).
+    pub fn held(&self, node: &str) -> crate::parts::Held {
+        self.held.iter().find(|(n, _)| n == node).map_or_else(Default::default, |(_, h)| h.clone())
     }
     pub fn parse(text: &str) -> Result<Graph, String> {
         let mut g = Graph::default();

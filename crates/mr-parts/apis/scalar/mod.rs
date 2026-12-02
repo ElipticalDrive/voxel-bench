@@ -17,7 +17,10 @@
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
 //! `module_path!()`, each name a `pub` `#[inline]` function there; lines `$with FEATURE`,
-//! `$else`, `$end` around it choose the module by the features the node is made with; `#[inline]` lets the build
+//! `$else`, `$end` around it choose the module by the features the node is made with, lines
+//! `$holds PORT.PART` by the parts of their types its ports' values hold (a generic element
+//! function needs none: the build's `at` and `collect` of the type holding them choose its
+//! parameters); `#[inline]` lets the build
 //! compile it into its caller):
 //! - a component: per function over a grid it names, `fn NAME(node, INDEX, ARGS, WRITES) -> E`,
 //!   one rule per fact it states:
@@ -71,7 +74,11 @@ fn item(code: Option<&str>, name: &str) -> Option<String> {
 fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
     let node = &plan.nodes[n];
     let name = node.decl.functions[f].name;
-    let code = node.decl.code("scalar").map(|c| mr_core::chosen(c, |_, _| true, |x| node.knobs.with(x))).transpose()?;
+    let holds = |port: &str, part: &str| match node.decl.inputs.iter().position(|p| p.name == port) {
+        Some(i) => node.knobs.input_holds(i, part),
+        None => node.decl.outputs.iter().position(|p| p.name == port).is_some_and(|o| node.knobs.output_holds(o, part)),
+    };
+    let code = node.decl.code("scalar").map(|c| mr_core::chosen(c, |_, _| true, |x| node.knobs.with(x), holds)).transpose()?;
     let code = code.as_deref().map(str::trim);
     item(code, name).ok_or(format!("`{}` states no scalar element function", plan.name(n, f)))
 }
@@ -222,7 +229,16 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             self.locals += 1;
             let call = element(self.plan, n, f)?;
             let (index, args) = ("px, extent", args.iter().map(|a| format!(", {a}")).collect::<String>());
-            writeln!(body, "        let a{k} = {call}(&*{node}, {index}{args});").unwrap();
+            // The value's type pinned by its slot's `at`: a generic element function (one
+            // over the parts its type holds) is then called as the type held there.
+            let slot = self.plan.nodes[n].decl.functions[f].writes.iter().find_map(|w| match *w {
+                Write::Output { port, how: Out::One } => Some(self.plan.nodes[n].slots[port]),
+                _ => None,
+            });
+            match slot.and_then(|s| port_fn(self.plan, s, "at").ok()) {
+                Some(at) => writeln!(body, "        let a{k} = typed({at}, {call}(&*{node}, {index}{args}));").unwrap(),
+                None => writeln!(body, "        let a{k} = {call}(&*{node}, {index}{args});").unwrap(),
+            }
             Ok(format!("a{k}"))
         }
     }
@@ -309,13 +325,16 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
          let i = y as usize * extent[0] as usize + x as usize;\n{body}    }}\n    }}\n"
     );
     let text = format!(
-        "// Built for `{}`.\n#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
+        "// Built for `{}`.\n{TYPED}#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
          let (extent, rows) = (g.extent, g.rows);\n{}{lists}{looped}{after}}}\n",
         plan.name(n, f),
         w.pre
     );
     Ok((text, w.binds))
 }
+
+/// Gives `e`, its type the element `at` gives (what a fused writer's value is pinned by).
+const TYPED: &str = "#[allow(dead_code)]\n#[inline(always)]\nfn typed<V, E>(_: for<'a> fn(&'a V, usize) -> &'a E, e: E) -> E {\n    e\n}\n";
 
 /// Shared libraries this process has loaded whose file name starts with `prefix`, with the
 /// inode each was mapped from.

@@ -47,8 +47,48 @@ pub struct Port {
     /// feature is off for the node.
     pub only_with: Option<Feature>,
     /// For an output: the inputs (by name) whose features it carries: it supports every
-    /// feature the value bound to one of them supports.
+    /// feature the value bound to one of them supports. Of an input of its own type, it also
+    /// passes on the demand for parts ([`Parts`]): what its readers read, the input must hold.
     pub carries: Vec<&'static str>,
+    /// The parts its type states that providers give on demand ([`Parts`]), stated by the
+    /// edge type.
+    pub parts: Option<Parts>,
+    /// For an input: the parts of its type (by name) the node reads, each always or only with
+    /// one of the node's own features on.
+    pub reads: Vec<(&'static str, Option<Feature>)>,
+}
+
+/// A part of a type that providers give on demand ([`Parts`]): something they must do extra
+/// work to give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TypePart {
+    pub name: &'static str,
+    pub doc: &'static str,
+}
+
+/// The parts a type states its providers give on demand, and the type holding each set of
+/// them. An edge's value holds the parts its readers read, traced back through the nodes that
+/// carry them ([`crate::parts`]); nothing else holds or computes them. Each set of parts held is
+/// a type of its own: its Rust type, its stored form and its declarations per API, so an edge
+/// whose readers read none holds the narrow element and no code of a part is built.
+#[derive(Clone, Copy, Debug)]
+pub struct Parts {
+    pub parts: &'static [TypePart],
+    /// The port of the type holding the parts whose bits are set in `held` (bit k:
+    /// `parts[k]`); 0: none, the type as declared. Its name and the facts of the node's port
+    /// are taken from the port it replaces.
+    pub variant: fn(held: u32) -> Port,
+}
+
+impl Parts {
+    /// The bits of the parts named in `names` (other names ignored).
+    pub fn bits<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> u32 {
+        names.into_iter().filter_map(|n| self.parts.iter().position(|p| p.name == n)).fold(0, |m, k| m | 1 << k)
+    }
+    /// The names of the parts whose bits are set in `held`.
+    pub fn names(&self, held: u32) -> Vec<&'static str> {
+        self.parts.iter().enumerate().filter(|(k, _)| held >> k & 1 == 1).map(|(_, p)| p.name).collect()
+    }
 }
 
 /// A feature of the rendered result (lighting, transparency, ...), declared by the library: a
@@ -151,12 +191,19 @@ pub enum Use {
 /// `$with FEATURE` chooses alike by whether the node is made with that feature: every feature
 /// here (see [`chosen`] for a node's).
 pub fn chosen_code(src: &str, offered: impl Fn(&str, &str) -> bool) -> Result<String, String> {
-    chosen(src, offered, |_| true)
+    chosen(src, offered, |_| true, |_, _| false)
 }
 
 /// [`chosen_code`], a line `$with FEATURE` choosing by `with(FEATURE)`: whether the node is
-/// made with it ([`Knobs::with`]).
-pub fn chosen(src: &str, offered: impl Fn(&str, &str) -> bool, with: impl Fn(&str) -> bool) -> Result<String, String> {
+/// made with it ([`Knobs::with`]); a line `$holds PORT.PART` by `holds(PORT, PART)`: whether
+/// the value on its input or output `PORT` holds the part `PART` of its type
+/// ([`Knobs::input_holds`], [`Knobs::output_holds`]).
+pub fn chosen(
+    src: &str,
+    offered: impl Fn(&str, &str) -> bool,
+    with: impl Fn(&str) -> bool,
+    holds: impl Fn(&str, &str) -> bool,
+) -> Result<String, String> {
     let mut out = String::with_capacity(src.len());
     // Per open choice: whether its condition held, whether in its `$else` part.
     let mut open: Vec<(bool, bool)> = vec![];
@@ -167,6 +214,9 @@ pub fn chosen(src: &str, offered: impl Fn(&str, &str) -> bool, with: impl Fn(&st
             open.push((offered(input, name), false));
         } else if let Some(feature) = t.strip_prefix("$with ") {
             open.push((with(feature.trim()), false));
+        } else if let Some(cond) = t.strip_prefix("$holds ") {
+            let (port, part) = cond.trim().split_once('.').ok_or(format!("`{t}` is not `$holds PORT.PART`"))?;
+            open.push((holds(port, part), false));
         } else if t == "$else" {
             let last = open.last_mut().ok_or("`$else` without `$if`")?;
             if last.1 {
@@ -250,6 +300,44 @@ impl Port {
             empty: None,
             only_with: None,
             carries: vec![],
+            parts: None,
+            reads: vec![],
+        }
+    }
+    /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
+    /// type's constructor).
+    pub fn parts(mut self, parts: Parts) -> Port {
+        self.parts = Some(parts);
+        self
+    }
+    /// An input whose node reads the part `part` of its type.
+    pub fn reads(self, part: &'static str) -> Port {
+        self.reads_part(part, None)
+    }
+    /// An input whose node reads the part `part` of its type only with its feature `feature`.
+    pub fn reads_with(self, part: &'static str, feature: Feature) -> Port {
+        self.reads_part(part, Some(feature))
+    }
+    fn reads_part(mut self, part: &'static str, feature: Option<Feature>) -> Port {
+        let parts = self.parts.unwrap_or_else(|| panic!("{} states no parts", self.ty_name));
+        assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.ty_name);
+        self.reads.push((part, feature));
+        self
+    }
+    /// This port as the variant of its type holding `held` ([`Parts::variant`]): its type's
+    /// Rust type, stored form, declarations and functions, the node's facts kept.
+    pub fn holding(&self, held: u32) -> Port {
+        let Some(parts) = self.parts else { return self.clone() };
+        let v = (parts.variant)(held);
+        Port {
+            name: self.name,
+            ty: v.ty,
+            ty_name: v.ty_name,
+            code: v.code,
+            stored: v.stored,
+            type_fns: v.type_fns,
+            empty: v.empty,
+            ..self.clone()
         }
     }
     /// A port that exists only with `feature` ([`Port::only_with`](field@Port::only_with)).
@@ -490,9 +578,22 @@ pub struct Knobs {
     /// ([`crate::features`]); every other is with it. A node object chooses its code by them
     /// when it is made, never while running.
     pub without: Vec<&'static str>,
+    /// The parts of their types ([`Parts`]) its inputs' values hold (per input index) and its
+    /// outputs' values hold (per output index), as traced from the graph ([`crate::parts`]).
+    /// A node object chooses its code by them when it is made, never while running.
+    pub held_in: Vec<(usize, &'static str)>,
+    pub held_out: Vec<(usize, &'static str)>,
 }
 
 impl Knobs {
+    /// Whether the value on input `input` holds the part `part` of its type.
+    pub fn input_holds(&self, input: usize, part: &str) -> bool {
+        self.held_in.contains(&(input, part))
+    }
+    /// Whether the value written on output `output` holds the part `part` of its type.
+    pub fn output_holds(&self, output: usize, part: &str) -> bool {
+        self.held_out.contains(&(output, part))
+    }
     /// Whether the node is made with the feature named `feature`.
     pub fn with(&self, feature: &str) -> bool {
         !self.without.contains(&feature)

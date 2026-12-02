@@ -555,6 +555,8 @@ pub(crate) struct Called {
     pub(crate) calls: Vec<(usize, usize, usize)>,
     pub(crate) reads: Vec<(usize, usize)>,
     pub(crate) empties: Vec<usize>,
+    /// What its ports hold of their types' parts ([`crate::parts`]).
+    pub(crate) held: crate::parts::Held,
 }
 
 /// The outputs of the nodes made over `called` that may hold their type's empty value (node
@@ -689,6 +691,7 @@ fn visit(
         calls: vec![],
         reads: vec![],
         empties: vec![],
+        held: graph.held(&spec.id),
     });
     let mut calls: Vec<(usize, usize, usize)> = vec![];
     let mut reads: Vec<(usize, usize)> = vec![];
@@ -842,7 +845,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     let component = |n: &NodeSpec| match (gates.iter().find(|g| g.node == n.id), inputs.iter().find(|i| i.node == n.id)) {
         (Some(g), _) => Some(g.component(lib)),
         (_, Some(i)) => Some(i.component(lib)),
-        _ => lib.component(&n.component),
+        _ => crate::parts::component(lib, graph, n),
     };
     // Observations are outputs of the frame, whatever part reads their edges: one name each.
     for (k, e) in graph.edges.iter().enumerate() {
@@ -1000,6 +1003,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         kernels: graph.kernels.clone(),
         outputs: graph.outputs.clone(),
         without: graph.without.clone(),
+        held: graph.held.clone(),
         ..Graph::default()
     };
     let mut frame_arrivals = vec![];
@@ -1023,6 +1027,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             graph: Graph {
                 kernels: graph.kernels.clone(),
                 without: graph.without.clone(),
+                held: graph.held.clone(),
                 ..Graph::default()
             },
             arrivals: vec![],
