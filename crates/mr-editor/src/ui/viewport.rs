@@ -281,9 +281,10 @@ impl Ui {
             // An edge observed is compared with nothing.
             let compared = open.doc.graph().outputs.iter().any(|o| o.0 == name);
             match session.checked().filter(|_| compared) {
-                Some(Checked::Done { outputs, .. }) => {
+                Some(Checked::Done { outputs, cases, .. }) => {
                     let mine = outputs.iter().find(|o| o.0 == name);
                     said.extend(mine.map(|(_, equal, total)| (format!("{} as the reference", percent(*equal, *total)), Color32::WHITE)));
+                    said.extend(cases.iter().map(|c| (format!("corner case {c}"), Color32::GRAY)));
                 }
                 // The first reason: all are in the inspector and the log.
                 Some(c) => {

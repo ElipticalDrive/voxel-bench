@@ -253,8 +253,10 @@ in the background or waiting, `swap checks`, `for this machine`, `gates async`);
 `check` (the first frame after each compile is compared with a reference renderer, on a thread
 of its own, given every value the worlds gave), `reference` (a picker: the default, or a graph
 file), `check now` (C in the View) and its result: for each output the share equal to the
-reference and each kind of difference with its count and largest. The result is also in the
-tile and the log. A worker process tells its reasons with their places like a thread does.
+reference and each kind of difference with its count and largest, and for each corner case the
+graph's nodes state what was done: the mode the reference's knobs were set to, who disagrees on
+it (the reference's default stays), or that no reference node declares it. The result is also
+in the tile and the log. A worker process tells its reasons with their places like a thread does.
 
 ## The view
 
@@ -308,7 +310,7 @@ component, kernel and what it runs in); `builds` (function, API, when, seconds, 
 failures and those under way); `swap checks`; `features` (per output: supported, left out,
 unsupported, copies); `edges` (how each came out; folded at first); `builds kept on disk` (per
 API, with the limit, and `clear`); `check against the reference` (per output, the equal share
-and each kind of difference). A node's or edge's name in a table selects it on the canvas.
+and each kind of difference; the corner cases). A node's or edge's name in a table selects it on the canvas.
 
 **Library.** What there is, filtered by words typed (each anywhere): components by node type
 with their form, ports, knobs (default, modes, documentation), APIs they have code for and

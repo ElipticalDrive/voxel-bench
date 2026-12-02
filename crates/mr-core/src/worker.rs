@@ -28,6 +28,7 @@ use std::{
 };
 
 use crate::{
+    check::Stated,
     compile::{
         BuildCost, BuildWhen, EdgeHow, EdgeShown, Failure, FnGiven, Given, Invalid, Output, Program,
         SwapCheck,
@@ -587,6 +588,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m, &s.swap_checks, swap_out);
     let m = count(m, &s.features, supported_out);
     let m = count(m, &s.placement, |m, (a, b)| strings_out(m.str(a), b));
+    let m = count(m, &s.stated, |m, s| m.str(&s.node).str(&s.api).str(&s.case).str(&s.mode));
     let m = counts_out(strings_out(m, &s.device_names), &s.replaced);
     let m = counts_out(m, &s.arrived).u64(s.waits as u64);
     let m = strings_out(m, &s.calls);
@@ -608,6 +610,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         swap_checks: list(m, swap_in)?,
         features: list(m, supported_in)?,
         placement: list(m, |m| Ok((m.str()?, strings_in(m)?)))?,
+        stated: list(m, |m| Ok(Stated { node: m.str()?, api: m.str()?, case: m.str()?, mode: m.str()? }))?,
         device_names: strings_in(m)?,
         replaced: counts_in(m)?,
         arrived: counts_in(m)?,

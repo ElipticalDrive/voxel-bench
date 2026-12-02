@@ -83,6 +83,7 @@ use crate::{
     gate,
     DynNode, Extent, Group, Io, Knobs, Library, Value,
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
+    check::Stated,
     graph::{End, Graph},
     model::{Access, Bound, Combine, Domain, Need, Out, Read, Write},
     renderer::Knob,
@@ -2270,6 +2271,34 @@ impl Program {
             .zip(&self.exec)
             .map(|(n, e)| (n.id.clone(), e.iter().map(|&e| format!("{} on {}", self.engines[e].api, self.engines[e].device)).collect()))
             .collect()
+    }
+
+    /// The modes its nodes keep of corner cases, as each states them where it is placed
+    /// ([`crate::check::stated`]); those its producers run too.
+    pub fn stated(&self) -> Vec<Stated> {
+        let mut out: Vec<Stated> = vec![];
+        for (n, node) in self.plan.nodes.iter().enumerate() {
+            // A shadow is another node's, which states them itself.
+            if self.plan.shadow.contains_key(&n) {
+                continue;
+            }
+            for &e in &self.exec[n] {
+                let api = self.engines[e].api;
+                let kept = crate::check::stated(&self.lib, &node.decl, Some(api));
+                out.extend(kept.into_iter().map(|(c, m)| Stated { node: node.id.clone(), api: api.into(), case: c.into(), mode: m.into() }));
+            }
+        }
+        for p in &self.producers {
+            out.extend(p.stated.iter().cloned());
+        }
+        // A node split over devices of one API states each once.
+        let mut once: Vec<Stated> = vec![];
+        for s in out {
+            if !once.contains(&s) {
+                once.push(s);
+            }
+        }
+        once
     }
 
     /// Makes one frame and gives every output ([`Output`]), or why the frame failed.

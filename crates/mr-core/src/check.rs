@@ -421,11 +421,11 @@ pub struct Policy {
 }
 
 /// The mode named `mode` of reference `r`'s case `case`, if `r` decides that case in that mode.
-fn decided(r: &Component, case: &str, mode: &'static str) -> Option<(crate::Case, Mode)> {
+fn decided(r: &Component, case: &str, mode: &str) -> Option<(crate::Case, Mode)> {
     let decl = *r.cases.decides.iter().find(|d| d.knob == case)?;
     let knob = r.knobs.iter().find(|k| k.name == case)?;
     if decl.any == Some(mode) {
-        return Some((decl, Mode { value: knob.default, name: mode }));
+        return Some((decl, Mode { value: knob.default, name: decl.any? }));
     }
     knob.modes.iter().find(|m| m.name == mode).map(|m| (decl, *m))
 }
@@ -464,6 +464,94 @@ pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy>
     }
     let kept = kept.into_iter().filter(|p| !uncovered.contains(p)).collect();
     Some(Policy { reference, kept, settings, free: free.into_iter().map(|(c, _)| c).collect(), uncovered })
+}
+
+/// A mode a node of a pipeline keeps of a corner case, stated ([`stated`]) by its component for
+/// the API it is placed on ([`Program::stated`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stated {
+    pub node: String,
+    pub api: String,
+    pub case: String,
+    pub mode: String,
+}
+
+/// What [`adopt`] did to a reference graph: per corner case a pipeline's nodes state, one of
+/// these.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Adopted {
+    /// The cases set: name, mode, the reference's nodes whose knob of it was set.
+    pub set: Vec<(String, String, Vec<String>)>,
+    /// The cases the pipeline's nodes disagree on, with who states what: the reference's
+    /// default stays.
+    pub disagree: Vec<(String, Vec<Stated>)>,
+    /// The cases stated free ([`crate::Case::any`]), with that mode's name: no one answer is
+    /// asked for, the reference's default stays.
+    pub free: Vec<(String, String)>,
+    /// The cases stated (name, mode) no node of the reference decides so.
+    pub undeclared: Vec<(String, String)>,
+}
+
+impl Adopted {
+    /// What was done, per case a line.
+    pub fn lines(&self) -> Vec<String> {
+        let set = self.set.iter().map(|(case, mode, nodes)| format!("{case} = {mode} (set on {})", nodes.join(", ")));
+        let disagree = self.disagree.iter().map(|(case, who)| {
+            let who: Vec<String> = who.iter().map(|s| format!("{} by {} in {}", s.mode, s.node, s.api)).collect();
+            format!("{case}: the pipeline's nodes disagree ({}), the reference's default stays", who.join(", "))
+        });
+        let free = self.free.iter().map(|(case, mode)| format!("{case} = {mode}: free, the reference's default stays"));
+        let undeclared = self.undeclared.iter().map(|(case, mode)| format!("{case} = {mode}: no reference node declares it"));
+        set.chain(disagree).chain(free).chain(undeclared).collect()
+    }
+}
+
+impl std::fmt::Display for Adopted {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.lines().join("; "))
+    }
+}
+
+/// The reference graph `reference` set to the corner cases a pipeline's nodes state (`stated`):
+/// for each case on whose mode those stating one agree, every knob of that case the reference's
+/// nodes declare set to that mode; and what was done. Matched by the case's name alone.
+pub fn adopt(lib: &Library, stated: &[Stated], reference: &Graph) -> (Graph, Adopted) {
+    let (mut out, mut did) = (reference.clone(), Adopted::default());
+    let mut cases: Vec<&str> = vec![];
+    for s in stated {
+        if !cases.contains(&s.case.as_str()) {
+            cases.push(&s.case);
+        }
+    }
+    for case in cases {
+        let who: Vec<&Stated> = stated.iter().filter(|s| s.case == case).collect();
+        let mode = &who[0].mode;
+        if who.iter().any(|s| s.mode != *mode) {
+            did.disagree.push((case.into(), who.into_iter().cloned().collect()));
+            continue;
+        }
+        let (mut set, mut free) = (vec![], false);
+        for n in &mut out.nodes {
+            let Some(r) = lib.component(&n.component) else { continue };
+            match decided(&r, case, mode) {
+                Some((decl, _)) if decl.any == Some(mode.as_str()) => free = true,
+                Some((decl, m)) => {
+                    n.knobs.retain(|(k, _)| k != decl.knob);
+                    n.knobs.push((decl.knob.into(), m.value));
+                    set.push(n.id.clone());
+                }
+                None => {}
+            }
+        }
+        if !set.is_empty() {
+            did.set.push((case.into(), mode.clone(), set));
+        } else if free {
+            did.free.push((case.into(), mode.clone()));
+        } else {
+            did.undeclared.push((case.into(), mode.clone()));
+        }
+    }
+    (out, did)
 }
 
 /// Checks every technique of the library whose type has a reference, at every placement its

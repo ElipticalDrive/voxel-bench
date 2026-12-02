@@ -69,6 +69,7 @@ use std::{
 
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Stored,
+    check::Stated,
     compile::{EdgeShown, Failure, Invalid, Options, Program, panic_text},
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
@@ -437,6 +438,8 @@ pub(crate) struct Producer {
     thread: Option<JoinHandle<()>>,
     /// Its edges, as its program compiled them.
     pub(crate) edges: Vec<EdgeShown>,
+    /// The modes its nodes keep of corner cases ([`Program::stated`]).
+    pub(crate) stated: Vec<Stated>,
     /// Its input nodes: name and type.
     pub(crate) inputs: Vec<(String, String)>,
     /// A part made only of input nodes runs nothing: the caller's values are its values. Per
@@ -1351,7 +1354,7 @@ fn start(
             .collect::<Vec<_>>()
             .join(", ")
     );
-    type Compiled = Result<(Vec<EdgeShown>, Vec<(String, String)>), Vec<Invalid>>;
+    type Compiled = Result<(Vec<EdgeShown>, Vec<(String, String)>, Vec<Stated>), Vec<Invalid>>;
     let (tell, compiled) = mpsc::channel::<Compiled>();
     let line = shared.clone();
     let thread = std::thread::Builder::new()
@@ -1369,11 +1372,11 @@ fn start(
             let mut program = match compiled {
                 Ok(p) if !runs => {
                     // Nothing to run: the caller gives its values.
-                    let _ = tell.send(Ok((p.edges().to_vec(), p.inputs())));
+                    let _ = tell.send(Ok((p.edges().to_vec(), p.inputs(), p.stated())));
                     return;
                 }
                 Ok(p) => {
-                    let _ = tell.send(Ok((p.edges().to_vec(), p.inputs())));
+                    let _ = tell.send(Ok((p.edges().to_vec(), p.inputs(), p.stated())));
                     p
                 }
                 Err(e) => {
@@ -1395,13 +1398,14 @@ fn start(
         .map_err(|e| vec![invalid(&name, format!("its thread could not start: {e}"))])?;
     match compiled.recv() {
         // Its own input nodes, not the arriving ones.
-        Ok(Ok((edges, inputs))) => {
+        Ok(Ok((edges, inputs, stated))) => {
             let mut producer = Producer {
                 inputs: inputs.into_iter().filter(|(n, _)| !arriving.contains(n)).collect(),
                 nodes,
                 shared,
                 thread: Some(thread),
                 edges,
+                stated,
                 fed,
                 sources: given_sources,
                 observes: seen,

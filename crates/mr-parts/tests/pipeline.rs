@@ -5,10 +5,11 @@
 //! check made where the program is out of reach ([`mr_parts::pipeline::side_by_side`]):
 //! renderers side by side on threads and in worker processes (this test binary run again,
 //! `CHILD` says what to serve), one planted broken, each checked on its own; and as `fly` makes
-//! it, a renderer's first frame checked, then again after a restart.
-use std::{env, process::Command, process::Stdio, sync::Mutex};
+//! it, a renderer's first frame checked, then again after a restart. The reference is set to
+//! the corner-case modes the pipeline's nodes state, where they agree.
+use std::{env, process::Command, process::Stdio, sync::{Mutex, OnceLock}};
 
-use mr_core::{Component, DynNode, Graph, InputValue, Isolated, Knobs, Library, Options, Program, Renderer, Worker, worker};
+use mr_core::{Component, DynNode, Graph, InputValue, Isolated, Keeps, Knobs, Library, Options, Program, Renderer, Worker, worker};
 use mr_parts::{
     Fed, Feeder,
     pipeline::{Check, Checked, side_by_side, side_by_side_each},
@@ -70,7 +71,7 @@ fn every_graph_with_the_same_ends_is_checked() {
         if let Some(why) = &c.not_checked {
             assert!(why.contains("node `"), "{name}: unchecked without naming the end: {why}");
             let beside = c.pipeline.program.frame().map(|ours| {
-                Check::beside(&g, &reference()).and_then(|mut b| b.compare(sized(&g), &ours))
+                Check::beside(&g, &c.pipeline.program.stated(), &reference()).and_then(|mut b| b.compare(sized(&g), &ours))
             });
             assert!(!matches!(beside, Ok(Ok(()))), "{name}: unchecked, but checked beside");
             println!("{name}: {why}");
@@ -86,7 +87,7 @@ fn every_graph_with_the_same_ends_is_checked() {
         // Checked beside (as an isolated renderer is): the same verdict.
         let ours = c.pipeline.program.frame();
         if let Ok(ours) = &ours {
-            let beside = Check::beside(&g, &reference()).and_then(|mut b| b.compare(sized(&g), ours));
+            let beside = Check::beside(&g, &c.pipeline.program.stated(), &reference()).and_then(|mut b| b.compare(sized(&g), ours));
             assert!(beside.is_ok(), "{name}: checked, but not beside: {beside:?}");
         }
         let Some(check) = c.check() else { panic!("{name}: neither checked nor said why not") };
@@ -358,4 +359,97 @@ fn each_pipeline_is_checked_against_its_own_reference() {
     let other = measured(shown[0].check.as_ref().unwrap().as_ref().unwrap());
     println!("measured (equal, total, largest step): own reference {own:?}, the plain one {other:?}");
     assert!(own.0 > other.0 && own.2 < other.2);
+}
+
+/// An odd size: the centre column's rays lie in a face's plane, the corner case contact.
+const ODD: [u32; 2] = [33, 21];
+
+/// One frame of `g`, compiled with `lib` and at [`ODD`], checked against the reference.
+fn odd(g: &Graph, lib: &Library) -> Checked {
+    let mut c = Checked::new(Fed::new(compiled(g, lib).unwrap()), g, Some(&reference()));
+    c.set_size(ODD).unwrap();
+    assert_eq!(c.not_checked, None);
+    c.frame().unwrap();
+    c
+}
+
+#[test]
+fn the_reference_is_set_to_the_corner_cases_the_pipeline_states() {
+    for (name, lib) in [("spine.graph", mr_parts::library()), ("spine-async.graph", mr_parts::library())] {
+        let c = odd(&graph(name), &lib);
+        let check = c.check().unwrap();
+        println!("{name}: {}", check.said());
+        assert!(check.said().contains("contact = step (set on cells)"), "{name}: {}", check.said());
+        if name == "spine.graph" {
+            assert!(clean(check), "{}", check.said());
+        }
+    }
+    // Out of reach, the same: the program is asked what its nodes state.
+    let g = graph("spine.graph");
+    let given = || mr_parts::sized(&g, ODD).unwrap().into_iter().chain(first_inputs(&g).into_iter().skip(sized(&g).len())).collect::<Vec<_>>();
+    let renderers: [Box<dyn Isolated>; 2] = [Box::new(Renderer::start("thread", || make("spine.graph", false))), Box::new(start("spine.graph"))];
+    let asked: Vec<_> = renderers.iter().map(|r| (&**r, &g, given())).collect();
+    for s in side_by_side(&asked, Some(&reference())) {
+        let check = s.check.unwrap().unwrap();
+        assert!(clean(&check) && check.cases.set[0].1 == "step", "{}", check.said());
+    }
+}
+
+/// The component made to state a mode, and that mode of a case.
+static STATING: OnceLock<(&'static str, Keeps)> = OnceLock::new();
+
+#[test]
+fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
+    let g = graph("spine.graph");
+    let lib = mr_parts::library();
+    let plain = compiled(&g, &lib).unwrap().stated();
+    let [one] = &plain[..] else { panic!("one node states one case: {plain:?}") };
+    // A node of the pipeline stating nothing states another mode of that case, as the
+    // reference names it.
+    let name = g
+        .nodes
+        .iter()
+        .find_map(|n| {
+            let (name, make) = lib.components.iter().find(|(c, _)| *c == n.component)?;
+            let c = make();
+            (c.cases.keeps.is_empty() && mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared)).then_some(*name)
+        })
+        .expect("a technique stating nothing");
+    let (case, mode) = reference()
+        .nodes
+        .iter()
+        .find_map(|n| {
+            let c = lib.component(&n.component)?;
+            let decl = c.cases.decides.iter().find(|d| d.knob == one.case)?;
+            let modes = c.knobs.iter().find(|k| k.name == decl.knob)?.modes;
+            Some((decl.knob, modes.iter().find(|m| m.name != one.mode)?.name))
+        })
+        .expect("the reference decides it");
+    STATING.set((name, Keeps { case, mode, apis: &[] })).expect("set once");
+    let planted = |make: fn() -> Component| {
+        let mut lib = mr_parts::library();
+        lib.components.iter_mut().find(|(n, _)| *n == name).expect("found").1 = make;
+        lib
+    };
+    let two = planted(|| {
+        let (name, keeps) = *STATING.get().expect("set");
+        let mut c = mr_parts::library().component(name).expect("found");
+        c.cases.keeps = vec![keeps];
+        c
+    });
+    let c = odd(&g, &two);
+    let check = c.check().unwrap();
+    println!("two: {}", check.said());
+    let (named, who) = &check.cases.disagree[0];
+    assert_eq!((named.as_str(), who.len(), check.cases.set.len()), (case, 2, 0));
+    assert!(check.said().contains(&format!("{} by {}", one.mode, one.node)) && check.said().contains(&format!("{mode} by ")), "{}", check.said());
+    assert!(!clean(check), "the default is not what the walk keeps: {}", check.said());
+    let unknown = planted(|| {
+        let mut c = mr_parts::library().component(STATING.get().expect("set").0).expect("found");
+        c.cases.keeps = vec![Keeps { case: "nobody's", mode: "either", apis: &[] }];
+        c
+    });
+    let c = odd(&g, &unknown);
+    let check = c.check().unwrap();
+    assert!(clean(check) && check.said().contains("nobody's = either: no reference node declares it"), "{}", check.said());
 }

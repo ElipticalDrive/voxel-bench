@@ -34,7 +34,9 @@ const USAGE: &str = "usage:
                                                failing leaves the others going on)
   multirenderer show GRAPH                     the graph with how each edge compiled (fused or not,
                                                why) and what each build cost
-  multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's
+  multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's,
+                                               its corner-case knobs set to the modes GRAPH's
+                                               nodes state where they agree (named)
   multirenderer fly GRAPH... [WxH] [INPUT]     a window showing the outputs live, flying the pose
                                                of input node INPUT (default: the only input of a
                                                type a viewpoint steers)
@@ -339,8 +341,14 @@ fn compile(path: &str) -> Result<(Graph, Program), String> {
 /// The graph `text` (read from `path`) compiled with the options and knobs given.
 fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), Unmade> {
     let graph = Graph::parse(text).map_err(|e| format!("{path}: {e}"))?;
+    let program = compile_graph(path, &graph)?;
+    Ok((graph, program))
+}
+
+/// `graph` (read from `path`) compiled with the options and knobs given.
+fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
     let program = Program::compile_with(
-        &graph,
+        graph,
         &mr_parts::library(),
         Options {
             fuse: !unfused(),
@@ -369,7 +377,7 @@ fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), Unmade> {
             (false, false) => program.set_knob(&node, &knob, v)?,
         }
     }
-    Ok((graph, program))
+    Ok(program)
 }
 
 /// The worlds fed to the input nodes `inputs` (name, type), with the settings given
@@ -411,7 +419,11 @@ fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<(String, Vec<u32>)> {
 
 /// Compiles the graph at `path`, gives its size inputs `size`, and feeds its world inputs.
 fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Fed, String> {
-    let (_, mut program) = compile(path)?;
+    sized_program(compile(path)?.1, size)
+}
+
+/// `program`, its size inputs given `size`, with what feeds its world inputs.
+fn sized_program(mut program: Program, size: Option<[u32; 2]>) -> Result<Fed, String> {
     if let Some(size) = size {
         mr_parts::set_size(&mut program, size)?;
     }
@@ -479,8 +491,8 @@ fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<Output>, Stri
     Ok(outputs)
 }
 
-fn frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
-    let outputs = compile_sized(path, size)?.frame().map_err(|f| format!("{path}: {f}"))?;
+fn frame(path: &str, mut fed: Fed, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
+    let outputs = fed.frame().map_err(|f| format!("{path}: {f}"))?;
     Ok(images(path, &outputs, size))
 }
 
@@ -848,7 +860,16 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("compare") if args.len() >= 3 => {
             let s = size(args.get(3))?;
-            let (a, b) = (frame(&args[1], s)?, frame(&args[2], s)?);
+            let pipeline = compile_sized(&args[1], s)?;
+            let text = read(&args[2])?;
+            let reference = Graph::parse(&text).map_err(|e| format!("{}: {e}", args[2]))?;
+            let (reference, cases) = mr_core::check::adopt(&mr_parts::library(), &pipeline.stated(), &reference);
+            let reference = compile_graph(&args[2], &reference).map_err(|u| u.text)?;
+            for line in cases.lines() {
+                println!("corner case {line}");
+            }
+            let a = frame(&args[1], pipeline, s)?;
+            let b = frame(&args[2], sized_program(reference, s)?, s)?;
             for ((name, x), (_, y)) in a.iter().zip(&b) {
                 println!("{name}: {:.4} % of pixels equal", 100.0 * x.matching(y));
             }

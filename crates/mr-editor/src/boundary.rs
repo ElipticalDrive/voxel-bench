@@ -621,6 +621,9 @@ pub fn page(o: &Outside) -> (Vec<Line>, Vec<Line>) {
         Line::Act { text: "check now".into(), doc: "checks the frame shown (C in the view)".into(), does: Command::CheckNow(Which::Shown) },
     ];
     check.extend(o.checked.map(|c| Line::Said(c.to_string())));
+    if let Some(Checked::Done { cases, .. }) = o.checked {
+        check.extend(cases.iter().map(|c| Line::Said(format!("corner case {c}"))));
+    }
     (run, check)
 }
 
@@ -731,9 +734,9 @@ pub fn pose(graph: &Graph, lib: &Library) -> Option<Pose> {
 pub enum Checked {
     /// Being compared.
     Asked,
-    /// Per output how many elements are equal, of how many, and the kinds of the others; the
-    /// whole in words.
-    Done { outputs: Vec<(String, usize, usize)>, kinds: Vec<(String, Vec<mr_core::check::Kind>)>, said: String },
+    /// Per output how many elements are equal, of how many, and the kinds of the others; what
+    /// was done for each corner case the graph's nodes state; the whole in words.
+    Done { outputs: Vec<(String, usize, usize)>, kinds: Vec<(String, Vec<mr_core::check::Kind>)>, cases: Vec<String>, said: String },
     /// Why it was not.
     Not(String),
 }
@@ -764,6 +767,8 @@ impl std::fmt::Display for Checked {
 /// A frame to be checked: of which graph, what it gave, and what it was given.
 pub struct ToCheck {
     pub graph: Graph,
+    /// The corner-case modes its nodes state, as compiled.
+    pub stated: Vec<mr_core::check::Stated>,
     pub around: Arc<Around>,
     pub outputs: Vec<Output>,
     pub driven: Vec<InputValue>,
@@ -779,7 +784,7 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
         let path = of.around.reference();
         let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
         let reference = Graph::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-        let mut check = Check::beside(&of.graph, &reference)?;
+        let mut check = Check::beside(&of.graph, &of.stated, &reference)?;
         let mut before = Boundary::of(&of.graph, &mr_parts::library(), &Around { typed: vec![], ..(*of.around).clone() })?;
         let mut last = vec![];
         for n in 1..=of.fed {
@@ -800,7 +805,7 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
         }
         let outputs = check.compared.iter().map(|c| (c.output.clone(), c.equal, c.total)).collect();
         let kinds = check.compared.iter().map(|c| (c.output.clone(), c.kinds.clone())).collect();
-        Ok(Some(Checked::Done { outputs, kinds, said: format!("checked against {path}: {}", check.said()) }))
+        Ok(Some(Checked::Done { outputs, kinds, cases: check.cases.lines(), said: format!("checked against {path}: {}", check.said()) }))
     };
     checked().unwrap_or_else(|why| Some(Checked::Not(why)))
 }

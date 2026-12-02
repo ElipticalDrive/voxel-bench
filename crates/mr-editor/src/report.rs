@@ -164,6 +164,8 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         swap_checks,
         features,
         placement,
+        // Said with the check they set the reference for.
+        stated: _,
         device_names,
         replaced,
         arrived,
@@ -288,7 +290,7 @@ fn check(checked: Option<&Checked>, graph: &Graph) -> Group {
     let mut rows = vec![];
     let summary = match checked {
         None => "not made".to_string(),
-        Some(Checked::Done { outputs, kinds, .. }) => {
+        Some(Checked::Done { outputs, kinds, cases, .. }) => {
             for (o, equal, total) in outputs {
                 let share = Cell { tone: if equal == total { Tone::Good } else { Tone::Bad }, ..Cell::new(percent(*equal, *total)) };
                 let head = vec![Cell::at(graph, o), Cell::new(equal.to_string()), Cell::new(total.to_string()), share];
@@ -304,7 +306,8 @@ fn check(checked: Option<&Checked>, graph: &Graph) -> Group {
                     rows.push(head.into_iter().chain(of).collect());
                 }
             }
-            checked.map_or(String::new(), Checked::to_string)
+            let cases = cases.iter().map(|c| format!("; corner case {c}"));
+            checked.into_iter().map(Checked::to_string).chain(cases).collect()
         }
         Some(c) => c.to_string(),
     };

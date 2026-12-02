@@ -440,3 +440,21 @@ fn a_frame_is_checked_against_the_reference() {
     until(&mut e, SIZE, "why not", |e| matches!(open(e).session.checked(), Some(Checked::Not(_))));
     assert_eq!((boundary::percent(99_999, 100_000).as_str(), boundary::percent(5, 5).as_str()), ("99.99 %", "100 %"));
 }
+
+#[test]
+fn a_check_names_the_corner_cases_the_reference_is_set_to() {
+    let mut e = editor(&shipped("spine.graph"));
+    make(&mut e, &[&format!("reference {ROOT}/graphs/reference.graph")]);
+    let odd = [SIZE[0] + 1, SIZE[1]];
+    settled(&mut e, odd);
+    make(&mut e, &["check now"]);
+    until(&mut e, odd, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
+    let Checked::Done { outputs, cases, .. } = open(&e).session.checked().unwrap() else { panic!("not done") };
+    assert!(outputs[0].1 == outputs[0].2, "{outputs:?}");
+    assert_eq!(*cases, ["contact = step (set on cells)"]);
+    let (_, page) = boundary::page(&e.outside(open(&e)));
+    assert!(says(&page, "corner case contact = step (set on cells)"), "{page:?}");
+    let groups = mr_editor::report::groups(open(&e), &e.library, None);
+    assert!(groups.iter().any(|g| g.summary.contains("contact = step")));
+    assert_eq!(e.log.iter().filter(|l| l.text.contains("contact = step")).count(), 1);
+}

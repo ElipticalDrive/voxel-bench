@@ -674,7 +674,8 @@ impl Session {
         }
         // The worlds it was given are those it was started with, the reference the one named now.
         let around = Arc::new(Around { reference: around.reference.clone(), ..(*run.around).clone() });
-        let of = ToCheck { graph: run.graph.clone(), around, outputs: run.outputs.clone(), driven: run.driven.clone(), fed: run.fed };
+        let stated = run.status.as_ref().map_or(vec![], |s| s.stated.clone());
+        let of = ToCheck { graph: run.graph.clone(), stated, around, outputs: run.outputs.clone(), driven: run.driven.clone(), fed: run.fed };
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, answer) = channel();
         self.checking = Some(Checking { stop: stop.clone(), answer });

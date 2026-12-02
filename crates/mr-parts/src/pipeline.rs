@@ -6,13 +6,14 @@
 //! difference, never pass or fail. Nothing inside either graph is looked at. The check can be
 //! turned off (no reference given): then the reference is neither compiled nor run. The
 //! reference's outputs are given the knobs of the pipeline's of the same names: the features
-//! each is built with.
+//! each is built with. The reference is set to the corner-case modes the pipeline's nodes state
+//! where they agree ([`mr_core::check::adopt`]), and the check says which.
 //!
 //! A pipeline run where its program is out of reach (a renderer isolated by a thread or a
 //! worker process, several side by side, the one flown) is checked the same way from where it
 //! is asked for frames: the reference runs there, given the values the renderer is given, and
 //! compares the outputs the renderer hands back ([`Check::beside`], [`side_by_side`]).
-use mr_core::{Failure, Graph, InputValue, Isolated, Options, Program, check::Compared, compile::Output};
+use mr_core::{Failure, Graph, InputValue, Isolated, Options, Program, check::{Adopted, Compared, Stated}, compile::Output};
 
 use crate::Fed;
 
@@ -30,6 +31,8 @@ pub struct Checked {
 /// The reference renderer run beside a pipeline, and how the pipeline's outputs compared.
 pub struct Check {
     reference: Program,
+    /// What the corner-case modes the pipeline's nodes state did to the reference's knobs.
+    pub cases: Adopted,
     /// Per output of the pipeline, over every frame compared.
     pub compared: Vec<Compared>,
     /// Frames compared.
@@ -134,9 +137,11 @@ impl Checked {
 
 impl Check {
     /// The reference compiled for a pipeline of `graph`: unfused with the real library, each of
-    /// its input nodes given the value `graph` gives the input node of the same name and type.
-    fn reference(graph: &Graph, reference: &Graph) -> Result<Program, String> {
-        let mut reference = reference.clone();
+    /// its input nodes given the value `graph` gives the input node of the same name and type,
+    /// the corner cases set as the pipeline's nodes state them (`stated`).
+    fn reference(graph: &Graph, stated: &[Stated], reference: &Graph) -> Result<(Program, Adopted), String> {
+        let lib = crate::library();
+        let (mut reference, cases) = mr_core::check::adopt(&lib, stated, reference);
         for i in &mut reference.inputs {
             if let Some(p) = graph.inputs.iter().find(|p| p.name == i.name && p.ty == i.ty) {
                 i.fields = p.fields.clone();
@@ -145,27 +150,29 @@ impl Check {
         // Each output's knobs (the features it is built with) as the pipeline's of that name.
         reference.output_knobs = graph.output_knobs.iter().filter(|(o, _)| reference.outputs.iter().any(|(r, _)| r == o)).cloned().collect();
         let options = Options { fuse: false, ..Options::default() };
-        Program::compile_with(&reference, &crate::library(), options).map_err(|errs| {
+        let program = Program::compile_with(&reference, &lib, options).map_err(|errs| {
             let errs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
             format!("the reference graph is invalid: {}", errs.join("; "))
-        })
+        })?;
+        Ok((program, cases))
     }
 
     fn new(pipeline: &Program, graph: &Graph, reference: &Graph) -> Result<Check, String> {
-        let reference = Check::reference(graph, reference)?;
+        let (reference, cases) = Check::reference(graph, &pipeline.stated(), reference)?;
         let differ = boundary(pipeline, &reference);
         if !differ.is_empty() {
             return Err(format!("not checked: {}", differ.join("; ")));
         }
-        Ok(Check { reference, compared: vec![], frames: 0, failed: None, outputs_known: true })
+        Ok(Check { reference, cases, compared: vec![], frames: 0, failed: None, outputs_known: true })
     }
 
     /// The check of a pipeline compiled from `graph` where its program is out of reach (a
     /// renderer isolated by a thread or a worker process): its inputs are the input nodes
-    /// `graph` declares, its outputs those its first frame compared gives ([`Check::compare`]).
+    /// `graph` declares, its outputs those its first frame compared gives ([`Check::compare`]),
+    /// the corner cases its nodes state those its status gives ([`mr_core::Status::stated`]).
     /// Why not, when the reference does not compile or reads other inputs.
-    pub fn beside(graph: &Graph, reference: &Graph) -> Result<Check, String> {
-        let reference = Check::reference(graph, reference)?;
+    pub fn beside(graph: &Graph, stated: &[Stated], reference: &Graph) -> Result<Check, String> {
+        let (reference, cases) = Check::reference(graph, stated, reference)?;
         // The input nodes the pipeline reads: those an edge reads once its features are traced
         // (an input read only where a feature is left out is dropped, as any unread one).
         let read = mr_core::features::apply(graph, &crate::library()).map_or_else(|_| graph.clone(), |(g, _)| g);
@@ -179,7 +186,7 @@ impl Check {
         if !differ.is_empty() {
             return Err(format!("not checked: {}", differ.join("; ")));
         }
-        Ok(Check { reference, compared: vec![], frames: 0, failed: None, outputs_known: false })
+        Ok(Check { reference, cases, compared: vec![], frames: 0, failed: None, outputs_known: false })
     }
 
     /// Compares the outputs `ours` of one frame of the pipeline with the reference's frame,
@@ -234,9 +241,11 @@ impl Check {
         self.frames += 1;
     }
 
-    /// Every output's comparison, one per line, with the frames compared.
+    /// The frames compared, what was done for each corner case stated, and every output's
+    /// comparison, one per line.
     pub fn said(&self) -> String {
         let mut lines = vec![format!("{} frames compared with the reference renderer", self.frames)];
+        lines.extend(self.cases.lines().into_iter().map(|l| format!("  corner case {l}")));
         lines.extend(self.compared.iter().map(|c| format!("  {c}")));
         if let Some(f) = &self.failed {
             lines.push(format!("  the reference's last frame failed: {f}"));
@@ -273,10 +282,14 @@ pub fn side_by_side_each(renderers: &[Asked]) -> Vec<Shown> {
     renderers
         .iter()
         .zip(replies)
-        .map(|((_, graph, inputs, reference), reply)| {
+        .map(|((renderer, graph, inputs, reference), reply)| {
             let outputs = reply.wait().and_then(|shot| shot.outputs);
             let check = match (&outputs, reference) {
-                (Ok(ours), Some(r)) => Some(Check::beside(graph, r).and_then(|mut c| c.compare(inputs.clone(), ours).map(|()| c))),
+                (Ok(ours), Some(r)) => Some(renderer.status().wait().map_err(|f| f.to_string()).and_then(|status| {
+                    let mut c = Check::beside(graph, &status.stated, r)?;
+                    c.compare(inputs.clone(), ours)?;
+                    Ok(c)
+                })),
                 _ => None,
             };
             Shown { outputs, check }

@@ -24,6 +24,7 @@ use std::{
 };
 
 use crate::{
+    check::Stated,
     compile::{
         BuildCost, EdgeShown, Failure, Invalid, Output, Program, SwapCheck, panic_text,
     },
@@ -103,6 +104,7 @@ pub struct Status {
     pub swap_checks: Vec<SwapCheck>,
     pub features: Vec<Supported>,
     pub placement: Vec<(String, Vec<String>)>,
+    pub stated: Vec<Stated>,
     pub device_names: Vec<String>,
     pub replaced: Vec<(String, u64)>,
     pub arrived: Vec<(String, u64)>,
@@ -133,6 +135,7 @@ impl Status {
             swap_checks: program.swap_checks().to_vec(),
             features: program.features().to_vec(),
             placement: program.placement(),
+            stated: program.stated(),
             device_names: program.device_names(),
             replaced: program.replaced(),
             arrived: program.arrived(),
@@ -160,6 +163,7 @@ impl Status {
             swap_checks: vec![],
             features: vec![],
             placement: vec![],
+            stated: vec![],
             device_names: vec![],
             replaced: vec![],
             arrived: vec![],
