@@ -1732,6 +1732,16 @@ fn late_open_functions_call_late_ones_as_they_stood_the_frame_before() {
         let got: Vec<u32> = (0..5).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
         assert_eq!(got, vec![0, 1, 102, 203, 304], "b ticking on the GPU");
     }
+    // `b` raised from what `t` gives, so after every function calling open functions late has
+    // run: `b` as the frame before ended needs no copy for those calling it in the frame, but for
+    // `g` late over it, which takes its words at the next frame's start.
+    let fed = "kernel gpu = gpu\nnode b = ticking_fed in gpu\nnode g = give\nnode t = take in gpu\noutput t = t.out\n\
+               edge t.out -> b.n\nedge b.f -> g.b late\nedge g.f -> t.f late\n";
+    if let Some(p) = compile(&Graph::parse(fed).unwrap(), &wordless()) {
+        let mut p = p.unwrap_or_else(|e| panic!("{e:?}"));
+        let got: Vec<u32> = (0..6).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
+        assert_eq!(got, vec![0, 1, 102, 203, 304, 405], "b raised last");
+    }
     // Late edges calling each other in a cycle would need as many frames as have run.
     let cycle = "node g = give\nnode h = give\nnode t = take\noutput t = t.out\nedge g.f -> h.b late\nedge h.f -> g.b late\nedge h.f -> t.f late\n";
     let e = compile(&Graph::parse(cycle).unwrap(), &opened(true)).unwrap().err().expect("refused");
@@ -1758,9 +1768,14 @@ const TICKING_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_write>
      fn $self.f.f(x: u32) -> u32 { return x + $self.count[0]; }\n\
      fn $self.tick() { $self.count[0] = $self.count[0] + 100u; }\n";
 
+/// The same, raised by 100 whatever the numbers it reads.
+const TICKING_FED_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
+     fn $self.f.f(x: u32) -> u32 { return x + $self.count[0]; }\n\
+     fn $self.tick() { $self.count[0] = $self.count[0] + max(100u, min($any.n(0u), 1u)); }\n";
+
 /// The planted counting parts ([`opened`], with an empty value) and the counting by 100 as
-/// `base_nw` (cannot take its words), `ticking` (raised in the API holding words too) and
-/// `ticking_nw` (both).
+/// `base_nw` (cannot take its words), `ticking` (raised in the API holding words too),
+/// `ticking_fed` (so too, after what it reads) and `ticking_nw` (both the first).
 fn wordless() -> Library {
     let mut lib = opened(true);
     lib.components.push(("base_nw", || Component { new: |_| Box::new(NoWords(Counter { count: 0, step: 100 })), ..opened_parts(true)[0].clone() }));
@@ -1771,6 +1786,13 @@ fn wordless() -> Library {
         Component { new, ..c }
     }
     lib.components.push(("ticking", || ticking(|_| Box::new(Counter { count: 0, step: 100 }))));
+    lib.components.push(("ticking_fed", || {
+        let mut c = ticking(|_| Box::new(Counter { count: 0, step: 100 }));
+        c.inputs = vec![words_numbers("n")];
+        c.functions[0].reads.push(Read::Input { input: 0, how: Access::AtAny });
+        c.code = vec![(words_api(), TICKING_FED_CODE)];
+        c
+    }));
     lib.components.push(("ticking_nw", || ticking(|_| Box::new(NoWords(Counter { count: 0, step: 100 })))));
     lib
 }

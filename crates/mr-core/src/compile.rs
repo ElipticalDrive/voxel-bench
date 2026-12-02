@@ -4160,8 +4160,9 @@ pub(crate) fn carried_late(lib: &Library, out: &crate::Port, open: bool) -> Opti
 
 /// The (shadow, engine) of `shadow_engines` whose state must be copied at a frame's start: its
 /// original's state lives on that engine (so its writers write it in place) and one of them
-/// runs before a function whose code calls the shadow, or in the same rounds. Code calling it
-/// is followed through open functions and through reads a writer may be fused into.
+/// runs before a function whose code calls the shadow, or in the same rounds, or another shadow
+/// takes its words at the next frame's start. Code calling it is followed through open functions
+/// and through reads a writer may be fused into.
 fn shadow_copies(
     plan: &Plan,
     schedule: &[Call],
@@ -4208,32 +4209,28 @@ fn shadow_copies(
             }
         }
     }
-    // A shadow of a shadow holds that one's words of the frame before: copied where those
-    // are the words of a node writing its state in place (not a copy of their own), along the
-    // chain; earlier made first.
-    let mut chained: Vec<(usize, usize)> = shadow_engines
-        .iter()
-        .filter(|&(&s, _)| plan.shadow[&s] != s && plan.shadow.get(&plan.shadow[&s]).is_some_and(|&o| o != plan.shadow[&s]))
-        .flat_map(|(&s, es)| es.iter().map(move |&e| (s, e)))
-        .collect();
-    chained.sort();
-    for (s, e) in chained {
-        // Whether shadow `x`'s words on `e` are those of a node writing them in place.
+    // A shadow of a shadow takes that one's words of the frame before, at the next frame's
+    // start: that one must hold a copy of its own where its words are those of a node writing
+    // its state in place, which has overwritten them by then (along a chain, the first made).
+    for (&s, engines) in shadow_engines {
         let mut x = plan.shadow[&s];
-        let aliases = loop {
-            if copy.contains(&(x, e)) {
-                break false;
-            }
+        if x == s || plan.shadow.get(&x).is_none_or(|&o| o == x) {
+            continue;
+        }
+        // Down the chain to the shadow of a node that is none. One made again for what crossed
+        // or arrived writes no state: it is given new words, the old ones staying as they were.
+        let base = loop {
             let o = plan.shadow[&x];
             match plan.shadow.get(&o) {
                 Some(&y) if y != o => x = o,
-                // Made again for what crossed or arrived: its words are given, copied to be safe.
-                Some(_) => break true,
-                None => break states[o].owner == Some(e),
+                Some(_) => break None,
+                None => break Some(o),
             }
         };
-        if aliases {
-            copy.insert((s, e));
+        for &e in engines {
+            if base.is_some_and(|o| states[o].owner == Some(e)) {
+                copy.insert((x, e));
+            }
         }
     }
     copy
