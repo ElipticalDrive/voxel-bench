@@ -54,7 +54,8 @@ const LASTING: &[(&str, &[&str])] = &[
 /// Gaps the system once stated and no longer has: one stated again is a finding. An iterated
 /// edge of other than emitted items is now a type mismatch, lasting; so is a late or
 /// asynchronous edge carrying a type with neither an empty value nor a stored form, and late
-/// open functions run, and gated ones.
+/// open functions run, and gated ones; open functions called natively over words their
+/// component cannot take lack an implementation, lasting.
 const LIFTED: &[&str] = &[
     "cycles of iterated edges sharing functions",
     "an iterated edge carrying other than emitted items",
@@ -65,6 +66,8 @@ const LIFTED: &[&str] = &[
     "an asynchronous edge carrying open functions",
     "a gate on an edge carrying an open value",
     "reading a stored value",
+    "and they read",
+    "and the node cannot take",
 ];
 
 /// What a reason is: `Ok(lasting reason)`, `Err(Some(gap))` for a stated gap, `Err(None)` for

@@ -362,8 +362,8 @@ pub struct Plan {
     /// Per slot, the (node, function) writing it. A late slot's is its source's, which wrote
     /// it in the frame before.
     pub writer: HashMap<usize, (usize, usize)>,
-    /// The slots bound by edges marked `late`, each with the slot of the output it carries
-    /// from the previous frame (its source).
+    /// The slots bound by edges marked `late`, each with the slot it carries from the previous
+    /// frame (its source): an output's, or another late slot's (a value two frames old).
     pub late: HashMap<usize, usize>,
     /// Per slot, its port (for its stored form).
     pub ports: Vec<Port>,
@@ -399,9 +399,17 @@ impl Plan {
             })
             .expect("the writer writes it")
     }
+    /// The output's slot a late slot carries, through late slots carrying late ones; any other
+    /// slot itself.
+    pub fn late_source(&self, mut slot: usize) -> usize {
+        while let Some(&s) = self.late.get(&slot) {
+            slot = s;
+        }
+        slot
+    }
     /// Which output of its node `slot` is (a late slot: its source).
     pub fn writer_port(&self, slot: usize) -> usize {
-        let slot = self.late.get(&slot).copied().unwrap_or(slot);
+        let slot = self.late_source(slot);
         let (n, _) = self.writer[&slot];
         self.nodes[n]
             .slots

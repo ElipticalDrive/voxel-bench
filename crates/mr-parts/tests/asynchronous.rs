@@ -1660,6 +1660,87 @@ fn open_functions_reading_a_stored_value_carry_it_across() {
     }
 }
 
+#[test]
+fn late_open_functions_read_what_they_read_as_it_stood_the_frame_before() {
+    // Frame k: `c` gives [k], `b` counts 100 k. `a` reads `c` late (k - 1) and is read late
+    // itself: frame k calls `a` as it stood at the end of frame k - 1, over `b` then (100 (k -
+    // 1)) and `n` then (k - 2, the value of two frames before); the first frame calls the
+    // empty value, the second reads `n` empty.
+    let text = "node b = base\nnode c = count\nnode a = reads\nnode t = take\noutput t = t.out\n\
+                edge b.f -> a.b\nedge c.out -> a.n late\nedge a.f -> t.f late\n";
+    let want = vec![0, 100, 201, 302, 403];
+    for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
+        let Some(p) = compile(&Graph::parse(&graph).unwrap(), &reading()) else {
+            eprintln!("SKIPPED: {on}");
+            continue;
+        };
+        let mut p = p.unwrap_or_else(|e| panic!("{on}: {e:?}"));
+        let got: Vec<u32> = (0..5)
+            .map(|_| frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{on}: {f}")).iter().find(|o| o.0 == "t").unwrap().1[0])
+            .collect();
+        assert_eq!(got, want, "{on}");
+    }
+}
+
+/// A planted node as `Counter`, except that it cannot take its words back.
+struct NoWords(Counter);
+
+impl DynNode for NoWords {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        self.0.call(f, io);
+    }
+    fn words_version(&self) -> u64 {
+        self.0.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.0.words()
+    }
+}
+
+/// The counting by 100 raised in the API holding words too.
+const TICKING_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
+     fn $self.f.f(x: u32) -> u32 { return x + $self.count[0]; }\n\
+     fn $self.tick() { $self.count[0] = $self.count[0] + 100u; }\n";
+
+/// The planted counting parts ([`opened`], with an empty value) and the counting by 100 as
+/// `base_nw` (cannot take its words), `ticking` (raised in the API holding words too) and
+/// `ticking_nw` (both).
+fn wordless() -> Library {
+    let mut lib = opened(true);
+    lib.components.push(("base_nw", || Component { new: |_| Box::new(NoWords(Counter { count: 0, step: 100 })), ..opened_parts(true)[0].clone() }));
+    fn ticking(new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
+        let mut c = opened_parts(true)[0].clone();
+        c.functions[0].apis = c.functions[1].apis.clone();
+        c.code = vec![(words_api(), TICKING_CODE)];
+        Component { new, ..c }
+    }
+    lib.components.push(("ticking", || ticking(|_| Box::new(Counter { count: 0, step: 100 }))));
+    lib.components.push(("ticking_nw", || ticking(|_| Box::new(NoWords(Counter { count: 0, step: 100 })))));
+    lib
+}
+
+#[test]
+fn open_functions_called_natively_over_words_need_their_component_to_take_them() {
+    // An open function runs where its caller runs, over its state in a form its component
+    // gives: called natively over words (arrived from another program, or living on the GPU),
+    // a component that cannot take its words lacks the implementation that placement needs.
+    let arrive = "node b = base_nw\nnode t = take\nedge b.f -> t.f async\noutput t = t.out\n";
+    let e = compile(&Graph::parse(arrive).unwrap(), &wordless()).unwrap().err().expect("refused");
+    assert!(e.len() == 1 && e[0].reason.starts_with("no implementation in ") && e[0].reason.contains("cannot take words"), "{e:?}");
+    arrive_counted(&arrive.replace("base_nw", "base"), "taking its words, ", 100);
+    let on_gpu = "kernel gpu = gpu\nnode b = ticking in gpu\nnode t = take\nedge b.f -> t.f\noutput t = t.out\n";
+    let Some(p) = compile(&Graph::parse(on_gpu).unwrap(), &wordless()) else {
+        eprintln!("SKIPPED: on the GPU");
+        return;
+    };
+    // Taking its words: frame k gives the count raised on the GPU, 100 k.
+    let mut p = p.unwrap_or_else(|e| panic!("{e:?}"));
+    let got: Vec<u32> = (0..3).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
+    assert_eq!(got, vec![100, 200, 300]);
+    let e = compile(&Graph::parse(&on_gpu.replace("ticking", "ticking_nw")).unwrap(), &wordless()).unwrap().err().expect("refused");
+    assert!(e.len() == 1 && e[0].reason.starts_with("no implementation in ") && e[0].reason.contains("cannot take its words back"), "{e:?}");
+}
+
 /// What `t` gives frame by frame over `text` (the planted counting parts, [`opened`] with an
 /// empty value), `t` natively or on the GPU, until `enough` holds of what it gave (30 s at
 /// most); `None` where there is no GPU.

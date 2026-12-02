@@ -1130,7 +1130,7 @@ impl Program {
         let mut iterated: Vec<Iterated> = vec![];
         // Inputs bound by edges marked `late`, each with its source's slot (a stored value) or
         // its source (an open one): bound once every edge is.
-        let mut late_stored: Vec<((usize, usize), usize)> = vec![];
+        let mut late_stored: Vec<((usize, usize), LateOf)> = vec![];
         let mut late_open: Vec<((usize, usize), (usize, usize))> = vec![];
         // Per edge of the graph, the input it binds (node, input), once bound.
         let mut ends: Vec<Option<(usize, usize)>> = vec![None; graph.edges.len()];
@@ -1196,7 +1196,7 @@ impl Program {
                 if open {
                     late_open.push((to, from));
                 } else {
-                    late_stored.push((to, nodes[from.0].slots[from.1]));
+                    late_stored.push((to, LateOf::Slot(nodes[from.0].slots[from.1])));
                 }
                 nodes[to.0].bound[to.1] = Some(usize::MAX);
                 ends[k] = Some(to);
@@ -1263,12 +1263,34 @@ impl Program {
         // The nodes the system made for late and asynchronous edges and gates are made by
         // their components too.
         made.resize(nodes.len(), true);
-        // Slots of edges marked `late`, after every output's, each with its source's slot.
+        // Slots of edges marked `late`, after every output's, each with its source's slot (an
+        // output's, or another late input's once that has its own).
         let mut late: HashMap<usize, usize> = HashMap::new();
-        for &((n, i), source) in &late_stored {
-            let slot = slot_count + late.len();
-            late.insert(slot, source);
-            nodes[n].bound[i] = Some(slot);
+        let mut todo = late_stored.clone();
+        while !todo.is_empty() {
+            let before = todo.len();
+            let mut k = 0;
+            while k < todo.len() {
+                let ((n, i), of) = todo[k];
+                let source = match of {
+                    LateOf::Slot(s) => s,
+                    LateOf::Input(m, j) => match nodes[m].bound[j].filter(|s| late.contains_key(s)) {
+                        Some(s) => s,
+                        None => {
+                            k += 1;
+                            continue;
+                        }
+                    },
+                };
+                let slot = slot_count + late.len();
+                late.insert(slot, source);
+                nodes[n].bound[i] = Some(slot);
+                todo.remove(k);
+            }
+            // One carrying an input an error left unbound binds nothing.
+            if todo.len() == before {
+                break;
+            }
         }
         let mut ports: Vec<crate::Port> = nodes
             .iter()
@@ -2460,6 +2482,7 @@ impl Program {
                 Domain::Grid(e) if reader.reads.contains(&Read::Input { input: i, how: Access::AtOwn }) => Some((n, e)),
                 _ => None,
             };
+            let source = self.plan.late_source(source);
             let written = self.plan.writer.get(&source).and_then(|&(p, g)| {
                 let port = self.plan.nodes[p].slots.iter().position(|&s| s == source)?;
                 Some((p, grid_of(&self.plan.nodes[p].decl.functions[g], port)?))
@@ -4100,7 +4123,7 @@ fn crossed_shadows(
     arrivals: &[Arrival],
     late_open: &mut [((usize, usize), (usize, usize))],
     late_done: &mut [bool],
-    late_stored: &mut Vec<((usize, usize), usize)>,
+    late_stored: &mut Vec<((usize, usize), LateOf)>,
     of: &mut HashMap<usize, usize>,
     empty: &mut HashMap<usize, usize>,
     arrived_own: &HashMap<Call, usize>,
@@ -4462,11 +4485,20 @@ fn empty_node(port: &crate::Port, empty: crate::Empty, lib: &Library) -> crate::
     }
 }
 
+/// What an input bound late carries as it stood at the end of the frame before: an output's
+/// slot, or what another input bound late (node, input) held then.
+#[derive(Clone, Copy)]
+enum LateOf {
+    Slot(usize),
+    Input(usize, usize),
+}
+
 /// Binds each input of a late edge carrying open functions (`late_open`: input, source node
 /// and output) to the output of a node the system makes as its source's state as it ended the
 /// frame before ([`Plan::shadow`]): the same component, its open functions only. Every node
 /// those functions call, at any depth, gets one too, called by it in its original's place;
-/// a stored value they read is read late (`late_stored`). Records each shadow by its original
+/// a stored value they read is read late (`late_stored`): as it stood at the end of the frame
+/// before, so one read late itself is given as it was two frames before. Records each shadow by its original
 /// in `of` (made once, however many late edges reach it), and per slot so bound the node of
 /// its type's empty value, the value in the first frame, in `empty`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -4475,7 +4507,7 @@ fn shadows(
     exec: &mut Vec<Vec<usize>>,
     dynamic: &mut Vec<Box<dyn DynNode>>,
     slot_count: &mut usize,
-    late_stored: &mut Vec<((usize, usize), usize)>,
+    late_stored: &mut Vec<((usize, usize), LateOf)>,
     late_open: &[((usize, usize), (usize, usize))],
     lib: &Library,
     of: &mut HashMap<usize, usize>,
@@ -4497,14 +4529,14 @@ fn shadows(
             for r in &f.reads {
                 let Read::Input { input, how } = *r else { continue };
                 match original.bound[input] {
-                    Some(usize::MAX) => errors.push(invalid(
+                    Some(usize::MAX) if how == Access::Calls => errors.push(invalid(
                         &original.id,
                         format!(
-                            "not yet: its open functions are carried late, and they read {}, itself carried late (a value two frames old)",
+                            "not yet: its open functions are carried late, and they call {}, itself carried late (functions two frames old)",
                             original.decl.inputs[input].name
                         ),
                     )),
-                    Some(slot) if how == Access::Calls => {
+                    Some(slot) if how == Access::Calls && slot != usize::MAX => {
                         todo.extend(output_of(nodes, slot).map(|(p, _)| p));
                     }
                     _ => {}
@@ -4537,7 +4569,8 @@ fn shadows(
                 let (p, port) = output_of(nodes, slot).expect("an output's slot");
                 nodes[s].bound[input] = Some(nodes[of[&p]].slots[port]);
             } else if nodes[s].bound[input].is_none() {
-                late_stored.push(((s, input), slot));
+                let of = if slot == usize::MAX { LateOf::Input(o, input) } else { LateOf::Slot(slot) };
+                late_stored.push(((s, input), of));
                 nodes[s].bound[input] = Some(usize::MAX);
             }
         }
@@ -4611,9 +4644,11 @@ fn place(
             if native && !node.decl.functions.iter().any(|g| g.reads_state()) {
                 // Its state is not read: nothing to give.
             } else if native && !dynamic[n].takes_words() {
+                // Its open functions run where their caller runs, over its state in a form its
+                // component gives: natively, from those words.
                 errors.push(invalid(
                     plan.name(n, f),
-                    "not yet: its open functions arrive from another program as its state's words, called natively, and the node cannot take words",
+                    format!("no implementation in {api}: its open functions arrive from another program as its state's words, called natively, and its component cannot take words"),
                 ));
                 continue;
             }
@@ -4646,7 +4681,7 @@ fn place(
                 errors.push(invalid(
                     plan.name(n, f),
                     format!(
-                        "not yet: called in {}, its node's state lives in {}, and the node cannot take its words back",
+                        "no implementation in {api}: called in {}, its node's state lives in {}, and its component cannot take its words back",
                         engine.on(),
                         engines[owner].on()
                     ),
