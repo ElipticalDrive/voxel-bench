@@ -16,7 +16,7 @@ exposed_faces vs face_list (scalar on cpu; update patch; fed by random_changes)	
 exposed_faces vs face_list (scalar on cpu; update rebuild; fed by random_changes)	faces.samples	12288/12288
 face_raster vs face_rays (scalar on cpu; camera between; view odd; case tie first; fed by random_camera, face_list, random_changes, random_pose)	hits	13068/13068
 face_raster vs face_rays (scalar on cpu; case tie first; fed by random_camera, face_list, random_changes, random_pose)	hits	12288/12288
-face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	8995/13068	t=3993 largest 33 by 0,3078,830,81,2,0,2	wrong cell=80
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	9144/13068	t=3924 largest 8 by 0,3136,749,38,1
 face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	7622/12288	t=4666 largest 24 by 0,3877,775,12,1,1
 face_shade vs material_shade (scalar on cpu; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
 face_shade vs material_shade (scalar on cpu; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
@@ -24,7 +24,7 @@ face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; f
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
 hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; fed by random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
 hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; fed by random_changes)	query.hits	10339/12288	t=1949 largest 2 by 0,1937,12
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	9035/13068	t=3953 largest 33 by 0,3045,826,79,1,0,2	wrong cell=80
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	9165/13068	t=3903 largest 8 by 0,3128,743,31,1
 hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	7598/12288	t=4690 largest 17 by 0,3865,813,10,1,1
 hashed_cells vs cell_map (scalar on cpu; fed by random_changes)	volume.samples	12288/12288
 hashed_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	volume.samples	12288/12288
