@@ -8,7 +8,7 @@ use std::{
     sync::OnceLock,
 };
 
-use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Worker, Write, input, worker};
+use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, InputElement, InputValue, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Worker, Write, input, worker};
 
 const SCREEN: [u32; 2] = [4, 3];
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -109,15 +109,16 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
         let stored = port.stored.unwrap();
         let canonical = |w: &[u32]| (stored.upload)(&(stored.download)(w, None));
         let (a, b) = (value(port, 0), value(port, 3));
-        p.set_input("i", a.clone()).unwrap();
+        let element = InputElement::of(name, &[]);
+        p.set_input("i", &element, a.clone()).unwrap();
         assert_eq!(output(&mut p), canonical(&a), "{name}: set, the next frame");
         assert_eq!(output(&mut p), canonical(&a), "{name}: held");
-        p.set_input("i", b.clone()).unwrap();
+        p.set_input("i", &element, b.clone()).unwrap();
         assert_eq!(output(&mut p), canonical(&b), "{name}: set again");
         if stored.words > 1 {
-            assert!(p.set_input("i", vec![0; stored.words + 1]).is_err(), "{name}: not whole elements");
+            assert!(p.set_input("i", &element, vec![0; stored.words + 1]).is_err(), "{name}: not whole elements");
         }
-        assert!(p.set_input("nobody", a).is_err());
+        assert!(p.set_input("nobody", &element, a).is_err());
         if let Some(f) = stored.fields.first() {
             let given = format!("input i : {name} {}=3\nnode p = pass_{k}\nedge i.value -> p.in\noutput o = p.out\n", f.name);
             let mut p = Program::compile(&Graph::parse(&given).unwrap(), &lib).unwrap();
@@ -138,7 +139,7 @@ fn unread_mismatched_and_shown_inputs() {
     let text = format!("input i : {a}\ninput unused : {b}\nnode p = pass_0\nedge i -> p.in\noutput o = p.out\n");
     let mut p = Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap();
     assert_eq!(p.inputs().len(), 1);
-    assert!(p.set_input("unused", vec![]).is_err());
+    assert!(p.set_input("unused", &InputElement::of(b, &[]), vec![]).is_err());
     let wrong = format!("input i : {b}\nnode p = pass_0\nedge i -> p.in\noutput o = p.out\n");
     let errors = Program::compile(&Graph::parse(&wrong).unwrap(), &lib).err().expect("a mismatch compiled");
     assert!(errors.iter().any(|e| e.reason.contains("mismatched types")), "{errors:?}");
@@ -147,7 +148,8 @@ fn unread_mismatched_and_shown_inputs() {
     // A graph output asks every part its type states, so the value holds them all.
     let port = types()[0].1.holding(u32::MAX);
     let words = value(&port, 1);
-    p.set_input("i", words.clone()).unwrap();
+    let element = InputElement::of(a, &port.parts.map_or(vec![], |p| p.names(u32::MAX)));
+    p.set_input("i", &element, words.clone()).unwrap();
     let stored = port.stored.unwrap();
     assert_eq!(output(&mut p), (stored.upload)(&(stored.download)(&words, None)));
     let unknown = "input i : NoSuchType\noutput o = i\n";
@@ -157,11 +159,11 @@ fn unread_mismatched_and_shown_inputs() {
 
 /// The input of `g` (it has one) and the words of its value with its type's first field set
 /// to `v`, as the text would give it.
-fn moved(g: &Graph, lib: &Library, v: f64) -> (String, Vec<u32>) {
+fn moved(g: &Graph, lib: &Library, v: f64) -> InputValue {
     let i = g.inputs.iter().find(|i| i.name == "view").expect("an input `view`");
     let port = input::stored_type(lib, &i.ty).unwrap();
     let f = port.stored.unwrap().fields[0];
-    (i.name.clone(), input::with_fields(&port, None, &[(f.name.to_string(), v)]).unwrap().unwrap())
+    (i.name.clone(), InputElement::of(&i.ty, &[]), input::with_fields(&port, None, &[(f.name.to_string(), v)]).unwrap().unwrap())
 }
 
 /// The spine's pose given through its input by the caller equals the same pose given in the
@@ -172,7 +174,7 @@ fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
     let lib = mr_parts::library();
     let wait = Options { builds: Builds::Wait, ..Options::default() };
     let g = graph("spine.graph");
-    let (name, words) = moved(&g, &lib, 3.0);
+    let (name, element, words) = moved(&g, &lib, 3.0);
     let mut text = g.clone();
     let f = input::stored_type(&lib, &g.inputs[0].ty).unwrap().stored.unwrap().fields[0];
     text.inputs[0].fields.push((f.name.into(), 3.0));
@@ -180,12 +182,12 @@ fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
     let mut set = Fed::new(Program::compile_with(&g, &lib, wait).unwrap());
     let before = set.builds().len();
     let unmoved = frame(&mut set, SCREEN).unwrap();
-    set.set_input(&name, words.clone()).unwrap();
+    set.set_input(&name, &element, words.clone()).unwrap();
     for k in 0..3 {
         let (a, b) = (frame(&mut given, SCREEN).unwrap(), frame(&mut set, SCREEN).unwrap());
         assert_eq!(a, b, "frame {k}");
         assert_ne!(b, unmoved, "frame {k}: the pose did not move");
-        set.set_input(&name, words.clone()).unwrap();
+        set.set_input(&name, &element, words.clone()).unwrap();
     }
     assert_eq!(set.builds().len(), before, "setting an input built something");
 }
@@ -209,7 +211,7 @@ fn child() {
 fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
     let lib = mr_parts::library();
-    let (name, words) = moved(&Graph::parse(&text).unwrap(), &lib, 3.0);
+    let (name, element, words) = moved(&Graph::parse(&text).unwrap(), &lib, 3.0);
     let source = text.clone();
     let thread = Renderer::start("thread", move || {
         Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}"))
@@ -227,7 +229,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     fed_process.values();
     let _ = process.shoot_with(vec![], size, true).wait().unwrap();
     for k in 0..3 {
-        let mut inputs = if k == 0 { vec![(name.clone(), words.clone())] } else { vec![] };
+        let mut inputs = if k == 0 { vec![(name.clone(), element.clone(), words.clone())] } else { vec![] };
         inputs.extend(fed_thread.values());
         assert_eq!(inputs.last(), fed_process.values().last());
         let a = thread.shoot_with(vec![], inputs.clone(), true).wait().unwrap();
@@ -237,7 +239,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
         assert_eq!(a, b, "frame {k}");
         assert_ne!(a, unmoved, "frame {k}: the pose did not move");
     }
-    let refused = thread.shoot_with(vec![], vec![("nobody".into(), vec![])], false).wait().unwrap();
+    let refused = thread.shoot_with(vec![], vec![("nobody".into(), element, vec![])], false).wait().unwrap();
     assert_eq!(refused.refused.len(), 1);
 }
 

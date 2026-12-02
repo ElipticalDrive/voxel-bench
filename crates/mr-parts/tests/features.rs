@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
-    Access, ApiDecl, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, Group,
+    Access, ApiDecl, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Group,
     Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::{Fed, pipeline::Checked};
@@ -222,7 +222,7 @@ fn two_outputs_of_one_graph_support_different_sets() {
     assert_eq!((f[0].output.as_str(), f[0].supported.clone(), f[0].left_out.clone()), ("a", vec!["shine"], vec![]));
     assert_eq!((f[1].output.as_str(), f[1].supported.clone()), ("b", vec![]));
     assert!(f[1].unsupported.contains(&"shine") && !f[0].unsupported.contains(&"shine"), "{f:?}");
-    p.set_input("g", vec![10]).unwrap();
+    p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
     // `b` supports no `shine`: it reads `s` made without it.
     assert_eq!(frame(&mut p), [("a".to_string(), 11), ("b".to_string(), 1)]);
 }
@@ -244,7 +244,7 @@ fn shown(text: &str, given: &[(&str, u32)]) -> (Vec<(String, u32)>, Program) {
     let mut p = compiled(&parse(text), &library()).unwrap();
     for &(name, v) in given {
         if p.inputs().iter().any(|(n, _)| n == name) {
-            p.set_input(name, vec![v]).unwrap();
+            p.set_input(name, &InputElement::of("Words", &[]), vec![v]).unwrap();
         }
     }
     (frame(&mut p), p)
@@ -392,7 +392,7 @@ fn a_knob_set_on_a_copy_stays_set_when_an_edge_is_observed() {
     let text = "input g : Words\nnode base = base\nnode s = gained\nnode p = pass\nnode b = block\n\
         edge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\nedge s.out -> b.x\noutput a = p.out\noutput b = b.out\n";
     let mut p = compiled(&parse(text), &lib).unwrap();
-    p.set_input("g", vec![10]).unwrap();
+    p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
     // Read through `p` with `shine` and through `b` without: made once per way.
     let ids = calls_of(&p, "s", "paint").into_iter().map(|c| c.rsplit_once('.').unwrap().0.to_string()).collect::<Vec<_>>();
     assert_eq!(ids, ["s with shine", "s without shine"]);
@@ -441,11 +441,11 @@ fn an_observed_edge_made_once_per_way_is_observed_once_per_way() {
         let values: Vec<(String, u32)> = plain.iter().cloned().chain(seen.iter().map(|(n, v)| (n.to_string(), *v))).collect();
         let what = edges[k];
         let mut stated = compiled(&parse(&text(Some(k))), &lib).unwrap_or_else(|e| panic!("{what}: {e}"));
-        stated.set_input("g", vec![10]).unwrap();
+        stated.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
         assert_eq!(sorted(&mut stated), values, "{what}");
         // As observed while it runs, and no longer.
         let mut p = compiled(&parse(&text(None)), &lib).unwrap();
-        p.set_input("g", vec![10]).unwrap();
+        p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
         assert_eq!(sorted(&mut p), plain, "{what}");
         p.observe(k, Some("seen")).unwrap_or_else(|e| panic!("{what}: {e}"));
         assert_eq!(sorted(&mut p), values, "{what}");

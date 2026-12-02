@@ -148,14 +148,48 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
     Ok(Some(words))
 }
 
+/// What a value set at an input node is made of: its type, by the name graph text gives it
+/// ([`type_name`]), and the parts of it each element holds ([`crate::Parts`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputElement {
+    /// The type's name.
+    pub ty: String,
+    /// The parts held, by name.
+    pub parts: Vec<String>,
+}
+
+impl InputElement {
+    /// Of the type named `ty`, holding `parts`.
+    pub fn of(ty: &str, parts: &[&str]) -> InputElement {
+        InputElement { ty: ty.into(), parts: parts.iter().map(|p| p.to_string()).collect() }
+    }
+
+    /// Why a value of `given` is none for input node `name`, which holds this.
+    pub(crate) fn refuses(&self, name: &str, given: &InputElement) -> Option<String> {
+        let within = |a: &InputElement, b: &InputElement| a.parts.iter().all(|p| b.parts.contains(p));
+        let same = self.ty == given.ty && within(self, given) && within(given, self);
+        (!same).then(|| format!("input node `{name}` holds {self}, given {given}"))
+    }
+}
+
+impl std::fmt::Display for InputElement {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "`{}`", self.ty)?;
+        match self.parts.is_empty() {
+            true => Ok(()),
+            false => write!(f, " with {}", self.parts.join(", ")),
+        }
+    }
+}
+
 /// What a program's caller set at one input node ([`crate::Program::inputs_set`]): the value set
 /// whole last, if any, and the fields set since, each once with its latest value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputSet {
     /// The input node's name.
     pub name: String,
-    /// The value set whole, in its stored words, last time it was.
-    pub words: Option<Arc<Vec<u32>>>,
+    /// The value set whole, what it is made of and its stored words, last time it was.
+    pub words: Option<(InputElement, Arc<Vec<u32>>)>,
     /// The fields set since, by name.
     pub fields: Vec<(String, f64)>,
 }
@@ -164,7 +198,7 @@ pub struct InputSet {
 #[derive(Clone)]
 pub(crate) struct Input {
     pub(crate) node: String,
-    ty: String,
+    element: InputElement,
     port: Port,
     /// Its value as the text gives it (`None`: the type's empty value).
     given: Option<Vec<u32>>,
@@ -209,13 +243,16 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>)
         if !read {
             continue;
         }
-        let made = stored_type(lib, &spec.ty)
-            .map(|port| port.holding(graph.held(&spec.name).output(INPUT_PORT)))
-            .and_then(|port| Ok((with_fields(&port, None, &spec.fields)?, port)));
+        let made = stored_type(lib, &spec.ty).and_then(|port| {
+            let held = graph.held(&spec.name).output(INPUT_PORT);
+            let element = InputElement::of(&spec.ty, &crate::parts::names(&port, held));
+            let port = port.holding(held);
+            Ok((with_fields(&port, None, &spec.fields)?, port, element))
+        });
         match made {
-            Ok((given, port)) => {
+            Ok((given, port, element)) => {
                 g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], kernel: None, api: None, on: vec![] });
-                inputs.push(Input { node: spec.name.clone(), ty: spec.ty.clone(), port, given });
+                inputs.push(Input { node: spec.name.clone(), element, port, given });
             }
             Err(e) => errors.push(invalid(&spec.name, e)),
         }
@@ -253,14 +290,14 @@ impl Input {
     }
 
     pub(crate) fn giver(&self) -> Box<dyn DynNode> {
-        Box::new(Giver { ty: self.ty.clone(), port: self.port.clone(), value: self.given.clone().map(Arc::new) })
+        Box::new(Giver { element: self.element.clone(), port: self.port.clone(), value: self.given.clone().map(Arc::new) })
     }
 }
 
 /// An input node's object: the value set last, in its stored form.
 pub(crate) struct Giver {
-    /// Its type's name.
-    pub(crate) ty: String,
+    /// What its value is made of.
+    pub(crate) element: InputElement,
     pub(crate) port: Port,
     /// `None`: the type's empty value.
     pub(crate) value: Option<Arc<Vec<u32>>>,

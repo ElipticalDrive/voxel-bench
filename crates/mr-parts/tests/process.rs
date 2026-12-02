@@ -17,7 +17,7 @@ use std::{
 };
 
 use mr_core::{
-    Builds, Component, DynNode, Graph, Invalid, Io, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status,
+    Builds, Component, DynNode, Graph, InputElement, Invalid, Io, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status,
     Unmade, Worker, worker,
 };
 
@@ -421,7 +421,7 @@ fn a_restarted_worker_has_its_inputs() {
     let outputs = |w: &Worker| w.shoot(vec![], true).wait().unwrap().outputs.unwrap();
     let plain = outputs(&w);
     let mut asked = sized();
-    asked.push(("view".into(), vec![1]));
+    asked.push(("view".into(), InputElement::of("View", &[]), vec![1]));
     assert_eq!(w.shoot_with(vec![], asked, false).wait().unwrap().refused.len(), 1);
     let set = outputs(&w);
     assert_ne!(set, plain, "the inputs do not show");
@@ -464,7 +464,7 @@ fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, m
 /// The frame's size, given to each graph's camera data, and the whole world to its world input
 /// (theirs alike: the spine's), as a program compiled anew is given first.
 #[allow(dead_code)]
-fn sized() -> Vec<(String, Vec<u32>)> {
+fn sized() -> Vec<mr_core::InputValue> {
     let g = graph("spine.graph");
     let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let mut all = mr_parts::sized(&g, SCREEN).unwrap();

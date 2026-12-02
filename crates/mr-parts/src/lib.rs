@@ -80,14 +80,14 @@ pub fn set_size(program: &mut mr_core::Program, [w, h]: [u32; 2]) -> Result<(), 
 
 /// The words of every input node of `graph` whose type offers [`Dimensions`]: its value in the
 /// graph with the frame's size `[w, h]` set, as a renderer takes inputs whole.
-pub fn sized(graph: &mr_core::Graph, size: [u32; 2]) -> Result<Vec<(String, Vec<u32>)>, String> {
+pub fn sized(graph: &mr_core::Graph, size: [u32; 2]) -> Result<Vec<mr_core::InputValue>, String> {
     let lib = library();
     let mut out = vec![];
     for (name, d) in dimensioned(&inputs_of(graph)) {
         let spec = graph.inputs.iter().find(|i| i.name == name).expect("an input of the graph");
         let port = mr_core::input::stored_type(&lib, &spec.ty)?;
         let words = mr_core::input::with_fields(&port, None, &spec.fields)?;
-        out.push((name, mr_core::input::with_fields(&port, words, &d.set(size))?.expect("fields given")));
+        out.push((name, mr_core::InputElement::of(&spec.ty, &[]), mr_core::input::with_fields(&port, words, &d.set(size))?.expect("fields given")));
     }
     Ok(out)
 }

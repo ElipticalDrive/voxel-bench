@@ -8,7 +8,7 @@
 use std::fs;
 
 use mr_parts::{Fed, image::Image};
-use mr_core::{Graph, Program};
+use mr_core::{Graph, InputElement, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
@@ -71,7 +71,7 @@ fn around(centre: [f32; 3], r: f32) -> Vec<u32> {
 /// t, cell, normal, material).
 fn frame(p: &mut Fed, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
     if let Some(m) = mesh {
-        p.set_input("mesh", m.to_vec()).unwrap();
+        p.set_input("mesh", &InputElement::of("Arc<Vec<Triangle>>", &[]), m.to_vec()).unwrap();
     }
     mr_parts::set_size(p, SCREEN).unwrap();
     let out = p.frame().unwrap_or_else(|e| panic!("{e:?}"));

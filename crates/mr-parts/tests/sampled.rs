@@ -20,7 +20,11 @@ use std::collections::BTreeMap;
 
 use mr_core::check::Compared;
 use mr_core::sample::{Feeds, sample};
-use mr_core::{Builds, EdgeHow, Graph, Options, Program, Stored};
+use mr_core::{
+    Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Meaning, MetaField,
+    MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, Write, input,
+};
+use std::sync::OnceLock;
 
 /// Seeds sampled by default.
 const SEEDS: u64 = 100;
@@ -113,7 +117,7 @@ fn one(t: &mut Tally, seed: u64) {
         _ => return finding(t, seed, &g, "its text does not read back as the same graph".into()),
     }
     let unfused = Options { fuse: false, ..Options::default() };
-    let fed = |t: &mut Tally| match Feeds::new(&lib, &g, seed) {
+    let fed = |t: &mut Tally, p: &Program| match Feeds::new(&lib, p, seed) {
         Ok(f) => Some(f),
         Err(e) => {
             finding(t, seed, &g, format!("its inputs cannot be fed: {e}"));
@@ -134,7 +138,7 @@ fn one(t: &mut Tally, seed: u64) {
         }
     };
     t.valid += 1;
-    let Some(mut feeds) = fed(t) else { return };
+    let Some(mut feeds) = fed(t, &p) else { return };
     let plain = match run(&mut p, &mut feeds) {
         Ok(frames) => frames,
         Err(f) if f.contains("failed: refused: ") => {
@@ -153,7 +157,7 @@ fn one(t: &mut Tally, seed: u64) {
     };
     t.fused += q.edges().iter().filter(|e| e.how == EdgeHow::Fused).count();
     t.builds += q.builds().len();
-    let Some(mut feeds) = fed(t) else { return };
+    let Some(mut feeds) = fed(t, &q) else { return };
     let built = match run(&mut q, &mut feeds) {
         Ok(frames) => frames,
         Err(f) => return finding(t, seed, &g, format!("runs unfused, a fused frame failed: {f}")),
@@ -189,6 +193,113 @@ fn one(t: &mut Tally, seed: u64) {
         for k in c.kinds.iter().filter(|k| k.largest.is_none()) {
             finding(t, seed, &g, format!("fused output {} differs from unfused by {} ({} elements), not in steps", c.output, k.name, k.count));
         }
+    }
+}
+
+/// The library's first stored type stating parts, by name.
+fn parted() -> &'static (String, Port) {
+    static TYPE: OnceLock<(String, Port)> = OnceLock::new();
+    TYPE.get_or_init(|| input::stored_types(&mr_parts::library()).into_iter().find(|(_, p)| p.parts.is_some()).expect("a stored type stating parts"))
+}
+
+/// The words of a planted value of [`parted`]'s type holding `held`: three elements.
+fn words(held: u32) -> Vec<u32> {
+    (1..=3 * parted().1.holding(held).stored.unwrap().words as u32).collect()
+}
+
+/// A planted once-a-frame node handing on a value holding `held`: the one it reads, else
+/// [`words`].
+struct Hands {
+    held: u32,
+    reads: bool,
+}
+
+impl DynNode for Hands {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let stored = parted().1.holding(self.held).stored.unwrap();
+        let words = match self.reads {
+            true => (stored.upload)(io.value(0).expect("connected")),
+            false => words(self.held),
+        };
+        io.put_value(0, (stored.download)(&words, None));
+    }
+}
+
+fn hands(inputs: Vec<Port>, output: Port, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
+    let reads = (0..inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect();
+    Component {
+        doc: "Hands on a value.",
+        inputs,
+        outputs: vec![output],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "hand",
+            domain: Domain::Once,
+            reads,
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+        }],
+        new,
+        code: vec![],
+        meta: &[],
+        known: mr_core::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// A generator of [`parted`]'s type, its value holding what its output is asked.
+fn generator() -> Component {
+    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> {
+        let parts = parted().1.parts.unwrap();
+        Box::new(Hands { held: parts.bits(parts.parts.iter().map(|p| p.name).filter(|p| k.output_holds(0, p))), reads: false })
+    };
+    Component { meta: &[("is", "generator")], ..hands(vec![], Port { name: "out", ..parted().1.clone() }, new) }
+}
+
+/// The node type of [`generator`]: a source of [`parted`]'s type.
+fn source() -> NodeType {
+    let port = &parted().1;
+    NodeType {
+        doc: "Gives values of the type.",
+        inputs: vec![],
+        outputs: vec![EdgeOf { ty: port.ty, ty_name: port.ty_name }],
+        checked_by: vec![],
+        form: &[MetaField { name: "is", doc: "A generator.", values: &[MetaValue { name: "generator", meaning: Some(Meaning::Generator) }] }],
+    }
+}
+
+/// A node reading the parts `HELD` and handing on the element holding them, a type of its own.
+fn reader<const HELD: u32>() -> Component {
+    let port = Port { name: "in", ..parted().1.clone() };
+    let parts = port.parts.unwrap().names(HELD);
+    let input = parts.into_iter().fold(port.clone(), |p, part| p.reads(part));
+    hands(vec![input], Port { name: "out", parts: None, ..port.holding(HELD) }, |_| Box::new(Hands { held: HELD, reads: true }))
+}
+
+/// An input is fed the parts it holds, asked of the program, by a generator giving parts on
+/// demand: none, all.
+#[test]
+fn an_input_is_fed_exactly_the_parts_it_holds() {
+    const ALL: u32 = u32::MAX;
+    let (name, port) = parted();
+    let parts = port.parts.unwrap();
+    let all = (1 << parts.parts.len()) - 1;
+    for held in [0, all] {
+        let mut lib = mr_parts::library();
+        lib.components.extend([("gives", generator as fn() -> Component), ("none", reader::<0>), ("every", reader::<ALL>)]);
+        lib.types.push(("planted_source", source));
+        let node = if held == 0 { "none" } else { "every" };
+        let g = Graph::parse(&format!("input i : {name}\nnode r = {node}\nedge i -> r.in\noutput o = r.out\n")).unwrap();
+        let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{node}: {e:?}"));
+        let element = InputElement::of(name, &parts.names(held));
+        assert_eq!(p.input_element("i"), Ok(&element));
+        let mut feeds = Feeds::new(&lib, &p, 1).unwrap();
+        let stored = port.holding(held).stored.unwrap();
+        let given = (stored.upload)(&(stored.download)(&words(held), None));
+        assert_eq!(feeds.values().unwrap(), [("i".to_string(), element, given.clone())]);
+        feeds.feed(&mut p).unwrap();
+        assert_eq!(p.frame_stored().unwrap()[0].1, given, "{node}");
     }
 }
 

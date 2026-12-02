@@ -92,6 +92,11 @@ impl Program {
 
     /// The input nodes it reads: name and type ([`crate::input::type_name`]).
     pub fn inputs(&self) -> Vec<(String, String)> {
+        self.input_elements().into_iter().map(|(name, e)| (name, e.ty)).collect()
+    }
+
+    /// The input nodes it reads: name and what each holds.
+    pub(crate) fn input_elements(&self) -> Vec<(String, crate::input::InputElement)> {
         let mut all = vec![];
         for (n, d) in self.dynamic.iter().enumerate() {
             let id = &self.plan.nodes[n].id;
@@ -99,7 +104,7 @@ impl Program {
             if let Some(g) = d.as_any().downcast_ref::<crate::input::Giver>()
                 && !self.producers.iter().any(|p| p.has(id))
             {
-                all.push((id.clone(), g.ty.clone()));
+                all.push((id.clone(), g.element.clone()));
             }
         }
         all.extend(self.producers.iter().flat_map(|p| p.inputs.iter().cloned()));

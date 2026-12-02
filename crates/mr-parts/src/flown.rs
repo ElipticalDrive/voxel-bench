@@ -1,6 +1,6 @@
 //! Flying graphs: a pose, the input nodes it steers (found by type, [`Viewpoint`]) and the
 //! values a graph's input nodes are given with fields set over them.
-use mr_core::{Graph, InputValue, Library, Port, input};
+use mr_core::{Graph, InputElement, InputValue, Library, Port, input};
 
 use crate::{Look, Viewpoint};
 
@@ -130,7 +130,7 @@ impl Flight {
 
 /// Each input node's type and value in its graph, for fields to be set over.
 pub struct Given {
-    values: Vec<(String, Port, Vec<u32>)>,
+    values: Vec<(String, InputElement, Port, Vec<u32>)>,
 }
 
 impl Given {
@@ -140,7 +140,7 @@ impl Given {
         for i in &graph.inputs {
             let port = input::stored_type(lib, &i.ty)?;
             let words = input::with_fields(&port, None, &i.fields)?.unwrap_or_else(|| input::empty(&port));
-            values.push((i.name.clone(), port, words));
+            values.push((i.name.clone(), InputElement::of(&i.ty, &[]), port, words));
         }
         Ok(Given { values })
     }
@@ -158,8 +158,8 @@ impl Given {
         gathered
             .into_iter()
             .map(|(name, set)| {
-                let (port, words) = self.values.iter().find(|(n, _, _)| *n == name).map(|(_, p, w)| (p, w.clone())).ok_or(format!("no input node `{name}`"))?;
-                Ok((name, input::with_fields(port, Some(words), &set)?.expect("fields given")))
+                let (element, port, words) = self.values.iter().find(|v| v.0 == name).map(|(_, e, p, w)| (e.clone(), p, w.clone())).ok_or(format!("no input node `{name}`"))?;
+                Ok((name, element, input::with_fields(port, Some(words), &set)?.expect("fields given")))
             })
             .collect()
     }

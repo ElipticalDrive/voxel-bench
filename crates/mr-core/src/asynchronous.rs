@@ -72,6 +72,7 @@ use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Stored,
     check::Stated,
     compile::{EdgeShown, Failure, Invalid, Options, Program, panic_text},
+    input::InputElement,
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
     model::{KnobDecl, Out, Write},
@@ -107,7 +108,7 @@ enum Change {
     /// A knob of another program's node, its code tried with the value ([`Program::try_knob`]).
     TryKnob(String, String, f64),
     /// An input node's value, in its stored form.
-    Input(String, Arc<Vec<u32>>),
+    Input(String, InputElement, Arc<Vec<u32>>),
     /// An input node, a field of its value, the field's value.
     Field(String, String, f64),
     /// The program compiled anew from its part as given (the same nodes, other observations),
@@ -445,8 +446,8 @@ pub(crate) struct Producer {
     pub(crate) edges: Vec<(usize, EdgeShown)>,
     /// The modes its nodes keep of corner cases ([`Program::stated`]).
     pub(crate) stated: Vec<Stated>,
-    /// Its input nodes: name and type.
-    pub(crate) inputs: Vec<(String, String)>,
+    /// Its input nodes: name and what each holds.
+    pub(crate) inputs: Vec<(String, InputElement)>,
     /// A part made only of input nodes runs nothing: the caller's values are its values. Per
     /// such input node, its type's port and its value now.
     fed: HashMap<String, (Port, Vec<u32>)>,
@@ -503,11 +504,11 @@ impl Producer {
     }
 
     /// Sets one of its input nodes ([`Program::set_input`]) from its next run on.
-    pub(crate) fn set_input(&mut self, node: &str, words: Arc<Vec<u32>>) -> Result<(), String> {
+    pub(crate) fn set_input(&mut self, node: &str, element: &InputElement, words: Arc<Vec<u32>>) -> Result<(), String> {
         if self.fed.contains_key(node) {
             return self.give(node, &words);
         }
-        self.ask(node, Change::Input(node.into(), words))
+        self.ask(node, Change::Input(node.into(), element.clone(), words))
     }
 
     /// A value the caller set at input node `node` of a part made only of input nodes: it joins
@@ -1428,7 +1429,7 @@ fn start(
             .collect::<Vec<_>>()
             .join(", ")
     );
-    type Compiled = Result<(Vec<EdgeShown>, Vec<(String, String)>, Vec<Stated>), Vec<Invalid>>;
+    type Compiled = Result<(Vec<EdgeShown>, Vec<(String, InputElement)>, Vec<Stated>), Vec<Invalid>>;
     let (tell, compiled) = mpsc::channel::<Compiled>();
     let line = shared.clone();
     let thread = std::thread::Builder::new()
@@ -1446,11 +1447,11 @@ fn start(
             let mut program = match compiled {
                 Ok(p) if !runs => {
                     // Nothing to run: the caller gives its values.
-                    let _ = tell.send(Ok((p.edges().to_vec(), p.inputs(), p.stated())));
+                    let _ = tell.send(Ok((p.edges().to_vec(), p.input_elements(), p.stated())));
                     return;
                 }
                 Ok(p) => {
-                    let _ = tell.send(Ok((p.edges().to_vec(), p.inputs(), p.stated())));
+                    let _ = tell.send(Ok((p.edges().to_vec(), p.input_elements(), p.stated())));
                     p
                 }
                 Err(e) => {
@@ -1523,7 +1524,7 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
             let _ = tell.send(match change {
                 Change::Knob(node, knob, value) => program.set_knob(&node, &knob, value),
                 Change::TryKnob(node, knob, value) => program.try_knob(&node, &knob, value),
-                Change::Input(node, words) => program.give_input(&node, words),
+                Change::Input(node, element, words) => program.give_input(&node, &element, words),
                 Change::Field(node, field, value) => program.set_input_field(&node, &field, value),
                 Change::Remake(remade, back) => {
                     let made = remake(program, &remade);

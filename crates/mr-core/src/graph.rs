@@ -206,6 +206,9 @@ pub struct Graph {
     /// Per node, the parts of their types its ports hold, as [`crate::parts::apply`] traced
     /// them from the readers; set by the compiler, never written in the text.
     pub held: Vec<(String, crate::parts::Held)>,
+    /// Per output, the parts of its type it asks, where not every one ([`crate::parts`]); set by
+    /// the system, never written in the text.
+    pub asked: Vec<(String, Vec<String>)>,
     /// Per gate's node, the gate it stands for; set by the compiler, never written in the text.
     pub gated: Vec<(String, Through)>,
 }

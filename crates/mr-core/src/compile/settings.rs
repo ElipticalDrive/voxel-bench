@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::{input::InputSet, renderer::Knob};
+use crate::{input::{InputElement, InputSet}, renderer::Knob};
 use super::{
     Program, each_once,
     builds::{BuildWhen, Made, build_timed},
@@ -38,25 +38,40 @@ impl Program {
         Ok(())
     }
 
-    /// Sets input node `name`'s value (in its type's stored form) from the next frame on, until
-    /// set again. Unlike a knob it remakes no node and builds nothing. Refused, with nothing
-    /// changed, when there is no such input (one nothing reads is dropped), when the words are
-    /// not whole elements of its type, or when the program has failed.
-    pub fn set_input(&mut self, name: &str, words: Vec<u32>) -> Result<(), String> {
+    /// What input node `name` holds: its type and the parts of it its readers read. A value
+    /// set at it is of exactly that.
+    pub fn input_element(&self, name: &str) -> Result<&InputElement, String> {
+        let of_producer = self.producers.iter().flat_map(|p| &p.inputs).find(|(n, _)| n == name).map(|(_, e)| e);
+        let own = || {
+            let n = self.plan.nodes.iter().position(|p| p.id == name)?;
+            self.dynamic[n].as_any().downcast_ref::<crate::input::Giver>().map(|g| &g.element)
+        };
+        of_producer.or_else(own).ok_or(format!("no input node `{name}`"))
+    }
+
+    /// Sets input node `name`'s value (in its type's stored form), made of `element`, from the
+    /// next frame on, until set again. Unlike a knob it remakes no node and builds nothing.
+    /// Refused, with nothing changed, when there is no such input (one nothing reads is
+    /// dropped), when it holds another element than `element` ([`Program::input_element`]),
+    /// when the words are not whole elements, or when the program has failed.
+    pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
         let words = Arc::new(words);
-        self.give_input(name, words.clone())?;
+        self.give_input(name, element, words.clone())?;
         self.inputs_set.retain(|i| i.name != name);
-        self.inputs_set.push(InputSet { name: name.into(), words: Some(words), fields: vec![] });
+        self.inputs_set.push(InputSet { name: name.into(), words: Some((element.clone(), words)), fields: vec![] });
         Ok(())
     }
 
     /// [`Program::set_input`], without keeping what was set.
-    pub(crate) fn give_input(&mut self, name: &str, words: Arc<Vec<u32>>) -> Result<(), String> {
+    pub(crate) fn give_input(&mut self, name: &str, element: &InputElement, words: Arc<Vec<u32>>) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
+        if let Some(why) = self.input_element(name)?.refuses(name, element) {
+            return Err(why);
+        }
         if let Some(p) = self.producers.iter_mut().find(|p| p.has(name)) {
-            return p.set_input(name, words);
+            return p.set_input(name, element, words);
         }
         self.giver(name)?.set(words)
     }
@@ -76,8 +91,8 @@ impl Program {
 
     /// Sets an input node as `set` says: its whole value, then its fields, as given before.
     pub(crate) fn set_input_again(&mut self, set: &InputSet) -> Result<(), String> {
-        if let Some(words) = &set.words {
-            self.set_input(&set.name, words.to_vec())?;
+        if let Some((element, words)) = &set.words {
+            self.set_input(&set.name, element, words.to_vec())?;
         }
         set.fields.iter().try_for_each(|(f, v)| self.set_input_field(&set.name, f, *v))
     }

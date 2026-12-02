@@ -34,7 +34,7 @@ use crate::{
         SwapCheck,
     },
     features::Supported,
-    input::InputSet,
+    input::{InputElement, InputSet},
     renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out},
 };
@@ -147,7 +147,7 @@ fn ask(link: &mut Link, asked: Out, from: &mut Origin, inputs: Vec<InputValue>) 
     if let Some((knobs, taken)) = set {
         keep(&mut from.knobs, &knobs);
         let taken = inputs.into_iter().zip(taken).filter(|(_, t)| *t != 0);
-        let set: Vec<InputSet> = taken.map(|((name, words), _)| InputSet { name, words: Some(Arc::new(words)), fields: vec![] }).collect();
+        let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, Arc::new(words))), fields: vec![] }).collect();
         keep_inputs(&mut from.inputs, &set);
     }
     let mut m = exchange(link, In::receive)?;
@@ -251,7 +251,11 @@ impl Isolated for Worker {
         self.hand(Box::new(move |link, from| {
             kill(link);
             *link = connect(&mut from.command, &from.source);
-            let inputs = from.inputs.iter().filter_map(|i| Some((i.name.clone(), i.words.as_ref()?.to_vec()))).collect::<Vec<_>>();
+            let inputs = from.inputs.iter().filter_map(|i| {
+                let (element, words) = i.words.as_ref()?;
+                Some((i.name.clone(), element.clone(), words.to_vec()))
+            });
+            let inputs = inputs.collect::<Vec<_>>();
             let asked = asking(&from.knobs, &inputs, false);
             // The outputs of a shot with no frame say whether the knobs failed the program.
             let restarted = ask(link, asked, from, inputs)
@@ -297,15 +301,15 @@ fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
 
 fn asking(knobs: &[Knob], inputs: &[InputValue], frame: bool) -> Out {
     let mut m = knobs_out(Out::new().u32(SHOT), knobs).u64(inputs.len() as u64);
-    for (name, words) in inputs {
-        m = m.str(name).words(words);
+    for (name, element, words) in inputs {
+        m = strings_out(m.str(name).str(&element.ty), &element.parts).words(words);
     }
     m.u32(frame as u32)
 }
 
 fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, bool)> {
     let knobs = knobs_in(m)?;
-    let inputs = (0..m.u64()?).map(|_| Ok((m.str()?, m.words()?))).collect::<io::Result<_>>()?;
+    let inputs = (0..m.u64()?).map(|_| Ok((m.str()?, InputElement { ty: m.str()?, parts: strings_in(m)? }, m.words()?))).collect::<io::Result<_>>()?;
     Ok((knobs, inputs, m.u32()? != 0))
 }
 

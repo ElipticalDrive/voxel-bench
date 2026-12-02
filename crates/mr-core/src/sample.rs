@@ -18,7 +18,7 @@
 //! some of its stored outputs, unread ones first.
 
 use crate::{
-    Component, Failure, Library, Meaning, Mode, Need, Out, Program, Write,
+    Component, Failure, InputElement, InputValue, Library, Meaning, Mode, Need, Out, Program, Write,
     check::{components, edge, node, placements, regions, staying},
     graph::{End, Graph, INPUT_PORT, InputSpec},
 };
@@ -276,46 +276,50 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
 
 /// Values for the input nodes of a graph, frame by frame, as the generators of the library make
 /// them: each input fed by the first generator with nothing to read giving its type, seeded,
-/// run as a program of its own.
+/// run as a program of its own whose value holds exactly the parts the input holds
+/// ([`Program::input_element`]).
 pub struct Feeds {
-    runs: Vec<(String, Program)>,
+    runs: Vec<(String, InputElement, Program)>,
 }
 
 impl Feeds {
-    /// For the input nodes of `g`, the generators' knob `seed` set from `seed`.
-    pub fn new(lib: &Library, g: &Graph, seed: u64) -> Result<Feeds, String> {
+    /// For the input nodes of `program`, of the parts of `lib`, the generators' knob `seed` set
+    /// from `seed`.
+    pub fn new(lib: &Library, program: &Program, seed: u64) -> Result<Feeds, String> {
         let parts = crate::meta::meanings(lib);
         let mut runs = vec![];
-        for i in &g.inputs {
-            let port = crate::input::stored_type(lib, &i.ty)?;
+        for (input, ty) in program.inputs() {
+            let element = program.input_element(&input)?.clone();
+            let port = crate::input::stored_type(lib, &ty)?;
             let gives = |c: &Component| c.outputs.iter().find(|o| o.ty == port.ty).map(|o| o.name);
             let (name, c, out) = parts
                 .iter()
                 .find_map(|(n, c, m)| (*m == Some(Meaning::Generator) && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
-                .ok_or(format!("no generator gives `{}`", i.ty))?;
+                .ok_or(format!("no generator gives `{ty}`"))?;
             let mut made = Graph::default();
             made.nodes.push(node("g", name, c, None, None, seed as u32));
             made.outputs.push(("value".into(), End { node: "g".into(), port: out.into() }));
-            let program = Program::compile(&made, lib).map_err(|e| format!("{}: {e:?}", i.name))?;
-            runs.push((i.name.clone(), program));
+            made.asked.push(("value".into(), element.parts.clone()));
+            let run = Program::compile(&made, lib).map_err(|e| format!("{input}: {e:?}"))?;
+            runs.push((input, element, run));
         }
         Ok(Feeds { runs })
     }
 
     /// Each input's next value, in its stored form.
-    pub fn values(&mut self) -> Result<Vec<(String, Vec<u32>)>, Failure> {
+    pub fn values(&mut self) -> Result<Vec<InputValue>, Failure> {
         let mut all = vec![];
-        for (name, p) in &mut self.runs {
+        for (name, element, p) in &mut self.runs {
             let out = p.frame_stored()?;
-            all.push((name.clone(), out.into_iter().next().map(|(_, w, _)| w).unwrap_or_default()));
+            all.push((name.clone(), element.clone(), out.into_iter().next().map(|(_, w, _)| w).unwrap_or_default()));
         }
         Ok(all)
     }
 
     /// Sets each input of `program` to its next value (from the next frame).
     pub fn feed(&mut self, program: &mut Program) -> Result<(), String> {
-        for (name, words) in self.values().map_err(|f| f.to_string())? {
-            program.set_input(&name, words)?;
+        for (name, element, words) in self.values().map_err(|f| f.to_string())? {
+            program.set_input(&name, &element, words)?;
         }
         Ok(())
     }

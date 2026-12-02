@@ -165,6 +165,9 @@ hostile to other instruction sets or platforms without a technical reason.
   Compilation may reduce the distinction to a much lower-level interface (owner, 2026-11-30).
   **◇** An input node carries a plain value (a pose, a size, a time, a set of world changes);
   the nodes behind it make of it what they like (a camera node makes rays of a pose).
+- An input tells what it holds: its type and the parts of it its readers read. A value is set
+  with what it is made of; one of another type or other parts is refused, naming the input,
+  what it holds and what was given (owner, 2026-12-02).
 - The camera data describes everything the renderer needs to know about what it is to
   render, given the world. The lens shift and every other property of the camera itself are
   part of it and arrive at its input node, never as a knob of a node inside the graph

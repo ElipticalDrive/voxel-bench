@@ -219,6 +219,7 @@ G8c o:11-30 must "the world keeps the data of what it ideally looks like (materi
 G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes that need it: nothing provides their inputs"
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
               -- the program's way of talking to the renderer, in the graph's own representation
+G9i o:12-02 must all n: InputNode | "n tells what it holds (its type and the parts of it its readers read); a value is set with what it is made of, and one of another type or other parts is refused, naming n, what it holds and what was given"
 G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
 G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
 G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"

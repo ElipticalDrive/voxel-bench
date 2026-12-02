@@ -13,7 +13,7 @@ use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, Graph, Group, Invalid, Io, Options, Plan, Program};
+use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
@@ -758,6 +758,54 @@ fn marks<const BESIDE: bool>() -> Component {
         known: mr_core::known::none,
         cases: Default::default(),
     }
+}
+
+/// A value set at an input node is refused when it is of another element than the input holds
+/// (another type, however its words divide; fewer parts than it holds), naming the input, what
+/// it holds and what was given; the program runs on as it was. One a world feeds to it fails
+/// the frame.
+#[test]
+fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input() {
+    let _serial = serial();
+    let types = mr_core::input::stored_types(&mr_parts::library());
+    let (mut others, mut fewer) = (0, 0);
+    for (name, port) in &types {
+        // A graph output asks every part its type states.
+        let g = Graph::parse(&format!("input i : {name}\noutput o = i\n")).unwrap();
+        let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
+        let parts = port.parts.map_or(vec![], |p| p.names(u32::MAX));
+        let held = InputElement::of(name, &parts);
+        assert_eq!(p.input_element("i"), Ok(&held));
+        // Whole elements of the type held, and of every other.
+        let words = |of: &mr_core::Port| vec![1; port.holding(u32::MAX).stored.unwrap().words * of.stored.unwrap().words];
+        p.set_input("i", &held, words(port)).unwrap();
+        // The program alone: no world feeds the input anew.
+        let before = p.program.frame_stored().unwrap()[0].1.clone();
+        let mut refused = |given: InputElement, words: Vec<u32>| {
+            let why = p.set_input("i", &given, words).expect_err("a value of another element was taken");
+            assert_eq!(why, format!("input node `i` holds {held}, given {given}"));
+        };
+        for (other, of) in types.iter().filter(|(n, _)| n != name) {
+            refused(InputElement::of(other, &[]), words(of));
+            others += 1;
+        }
+        for k in 0..parts.len() {
+            let some: Vec<&str> = parts.iter().copied().enumerate().filter(|(j, _)| *j != k).map(|(_, p)| p).collect();
+            refused(InputElement::of(name, &some), words(port));
+            fewer += 1;
+        }
+        assert!(p.program.frame_stored().unwrap()[0].1 == before, "{name}: refused, it runs on as it was");
+    }
+    assert!(others > 0 && fewer > 0);
+    // Fed by a world of another type: the first input of a graph a world feeds and one it does not.
+    let g = graph(GRAPH_NAMES[0]);
+    let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
+    let inputs = p.inputs();
+    let (_, world) = inputs.iter().find(|(n, _)| p.feeder.feeds(n)).unwrap();
+    let (name, ty) = inputs.iter().find(|(n, _)| !p.feeder.feeds(n)).unwrap();
+    p.feeder = mr_parts::Feeder::new(&[(name.clone(), world.clone())]);
+    let f = p.frame().expect_err("a value of another element gave a frame");
+    assert_eq!(f.reason, format!("input node `{name}` holds `{ty}`, given `{world}`"));
 }
 
 /// Reading a refusal in a binding beside those read with the unit's checks waits once more.

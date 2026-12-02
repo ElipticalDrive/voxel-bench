@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
     Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, Feature,
-    FnDecl, Graph, Group, Invalid, Io, Library, Options, Out, Parts, Plan, Port, Program, Read, Stored,
+    FnDecl, Graph, InputElement, Group, Invalid, Io, Library, Options, Out, Parts, Plan, Port, Program, Read, Stored,
     TypePart, Value, Write,
 };
 use mr_parts::planted;
@@ -1048,7 +1048,9 @@ fn an_input_node_gives_the_parts_its_readers_read() {
             for (reader, given, want) in [("sum", &wide, &read), ("plain", &narrow, &narrow)] {
                 let body = format!("{head}{edges}").replace("READER", reader);
                 let Some((mut prog, _)) = compiled(&text(&body, how)) else { continue };
-                prog.set_input("i", given.clone()).unwrap();
+                let element = InputElement::of("Vec<One<()>>", if reader == "sum" { &["twice"] } else { &[] });
+                assert_eq!(prog.input_element("i"), Ok(&element), "{how:?}, {body}");
+                prog.set_input("i", &element, given.clone()).unwrap();
                 for _ in 0..late {
                     frame(&mut prog);
                 }
@@ -1058,12 +1060,19 @@ fn an_input_node_gives_the_parts_its_readers_read() {
             }
         }
     }
-    // Part of an element is refused; the empty value holds it too; an asynchronous edge (the
+    // Part of an element is refused, and an element without the part, or with it where none
+    // reads it; the empty value holds it too; an asynchronous edge (the
     // caller is the producer) carries the element held.
     let (mut prog, _) = compiled(&text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
-    assert!(prog.set_input("i", vec![1]).unwrap_err().contains("elements of 2 words"));
+    let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
+    assert!(prog.set_input("i", &with, vec![1]).unwrap_err().contains("elements of 2 words"));
+    let refused = |p: &mut Program, given: &InputElement| p.set_input("i", given, wide.clone()).unwrap_err();
+    assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
+    let (mut narrow, _) = compiled(&text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "plain"), How::CpuApart)).unwrap();
+    assert_eq!(refused(&mut narrow, &with), "input node `i` holds `Vec<One<()>>`, given `Vec<One<()>>` with twice");
     let (mut prog, _) = compiled(&text(&format!("{head}edge i -> s.x async\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
-    prog.set_input("i", wide.clone()).unwrap();
+    assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
+    prog.set_input("i", &with, wide.clone()).unwrap();
     assert!((0..100).any(|_| frame(&mut prog) == [("s".to_string(), read.clone())]));
 }
 

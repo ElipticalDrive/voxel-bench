@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 
 use mr_parts::image::Image;
 use mr_core::graph::{End, NodeSpec};
-use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
+use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, InputElement, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [80, 50];
@@ -118,7 +118,7 @@ struct Stream {
 
 impl DynNode for Stream {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let words = self.feeder.values().remove(0).1;
+        let words = self.feeder.values().remove(0).2;
         io.put_value(0, (self.stored.download)(&words, None));
     }
 }
@@ -1266,7 +1266,7 @@ fn an_input_read_by_a_producer_reaches_its_later_runs() {
     };
     frames(&mut p, 5);
     assert!(LOGS.lock().unwrap()[0].iter().all(Vec::is_empty), "unset: empty");
-    p.set_input("k", vec![7, 8]).unwrap();
+    p.set_input("k", &InputElement::of("Vec<u32>", &[]), vec![7, 8]).unwrap();
     let from = logged(0);
     let start = Instant::now();
     while !LOGS.lock().unwrap()[1].contains(&vec![7, 8]) {
@@ -1276,7 +1276,7 @@ fn an_input_read_by_a_producer_reaches_its_later_runs() {
     frames(&mut p, 5);
     let got = LOGS.lock().unwrap()[0].clone();
     assert!(got.len() > from && got[from..].iter().all(|v| *v == [7, 8]), "from run {from}: {got:?}");
-    assert!(p.set_input("nobody", vec![]).is_err());
+    assert!(p.set_input("nobody", &InputElement::of("Vec<u32>", &[]), vec![]).is_err());
 }
 
 /// What `counts` says of node `node` (0 when it says nothing).

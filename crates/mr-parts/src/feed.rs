@@ -4,13 +4,15 @@
 //! named. One world feeds every input of a type it offers, from one set of settings.
 use std::ops::{Deref, DerefMut};
 
-use mr_core::{Failure, Program, Stored, compile::Output};
+use mr_core::{Failure, InputElement, InputValue, Program, Stored, compile::Output};
 
 use crate::World;
 
 /// One input node fed by a world.
 struct Fed1 {
     input: String,
+    /// What its values are made of: its type, with no parts.
+    element: InputElement,
     /// Its world in [`Feeder::worlds`] and that world's feed for the input's type.
     world: usize,
     new: crate::NewFeed,
@@ -52,7 +54,7 @@ impl Feeder {
                 worlds.push((*name, world.clone(), world.settings.iter().map(|s| s.1).collect()));
                 worlds.len() - 1
             });
-            fed.push(Fed1 { input: name.clone(), world, new, feed: None });
+            fed.push(Fed1 { input: name.clone(), element: InputElement::of(ty, &[]), world, new, feed: None });
         }
         Feeder { worlds, fed }
     }
@@ -98,23 +100,32 @@ impl Feeder {
     }
 
     /// Each fed input's next value, in its stored form.
-    pub fn values(&mut self) -> Vec<(String, Vec<u32>)> {
+    pub fn values(&mut self) -> Vec<InputValue> {
         let worlds = &self.worlds;
         self.fed
             .iter_mut()
             .map(|f| {
                 let feed = f.feed.get_or_insert_with(|| (f.new)(&worlds[f.world].2));
-                (f.input.clone(), feed())
+                (f.input.clone(), f.element.clone(), feed())
             })
             .collect()
     }
 
     /// Sets each fed input of `program` to its next value (from the next frame).
     pub fn feed(&mut self, program: &mut Program) -> Result<(), String> {
-        for (name, words) in self.values() {
-            program.set_input(&name, words)?;
+        for (name, element, words) in self.values() {
+            program.set_input(&name, &element, words)?;
         }
         Ok(())
+    }
+}
+
+/// What setting an input of `program` came to (`set`) as a frame's failure: a value it refused.
+/// None of a failed program, which refuses every value: its frame says why.
+pub(crate) fn taken(set: Result<(), String>, program: &Program) -> Result<(), Failure> {
+    match set {
+        Err(reason) if program.failure().is_none() => Err(Failure { at: "the program's inputs".into(), reason }),
+        _ => Ok(()),
     }
 }
 
@@ -131,16 +142,17 @@ impl Fed {
         Fed { feeder: Feeder::of(&program), program }
     }
 
-    /// [`Program::frame`], the worlds fed first (a failed program refuses them; its frame says
-    /// why).
+    /// [`Program::frame`], the worlds fed first; a value an input refuses fails the frame.
     pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
-        let _ = self.feeder.feed(&mut self.program);
+        let fed = self.feeder.feed(&mut self.program);
+        taken(fed, &self.program)?;
         self.program.frame()
     }
 
     /// [`Program::frame_stored`], the worlds fed first.
     pub fn frame_stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
-        let _ = self.feeder.feed(&mut self.program);
+        let fed = self.feeder.feed(&mut self.program);
+        taken(fed, &self.program)?;
         self.program.frame_stored()
     }
 }

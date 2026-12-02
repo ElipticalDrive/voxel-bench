@@ -15,7 +15,7 @@
 //! compares the outputs the renderer hands back ([`Check::beside`], [`side_by_side`]).
 use std::path::{Path, PathBuf};
 
-use mr_core::{Failure, Graph, InputValue, Isolated, Options, Program, check::{Adopted, Compared, Stated}, compile::Output};
+use mr_core::{Failure, Graph, InputElement, InputValue, Isolated, Options, Program, check::{Adopted, Compared, Stated}, compile::Output};
 
 use crate::Fed;
 
@@ -115,8 +115,8 @@ impl Checked {
     }
 
     /// [`Program::set_input`] on both.
-    pub fn set_input(&mut self, name: &str, words: Vec<u32>) -> Result<(), String> {
-        self.both().try_for_each(|p| p.set_input(name, words.clone()))
+    pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
+        self.both().try_for_each(|p| p.set_input(name, element, words.clone()))
     }
 
     /// [`Program::set_input_field`] on both.
@@ -130,16 +130,20 @@ impl Checked {
     }
 
     /// One frame of the pipeline, its fed inputs given their next values first; when on, the
-    /// reference given the same values and run too, and each output compared. Gives the
-    /// pipeline's outputs, or why its frame failed.
+    /// reference given the same values and run too, and each output compared; not checked from
+    /// then on, saying why, when the reference refuses a value. Gives the pipeline's outputs,
+    /// or why its frame failed (refusing a value among the reasons).
     pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
         let values = self.pipeline.feeder.values();
-        for (name, words) in values {
-            let _ = self.set_input(&name, words);
+        for (name, element, words) in &values {
+            let set = self.pipeline.program.set_input(name, element, words.clone());
+            crate::feed::taken(set, &self.pipeline.program)?;
         }
         let ours = self.pipeline.program.frame()?;
-        if let Some(c) = &mut self.check {
-            c.compare(vec![], &ours).expect("the outputs were looked at when made");
+        if let Some(c) = &mut self.check
+            && let Err(why) = c.compare(values, &ours)
+        {
+            (self.check, self.not_checked) = (None, Some(why));
         }
         Ok(ours)
     }
@@ -213,9 +217,7 @@ impl Check {
             }
             self.outputs_known = true;
         }
-        for (name, words) in given {
-            let _ = self.reference.set_input(&name, words);
-        }
+        self.give(given).map_err(|e| format!("not checked: {e}"))?;
         self.compare_frame(ours);
         Ok(())
     }
@@ -223,10 +225,19 @@ impl Check {
     /// One frame of the reference, compared with nothing: given `given`, a value the pipeline
     /// was given before the frame compared. Why it failed, if it did.
     pub fn feed(&mut self, given: Vec<InputValue>) -> Result<(), Failure> {
-        for (name, words) in given {
-            let _ = self.reference.set_input(&name, words);
-        }
+        self.give(given)?;
         self.reference.frame().map(drop)
+    }
+
+    /// The reference given the values `given`, those of inputs it has not passed over.
+    fn give(&mut self, given: Vec<InputValue>) -> Result<(), Failure> {
+        for (name, element, words) in given {
+            if self.reference.input_element(&name).is_ok() {
+                let set = self.reference.set_input(&name, &element, words);
+                crate::feed::taken(set, &self.reference)?;
+            }
+        }
+        Ok(())
     }
 
     fn compare_frame(&mut self, ours: &[Output]) {

@@ -132,9 +132,12 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
     let mut asked_in = reads.clone();
     let mut asked_out: HashMap<(usize, usize), u32> = HashMap::new();
     let all = |p: &Port| p.parts.map_or(0, |parts| (1u32 << parts.parts.len()) - 1);
-    for (_, end) in &graph.outputs {
+    for (name, end) in &graph.outputs {
         if let Some(o) = output_at(end) {
-            *asked_out.entry(o).or_default() |= all(out_port(o));
+            let port = out_port(o);
+            let some = graph.asked.iter().find(|(n, _)| n == name);
+            let bits = some.map(|(_, parts)| port.parts.map_or(0, |p| p.bits(parts.iter().map(String::as_str))));
+            *asked_out.entry(o).or_default() |= bits.unwrap_or_else(|| all(port));
         }
     }
     for e in graph.edges.iter().filter(|e| e.observe.is_some()) {

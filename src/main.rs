@@ -483,7 +483,7 @@ fn how(h: &EdgeHow) -> String {
 
 /// The inputs of the graph at `path` given the frame's size `size` (none when `None`): each of
 /// a type an edge type gives as a width and height.
-fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<(String, Vec<u32>)> {
+fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<mr_core::InputValue> {
     let (Some([w, h]), Ok(graph)) = (size, read(path).and_then(|t| parse_graph(&t))) else {
         return vec![];
     };

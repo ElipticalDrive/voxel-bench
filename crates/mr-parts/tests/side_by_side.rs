@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 
-use mr_core::{Component, DynNode, Graph, Io, Isolated, Knob, Library, Options, Program, Renderer};
+use mr_core::{Component, DynNode, Graph, InputElement, Io, Isolated, Knob, Library, Options, Program, Renderer};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
@@ -389,7 +389,7 @@ fn a_restart_sets_the_inputs_again() {
     let shot = r.shoot_with(vec![], sized(), false).wait().unwrap();
     assert_eq!(shot.refused, Vec::<String>::new());
     r.ask(|p| p.set_input_field("view", "x", 3.0)).wait().unwrap().unwrap();
-    let refused = r.shoot_with(vec![], vec![("view".into(), vec![1])], false).wait().unwrap().refused;
+    let refused = r.shoot_with(vec![], vec![("view".into(), InputElement::of("View", &[]), vec![1])], false).wait().unwrap().refused;
     assert_eq!(refused.len(), 1);
     let set = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
     assert_ne!(set, plain, "the inputs do not show");
@@ -426,7 +426,7 @@ fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, m
 /// The frame's size, given to each graph's camera data, and the whole world to its world input
 /// (theirs alike: the spine's), as a program compiled anew is given first.
 #[allow(dead_code)]
-fn sized() -> Vec<(String, Vec<u32>)> {
+fn sized() -> Vec<mr_core::InputValue> {
     let g = graph("spine.graph");
     let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let mut all = mr_parts::sized(&g, SCREEN).unwrap();

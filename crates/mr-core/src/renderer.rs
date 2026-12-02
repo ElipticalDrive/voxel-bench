@@ -30,14 +30,15 @@ use crate::{
     },
     features::Supported,
     gate,
-    input::InputSet,
+    input::{InputElement, InputSet},
 };
 
 /// A knob to set: node, knob, value.
 pub type Knob = (String, String, f64);
 
-/// An input node's value to set: its name and the value in its type's stored form.
-pub type InputValue = (String, Vec<u32>);
+/// An input node's value to set: its name, what the value is made of and the value in its
+/// type's stored form.
+pub type InputValue = (String, InputElement, Vec<u32>);
 
 /// What one shot gives: the frame's outputs or why it failed (none when no frame was asked
 /// for), the knobs refused and why, the device waits the frame took.
@@ -270,7 +271,7 @@ pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, f
 /// Sets `knobs`, then `inputs`: those refused and why, and per input whether it was taken.
 pub(crate) fn set(program: &mut Program, knobs: &[Knob], inputs: Vec<InputValue>) -> (Vec<String>, Vec<bool>) {
     let mut refused: Vec<String> = knobs.iter().filter_map(|(node, knob, v)| program.set_knob(node, knob, *v).err()).collect();
-    let given: Vec<Result<(), String>> = inputs.into_iter().map(|(name, words)| program.set_input(&name, words)).collect();
+    let given: Vec<Result<(), String>> = inputs.into_iter().map(|(name, element, words)| program.set_input(&name, &element, words)).collect();
     let taken = given.iter().map(Result::is_ok).collect();
     refused.extend(given.into_iter().filter_map(Result::err));
     (refused, taken)
