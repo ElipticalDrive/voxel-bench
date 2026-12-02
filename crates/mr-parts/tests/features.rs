@@ -9,6 +9,8 @@
 //! a node asked one way shared; holding state, it is refused with the reason. With the
 //! library: the spine lit and unlit differ, each equal to the reference renderer given the same
 //! output knob, on the CPU and the GPU, and as two outputs of one graph each equal to it alone;
+//! a node made again for its open functions has its node's features, a knob set on a copy stays
+//! set when an edge is observed;
 //! unlit, no built source holds the lit code or the lights, no edge or input node binds them;
 //! `multirenderer show` lists each output's supported and left-out features and the copies it
 //! reads.

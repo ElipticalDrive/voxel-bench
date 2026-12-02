@@ -22,7 +22,10 @@ pub enum EdgeHow {
     Late,
     /// Marked `async`: each value its producer (on a thread of its own) finishes, read in one
     /// frame, at most `waiting` of them finished and not yet read (`None`: any number).
-    Asynchronous { waiting: Option<u64> },
+    Asynchronous {
+        /// The edge's knob `waiting`.
+        waiting: Option<u64>,
+    },
 }
 
 /// An edge of the graph (`from -> to`, as written) and how it came out.

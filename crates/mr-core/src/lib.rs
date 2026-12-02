@@ -7,7 +7,6 @@ mod asynchronous;
 pub mod backend;
 pub mod check;
 pub mod sample;
-#[allow(missing_docs)]
 pub mod compile;
 pub mod features;
 pub mod fuzz;

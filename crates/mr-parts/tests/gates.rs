@@ -24,8 +24,9 @@
 //! and 5 ms): the state they run over crosses (the relay passes bytes), with the stored value
 //! they read where they read one (the triangles of spine-mesh-reference), and the frames are
 //! the plain ones; late, the
-//! late graph's (or the same mismatch); at loss 1 the frame runs or fails contained. Graphs are
-//! configured only by node ids; no component is named.
+//! late graph's (or the same mismatch); at loss 1 the frame runs or fails contained. A problem
+//! of a gated edge names the edge, quoting names as given. Graphs are configured only by node
+//! ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};

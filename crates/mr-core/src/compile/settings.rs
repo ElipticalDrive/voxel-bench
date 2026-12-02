@@ -73,7 +73,7 @@ impl Program {
     }
 
     /// Sets an input node as `set` says: its whole value, then its fields, as given before.
-    pub fn set_input_again(&mut self, set: &InputSet) -> Result<(), String> {
+    pub(crate) fn set_input_again(&mut self, set: &InputSet) -> Result<(), String> {
         if let Some(words) = &set.words {
             self.set_input(&set.name, words.to_vec())?;
         }
@@ -82,7 +82,7 @@ impl Program {
 
     /// What the caller set at its input nodes since compilation, each once, in the order of
     /// their latest change: what a program compiled anew needs to be given as this one is.
-    pub fn inputs_set(&self) -> &[InputSet] {
+    pub(crate) fn inputs_set(&self) -> &[InputSet] {
         &self.inputs_set
     }
 
