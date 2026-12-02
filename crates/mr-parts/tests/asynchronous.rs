@@ -2122,6 +2122,38 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
     }
 }
 
+/// The nodes made again are the system's, over the state of a node of the graph: they take its
+/// knobs with it, and setting one of theirs is refused, naming the node of the graph.
+#[test]
+fn a_knob_of_a_node_made_again_is_refused_naming_the_node_as_written() {
+    let _serial = serial();
+    let plain = "node b = added\nnode t = take\noutput o = t.out\n";
+    let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";
+    let late = "as the frame before ended";
+    let across = "across gate 1 of b.f -> t.f";
+    for (text, ids) in [
+        (format!("{plain}edge b.f -> t.f late\n"), vec![format!("b {late}")]),
+        (format!("{plain}edge b.f -> t.f gate\n"), vec![format!("b {across}")]),
+        (format!("{plain}edge b.f -> t.f late gate\n"), vec![format!("b {across}"), format!("b {across} {late}")]),
+        (format!("{plain}edge b.f -> t.f async\n"), vec!["b as it arrived".to_string()]),
+        (format!("{over}edge b.f -> g.b async\nedge g.f -> t.f late\n"), vec!["b as it arrived".to_string(), format!("b as it arrived {late}")]),
+    ] {
+        let mut p = compile(&Graph::parse(&text).unwrap(), &adding()).expect("on the CPU").unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        for id in ids {
+            for refused in [p.set_knob(&id, "add", 5.0).err(), p.knob_value(&id, "add", "5").err()] {
+                let e = refused.unwrap_or_else(|| panic!("{text}: `{id}` took a knob"));
+                assert!(e.contains(&format!("`{id}`")) && e.contains("of `b`"), "{text}: {e}");
+            }
+        }
+        assert!(p.knobs_set().is_empty(), "{text}");
+        p.set_knob("b", "add", 5.0).unwrap_or_else(|e| panic!("{text}: {e}"));
+        // What was set stands when an edge is observed.
+        let edge = p.knobs_set().to_vec();
+        p.observe(0, Some("seen")).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(p.knobs_set(), edge, "{text}");
+    }
+}
+
 /// Open functions at two outputs: `f` adds 1, `g` adds 2.
 struct Two;
 

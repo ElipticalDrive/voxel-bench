@@ -18,6 +18,7 @@ impl Program {
     /// The value `word` gives knob `knob` of node `node`: a number, or the name of one of the
     /// modes the knob declares.
     pub fn knob_value(&self, node: &str, knob: &str, word: &str) -> Result<f64, String> {
+        self.settable(node)?;
         let n = self.plan.nodes.iter().find(|p| p.id == node).ok_or(format!("no node `{node}`"))?;
         crate::model::knob_value(&n.decl.knobs, knob, word)
     }
@@ -26,8 +27,9 @@ impl Program {
     /// (its state starts over, as at the first frame), its words are uploaded again where
     /// used, and code holding knob values (by `Backend::bakes_knobs`) is rebuilt on its
     /// engine. The nodes made again for its open functions (late, past a gate, arrived in
-    /// another program) take the value with the first state made with it. If that code does not build with the new value, the change is refused and the
-    /// program runs on as before. A crash while changing it fails the program
+    /// another program) take the value with the first state made with it, and have no knobs of
+    /// their own to set: refused, naming the node they are made again for. If that code does
+    /// not build with the new value, the change is refused and the program runs on as before. A crash while changing it fails the program
     /// ([`Program::failure`]), as a crash in a frame does; a failed program refuses changes.
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         self.change_knob(node, knob, value)?;
@@ -118,6 +120,7 @@ impl Program {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
+        self.settable(node)?;
         // The programs calling open functions over the node as they arrive are told first
         // whether their code builds with the value: they take it with the state made with it.
         for p in self.producers.iter().filter(|p| !p.has(node)) {
@@ -141,6 +144,30 @@ impl Program {
             let at = p.followers(&arrived).into_iter().chain(arrived).collect();
             p.try_builds(p.with_knob(at, knob, value)).map_err(|e| format!("knob `{knob}` of `{node}` refused: {e}"))
         })
+    }
+
+    /// Refuses a node made again, naming the node it is made again for.
+    fn settable(&self, node: &str) -> Result<(), String> {
+        let n = self.plan.nodes.iter().position(|p| p.id == node);
+        match n.and_then(|n| self.made_again_for(n)) {
+            Some(of) => Err(format!("`{node}` is made again over the state of `{of}`, and takes the knobs of `{of}`: set them there")),
+            None => Ok(()),
+        }
+    }
+
+    /// The node as made of the graph that node `n` is made again for, at any depth, if it is.
+    fn made_again_for(&self, n: usize) -> Option<&str> {
+        let again = |m: usize| {
+            let late = self.plan.shadow.get(&m).copied().filter(|&o| o != m);
+            let crossed = || self.crossings.iter().find_map(|c| Some(c.closure[c.shadows.iter().position(|&s| s == m)?]));
+            late.or_else(crossed)
+        };
+        let mut at = n;
+        while let Some(o) = again(at) {
+            at = o;
+        }
+        let arrived = self.arriving.iter().find_map(|a| Some(&a.origins[a.shadows.iter().position(|&s| s == at)?]));
+        arrived.map(String::as_str).or_else(|| (at != n).then(|| self.plan.nodes[at].id.as_str()))
     }
 
     /// The nodes made again for node `node` of another program as it arrived.
