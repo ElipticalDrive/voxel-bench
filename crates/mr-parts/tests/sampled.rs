@@ -46,7 +46,7 @@ const FRAMES: usize = 2;
 const LASTING: &[(&str, &[&str])] = &[
     ("mismatched types", &["mismatched types"]),
     ("a node missing an input it needs", &["needs input", "needs one of its inputs"]),
-    ("no implementation for a node's kernel devices and API", &["runs on", "no implementation in "]),
+    ("no implementation for a node's kernel devices and API", &["runs on", "no implementation in ", "invalid in "]),
     ("a feature its kernel does not offer", &[]),
     ("a cycle with no timing to break it", &["a cycle with no timing to break it"]),
     ("a self-reference", &["a self-reference"]),
@@ -56,7 +56,7 @@ const LASTING: &[(&str, &[&str])] = &[
 /// edge of other than emitted items is now a type mismatch, lasting; so is a late or
 /// asynchronous edge carrying a type with neither an empty value nor a stored form, and late
 /// open functions run, and gated ones; open functions called natively over words their
-/// component cannot take lack an implementation, lasting.
+/// component cannot rebuild lack an implementation, lasting (said as invalid).
 const LIFTED: &[&str] = &[
     "cycles of iterated edges sharing functions",
     "an iterated edge carrying other than emitted items",
@@ -68,7 +68,7 @@ const LIFTED: &[&str] = &[
     "a gate on an edge carrying an open value",
     "reading a stored value",
     "and they read",
-    "and the node cannot take",
+    "no code to rebuild its state there",
     "takes its first value from a slot another input",
     "itself carried late (functions two frames old)",
 ];

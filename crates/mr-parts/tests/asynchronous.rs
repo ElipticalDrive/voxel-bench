@@ -1764,7 +1764,7 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
     // a component that cannot take its words lacks the implementation that placement needs.
     let arrive = "node b = base_nw\nnode t = take\nedge b.f -> t.f async\noutput t = t.out\n";
     let e = compile(&Graph::parse(arrive).unwrap(), &wordless()).unwrap().err().expect("refused");
-    assert!(e.len() == 1 && e[0].reason.starts_with("no implementation in ") && e[0].reason.contains("cannot take words"), "{e:?}");
+    assert!(e.len() == 1 && e[0].reason.starts_with("invalid in ") && e[0].reason.contains("no code to rebuild that state here"), "{e:?}");
     arrive_counted(&arrive.replace("base_nw", "base"), "taking its words, ", 100);
     let on_gpu = "kernel gpu = gpu\nnode b = ticking in gpu\nnode t = take\nedge b.f -> t.f\noutput t = t.out\n";
     let Some(p) = compile(&Graph::parse(on_gpu).unwrap(), &wordless()) else {
@@ -1776,7 +1776,7 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
     let got: Vec<u32> = (0..3).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
     assert_eq!(got, vec![100, 200, 300]);
     let e = compile(&Graph::parse(&on_gpu.replace("ticking", "ticking_nw")).unwrap(), &wordless()).unwrap().err().expect("refused");
-    assert!(e.len() == 1 && e[0].reason.starts_with("no implementation in ") && e[0].reason.contains("cannot take its words back"), "{e:?}");
+    assert!(e.len() == 1 && e[0].reason.starts_with("invalid in ") && e[0].reason.contains("no code to rebuild that state here"), "{e:?}");
 }
 
 /// What `t` gives frame by frame over `text` (the planted counting parts, [`opened`] with an

@@ -113,7 +113,7 @@ fn every_edge_observed_in_turn() {
                     (Some(Ok(())), _) => assert!(p.handle(SEEN).is_ok(), "{at}"),
                     (Some(Err(why)), _) => {
                         assert_eq!(p.handle(SEEN).err().as_ref(), Some(why));
-                        assert!(why.contains("holds words") || why.contains("cannot take its words back"), "{at}: {why}");
+                        assert!(why.contains("holds words") || why.contains("no code to rebuild its state there"), "{at}: {why}");
                     }
                     (None, Some(want)) => {
                         assert_eq!(named(&got, SEEN), named(&want[i], SEEN), "{at}: observed differs from the output node's");

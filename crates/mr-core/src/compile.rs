@@ -4809,7 +4809,7 @@ fn place(
                 // component gives: natively, from those words.
                 errors.push(invalid(
                     plan.name(n, f),
-                    format!("no implementation in {api}: its open functions arrive from another program as its state's words, called natively, and its component cannot take words"),
+                    format!("invalid in {api}: this node's functions are asked to run here, called natively by the node using them, but they arrive from another program together with the node's state, which its component keeps in a layout only the component knows, and the component has no code to rebuild that state here; so this connection is invalid"),
                 ));
                 continue;
             }
@@ -4842,7 +4842,7 @@ fn place(
                 errors.push(invalid(
                     plan.name(n, f),
                     format!(
-                        "no implementation in {api}: called in {}, its node's state lives in {}, and its component cannot take its words back",
+                        "invalid in {api}: this node's functions are asked to run in {}, called natively by the node using them, but its state lives in {}, kept in a layout only its component knows, and the component has no code to rebuild that state here; so this connection is invalid",
                         engine.on(),
                         engines[owner].on()
                     ),
@@ -5052,7 +5052,7 @@ fn handles(
                     engines[exec[n][0]].on()
                 )),
                 (Some(e), Some(owner)) if owner != e && !dynamic[n].takes_words() => Err(format!(
-                    "`{}` would be called in {}, its node's state lives in {}, and the node cannot take its words back",
+                    "`{}` is asked to be called in {}, called natively by the node using it, but its state lives in {}, kept in a layout only its component knows, and the component has no code to rebuild its state there; so this connection is invalid",
                     plan.name(n, g),
                     engines[e].on(),
                     engines[owner].on()
