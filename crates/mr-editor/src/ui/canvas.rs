@@ -13,14 +13,15 @@ use crate::{
     editor::Editor,
     gesture::{self, Drag, Held, Loose, Target},
     layout::Way,
-    scene::{BODY, CHIP, Chip, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
+    scene::{BODY, BUILDING, CHIP, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
     session::State,
 };
 
-/// Below this zoom a node's inside cannot be read: its header alone is drawn, larger.
-const READABLE: f32 = 0.66;
-/// The most a fitted graph is enlarged.
-const FITTED: f32 = 1.25;
+/// The zooms of a fitted graph: headers and port names are read whole. One larger than its room
+/// at the least is shown from its inputs on.
+const FITTED: std::ops::RangeInclusive<f32> = 0.75..=1.25;
+/// Around a fitted graph.
+const MARGIN: f32 = 18.0;
 const ZOOMS: std::ops::RangeInclusive<f32> = 0.05..=5.0;
 
 const BACK: Color32 = Color32::from_gray(22);
@@ -66,6 +67,9 @@ pub struct Canvas {
     last: Option<Frame>,
     /// Where the open picker or menu is.
     asked: Option<Pos2>,
+    /// Zoomed to another form, which lays the nodes out otherwise: the node nearest to the
+    /// pointer, how far the pointer is from its middle, and where the pointer is.
+    anchor: Option<(Item, Vec2, Pos2)>,
 }
 
 /// A port drawn: what a wire dropped on it is dropped on.
@@ -270,6 +274,10 @@ impl Canvas {
             return;
         };
         let (graph, session) = (open.doc.graph(), &open.session);
+        let form = match &open.camera {
+            Camera::Fit => Form::Full,
+            Camera::At { zoom, .. } | Camera::On { zoom, .. } => Form::at(*zoom),
+        };
         let shown = Shown {
             graph,
             layout: &open.doc.layout,
@@ -278,7 +286,8 @@ impl Canvas {
             failure: session.failure(),
             // Of a graph that does not compile none came out: what runs is another.
             edges: session.status().filter(|_| session.reasons().is_empty()).map_or(&[], |s| &s.edges),
-            rebuilding: session.rebuilding(),
+            building: session.building(),
+            form,
             outside: editor.outside(open),
         };
         let painter = ui.painter().clone();
@@ -348,9 +357,15 @@ impl Canvas {
             ui.label(RichText::new(format!("default kernel = {host}")).color(knobs::DIM)).on_hover_text(why);
             ui.add_space(8.0);
             for (name, on, reasons) in &scene.kernels {
+                let (title, devices) = (format!("kernel {name}"), format!("= {}", on.join(",")));
+                // A kernel goes to the next line whole.
+                let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::TextStyle::Button.resolve(ui.style()), TEXT).size().x + 2.0 * ui.spacing().button_padding.x;
+                if 10.0 + wide(&title) + wide(&devices) + 2.0 * ui.spacing().item_spacing.x > ui.available_size_before_wrap().x {
+                    ui.end_row();
+                }
                 let (chip, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                 ui.painter().rect_filled(chip, 2.0, kernel_colour(name));
-                ui.menu_button(format!("kernel {name}"), |ui| {
+                ui.menu_button(title, |ui| {
                     if self.kernel.0 != *name {
                         self.kernel = (name.clone(), name.clone());
                     }
@@ -371,7 +386,7 @@ impl Canvas {
                     }
                 });
                 let wrong = if reasons.is_empty() { knobs::BRIGHT } else { RED };
-                let devices = ui.button(RichText::new(format!("= {}", on.join(","))).color(wrong)).on_hover_text("the devices driving it");
+                let devices = ui.button(RichText::new(devices).color(wrong)).on_hover_text("the devices driving it");
                 if devices.clicked() {
                     done.0.push(Command::Ask(Ask::pick(Choice::KernelDevices { name: name.clone() }, under(&devices))));
                 }
@@ -395,16 +410,26 @@ impl Canvas {
     }
 
     /// What is shown of the scene.
-    fn frame(&self, rect: Rect, scene: &Scene, camera: &Camera) -> Frame {
+    fn frame(&mut self, rect: Rect, scene: &Scene, camera: &Camera, done: &mut Done) -> Frame {
         let [lo, hi] = scene.extent().unwrap_or([[0.0; 2]; 2]);
         let middle = Pos2::new((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
         let (at, zoom) = match camera {
             Camera::Fit => {
-                let room = (rect.size() - Vec2::splat(36.0)).max(Vec2::splat(10.0));
+                let room = (rect.size() - Vec2::splat(2.0 * MARGIN)).max(Vec2::splat(10.0));
                 let size = Vec2::new(hi[0] - lo[0], hi[1] - lo[1]).max(Vec2::splat(1.0));
-                (middle, (room / size).min_elem().clamp(*ZOOMS.start(), FITTED))
+                let zoom = (room / size).min_elem().clamp(*FITTED.start(), *FITTED.end());
+                // From its inputs on, where it is larger than its room.
+                let at = |i: usize, middle: f32| if size[i] * zoom <= room[i] { middle } else { lo[i] + room[i] / 2.0 / zoom };
+                (Pos2::new(at(0, middle.x), at(1, middle.y)), zoom)
             }
-            Camera::At { at, zoom } => (Pos2::from(*at), *zoom),
+            Camera::At { at, zoom } => {
+                let kept = self.anchor.take().and_then(|(item, off, p)| Some((Pos2::from(scene.middle(&item)?) + off, p)));
+                let at = kept.map_or(Pos2::from(*at), |(world, p)| world - (p - rect.center()) / *zoom);
+                if kept.is_some() {
+                    done.0.push(Command::Look(Camera::At { at: at.into(), zoom: *zoom }));
+                }
+                (at, *zoom)
+            }
             Camera::On { item, zoom } => (item.as_ref().and_then(|i| scene.middle(i)).map_or(middle, Pos2::from), *zoom),
         };
         Frame { rect, at, zoom }
@@ -412,7 +437,7 @@ impl Canvas {
 
     fn graph(&mut self, ui: &mut Ui, rect: Rect, scene: &Scene, drawn: &Drawn, done: &mut Done) {
         let selected = drawn.selected;
-        let frame = self.frame(rect, scene, drawn.camera);
+        let frame = self.frame(rect, scene, drawn.camera, done);
         self.last = Some(frame);
         self.selected = selected.to_vec();
         self.ports = port_places(scene, &frame);
@@ -488,6 +513,11 @@ impl Canvas {
                 let zoom = (frame.zoom * by).clamp(*ZOOMS.start(), *ZOOMS.end());
                 // What is under the pointer stays there.
                 let at = frame.world(p) - (p - frame.rect.center()) / zoom;
+                if Form::at(zoom) != Form::at(frame.zoom) {
+                    let far = |n: &&Node| frame.screen(middle(n)).distance(p);
+                    let nearest = scene.nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+                    self.anchor = nearest.map(|n| (n.item.clone(), frame.world(p) - Pos2::from(middle(n)), p));
+                }
                 done.0.push(Command::Look(Camera::At { at: at.into(), zoom }));
             }
         }
@@ -558,7 +588,7 @@ impl Canvas {
     /// other badge.
     fn badges(&self, ui: &Ui, scene: &Scene, paths: &[Vec<Pos2>], boxes: &[Rect], frame: &Frame) {
         let painter = ui.painter();
-        let readable = frame.zoom >= READABLE;
+        let readable = Form::at(frame.zoom) == Form::Full;
         let mut taken: Vec<Rect> = boxes.iter().map(|b| b.expand(1.0)).collect();
         for (line, path) in scene.lines.iter().zip(paths) {
             let mut rows: Vec<(std::sync::Arc<Galley>, Color32)> = vec![];
@@ -624,7 +654,7 @@ impl Canvas {
             return;
         }
         let z = frame.zoom;
-        let readable = z >= READABLE;
+        let readable = Form::at(z) != Form::Header;
         let id = ui.id().with(format!("{:?}", node.item));
         let whole = ui.interact(r, id, Sense::click_and_drag());
         if keys::PICK.clicked_at_all(&whole) || keys::MOVE_NODE.started(&whole) && !picked {
@@ -685,7 +715,13 @@ impl Canvas {
         if readable {
             self.inside(ui, node, r, frame, (id, drawn), done);
         } else {
-            collapsed(ui, node, r, frame);
+            alone(ui, node, r, frame);
+        }
+        if node.building {
+            let g = painter.layout_no_wrap(BUILDING.into(), frame.font(CHIP * Form::at(z).scale()), super::GREEN);
+            let chip = Rect::from_center_size(Pos2::new(r.right_top().x - PAD * z - g.size().x / 2.0, r.min.y - 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
+            painter.rect(chip, 3.0 * z, BACK, Stroke::new(1.0, super::GREEN.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.galley(chip.center() - g.size() / 2.0, g, super::GREEN);
         }
         if node.dropped {
             painter.rect_filled(r, corners, BACK.gamma_multiply(0.5));
@@ -920,7 +956,7 @@ impl Canvas {
         }
         painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE), Color32::WHITE);
         let below = if node.known { WEAK } else { RED };
-        let words = painter.layout_no_wrap(node.subtitle.clone(), frame.font(BODY), below);
+        let words = painter.layout_no_wrap(node.under.clone(), frame.font(BODY), below);
         let row = Rect::from_min_size(at(PAD, 27.0) - Vec2::new(0.0, words.size().y / 2.0), words.size());
         let choice = match &node.item {
             Item::Node(n) => Choice::Component { id: n.clone() },
@@ -958,9 +994,6 @@ impl Canvas {
                 done.0.push(Command::Ask(Ask::pick(choice, Some(frame.world(chip.left_bottom()).into()))));
             }
         }
-        if node.rebuilding {
-            painter.text(Pos2::new(right, r.min.y + 12.5 * z), Align2::RIGHT_CENTER, "◔ rebuilding", frame.font(CHIP), super::GREEN);
-        }
         let room = r.width() - 2.0 * PAD * z;
         for (said, colour) in node.failures.iter().map(|s| (s, Color32::WHITE)).chain(node.reasons.iter().map(|s| (s, RED))) {
             let g = painter.layout(said.text.clone(), frame.font(BODY), colour, room + 2.0);
@@ -982,7 +1015,7 @@ impl Canvas {
                 }
             }
         }
-        if let Some((y, what)) = &node.fold {
+        if let Some((y, what, whole)) = &node.fold {
             let row = Rect::from_min_size(at(0.0, *y), Vec2::new(r.width(), ROW * z));
             let fold = ui.interact(row, id.with("fold"), Sense::click());
             let colour = if fold.hovered() { Color32::WHITE } else { knobs::DIM };
@@ -991,6 +1024,9 @@ impl Canvas {
             painter.text(at(PAD, y + ROW / 2.0 + 1.0), Align2::LEFT_CENTER, format!("{mark} {what}"), frame.font(CHIP), colour);
             if fold.clicked() {
                 done.0.push(Command::Fold { item: node.item.clone(), on: !node.folded });
+            }
+            if what != whole {
+                fold.on_hover_text(whole);
             }
         }
         for k in &node.knobs {
@@ -1057,36 +1093,28 @@ impl Canvas {
     }
 }
 
-/// A node too small for its inside: its id and component, as large as can be read.
-fn collapsed(ui: &Ui, node: &Node, r: Rect, frame: &Frame) {
+/// A node of which the header alone is drawn: its id and component, whole.
+fn alone(ui: &Ui, node: &Node, r: Rect, frame: &Frame) {
     let painter = ui.painter_at(r);
-    let size = (TITLE * frame.zoom).max(10.0);
-    let room = (r.width() - 9.0).max(1.0);
-    // One row of it, cut where it ends.
-    let row = |text: &str, size: f32, colour: Color32| {
-        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), FontId::proportional(size), colour);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-        painter.layout_job(job)
-    };
-    let colour = if node.faulty || !node.known { RED } else { Color32::WHITE };
-    let title = if node.faulty || !node.known { format!("⚠ {}", node.title) } else { node.title.clone() };
-    let g = row(&title, size, colour);
-    let mut at = r.min + Vec2::new(5.0, 3.0);
-    let high = g.size().y;
-    painter.galley(at, g, colour);
-    at.y += high;
-    let texts = node.failures.iter().chain(&node.reasons).map(|s| (s.text.as_str(), RED));
-    for (text, colour) in [(node.subtitle.as_str(), WEAK)].into_iter().chain(texts) {
-        let wrapped = colour == RED && text != node.subtitle;
-        let small = (size - 1.0).max(9.5);
-        let g = if wrapped { painter.layout(text.into(), FontId::proportional(small), colour, room) } else { row(text, small, colour) };
-        let high = g.size().y;
-        if !wrapped && at.y + high > r.max.y + 1.0 {
-            continue;
-        }
-        painter.galley(at, g, colour);
-        at.y += high;
+    let k = Form::Header.scale();
+    let z = frame.zoom * k;
+    let at = |x: f32, y: f32| r.min + Vec2::new(x, y) * z;
+    let wrong = node.faulty || !node.known;
+    let mut x = PAD;
+    if wrong {
+        painter.text(at(x, 12.5), Align2::LEFT_CENTER, "⚠", frame.font(TITLE * k), RED);
+        x += 17.0;
     }
+    painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE * k), if wrong { RED } else { Color32::WHITE });
+    painter.text(at(PAD, 27.0), Align2::LEFT_CENTER, &node.under, frame.font(BODY * k), if node.known { WEAK } else { RED });
+    for (said, colour) in node.failures.iter().map(|s| (s, Color32::WHITE)).chain(node.reasons.iter().map(|s| (s, RED))) {
+        let g = painter.layout(said.text.clone(), frame.font(BODY * k), colour, r.width() - 2.0 * PAD * z + 2.0);
+        painter.galley(Pos2::new(r.min.x + PAD * z, r.min.y + said.y * frame.zoom), g, colour);
+    }
+}
+
+fn middle(n: &Node) -> [f32; 2] {
+    [n.at[0] + n.size[0] / 2.0, n.at[1] + n.size[1] / 2.0]
 }
 
 /// What a port of `item` is to a wire.

@@ -159,7 +159,7 @@ fn tilted_camera_refused_when_exact() {
                 }
                 Err(e) => panic!("{e:?}"),
             };
-            assert!(!p.building() && p.build_failures().is_empty());
+            assert!(p.building().is_empty() && p.build_failures().is_empty());
             let failure = frame(&mut p, SCREEN).expect_err(&format!("{name}: a tilted camera gave an image in exact mode"));
             eprintln!("{name}, fuse {}: {failure}", options.fuse);
             assert!(

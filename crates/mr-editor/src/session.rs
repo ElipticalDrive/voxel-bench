@@ -158,8 +158,6 @@ struct Got {
     building: bool,
     left_out: Vec<String>,
     status: Option<Arc<Status>>,
-    /// The nodes with a knob set since the last time nothing was being built.
-    rebuilding: Vec<String>,
 }
 
 /// A program's renderer is driven on a thread of its own: its next frame is asked for as soon
@@ -197,7 +195,6 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
         if first || !s.knobs.is_empty() || !s.paused && s.pace.due() {
             s.asking = true;
             let knobs = std::mem::take(&mut s.knobs);
-            s.got.rebuilding.extend(knobs.iter().map(|k| k.0.clone()));
             return Next::Frame { pose: s.pose, size: s.size, held: s.held, around: s.around.clone(), knobs };
         }
         let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
@@ -295,16 +292,13 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
         }
         match status {
             Some(Ok(status)) => {
-                got.building = status.building;
+                got.building = !status.building.is_empty();
                 got.left_out = status.features.iter().flat_map(|f| f.left_out.iter().map(|l| format!("{l} ({})", f.output))).collect();
                 got.failure = got.failure.take().or(status.failure.clone());
                 got.status = Some(Arc::new(status));
             }
             Some(Err(f)) => got.failure = got.failure.take().or(Some(f)),
             None => {}
-        }
-        if !got.building {
-            got.rebuilding.clear();
         }
     }
 }
@@ -341,7 +335,6 @@ struct Run {
     building: bool,
     left_out: Vec<String>,
     status: Option<Arc<Status>>,
-    rebuilding: Vec<String>,
     /// When each of the last frames was given, and what it took.
     times: VecDeque<(Instant, f64)>,
     told: Told,
@@ -396,7 +389,6 @@ impl Run {
             building: false,
             left_out: vec![],
             status: None,
-            rebuilding: vec![],
             times: VecDeque::new(),
             told: Told::default(),
         }
@@ -420,7 +412,6 @@ impl Run {
         self.building = got.building;
         self.left_out.clone_from(&got.left_out);
         self.status.clone_from(&got.status);
-        self.rebuilding.clone_from(&got.rebuilding);
         self.times.extend(got.times.drain(..));
         let now = Instant::now();
         while self.times.front().is_some_and(|(t, _)| now - *t > SEEN) {
@@ -444,7 +435,6 @@ impl Run {
             }
         }
         let refused = std::mem::take(&mut got.refused);
-        self.rebuilding.extend(s.knobs.iter().map(|k| k.0.clone()));
         came.then_some(refused)
     }
 
@@ -462,7 +452,7 @@ impl Run {
         }
         told.failures.clone_from(&s.build_failures);
         // Its frames are counted while it is made.
-        if !s.building {
+        if s.building.is_empty() {
             for c in s.swap_checks.iter().filter(|c| !told.swaps.contains(c)) {
                 say.push(Said::new(Kind::Swap, c.function.clone(), format!("swap check of {}: {}", c.function, swapped(c))));
             }
@@ -925,9 +915,9 @@ impl Session {
         self.checked.as_ref()
     }
 
-    /// The nodes whose code is being built anew for a knob.
-    pub fn rebuilding(&self) -> &[String] {
-        self.current.as_ref().map_or(&[], |r| &r.rebuilding)
+    /// The functions being built for the program shown.
+    pub fn building(&self) -> &[String] {
+        self.status().map_or(&[], |s| &s.building)
     }
 
     /// Whether something is being compiled or asked of its program.

@@ -1,0 +1,44 @@
+# Three graphs' canvases fitted in panes 450, 800 and 1300 points wide, and zoomed out to the forms below.
+window 1600 1000
+collapse left on
+collapse bottom on
+dock-size right 0.71
+open graphs/spine-gpu.graph
+wait compiled
+wait 1 s
+shot target/editor/p-spine-gpu-450.png
+dock-size right 0.49
+wait 0.5 s
+shot target/editor/p-spine-gpu-800.png
+dock-size right 0.175
+wait 0.5 s
+shot target/editor/p-spine-gpu-1300.png
+zoom 0.6
+wait 0.5 s
+shot target/editor/p-spine-gpu-ports.png
+zoom 0.4
+wait 0.5 s
+shot target/editor/p-spine-gpu-header.png
+discard
+open graphs/discover.graph
+wait compiled
+wait 1 s
+shot target/editor/p-discover-1300.png
+dock-size right 0.49
+wait 0.5 s
+shot target/editor/p-discover-800.png
+dock-size right 0.71
+wait 0.5 s
+shot target/editor/p-discover-450.png
+discard
+open graphs/spine-mesh.graph
+wait compiled
+wait 1 s
+shot target/editor/p-spine-mesh-450.png
+dock-size right 0.49
+wait 0.5 s
+shot target/editor/p-spine-mesh-800.png
+dock-size right 0.175
+wait 0.5 s
+shot target/editor/p-spine-mesh-1300.png
+quit

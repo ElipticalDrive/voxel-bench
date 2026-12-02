@@ -233,8 +233,12 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
     if failed > 0 {
         said.push(format!("{failed} failed"));
     }
-    if *building {
-        said.push("more under way".into());
+    // Those under way stand after those made.
+    for f in building {
+        rows.push(vec![Cell::at(graph, f), Cell::weak("-"), Cell::weak("-"), Cell::weak("-"), Cell::weak("-"), Cell::weak("under way")]);
+    }
+    if !building.is_empty() {
+        said.push(format!("{} under way", building.len()));
     }
     const BUILDS: &[Column] = &[("function", false), ("API", false), ("when", false), ("seconds", true), ("size", true), ("how", false)];
     out.push(Group::new("builds", "builds", BUILDS, rows).said(said.join(", ")));

@@ -583,7 +583,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = option(m, &s.failure, failed);
     let m = count(m, &s.edges, edge_out);
     let m = count(m, &s.builds, build_out);
-    let m = count(m.u32(s.building as u32), &s.build_failures, invalid_out);
+    let m = count(strings_out(m, &s.building), &s.build_failures, invalid_out);
     let m = count(m, &s.swap_checks, swap_out);
     let m = count(m, &s.features, supported_out);
     let m = count(m, &s.placement, |m, (a, b)| strings_out(m.str(a), b));
@@ -603,7 +603,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         failure: optional(m, failure_in)?,
         edges: list(m, edge_in)?,
         builds: list(m, build_in)?,
-        building: m.u32()? != 0,
+        building: strings_in(m)?,
         build_failures: list(m, invalid_in)?,
         swap_checks: list(m, swap_in)?,
         features: list(m, supported_in)?,

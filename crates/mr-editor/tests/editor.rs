@@ -24,7 +24,7 @@ use mr_editor::{
     layout::Way,
     prefs::{self, Kept, Scales, Was},
     said::Said,
-    scene::{Node, Scene, Shown},
+    scene::{self, Form, Node, Scene, Shown},
     script::{self, Script, Step},
     session::{Drive, Leaving, Session, State},
     ui::{keys, panes::Pane},
@@ -418,7 +418,7 @@ fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
 }
 
 fn scene(g: &Graph, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
-    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, edges: &[], rebuilding: &[], outside: Outside::of(&Around::default()) }, &mut measure)
+    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, edges: &[], building: &[], form: Form::Full, outside: Outside::of(&Around::default()) }, &mut measure)
 }
 
 /// Whether two boxes are nearer than `gap`.
@@ -467,6 +467,45 @@ fn every_shipped_graph_is_laid_out() {
         let m = scene(&g, &moved, &library, &[]);
         assert_eq!(m.nodes[0].at, [-500.0, 70.0]);
         assert!(m.nodes.iter().zip(&s.nodes).skip(1).all(|(a, b)| a.at == b.at), "{name}");
+    }
+}
+
+#[test]
+fn every_form_is_laid_out_for_itself() {
+    let library = Described::new(&mr_parts::library());
+    let around = Around::default();
+    for path in shipped() {
+        let g = Document::open(&path).unwrap().0.graph().clone();
+        let name = path.display();
+        let mut layout = Layout::default();
+        let of = |layout: &Layout, form: Form, building: &[String]| {
+            Scene::of(&Shown { graph: &g, layout, library: &library, reasons: &[], failure: None, edges: &[], building, form, outside: Outside::of(&around) }, &mut measure)
+        };
+        let full = of(&layout, Form::Full, &[]);
+        // Input and output nodes are folded at first, saying in a line what they are set by.
+        for n in full.nodes.iter().filter(|n| !matches!(n.item, Item::Node(_))) {
+            assert!(n.folded && n.lines.is_empty() && !n.fold.as_ref().unwrap().2.is_empty() || n.fold.is_none(), "{name}: {}", n.title);
+        }
+        for form in [Form::Ports, Form::Header] {
+            let s = of(&layout, form, &[]);
+            for (i, a) in s.nodes.iter().enumerate() {
+                assert!(a.knobs.is_empty() && a.lines.is_empty() && a.fold.is_none(), "{name}: {}", a.title);
+                assert!(a.size[1] <= full.nodes[i].size[1] * form.scale(), "{name}: {}", a.title);
+                assert!(!s.nodes[i + 1..].iter().any(|b| near(a, b, 1.0)), "{name}: {}", a.title);
+                assert!(a.inputs.iter().chain(&a.outputs).all(|p| p.y < a.size[1]), "{name}: {}", a.title);
+            }
+            // A header alone is no taller than its header.
+            assert!(form != Form::Header || s.nodes.iter().all(|n| n.size[1] <= (scene::HEAD * form.scale()).ceil()));
+        }
+        // Exactly the nodes whose functions are built are marked, and nothing moves for it.
+        let first = g.nodes[0].id.clone();
+        let marked = of(&layout, Form::Full, &[format!("{first}.some")]);
+        assert_eq!(marked.nodes.iter().filter(|n| n.building).map(|n| n.title.clone()).collect::<Vec<_>>(), [first]);
+        assert!(marked.nodes.iter().zip(&full.nodes).all(|(a, b)| (a.at, a.size) == (b.at, b.size)));
+        // Opened, the rows are there.
+        let input = Item::Input(g.inputs[0].name.clone());
+        layout.fold(input.clone(), false);
+        assert!(of(&layout, Form::Full, &[]).nodes.iter().any(|n| n.item == input && !n.lines.is_empty()));
     }
 }
 
@@ -554,7 +593,7 @@ fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
 #[test]
 fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
-    let steps = script::parse("wait compiled\nzoom 1.5 node prim").unwrap();
+    let steps = script::parse("zoom 1.5 node prim\nwait compiled").unwrap();
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
     let t = Instant::now();
     let mut time = 0.0;
@@ -637,9 +676,9 @@ fn the_canvas_selects_moves_and_removes() {
     let first = Item::Node("first".into());
     assert!(open(&app).contains(&first));
     let layout = |app: &App| app.editor.shown().unwrap().doc.layout.clone();
-    assert!(layout(&app).moved.contains(&(first.clone(), [10.0, -20.0])) && layout(&app).folded.contains(&first));
+    assert!(layout(&app).moved.contains(&(first.clone(), [10.0, -20.0])) && layout(&app).is_folded(&first));
     assert!(run(&mut app, &["tidy", "undo"]).is_empty());
-    assert!(layout(&app).moved.is_empty() && layout(&app).folded.contains(&prim));
+    assert!(layout(&app).moved.is_empty() && layout(&app).is_folded(&prim));
     // Removed as one edit.
     let text = app.editor.shown().unwrap().doc.text();
     assert!(run(&mut app, &["pick node prim", "pick-also edge cam.camera prim.camera", "delete"]).is_empty());
@@ -1099,7 +1138,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     app.editor.push(Command::Open { path: format!("{ROOT}/graphs/reference.graph"), beside: false });
     run(&mut app, &ctx, &["select spine"]);
     let (docks, pose, layout) = (app.editor.docks.clone(), app.editor.pose, app.editor.shown().unwrap().doc.layout.clone());
-    assert_eq!(layout.moved.len() + layout.folded.len(), 2);
+    assert_eq!(layout.moved.len() + layout.folds.len(), 2);
     app.editor.push(Command::Quit);
     app.logic(&ctx);
     assert!(app.editor.leave);
@@ -1147,7 +1186,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     let was = Was {
         path: Some("/some where/a.graph".into()),
         shown: true,
-        layout: Layout { moved: vec![(Item::Input("i".into()), [0.1, -3e9])], folded: vec![Item::Output("o".into())] },
+        layout: Layout { moved: vec![(Item::Input("i".into()), [0.1, -3e9])], folds: vec![(Item::Output("o".into()), true), (Item::Input("j".into()), false)] },
         around: around.clone(),
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
@@ -1296,7 +1335,7 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
 #[test]
 fn a_click_on_a_mark_switches_who_sets_a_field() {
     let ctx = egui::Context::default();
-    let steps = script::parse("check off\nwait compiled\nzoom 1.5 input view").unwrap();
+    let steps = script::parse("check off\nwait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
     let t = Instant::now();
     let mut time = 0.0;

@@ -196,7 +196,7 @@ impl Change {
             Change::Write { output: name, .. } => output(name).map(drop),
             Change::Option { name, value } => match value {
                 Some(v) => Options::default().with(name, *v).map(drop),
-                None => Options::KNOBS.iter().find(|k| k.name == name).map(drop).ok_or(format!("no option `{name}`")),
+                None => Options::KNOBS.iter().find(|k| k.knob.name == name).map(drop).ok_or(format!("no option `{name}`")),
             },
             Change::Process(_) | Change::Check(_) | Change::Reference(_) => Ok(()),
         }
@@ -264,7 +264,7 @@ impl Around {
         if self.process {
             out.push("isolate process".into());
         }
-        for k in Options::KNOBS {
+        for k in Options::KNOBS.iter().map(|o| &o.knob) {
             let v = self.options.get(k.name).expect("an option");
             if v != k.default {
                 out.push(format!("option {} {v}", k.name));
@@ -566,6 +566,42 @@ pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Ve
     out
 }
 
+/// Who sets what of an input or output node whose `lines` are folded away, in one line.
+pub fn summary(lines: &[Line]) -> String {
+    let mut out: Vec<String> = vec![];
+    let row = |l: &Line| if let Line::Row(r) = l { Some(r.clone()) } else { None };
+    let rows: Vec<Row> = lines.iter().filter_map(row).collect();
+    let mut world = false;
+    for l in lines {
+        match l {
+            // The world says it.
+            Line::Said(_) if world => {}
+            Line::Said(t) if !matches!(t.split_once(": "), Some((_, "not supported here"))) => out.push(t.clone()),
+            Line::Pick { text, choice } => {
+                world |= matches!(choice, Choice::World { .. });
+                out.push(text.clone());
+            }
+            _ => {}
+        }
+    }
+    for (by, says) in [(By::Flown, "flown"), (By::View, "follows the view")] {
+        if rows.iter().any(|r| r.by == Some(by)) {
+            out.push(says.into());
+        }
+    }
+    let typed = rows.iter().filter(|r| r.by == Some(By::Typed)).count();
+    if typed > 0 {
+        out.push(format!("{typed} typed"));
+    }
+    for r in rows.iter().filter(|r| r.by.is_none() && r.default != Some(r.value)) {
+        out.push(match r.modes.iter().find(|m| m.value == r.value) {
+            Some(m) => format!("{} {}", r.name, m.name),
+            None => format!("{} {}", r.name, r.value),
+        });
+    }
+    out.join(" · ")
+}
+
 /// The rows of how a graph is run; those of how it is checked.
 pub fn page(o: &Outside) -> (Vec<Line>, Vec<Line>) {
     let a = o.around;
@@ -574,9 +610,10 @@ pub fn page(o: &Outside) -> (Vec<Line>, Vec<Line>) {
         ..Row::of(Sets::Process, "isolation", a.process as u8 as f64, 0.0, "run on a thread of its own, or in a worker process, whose crash of any kind leaves the editor running")
     };
     let mut run = vec![Line::Row(isolation)];
-    for k in Options::KNOBS {
+    for o in Options::KNOBS {
+        let k = &o.knob;
         let value = a.options.get(k.name).expect("an option");
-        run.push(Line::Row(Row { modes: k.modes, ..Row::of(Sets::Option(k.name), k.name, value, k.default, k.doc) }));
+        run.push(Line::Row(Row { modes: k.modes, ..Row::of(Sets::Option(k.name), o.words, value, k.default, k.doc) }));
     }
     let mut check = vec![
         Line::Row(Row::tick(Sets::Check, "check", a.check, true, "the first frame after each compile is checked against the reference renderer")),

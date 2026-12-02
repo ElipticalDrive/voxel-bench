@@ -239,7 +239,9 @@ fn inputs_nothing_feeds_or_reads_say_so() {
     make(&mut e, &["input-field view fov 70", "input-field view nothing 3"]);
     until(&mut e, SIZE, "the reason", |e| !open(e).session.reasons().is_empty());
     let o = open(&e);
-    let shown = scene::Shown { graph: o.doc.graph(), layout: &o.doc.layout, library: &e.library, reasons: o.session.reasons(), failure: None, edges: &[], rebuilding: &[], outside: e.outside(o) };
+    let mut opened = o.doc.layout.clone();
+    opened.fold(Item::Input("view".into()), false);
+    let shown = scene::Shown { graph: o.doc.graph(), layout: &opened, library: &e.library, reasons: o.session.reasons(), failure: None, edges: &[], building: &[], form: scene::Form::Full, outside: e.outside(o) };
     let s = scene::Scene::of(&shown, &mut |t, size, _| [t.len() as f32 * size * 0.5, size * 1.25]);
     let node = |name: &str| s.nodes.iter().find(|n| n.item == Item::Input(name.into())).unwrap();
     assert!(node("nobodys").dropped && !node("view").dropped);
@@ -352,14 +354,15 @@ fn options_and_isolation_compile_anew() {
     let by_thread = settled(&mut e, SIZE);
     let done = |e: &mut Editor| {
         settled(e, SIZE);
-        until(e, SIZE, "built", |e| open(e).session.status().is_some_and(|s| !s.building && s.made));
+        until(e, SIZE, "built", |e| open(e).session.status().is_some_and(|s| s.building.is_empty() && s.made));
         let n = open(e).session.counts().1;
         until(e, SIZE, "more frames", |e| open(e).session.counts().1 > n + 2);
     };
     // Every option is a row with its doc, its default the core's.
     let (run, _) = boundary::page(&Outside::of(&Around::default()));
-    for k in Options::KNOBS {
-        let r = row(&run, k.name);
+    for (words, k) in Options::KNOBS.iter().map(|o| (o.words, &o.knob)) {
+        assert!(!words.contains('_'), "{words}");
+        let r = row(&run, words);
         assert_eq!((Some(r.value), r.default, r.doc.as_str()), (Options::default().get(k.name), Some(k.default), k.doc));
         assert!(matches!(r.sets, Sets::Option(n) if n == k.name));
     }

@@ -29,6 +29,54 @@ pub const MARKED: f32 = 20.0;
 const LEAST: f32 = 104.0;
 /// What says a fault is this wide at least.
 const FAULT: f32 = 215.0;
+/// A type's name on an input or output node, and what says who sets what there, is this wide at
+/// most.
+const TYPE: f32 = 150.0;
+const SUMMARY: f32 = 235.0;
+/// What says that code of a node is being built: on its upper edge, taking no room in it.
+pub const BUILDING: &str = "◔ building";
+/// How much larger a header alone is.
+const ALONE: f32 = 1.25;
+
+/// How much of each node is drawn, and laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// All of it.
+    Full,
+    /// Its header and ports.
+    Ports,
+    /// Its header, the ports on its sides.
+    Header,
+}
+
+impl Form {
+    /// Where it can be read at a zoom.
+    pub fn at(zoom: f32) -> Form {
+        match zoom {
+            z if z >= 0.66 => Form::Full,
+            z if z >= 0.5 => Form::Ports,
+            _ => Form::Header,
+        }
+    }
+
+    /// How much larger its texts are than their font sizes.
+    pub fn scale(self) -> f32 {
+        if self == Form::Header { ALONE } else { 1.0 }
+    }
+}
+
+/// `text` cut in its middle to be `room` wide at most at a font size.
+fn cut(text: &str, size: f32, room: f32, measure: &mut Measure) -> String {
+    if measure(text, size, f32::INFINITY)[0] <= room {
+        return text.into();
+    }
+    let all: Vec<char> = text.chars().collect();
+    let keep = |n: usize| -> String {
+        let (head, tail) = (n.div_ceil(2), n / 2);
+        all[..head].iter().chain(&['…']).chain(&all[all.len() - tail..]).collect()
+    };
+    (1..all.len()).rev().map(keep).find(|t| measure(t, size, f32::INFINITY)[0] <= room).unwrap_or_default()
+}
 
 /// What an input port lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,9 +132,10 @@ pub enum Chip {
 #[derive(Clone, Debug)]
 pub struct Node {
     pub item: Item,
-    /// Its id; its component, or its type.
+    /// Its id; its component, or its type; that as it is drawn.
     pub title: String,
     pub subtitle: String,
+    pub under: String,
     /// What its component or type declares of itself.
     pub doc: String,
     /// Chips of its header: the kernel, the API and devices, others.
@@ -94,15 +143,16 @@ pub struct Node {
     pub chips: Vec<(Chip, String)>,
     /// Whether the library has its component.
     pub known: bool,
-    pub rebuilding: bool,
+    /// Whether code of it is being built.
+    pub building: bool,
     pub reasons: Vec<Said>,
     pub failures: Vec<Said>,
     /// Whether a reason names it or its knobs.
     pub faulty: bool,
     pub inputs: Vec<Port>,
     pub outputs: Vec<Port>,
-    /// Where its fold is clicked, if it has one, and what is folded.
-    pub fold: Option<(f32, String)>,
+    /// Where its fold is clicked, if it has one; what it says there, and that whole.
+    pub fold: Option<(f32, String, String)>,
     pub folded: bool,
     pub knobs: Vec<Knob>,
     /// What an input or output node says of the boundary, each with its top.
@@ -153,7 +203,9 @@ pub struct Shown<'a> {
     pub failure: Option<&'a Failure>,
     /// How the running program's edges came out.
     pub edges: &'a [EdgeShown],
-    pub rebuilding: &'a [String],
+    /// The functions being built.
+    pub building: &'a [String],
+    pub form: Form,
     pub outside: Outside<'a>,
 }
 
@@ -195,10 +247,10 @@ fn chips(n: &mr_core::graph::NodeSpec, reference: bool) -> Vec<(Chip, String)> {
 }
 
 /// `texts` under each other from `y` down, and where they end.
-fn said(texts: Vec<String>, width: f32, mut y: f32, measure: &mut Measure) -> (Vec<Said>, f32) {
+fn said(texts: Vec<String>, size: f32, width: f32, mut y: f32, measure: &mut Measure) -> (Vec<Said>, f32) {
     let mut out = vec![];
     for text in texts {
-        let height = measure(&text, BODY, width)[1] + 3.0;
+        let height = measure(&text, size, width)[1] + 3.0;
         out.push(Said { text, y, height });
         y += height;
     }
@@ -411,6 +463,7 @@ fn folds(knobs: &[Knob], lines: &[boundary::Line]) -> Option<(usize, &'static st
         (count(|s| matches!(s, Sets::Field { .. })), "fields"),
         (count(|s| matches!(s, Sets::Setting { .. })), "settings"),
         (count(|s| matches!(s, Sets::Feature { .. })), "features"),
+        (lines.iter().filter(|l| !matches!(l, Line::Said(_))).count(), "rows"),
     ];
     of.into_iter().find(|o| o.0 > 0)
 }
@@ -418,13 +471,18 @@ fn folds(knobs: &[Knob], lines: &[boundary::Line]) -> Option<(usize, &'static st
 /// A box with `contents`, sized to them.
 fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Contents, measure: &mut Measure) -> Node {
     let Contents { doc, kernel, chips, known, inputs, outputs, mut knobs, mut lines, dropped } = contents;
-    let rebuilding = matches!(&item, Item::Node(id) if shown.rebuilding.contains(id));
-    let folded = shown.layout.folded.contains(&item);
+    let here = |f: &String| describe::places(shown.graph, f).iter().any(|p| matches!(p, Place::Item(i, _) if *i == item));
+    let building = matches!(item, Item::Node(_)) && shown.building.iter().any(here);
+    let full = shown.form == Form::Full;
+    // Headers alone are larger.
+    let k = shown.form.scale();
+    let foldable = folds(&knobs, &lines).filter(|_| full);
+    let folded = shown.layout.is_folded(&item) && (foldable.is_some() || !full);
     let mut reasons = shown.at(&item);
     let failures = shown.failed(&item);
     let faulty = !reasons.is_empty();
     // A reason naming a knob belongs to its row.
-    if !folded {
+    if full && !folded {
         for k in &mut knobs {
             let mine = format!("`{}`", k.name);
             let (of_it, others): (Vec<_>, Vec<_>) = reasons.into_iter().partition(|r| r.contains("knob") && r.contains(&mine));
@@ -432,17 +490,30 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         }
         reasons = boundary::place(&mut lines, reasons);
     }
-    let mut wide = |text: &str, size: f32| measure(text, size, f32::INFINITY)[0];
-    let chip_room: f32 = kernel.iter().chain(chips.iter().map(|c| &c.1)).map(|c| wide(c, CHIP) + 13.0).sum();
-    let mut width = wide(title, TITLE) + chip_room + if faulty { 17.0 } else { 0.0 } + if rebuilding { 72.0 } else { 0.0 };
-    width = width.max(wide(subtitle, BODY));
-    for i in 0..inputs.len().max(outputs.len()) {
-        let name = |list: &[PortAbout], wide: &mut dyn FnMut(&str, f32) -> f32| list.get(i).map_or(0.0, |p| wide(&p.name, BODY));
-        let both = name(&inputs, &mut wide) + name(&outputs, &mut wide);
-        let apart = if i < inputs.len() && i < outputs.len() { 18.0 } else { 0.0 };
-        width = width.max(both + apart + 4.0);
+    // An input's one output is on its header, an output's input too.
+    let margin = !matches!(item, Item::Node(_));
+    let under = if margin { cut(subtitle, BODY, TYPE, measure) } else { subtitle.to_string() };
+    let fold = foldable.map(|(n, what)| {
+        let counted = format!("{n} {}", if n == 1 { what.trim_end_matches('s') } else { what });
+        let whole = if folded && margin { boundary::summary(&lines) } else { counted };
+        (cut(&whole, CHIP, SUMMARY, measure), whole)
+    });
+    let mut wide = |text: &str, size: f32| measure(text, size * k, f32::INFINITY)[0] / k;
+    let chip_room: f32 = if shown.form == Form::Header { 0.0 } else { kernel.iter().chain(chips.iter().map(|c| &c.1)).map(|c| wide(c, CHIP) + 13.0).sum() };
+    let mut width = wide(title, TITLE) + chip_room + if faulty || !known { 17.0 } else { 0.0 };
+    width = width.max(wide(&under, BODY));
+    if shown.form != Form::Header && !margin {
+        for i in 0..inputs.len().max(outputs.len()) {
+            let name = |list: &[PortAbout], wide: &mut dyn FnMut(&str, f32) -> f32| list.get(i).map_or(0.0, |p| wide(&p.name, BODY));
+            let both = name(&inputs, &mut wide) + name(&outputs, &mut wide);
+            let apart = if i < inputs.len() && i < outputs.len() { 18.0 } else { 0.0 };
+            width = width.max(both + apart + 4.0);
+        }
     }
-    if !folded {
+    if let Some((text, _)) = &fold {
+        width = width.max(wide(text, CHIP) + 18.0);
+    }
+    if full && !folded {
         for k in &knobs {
             width = width.max(MARK + VALUE + 7.0 + wide(&k.name, BODY));
         }
@@ -455,32 +526,38 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         }
     }
     let faults = faulty || !failures.is_empty();
-    let width = (width + 2.0 * PAD).max(if faults { FAULT } else { LEAST }).ceil();
-    let room = width - 2.0 * PAD;
-    let (failures, y) = said(failures, room, HEAD, measure);
-    let (reasons, mut y) = said(reasons, room, y, measure);
-    // An input's one output is on its header, an output's input too.
-    let margin = !matches!(item, Item::Node(_));
+    let width = ((width + 2.0 * PAD).max(if faults { FAULT } else { LEAST }) * k).ceil();
+    let room = width - 2.0 * PAD * k;
+    let (failures, y) = said(failures, BODY * k, room, HEAD * k, measure);
+    let (reasons, mut y) = said(reasons, BODY * k, room, y, measure);
     let ports_y = if margin { HEAD / 2.0 - ROW / 2.0 } else { y };
     let name = match &item {
         Item::Node(n) | Item::Input(n) | Item::Output(n) => n.clone(),
         Item::Edge(_) => String::new(),
     };
-    let (inputs, outputs) = match &item {
+    let (mut inputs, mut outputs) = match &item {
         // What an output node shows is bound by itself.
         Item::Output(_) => (shown.ports(&name, &inputs, false, ports_y), vec![]),
         _ => (shown.ports(&name, &inputs, true, ports_y), shown.ports(&name, &outputs, false, ports_y)),
     };
-    if !margin {
-        y += ROW * inputs.len().max(outputs.len()) as f32;
+    match shown.form {
+        // The ports share the sides of the header.
+        Form::Header => {
+            for ports in [&mut inputs, &mut outputs] {
+                let n = ports.len() as f32;
+                ports.iter_mut().enumerate().for_each(|(i, p)| p.y = HEAD * k * (i as f32 + 0.5) / n);
+            }
+        }
+        _ if !margin => y += ROW * inputs.len().max(outputs.len()) as f32,
+        _ => {}
     }
-    let mut fold = None;
-    if let Some((n, what)) = folds(&knobs, &lines) {
-        fold = Some((y, format!("{n} {}", if n == 1 { what.trim_end_matches('s') } else { what })));
+    let fold = fold.map(|(text, whole)| {
+        let at = y;
         y += ROW;
-    }
+        (at, text, whole)
+    });
     let mut rows = vec![];
-    if folded {
+    if !full || folded {
         knobs.clear();
     } else {
         for k in &mut knobs {
@@ -500,16 +577,18 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
             y += high;
         }
     }
-    let size = [width, (y + 5.0).ceil()];
+    let ends = y > HEAD * k;
+    let size = [width, (y + if ends { 5.0 } else { -3.0 * k }).ceil()];
     Node {
         item,
         title: title.into(),
         subtitle: subtitle.into(),
+        under,
         doc,
         kernel,
         chips,
         known,
-        rebuilding,
+        building,
         reasons,
         failures,
         faulty,

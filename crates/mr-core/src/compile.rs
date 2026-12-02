@@ -774,39 +774,62 @@ impl Default for Options {
 
 const OFF_ON: &[crate::Mode] = &[crate::Mode { value: 0.0, name: "off" }, crate::Mode { value: 1.0, name: "on" }];
 
+/// An option as a knob.
+#[derive(Clone, Debug)]
+pub struct OptionDecl {
+    /// What it is called where it is shown.
+    pub words: &'static str,
+    pub knob: crate::KnobDecl,
+}
+
 impl Options {
     /// Each option as a knob, for who shows and sets them by name ([`Options::get`],
-    /// [`Options::with`]).
-    pub const KNOBS: &'static [crate::KnobDecl] = &[
-        crate::KnobDecl {
-            name: "fuse",
-            default: 1.0,
-            doc: "apply the fusion rules; off, every function runs with its outputs stored, whatever the graph's edges ask",
-            modes: OFF_ON,
+    /// [`Options::with`]), with what it is called in words.
+    pub const KNOBS: &'static [OptionDecl] = &[
+        OptionDecl {
+            words: "fuse",
+            knob: crate::KnobDecl {
+                name: "fuse",
+                default: 1.0,
+                doc: "apply the fusion rules; off, every function runs with its outputs stored, whatever the graph's edges ask",
+                modes: OFF_ON,
+            },
         },
-        crate::KnobDecl {
-            name: "builds",
-            default: 0.0,
-            doc: "when fused code is built: in the background (the dynamic form runs until it is ready), or before the first frame",
-            modes: &[crate::Mode { value: 0.0, name: "background" }, crate::Mode { value: 1.0, name: "wait" }],
+        OptionDecl {
+            words: "builds",
+            knob: crate::KnobDecl {
+                name: "builds",
+                default: 0.0,
+                doc: "when fused code is built: in the background (the dynamic form runs until it is ready), or before the first frame",
+                modes: &[crate::Mode { value: 0.0, name: "background" }, crate::Mode { value: 1.0, name: "wait" }],
+            },
         },
-        crate::KnobDecl {
-            name: "swap_checks",
-            default: 1.0,
-            doc: "on how many frames built code is run beside the dynamic form it replaces and their outputs compared; 0: none",
-            modes: &[],
+        OptionDecl {
+            words: "swap checks",
+            knob: crate::KnobDecl {
+                name: "swap_checks",
+                default: 1.0,
+                doc: "on how many frames built code is run beside the dynamic form it replaces and their outputs compared; 0: none",
+                modes: &[],
+            },
         },
-        crate::KnobDecl {
-            name: "for_machine",
-            default: 1.0,
-            doc: "build for this machine, with its own instruction set; off, for any of its architecture",
-            modes: OFF_ON,
+        OptionDecl {
+            words: "for this machine",
+            knob: crate::KnobDecl {
+                name: "for_machine",
+                default: 1.0,
+                doc: "build for this machine, with its own instruction set; off, for any of its architecture",
+                modes: OFF_ON,
+            },
         },
-        crate::KnobDecl {
-            name: "gates_async",
-            default: 0.0,
-            doc: "make every gated edge in the frame asynchronous where its input takes asynchronous edges",
-            modes: OFF_ON,
+        OptionDecl {
+            words: "gates async",
+            knob: crate::KnobDecl {
+                name: "gates_async",
+                default: 0.0,
+                doc: "make every gated edge in the frame asynchronous where its input takes asynchronous edges",
+                modes: OFF_ON,
+            },
         },
     ];
 
@@ -824,8 +847,8 @@ impl Options {
 
     /// With the option named `name` set to `value`, or why it cannot be.
     pub fn with(self, name: &str, value: f64) -> Result<Options, String> {
-        let names = || Options::KNOBS.iter().map(|k| k.name).collect::<Vec<_>>().join(", ");
-        let decl = Options::KNOBS.iter().find(|k| k.name == name).ok_or_else(|| format!("no option `{name}` (there are: {})", names()))?;
+        let names = || Options::KNOBS.iter().map(|k| k.knob.name).collect::<Vec<_>>().join(", ");
+        let decl = Options::KNOBS.iter().map(|k| &k.knob).find(|k| k.name == name).ok_or_else(|| format!("no option `{name}` (there are: {})", names()))?;
         let one = |m: &crate::Mode| format!("{} ({})", m.value, m.name);
         if !decl.modes.is_empty() && !decl.modes.iter().any(|m| m.value == value) {
             return Err(format!("option `{name}` is {}, not {value}", decl.modes.iter().map(one).collect::<Vec<_>>().join(" or ")));
@@ -2195,11 +2218,17 @@ impl Program {
         &self.checks
     }
 
-    /// Whether the fused form is still being built, or checked before it replaces the
-    /// dynamic form (which runs meanwhile).
-    pub fn building(&self) -> bool {
-        self.pending.is_some()
-            || matches!(&self.checking, Some(Checking { shown: Shown::Dynamic { .. }, .. }))
+    /// The functions (`node.function`) whose fused form is still being built, or checked
+    /// before it replaces the dynamic form (which runs meanwhile); none: no build is under way.
+    pub fn building(&self) -> Vec<String> {
+        let mut functions: Vec<(usize, usize)> = match (&self.pending, &self.checking) {
+            (Some(p), _) => p.keys.iter().map(|&(n, f, _)| (n, f)).collect(),
+            (None, Some(Checking { functions, shown: Shown::Dynamic { .. }, .. })) => functions.clone(),
+            _ => vec![],
+        };
+        functions.sort();
+        functions.dedup();
+        functions.into_iter().map(|(n, f)| self.plan.name(n, f)).collect()
     }
 
     /// Waits for the fused form's builds; it runs from the next frame, or after the frames

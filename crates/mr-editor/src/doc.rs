@@ -106,8 +106,8 @@ impl Item {
 pub struct Layout {
     /// The places of the nodes moved by hand (top left corners).
     pub moved: Vec<(Item, [f32; 2])>,
-    /// The nodes whose knobs or fields are folded away.
-    pub folded: Vec<Item>,
+    /// The nodes whose rows were folded away or opened.
+    pub folds: Vec<(Item, bool)>,
 }
 
 impl Layout {
@@ -117,10 +117,14 @@ impl Layout {
     }
 
     pub fn fold(&mut self, item: Item, on: bool) {
-        self.folded.retain(|f| *f != item);
-        if on {
-            self.folded.push(item);
-        }
+        self.folds.retain(|f| f.0 != item);
+        self.folds.push((item, on));
+    }
+
+    /// Whether the rows of `item` are folded away: those of an input or output node at first.
+    pub fn is_folded(&self, item: &Item) -> bool {
+        let said = self.folds.iter().find(|f| f.0 == *item);
+        said.map_or(matches!(item, Item::Input(_) | Item::Output(_)), |f| f.1)
     }
 
     /// `to` is arranged as `from` is, which keeps its place (the renaming may be undone).
@@ -128,8 +132,8 @@ impl Layout {
         if let Some((_, at)) = self.moved.iter().find(|m| m.0 == *from) {
             self.place(to.clone(), *at);
         }
-        if self.folded.contains(from) {
-            self.fold(to.clone(), true);
+        if let Some((_, on)) = self.folds.iter().find(|f| f.0 == *from) {
+            self.fold(to.clone(), *on);
         }
     }
 }

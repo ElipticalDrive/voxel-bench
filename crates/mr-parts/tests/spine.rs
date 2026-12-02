@@ -660,7 +660,7 @@ fn fusion_off_and_on_agree() {
             };
             let mut p = Program::compile_with(&g, &lib, options).map(Fed::new).unwrap();
             assert_eq!(
-                (p.calls(), p.building()),
+                (p.calls(), !p.building().is_empty()),
                 (unfused.clone(), fuses),
                 "{what}"
             );
@@ -695,7 +695,7 @@ fn fusion_off_and_on_agree() {
                 );
             }
             assert_eq!(
-                (p.calls(), p.building()),
+                (p.calls(), !p.building().is_empty()),
                 (fused.clone(), false),
                 "{what}, {checks} checks"
             );

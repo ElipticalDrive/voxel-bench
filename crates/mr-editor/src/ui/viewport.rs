@@ -285,7 +285,13 @@ impl Ui {
                     let mine = outputs.iter().find(|o| o.0 == name);
                     said.extend(mine.map(|(_, equal, total)| (format!("{} as the reference", percent(*equal, *total)), Color32::WHITE)));
                 }
-                Some(c) => said.push((c.to_string(), Color32::GRAY)),
+                // The first reason: all are in the inspector and the log.
+                Some(c) => {
+                    let all = c.to_string();
+                    let more = all.split("; ").count() - 1;
+                    let first = all.split("; ").next().unwrap_or("").to_string();
+                    said.push((if more > 0 { format!("{first} (and {more} more: see the inspector)") } else { first }, Color32::GRAY));
+                }
                 None => {}
             }
         } else if matches!((&tile.of, &state), (Of::Nothing, State::Runs { .. })) {

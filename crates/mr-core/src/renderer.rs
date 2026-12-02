@@ -97,7 +97,8 @@ pub struct Status {
     pub failure: Option<Failure>,
     pub edges: Vec<EdgeShown>,
     pub builds: Vec<BuildCost>,
-    pub building: bool,
+    /// The functions being built; none: no build is under way.
+    pub building: Vec<String>,
     pub build_failures: Vec<Invalid>,
     pub swap_checks: Vec<SwapCheck>,
     pub features: Vec<Supported>,
@@ -154,7 +155,7 @@ impl Status {
             failure,
             edges: vec![],
             builds: vec![],
-            building: false,
+            building: vec![],
             build_failures: vec![],
             swap_checks: vec![],
             features: vec![],

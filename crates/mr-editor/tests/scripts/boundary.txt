@@ -10,14 +10,17 @@ goes image file target/editor/i-image.ppm
 wait compiled
 wait 1 s
 write-one image
+fold input view off
 zoom 1.6 input view
 pick input view
 wait 0.5 s
 shot target/editor/i-input.png
+fold input world off
 zoom 1.6 input world
 pick input world
 wait 0.5 s
 shot target/editor/i-world.png
+fold input spare off
 zoom 1.6 input spare
 pick input spare
 wait 0.5 s
@@ -25,6 +28,7 @@ shot target/editor/i-spare.png
 output-knob image lighting 0
 wait compiled
 wait 1 s
+fold output image off
 zoom 1.6 output image
 pick output image
 ask goes image

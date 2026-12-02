@@ -599,7 +599,7 @@ impl Editor {
             Command::Fold { item, on } => self.get(&Which::Shown)?.doc.layout.fold(item, on),
             Command::Tidy => {
                 let layout = &mut self.get(&Which::Shown)?.doc.layout;
-                *layout = Layout { folded: std::mem::take(&mut layout.folded), ..Layout::default() };
+                *layout = Layout { folds: std::mem::take(&mut layout.folds), ..Layout::default() };
             }
             Command::Look(camera) => self.get(&Which::Shown)?.camera = camera,
             Command::Ask(ask) => {

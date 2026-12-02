@@ -109,7 +109,7 @@ fn the_status_lists_what_the_program_reports() {
 fn builds_and_swap_checks_appear_as_they_finish() {
     let mut e = editor("spine.graph", &["option swap_checks 2"]);
     until(&mut e, "a build and its swap check", |e| {
-        open(e).session.status().is_some_and(|s| !s.building && !s.builds.is_empty() && !s.swap_checks.is_empty()) && !said(e, Kind::Swap).is_empty()
+        open(e).session.status().is_some_and(|s| s.building.is_empty() && !s.builds.is_empty() && !s.swap_checks.is_empty()) && !said(e, Kind::Swap).is_empty()
     });
     let status = open(&e).session.status().unwrap().clone();
     assert_eq!(rows(&e, "builds").len(), status.builds.len());

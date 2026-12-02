@@ -150,8 +150,8 @@ impl Was {
         for (i, [x, y]) in &self.layout.moved {
             out += &format!("at {} {x} {y}\n", item(i));
         }
-        for i in &self.layout.folded {
-            out += &format!("folded {}\n", item(i));
+        for (i, on) in &self.layout.folds {
+            out += &format!("{} {}\n", if *on { "folded" } else { "opened" }, item(i));
         }
         self.around.lines().iter().for_each(|l| out += &format!("{l}\n"));
         out
@@ -163,7 +163,7 @@ impl Was {
         match words.as_slice() {
             ["shown"] => self.shown = true,
             ["at", i @ .., x, y] => self.layout.place(command::item(i)?, command::place(x, y)?),
-            ["folded", i @ ..] => self.layout.fold(command::item(i)?, true),
+            [on @ ("folded" | "opened"), i @ ..] => self.layout.fold(command::item(i)?, *on == "folded"),
             _ => {
                 let rest = line.split_once(char::is_whitespace).map_or("", |(_, r)| r.trim());
                 let change = Change::parse(&words, rest)?.ok_or(format!("`{line}` says nothing of a graph"))?;

@@ -1,0 +1,900 @@
+//! The editor by its pointer and keys, without a window: the canvas panned, zoomed, its nodes
+//! dragged, selected and renamed, its menus with every entry, wires and the picker, copying,
+//! values typed, a tile flown by every key, saving, tabs, the question before unsaved edits are
+//! dropped, the kernels' strip.
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
+use mr_editor::{
+    App,
+    command::{Asked, Camera, Command, Of},
+    choose::Choice,
+    doc::{Item, Timing},
+    docks::{Group, Place},
+    script::{self, Script},
+    session::State,
+    ui::panes::Pane,
+};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const LEFT: PointerButton = PointerButton::Primary;
+const RIGHT: PointerButton = PointerButton::Secondary;
+const MIDDLE: PointerButton = PointerButton::Middle;
+const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+
+/// A window's user: a pointer, keys, and the texts seen.
+struct Hand {
+    app: App,
+    ctx: egui::Context,
+    time: f64,
+    start: Instant,
+    mods: Modifiers,
+    texts: Vec<(String, Rect)>,
+    size: Vec2,
+    /// The copy of the graph.
+    file: PathBuf,
+}
+
+impl Hand {
+    /// With a copy of a shipped graph open, after `script`'s commands.
+    fn new(graph: &str, script: &str) -> Hand {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("mr-editor-pointer-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(graph);
+        fs::copy(format!("{ROOT}/graphs/{graph}"), &file).unwrap();
+        let steps = script::parse(&format!("check off\n{script}")).unwrap();
+        let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)));
+        let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], size: vec2(1200.0, 800.0), file };
+        h.frames(4);
+        h
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        assert!(self.start.elapsed() < Duration::from_secs(240));
+        self.time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        let events = std::iter::once(Event::ModifiersChanged(self.mods)).chain(events).collect();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        self.app.logic(&self.ctx);
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(input, |ui| app.draw(ui));
+        self.texts.clear();
+        fn gather(s: &egui::Shape, to: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::Shape::Text(t) => to.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, to)),
+                _ => {}
+            }
+        }
+        out.shapes.iter().for_each(|s| gather(&s.shape, &mut self.texts));
+        out.drop_without_applying_deltas();
+    }
+
+    fn frames(&mut self, n: usize) {
+        (0..n).for_each(|_| self.frame(vec![]));
+    }
+
+    /// Until every program is made and nothing is built.
+    fn settle(&mut self) {
+        loop {
+            self.frames(3);
+            let states: Vec<State> = self.app.editor.graphs.iter().map(|o| o.session.state()).collect();
+            if self.app.editor.compiled() && !states.iter().any(|s| matches!(s, State::Building | State::Compiling { .. })) {
+                return self.frames(8);
+            }
+        }
+    }
+
+    /// Where a text is painted first.
+    fn seen(&self, text: &str) -> Option<Rect> {
+        self.texts.iter().find(|t| t.0 == text).map(|t| t.1)
+    }
+
+    fn find(&self, text: &str) -> Rect {
+        self.seen(text).unwrap_or_else(|| panic!("no `{text}` in {:?}", self.texts.iter().map(|t| &t.0).collect::<Vec<_>>()))
+    }
+
+    /// Where a text is painted last: in what is above the rest.
+    fn top(&self, text: &str) -> Pos2 {
+        self.texts.iter().rfind(|t| t.0 == text).unwrap_or_else(|| panic!("no `{text}` in {:?}", self.texts.iter().map(|t| &t.0).collect::<Vec<_>>())).1.center()
+    }
+
+    /// The port `name` of `node`, its dot: left of its name.
+    fn input(&self, node: &str, name: &str) -> Pos2 {
+        let r = self.near(node, name);
+        pos2(r.min.x - 8.0, r.center().y)
+    }
+
+    /// An output's dot: right of its name.
+    fn output(&self, node: &str, name: &str) -> Pos2 {
+        let r = self.near(node, name);
+        pos2(r.max.x + 8.0, r.center().y)
+    }
+
+    /// The text `name` below the title `node` nearest to it.
+    fn near(&self, node: &str, name: &str) -> Rect {
+        let n = self.find(node);
+        let below = self.texts.iter().filter(|t| t.0 == name && t.1.min.y > n.max.y && (t.1.min.x - n.min.x).abs() < 160.0);
+        below.map(|t| t.1).min_by(|a, b| a.center().distance(n.center()).total_cmp(&b.center().distance(n.center()))).unwrap_or_else(|| panic!("no {name} under {node}"))
+    }
+
+    fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
+        let modifiers = self.mods;
+        self.frame(vec![Event::PointerButton { pos, button, pressed, modifiers }]);
+    }
+
+    fn at(&mut self, p: Pos2) {
+        self.frame(vec![Event::PointerMoved(p)]);
+    }
+
+    fn click_by(&mut self, p: Pos2, by: PointerButton) {
+        // Not a double click of the last.
+        self.time += 1.0;
+        self.at(p);
+        self.button(p, by, true);
+        self.button(p, by, false);
+        self.frames(5);
+    }
+
+    fn click(&mut self, p: Pos2) {
+        self.click_by(p, LEFT);
+    }
+
+    /// Clicks the text painted last.
+    fn press(&mut self, text: &str) {
+        let p = self.top(text);
+        self.click(p);
+    }
+
+    fn menu(&mut self, p: Pos2) {
+        self.click_by(p, RIGHT);
+    }
+
+    fn double(&mut self, p: Pos2) {
+        self.time += 1.0;
+        self.at(p);
+        for pressed in [true, false, true, false] {
+            self.button(p, LEFT, pressed);
+        }
+        self.frames(5);
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, by: PointerButton) {
+        self.time += 1.0;
+        self.at(from);
+        self.button(from, by, true);
+        (1..=6).for_each(|k| self.at(from.lerp(to, k as f32 / 6.0)));
+        self.frames(1);
+        self.button(to, by, false);
+        self.frames(5);
+    }
+
+    fn wheel(&mut self, p: Pos2, by: f32) {
+        self.at(p);
+        let modifiers = self.mods;
+        self.frame(vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, by), phase: egui::TouchPhase::Move, modifiers }]);
+        self.frames(40);
+    }
+
+    /// Pressed, held for `frames` frames and let go.
+    fn hold(&mut self, key: Key, frames: usize) {
+        let modifiers = self.mods;
+        self.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        self.frames(frames);
+        self.frame(vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }]);
+        self.frames(3);
+    }
+
+    fn key(&mut self, key: Key) {
+        self.hold(key, 0);
+    }
+
+    fn ctrl(&mut self, key: Key) {
+        self.mods = CTRL;
+        self.key(key);
+        self.mods = Modifiers::NONE;
+        self.frames(1);
+    }
+
+    fn write(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.into())]);
+        self.frames(2);
+    }
+
+    fn run(&mut self, line: &str) {
+        self.app.editor.push(Command::parse(line).unwrap());
+        self.frames(6);
+    }
+
+    fn text(&self) -> String {
+        self.app.editor.shown().unwrap().doc.text()
+    }
+
+    fn graph(&self) -> mr_core::Graph {
+        self.app.editor.shown().unwrap().doc.graph().clone()
+    }
+
+    /// The component of `node`.
+    fn component(&self, node: &str) -> String {
+        self.graph().nodes.iter().find(|n| n.id == node).unwrap().component.clone()
+    }
+
+    /// The first edge from `from`.
+    fn edge_from(&self, from: &str) -> mr_core::graph::EdgeSpec {
+        self.graph().edges.iter().find(|e| e.from.node == from).unwrap().clone()
+    }
+
+    fn camera(&self) -> Camera {
+        self.app.editor.shown().unwrap().camera.clone()
+    }
+
+    fn zoom(&self) -> f32 {
+        match self.camera() {
+            Camera::At { zoom, .. } | Camera::On { zoom, .. } => zoom,
+            Camera::Fit => panic!("fitted"),
+        }
+    }
+
+    fn selected(&self) -> Vec<Item> {
+        self.app.editor.shown().unwrap().selected.clone()
+    }
+
+    fn asked(&self) -> Option<&Asked> {
+        self.app.editor.asked.as_ref().map(|a| &a.1.asked)
+    }
+}
+
+impl Drop for Hand {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.file.parent().unwrap());
+    }
+}
+
+/// A fit keeps what is drawn readable, a larger graph from its inputs on.
+#[test]
+fn a_fit_stays_readable() {
+    let mut h = Hand::new("spine-mesh.graph", "wait compiled");
+    h.settle();
+    for share in [0.2, 0.5, 0.7] {
+        h.run(&format!("dock-size right {share}"));
+        h.run("fit");
+        // Below 0.75 the body's text would be lower than at that zoom.
+        let name = h.find(&h.component("tris"));
+        assert!(name.height() > 6.0 && name.min.x > 0.0, "{share}: {name:?}");
+        for input in ["world", "mesh", "view", "colours", "lighting"] {
+            assert!(h.find(input).min.x > 12.0, "{share}: {input}");
+        }
+    }
+}
+
+/// Nothing is there at the canvas's bottom.
+const EMPTY: Pos2 = pos2(600.0, 730.0);
+/// Every other pane out of the canvas's way.
+const CANVAS: &str = "collapse right on\nwait compiled";
+
+fn node(name: &str) -> Item {
+    Item::Node(name.into())
+}
+
+#[test]
+fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    for by in [LEFT, MIDDLE, RIGHT] {
+        let was = h.find("prim").center();
+        h.drag(EMPTY, EMPTY + vec2(50.0, -20.0), by);
+        let moved = h.find("prim").center() - was;
+        assert!((moved - vec2(50.0, -20.0)).length() < 2.0, "{by:?}: {moved:?}");
+        assert!(h.asked().is_none(), "{by:?}");
+    }
+    // What is under the pointer stays there, in every form; the zoom goes both ways.
+    for by in [150.0, -300.0, -100.0, -100.0, -100.0, 100.0, 100.0, 300.0] {
+        let p = h.find("prim").center();
+        let was = h.zoom();
+        h.wheel(p, by);
+        assert!((h.zoom() > was) == (by > 0.0), "{by}: {was} to {}", h.zoom());
+        let now = h.find("prim").center();
+        // Nothing is nearer to the pointer than the title it was on (in another form, its node).
+        assert!((now - p).length() < 30.0, "{by}: {p:?} to {now:?} at {}", h.zoom());
+    }
+    h.double(EMPTY);
+    assert_eq!(h.camera(), Camera::Fit);
+    // Scrolling elsewhere zooms nothing.
+    h.wheel(pos2(600.0, 10.0), 100.0);
+    assert_eq!(h.camera(), Camera::Fit);
+}
+
+#[test]
+fn nodes_are_selected_and_dragged() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let p = h.find("prim").center();
+    h.click(p);
+    assert_eq!(h.selected(), [node("prim")]);
+    h.mods = Modifiers::SHIFT;
+    let w = h.find("walk").center();
+    h.click(w);
+    assert_eq!(h.selected(), [node("prim"), node("walk")]);
+    h.click(w);
+    assert_eq!(h.selected(), [node("prim")]);
+    h.mods = Modifiers::NONE;
+    h.click(EMPTY);
+    assert!(h.selected().is_empty());
+    // Dragged alone.
+    let cam = h.find("cam").center();
+    h.drag(p, p + vec2(40.0, -60.0), LEFT);
+    assert!((h.find("prim").center() - p - vec2(40.0, -60.0)).length() < 2.0);
+    assert!((h.find("cam").center() - cam).length() < 2.0);
+    let layout = |h: &Hand| h.app.editor.shown().unwrap().doc.layout.clone();
+    assert_eq!(layout(&h).moved.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), [node("prim")]);
+    // A rectangle with Shift, what it holds goes along with one of it.
+    h.run("tidy");
+    h.click(EMPTY);
+    let (cam, store) = (h.find("cam"), h.find("store"));
+    h.mods = Modifiers::SHIFT;
+    let from = pos2(cam.min.x - 20.0, cam.min.y - 25.0);
+    h.drag(from, pos2(store.max.x + 6.0, store.max.y + 4.0), LEFT);
+    h.mods = Modifiers::NONE;
+    let picked = h.selected();
+    assert!(picked.contains(&node("cam")) && picked.contains(&node("store")) && !picked.contains(&node("walk")), "{picked:?}");
+    let (cam, store) = (h.find("cam").center(), h.find("store").center());
+    h.drag(cam, cam + vec2(10.0, -50.0), LEFT);
+    assert!((h.find("cam").center() - cam - vec2(10.0, -50.0)).length() < 2.0);
+    assert!((h.find("store").center() - store - vec2(10.0, -50.0)).length() < 2.0);
+    // A fold is opened by a click.
+    let fold = h.texts.iter().find(|t| t.0.starts_with("⏵ flown")).unwrap().1.center();
+    h.click(fold);
+    assert!(!layout(&h).is_folded(&Item::Input("view".into())) && h.seen("fov").is_some());
+}
+
+#[test]
+fn a_double_click_renames() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let has = |h: &Hand, n: &str| h.graph().nodes.iter().any(|m| m.id == n);
+    let p = h.find("walk").center();
+    h.double(p);
+    h.write("er");
+    h.key(Key::Enter);
+    assert!(has(&h, "walker") && !has(&h, "walk"), "{}", h.text());
+    h.settle();
+    let p = h.find("walker").center();
+    h.double(p);
+    h.write("s");
+    h.key(Key::Escape);
+    assert!(has(&h, "walker"), "{}", h.text());
+    // Left for something else, what was typed is taken.
+    h.double(p);
+    h.write("s");
+    h.click(EMPTY);
+    assert!(has(&h, "walkers"), "{}", h.text());
+    h.settle();
+    let p = h.find("world").center();
+    h.double(p);
+    h.write("s");
+    h.key(Key::Enter);
+    assert!(h.graph().inputs.iter().any(|i| i.name == "worlds"));
+}
+
+#[test]
+fn the_menus_of_background_and_node_do_what_they_say() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let was = h.text();
+    let undo = |h: &mut Hand| {
+        h.run("undo");
+        h.settle();
+        assert_eq!(h.text(), was);
+    };
+    // The background: pickers, pasting.
+    for (entry, picks) in [("add a node ⏵", 0), ("add an input node ⏵", 1), ("add an output node ⏵", 2)] {
+        h.menu(EMPTY);
+        assert!(matches!(h.asked(), Some(Asked::Menu(Of::Background(_)))), "{:?}", h.asked());
+        h.press(entry);
+        let right = match h.asked() {
+            Some(Asked::Pick(Choice::Node { wire: None, .. })) => picks == 0,
+            Some(Asked::Pick(Choice::Input { .. })) => picks == 1,
+            Some(Asked::Pick(Choice::Output { .. })) => picks == 2,
+            _ => false,
+        };
+        assert!(right, "{entry}: {:?}", h.asked());
+        h.key(Key::Enter);
+        assert!(h.asked().is_none());
+        assert_ne!(h.text(), was, "{entry}");
+        undo(&mut h);
+    }
+    h.run("pick node walk");
+    h.frame(vec![Event::Copy]);
+    h.frames(3);
+    h.menu(EMPTY);
+    h.press("paste");
+    assert_eq!(h.graph().nodes.len(), 6);
+    undo(&mut h);
+    // A node's.
+    let menu = |h: &mut Hand, n: &str| {
+        let p = h.find(n).center();
+        h.menu(p);
+        assert_eq!(h.asked(), Some(&Asked::Menu(Of::Item(node(n)))));
+    };
+    for (entry, filter) in [("component: dda ⏵", "ray"), ("kernel: the default one ⏵", ""), ("API: not stated ⏵", "")] {
+        menu(&mut h, "walk");
+        h.press(entry);
+        assert!(matches!(h.asked(), Some(Asked::Pick(_))), "{entry}");
+        h.write(filter);
+        h.key(Key::Escape);
+        assert!(h.asked().is_none() && h.text() == was, "{entry}");
+    }
+    menu(&mut h, "walk");
+    h.press("rename");
+    h.write("er");
+    h.key(Key::Enter);
+    assert!(h.graph().nodes.iter().any(|n| n.id == "walker"), "{}", h.text());
+    undo(&mut h);
+    menu(&mut h, "walk");
+    h.press("copy");
+    menu(&mut h, "walk");
+    h.press("duplicate");
+    assert_eq!(h.graph().nodes.len(), 6);
+    undo(&mut h);
+    menu(&mut h, "walk");
+    h.press("remove");
+    assert!(!h.graph().nodes.iter().any(|n| n.id == "walk"));
+    undo(&mut h);
+    // An input's, an output's.
+    let p = h.find("view").center();
+    h.menu(p);
+    h.press("type ⏵");
+    assert!(matches!(h.asked(), Some(Asked::Pick(Choice::InputType { .. }))), "{:?}", h.asked());
+    h.key(Key::Escape);
+    let p = h.find("image").center();
+    h.menu(p);
+    h.press("shows ⏵");
+    assert!(matches!(h.asked(), Some(Asked::Pick(Choice::OutputFrom { .. }))), "{:?}", h.asked());
+    h.key(Key::Escape);
+    let p = h.find("image").center();
+    h.menu(p);
+    h.press("remove");
+    assert!(h.graph().outputs.is_empty());
+    undo(&mut h);
+    // A menu clicked past closes, doing nothing.
+    menu(&mut h, "walk");
+    h.click(EMPTY);
+    assert!(h.asked().is_none() && h.text() == was);
+}
+
+#[test]
+fn the_menus_of_edge_and_port_do_what_they_say() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let was = h.text();
+    let edge = |h: &Hand| h.graph().edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").unwrap().clone();
+    let menu = |h: &mut Hand| {
+        // The wire is under its badge.
+        let a = h.output("prim", "hits");
+        let b = h.input("shade", "hits");
+        h.menu(a.lerp(b, 0.5));
+        assert!(matches!(h.asked(), Some(Asked::Menu(Of::Item(Item::Edge(e)))) if e.to.node == "shade" && e.to.port == "hits"), "{:?}", h.asked());
+    };
+    let undo = |h: &mut Hand| {
+        h.run("undo");
+        h.settle();
+        assert_eq!(h.text(), was);
+    };
+    for (entry, timing) in [("late", Timing::Late), ("async", Timing::Async), ("iterated", Timing::Iterated)] {
+        menu(&mut h);
+        h.press(entry);
+        assert_eq!(Timing::of(&edge(&h)), timing);
+        h.key(Key::Escape);
+        assert!(h.asked().is_none(), "{entry}");
+        undo(&mut h);
+    }
+    for (entry, fuse) in [("fuse", true), ("apart", false)] {
+        menu(&mut h);
+        h.press(entry);
+        assert_eq!(edge(&h).fuse, Some(fuse));
+        h.key(Key::Escape);
+        undo(&mut h);
+    }
+    menu(&mut h);
+    h.press("add a gate");
+    assert_eq!(edge(&h).gates.len(), 1);
+    h.key(Key::Escape);
+    undo(&mut h);
+    menu(&mut h);
+    h.press("not observed");
+    h.write("seen");
+    h.key(Key::Enter);
+    assert_eq!(edge(&h).observe.as_deref(), Some("seen"));
+    h.key(Key::Escape);
+    undo(&mut h);
+    menu(&mut h);
+    h.press("show in the view");
+    assert!(edge(&h).observe.is_some());
+    assert!(h.asked().is_none());
+    // It opened the view's dock, which lies over the canvas.
+    assert!(h.app.editor.docks.visible(Pane::VIEW));
+    h.run("collapse right on");
+    undo(&mut h);
+    menu(&mut h);
+    h.press("remove");
+    assert!(!h.graph().edges.iter().any(|e| e.to.node == "shade" && e.to.port == "hits"));
+    undo(&mut h);
+    // A wire's click picks it; Delete removes it.
+    let (a, b) = (h.output("prim", "hits"), h.input("shade", "hits"));
+    h.click(a.lerp(b, 0.5));
+    assert!(matches!(h.selected().as_slice(), [Item::Edge(_)]));
+    h.key(Key::Delete);
+    assert!(!h.graph().edges.iter().any(|e| e.to.port == "hits"));
+    undo(&mut h);
+    // Ports: by their dot, by their name.
+    let dot = h.output("prim", "hits");
+    let name = h.near("prim", "hits").center();
+    for p in [dot, name] {
+        h.menu(p);
+        assert!(matches!(h.asked(), Some(Asked::Menu(Of::Port { output: true, .. }))), "{:?}", h.asked());
+        h.press("output");
+        assert_eq!(h.graph().outputs.len(), 2);
+        undo(&mut h);
+    }
+    h.menu(dot);
+    h.press("show in the view");
+    assert!(h.graph().edges.iter().any(|e| e.observe.is_some()) || h.graph().outputs.len() > 1);
+    h.run("collapse right on");
+    undo(&mut h);
+    h.menu(dot);
+    h.press("unbind shade.hits");
+    assert!(!h.graph().edges.iter().any(|e| e.to.port == "hits"));
+    undo(&mut h);
+    let dot = h.input("shade", "hits");
+    h.menu(dot);
+    assert!(matches!(h.asked(), Some(Asked::Menu(Of::Port { output: false, .. }))), "{:?}", h.asked());
+    h.press("unbind prim.hits");
+    assert!(!h.graph().edges.iter().any(|e| e.to.port == "hits"));
+    undo(&mut h);
+}
+
+#[test]
+fn wires_are_dragged_and_the_picker_goes_by_keys() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let was = h.text();
+    // Port to port: cam's view unbound, bound again from the input.
+    h.run("unbind view cam.view");
+    h.settle();
+    let from = {
+        let v = h.find("view");
+        // The input node's dot is on its right side, at its header's middle.
+        let boxed = h.texts.iter().find(|t| t.0.starts_with("⏵ flown")).unwrap().1;
+        pos2(boxed.max.x + 10.0, v.max.y + 1.0)
+    };
+    let to = h.input("cam", "view");
+    h.drag(from, to, LEFT);
+    assert!(h.graph().edges.iter().any(|e| e.from.node == "view" && e.to.node == "cam"), "{}", h.text());
+    h.run("undo");
+    h.run("undo");
+    h.settle();
+    assert_eq!(h.text(), was);
+    // Dropped on a port that does not fit: nothing, said why beside the pointer.
+    let (carried, taken) = (h.edge_from("cam"), h.edge_from("lighting"));
+    let (a, b) = (h.output("cam", &carried.from.port), h.input(&taken.to.node, &taken.to.port));
+    h.drag(a, b, LEFT);
+    assert_eq!(h.text(), was);
+    // Dropped on empty canvas: the picker of what takes it.
+    h.drag(a, EMPTY, LEFT);
+    assert!(matches!(h.asked(), Some(Asked::Pick(Choice::Node { wire: Some(_), .. }))), "{:?}", h.asked());
+    // Escape closes it, nothing made.
+    h.key(Key::Escape);
+    assert!(h.asked().is_none());
+    assert_eq!(h.text(), was);
+    // Arrows and Enter.
+    h.drag(a, EMPTY, LEFT);
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowUp);
+    h.key(Key::Enter);
+    assert!(h.asked().is_none());
+    let made = h.graph().nodes.last().unwrap().clone();
+    assert_eq!(h.graph().nodes.len(), 6);
+    assert!(h.graph().edges.iter().any(|e| e.from.node == "cam" && e.to.node == made.id), "{}", h.text());
+    h.run("undo");
+    h.settle();
+    assert_eq!(h.text(), was);
+    // Filtered; a click picks.
+    h.menu(EMPTY);
+    h.press("add a node ⏵");
+    let stored = h.component("store");
+    h.write(&stored);
+    h.press(&stored);
+    assert_eq!(h.graph().nodes.last().unwrap().component, stored);
+    // Escape while a wire is dragged lets it go.
+    h.run("undo");
+    h.settle();
+    let a = h.output("cam", &carried.from.port);
+    h.time += 1.0;
+    h.at(a);
+    h.button(a, LEFT, true);
+    h.at(a + vec2(60.0, 60.0));
+    h.frames(2);
+    assert!(h.app.editor.drag.is_some());
+    h.key(Key::Escape);
+    assert!(h.app.editor.drag.is_none());
+    h.button(EMPTY, LEFT, false);
+    h.frames(3);
+    assert!(h.asked().is_none());
+    assert_eq!(h.text(), was);
+}
+
+#[test]
+fn copied_pasted_duplicated_and_deleted_by_keys() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let was = h.text();
+    let p = h.find("walk").center();
+    h.click(p);
+    h.frame(vec![Event::Copy]);
+    h.frames(2);
+    let text = "node walk = dda\n";
+    h.frame(vec![Event::Paste(text.into())]);
+    h.frames(6);
+    assert_eq!(h.graph().nodes.len(), 6, "{}", h.text());
+    h.ctrl(Key::Z);
+    assert_eq!(h.text(), was);
+    let p = h.find("walk").center();
+    h.click(p);
+    h.ctrl(Key::D);
+    assert_eq!(h.graph().nodes.len(), 6, "{}", h.text());
+    h.ctrl(Key::Z);
+    h.ctrl(Key::Y);
+    assert_eq!(h.graph().nodes.len(), 6);
+    h.ctrl(Key::Z);
+    assert_eq!(h.text(), was);
+    let p = h.find("walk").center();
+    h.click(p);
+    h.key(Key::Delete);
+    assert_eq!(h.graph().nodes.len(), 4);
+    h.ctrl(Key::Z);
+    assert_eq!(h.text(), was);
+}
+
+#[test]
+fn a_value_is_typed_taken_and_put_back() {
+    let mut h = Hand::new("spine.graph", &format!("zoom 1.2 node prim\n{CANVAS}"));
+    h.settle();
+    let value = |h: &Hand| {
+        // The value left of its name.
+        let name = h.find("tmax");
+        pos2(name.min.x - 40.0, name.center().y)
+    };
+    let knobs = |h: &Hand| h.graph().nodes.iter().find(|n| n.id == "prim").unwrap().knobs.clone();
+    let typed = |h: &mut Hand, text: &str| {
+        let p = value(h);
+        h.click(p);
+        h.write(text);
+    };
+    typed(&mut h, "7");
+    h.key(Key::Enter);
+    assert_eq!(knobs(&h), [("tmax".to_string(), 7.0)]);
+    typed(&mut h, "9");
+    h.key(Key::Escape);
+    assert_eq!(knobs(&h), [("tmax".to_string(), 7.0)]);
+    // A click elsewhere takes it.
+    typed(&mut h, "9");
+    h.click(EMPTY);
+    assert_eq!(knobs(&h), [("tmax".to_string(), 9.0)]);
+    // Back to its default, by the value and by its name.
+    let p = value(&h);
+    h.menu(p);
+    h.press("back to default");
+    assert!(knobs(&h).is_empty(), "{}", h.text());
+    typed(&mut h, "9");
+    h.key(Key::Enter);
+    let p = h.find("tmax").center();
+    h.menu(p);
+    h.press("back to default");
+    assert!(knobs(&h).is_empty());
+}
+
+#[test]
+fn a_tile_is_flown_by_every_key() {
+    let mut h = Hand::new("spine.graph", "wait compiled");
+    h.settle();
+    let tile = pos2(1000.0, 300.0);
+    let pose = |h: &Hand| h.app.editor.pose.unwrap();
+    let eye = pose(&h).eye;
+    h.hold(Key::W, 4);
+    assert_eq!(pose(&h).eye, eye, "no tile has the keyboard");
+    h.click(tile);
+    assert!(h.seen("flying at 12.0/s · Esc gives the keyboard back").is_some() || h.texts.iter().any(|t| t.0.starts_with("flying at")));
+    // Where it goes and turns.
+    let gone = |h: &mut Hand, key: Option<Key>, mods: Modifiers| -> ([f64; 3], f64, f64) {
+        let was = pose(h);
+        h.mods = mods;
+        match key {
+            Some(k) => h.hold(k, 5),
+            None => h.frames(5),
+        }
+        h.mods = Modifiers::NONE;
+        h.frames(2);
+        let now = pose(h);
+        let d = [0, 1, 2].map(|i| now.eye[i] - was.eye[i]);
+        (d, now.yaw - was.yaw, now.pitch - was.pitch)
+    };
+    let length = |d: [f64; 3]| d.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let (w, ..) = gone(&mut h, Some(Key::W), Modifiers::NONE);
+    let (s, ..) = gone(&mut h, Some(Key::S), Modifiers::NONE);
+    let (a, ..) = gone(&mut h, Some(Key::A), Modifiers::NONE);
+    let (d, ..) = gone(&mut h, Some(Key::D), Modifiers::NONE);
+    let (up, ..) = gone(&mut h, Some(Key::Space), Modifiers::NONE);
+    let (down, ..) = gone(&mut h, None, Modifiers::SHIFT);
+    for (one, other) in [(w, s), (a, d), (up, down)] {
+        assert!(length(one) > 0.0 && dot(one, other) < 0.0, "{one:?} {other:?}");
+    }
+    assert!(up[1] > 0.0 && down[1] < 0.0);
+    let (fast, ..) = gone(&mut h, Some(Key::W), CTRL);
+    assert!(length(fast) > 3.0 * length(w), "{fast:?} {w:?}");
+    let fastback = gone(&mut h, Some(Key::S), CTRL).0;
+    assert!(dot(fastback, w) < 0.0 && length(fastback) > 3.0 * length(w), "{fastback:?}");
+    assert!(!h.app.editor.shown().unwrap().doc.dirty());
+    let turns = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].map(|k| gone(&mut h, Some(k), Modifiers::NONE));
+    assert!(turns[0].1 * turns[1].1 < 0.0 && turns[2].2 * turns[3].2 < 0.0, "{turns:?}");
+    // Looking by dragging, the speed by the wheel.
+    let yaw = pose(&h).yaw;
+    h.drag(tile, tile + vec2(60.0, 0.0), LEFT);
+    assert_ne!(pose(&h).yaw, yaw);
+    let speed = h.app.editor.speed;
+    h.wheel(tile, 80.0);
+    assert!(h.app.editor.speed > speed);
+    // The others.
+    let view = |h: &Hand| (h.app.editor.view.large, h.app.editor.view.exact, h.app.editor.view.overlays, h.app.editor.held);
+    h.key(Key::Num1);
+    assert_eq!(view(&h).0, Some(0));
+    h.key(Key::Num1);
+    assert_eq!(view(&h).0, None);
+    h.key(Key::Tab);
+    assert_eq!(view(&h).0, Some(0));
+    h.key(Key::Escape);
+    assert_eq!(view(&h).0, None);
+    assert!(h.seen("flying at").is_some() || h.texts.iter().any(|t| t.0.starts_with("flying at")));
+    let was = view(&h);
+    [Key::Z, Key::O, Key::P].iter().for_each(|k| h.key(*k));
+    let now = view(&h);
+    assert_eq!((now.1, now.2, now.3), (!was.1, !was.2, !was.3));
+    [Key::Z, Key::O, Key::P].iter().for_each(|k| h.key(*k));
+    let started = h.app.editor.shown().unwrap().session.counts().0;
+    h.key(Key::R);
+    assert_eq!(h.app.editor.shown().unwrap().session.counts().0, started + 1);
+    h.settle();
+    h.key(Key::C);
+    assert!(h.app.editor.shown().unwrap().session.checked().is_some());
+    // Escape gives the keyboard back.
+    h.key(Key::Escape);
+    let eye = pose(&h).eye;
+    h.hold(Key::W, 4);
+    assert_eq!(pose(&h).eye, eye);
+    assert!(!h.texts.iter().any(|t| t.0.starts_with("flying at")));
+}
+
+#[test]
+fn saving_is_by_ctrl_s_unless_a_tile_has_the_keyboard() {
+    let mut h = Hand::new("spine.graph", "wait compiled");
+    h.settle();
+    let file = h.file.clone();
+    let disk = || fs::read_to_string(&file).unwrap();
+    let was = disk();
+    h.run("knob prim tmax 5");
+    h.ctrl(Key::S);
+    assert!(disk().contains("tmax=5") && !h.app.editor.shown().unwrap().doc.dirty());
+    h.run("knob prim tmax 6");
+    let eye = h.app.editor.pose.unwrap().eye;
+    h.click(pos2(1000.0, 300.0));
+    h.mods = CTRL;
+    h.hold(Key::S, 4);
+    h.mods = Modifiers::NONE;
+    h.frames(2);
+    assert!(disk().contains("tmax=5") && h.app.editor.pose.unwrap().eye != eye);
+    h.key(Key::Escape);
+    h.ctrl(Key::S);
+    assert!(disk().contains("tmax=6") && disk() != was);
+}
+
+#[test]
+fn unsaved_edits_are_asked_about() {
+    let mut h = Hand::new("spine.graph", "wait compiled");
+    h.settle();
+    let file = h.file.clone();
+    let disk = || fs::read_to_string(&file).unwrap();
+    let was = disk();
+    h.run("knob prim tmax 5");
+    // Cancelled, and by Escape: still open, unsaved.
+    let close = |h: &mut Hand| {
+        let p = h.find("✖").center();
+        h.click(p);
+        assert!(h.seen("Unsaved edits").is_some());
+    };
+    close(&mut h);
+    h.press("Cancel");
+    assert!(h.seen("Unsaved edits").is_none() && h.app.editor.graphs.len() == 1 && disk() == was);
+    close(&mut h);
+    h.key(Key::Escape);
+    assert!(h.seen("Unsaved edits").is_none() && h.app.editor.graphs.len() == 1 && disk() == was);
+    close(&mut h);
+    h.press("Save");
+    assert!(h.app.editor.graphs.is_empty() && disk().contains("tmax=5"));
+    // Discarded.
+    h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
+    h.frames(3);
+    h.settle();
+    h.run("knob prim tmax 6");
+    close(&mut h);
+    h.press("Discard");
+    assert!(h.app.editor.graphs.is_empty() && disk().contains("tmax=5"));
+    // Quitting asks the same.
+    h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
+    h.frames(3);
+    h.run("knob prim tmax 6");
+    h.app.editor.push(Command::Quit);
+    h.frames(5);
+    assert!(h.seen("Unsaved edits").is_some() && !h.app.editor.leave);
+    h.press("Cancel");
+    assert!(!h.app.editor.leave && h.seen("Unsaved edits").is_none());
+    h.app.editor.push(Command::Quit);
+    h.frames(5);
+    h.press("Discard");
+    assert!(h.app.editor.leave && disk().contains("tmax=5"));
+}
+
+#[test]
+fn tabs_go_to_docks_and_the_centre() {
+    let mut h = Hand::new("spine.graph", "wait compiled");
+    h.settle();
+    let pane = |n: &str| Pane::named(n).unwrap();
+    let to = |h: &mut Hand, n: &str, p: Pos2| {
+        let from = h.find(pane(n).label().as_str()).center();
+        h.drag(from, p, LEFT);
+        h.app.editor.docks.place(pane(n))
+    };
+    assert_eq!(to(&mut h, "inspector", pos2(3.0, 300.0)), Place::Group(Group::Left));
+    h.run("collapse left off");
+    assert_eq!(to(&mut h, "inspector", pos2(1000.0, 200.0)), Place::Group(Group::Right));
+    // Over the centre's pane: a window of its own. With none there: the centre.
+    h.run("dock graph left");
+    assert_eq!(to(&mut h, "inspector", pos2(600.0, 400.0)), Place::Centre);
+    // Back in a dock by its tab's menu.
+    let tab = h.find(pane("inspector").label().as_str()).center();
+    h.menu(tab);
+    assert!(h.texts.iter().any(|t| t.0.contains("Open in a window of its own")));
+}
+
+#[test]
+fn a_kernel_wraps_whole() {
+    let mut h = Hand::new("spine.graph", "collapse right on\nwait compiled");
+    h.size = vec2(700.0, 800.0);
+    for k in ["gpu", "second", "third", "fourth", "fifth"] {
+        h.app.editor.push(Command::parse(&format!("add-kernel {k} gpu")).unwrap());
+    }
+    h.frames(10);
+    let names: Vec<&str> = vec!["gpu", "second", "third", "fourth", "fifth"];
+    let mut rows = vec![];
+    for k in names {
+        let name = h.find(&format!("kernel {k}"));
+        // Its devices are right of its name, on its line.
+        let devices = h.texts.iter().filter(|t| t.0 == "= gpu" && t.1.min.x > name.max.x && (t.1.center().y - name.center().y).abs() < 6.0);
+        assert!(devices.count() > 0, "{k}");
+        rows.push(name.center().y.round() as i32);
+    }
+    rows.dedup();
+    assert!(rows.len() > 1, "{rows:?}");
+}
