@@ -15,6 +15,7 @@ use crate::{
     boundary::{Checked, percent},
     command::{Command, Which},
     editor::Editor,
+    said::{Kind, Said},
     session::State,
     values::{self, Column, Legend, Look, Shown},
 };
@@ -367,8 +368,8 @@ impl Ui {
             let words = s.path.with_extension("words");
             let of = s.output.extent.map_or(String::new(), |[w, h]| format!(" ({w} x {h})"));
             match mr_parts::sink::deliver(&s.output, &Sink::File(words.clone()), None) {
-                Ok(_) => editor.say(graph, format!("saved {}{of}", words.display())),
-                Err(e) => editor.say(graph, e),
+                Ok(_) => editor.note(graph, Said::new(Kind::File, "", format!("saved {}{of}", words.display()))),
+                Err(e) => editor.note(graph, Said::new(Kind::File, "", e)),
             }
             let wanted = Wanted { rect, path: s.path.clone() };
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(wanted)));
@@ -391,7 +392,7 @@ impl Ui {
             None if s.since.elapsed() > PATIENCE => format!("{}: the window gave no picture", s.path.display()),
             None => return,
         };
-        editor.say(graph, done);
+        editor.note(graph, Said::new(Kind::File, "", done));
         self.saving = None;
     }
 }

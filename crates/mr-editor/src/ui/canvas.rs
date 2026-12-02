@@ -3,7 +3,7 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
 use mr_core::{EdgeHow, graph::End};
 
-use super::{ORANGE, RED, colour, dot, keys, knobs, lines};
+use super::{ORANGE, RED, colour, dot, keys, knobs, library, lines};
 use crate::{
     boundary,
     choose::Choice,
@@ -431,6 +431,11 @@ impl Canvas {
             all.filter(|d| d.0 < 6.0).min_by(|a, b| a.0.total_cmp(&b.0)).map(|d| d.1)
         });
         self.background(ui, &back, &frame, scene, near, &boxes, done);
+        if let Some(c) = back.dnd_release_payload::<library::Dragged>()
+            && let Some(p) = ui.input(|i| i.pointer.latest_pos())
+        {
+            done.0.push(Command::AddAt { component: c.0.clone(), at: frame.world(p).into() });
+        }
         self.asked = drawn.menu.and_then(|of| match of {
             Of::Background(at) => Some(frame.screen(*at)),
             Of::Item(item) => {

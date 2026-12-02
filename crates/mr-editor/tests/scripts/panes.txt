@@ -1,0 +1,73 @@
+# The Status, Library and Log panes: a CPU and a GPU graph while building and after, a component,
+# an edge type and an API open, the log after a refused knob and a failure.
+window 1700 1000
+dock status centre
+dock graph left
+dock-size left 0.2
+dock-size right 0.3
+open graphs/spine.graph
+option swap_checks 2
+want 30
+wait compiled
+wait 2
+shot target/editor/k-status-cpu-building.png
+wait 12 s
+check now
+wait 4 s
+shot target/editor/k-status-cpu.png
+section status/frames off
+section status/judged off
+section status/counts off
+section status/edges on
+wait 0.5 s
+shot target/editor/k-status-cpu-rest.png
+discard
+section status/frames on
+section status/judged on
+section status/counts on
+section status/edges off
+want -
+open graphs/spine-gpu.graph
+option swap_checks 2
+wait compiled
+wait 2
+shot target/editor/k-status-gpu-building.png
+wait 12 s
+shot target/editor/k-status-gpu.png
+dock graph centre
+dock status right-lower
+dock-size left 0.28
+dock-size right 0.45
+split 0.3
+wait 1 s
+shot target/editor/k-status-docked.png
+show library
+collapse bottom on
+filter dense_grid
+section library/component dense_grid on
+wait 1 s
+shot target/editor/k-library-component.png
+section library/components off
+filter
+section library/edge type Arc<dyn VoxelVolume> on
+wait 1 s
+section library/API wgsl on
+section library/world random on
+wait 2 s
+shot target/editor/k-library-others.png
+knob prim nothing 1
+wait compiled
+undo
+wait compiled
+open graphs/columns.graph
+wait compiled
+wait 1 s
+fly 0 0 0 0 -0.3
+wait 2 s
+collapse left on
+dock-size bottom 0.4
+show log
+pick node n of nothing
+wait 1 s
+shot target/editor/k-log.png
+quit

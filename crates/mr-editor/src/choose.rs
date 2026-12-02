@@ -118,7 +118,7 @@ fn port<'a>(list: &'a [PortAbout], ty: Option<&String>) -> Option<&'a PortAbout>
 }
 
 /// Every component by node type, with why one does not fit.
-fn components(library: &Described, now: Option<&str>, no: &dyn Fn(&About) -> Option<String>) -> Vec<Group> {
+pub fn components(library: &Described, now: Option<&str>, no: &dyn Fn(&About) -> Option<String>) -> Vec<Group> {
     let mut out: Vec<Group> = vec![];
     for (name, about) in library.components() {
         let (ty, doc) = about.node_type.unwrap_or(("no node type declared", ""));

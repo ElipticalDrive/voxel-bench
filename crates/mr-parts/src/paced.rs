@@ -24,7 +24,8 @@ pub struct Live {
     pacer: Pacer,
     origin: Instant,
     taken: Instant,
-    judged: Option<Judgement>,
+    /// The last judgement of each circumstance, the newest last.
+    judged: Vec<Judgement>,
 }
 
 impl Live {
@@ -35,7 +36,7 @@ impl Live {
     pub fn new(graph: &str, size: Option<[u32; 2]>, cap: Option<f64>, want: Option<f64>) -> Result<Live, String> {
         let circumstance = Circumstance { graph: graph.into(), size: said(size), name: "flown".into() };
         let now = Instant::now();
-        Ok(Live { pacer: Pacer::new(cap, want.or(cap), circumstance)?, origin: now, taken: now, judged: None })
+        Ok(Live { pacer: Pacer::new(cap, want.or(cap), circumstance)?, origin: now, taken: now, judged: vec![] })
     }
 
     fn now(&self) -> f64 {
@@ -73,7 +74,7 @@ impl Live {
     /// not recorded.
     pub fn set(&mut self, cap: Option<f64>, want: Option<f64>) {
         self.pacer.set(cap, want.or(cap)).expect("rates accepted before");
-        self.judged = None;
+        self.judged.clear();
     }
 
     /// Starts over under the same cap.
@@ -82,15 +83,23 @@ impl Live {
         self.pacer.set(cap, want).expect("rates accepted before");
     }
 
-    /// The cap and the last stretch's judgement, for a title (judged anew once a stretch is
-    /// over).
-    pub fn said(&mut self) -> String {
+    /// The last judgement of each circumstance since the rates were set, the newest last
+    /// (judged anew once a stretch is over); none without a rate.
+    pub fn judged(&mut self) -> &[Judgement] {
         if self.taken.elapsed().as_secs_f64() >= Self::STRETCH {
             self.taken = Instant::now();
-            self.judged = self.pacer.take().pop().or(self.judged.take());
+            for j in self.pacer.take() {
+                self.judged.retain(|k| k.circumstance != j.circumstance);
+                self.judged.push(j);
+            }
         }
+        &self.judged
+    }
+
+    /// The cap and the last stretch's judgement, for a title.
+    pub fn said(&mut self) -> String {
         let cap = self.pacer.cap().map_or("no cap".into(), |c| format!("cap {c} fps"));
-        match &self.judged {
+        match self.judged().last() {
             Some(j) => format!(" | {cap} | {}", j.short()),
             None => format!(" | {cap}"),
         }

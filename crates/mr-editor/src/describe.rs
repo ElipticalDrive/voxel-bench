@@ -5,7 +5,7 @@ use std::{
 };
 
 use mr_core::{
-    Component, Feature, Graph, KnobDecl, Library, Meaning, Need, Number, Port, Stored,
+    Component, Feature, Graph, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, MakeNodeType,
     graph::{EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
 };
@@ -56,6 +56,60 @@ pub struct About {
     pub apis: Vec<&'static str>,
 }
 
+/// A node type, as its part declares it.
+#[derive(Clone)]
+pub struct NodeTypeAbout {
+    pub name: &'static str,
+    pub doc: &'static str,
+    /// The edge types its nodes take and give.
+    pub takes: Vec<String>,
+    pub gives: Vec<String>,
+    /// The form of the metadata each states.
+    pub form: &'static [MetaField],
+}
+
+/// An edge type seen on ports.
+#[derive(Clone, Debug)]
+pub struct EdgeTypeAbout {
+    pub name: String,
+    /// The words of an element's stored form; `None`: an open value.
+    pub words: Option<usize>,
+    pub fields: Vec<&'static str>,
+    /// Its optional functions, and what there is of each where its provider has not its own.
+    pub functions: Vec<String>,
+    /// The parts given on demand: name and doc.
+    pub parts: Vec<(&'static str, &'static str)>,
+    /// The ports carrying it, `component.port`, those that give it apart from those that take it.
+    pub given: Vec<String>,
+    pub taken: Vec<String>,
+}
+
+impl EdgeTypeAbout {
+    /// What it is, in a line.
+    pub fn said(&self) -> String {
+        let mut out = vec![match self.words {
+            Some(1) => "stored, 1 word an element".to_string(),
+            Some(n) => format!("stored, {n} words an element"),
+            None => "open: functions, not stored".into(),
+        }];
+        if !self.fields.is_empty() {
+            out.push(format!("fields {}", self.fields.join(", ")));
+        }
+        if !self.parts.is_empty() {
+            out.push(format!("parts {}", self.parts.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")));
+        }
+        out.join("; ")
+    }
+}
+
+/// An API: what it states of itself, and the device slots it reaches here.
+#[derive(Clone, Debug)]
+pub struct ApiAbout {
+    pub name: &'static str,
+    pub facts: Vec<String>,
+    pub slots: Vec<(&'static str, bool)>,
+}
+
 /// A device slot of this host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
@@ -94,6 +148,8 @@ pub struct WorldAbout {
     pub settings: &'static [(&'static str, f64, &'static str)],
     /// The types it feeds.
     types: Vec<TypeId>,
+    /// Their names.
+    pub feeds: Vec<String>,
 }
 
 /// Where a reason or a failure belongs.
@@ -112,6 +168,9 @@ pub struct Described {
     pub apis: Vec<&'static str>,
     pub devices: Vec<Device>,
     pub worlds: Vec<WorldAbout>,
+    pub node_types: Vec<NodeTypeAbout>,
+    pub edge_types: Vec<EdgeTypeAbout>,
+    pub api_facts: Vec<ApiAbout>,
     pub features: BTreeMap<&'static str, Feature>,
     viewpoints: Vec<Viewpoint>,
     dimensions: Vec<Dimensions>,
@@ -183,6 +242,62 @@ fn port(p: &Port, name: String) -> PortAbout {
     PortAbout { name: p.name.into(), ty: Some(name), need: p.need, asynchronous: p.asynchronous, stored: p.stored.is_some(), declared: true, notes }
 }
 
+/// The types ports of `lib` carry, by name.
+fn edge_types(lib: &Library, names: &HashMap<TypeId, String>) -> Vec<EdgeTypeAbout> {
+    let mut out: BTreeMap<String, EdgeTypeAbout> = BTreeMap::new();
+    for (component, make) in &lib.components {
+        let c = make();
+        for (p, gives) in c.inputs.iter().map(|p| (p, false)).chain(c.outputs.iter().map(|p| (p, true))) {
+            let name = names[&p.ty].clone();
+            let t = out.entry(name.clone()).or_insert_with(|| EdgeTypeAbout {
+                name,
+                words: p.stored.map(|s| s.words),
+                fields: p.stored.map_or(vec![], |s| s.fields.iter().map(|f| f.name).collect()),
+                functions: p.type_fns.iter().map(function).collect(),
+                parts: p.parts.map_or(vec![], |p| p.parts.iter().map(|p| (p.name, p.doc)).collect()),
+                given: vec![],
+                taken: vec![],
+            });
+            let ports = if gives { &mut t.given } else { &mut t.taken };
+            ports.push(format!("{component}.{}", p.name));
+        }
+    }
+    out.into_values().collect()
+}
+
+/// An optional function, and what there is of it without a provider's own.
+fn function(f: &TypeFn) -> String {
+    let apis = |list: &[(&str, &str)]| list.iter().map(|l| l.0).collect::<Vec<_>>().join(", ");
+    let mut out = f.name.to_string();
+    if !f.default.is_empty() {
+        out += &format!("; default in {}", apis(f.default));
+    }
+    if !f.adapter.is_empty() {
+        out += &format!("; adapter in {}", apis(f.adapter));
+    }
+    out
+}
+
+/// What an API states of itself.
+fn api(name: &'static str, decl: &ApiDecl) -> ApiAbout {
+    let ApiFacts { native, allocates, fuses, ties, repeats } = decl.facts;
+    let either = |is, yes: &str, no: &str| if is { yes.to_string() } else { no.to_string() };
+    let mut facts = vec![
+        either(native, "native: runs components' own Rust code on values of the process", "runs code as text, on words in buffers of its device"),
+        either(allocates, "its code allocates while it runs", "its code does not allocate while it runs: items go into room given"),
+        either(fuses, "fuses: computes a value read at its own index in place", "does not fuse"),
+    ];
+    facts.extend(ties.iter().map(|t| format!("ties of {:?} scatters: {} {}", t.combine, t.case, t.mode)));
+    if !repeats.is_empty() {
+        facts.push(format!("runs functions scattering by {} several times per call", repeats.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(", ")));
+    }
+    facts.push(match decl.cache {
+        Cache::None(why) => format!("keeps no builds on disk: {why}"),
+        Cache::Kept { .. } => "keeps builds on disk".into(),
+    });
+    ApiAbout { name, facts, slots: (decl.reaches)().iter().map(|r| (r.device, r.host)).collect() }
+}
+
 impl Described {
     pub fn new(lib: &Library) -> Described {
         let types = input::stored_types(lib);
@@ -201,10 +316,23 @@ impl Described {
                 apis,
             }
         };
-        let world = |(name, w): (_, mr_parts::World)| WorldAbout { name, doc: w.doc, settings: w.settings, types: w.feeds.iter().map(|f| f.0).collect() };
+        let components = lib.components.iter().map(|(n, make)| (*n, about(make()))).collect();
+        let named = |ty: TypeId, else_: &str| names.get(&ty).cloned().unwrap_or_else(|| else_.into());
+        let world = |(name, w): (_, mr_parts::World)| {
+            let types: Vec<TypeId> = w.feeds.iter().map(|f| f.0).collect();
+            WorldAbout { name, doc: w.doc, settings: w.settings, feeds: types.iter().map(|t| named(*t, "a type no port carries")).collect(), types }
+        };
+        let node_type = |(name, make): &(&'static str, MakeNodeType)| {
+            let t = make();
+            let all = |ends: &[EdgeOf]| ends.iter().map(|e| named(e.ty, e.ty_name)).collect();
+            NodeTypeAbout { name, doc: t.doc, takes: all(&t.inputs), gives: all(&t.outputs), form: t.form }
+        };
         let observers = mr_parts::observers();
         Described {
-            components: lib.components.iter().map(|(n, make)| (*n, about(make()))).collect(),
+            components,
+            node_types: lib.types.iter().map(node_type).collect(),
+            edge_types: edge_types(lib, &names),
+            api_facts: lib.apis.iter().map(|(n, d)| api(n, d)).collect(),
             shown: types.iter().filter(|(_, p)| observers.iter().any(|o| o.ty == p.ty)).map(|t| t.0.clone()).collect(),
             values: values(lib),
             types,

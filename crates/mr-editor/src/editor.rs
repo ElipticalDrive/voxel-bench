@@ -1,7 +1,8 @@
 //! The editor without its UI: the open graphs, what drives them, and every command made.
 use std::{
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use mr_core::{graph::End, requested::Grid};
@@ -9,13 +10,16 @@ use mr_parts::{flown::Pose, sink::Sink};
 
 use crate::{
     boundary::{self, Around, Change, Outside},
-    choose::{self, Offer},
+    catalogue::Scores,
+    choose::{self, Choice, Offer},
     command::{Ask, Asked, Camera, Command, Queue, Which},
     describe::Described,
     doc::{Document, Edit, Item, Layout},
     docks::Docks,
     gesture::{self, Drag},
+    kept::{self, Disk, Names},
     prefs::{Scales, Was},
+    said::{Kind, Said},
     session::{Drive, Launch, Leaving, Session, State},
     ui::panes::Pane,
 };
@@ -24,6 +28,8 @@ use crate::{
 const RECENT: usize = 12;
 /// The log's lines kept.
 const LOG: usize = 2000;
+/// What APIs keep on disk is looked at this often while it is shown.
+const LOOKED: Duration = Duration::from_secs(3);
 
 /// One graph open.
 pub struct Open {
@@ -71,6 +77,9 @@ pub struct Line {
     pub at: f64,
     /// The graph it is of, if one.
     pub graph: String,
+    pub kind: Kind,
+    /// Where in the graph; empty: nowhere.
+    pub place: String,
     pub text: String,
 }
 
@@ -93,6 +102,13 @@ pub struct View {
     pub pointed: Option<(usize, [u32; 2])>,
     /// The tile to be saved once it is drawn: graph, output, file.
     pub to_save: Option<(u64, String, PathBuf)>,
+}
+
+/// What is shown that is asked of the APIs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Wanted {
+    pub disk: bool,
+    pub names: bool,
 }
 
 pub struct Editor {
@@ -122,6 +138,20 @@ pub struct Editor {
     /// What the editor has to say at its start.
     pub notice: Option<String>,
     pub log: Vec<Line>,
+    /// The kinds of lines the log does not show.
+    pub hidden: BTreeSet<Kind>,
+    /// The groups of panes opened or folded, by their keys.
+    pub sections: BTreeMap<String, bool>,
+    /// What the library's entries shown are to have.
+    pub filter: String,
+    /// The scores recorded of components.
+    pub scores: Scores,
+    /// What APIs keep on disk and what their devices are called, and whether either is shown.
+    pub disk: kept::Asked<Disk>,
+    pub names: kept::Asked<Names>,
+    pub wanted: Wanted,
+    /// What a removal of kept builds says, to come.
+    cleared: kept::Asked<Vec<String>>,
     /// The last thing said of a command that was refused.
     pub refused: Option<String>,
     /// Files opened last, newest first.
@@ -163,6 +193,14 @@ impl Default for Editor {
             preferences: false,
             notice: None,
             log: vec![],
+            hidden: BTreeSet::new(),
+            sections: BTreeMap::new(),
+            filter: String::new(),
+            scores: Scores::load(),
+            disk: kept::Asked::default(),
+            names: kept::Asked::default(),
+            wanted: Wanted::default(),
+            cleared: kept::Asked::default(),
             refused: None,
             recent: vec![],
             queue: Queue::default(),
@@ -197,10 +235,42 @@ impl Editor {
 
     /// Adds a line to the log.
     pub fn say(&mut self, graph: &str, text: impl Into<String>) {
+        self.note(graph, Said::new(Kind::Other, "", text));
+    }
+
+    /// Adds what was said of `graph` to the log.
+    pub fn note(&mut self, graph: &str, said: Said) {
         if self.log.len() >= LOG {
             self.log.drain(..LOG / 4);
         }
-        self.log.push(Line { at: self.started.elapsed().as_secs_f64(), graph: graph.into(), text: text.into() });
+        self.log.push(Line { at: self.started.elapsed().as_secs_f64(), graph: graph.into(), kind: said.kind, place: said.at, text: said.text });
+    }
+
+    /// The log's lines of the kinds shown.
+    pub fn lines(&self) -> impl Iterator<Item = &Line> {
+        self.log.iter().filter(|l| !self.hidden.contains(&l.kind))
+    }
+
+    /// Whether the group `key` of a pane is open; `open`: where nothing is remembered of it.
+    pub fn section(&self, key: &str, open: bool) -> bool {
+        self.sections.get(key).copied().unwrap_or(open)
+    }
+
+    /// Asks the APIs for what is shown of them, and takes what they answered.
+    fn look(&mut self) {
+        let Wanted { disk, names } = std::mem::take(&mut self.wanted);
+        if disk {
+            self.disk.ask(Some(LOOKED), &self.leaving, || Disk::of(&mr_parts::library()));
+        }
+        if names {
+            self.names.ask(None, &self.leaving, || kept::names(&mr_parts::library()));
+        }
+        self.disk.take();
+        self.names.take();
+        if let Some(lines) = self.cleared.once() {
+            self.disk.stale();
+            lines.into_iter().for_each(|l| self.note("", Said::new(Kind::Build, "", l)));
+        }
     }
 
     /// The graph shown.
@@ -245,7 +315,7 @@ impl Editor {
         for c in commands {
             if let Err(e) = self.make(c) {
                 let graph = self.shown().map_or(String::new(), |o| o.name(&self.graphs));
-                self.say(&graph, e.clone());
+                self.note(&graph, Said::new(Kind::Command, "", e.clone()));
                 refused.push(e.clone());
                 self.refused = Some(e);
             }
@@ -266,8 +336,9 @@ impl Editor {
             said.extend(lines.into_iter().map(|l| (name.clone(), l)));
         }
         for (name, line) in said {
-            self.say(&name, line);
+            self.note(&name, line);
         }
+        self.look();
         refused
     }
 
@@ -432,14 +503,14 @@ impl Editor {
                 doc.save()?;
                 let path = doc.path.clone().expect("saved");
                 let name = doc.name();
-                self.say(&name, format!("saved {}", path.display()));
+                self.note(&name, Said::new(Kind::File, "", format!("saved {}", path.display())));
             }
             Command::SaveAs(path) => {
                 let doc = &mut self.get(&Which::Shown)?.doc;
                 doc.save_as(&path)?;
                 let name = doc.name();
                 self.remember(Path::new(&path));
-                self.say(&name, format!("saved {path}"));
+                self.note(&name, Said::new(Kind::File, "", format!("saved {path}")));
             }
             Command::Close(which) => {
                 let at = self.find(&which)?;
@@ -462,7 +533,7 @@ impl Editor {
                 let at = self.find(&which)?;
                 self.graphs[at].session.restart(&drive);
                 let name = self.graphs[at].name(&self.graphs);
-                self.say(&name, "restarting");
+                self.note(&name, Said::new(Kind::Restart, "", "restarting"));
             }
             Command::Around(which, change) => {
                 let at = self.find(&which)?;
@@ -473,7 +544,7 @@ impl Editor {
                 let name = self.graphs[at].name(&self.graphs);
                 let open = &mut self.graphs[at];
                 let said = open.session.write_one(&open.around, &output)?;
-                self.say(&name, said);
+                self.note(&name, said);
             }
             Command::CheckNow(which) => {
                 let at = self.find(&which)?;
@@ -565,6 +636,39 @@ impl Editor {
             Command::Duplicate => {
                 let part = self.selection()?;
                 self.paste(&part, None)?;
+            }
+            Command::PickIn(which, item) => {
+                let at = self.find(&which)?;
+                let open = &mut self.graphs[at];
+                if !item.is_in(open.doc.graph()) {
+                    return Err(format!("the graph has no {item:?}"));
+                }
+                open.selected = vec![item];
+                let id = open.id;
+                self.make(Command::Select(Which::Id(id)))?;
+            }
+            Command::Section(key, open) => drop(self.sections.insert(key, open)),
+            Command::Filter(words) => self.filter = words,
+            Command::LogKind(kind, on) => {
+                match on {
+                    true => self.hidden.remove(&kind),
+                    false => self.hidden.insert(kind),
+                };
+            }
+            Command::CopyLog => {
+                let line = |l: &Line| [format!("{:.2}", l.at), l.graph.clone(), l.kind.name().into(), l.text.clone()].join("\t");
+                self.to_clipboard = Some(self.lines().map(line).collect::<Vec<_>>().join("\n"));
+            }
+            Command::ClearBuilds => {
+                self.cleared.stale();
+                self.cleared.ask(None, &self.leaving, || kept::clear(&mr_parts::library()));
+            }
+            Command::AddAt { component, at } => {
+                self.get(&Which::Shown)?;
+                let picked = choose::pick(&self.offer(""), &Choice::Node { at, wire: None }, &component)?;
+                for c in picked.commands {
+                    self.make(c)?;
+                }
             }
             Command::Cap(fps) => self.cap = rate(fps)?,
             Command::Want(fps) => self.want = rate(fps)?,

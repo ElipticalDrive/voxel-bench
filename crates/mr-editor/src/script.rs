@@ -35,10 +35,17 @@
 //! pick input i
 //! pick output o
 //! pick -
+//! pick node n of some
 //! delete
 //! move node n 120 -40
 //! fold node n on
 //! tidy
+//! add-at some_component 120 -40
+//! section status/builds off
+//! filter some words
+//! log-kind compiled off
+//! copy-log
+//! clear-builds
 //! zoom 1.5
 //! zoom 2 node n
 //! look 300 120 1
@@ -175,7 +182,14 @@
 //! out anew. `zoom` shows an item (or the graph) in the canvas's middle, `look X Y ZOOM` a
 //! point, `fit` the whole graph until the next. A node's knob is set by `knob`. `describe` and `replace` take the rest of the line, `\n` ending lines in it.
 //!
-//! The panes are graph, view, inspector, keys, text and log; their places the groups of tabs
+//! `pick ... of GRAPH` shows that graph, the item selected; `add-at` adds a node at a place, as a
+//! component dragged onto the canvas. `section KEY on|off` opens or folds a group of the status
+//! (`status/graph NAME`, `status/builds`) or the library (`library/type NAME`,
+//! `library/component NAME`, `library/edge types`); `filter` says the words the library's entries
+//! shown have, `log-kind` whether the log shows lines of a kind, `copy-log` copies the lines
+//! shown; `clear-builds` removes every build kept on disk.
+//!
+//! The panes are graph, view, inspector, keys, status, library, text and log; their places the groups of tabs
 //! left, right, right-lower and bottom, the centre and a window. `show` brings a pane in front
 //! and opens its dock (`front`: its tab alone); `dock` takes it to a place, `collapse` makes a
 //! dock a strip, `dock-size` gives it a share of the window, `split` the upper right tabs theirs

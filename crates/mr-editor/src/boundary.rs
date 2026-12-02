@@ -694,8 +694,9 @@ pub fn pose(graph: &Graph, lib: &Library) -> Option<Pose> {
 pub enum Checked {
     /// Being compared.
     Asked,
-    /// Per output how many elements are equal, of how many; the whole in words.
-    Done { outputs: Vec<(String, usize, usize)>, said: String },
+    /// Per output how many elements are equal, of how many, and the kinds of the others; the
+    /// whole in words.
+    Done { outputs: Vec<(String, usize, usize)>, kinds: Vec<(String, Vec<mr_core::check::Kind>)>, said: String },
     /// Why it was not.
     Not(String),
 }
@@ -761,7 +762,8 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
             return Err(format!("the reference failed: {f}"));
         }
         let outputs = check.compared.iter().map(|c| (c.output.clone(), c.equal, c.total)).collect();
-        Ok(Some(Checked::Done { outputs, said: format!("checked against {path}: {}", check.said()) }))
+        let kinds = check.compared.iter().map(|c| (c.output.clone(), c.kinds.clone())).collect();
+        Ok(Some(Checked::Done { outputs, kinds, said: format!("checked against {path}: {}", check.said()) }))
     };
     checked().unwrap_or_else(|why| Some(Checked::Not(why)))
 }

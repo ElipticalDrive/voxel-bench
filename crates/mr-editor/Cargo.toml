@@ -12,4 +12,5 @@ mr-core.workspace = true
 mr-parts.workspace = true
 eframe.workspace = true
 egui.workspace = true
+egui_plot.workspace = true
 png.workspace = true

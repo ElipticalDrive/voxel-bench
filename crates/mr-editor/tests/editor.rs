@@ -23,6 +23,7 @@ use mr_editor::{
     editor::Asking,
     layout::Way,
     prefs::{self, Kept, Scales, Was},
+    said::Said,
     scene::{Node, Scene, Shown},
     script::{self, Script, Step},
     session::{Drive, Leaving, Session, State},
@@ -189,7 +190,7 @@ fn a_document_keeps_its_leading_comment_when_saved() {
 }
 
 /// Ticks `s` until `done`.
-fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session) -> bool) -> Vec<String> {
+fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session) -> bool) -> Vec<Said> {
     let t = Instant::now();
     let mut said = vec![];
     while !done(s) {
@@ -1070,7 +1071,7 @@ fn every_pane_goes_everywhere_and_is_in_one_place() {
     // Read: what is not known left out, what is said twice or not at all where it is or starts.
     let d = Docks::parse("tabs left text gone text\nfront left text\ncentre view\nwindow view left\ncollapsed bottom\n").unwrap();
     sound(&d);
-    assert_eq!((d.centre, d.tabs(Group::Left).panes.len(), d.collapsed(Side::Bottom)), (Some(Pane::VIEW), 1, true));
+    assert_eq!((d.centre, d.tabs(Group::Left).panes.len(), d.collapsed(Side::Bottom)), (Some(Pane::VIEW), 2, true));
     assert!(["nonsense", "tabs nowhere text", "size left wide", "size left NaN"].iter().all(|t| Docks::parse(t).is_err()));
 }
 
@@ -1253,7 +1254,7 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
         assert!(!g.by.is_empty() && !g.doc.is_empty() && !g.names().is_empty());
     }
     // A strip rested on shows its dock until the pointer leaves.
-    let shows = |texts: &[(String, egui::Rect)]| texts.iter().any(|t| t.0 == "No graph is open." && t.1.max.x < 400.0);
+    let shows = |texts: &[(String, egui::Rect)]| texts.iter().any(|t| t.0.starts_with("components (") && t.1.max.x < 400.0);
     assert!(!shows(&texts));
     frame(&mut app, vec![egui::Event::PointerMoved(egui::pos2(3.0, 300.0))]);
     let texts = (0..8).map(|_| frame(&mut app, vec![])).last().unwrap();

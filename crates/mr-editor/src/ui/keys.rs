@@ -19,10 +19,11 @@ pub enum On {
     Rows,
     Picker,
     Text,
+    Lists,
 }
 
 impl On {
-    const ALL: [(On, &'static str); 7] = [
+    const ALL: [(On, &'static str); 8] = [
         (On::Window, "everywhere"),
         (On::Panes, "panes"),
         (On::Canvas, "the graph's canvas"),
@@ -30,6 +31,7 @@ impl On {
         (On::Rows, "values and names typed"),
         (On::Picker, "a picker"),
         (On::Text, "the graph's text"),
+        (On::Lists, "the status, the library, the log"),
     ];
 }
 
@@ -143,6 +145,9 @@ gestures! {
     PAGE_UP: Picker [By::Key(NONE, Key::PageUp)] "a page back";
     CHOOSE: Picker [By::Key(NONE, Key::Enter), By::Click(NONE, LEFT)] "pick the entry";
     CLOSE: Picker [By::Key(NONE, Key::Escape)] "close it";
+
+    GO_TO: Lists [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it on the canvas";
+    ADD: Lists [By::Drag(NONE, LEFT)] "a component of the library: onto the canvas, a node of it there";
 
     APPLY: Text [By::Key(COMMAND, Key::Enter)] "the graph as the text says, as one edit";
 }

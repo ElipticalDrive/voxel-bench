@@ -9,6 +9,7 @@ use crate::{
     doc::{Edit, EdgeId, Item, Timing},
     docks::{Place, Side},
     gesture::{Drag, Held, Loose},
+    said::Kind,
     ui::panes::Pane,
 };
 
@@ -135,6 +136,20 @@ pub enum Command {
     Overlays(bool),
     /// Selects items of the shown graph, alone or beside what is selected.
     Pick { items: Vec<Item>, add: bool },
+    /// Shows a graph, an item of it selected.
+    PickIn(Which, Item),
+    /// A group of a pane, by its key, opened or folded.
+    Section(String, bool),
+    /// The words the library's entries shown have.
+    Filter(String),
+    /// The log's lines of a kind shown or not.
+    LogKind(Kind, bool),
+    /// The log's lines shown, to the clipboard.
+    CopyLog,
+    /// Removes every build the APIs keep on disk.
+    ClearBuilds,
+    /// Adds a node of a component at a place of the canvas.
+    AddAt { component: String, at: [f32; 2] },
     /// Removes what is selected, as one edit.
     Delete,
     /// Puts a node of the canvas at a place of its own.
@@ -455,8 +470,22 @@ impl Command {
             ["preferences", w] => Command::Preferences(on_off(w)?),
             ["heard"] => Command::Heard,
             ["pick", "-"] => Command::Pick { items: vec![], add: false },
+            ["pick", w @ ..] if w.iter().skip(2).any(|w| *w == "of") => {
+                let (picked, graph) = rest.split_once(" of ").ok_or("no graph is named after `of`")?;
+                Command::PickIn(Which::Named(graph.trim().into()), item(&picked.split_whitespace().collect::<Vec<_>>())?)
+            }
             ["pick", w @ ..] => Command::Pick { items: vec![item(w)?], add: false },
             ["pick-also", w @ ..] => Command::Pick { items: vec![item(w)?], add: true },
+            ["section", w] if on_off(w).is_ok() => return Err("a section's key is needed".into()),
+            ["section", .., on] => Command::Section(rest.strip_suffix(on).unwrap_or(rest).trim().into(), on_off(on)?),
+            ["filter", ..] => Command::Filter(rest.into()),
+            ["log-kind", k, on] => {
+                let all = || Kind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>().join(", ");
+                Command::LogKind(Kind::named(k).ok_or_else(|| format!("no kind `{k}` (there are: {})", all()))?, on_off(on)?)
+            }
+            ["copy-log"] => Command::CopyLog,
+            ["clear-builds"] => Command::ClearBuilds,
+            ["add-at", c, x, y] => Command::AddAt { component: c.to_string(), at: place(x, y)? },
             ["delete"] => Command::Delete,
             ["move", w @ .., x, y] => Command::Move { item: item(w)?, to: [given(x)? as f32, given(y)? as f32] },
             ["fold", w @ .., on] => Command::Fold { item: item(w)?, on: on_off(on)? },

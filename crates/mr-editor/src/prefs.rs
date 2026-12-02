@@ -1,5 +1,5 @@
 //! What is kept between sessions, in the user's configuration directory (`multirenderer/`, or
-//! the one [`CONFIG`] names): the scales, the panes' places, the files opened last, the open
+//! the one [`CONFIG`] names): the scales, the panes' places and groups folded, the files opened last, the open
 //! graphs with how they are arranged and flown, and a draft of every graph with unsaved edits;
 //! by eframe, the window's place and how far panes are scrolled.
 //!
@@ -10,7 +10,7 @@
 //! one whose lock is free is of an editor that ended without closing, and its drafts are
 //! opened by the next that starts.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
     fs::{self, File},
     io::ErrorKind,
@@ -26,6 +26,7 @@ use crate::{
     doc::{Item, Layout},
     docks::Docks,
     editor::{Editor, Open, same_file},
+    said::{Kind, Said},
 };
 
 /// The variable naming the directory all of it is in.
@@ -34,6 +35,7 @@ pub const CONFIG: &str = "MR_EDITOR_CONFIG";
 const SCALES: &str = "scales";
 const DOCKS: &str = "docks";
 const RECENT: &str = "recent";
+const SECTIONS: &str = "sections";
 const SESSION: &str = "session";
 const DRAFTS: &str = "drafts";
 const LOCK: &str = "lock";
@@ -95,6 +97,19 @@ impl Scales {
         }
         Ok(s)
     }
+}
+
+/// The panes' groups opened (`on KEY`) and folded (`off KEY`), a line each.
+pub fn sections(all: &BTreeMap<String, bool>) -> String {
+    all.iter().map(|(key, open)| format!("{} {key}\n", if *open { "on" } else { "off" })).collect()
+}
+
+pub fn read_sections(text: &str) -> Result<BTreeMap<String, bool>, String> {
+    let line = |l: &str| {
+        let (on, key) = l.split_once(' ').ok_or(format!("`{l}` names no group"))?;
+        Ok((key.to_string(), command::on_off(on)?))
+    };
+    text.lines().filter(|l| !l.trim().is_empty()).map(line).collect()
 }
 
 /// A graph that was open.
@@ -291,7 +306,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return None,
             text => text.map_err(|e| e.to_string()),
         };
-        text.and_then(|t| parse(&t)).inspect_err(|e| editor.say("", format!("{}: {e}; ignored", path.display()))).ok()
+        text.and_then(|t| parse(&t)).inspect_err(|e| editor.note("", Said::new(Kind::File, "", format!("{}: {e}; ignored", path.display())))).ok()
     }
 
     /// What editors that ended without closing left.
@@ -309,7 +324,7 @@ impl Store {
                 let read = fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| Was::parse_draft(&t));
                 match read {
                     Ok(was) => drafts.push((f, was)),
-                    Err(e) => editor.say("", format!("{}: {e}; ignored", f.display())),
+                    Err(e) => editor.note("", Said::new(Kind::File, "", format!("{}: {e}; ignored", f.display()))),
                 }
             }
             dirs.push((dir.path(), lock));
@@ -328,6 +343,9 @@ impl Store {
         }
         if let Some(r) = self.read(editor, RECENT, |t| Ok(t.lines().map(PathBuf::from).collect())) {
             editor.recent = r;
+        }
+        if let Some(s) = self.read(editor, SECTIONS, read_sections) {
+            editor.sections = s;
         }
         let kept = self.read(editor, SESSION, Kept::parse).unwrap_or_default();
         editor.speed = kept.speed.unwrap_or(editor.speed);
@@ -461,7 +479,7 @@ impl Store {
         if now {
             self.looked = Some(Instant::now());
             let recent = editor.recent.iter().map(|p| format!("{}\n", std::path::absolute(p).unwrap_or(p.clone()).display()));
-            let all = [(SCALES, editor.scales.text()), (DOCKS, editor.docks.text()), (RECENT, recent.collect()), (SESSION, Kept::of(editor).text())];
+            let all = [(SCALES, editor.scales.text()), (DOCKS, editor.docks.text()), (RECENT, recent.collect()), (SECTIONS, sections(&editor.sections)), (SESSION, Kept::of(editor).text())];
             for (file, text) in all {
                 if self.written.get(file) == Some(&text) {
                     continue;

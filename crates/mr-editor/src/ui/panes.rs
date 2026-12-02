@@ -23,7 +23,7 @@ pub struct About {
     pub draw: fn(&mut Ui, &mut Editor, &mut egui::Ui),
 }
 
-pub static PANES: [About; 6] = [
+pub static PANES: [About; 8] = [
     About {
         pane: Pane::GRAPH,
         icon: "✏",
@@ -55,6 +55,16 @@ pub static PANES: [About; 6] = [
         draw: |u, e, ui| u.inspector.draw(e, ui),
     },
     About {
+        pane: Pane("status"),
+        icon: "📈",
+        title: "Status",
+        doc: "how every open graph runs: speed, placement, builds, checks",
+        home: Place::Group(Group::RightLower),
+        bare: false,
+        window: [760.0, 860.0],
+        draw: |_, e, ui| super::status::pane(e, ui),
+    },
+    About {
         pane: Pane("keys"),
         icon: "❓",
         title: "Keys",
@@ -63,6 +73,16 @@ pub static PANES: [About; 6] = [
         bare: false,
         window: [520.0, 760.0],
         draw: |_, _, ui| super::keys::pane(ui),
+    },
+    About {
+        pane: Pane("library"),
+        icon: "📚",
+        title: "Library",
+        doc: "what there is: components, edge types, APIs, worlds",
+        home: Place::Group(Group::Left),
+        bare: false,
+        window: [640.0, 860.0],
+        draw: |u, e, ui| u.library.draw(e, ui),
     },
     About {
         pane: Pane("text"),

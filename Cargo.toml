@@ -25,6 +25,7 @@ mr-parts = { path = "crates/mr-parts" }
 mr-yardsticks = { path = "crates/mr-yardsticks" }
 eframe = { version = "0.36", features = ["persistence"] }
 egui = "0.36"
+egui_plot = "0.37"
 libloading = "0.8"
 png = "0.18"
 pollster = "1"

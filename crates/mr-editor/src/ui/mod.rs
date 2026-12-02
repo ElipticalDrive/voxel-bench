@@ -1,5 +1,5 @@
 //! The window's UI: a toolbar, the view of the running graphs, the shown graph's text and
-//! state, the log. It reads the editor and pushes commands; it changes nothing itself.
+//! state, the status, the library, the log. It reads the editor and pushes commands; it changes nothing itself.
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use egui::{Color32, Panel, RichText, TextEdit};
@@ -9,6 +9,7 @@ mod dock;
 mod inspector;
 pub mod keys;
 pub mod knobs;
+mod library;
 mod lines;
 mod log;
 mod menu;
@@ -16,6 +17,7 @@ pub mod panes;
 mod picker;
 mod preferences;
 mod status;
+mod table;
 mod text;
 mod tile;
 mod toolbar;
@@ -25,6 +27,7 @@ use crate::{
     command::{Command, Which},
     docks::Place,
     editor::{Asking, Editor},
+    said::{Kind, Said},
     session::State,
 };
 use panes::Pane;
@@ -38,6 +41,7 @@ pub struct Ui {
     canvas: canvas::Canvas,
     inspector: inspector::Inspector,
     picker: picker::Picker,
+    library: library::Library,
     menu: menu::Menu,
     /// The text being edited, per open graph.
     texts: HashMap<u64, text::Text>,
@@ -135,7 +139,7 @@ impl Ui {
             ctx.copy_text(text);
         }
         if let Some((_, output, _)) = editor.view.to_save.take() {
-            editor.say("", format!("the picture of {output} is not saved: the view shows no tile of it"));
+            editor.note("", Said::new(Kind::File, "", format!("the picture of {output} is not saved: the view shows no tile of it")));
         }
         preferences::window(editor, &ctx);
         self.ask(editor, &ctx);
@@ -159,7 +163,7 @@ impl Ui {
             return;
         };
         let (id, name) = (open.id, open.name(&editor.graphs));
-        status::draw(editor, id, &name, ui);
+        status::state(editor, id, &name, ui);
         self.texts.entry(id).or_default().draw(editor, id, ui);
     }
     /// The question asked before unsaved edits are dropped.

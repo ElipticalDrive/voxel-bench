@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Builds, Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, Worker, compile::Output};
+use mr_core::{Builds, Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement};
 use mr_parts::{
     flown::Pose,
     paced::Live,
@@ -33,6 +33,7 @@ use mr_parts::{
 use crate::{
     boundary::{self, Around, Boundary, Checked, ToCheck, Values},
     describe,
+    said::{Kind, Said},
 };
 
 /// A size is applied once it has rested this long.
@@ -41,6 +42,8 @@ const REST: Duration = Duration::from_millis(150);
 const TOLD: Duration = Duration::from_millis(250);
 /// The stretch frame rates are counted over.
 const STRETCH: Duration = Duration::from_secs(1);
+/// The stretch frame times are kept for.
+pub const SEEN: Duration = Duration::from_secs(10);
 
 /// The command that serves as a worker process, compiling with the options given.
 #[derive(Clone, Copy)]
@@ -112,8 +115,8 @@ impl std::fmt::Display for State {
 /// What a renderer answers to one request for a frame.
 struct Given {
     shot: Shot,
-    /// The knobs refused, apart from the inputs (which are `shot`'s).
-    knobs_refused: Vec<String>,
+    /// The knobs refused, each with its node, apart from the inputs (which are `shot`'s).
+    knobs_refused: Vec<(String, String)>,
     /// What the frame took.
     seconds: f64,
 }
@@ -148,8 +151,8 @@ struct Got {
     written: Vec<(String, Result<String, String>)>,
     /// When each was given, and what it took.
     times: Vec<(Instant, f64)>,
-    /// The knobs refused; the inputs refused and what else there is to say.
-    refused: Vec<String>,
+    /// The knobs refused, each with its node; the inputs refused and what else there is to say.
+    refused: Vec<(String, String)>,
     said: Vec<String>,
     failure: Option<Failure>,
     building: bool,
@@ -209,8 +212,10 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
 /// Sets `knobs`, then makes a frame of inputs `values`; what the frame took.
 fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, values: Values) -> Result<Given, Failure> {
     let mut knobs_refused = vec![];
-    if !knobs.is_empty() {
-        knobs_refused = renderer.shoot(knobs, false).wait()?.refused;
+    for knob in knobs {
+        let node = knob.0.clone();
+        let refused = renderer.shoot(vec![knob], false).wait()?.refused;
+        knobs_refused.extend(refused.into_iter().map(|why| (node.clone(), why)));
     }
     let t = Instant::now();
     let inputs = values.driven.into_iter().chain(values.worlds).collect();
@@ -304,6 +309,16 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
     }
 }
 
+/// How a swap check came out.
+pub fn swapped(c: &SwapCheck) -> String {
+    let frames = if c.frames == 1 { "1 frame".to_string() } else { format!("{} frames", c.frames) };
+    match &c.equal {
+        Ok(share) if *share >= 1.0 => format!("100 % equal over {frames}"),
+        Ok(share) => format!("{:.2} % equal in the worst of {frames}", (share * 1e4).floor() / 100.0),
+        Err(why) => format!("not compared: {why}"),
+    }
+}
+
 /// Writes `output` to the file `to`; what is said of it.
 fn write(output: &Output, to: &Sink, size: Option<[u32; 2]>) -> Result<String, String> {
     let path = sink::deliver(output, to, size)?.ok_or("it goes to no file")?;
@@ -329,6 +344,15 @@ struct Run {
     rebuilding: Vec<String>,
     /// When each of the last frames was given, and what it took.
     times: VecDeque<(Instant, f64)>,
+    told: Told,
+}
+
+/// What the log was told of a program's builds.
+#[derive(Default)]
+struct Told {
+    builds: usize,
+    failures: Vec<Invalid>,
+    swaps: Vec<SwapCheck>,
 }
 
 impl Run {
@@ -374,6 +398,7 @@ impl Run {
             status: None,
             rebuilding: vec![],
             times: VecDeque::new(),
+            told: Told::default(),
         }
     }
 
@@ -385,10 +410,10 @@ impl Run {
 
     /// Takes what its driver got (`written`: what was last written); the knobs refused, if a frame
     /// or a failure came.
-    fn take(&mut self, written: &mut Vec<(String, String)>, say: &mut Vec<String>) -> Option<Vec<String>> {
+    fn take(&mut self, written: &mut Vec<(String, String)>, say: &mut Vec<Said>) -> Option<Vec<(String, String)>> {
         let mut s = self.shared.lock();
         let got = &mut s.got;
-        say.append(&mut got.said);
+        say.extend(got.said.drain(..).map(|t| Said::new(Kind::Refused, "", t)));
         let came = got.frames != self.frames || got.failure.is_some() && self.failure.is_none();
         self.frames = got.frames;
         self.failure.clone_from(&got.failure);
@@ -398,7 +423,7 @@ impl Run {
         self.rebuilding.clone_from(&got.rebuilding);
         self.times.extend(got.times.drain(..));
         let now = Instant::now();
-        while self.times.front().is_some_and(|(t, _)| now - *t > STRETCH) {
+        while self.times.front().is_some_and(|(t, _)| now - *t > SEEN) {
             self.times.pop_front();
         }
         if let Some(outputs) = got.outputs.take() {
@@ -413,7 +438,7 @@ impl Run {
             };
             let was = written.iter().find(|w| w.0 == output).map(|w| w.1.clone());
             if was.as_ref() != Some(&text) {
-                say.push(format!("output {output}: {text}"));
+                say.push(Said::new(Kind::File, output.clone(), format!("output {output}: {text}")));
                 written.retain(|w| w.0 != output);
                 written.push((output, text));
             }
@@ -421,6 +446,28 @@ impl Run {
         let refused = std::mem::take(&mut got.refused);
         self.rebuilding.extend(s.knobs.iter().map(|k| k.0.clone()));
         came.then_some(refused)
+    }
+
+    /// Says what its status tells of builds and swap checks for the first time.
+    fn news(&mut self, say: &mut Vec<Said>) {
+        let (Some(s), told) = (&self.status, &mut self.told) else { return };
+        for b in s.builds.iter().skip(told.builds) {
+            say.push(Said::new(Kind::Build, b.function.clone(), format!("built {b}")));
+        }
+        told.builds = s.builds.len();
+        // One said as a build of its own is not said twice.
+        let known = |f: &Invalid| s.builds.iter().any(|b| b.function == f.at && b.how.is_err());
+        for f in s.build_failures.iter().filter(|f| !told.failures.contains(f) && !known(f)) {
+            say.push(Said::new(Kind::Build, f.at.clone(), format!("not built: {f}")));
+        }
+        told.failures.clone_from(&s.build_failures);
+        // Its frames are counted while it is made.
+        if !s.building {
+            for c in s.swap_checks.iter().filter(|c| !told.swaps.contains(c)) {
+                say.push(Said::new(Kind::Swap, c.function.clone(), format!("swap check of {}: {}", c.function, swapped(c))));
+            }
+            told.swaps.clone_from(&s.swap_checks);
+        }
     }
 
     /// Whether its program was never made.
@@ -479,6 +526,21 @@ impl<F: FnOnce()> Drop for Work<F> {
             work();
         }
     }
+}
+
+fn failed(f: &Failure) -> Said {
+    Said::new(Kind::Failure, f.at.clone(), format!("failed at {}: {}", f.at, f.reason))
+}
+
+/// The frames given over a stretch: how many, how many a second, and their times in seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Speed {
+    pub frames: usize,
+    pub fps: f64,
+    pub mean: f64,
+    /// The 99th percentile of the times, and the longest.
+    pub p99: f64,
+    pub worst: f64,
 }
 
 /// A check under way.
@@ -604,13 +666,13 @@ impl Session {
     }
 
     /// Writes `output` of the frame shown to the file it goes to; what is said of it.
-    pub fn write_one(&mut self, around: &Around, output: &str) -> Result<String, String> {
+    pub fn write_one(&mut self, around: &Around, output: &str) -> Result<Said, String> {
         let to = around.file(output).ok_or(format!("output `{output}` goes to no file"))?;
         let value = self.outputs().iter().find(|o| o.name == output).ok_or(format!("no frame gave output `{output}` yet"))?;
         let said = write(value, to, self.size).map_err(|e| format!("output `{output}`: {e}"))?;
         self.written.retain(|w| w.0 != output);
         self.written.push((output.into(), said.clone()));
-        Ok(format!("output {output}: {said}"))
+        Ok(Said::new(Kind::File, output, format!("output {output}: {said}")))
     }
 
     /// Checks the frame shown against the reference renderer, once the check under way ended.
@@ -632,7 +694,7 @@ impl Session {
     }
 
     /// Takes a check's outcome.
-    fn look(&mut self, say: &mut Vec<String>) {
+    fn look(&mut self, say: &mut Vec<Said>) {
         let Some(checking) = &self.checking else { return };
         let outcome = match checking.answer.try_recv() {
             Err(TryRecvError::Empty) => return,
@@ -642,10 +704,11 @@ impl Session {
         self.checking = None;
         // One told to stop was of a program that is gone.
         if let Some(checked) = outcome.filter(|_| self.checked.is_some()) {
-            say.push(match &checked {
+            let text = match &checked {
                 Checked::Done { said, .. } => said.clone(),
                 c => c.to_string(),
-            });
+            };
+            say.push(Said::new(Kind::Check, "", text));
             self.checked = Some(checked);
         }
         if std::mem::take(&mut self.again) {
@@ -694,7 +757,7 @@ impl Session {
     }
 
     /// Takes what its renderers gave and asks them for more; `say`: what happened.
-    pub fn tick(&mut self, drive: &Drive, say: &mut Vec<String>) {
+    pub fn tick(&mut self, drive: &Drive, say: &mut Vec<Said>) {
         if let Some((size, since)) = self.resting
             && since.elapsed() >= REST
         {
@@ -718,7 +781,7 @@ impl Session {
                 Some(f) if run.unmade() => {
                     let invalid = run.status.as_ref().map_or(vec![], |s| s.invalid.clone());
                     self.reasons = if invalid.is_empty() { vec![Invalid { at: f.at.clone(), reason: f.reason.clone() }] } else { invalid };
-                    say.push(format!("does not compile: {}", self.reasons.iter().map(Invalid::to_string).collect::<Vec<_>>().join("; ")));
+                    say.extend(self.reasons.iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not compile: {r}"))));
                     self.leaving.leave(run);
                     if let Some(run) = &self.current {
                         run.tell(|s| s.around = self.around.clone());
@@ -727,8 +790,8 @@ impl Session {
                 failure => {
                     self.reasons.clear();
                     match failure {
-                        Some(f) => say.push(format!("failed at {}: {}", f.at, f.reason)),
-                        None => say.push("compiled".into()),
+                        Some(f) => say.push(failed(f)),
+                        None => say.push(Said::new(Kind::Compiled, "", "compiled")),
                     }
                     self.frames += run.frames;
                     if let Some(old) = self.current.replace(run) {
@@ -744,18 +807,21 @@ impl Session {
             if let Some(refused) = run.take(&mut self.written, say) {
                 self.frames += run.frames - before;
                 if let Some(f) = &run.failure {
-                    say.push(format!("failed at {}: {}", f.at, f.reason));
+                    say.push(failed(f));
                 }
                 self.refused(refused, drive, say);
+            }
+            if let Some(run) = &mut self.current {
+                run.news(say);
             }
         }
     }
 
     /// Knobs the current program refused: the graph is compiled anew with them, unless that is
     /// under way.
-    fn refused(&mut self, refused: Vec<String>, drive: &Drive, say: &mut Vec<String>) {
+    fn refused(&mut self, refused: Vec<(String, String)>, drive: &Drive, say: &mut Vec<Said>) {
         if !refused.is_empty() {
-            say.extend(refused);
+            say.extend(refused.into_iter().map(|(node, why)| Said::new(Kind::Refused, node, why)));
             if self.next.is_none() {
                 self.compile(drive);
             }
@@ -789,14 +855,38 @@ impl Session {
 
     /// Frames per second and the mean frame time (seconds) over the last second.
     pub fn speed(&self) -> Option<(f64, f64)> {
-        let times = &self.current.as_ref()?.times;
-        let (first, last) = (times.front()?.0, times.back()?.0);
+        self.over(STRETCH).map(|s| (s.fps, s.mean))
+    }
+
+    /// The speed over the last `stretch` (at most [`SEEN`]); `None`: no frame is given.
+    pub fn over(&self, stretch: Duration) -> Option<Speed> {
+        let all = &self.current.as_ref()?.times;
+        let now = Instant::now();
+        let times: Vec<_> = all.iter().filter(|t| now - t.0 <= stretch).collect();
+        let (first, last) = (times.first()?.0, times.last()?.0);
         // None given for a while: no rate.
-        if times.len() < 2 || last.elapsed() > STRETCH {
+        if times.len() < 2 || now - last > STRETCH {
             return None;
         }
-        let n = times.len() as f64;
-        Some(((n - 1.0) / (last - first).as_secs_f64(), times.iter().map(|t| t.1).sum::<f64>() / n))
+        let n = times.len();
+        let mut took: Vec<f64> = times.iter().map(|t| t.1).collect();
+        took.sort_by(f64::total_cmp);
+        let p99 = took[(0.99 * n as f64).ceil() as usize - 1];
+        let fps = (n as f64 - 1.0) / (last - first).as_secs_f64();
+        Some(Speed { frames: n, fps, mean: took.iter().sum::<f64>() / n as f64, p99, worst: took[n - 1] })
+    }
+
+    /// The last frames: how many seconds ago each was given, and the seconds it took.
+    pub fn times(&self) -> Vec<(f64, f64)> {
+        let now = Instant::now();
+        let times = self.current.iter().flat_map(|r| &r.times);
+        times.map(|(t, took)| ((now - *t).as_secs_f64(), *took)).collect()
+    }
+
+    /// The rate it is judged against, and the last judgement of each circumstance.
+    pub fn judged(&self) -> (Option<f64>, Vec<Judgement>) {
+        let judged = self.current.as_ref().map_or(vec![], |r| r.shared.lock().pace.judged().to_vec());
+        (self.rates.1.or(self.rates.0), judged)
     }
 
     /// The cap and how the rate wanted is kept, when either is given.

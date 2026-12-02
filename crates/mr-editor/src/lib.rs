@@ -10,6 +10,7 @@ use std::{
 };
 
 pub mod boundary;
+pub mod catalogue;
 pub mod choose;
 pub mod command;
 pub mod describe;
@@ -17,8 +18,11 @@ pub mod doc;
 pub mod docks;
 pub mod editor;
 pub mod gesture;
+pub mod kept;
 pub mod layout;
 pub mod prefs;
+pub mod report;
+pub mod said;
 pub mod scene;
 pub mod script;
 pub mod session;
@@ -28,6 +32,7 @@ pub mod values;
 use command::Command;
 use editor::Editor;
 use prefs::Store;
+use said::{Kind, Said};
 use script::{Act, Script};
 
 /// The variable naming a script to play.
@@ -71,10 +76,10 @@ impl App {
             for (path, image) in ui::shots(ctx) {
                 script.shot();
                 match save_png(&path, &image) {
-                    Ok(()) => self.editor.say("", format!("saved {}", path.display())),
+                    Ok(()) => self.editor.note("", Said::new(Kind::File, "", format!("saved {}", path.display()))),
                     Err(e) => {
                         eprintln!("{}: {e}", path.display());
-                        self.editor.say("", format!("{}: {e}", path.display()));
+                        self.editor.note("", Said::new(Kind::File, "", format!("{}: {e}", path.display())));
                     }
                 }
             }
