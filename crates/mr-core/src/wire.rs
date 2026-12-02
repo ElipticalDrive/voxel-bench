@@ -15,30 +15,36 @@ pub struct Out {
 }
 
 impl Out {
+    /// An empty message.
     pub fn new() -> Out {
         Out::default()
     }
 
+    /// Appends `v`, four bytes.
     pub fn u32(mut self, v: u32) -> Out {
         self.bytes.extend(v.to_le_bytes());
         self
     }
 
+    /// Appends `v`, eight bytes.
     pub fn u64(mut self, v: u64) -> Out {
         self.bytes.extend(v.to_le_bytes());
         self
     }
 
+    /// Appends `v`'s bits, eight bytes.
     pub fn f64(self, v: f64) -> Out {
         self.u64(v.to_bits())
     }
 
+    /// Appends a length (eight bytes), then `v`.
     pub fn bytes(mut self, v: &[u8]) -> Out {
         self = self.u64(v.len() as u64);
         self.bytes.extend(v);
         self
     }
 
+    /// Appends `v` as bytes.
     pub fn str(self, v: &str) -> Out {
         self.bytes(v.as_bytes())
     }
@@ -96,14 +102,17 @@ impl In {
         Ok(taken)
     }
 
+    /// Takes four bytes; fails if the message ends before.
     pub fn u32(&mut self) -> io::Result<u32> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
 
+    /// Takes eight bytes; fails if the message ends before.
     pub fn u64(&mut self) -> io::Result<u64> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
 
+    /// Takes eight bytes as the bits of an `f64`; fails if the message ends before.
     pub fn f64(&mut self) -> io::Result<f64> {
         Ok(f64::from_bits(self.u64()?))
     }
@@ -113,11 +122,13 @@ impl In {
         n.checked_mul(size).ok_or_else(|| malformed("a length"))
     }
 
+    /// Takes a length, then that many bytes; fails if the message is shorter.
     pub fn bytes(&mut self) -> io::Result<Vec<u8>> {
         let n = self.len(1)?;
         Ok(self.take(n)?.to_vec())
     }
 
+    /// Takes bytes as a string; fails if the message ends early or they are not UTF-8.
     pub fn str(&mut self) -> io::Result<String> {
         String::from_utf8(self.bytes()?).map_err(|_| malformed("a string"))
     }
@@ -138,6 +149,7 @@ impl In {
         })
     }
 
+    /// Takes a length (in words), then that many words; fails if the message is shorter.
     pub fn words(&mut self) -> io::Result<Vec<u32>> {
         let n = self.len(4)?;
         Ok(self

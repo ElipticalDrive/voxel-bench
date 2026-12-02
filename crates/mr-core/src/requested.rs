@@ -22,7 +22,9 @@ use std::time::{Duration, Instant};
 /// A grid of periods, `fps` per second, from `origin` (seconds).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
+    /// Periods per second.
     pub fps: f64,
+    /// The start of period 0, in seconds on the clock.
     pub origin: f64,
 }
 
@@ -243,8 +245,11 @@ fn median(v: &[f64]) -> f64 {
 /// view, or a path through views).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Circumstance {
+    /// The graph's name.
     pub graph: String,
+    /// The frame size as the caller wrote it.
     pub size: String,
+    /// The caller's name for the circumstance.
     pub name: String,
 }
 
@@ -257,9 +262,11 @@ impl fmt::Display for Circumstance {
 /// A run judged against a requested rate under one circumstance. Times in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Judgement {
+    /// What it was measured under.
     pub circumstance: Circumstance,
     /// The rate requested, frames per second.
     pub want: f64,
+    /// The frames the run produced.
     pub frames: usize,
     /// The requested periods spent under the circumstance: per stretch of its frames, from the
     /// first request's period to the last end's.
@@ -269,10 +276,13 @@ pub struct Judgement {
     /// How late frames ended after the end of the period they were requested in (0 when in
     /// time).
     pub late_median: f64,
+    /// The largest lateness of a frame end, seconds.
     pub late_worst: f64,
     /// The intervals between successive frame ends: median, standard deviation, max - min.
     pub interval_median: f64,
+    /// The standard deviation of the intervals, seconds.
     pub interval_spread: f64,
+    /// The largest interval minus the smallest, seconds.
     pub interval_range: f64,
 }
 
@@ -319,6 +329,7 @@ impl fmt::Display for Judgement {
 
 /// A clock in seconds a run is paced by.
 pub trait Clock {
+    /// The time now, seconds on this clock.
     fn now(&mut self) -> f64;
     /// Returns at `t` or later.
     fn wait_until(&mut self, t: f64);
@@ -328,6 +339,7 @@ pub trait Clock {
 pub struct Wall(Instant);
 
 impl Wall {
+    /// A wall clock starting now.
     pub fn new() -> Wall {
         Wall(Instant::now())
     }

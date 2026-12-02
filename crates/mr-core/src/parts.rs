@@ -27,7 +27,9 @@ use crate::{Component, Invalid, Knobs, Library, Port};
 /// ([`crate::Parts::bits`]); a port not listed holds none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
+    /// Per input, its name and the bits of the parts its value holds.
     pub inputs: Vec<(&'static str, u32)>,
+    /// Per output, its name and the bits of the parts its value holds.
     pub outputs: Vec<(&'static str, u32)>,
 }
 
@@ -35,9 +37,11 @@ impl Held {
     fn of(list: &[(&'static str, u32)], port: &str) -> u32 {
         list.iter().find(|(p, _)| *p == port).map_or(0, |(_, m)| *m)
     }
+    /// The bits of the parts held on input `port`; 0 where none.
     pub fn input(&self, port: &str) -> u32 {
         Held::of(&self.inputs, port)
     }
+    /// The bits of the parts held on output `port`; 0 where none.
     pub fn output(&self, port: &str) -> u32 {
         Held::of(&self.outputs, port)
     }

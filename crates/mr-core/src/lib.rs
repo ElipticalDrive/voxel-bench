@@ -19,15 +19,12 @@ pub mod known;
 pub mod math;
 pub mod meta;
 pub mod model;
-#[allow(missing_docs)]
 pub mod parts;
 #[allow(missing_docs)]
 pub mod renderer;
-#[allow(missing_docs)]
 pub mod requested;
 #[allow(missing_docs)]
 pub mod speed;
-#[allow(missing_docs)]
 pub mod wire;
 pub mod worker;
 
