@@ -18,7 +18,6 @@ pub mod input;
 pub mod known;
 pub mod math;
 pub mod meta;
-#[allow(missing_docs)]
 pub mod model;
 #[allow(missing_docs)]
 pub mod parts;

@@ -13,7 +13,9 @@ pub type Value = Box<dyn Any + Send + Sync>;
 /// that also say what code of each API needs of the type ([`Port::code`], [`Port::stored`]).
 #[derive(Clone, Debug)]
 pub struct Port {
+    /// The port's name on its component.
     pub name: &'static str,
+    /// The Rust type the port carries; ports match when these are equal.
     pub ty: TypeId,
     /// The carried type's name, for diagnostics.
     pub ty_name: &'static str,
@@ -63,7 +65,9 @@ pub struct Port {
 /// work to give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TypePart {
+    /// The part's name, which nodes' `parts` and `reads` use.
     pub name: &'static str,
+    /// What the part is and what it costs a provider to give.
     pub doc: &'static str,
 }
 
@@ -74,6 +78,7 @@ pub struct TypePart {
 /// whose readers read none holds the narrow element and no code of a part is built.
 #[derive(Clone, Copy, Debug)]
 pub struct Parts {
+    /// The parts the type states, in the order of their bits.
     pub parts: &'static [TypePart],
     /// The port of the type holding the parts whose bits are set in `held` (bit k:
     /// `parts[k]`); 0: none, the type as declared. Its name and the facts of the node's port
@@ -114,7 +119,9 @@ pub trait Container {
 /// features a graph's output supports is traced from such facts ([`crate::features`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Feature {
+    /// The feature's name: what graph files' output knobs are called ([`crate::features`]).
     pub name: &'static str,
+    /// What the feature is.
     pub doc: &'static str,
 }
 
@@ -124,7 +131,9 @@ pub struct Feature {
 /// (`$self.value.NAME`). What a late or asynchronous edge carries in a frame with no value.
 #[derive(Clone, Copy, Debug)]
 pub struct Empty {
+    /// The value native code calls: the empty one.
     pub native: fn() -> Value,
+    /// Per API holding words, the code defining the type's functions for it.
     pub code: &'static [(&'static str, &'static str)],
     /// The optional functions of the type ([`TypeFn`]) its code defines, by name; the others
     /// are the type's default.
@@ -138,6 +147,7 @@ pub struct Empty {
 /// input offers ([`Use`]), never by a branch while running.
 #[derive(Clone, Copy, Debug)]
 pub struct TypeFn {
+    /// The function's name, as providers write it and readers call it.
     pub name: &'static str,
     /// Per API whose code is text, the type's default in place of a provider's own: a
     /// function written as the provider's (`$self.PORT.NAME`, `PORT` standing for the port's
@@ -189,8 +199,11 @@ impl Cursor {
 /// A provider's cursor value as native code keeps it in a [`Cursor`]: its words, all zero for
 /// the value a walk starts from.
 pub trait CursorValue: Copy {
+    /// The words of its stored form; at most [`Cursor::WORDS`].
     const WORDS: usize;
+    /// The value from `WORDS` words.
     fn load(words: &[u32]) -> Self;
+    /// Writes the value into `WORDS` words.
     fn store(self, words: &mut [u32]);
 }
 
@@ -263,6 +276,7 @@ pub fn chosen(
 /// and how.
 #[derive(Clone, Copy, Debug)]
 pub struct Region {
+    /// The region's name, for reports.
     pub name: &'static str,
     /// The carried type of the values it is a region of.
     pub ty: fn() -> TypeId,
@@ -280,7 +294,9 @@ impl PartialEq for Region {
 /// given; empty: always).
 #[derive(Clone, Copy, Debug)]
 pub struct Within {
+    /// The region.
     pub region: Region,
+    /// The (knob, value) settings of the node under which it holds; all must match.
     pub when: &'static [(&'static str, f64)],
 }
 
@@ -305,6 +321,9 @@ pub enum Need {
 }
 
 impl Port {
+    /// A port named `name` carrying values of type `T`: no code, no stored form, needed always,
+    /// not asynchronous, with no regions, optional functions or parts. The edge types' constructors
+    /// build on it.
     pub fn of<T: Any + Send + Sync>(name: &'static str) -> Port {
         Port {
             name,
@@ -434,6 +453,8 @@ impl Port {
         self.code.push((api, decls));
         self
     }
+    /// States the stored form of the type's values ([`Stored`]), for a port whose values cross
+    /// between devices or sit in buffers.
     pub fn stored(mut self, stored: Stored) -> Port {
         self.stored = Some(stored);
         self
@@ -454,15 +475,20 @@ impl Port {
 /// declarations it needs (empty for a built-in type).
 #[derive(Clone, Copy, Debug)]
 pub struct ApiType {
+    /// The API the declarations are for.
     pub api: &'static str,
+    /// The type's name in code of that API.
     pub name: &'static str,
+    /// The declarations that code of it needs of the type (empty: built in).
     pub decls: &'static str,
 }
 
 /// A value type with a fixed layout of `WORDS` 32-bit words, and how code of each API that
 /// holds words names it.
 pub trait Element: Sized + Send + Sync + 'static {
+    /// The words of one element.
     const WORDS: usize;
+    /// How code of each API that holds words names the type.
     const TYPES: &'static [ApiType];
     /// For a value type of the core (shared by everything): the name under which every API
     /// part holding words declares it itself.
@@ -486,7 +512,9 @@ pub trait Element: Sized + Send + Sync + 'static {
 /// the check reports how many differ in each kind and how far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Difference {
+    /// The kind the type names (a wrong cell, a component of a vector).
     pub kind: &'static str,
+    /// For a kind counted in steps, how many rounding steps apart; `None` for other kinds.
     pub steps: Option<u64>,
 }
 
@@ -506,11 +534,13 @@ pub fn measure_of<T: Element>() -> Option<Measure> {
 /// devices in this form.
 #[derive(Clone, Copy, Debug)]
 pub struct Stored {
+    /// The words of one element.
     pub words: usize,
     /// The element's type in code of each API that holds words.
     pub types: &'static [ApiType],
     /// For a value type of the core: its name, declared by every API part holding words.
     pub shared: Option<&'static str>,
+    /// The words of a value, one element per index, in the stored form.
     pub upload: fn(&Value) -> Vec<u32>,
     /// The value from its stored form; `reuse`, when given, is an earlier value of the same
     /// port that nothing else holds, whose memory it may fill instead of allocating.
@@ -528,8 +558,11 @@ pub struct Stored {
 /// graph or by its caller): the word it is, and how the number is written there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Field {
+    /// The number's name in text.
     pub name: &'static str,
+    /// Which word of the element holds it.
     pub word: usize,
+    /// How it is written in text.
     pub number: Number,
 }
 
@@ -577,8 +610,11 @@ impl Stored {
 /// A knob of a component: a number set in the graph, with its default.
 #[derive(Clone, Debug)]
 pub struct KnobDecl {
+    /// The knob's name in the graph.
     pub name: &'static str,
+    /// The value it has when the graph does not set it.
     pub default: f64,
+    /// What it does and what its values mean.
     pub doc: &'static str,
     /// Its distinct modes, if it has any (each a value that picks a different way of working,
     /// as opposed to a magnitude): the checks of components try every one. Empty: tried at
@@ -606,13 +642,16 @@ pub fn knob_value(decls: &[KnobDecl], knob: &str, word: &str) -> Result<f64, Str
 /// One distinct mode of a knob: the value that picks it and its name, for reports.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mode {
+    /// The value that picks the mode.
     pub value: f64,
+    /// The mode's name, which graph files may write in place of the value.
     pub name: &'static str,
 }
 
 /// The knob values a node was made with, in the component's declared order.
 #[derive(Clone, Debug, Default)]
 pub struct Knobs {
+    /// Each knob's name and value, in the component's declared order.
     pub values: Vec<(&'static str, f64)>,
     /// What else it is made with: per input (index), the optional functions of its type the
     /// node bound to it offers ([`Port::offers`]), known once the graph is bound.
@@ -625,6 +664,7 @@ pub struct Knobs {
     /// outputs' values hold (per output index), as traced from the graph ([`crate::parts`]).
     /// A node object chooses its code by them when it is made, never while running.
     pub held_in: Vec<(usize, &'static str)>,
+    /// The parts held by the value on each output (output index, part's name).
     pub held_out: Vec<(usize, &'static str)>,
 }
 
@@ -646,6 +686,7 @@ impl Knobs {
     pub fn offered(&self, input: usize, name: &str) -> bool {
         self.offered.iter().any(|&(i, n)| i == input && n == name)
     }
+    /// The value of knob `name`; panics if the component declares none so.
     pub fn get(&self, name: &str) -> f64 {
         self.values
             .iter()
@@ -662,7 +703,9 @@ impl Knobs {
 /// value before the function runs, as it reads any input the function reads.
 #[derive(Clone, Copy, Debug)]
 pub struct Extent {
+    /// The input (index among the node's inputs) whose value states the extent.
     pub input: usize,
+    /// The width and height from the words of that input's stored value.
     pub shape: fn(&[u32]) -> [u32; 2],
 }
 
@@ -680,7 +723,11 @@ pub enum Domain {
     /// Once per frame.
     Once,
     /// Once per item of the set an input carries (its index).
-    Items { input: usize },
+    /// Once per item of the set carried by input `input`, in that input's order.
+    Items {
+        /// The input (index among the node's inputs) carrying the set.
+        input: usize,
+    },
     /// Once per index of a grid whose extent a value states. Calls are told their index (column
     /// and row) and the grid's width and height.
     Grid(Extent),
@@ -702,8 +749,16 @@ pub enum Access {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a function reads: one of its inputs, or the node's state.
 pub enum Read {
-    Input { input: usize, how: Access },
+    /// One of its inputs, read the way `how` says.
+    Input {
+        /// The input, by index among the node's inputs.
+        input: usize,
+        /// At which index it is read.
+        how: Access,
+    },
+    /// The node's own state.
     State,
 }
 
@@ -738,18 +793,30 @@ pub enum Combine {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a function writes: the node's state, or one of its outputs.
 pub enum Write {
+    /// The node's own state.
     State,
-    Output { port: usize, how: Out },
+    /// The output `port` (index among the node's outputs), written the way `how` says.
+    Output {
+        /// The output, by index among the node's outputs.
+        port: usize,
+        /// What the function writes into it.
+        how: Out,
+    },
 }
 
 /// One function of a component and the facts it states. The list of facts may grow when a
 /// technique needs more.
 #[derive(Clone, Debug)]
 pub struct FnDecl {
+    /// The function's name, as the component's code and native objects know it.
     pub name: &'static str,
+    /// What one call covers.
     pub domain: Domain,
+    /// What it reads.
     pub reads: Vec<Read>,
+    /// What it writes.
     pub writes: Vec<Write>,
     /// No effect beyond what `writes` declares.
     pub pure: bool,
@@ -758,9 +825,11 @@ pub struct FnDecl {
 }
 
 impl FnDecl {
+    /// Whether it writes the node's state.
     pub fn writes_state(&self) -> bool {
         self.writes.contains(&Write::State)
     }
+    /// Whether it reads the node's state.
     pub fn reads_state(&self) -> bool {
         self.reads.contains(&Read::State)
     }
@@ -786,6 +855,7 @@ impl FnDecl {
     pub fn known_extent(&self) -> Option<Extent> {
         self.extents().next()
     }
+    /// Whether it writes output `port` (index).
     pub fn writes_output(&self, port: usize) -> bool {
         self.writes
             .iter()
@@ -797,10 +867,15 @@ impl FnDecl {
 /// directory's, given by the library.
 #[derive(Clone)]
 pub struct Component {
+    /// What the component is and does.
     pub doc: &'static str,
+    /// Its inputs, in order.
     pub inputs: Vec<Port>,
+    /// Its outputs, in order.
     pub outputs: Vec<Port>,
+    /// Its knobs, in order.
     pub knobs: Vec<KnobDecl>,
+    /// Its functions, in order (a function is named by its index here).
     pub functions: Vec<FnDecl>,
     /// Makes a node in the dynamic form: its state, and its code for a native API.
     pub new: fn(&Knobs) -> Box<dyn DynNode>,
@@ -835,6 +910,7 @@ pub struct Cases {
 /// A corner case a reference decides: knob `knob`, its modes the policies.
 #[derive(Clone, Copy, Debug)]
 pub struct Case {
+    /// The knob of the reference deciding the case; its modes are the policies.
     pub knob: &'static str,
     /// The name of its free mode, if it has one: any of the answers the case allows. The
     /// reference gives them in its other modes, one each; an element equal to one of them is
@@ -850,8 +926,11 @@ pub struct Case {
 /// when the technique runs on one of `apis` (empty: every API).
 #[derive(Clone, Copy, Debug)]
 pub struct Keeps {
+    /// The case, by the name of the reference's knob.
     pub case: &'static str,
+    /// The mode of that case the technique keeps.
     pub mode: &'static str,
+    /// The APIs it keeps that mode on; empty: every API.
     pub apis: &'static [&'static str],
 }
 
@@ -886,26 +965,34 @@ pub enum Meaning {
 /// carries, if any.
 #[derive(Clone, Copy, Debug)]
 pub struct MetaValue {
+    /// The value's name, as a node states it.
     pub name: &'static str,
+    /// What it means to the checks, if anything.
     pub meaning: Option<Meaning>,
 }
 
 /// A field of a node type's metadata form: every node of the type states one of its values.
 #[derive(Clone, Copy, Debug)]
 pub struct MetaField {
+    /// The field's name.
     pub name: &'static str,
+    /// What the field says of a node.
     pub doc: &'static str,
+    /// The values it allows.
     pub values: &'static [MetaValue],
 }
 
 /// An edge type as a node type names it: its Rust type and that type's name.
 #[derive(Clone, Copy, Debug)]
 pub struct EdgeOf {
+    /// The edge type's Rust type.
     pub ty: TypeId,
+    /// Its name, for diagnostics.
     pub ty_name: &'static str,
 }
 
 impl EdgeOf {
+    /// The edge type of Rust type `T`.
     pub fn of<T: Any>() -> EdgeOf {
         EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>() }
     }
@@ -916,9 +1003,13 @@ impl EdgeOf {
 /// ([`Component::meta`]). A component's type is found from its ports ([`crate::meta`]).
 #[derive(Clone, Debug)]
 pub struct NodeType {
+    /// What the node type is.
     pub doc: &'static str,
+    /// The edge types its nodes take, in no order of ports.
     pub inputs: Vec<EdgeOf>,
+    /// The edge types its nodes give.
     pub outputs: Vec<EdgeOf>,
+    /// The form of the metadata every node of the type states.
     pub form: &'static [MetaField],
 }
 
@@ -926,6 +1017,7 @@ pub struct NodeType {
 pub type MakeNodeType = fn() -> NodeType;
 
 impl Component {
+    /// The code the component gives for API `api`, if any.
     pub fn code(&self, api: &str) -> Option<&'static str> {
         self.code.iter().find(|(a, _)| *a == api).map(|(_, c)| *c)
     }
@@ -934,7 +1026,9 @@ impl Component {
 /// A node's Rust object as [`Any`], for code that knows its concrete type (a native API's
 /// built code calling the component's own functions with it). Every type has it.
 pub trait AsAny {
+    /// The object as [`Any`].
     fn as_any(&self) -> &dyn Any;
+    /// The object as [`Any`], mutable.
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -951,6 +1045,8 @@ impl<T: Any> AsAny for T {
 /// has no control of its own: the system calls its functions, by index into
 /// [`Component::functions`], when and as often as it decides.
 pub trait DynNode: Send + AsAny {
+    /// Runs function `function` (index into [`Component::functions`]) once for the call's index,
+    /// reading and writing through `io`.
     fn call(&mut self, function: usize, io: &mut Io);
     /// Per output, the grid the value it wrote last was written over, where it hands on a
     /// value written elsewhere and knows it (the system's own nodes do); empty: none known.
@@ -1152,13 +1248,16 @@ pub type MakeComponent = fn() -> Component;
 /// The parts the system may use: components, node types and APIs by name.
 #[derive(Clone)]
 pub struct Library {
+    /// The components by name; each makes its declaration.
     pub components: Vec<(&'static str, MakeComponent)>,
     /// The node types by name ([`NodeType`]).
     pub types: Vec<(&'static str, MakeNodeType)>,
+    /// The APIs by name, as their parts declare them.
     pub apis: Vec<(&'static str, crate::ApiDecl)>,
 }
 
 impl Library {
+    /// The declaration of component `name`, if the library has it.
     pub fn component(&self, name: &str) -> Option<Component> {
         self.components
             .iter()
