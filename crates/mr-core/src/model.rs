@@ -126,6 +126,9 @@ pub struct Feature {
 pub struct Empty {
     pub native: fn() -> Value,
     pub code: &'static [(&'static str, &'static str)],
+    /// The optional functions of the type ([`TypeFn`]) its code defines, by name; the others
+    /// are the type's default.
+    pub offers: &'static [&'static str],
 }
 
 

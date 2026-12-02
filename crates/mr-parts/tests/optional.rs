@@ -514,6 +514,66 @@ fn a_required_function_without_adapter_is_refused() {
     }
 }
 
+/// The empty table: 0 everywhere.
+struct NoValues;
+
+impl Table for NoValues {
+    fn get(&self, _: u32) -> u32 {
+        0
+    }
+}
+
+/// `port`, its type stating an empty value whose text code defines `get` (and, if `zero`,
+/// `zero`), naming `zero` where it does not define it.
+fn with_empty(port: Port, zero: bool) -> Port {
+    static CODE: OnceLock<[[(&'static str, &'static str); 1]; 2]> = OnceLock::new();
+    let code = CODE.get_or_init(|| {
+        [
+            [(apis().1, "// Not defined here: $self.value.zero(lo, hi).\nfn $self.value.get(k: u32) -> u32 { return 0u; }\n")],
+            [(apis().1, "fn $self.value.get(k: u32) -> u32 { return 0u; }\nfn $self.value.zero(lo: u32, hi: u32) -> bool { return false; }\n")],
+        ]
+    });
+    port.empty(mr_core::Empty { native: || Box::new(Arc::new(NoValues) as TableValue), code: &code[zero as usize], offers: if zero { &["zero"] } else { &[] } })
+}
+
+/// `component` with the type of its tables stating an empty value ([`with_empty`]).
+fn late<const ZERO: bool>(component: Component) -> Component {
+    let port = |p: Port| if p.ty == table("").ty { with_empty(p, ZERO) } else { p };
+    Component {
+        inputs: component.inputs.into_iter().map(port).collect(),
+        outputs: component.outputs.into_iter().map(port).collect(),
+        ..component
+    }
+}
+
+/// The optional functions an empty value defines are those its type says it does, whatever its
+/// code's text: in a frame with no value yet the others are the type's (here its adapter, true
+/// of 0 everywhere; its own, that of the code, cannot say).
+#[test]
+fn an_empty_value_offers_what_its_type_says() {
+    let _serial = serial();
+    let mut lib = library();
+    lib.components.extend([
+        ("late_fast", (|| late::<false>(fast_table())) as fn() -> Component),
+        ("late_zeros", || late::<false>(zeros())),
+        ("zero_fast", || late::<true>(fast_table())),
+        ("zero_zeros", || late::<true>(zeros())),
+    ]);
+    if !gpu_opens(&lib) {
+        return;
+    }
+    let own: Vec<u32> = (0..N).map(|k| !DATA.iter().enumerate().any(|(j, &v)| v != 0 && (k..k + 4).contains(&(j as u32))) as u32).collect();
+    for (parts, empty) in [("late", 1), ("zero", 0)] {
+        let text = format!(
+            "kernel gpu = gpu\nnode n = size\nnode t = {parts}_fast in gpu\nnode z = {parts}_zeros in gpu\n\
+             edge n.size -> z.size\nedge t.table -> z.table late\noutput zeros = z.out\n"
+        );
+        let mut p = mr_core::Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{parts}: {e:?}"));
+        assert_eq!(outputs(&mut p)["zeros"], vec![empty; N as usize], "{parts}: the first frame, the empty value's");
+        assert_eq!(outputs(&mut p)["zeros"], own, "{parts}: the provider's own of the frame before");
+    }
+}
+
 /// Code choosing by lines `$if`, `$else`, `$end`: kept and left out as offered, nested.
 #[test]
 fn text_code_is_chosen_by_what_is_offered() {

@@ -248,10 +248,12 @@ fn query_variant(held: u32) -> Port {
         0 => Port::of::<Value<()>>("").code("wgsl", WGSL0).empty(mr_core::Empty {
             native: || Box::new(Arc::new(Misses) as Value<()>),
             code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> Hit {\n    var miss: Hit;\n    return miss;\n}\n")],
+            offers: &[],
         }),
         _ => Port::of::<Value<Orientation>>("").code("wgsl", WGSL1).empty(mr_core::Empty {
             native: || Box::new(Arc::new(Misses) as Value<Orientation>),
             code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> HitN {\n    var miss: HitN;\n    return miss;\n}\n")],
+            offers: &[],
         }),
     };
     port.parts(Parts { parts: PARTS, variant: query_variant })

@@ -105,13 +105,6 @@ fn empty_node(port: &Port, empty: crate::Empty, lib: &Library) -> Component {
             apis.push(a);
         }
     }
-    // The optional functions its code defines; the others are its type's default.
-    let offers = port
-        .type_fns
-        .iter()
-        .map(|f| f.name)
-        .filter(|name| empty.code.iter().any(|(_, c)| c.contains(&format!("$self.value.{name}("))))
-        .collect();
     let function = FnDecl {
         name: "empty",
         domain: Domain::Open,
@@ -120,6 +113,6 @@ fn empty_node(port: &Port, empty: crate::Empty, lib: &Library) -> Component {
         pure: true,
         apis,
     };
-    let out = Port { name: "value", offers, ..port.clone() };
+    let out = Port { name: "value", offers: empty.offers.to_vec(), ..port.clone() };
     system_component("The empty value of a type of open functions.", out, function, empty.code.to_vec())
 }

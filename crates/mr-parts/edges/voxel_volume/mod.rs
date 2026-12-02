@@ -99,6 +99,7 @@ pub fn port(name: &'static str) -> Port {
              fn $self.value.bounds_max() -> vec3<i32> { return vec3<i32>(0); }\n\
              fn $self.value.material(cell: vec3<i32>) -> u32 { return 0u; }\n",
         )],
+        offers: &[],
     })
 }
 

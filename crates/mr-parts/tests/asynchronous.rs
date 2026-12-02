@@ -1431,7 +1431,7 @@ fn opened_parts(empty: bool) -> [Component; 3] {
     if empty {
         static EMPTY: std::sync::OnceLock<[(&'static str, &'static str); 1]> = std::sync::OnceLock::new();
         let code = EMPTY.get_or_init(|| [(words_api(), "fn $self.value.f(x: u32) -> u32 { return 0u; }\n")]);
-        port = port.empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code });
+        port = port.empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code, offers: &[] });
     }
     let native: Vec<&'static str> = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
     let both: Vec<&'static str> = native.iter().copied().chain([words_api()]).collect();

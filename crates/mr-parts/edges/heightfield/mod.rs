@@ -58,6 +58,7 @@ pub fn port(name: &'static str) -> Port {
              fn $self.value.bounds_max() -> vec2<i32> { return vec2<i32>(0); }\n\
              fn $self.value.column(x: i32, z: i32) -> Column {\n    var none: Column;\n    return none;\n}\n",
         )],
+        offers: &[],
     })
 }
 

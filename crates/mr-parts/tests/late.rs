@@ -281,7 +281,7 @@ fn linked() -> mr_core::Library {
         }
     }
     fn open(name: &'static str) -> Port {
-        Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[] })
+        Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[], offers: &[] })
     }
     let mut lib = mr_parts::library();
     lib.components.extend([

@@ -394,7 +394,7 @@ impl DynNode for Asks {
 }
 
 fn opened(name: &'static str) -> Port {
-    Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[] })
+    Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[], offers: &[] })
 }
 
 fn opens() -> Component {
