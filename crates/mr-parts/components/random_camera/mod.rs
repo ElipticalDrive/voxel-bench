@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use crate::edges::camera::{self, PINHOLE_WGSL, Pinhole};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Read, Write};
 
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -61,16 +61,30 @@ impl Node {
 }
 
 impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        self.camera = Arc::new(self.pose());
-        self.frame += 1;
-        io.put::<camera::Value>(0, self.camera.clone());
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            self.camera = Arc::new(self.pose());
+            self.frame += 1;
+        } else {
+            io.put::<camera::Value>(0, self.camera.clone());
+        }
     }
     fn words_version(&self) -> u64 {
         self.frame as u64
     }
+    /// The camera, then the frame (which the code does not read).
     fn words(&self) -> Vec<Vec<u32>> {
-        vec![self.camera.words()]
+        let mut words = self.camera.words();
+        words.push(self.frame);
+        vec![words]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        let mut words = words.into_iter().next().expect("the camera's binding");
+        self.frame = words.pop().expect("the frame");
+        self.camera = Arc::new(Pinhole::of_words(&words));
     }
 }
 
@@ -85,14 +99,24 @@ pub fn component() -> Component {
             knob("in_plane", camera::IN_PLANE as f64, "with level 1: how far a ray may stray from the vertical plane of its screen column (camera::level); what it has beyond its default is tilt"),
             KnobDecl { name: "between", default: 0.0, doc: "1: eye and target in a plane between two layers of cells along x", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "between" }] },
         ],
-        functions: vec![FnDecl {
-            name: "camera",
-            domain: Domain::Open,
-            reads: vec![],
-            writes: vec![Write::Output { port: 0, how: Out::Callable }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-        }],
+        functions: vec![
+            FnDecl {
+                name: "move",
+                domain: Domain::Once,
+                reads: vec![Read::State],
+                writes: vec![Write::State],
+                pure: true,
+                apis: vec!["scalar"],
+            },
+            FnDecl {
+                name: "camera",
+                domain: Domain::Open,
+                reads: vec![Read::State],
+                writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                pure: true,
+                apis: vec!["scalar", "wgsl"],
+            },
+        ],
         new: |k| {
             let mut n = Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, level: k.get("level") >= 0.5, in_plane: k.get("in_plane") as f32, between: k.get("between") >= 0.5, frame: 0, camera: Arc::new(Pinhole::looking([1.0; 3], [0.0; 3], 60.0, 0.0)) };
             n.camera = Arc::new(n.pose());

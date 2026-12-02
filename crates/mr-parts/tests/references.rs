@@ -232,6 +232,87 @@ fn references_match_themselves() {
     }
 }
 
+/// One frame of an output: its words and their stored form.
+type Shown = (Vec<u32>, mr_core::Stored);
+
+/// Three frames of the output of `probe` on `kernel`, its input `at` fed by output `port` of
+/// `generator` (read by nothing else), its other inputs by generators too; `None` where the
+/// kernel cannot be opened.
+fn probed(
+    lib: &Library,
+    (generator, port): (&str, &str),
+    (name, probe): (&str, &Component),
+    at: usize,
+    kernel: &str,
+) -> Option<Vec<Shown>> {
+    let mut text = format!(
+        "kernel k = {kernel}\nnode g = {generator}\nnode p = {name} in k\nedge g.{port} -> p.{}\n",
+        probe.inputs[at].name
+    );
+    for (i, input) in probe.inputs.iter().enumerate().filter(|&(i, _)| i != at) {
+        let (from, port) = mr_core::meta::meanings(lib)
+            .into_iter()
+            .filter(|(_, _, m)| *m == Some(Meaning::Generator))
+            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.ty == input.ty).map(|o| (n, o.name)))
+            .expect("a generator of the probe's other inputs");
+        text += &format!("node i{i} = {from}\nedge i{i}.{port} -> p.{}\n", input.name);
+    }
+    text += &format!("output out = p.{}\n", probe.outputs[0].name);
+    let mut p = match mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), lib) {
+        Ok(p) => p,
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+        Err(e) => panic!("{text}{e:?}"),
+    };
+    let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
+    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words, stored)).collect())
+}
+
+/// A generator of open functions moves each frame whoever calls them: read only by code on the
+/// GPU (skipped where it cannot be opened), each frame differs from the native one of its number
+/// in fewer of its numbers, in the type's measure, than from any other; no two native frames are
+/// equal.
+#[test]
+fn a_generator_read_only_on_the_gpu_moves_as_natively() {
+    let lib = mr_parts::library();
+    let parts = mr_core::meta::meanings(&lib);
+    let differing = |(x, stored): &Shown, (y, _): &Shown| {
+        assert!(!x.is_empty() && x.len() == y.len());
+        let mut compared = mr_core::check::Compared::new("out", stored);
+        compared.add(x, y);
+        compared.kinds.iter().map(|k| k.count).sum::<usize>()
+    };
+    let mut found = 0;
+    for (generator, c, _) in parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Generator)) {
+        for port in c.outputs.iter().filter(|o| o.stored.is_none()) {
+            let (name, probe, at) = parts
+                .iter()
+                .filter(|(_, _, m)| *m == Some(Meaning::Probe))
+                .find_map(|(n, p, _)| Some((*n, p, p.inputs.iter().position(|i| i.ty == port.ty)?)))
+                .expect("a probe of the generator's open type");
+            found += 1;
+            let on = |kernel| probed(&lib, (generator, port.name), (name, probe), at, kernel);
+            let native = on("cpu").expect("the CPU");
+            let Some(gpu) = on("gpu") else {
+                eprintln!("SKIPPED: {generator} on the GPU");
+                continue;
+            };
+            for (f, ours) in gpu.iter().enumerate() {
+                let own = differing(ours, &native[f]);
+                for g in (0..native.len()).filter(|&g| g != f) {
+                    let moved = differing(&native[f], &native[g]) > 0;
+                    assert!(moved, "{generator}: native frames {f} and {g} are equal");
+                    let other = differing(ours, &native[g]);
+                    assert!(
+                        own < other,
+                        "{generator}: frame {f} on the GPU differs in {own} from the native one, in {other} from frame {g}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(found > 0, "no generator of open functions");
+}
+
 /// The technique a bug is planted in: its name, its own `new`, and the function whose second
 /// call the planted node drops.
 static PLANTED: Mutex<Option<(&'static str, MakeNode, usize)>> = Mutex::new(None);
