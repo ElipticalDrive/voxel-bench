@@ -32,6 +32,7 @@ use crate::requested::{Clock, Pacer, paced};
 /// A measure this build knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Measure {
+    /// The measure's name, as entries record it.
     pub name: &'static str,
     /// The samples' unit.
     pub unit: &'static str,
@@ -130,9 +131,13 @@ pub struct What {
     pub name: String,
     /// The knobs, fields and settings given, as said.
     pub knobs: String,
+    /// The frame sizes measured at, as said.
     pub sizes: String,
+    /// The devices of the run, as said.
     pub devices: String,
+    /// Where the nodes ran, as said.
     pub placement: String,
+    /// What the caller measured in (a view or a path through views).
     pub circumstance: String,
     /// For a build: which (`node.function (API, when)`) and how it was made; empty for a frame.
     pub build: String,
@@ -141,6 +146,7 @@ pub struct What {
 /// Under what it was measured.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Under {
+    /// The machine's name.
     pub machine: String,
     /// Shown; never compared.
     pub commit: String,
@@ -151,16 +157,22 @@ pub struct Under {
 /// Samples, or their summary.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
+    /// The samples themselves, one per run's measurement.
     Samples(Vec<f64>),
+    /// Only their summary.
     Summary(Summary),
 }
 
 /// A median with its quartiles and how many samples were summed up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Summary {
+    /// The median.
     pub median: f64,
+    /// The lower quartile.
     pub low: f64,
+    /// The upper quartile.
     pub high: f64,
+    /// How many samples.
     pub n: usize,
 }
 
@@ -187,6 +199,7 @@ impl Summary {
 }
 
 impl Value {
+    /// The summary of the samples, or the summary held; `None` where there are no samples.
     pub fn summary(&self) -> Option<Summary> {
         match self {
             Value::Samples(s) => Summary::of(s),
@@ -199,18 +212,26 @@ impl Value {
 /// begins at the last entry recorded as new or faster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recorded {
+    /// Nothing alike was recorded: new.
     New,
+    /// Faster than the pool it was judged against.
     Faster,
+    /// The same as that pool, within noise.
     Same,
 }
 
 /// One measure taken.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
+    /// What was measured.
     pub what: What,
+    /// Under what it was measured.
     pub under: Under,
+    /// The measure's name ([`Measure::name`]).
     pub measure: String,
+    /// The method, one of [`METHODS`]: how the samples were taken.
     pub method: String,
+    /// The samples or their summary.
     pub value: Value,
     /// How it was judged when recorded (`None`: not said; taken as new).
     pub recorded: Option<Recorded>,
@@ -369,6 +390,7 @@ pub struct Record {
 }
 
 impl Record {
+    /// The record in `text`, line by line; a line that is no entry is kept as it is.
     pub fn parse(text: &str) -> Record {
         let lines = text
             .lines()
@@ -412,6 +434,7 @@ impl Record {
         self.lines.len()
     }
 
+    /// Whether it holds no lines.
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
@@ -504,8 +527,11 @@ pub enum Verdict {
     NoRecord(String),
     /// Too few runs recorded for a spread: why.
     Unsettled(String),
+    /// The median is above the pool's by more than the noise.
     Slower,
+    /// Within the noise of the pool's median.
     Same,
+    /// Below the pool's median by more than the noise.
     Faster,
 }
 
@@ -513,10 +539,15 @@ pub enum Verdict {
 /// noise.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Judged {
+    /// The entry taken now.
     pub now: Entry,
+    /// The summary of its value.
     pub summary: Option<Summary>,
+    /// The summary of the pool it was judged against.
     pub was: Option<Summary>,
+    /// The spread the judgement allowed, in the measure's unit; 0 for an exact measure.
     pub noise: f64,
+    /// What it was found to be.
     pub verdict: Verdict,
 }
 

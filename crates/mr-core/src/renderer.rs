@@ -43,8 +43,11 @@ pub type InputValue = (String, Vec<u32>);
 /// for), the knobs refused and why, the device waits the frame took.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot {
+    /// The frame's outputs, or why it failed; `Ok` with none when no frame was asked for.
     pub outputs: Result<Vec<Output>, Failure>,
+    /// The knobs refused, each with the reason.
     pub refused: Vec<String>,
+    /// The times the frame waited for a device.
     pub waits: usize,
 }
 
@@ -52,11 +55,14 @@ pub struct Shot {
 /// compiler gave them, the reasons with their places.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Unmade {
+    /// The failure's text.
     pub text: String,
+    /// The reasons with their places, where the compiler gave them; empty otherwise.
     pub invalid: Vec<Invalid>,
 }
 
 impl Unmade {
+    /// A failure with text `text` and reasons `invalid`.
     pub fn new(text: impl ToString, invalid: Vec<Invalid>) -> Unmade {
         Unmade {
             text: text.to_string(),
@@ -97,22 +103,37 @@ pub struct Status {
     pub invalid: Vec<Invalid>,
     /// The failure of the program or, with none made, of the renderer.
     pub failure: Option<Failure>,
+    /// Every edge of the graph and how it came out ([`Program::edges`]).
     pub edges: Vec<EdgeShown>,
+    /// Every build made so far and what it cost ([`Program::builds`]).
     pub builds: Vec<BuildCost>,
     /// The functions being built; none: no build is under way.
     pub building: Vec<String>,
+    /// The builds that failed.
     pub build_failures: Vec<Invalid>,
+    /// How the fused functions compared with the dynamic form before the swap.
     pub swap_checks: Vec<SwapCheck>,
+    /// Per output node, the features it supports.
     pub features: Vec<Supported>,
+    /// Per node, where it runs (`API on DEVICE`, several when split).
     pub placement: Vec<(String, Vec<String>)>,
+    /// The modes the nodes keep of corner cases, as stated where each is placed.
     pub stated: Vec<Stated>,
+    /// The names of the devices the program opened back ends on.
     pub device_names: Vec<String>,
+    /// Per source node, the values a newer one replaced before a reader took them.
     pub replaced: Vec<(String, u64)>,
+    /// Per source node of an asynchronous edge, how many values have arrived.
     pub arrived: Vec<(String, u64)>,
+    /// The times the last frame waited for a device.
     pub waits: usize,
+    /// The functions run each frame, in order, as `node.function`.
     pub calls: Vec<String>,
+    /// The knobs set since compilation, each once with its latest value.
     pub knobs_set: Vec<Knob>,
+    /// The input nodes: name and type.
     pub inputs: Vec<(String, String)>,
+    /// The output nodes: name and type.
     pub outputs: Vec<(String, String)>,
     /// The observed open functions: name, and whether a handle is handed out or why not.
     pub handles: Vec<(String, Result<(), String>)>,

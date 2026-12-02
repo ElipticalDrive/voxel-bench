@@ -20,10 +20,8 @@ pub mod math;
 pub mod meta;
 pub mod model;
 pub mod parts;
-#[allow(missing_docs)]
 pub mod renderer;
 pub mod requested;
-#[allow(missing_docs)]
 pub mod speed;
 pub mod wire;
 pub mod worker;
