@@ -7,7 +7,9 @@
 //! the region `ties`, which the generator `values` can stay inside. Stated right scores 100 %,
 //! stated wrong lower on the made inputs only, unstated is checked under the default; stated
 //! free scores 100 % whichever it keeps (of three tied the first, the middle or the last: the
-//! reference gives each by its rank) and the score names the case. A second reference of the
+//! reference gives each by its rank) and the score names the case. A free case is free of each
+//! element: planted queries (`edges_*`, `contacts_*`) deciding a ray by one mode and the next by
+//! another score 100 %, an answer of neither mode does not. A second reference of the
 //! type, `pick_ref_empty`, decides case `empty`; a technique stating it is checked against it,
 //! one stating a mode no reference decides is flagged, not failed. `land` scatters item indices,
 //! nearest value wins, and states nothing: its tie is its API's (first on the CPU, any on the
@@ -30,6 +32,10 @@ use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
     Access, ApiType, Case, Cases, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
     Stored, Value, Write, CheckedBy, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
+};
+use mr_parts::edges::{
+    ray_query::{self, Contact, Hit, Orient, RayQuery, Rules},
+    triangles, voxel_volume,
 };
 
 static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
@@ -602,6 +608,174 @@ fn a_free_case_scores_unequal_what_is_not_tied() {
     let s = scores(&lib, "pick_free_off");
     let (_, made) = pair(&s);
     assert_eq!((fraction(made), made.free.clone()), (0.0, vec!["tie"]));
+}
+
+/// How a planted query decides a contact, a ray at a time.
+#[derive(Clone, Copy, PartialEq)]
+enum Resolve {
+    /// One mode for one ray, the other for the next (by the ray's numbers).
+    Mixed,
+    /// Every ray by the case's first mode; where the modes' answers differ, the answer of neither.
+    Off,
+}
+
+/// The answer by `resolve` of the two a free case's modes give for `ray`.
+fn resolved<O: Orient>(resolve: Resolve, ray: &mr_core::Ray, modes: impl Fn(usize) -> Option<Hit<O>>) -> Option<Hit<O>> {
+    if resolve == Resolve::Mixed {
+        let bits = ray.origin.iter().chain(&ray.dir).fold(0u32, |a, x| (a ^ x.to_bits()).wrapping_mul(0x9e37_79b1).rotate_left(13));
+        return modes((bits.wrapping_mul(0x85eb_ca6b) >> 31) as usize);
+    }
+    let (one, other) = (modes(0), modes(1));
+    if one == other {
+        return one;
+    }
+    // A material no generator gives (they are small).
+    one.or(other).map(|h| Hit { material: 60_000, ..h })
+}
+
+/// Triangles met by one of two rules of their edges, closed or open, per ray.
+struct Edges(triangles::Value, Resolve);
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+impl Edges {
+    /// The nearest triangle (of equal ones the first) met by `ray`, its edges its own if `closed`.
+    fn nearest<O: Orient>(&self, ray: &mr_core::Ray, tmax: f32, closed: bool) -> Option<Hit<O>> {
+        let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
+        let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let mut best: Option<(f64, [f64; 3], bool, u16)> = None;
+        for tri in self.0.iter() {
+            let [a, b, c] = tri.corners.map(|p| p.map(f64::from));
+            let n = cross(sub(b, a), sub(c, a));
+            let towards = dot(n, d);
+            let t = dot(n, sub(a, o)) / towards;
+            if towards == 0.0 || !(0.0..=f64::from(tmax)).contains(&t) || best.is_some_and(|b| b.0 <= t) {
+                continue;
+            }
+            let p = [0, 1, 2].map(|k| o[k] + t * d[k]);
+            let inside = |(from, to)| {
+                let side = dot(cross(sub(to, from), sub(p, from)), n);
+                side > 0.0 || (closed && side == 0.0)
+            };
+            if [(a, b), (b, c), (c, a)].into_iter().all(inside) {
+                best = Some((t, n, towards < 0.0, tri.material));
+            }
+        }
+        best.map(|(t, n, facing, m)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), m, || triangles::orientation(n, facing)))
+    }
+}
+
+impl<O: Orient> RayQuery<O> for Edges {
+    fn cast(&self, ray: &mr_core::Ray, tmax: f32) -> Option<Hit<O>> {
+        resolved(self.1, ray, |mode| self.nearest(ray, tmax, mode == 0))
+    }
+}
+
+/// Cells met by one of two rules, touched or stepped through, per ray.
+struct Contacts(Vec<ray_query::Cell>, Resolve);
+
+impl<O: Orient> RayQuery<O> for Contacts {
+    fn cast(&self, ray: &mr_core::Ray, tmax: f32) -> Option<Hit<O>> {
+        let contact = [Contact::Touch, Contact::Step];
+        resolved(self.1, ray, |mode| ray_query::nearest_cell_in(&self.0, ray, tmax, Rules { contact: contact[mode], ..Rules::default() }))
+    }
+}
+
+/// A node giving [`Edges`]; whether its hits hold the orientation.
+struct EdgesNode(Resolve, bool);
+
+impl DynNode for EdgesNode {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let tris: &triangles::Value = io.input(0);
+        ray_query::put(io, 0, self.1, Edges(tris.clone(), self.0));
+    }
+}
+
+/// A node giving [`Contacts`]; whether its hits hold the orientation.
+struct ContactsNode(Resolve, bool);
+
+impl DynNode for ContactsNode {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let volume: &voxel_volume::Value = io.input(0);
+        let (lo, hi) = volume.bounds();
+        let mut cells = vec![];
+        for z in lo[2]..hi[2] {
+            for y in lo[1]..hi[1] {
+                for x in lo[0]..hi[0] {
+                    let m = volume.material([x, y, z]);
+                    if m != 0 {
+                        cells.push(([x, y, z], m));
+                    }
+                }
+            }
+        }
+        ray_query::put(io, 0, self.1, Contacts(cells, self.0));
+    }
+}
+
+/// A technique with the ports and functions of the reference `of`, made by `new`, stating `mode`
+/// of `case`.
+fn like(of: &str, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, case: &'static str, mode: &'static str) -> Component {
+    let c = mr_parts::library().component(of).expect("listed");
+    let cases = Cases { keeps: vec![keeps(case, mode)], ..Cases::default() };
+    Component { doc: "Planted technique.", new, meta: TECHNIQUE, knobs: vec![], known: mr_core::known::none, cases, ..c }
+}
+
+fn edges_mixed(k: &mr_core::Knobs) -> Box<dyn DynNode> {
+    Box::new(EdgesNode(Resolve::Mixed, k.output_holds(0, ray_query::ORIENTATION)))
+}
+fn edges_off(k: &mr_core::Knobs) -> Box<dyn DynNode> {
+    Box::new(EdgesNode(Resolve::Off, k.output_holds(0, ray_query::ORIENTATION)))
+}
+fn contacts_mixed(k: &mr_core::Knobs) -> Box<dyn DynNode> {
+    Box::new(ContactsNode(Resolve::Mixed, k.output_holds(0, ray_query::ORIENTATION)))
+}
+fn contacts_off(k: &mr_core::Knobs) -> Box<dyn DynNode> {
+    Box::new(ContactsNode(Resolve::Off, k.output_holds(0, ray_query::ORIENTATION)))
+}
+
+/// A free case is free of each element: a query deciding one ray by one mode and the next by
+/// another scores equal where the case is left free, though by either mode decided it does not
+/// (so both occur among the rays asked); an answer of neither mode is refused, at the rays where
+/// the modes differ only.
+#[test]
+fn a_free_case_allows_each_element_its_own_mode_and_no_answer_of_none() {
+    let mut lib = library();
+    lib.components.extend([
+        ("edges_mixed", (|| like("triangle_walk", edges_mixed, "edge", "any")) as fn() -> Component),
+        ("edges_mixed_closed", || like("triangle_walk", edges_mixed, "edge", "closed")),
+        ("edges_mixed_open", || like("triangle_walk", edges_mixed, "edge", "open")),
+        ("edges_off", || like("triangle_walk", edges_off, "edge", "any")),
+        ("contacts_mixed", || like("brute_walk", contacts_mixed, "contact", "any")),
+        ("contacts_mixed_touch", || like("brute_walk", contacts_mixed, "contact", "touch")),
+        ("contacts_mixed_step", || like("brute_walk", contacts_mixed, "contact", "step")),
+        ("contacts_off", || like("brute_walk", contacts_off, "contact", "any")),
+    ]);
+    // Equal and compared, on the made inputs of every placement together.
+    let made = |name: &str| -> (usize, usize) {
+        let s = scores(&lib, name);
+        let made = s.iter().filter(|s| s.regions.iter().any(|(_, r)| *r == "contacts"));
+        made.map(|s| s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"))).fold((0, 0), |(e, t), i| (e + i.equal, t + i.total))
+    };
+    for (mixed, decided, off) in [
+        ("edges_mixed", ["edges_mixed_closed", "edges_mixed_open"], "edges_off"),
+        ("contacts_mixed", ["contacts_mixed_touch", "contacts_mixed_step"], "contacts_off"),
+    ] {
+        assert!(scores(&lib, mixed).iter().all(|s| fraction(s) == 1.0), "{mixed}");
+        let (equal, total) = made(mixed);
+        assert!(equal == total && total > 0, "{mixed}: {equal} of {total}");
+        let wrong = decided.map(|name| {
+            let (equal, total) = made(name);
+            assert!(equal < total, "{name}: {equal} of {total}");
+            total - equal
+        });
+        // At the rays where the modes differ the mixed query is wrong under one of the two.
+        let (equal, total) = made(off);
+        assert_eq!(total - equal, wrong[0] + wrong[1], "{off}: {equal} of {total}");
+    }
 }
 
 /// A reference with a case to leave free and no rank.
