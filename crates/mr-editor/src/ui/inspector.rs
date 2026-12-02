@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use egui::{Id, RichText, ScrollArea, TextEdit, Ui};
 use mr_core::{Graph, KnobDecl, graph::EdgeSpec};
 
-use super::{RED, canvas::type_colour, knobs};
+use super::{RED, canvas::type_colour, keys, knobs};
 use crate::{
     command::{Command, Which},
     describe::{self, Place, PortAbout},
@@ -279,7 +279,7 @@ impl Inspector {
         }
         let r = ui.add(TextEdit::multiline(typed).desired_width(f32::INFINITY).desired_rows(3).hint_text("the file's leading comment"));
         if r.lost_focus() {
-            match ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            match ui.input(|i| keys::CANCEL.pressed(i)) {
                 true => typed.clone_from(&now),
                 false if *typed != now => edits.push(Edit::Describe(typed.clone())),
                 false => {}

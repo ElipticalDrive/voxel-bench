@@ -1,8 +1,8 @@
 //! A value's row, the same wherever values are listed: a mark | the value | its name.
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2};
 use mr_core::Mode;
 
-use super::RED;
+use super::{RED, keys};
 use crate::scene::{BODY, KNOB, MARK, VALUE, number};
 
 pub const BRIGHT: Color32 = Color32::from_gray(235);
@@ -59,12 +59,13 @@ fn tick(modes: &[Mode]) -> bool {
 
 /// The row in the flow of `ui`, the reasons under it.
 pub fn row(ui: &mut Ui, id: Id, row: &Row) -> Option<Set> {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), KNOB), Sense::hover());
-    let (set, bad) = at(ui, rect, id, row, 1.0);
+    let scale = super::text_scale(ui);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), KNOB * scale), Sense::hover());
+    let (set, bad) = at(ui, rect, id, row, scale);
     for r in row.refused.iter().chain(&bad) {
         ui.horizontal(|ui| {
             ui.add_space(MARK);
-            ui.add(egui::Label::new(RichText::new(r).size(BODY).color(RED)).wrap());
+            ui.add(egui::Label::new(RichText::new(r).size(BODY * scale).color(RED)).wrap());
         });
     }
     set
@@ -124,7 +125,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
         }
         let mut done = false;
         if r.lost_focus() {
-            let cancelled = ui.input(|i| i.key_pressed(Key::Escape));
+            let cancelled = ui.input(|i| keys::CANCEL.pressed(i));
             match t.text.trim().parse::<f64>() {
                 _ if cancelled => done = true,
                 Ok(v) if !v.is_nan() => {
@@ -150,7 +151,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
         if tick(row.modes) {
             let on = row.value == 1.0;
             inside.text(inner.left_center(), Align2::LEFT_CENTER, if on { "☑ on" } else { "☐ off" }, font, colour);
-            if r.clicked() {
+            if keys::TYPE.clicked_at_all(&r) {
                 set = Some(Set::To(1.0 - row.value));
             }
         } else {
@@ -168,7 +169,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
                         }
                     }
                 });
-            } else if r.clicked() {
+            } else if keys::TYPE.clicked_at_all(&r) {
                 let t = Typing { text: number(row.value), of: row.value, bad: None, fresh: true };
                 ui.data_mut(|d| d.insert_temp(id, t));
             }

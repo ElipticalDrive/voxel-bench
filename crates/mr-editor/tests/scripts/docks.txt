@@ -1,0 +1,38 @@
+# The docks: as they start, large and small; the left dock open, the view in the centre, a dock
+# collapsed, a pane in a window of its own, the preferences.
+open graphs/spine-gpu.graph
+wait compiled
+window 1700 1000
+wait 2 s
+shot target/editor/h-default.png
+front keys
+wait 1 s
+shot target/editor/h-keys.png
+front inspector
+window 1200 700
+wait 2 s
+shot target/editor/h-small.png
+window 1700 1000
+collapse left off
+collapse bottom off
+wait 2 s
+shot target/editor/h-left.png
+swap
+wait 2 s
+shot target/editor/h-swapped.png
+swap
+collapse left on
+collapse right on
+wait 2 s
+shot target/editor/h-collapsed.png
+collapse right off
+dock inspector window
+preferences on
+scale 1.2
+text-scale 1.2
+wait 2 s
+shot target/editor/h-scaled.png
+fullscreen on
+wait 2 s
+shot target/editor/h-fullscreen.png
+quit

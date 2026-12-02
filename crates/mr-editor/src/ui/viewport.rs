@@ -93,7 +93,7 @@ impl Ui {
         let label = tile.output.as_ref().map(|o| &o.0);
         let id = ui.id().with(("tile", tile.graph, label));
         let r = ui.interact(rect, id, Sense::click_and_drag());
-        if r.clicked() || r.drag_started() {
+        if keys::FLY.clicked_at_all(&r) || keys::LOOK.started(&r) {
             r.request_focus();
         }
         if r.has_focus() {
@@ -105,14 +105,14 @@ impl Ui {
                 self.flying = false;
             }
         }
-        if r.dragged() {
+        if keys::LOOK.dragged(&r) {
             let look = r.drag_delta() * 0.004;
             if look != Vec2::ZERO {
                 editor.push(Command::Fly { go: [0.0; 3], turn: [look.x as f64, -look.y as f64] });
             }
         }
         if r.hovered() {
-            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+            let wheel = ui.input(|i| keys::SPEED.turned(i));
             if wheel != 0.0 {
                 editor.push(Command::Speed((editor.speed * 1.1f64.powf(wheel as f64 / 40.0)).clamp(0.1, 10_000.0)));
             }
@@ -186,7 +186,7 @@ impl Ui {
         if overlays || failed {
             let mut y = rect.min.y + 4.0;
             for (line, colour) in said {
-                let galley = painter.layout(line, FontId::monospace(12.0), colour, (rect.width() - 16.0).max(40.0));
+                let galley = painter.layout(line, FontId::monospace(12.0 * super::text_scale(ui)), colour, (rect.width() - 16.0).max(40.0));
                 let back = Rect::from_min_size(Pos2::new(rect.min.x + 4.0, y), galley.size() + Vec2::new(8.0, 4.0));
                 painter.rect_filled(back, 2.0, Color32::from_black_alpha(170));
                 painter.galley(back.min + Vec2::new(4.0, 2.0), galley, colour);

@@ -1,8 +1,8 @@
 //! The one picker of every list of choices: a filter, the entries in groups, what cannot fit
 //! last with why. The arrows move, Enter picks, Escape closes.
-use egui::{Color32, FontId, Key, Modifiers, Popup, PopupCloseBehavior, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2};
+use egui::{Color32, FontId, Popup, PopupCloseBehavior, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2};
 
-use super::{ORANGE, knobs};
+use super::{ORANGE, keys, knobs};
 use crate::{
     choose::{self, Choice, Entry, Group},
     command::{Ask, Asked, Command},
@@ -90,9 +90,10 @@ impl Picker {
 
     fn inside(&mut self, ui: &mut Ui, choice: &Choice) -> Option<String> {
         ui.set_width(WIDTH);
-        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        let step = key(Key::ArrowDown) as isize - key(Key::ArrowUp) as isize + 12 * (key(Key::PageDown) as isize - key(Key::PageUp) as isize);
-        let enter = key(Key::Enter);
+        let tall = ROW * super::text_scale(ui);
+        let key = |g: keys::Gesture| g.taken(ui.ctx());
+        let step = key(keys::NEXT_ENTRY) as isize - key(keys::LAST_ENTRY) as isize + 12 * (key(keys::PAGE_DOWN) as isize - key(keys::PAGE_UP) as isize);
+        let enter = key(keys::CHOOSE);
         ui.label(RichText::new(title(choice)).color(knobs::DIM));
         let edit = TextEdit::singleline(&mut self.filter).hint_text("filter").desired_width(f32::INFINITY);
         let field = ui.add(edit);
@@ -120,21 +121,21 @@ impl Picker {
         } else {
             self.at = self.at.saturating_add_signed(step).min(count - 1);
             // What the keys are at stays in view.
-            let place = rows.iter().position(|r| matches!(r, Row::Entry(k, _) if *k == self.at)).unwrap_or(0) as f32 * ROW;
-            let high = HEIGHT.min(ROW * rows.len() as f32);
+            let place = rows.iter().position(|r| matches!(r, Row::Entry(k, _) if *k == self.at)).unwrap_or(0) as f32 * tall;
+            let high = HEIGHT.min(tall * rows.len() as f32);
             let mut list = ScrollArea::vertical().id_salt("list").max_height(HEIGHT).auto_shrink([false, true]);
             if step != 0 {
-                let top = if place <= ROW { 0.0 } else { place };
-                self.offset = self.offset.clamp(place + ROW - high, top.max(place + ROW - high));
+                let top = if place <= tall { 0.0 } else { place };
+                self.offset = self.offset.clamp(place + tall - high, top.max(place + tall - high));
                 list = list.vertical_scroll_offset(self.offset);
             }
             ui.spacing_mut().item_spacing.y = 0.0;
-            let out = list.show_rows(ui, ROW, rows.len(), |ui, seen| {
+            let out = list.show_rows(ui, tall, rows.len(), |ui, seen| {
                 for r in &rows[seen] {
-                    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), tall), Sense::click());
                     match r {
                         Row::Group(g) => {
-                            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, &g.name, FontId::proportional(12.0), super::BLUE);
+                            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, &g.name, FontId::proportional(12.0 * super::text_scale(ui)), super::BLUE);
                             if !g.doc.is_empty() {
                                 response.on_hover_text(&g.doc);
                             }
@@ -179,8 +180,9 @@ fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
     }
     let fits = e.no.is_none();
     let colour = if fits { knobs::BRIGHT } else { knobs::DIM };
-    let font = FontId::proportional(13.0);
-    let small = FontId::proportional(12.0);
+    let s = super::text_scale(ui);
+    let font = FontId::proportional(13.0 * s);
+    let small = FontId::proportional(12.0 * s);
     let mut x = rect.min.x + 8.0;
     let middle = |x: f32, g: &egui::Galley| Pos2::new(x, rect.center().y - g.size().y / 2.0);
     if e.now {
@@ -197,8 +199,8 @@ fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
     painter.galley(middle(x, &g), g.clone(), colour);
     x += g.size().x + 8.0;
     for mark in &e.marks {
-        let g = painter.layout_no_wrap(mark.clone(), FontId::proportional(11.0), knobs::DIM);
-        let chip = Rect::from_min_size(Pos2::new(x, rect.min.y + 3.0), Vec2::new(g.size().x + 8.0, ROW - 6.0));
+        let g = painter.layout_no_wrap(mark.clone(), FontId::proportional(11.0 * s), knobs::DIM);
+        let chip = Rect::from_min_size(Pos2::new(x, rect.min.y + 3.0), Vec2::new(g.size().x + 8.0, rect.height() - 6.0));
         painter.rect_stroke(chip, 3.0, Stroke::new(1.0, Color32::from_gray(95)), egui::StrokeKind::Inside);
         painter.galley(middle(x + 4.0, &g), g, knobs::DIM);
         x = chip.max.x + 5.0;

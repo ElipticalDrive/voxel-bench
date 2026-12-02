@@ -14,6 +14,7 @@ pub mod choose;
 pub mod command;
 pub mod describe;
 pub mod doc;
+pub mod docks;
 pub mod editor;
 pub mod gesture;
 pub mod layout;
@@ -26,6 +27,7 @@ pub mod values;
 
 use command::Command;
 use editor::Editor;
+use prefs::Store;
 use script::{Act, Script};
 
 /// The variable naming a script to play.
@@ -38,22 +40,28 @@ pub struct App {
     pub editor: Editor,
     ui: ui::Ui,
     script: Option<Script>,
+    store: Option<Store>,
     close_at: Option<Instant>,
 }
 
 impl App {
-    /// With the graphs at `paths` open.
+    /// With the graphs at `paths` open, nothing kept.
     pub fn new(paths: &[String], script: Option<Script>) -> App {
         let mut editor = Editor::default();
         for path in paths {
             editor.push(Command::Open { path: path.clone(), beside: false });
         }
-        App { editor, ui: ui::Ui::default(), script, close_at: None }
+        App { editor, ui: ui::Ui::default(), script, store: None, close_at: None }
     }
 
-    /// Whether a script is played: what it opens and sizes is not kept.
-    fn scripted(&self) -> bool {
-        self.script.is_some()
+    /// As it was left, with the graphs at `paths` open in place of those that were, if any are
+    /// named; kept in `dir` from then on.
+    pub fn kept(paths: &[String], script: Option<Script>, dir: PathBuf) -> App {
+        let mut app = App::new(&[], script);
+        let mut store = Store::at(dir);
+        store.restore(&mut app.editor, paths);
+        app.store = Some(store);
+        app
     }
 
     /// Takes the pictures asked for, plays the script, makes the commands and lets the
@@ -73,6 +81,7 @@ impl App {
             for act in script.frame(self.editor.compiled()) {
                 match act {
                     Act::Command(c) => self.editor.push(c),
+                    Act::Window([w, h]) => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h))),
                     Act::Shot(path) => ui::shoot(ctx, path),
                 }
             }
@@ -81,8 +90,14 @@ impl App {
             self.editor.push(Command::Leave);
         }
         for why in self.editor.frame() {
-            if self.scripted() {
+            if self.script.is_some() {
                 eprintln!("the script: {why}");
+            }
+        }
+        if let Some(store) = &mut self.store {
+            match self.editor.leave {
+                true => store.end(&mut self.editor),
+                false => store.keep(&mut self.editor, false),
             }
         }
         if self.editor.leave {
@@ -111,14 +126,8 @@ impl eframe::App for App {
         self.draw(ui);
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        if !self.scripted() {
-            prefs::keep_recent(storage, &self.editor.recent);
-        }
-    }
-
     fn persist_egui_memory(&self) -> bool {
-        !self.scripted()
+        self.store.is_some()
     }
 }
 
@@ -151,18 +160,20 @@ pub fn run(paths: &[String]) -> Result<(), String> {
     let script = scripted()?;
     let seconds = std::env::var(SECONDS).ok().map(|s| s.parse::<f64>().ok().filter(|s| s.is_finite() && *s >= 0.0).ok_or(format!("bad {SECONDS}={s}")));
     let close_at = seconds.transpose()?.map(|s| Instant::now() + Duration::from_secs_f64(s));
+    // A script keeps nothing, unless it is said where.
+    let named = std::env::var_os(prefs::CONFIG).is_some_and(|d| !d.is_empty());
+    let dir = prefs::dir_of(|v| std::env::var_os(v)).filter(|_| script.is_none() || named);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("MultiRenderer").with_app_id("multirenderer").with_inner_size([1600.0, 950.0]),
-        persist_window: script.is_none(),
-        persistence_path: prefs::path(),
+        persist_window: dir.is_some(),
+        persistence_path: dir.as_deref().map(prefs::eframe_file),
         ..Default::default()
     };
-    let mut app = App { close_at, ..App::new(paths, script) };
-    let made = Box::new(move |cc: &eframe::CreationContext| {
-        if let Some(storage) = cc.storage.filter(|_| !app.scripted()) {
-            app.editor.recent = prefs::recent(storage);
-        }
-        Ok(Box::new(app) as Box<dyn eframe::App>)
-    });
+    let app = match dir {
+        Some(dir) => App::kept(paths, script, dir),
+        None => App::new(paths, script),
+    };
+    let app = App { close_at, ..app };
+    let made = Box::new(move |_: &eframe::CreationContext| Ok(Box::new(app) as Box<dyn eframe::App>));
     eframe::run_native("multirenderer", options, made).map_err(|e| format!("cannot open a window: {e}"))
 }

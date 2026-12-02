@@ -2,31 +2,38 @@
 //! state, the log. It reads the editor and pushes commands; it changes nothing itself.
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use egui::{Color32, Panel};
+use egui::{Color32, Panel, RichText, TextEdit};
 
 pub mod canvas;
+mod dock;
 mod inspector;
-mod keys;
+pub mod keys;
 pub mod knobs;
 mod log;
 mod menu;
+pub mod panes;
 mod picker;
+mod preferences;
 mod status;
 mod text;
 mod toolbar;
 mod viewport;
 
 use crate::{
-    command::{Command, Pane, Which},
+    command::{Command, Which},
+    docks::Place,
     editor::{Asking, Editor},
     session::State,
     values::Shown,
 };
+use panes::Pane;
 
 /// What the UI keeps of its own.
 #[derive(Default)]
 pub struct Ui {
     toolbar: toolbar::Toolbar,
+    docks: dock::Docks,
+    preferences: preferences::Preferences,
     canvas: canvas::Canvas,
     inspector: inspector::Inspector,
     picker: picker::Picker,
@@ -36,6 +43,8 @@ pub struct Ui {
     /// The tiles' pictures, by graph and output.
     pictures: HashMap<(u64, String), viewport::Picture>,
     shown: Shown,
+    /// Where the graphs with no file are to be saved, asked before closing.
+    files: HashMap<u64, String>,
     /// Whether a tile has the keyboard.
     flying: bool,
     fullscreen: bool,
@@ -103,62 +112,37 @@ impl Ui {
         }
         self.texts.retain(|id, _| editor.graphs.iter().any(|o| o.id == *id));
         self.pictures.retain(|(id, _), _| editor.graphs.iter().any(|o| o.id == *id));
-        keys::shortcuts(editor, &ctx, self.flying);
+        self.preferences.apply(editor, &ctx);
+        let flying = std::mem::take(&mut self.flying);
+        keys::shortcuts(editor, &ctx, flying);
         if !self.fullscreen {
             Panel::top("toolbar").show(ui, |ui| self.toolbar.draw(editor, ui));
-            let shows = |p| editor.panes.contains(&p);
-            let (graph, view, inspector, text, log) = (shows(Pane::Graph), shows(Pane::View), shows(Pane::Inspector), shows(Pane::Text), shows(Pane::Log));
-            self.flying &= view;
-            if log {
-                Panel::bottom("log").resizable(true).default_size(130.0).show(ui, |ui| log::draw(editor, ui));
-            }
-            let width = ui.available_width();
-            if text && (graph || view || inspector) {
-                Panel::left("text").resizable(true).default_size(0.28 * width).show(ui, |ui| self.text(editor, ui));
-            } else if text {
-                egui::CentralPanel::default().show(ui, |ui| self.text(editor, ui));
-            }
-            // The view and the inspector under it are at the right of the canvas, if it is shown.
-            if graph && (view || inspector) {
-                Panel::right("right").resizable(true).frame(egui::Frame::NONE).default_size(0.4 * width).size_range(120.0..=0.85 * width).show(ui, |ui| self.right(editor, ui, view, inspector));
-            } else if view || inspector {
-                egui::CentralPanel::no_frame().show(ui, |ui| self.right(editor, ui, view, inspector));
-            }
-            if graph {
-                let frame = egui::Frame::NONE.fill(ui.visuals().panel_fill);
-                egui::CentralPanel::no_frame().frame(frame).show(ui, |ui| self.canvas.draw(editor, ui));
-            }
+            egui::CentralPanel::no_frame().show(ui, |ui| self.docks(editor, ui));
         } else {
-            egui::CentralPanel::no_frame().show(ui, |ui| self.view(editor, ui));
+            egui::CentralPanel::no_frame().show(ui, |ui| self.alone(editor, ui));
         }
-        self.asked(editor, ui);
+        self.windows(editor, &ctx, flying);
+        if editor.docks.place(Pane::GRAPH) != Place::Window {
+            let drawn = match self.fullscreen {
+                true => editor.docks.centre == Some(Pane::GRAPH),
+                false => editor.docks.visible(Pane::GRAPH),
+            };
+            self.asked(editor, ui, drawn);
+        }
         if let Some(text) = editor.to_clipboard.take() {
             ctx.copy_text(text);
         }
-        ask(editor, &ctx);
+        preferences::window(editor, &ctx);
+        self.ask(editor, &ctx);
     }
 
-    /// The picker or menu open.
-    fn asked(&mut self, editor: &mut Editor, ui: &egui::Ui) {
+    /// The picker or menu open; `canvas`: the canvas is drawn.
+    fn asked(&mut self, editor: &mut Editor, ui: &egui::Ui, canvas: bool) {
         let under_toolbar = ui.ctx().content_rect().left_top() + egui::vec2(8.0, 30.0);
-        let on_canvas = !self.fullscreen && editor.panes.contains(&Pane::Graph);
-        let pos = self.canvas.asked(editor).filter(|_| on_canvas).unwrap_or(under_toolbar);
+        let pos = self.canvas.asked(editor).filter(|_| canvas).unwrap_or(under_toolbar);
         self.picker.draw(editor, ui, pos);
         if let Some(item) = self.menu.draw(editor, ui, pos) {
             self.canvas.rename_item(item);
-        }
-    }
-
-    /// The view, the inspector under it.
-    fn right(&mut self, editor: &mut Editor, ui: &mut egui::Ui, view: bool, inspector: bool) {
-        if inspector && view {
-            let high = ui.available_height();
-            Panel::bottom("inspector").resizable(true).default_size(0.42 * high).size_range(60.0..=0.85 * high).show(ui, |ui| self.inspector.draw(editor, ui));
-        } else if inspector {
-            egui::CentralPanel::default().show(ui, |ui| self.inspector.draw(editor, ui));
-        }
-        if view {
-            egui::CentralPanel::no_frame().show(ui, |ui| self.view(editor, ui));
         }
     }
 
@@ -173,36 +157,66 @@ impl Ui {
         status::draw(editor, id, &name, ui);
         self.texts.entry(id).or_default().draw(editor, id, ui);
     }
+    /// The question asked before unsaved edits are dropped.
+    fn ask(&mut self, editor: &mut Editor, ctx: &egui::Context) {
+        let Some(asking) = editor.asking else {
+            self.files.clear();
+            return;
+        };
+        let mut pushed = vec![];
+        let modal = egui::Modal::new("asking".into()).show(ctx, |ui| {
+            ui.strong("Unsaved edits");
+            let unsaved = editor.graphs.iter().filter(|o| match asking {
+                Asking::Close(id) => o.id == id,
+                Asking::Quit => o.doc.dirty(),
+            });
+            let mut saves = vec![];
+            for o in unsaved {
+                ui.horizontal(|ui| {
+                    ui.label(o.name(&editor.graphs));
+                    saves.push(Command::Select(Which::Id(o.id)));
+                    if let Some(p) = &o.doc.path {
+                        ui.weak(p.to_string_lossy());
+                        saves.push(Command::Save);
+                        return;
+                    }
+                    let path = self.files.entry(o.id).or_insert_with(|| "graphs/new.graph".into());
+                    ui.add(TextEdit::singleline(path).desired_width(300.0));
+                    if std::path::Path::new(path).exists() {
+                        ui.label(RichText::new("replaces the file there").color(ORANGE));
+                    }
+                    saves.push(Command::SaveAs(path.clone()));
+                });
+            }
+            if let Some(why) = &editor.refused {
+                ui.label(RichText::new(why).color(RED));
+            }
+            let (drop, again) = match asking {
+                Asking::Close(id) => (Command::Discard(Which::Id(id)), Command::Close(Which::Id(id))),
+                Asking::Quit => (Command::Leave, Command::Quit),
+            };
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    // What could not be saved is asked of again.
+                    pushed.append(&mut saves);
+                    pushed.push(again);
+                }
+                if ui.button("Discard").clicked() {
+                    pushed.push(drop);
+                }
+                if ui.button("Cancel").clicked() {
+                    pushed.push(Command::Stay);
+                }
+            });
+        });
+        if pushed.is_empty() && modal.should_close() {
+            pushed.push(Command::Stay);
+        }
+        pushed.into_iter().for_each(|c| editor.push(c));
+    }
 }
 
-/// The question asked before unsaved edits are dropped.
-fn ask(editor: &mut Editor, ctx: &egui::Context) {
-    let Some(asking) = editor.asking else { return };
-    let mut pushed = vec![];
-    egui::Modal::new("asking".into()).show(ctx, |ui| {
-        let unsaved = editor.graphs.iter().filter(|o| match asking {
-            Asking::Close(id) => o.id == id,
-            Asking::Quit => o.doc.dirty(),
-        });
-        let names: Vec<String> = unsaved.map(|o| o.name(&editor.graphs)).collect();
-        ui.label(format!("Unsaved edits: {}", names.join(", ")));
-        ui.horizontal(|ui| {
-            let drop = match asking {
-                Asking::Close(id) => Command::Discard(Which::Id(id)),
-                Asking::Quit => Command::Leave,
-            };
-            if let Asking::Close(id) = asking
-                && ui.button("Save and close").clicked()
-            {
-                pushed.extend([Command::Stay, Command::Select(Which::Id(id)), Command::Save, Command::Close(Which::Id(id))]);
-            }
-            if ui.button("Drop them").clicked() {
-                pushed.push(drop);
-            }
-            if ui.button("Cancel").clicked() {
-                pushed.push(Command::Stay);
-            }
-        });
-    });
-    pushed.into_iter().for_each(|c| editor.push(c));
+/// How much larger than its own size text is.
+pub fn text_scale(ui: &egui::Ui) -> f32 {
+    ui.style().text_styles[&egui::TextStyle::Body].size / egui::Style::default().text_styles[&egui::TextStyle::Body].size
 }

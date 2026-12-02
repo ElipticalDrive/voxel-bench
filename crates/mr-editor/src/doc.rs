@@ -540,6 +540,14 @@ impl Document {
         Ok((Document { saved: Some(content.text()), path: Some(path), content, ..Document::default() }, lost))
     }
 
+    /// Of the file `path`, with `text` in place of its own as an edit.
+    pub fn draft(path: Option<PathBuf>, text: &str) -> Result<Document, String> {
+        let file = path.as_ref().and_then(|p| Document::open(p).ok());
+        let mut doc = file.map_or(Document { path, ..Document::default() }, |f| f.0);
+        doc.edit(&Edit::Replace(text.into()))?;
+        Ok(doc)
+    }
+
     pub fn content(&self) -> &Content {
         &self.content
     }

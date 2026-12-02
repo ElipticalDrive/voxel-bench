@@ -1,7 +1,7 @@
 //! The graph's text, editable; applied as one edit.
-use egui::{Key, Modifiers, RichText, ScrollArea, TextEdit};
+use egui::{RichText, ScrollArea, TextEdit};
 
-use super::RED;
+use super::{RED, keys};
 use crate::{
     command::{Command, Which},
     doc::Edit,
@@ -30,7 +30,7 @@ impl Text {
         let mut apply = false;
         let mut error = open.text_error.clone();
         ui.horizontal(|ui| {
-            apply = ui.add_enabled(changed, egui::Button::new("Apply")).on_hover_text("as one edit (Ctrl+Enter)").clicked();
+            apply = ui.add_enabled(changed, egui::Button::new("Apply")).on_hover_text(format!("as one edit ({})", keys::APPLY.names())).clicked();
             if ui.add_enabled(changed, egui::Button::new("Revert")).clicked() {
                 self.edited.clone_from(&now);
                 self.from.clone_from(&now);
@@ -49,7 +49,7 @@ impl Text {
         }
         let field = ui.id().with(("graph text", id));
         let focused = ui.memory(|m| m.has_focus(field));
-        if focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
+        if focused && keys::APPLY.taken(ui.ctx()) {
             apply = changed;
         }
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {

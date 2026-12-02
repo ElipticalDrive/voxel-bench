@@ -10,11 +10,14 @@ use mr_parts::flown::Pose;
 use crate::{
     boundary,
     choose::{self, Offer},
-    command::{Ask, Asked, Camera, Command, Pane, Queue, Which},
+    command::{Ask, Asked, Camera, Command, Queue, Which},
     describe::Described,
     doc::{Document, Edit, Item, Layout},
+    docks::Docks,
     gesture::{self, Drag},
+    prefs::{Scales, Was},
     session::{Drive, Leaving, Session, State},
+    ui::panes::Pane,
 };
 
 /// How many graphs opened last are kept.
@@ -102,7 +105,14 @@ pub struct Editor {
     pub cap: Option<f64>,
     pub want: Option<f64>,
     pub view: View,
-    pub panes: Vec<Pane>,
+    pub docks: Docks,
+    /// A pane whose window is to come in front.
+    pub to_focus: Option<Pane>,
+    pub scales: Scales,
+    /// Whether the preferences are shown.
+    pub preferences: bool,
+    /// What the editor has to say at its start.
+    pub notice: Option<String>,
     pub log: Vec<Line>,
     /// The last thing said of a command that was refused.
     pub refused: Option<String>,
@@ -138,7 +148,11 @@ impl Default for Editor {
             cap: None,
             want: None,
             view: View { overlays: true, ..View::default() },
-            panes: vec![Pane::Graph, Pane::View, Pane::Inspector],
+            docks: Docks::default(),
+            to_focus: None,
+            scales: Scales::default(),
+            preferences: false,
+            notice: None,
             log: vec![],
             refused: None,
             recent: vec![],
@@ -157,7 +171,7 @@ impl Default for Editor {
 }
 
 /// `path` as one file is told from another.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub fn same_file(a: &Path, b: &Path) -> bool {
     let full = |p: &Path| p.canonicalize().unwrap_or(p.to_path_buf());
     full(a) == full(b)
 }
@@ -215,14 +229,17 @@ impl Editor {
     /// Makes every command waiting, then lets every session go on. The commands refused, why.
     pub fn frame(&mut self) -> Vec<String> {
         let mut refused = vec![];
-        for c in self.queue.drain() {
-            let done = self.make(c);
-            if let Err(e) = &done {
+        let commands = self.queue.drain();
+        if !commands.is_empty() {
+            self.refused = None;
+        }
+        for c in commands {
+            if let Err(e) = self.make(c) {
                 let graph = self.shown().map_or(String::new(), |o| o.name(&self.graphs));
                 self.say(&graph, e.clone());
                 refused.push(e.clone());
+                self.refused = Some(e);
             }
-            self.refused = done.err();
         }
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
         let mut said = vec![];
@@ -303,6 +320,22 @@ impl Editor {
         self.shown = Some(id);
     }
 
+    /// Opens a graph as it was; its number.
+    pub fn reopen(&mut self, was: &Was) -> Result<u64, String> {
+        let (mut doc, lost) = match (&was.text, &was.path) {
+            (Some(text), path) => (Document::draft(path.clone(), text)?, None),
+            (None, Some(path)) => Document::open(path)?,
+            (None, None) => (Document::default(), None),
+        };
+        doc.layout = was.layout.clone();
+        let name = doc.name();
+        self.add(doc);
+        if let Some(lost) = lost {
+            self.say(&name, lost);
+        }
+        Ok(self.opened)
+    }
+
     /// The graph open at `at`, closed.
     fn close(&mut self, at: usize) {
         let open = self.graphs.remove(at);
@@ -312,7 +345,7 @@ impl Editor {
         self.asking = None;
     }
 
-    fn remember(&mut self, path: &Path) {
+    pub fn remember(&mut self, path: &Path) {
         self.recent.retain(|p| !same_file(p, path));
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(RECENT);
@@ -401,12 +434,20 @@ impl Editor {
             }
             Command::Pause(p) => self.paused = p,
             Command::Hold(h) => self.held = h,
-            Command::Show(p, show) => {
-                self.panes.retain(|q| *q != p);
-                if show {
-                    self.panes.push(p);
-                }
+            Command::Show(p) => {
+                self.docks.show(p);
+                self.to_focus = Some(p);
             }
+            Command::Front(p) => self.docks.front(p),
+            Command::Dock(p, place) => self.docks.put(p, place),
+            Command::Collapse(side, on) => self.docks.collapse(side, on),
+            Command::DockSize(side, share) => self.docks.resize(side, share),
+            Command::Split(share) => self.docks.set_split(share),
+            Command::Swap => self.docks.swap(),
+            Command::Scale(s) => self.scales.interface = Scales::one(s)?,
+            Command::TextScale(s) => self.scales.text = Scales::one(s)?,
+            Command::Preferences(on) => self.preferences = on,
+            Command::Heard => self.notice = None,
             Command::Pick { items, add } => {
                 let open = self.get(&Which::Shown)?;
                 if let Some(no) = items.iter().find(|i| !i.is_in(open.doc.graph())) {

@@ -6,7 +6,9 @@ use mr_core::graph::{End, INPUT_PORT};
 use crate::{
     choose::Choice,
     doc::{Edit, EdgeId, Item, Timing},
+    docks::{Place, Side},
     gesture::{Drag, Held, Loose},
+    ui::panes::Pane,
 };
 
 /// An open graph.
@@ -18,15 +20,6 @@ pub enum Which {
     Id(u64),
     /// By its name.
     Named(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Pane {
-    Graph,
-    View,
-    Inspector,
-    Text,
-    Log,
 }
 
 /// What of the graph its canvas shows.
@@ -78,11 +71,6 @@ impl Ask {
     }
 }
 
-impl Pane {
-    pub const ALL: [(Pane, &'static str); 5] =
-        [(Pane::Graph, "graph"), (Pane::View, "view"), (Pane::Inspector, "inspector"), (Pane::Text, "text"), (Pane::Log, "log")];
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Edit(Which, Edit),
@@ -103,8 +91,28 @@ pub enum Command {
     Pause(bool),
     /// The worlds' values are held, or go on.
     Hold(bool),
-    /// Shows or hides a pane.
-    Show(Pane, bool),
+    /// Brings a pane in front, its dock opened.
+    Show(Pane),
+    /// Brings a pane's tab in front, its dock as it is.
+    Front(Pane),
+    /// Takes a pane to a place.
+    Dock(Pane, Place),
+    /// A dock as a strip, or open.
+    Collapse(Side, bool),
+    /// The share of the window a dock has.
+    DockSize(Side, f32),
+    /// The share of the right dock its upper tabs have.
+    Split(f32),
+    /// The view in the centre and the graph where it was, or back.
+    Swap,
+    /// The scale of the interface.
+    Scale(f32),
+    /// The scale of the text, beside the interface's.
+    TextScale(f32),
+    /// The preferences shown or not.
+    Preferences(bool),
+    /// What the editor had to say at its start was read.
+    Heard,
     Cap(Option<f64>),
     Want(Option<f64>),
     /// Moves the pose: lengths ahead, right and up, then turns it by a yaw and a pitch.
@@ -218,12 +226,16 @@ fn on_off(word: &str) -> Result<bool, String> {
 }
 
 fn pane(word: &str) -> Result<Pane, String> {
-    let all = Pane::ALL.iter().map(|p| p.1).collect::<Vec<_>>().join(", ");
-    Pane::ALL.iter().find(|p| p.1 == word).map(|p| p.0).ok_or(format!("no pane `{word}` (there are: {all})"))
+    let all = || Pane::all().map(Pane::name).collect::<Vec<_>>().join(", ");
+    Pane::named(word).ok_or_else(|| format!("no pane `{word}` (there are: {})", all()))
+}
+
+fn side(word: &str) -> Result<Side, String> {
+    Side::named(word).ok_or_else(|| format!("`{word}` is not left, right or bottom"))
 }
 
 /// An item: its kind and its name, or an edge's two ends.
-fn item(words: &[&str]) -> Result<Item, String> {
+pub fn item(words: &[&str]) -> Result<Item, String> {
     Ok(match words {
         ["node", id] => Item::Node(id.to_string()),
         ["input", n] => Item::Input(n.to_string()),
@@ -320,7 +332,7 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
     }))
 }
 
-fn place(x: &str, y: &str) -> Result<[f32; 2], String> {
+pub fn place(x: &str, y: &str) -> Result<[f32; 2], String> {
     Ok([given(x)? as f32, given(y)? as f32])
 }
 
@@ -396,8 +408,20 @@ impl Command {
             ["pause"] => Command::Pause(true),
             ["run"] => Command::Pause(false),
             ["hold", w] => Command::Hold(on_off(w)?),
-            ["show", p] => Command::Show(pane(p)?, true),
-            ["hide", p] => Command::Show(pane(p)?, false),
+            ["show", p] => Command::Show(pane(p)?),
+            ["front", p] => Command::Front(pane(p)?),
+            ["dock", p, to] => {
+                let all = || Place::ALL.map(Place::name).join(", ");
+                Command::Dock(pane(p)?, Place::named(to).ok_or_else(|| format!("`{to}` is none of {}", all()))?)
+            }
+            ["collapse", s, w] => Command::Collapse(side(s)?, on_off(w)?),
+            ["dock-size", s, v] => Command::DockSize(side(s)?, given(v)? as f32),
+            ["split", v] => Command::Split(given(v)? as f32),
+            ["swap"] => Command::Swap,
+            ["scale", v] => Command::Scale(given(v)? as f32),
+            ["text-scale", v] => Command::TextScale(given(v)? as f32),
+            ["preferences", w] => Command::Preferences(on_off(w)?),
+            ["heard"] => Command::Heard,
             ["pick", "-"] => Command::Pick { items: vec![], add: false },
             ["pick", w @ ..] => Command::Pick { items: vec![item(w)?], add: false },
             ["pick-also", w @ ..] => Command::Pick { items: vec![item(w)?], add: true },

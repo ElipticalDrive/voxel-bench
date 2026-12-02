@@ -2,10 +2,10 @@
 use egui::{Id, Popup, PopupCloseBehavior, Pos2, RichText, TextEdit, Ui};
 use mr_core::{Graph, graph::{EdgeSpec, End}};
 
-use super::{ORANGE, inspector};
+use super::{ORANGE, inspector, keys, panes::Pane};
 use crate::{
     choose::Choice,
-    command::{Ask, Asked, Command, Of, Pane, Which},
+    command::{Ask, Asked, Command, Of, Which},
     describe::Described,
     doc::{EdgeId, Edit, Item, Timing},
     editor::Editor,
@@ -153,7 +153,7 @@ impl Menu {
             ui.weak("observe as");
             let r = ui.add(TextEdit::singleline(&mut self.observe).hint_text("not observed").desired_width(120.0));
             let to = self.observe.trim().to_string();
-            if r.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) && e.observe.as_deref().unwrap_or("") != to {
+            if r.lost_focus() && !ui.input(|i| keys::CANCEL.pressed(i)) && e.observe.as_deref().unwrap_or("") != to {
                 given.edit(Edit::Observe { edge: id.clone(), name: (!to.is_empty()).then_some(to) });
             }
         });
@@ -174,7 +174,7 @@ impl Menu {
 /// `show in the view`, which an open value cannot be.
 fn shown(ui: &mut Ui, library: &Described, graph: &Graph, from: &End, seen: Option<Command>, given: &mut Given) {
     match gesture::handed_out(library, graph, from) {
-        Ok(()) => given.entry(ui, "show in the view", seen.into_iter().chain([Command::Show(Pane::View, true)])),
+        Ok(()) => given.entry(ui, "show in the view", seen.into_iter().chain([Command::Show(Pane::VIEW)])),
         Err(no) => {
             ui.weak("show in the view");
             ui.label(RichText::new(no).small().color(ORANGE));

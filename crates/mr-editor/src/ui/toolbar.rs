@@ -1,12 +1,12 @@
 //! The toolbar: files, undo, the open graphs, run and pause, the rates.
 use std::path::Path;
 
-use egui::{Key, RichText, TextEdit};
+use egui::{RichText, TextEdit};
 
-use super::{RED, dot};
+use super::{RED, dot, keys};
 use crate::{
     choose::Choice,
-    command::{Ask, Command, Pane, Which},
+    command::{Ask, Command, Which},
     editor::Editor,
 };
 
@@ -39,12 +39,12 @@ impl Rate {
         }
         ui.label(name);
         let colour = self.refused.then_some(RED);
-        let r = ui.add(TextEdit::singleline(&mut self.typed).desired_width(38.0).text_color_opt(colour).hint_text("none"));
+        let r = ui.add(TextEdit::singleline(&mut self.typed).desired_width(38.0 * super::text_scale(ui)).text_color_opt(colour).hint_text("none"));
         let r = r.on_hover_text(doc);
         if !r.lost_focus() {
             return None;
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if ui.input(|i| keys::CANCEL.pressed(i)) {
             self.typed = now.map_or(String::new(), |f| f.to_string());
             self.refused = false;
             return None;
@@ -57,6 +57,23 @@ impl Rate {
         self.refused = to.is_none();
         to.filter(|t| *t != now)
     }
+}
+
+/// A button of two arrows, one each way (the fonts have no such sign).
+fn swap(ui: &mut egui::Ui) -> egui::Response {
+    let high = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+    let r = ui.add(egui::Button::new("").min_size([1.4 * high, high].into()));
+    let stroke = egui::Stroke::new(1.5, ui.style().interact(&r).fg_stroke.color);
+    let (at, half, head) = (r.rect.center(), 0.36 * high, 0.14 * high);
+    for way in [1.0, -1.0] {
+        let y = at.y - way * 0.16 * high;
+        let tip = egui::pos2(at.x + way * half, y);
+        ui.painter().line_segment([egui::pos2(at.x - way * half, y), tip], stroke);
+        for side in [1.0, -1.0] {
+            ui.painter().line_segment([tip, tip + egui::vec2(-way * head, side * head)], stroke);
+        }
+    }
+    r
 }
 
 impl Toolbar {
@@ -73,16 +90,16 @@ impl Toolbar {
             if ui.button("📂 Open").on_hover_text("a graph file, or an empty graph").clicked() {
                 editor.push(Command::Ask(Ask::pick(Choice::File { beside: false }, None)));
             }
-            if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).on_hover_text("Ctrl+S").clicked() {
+            if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).on_hover_text(keys::SAVE.names()).clicked() {
                 editor.push(Command::Save);
             }
             if ui.add_enabled(some, egui::Button::new("Save as")).clicked() {
                 self.save_as = Some(path.as_ref().map_or("graphs/".into(), |p| p.to_string_lossy().into_owned()));
             }
-            if ui.add_enabled(undo, egui::Button::new("⟲")).on_hover_text("undo (Ctrl+Z)").clicked() {
+            if ui.add_enabled(undo, egui::Button::new("⟲")).on_hover_text(format!("undo ({})", keys::UNDO.names())).clicked() {
                 editor.push(Command::Undo);
             }
-            if ui.add_enabled(redo, egui::Button::new("⟳")).on_hover_text("redo (Ctrl+Shift+Z, Ctrl+Y)").clicked() {
+            if ui.add_enabled(redo, egui::Button::new("⟳")).on_hover_text(format!("redo ({})", keys::REDO.names())).clicked() {
                 editor.push(Command::Redo);
             }
             ui.separator();
@@ -102,10 +119,16 @@ impl Toolbar {
                 editor.push(Command::Want(fps));
             }
             ui.separator();
-            for (pane, name) in Pane::ALL {
-                let on = editor.panes.contains(&pane);
-                if ui.selectable_label(on, name).clicked() {
-                    editor.push(Command::Show(pane, !on));
+            if swap(ui).on_hover_text("the view in the centre and the graph where it was, or back").clicked() {
+                editor.push(Command::Swap);
+            }
+            if ui.button("⚙").on_hover_text("preferences: the interface's and the text's scale").clicked() {
+                editor.push(Command::Preferences(!editor.preferences));
+            }
+            if let Some(notice) = &editor.notice {
+                ui.label(RichText::new(notice).color(super::ORANGE));
+                if ui.small_button("✖").on_hover_text("read").clicked() {
+                    editor.push(Command::Heard);
                 }
             }
             if let Some(why) = &editor.refused {
@@ -151,7 +174,7 @@ impl Toolbar {
         egui::Modal::new("saving".into()).show(ctx, |ui| {
             ui.label("Save as");
             let r = ui.add(TextEdit::singleline(path).desired_width(420.0));
-            save = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            save = r.lost_focus() && ui.input(|i| keys::TAKE.pressed(i));
             if Path::new(path).exists() {
                 ui.label(RichText::new("replaces the file there").color(super::ORANGE));
             }

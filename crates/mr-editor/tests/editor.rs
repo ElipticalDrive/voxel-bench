@@ -2,7 +2,8 @@
 //! its text form read back; a session through edits, knobs, failures and a restart; the
 //! script's text form; the UI drawn by a context of no surface, a tile flown by its keys; the
 //! canvas's layout, where reasons land, knobs typed on a node; graphs built from nothing by the
-//! gestures' commands, pickers, components changed, copying, wires dragged by the pointer.
+//! gestures' commands, pickers, components changed, copying, wires dragged by the pointer;
+//! panes moved, by commands and by the pointer; what is kept, drafts, the table of keys.
 use std::{
     fs,
     path::PathBuf,
@@ -17,10 +18,14 @@ use mr_editor::{
     describe::{self, Described},
     gesture::{self, Drag, Held, Loose, Target},
     doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
+    docks::{Docks, Group, Place, Side},
+    editor::Asking,
     layout::Way,
+    prefs::{self, Kept, Scales, Was},
     scene::{Node, Scene, Shown},
     script::{self, Script, Step},
     session::{Drive, Leaving, Session, State},
+    ui::{keys, panes::Pane},
 };
 use mr_parts::flown::Pose;
 
@@ -547,7 +552,7 @@ fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
 #[test]
 fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
-    let steps = script::parse("hide inspector\nwait compiled\nzoom 1.5 node prim").unwrap();
+    let steps = script::parse("wait compiled\nzoom 1.5 node prim").unwrap();
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
     let t = Instant::now();
     let mut time = 0.0;
@@ -944,7 +949,7 @@ fn copied_nodes_are_pasted_under_names_of_their_own() {
 #[test]
 fn wires_are_dragged_by_the_pointer() {
     let ctx = egui::Context::default();
-    let steps = script::parse("hide inspector\nhide view\nwait 3").unwrap();
+    let steps = script::parse("collapse right on\nwait 3").unwrap();
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
     let start = Instant::now();
     let mut time = 0.0;
@@ -1004,4 +1009,273 @@ fn wires_are_dragged_by_the_pointer() {
     app.editor.push(Command::Undo);
     app.editor.frame();
     assert_eq!(text(&app), was);
+}
+
+/// Every pane, as often as `d` has it.
+fn counted(d: &Docks) -> Vec<usize> {
+    let groups = Group::ALL.iter().flat_map(|g| d.tabs(g.0).panes.clone());
+    let all: Vec<Pane> = groups.chain(d.centre).chain(d.windows.iter().map(|w| w.pane)).collect();
+    Pane::all().map(|p| all.iter().filter(|q| **q == p).count()).collect()
+}
+
+/// Every pane once, every front one there, the text form read back.
+fn sound(d: &Docks) {
+    assert_eq!(counted(d), vec![1; Pane::all().count()], "{d:?}");
+    for (g, _) in Group::ALL {
+        let t = d.tabs(g);
+        assert!(t.front < t.panes.len().max(1), "{d:?}");
+    }
+    assert!(Side::ALL.iter().all(|s| !d.is_empty(s.0) || !d.collapsed(s.0)), "{d:?}");
+    assert_eq!(Docks::parse(&d.text()).as_ref(), Ok(d));
+}
+
+#[test]
+fn every_pane_goes_everywhere_and_is_in_one_place() {
+    sound(&Docks::default());
+    assert_eq!(Docks::default().centre, Some(Pane::GRAPH));
+    let mut d = Docks::default();
+    for p in Pane::all() {
+        for to in Place::ALL {
+            // Each from everywhere, and back to where it is.
+            for from in Place::ALL {
+                d.put(p, from);
+                sound(&d);
+                d.put(p, to);
+                assert_eq!(d.place(p), to);
+                sound(&d);
+                d.put(p, to);
+                sound(&d);
+                d.show(p);
+                assert!(d.visible(p));
+            }
+        }
+        // Some collapsed, others not, as the next one goes round.
+        d.collapse(Side::Left, true);
+        d.resize(Side::Right, 0.3);
+        d.swap();
+        sound(&d);
+    }
+    // The graph and the view change places, and back.
+    let mut d = Docks::default();
+    d.swap();
+    assert_eq!((d.centre, d.place(Pane::GRAPH)), (Some(Pane::VIEW), Place::Group(Group::Right)));
+    d.swap();
+    assert_eq!(d, Docks::default());
+    // A window's pane goes back to the group it was in; the tab in front stays in front.
+    let keys = Pane::named("keys").unwrap();
+    d.front(keys);
+    d.put(Pane::named("inspector").unwrap(), Place::Window);
+    assert!(d.visible(keys) && d.windows[0].back == Group::RightLower);
+    // Read: what is not known left out, what is said twice or not at all where it is or starts.
+    let d = Docks::parse("tabs left text gone text\nfront left text\ncentre view\nwindow view left\ncollapsed bottom\n").unwrap();
+    sound(&d);
+    assert_eq!((d.centre, d.tabs(Group::Left).panes.len(), d.collapsed(Side::Bottom)), (Some(Pane::VIEW), 1, true));
+    assert!(["nonsense", "tabs nowhere text", "size left wide", "size left NaN"].iter().all(|t| Docks::parse(t).is_err()));
+}
+
+/// A configuration directory of a test's own.
+fn config(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mr-editor-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+/// Makes `lines` in a frame of `app`.
+fn run(app: &mut App, ctx: &egui::Context, lines: &[&str]) {
+    lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
+    app.logic(ctx);
+}
+
+#[test]
+fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
+    let ctx = egui::Context::default();
+    let dir = config("kept");
+    let spine = format!("{ROOT}/graphs/spine.graph");
+    let mut app = App::kept(std::slice::from_ref(&spine), None, dir.clone());
+    run(&mut app, &ctx, &["scale 1.5", "text-scale 1.2", "dock view centre", "dock keys window", "dock-size left 0.4", "collapse left on"]);
+    run(&mut app, &ctx, &["move node prim 10.5 -20", "fold node prim on", "cap 60", "want 30", "speed 7", "fly 1 2 3 0.5 0.1"]);
+    app.editor.push(Command::Open { path: format!("{ROOT}/graphs/reference.graph"), beside: false });
+    run(&mut app, &ctx, &["select spine"]);
+    let (docks, pose, layout) = (app.editor.docks.clone(), app.editor.pose, app.editor.shown().unwrap().doc.layout.clone());
+    assert_eq!(layout.moved.len() + layout.folded.len(), 2);
+    app.editor.push(Command::Quit);
+    app.logic(&ctx);
+    assert!(app.editor.leave);
+    drop(app);
+    let back = |paths: &[String]| App::kept(paths, None, dir.clone());
+    let mut app = back(&[]);
+    app.logic(&ctx);
+    let e = &app.editor;
+    assert_eq!((e.scales, &e.docks, e.pose), (Scales { interface: 1.5, text: 1.2 }, &docks, pose));
+    assert_eq!((e.cap, e.want, e.speed), (Some(60.0), Some(30.0), 7.0));
+    assert_eq!(e.graphs.iter().map(|o| o.doc.name()).collect::<Vec<_>>(), ["spine", "reference"]);
+    assert_eq!((e.shown().unwrap().doc.name().as_str(), &e.shown().unwrap().doc.layout), ("spine", &layout));
+    assert_eq!(e.recent.len(), 2);
+    assert!(e.notice.is_none() && !e.graphs.iter().any(|o| o.doc.dirty()));
+    drop(app);
+    // Graphs named are those opened, arranged as they were.
+    let app = back(&[spine]);
+    assert_eq!((app.editor.graphs.len(), &app.editor.graphs[0].doc.layout), (1, &layout));
+    drop(app);
+    // Files that do not read: a line each, all else as at a first start.
+    for (file, text) in [("scales", &b"interface big"[..]), ("docks", b"tabs nowhere"), ("session", b"graph a\nat nothing"), ("recent", &[0xff, 0xfe][..])] {
+        fs::write(dir.join(file), text).unwrap();
+    }
+    fs::create_dir_all(dir.join("drafts/old")).unwrap();
+    fs::write(dir.join("drafts/old/lock"), "").unwrap();
+    fs::write(dir.join("drafts/old/1.graph"), "not a draft").unwrap();
+    let app = back(&[]);
+    let said: Vec<&str> = app.editor.log.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(said.iter().filter(|l| l.ends_with("; ignored")).count(), 5, "{said:?}");
+    assert_eq!((app.editor.scales, &app.editor.docks, app.editor.graphs.len()), (Scales::default(), &Docks::default(), 0));
+    // A draft that does not read is not thrown away.
+    assert!(dir.join("drafts/old/1.graph").exists());
+    drop(app);
+    // The forms read back.
+    let was = Was {
+        path: Some("/some where/a.graph".into()),
+        shown: true,
+        layout: Layout { moved: vec![(Item::Input("i".into()), [0.1, -3e9])], folded: vec![Item::Output("o".into())] },
+        text: Some("# A.\n\ntext\nnode n = c\n".into()),
+    };
+    assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
+    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0) };
+    assert_eq!(Kept::parse(&kept.text()).as_ref(), Ok(&kept));
+    // The directory is where the variable says.
+    let only = |name: &'static str| move |v: &str| (v == name).then(|| "/there".into());
+    assert_eq!(prefs::dir_of(only(prefs::CONFIG)), Some("/there".into()));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn drafts_are_offered_after_an_improper_end_alone() {
+    let ctx = egui::Context::default();
+    let dir = config("drafts");
+    let file = dir.join("mine.graph");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(format!("{ROOT}/graphs/spine.graph"), &file).unwrap();
+    let was = fs::read_to_string(&file).unwrap();
+    let start = |paths: &[String]| {
+        let mut app = App::kept(paths, None, dir.clone());
+        app.logic(&ctx);
+        app
+    };
+    let drafts = || fs::read_dir(dir.join("drafts")).map_or(0, |d| d.count());
+    let mut app = start(&[file.to_string_lossy().into_owned()]);
+    assert_eq!(drafts(), 0);
+    run(&mut app, &ctx, &["knob prim tmax 3", "new", "add-node only some_component", "move node only 5 6"]);
+    let texts = |app: &App| app.editor.graphs.iter().map(|o| o.doc.text()).collect::<Vec<_>>();
+    let edited = texts(&app);
+    // While it runs, its drafts are nobody else's.
+    let other = start(&[]);
+    assert!(other.editor.notice.is_none() && !texts(&other).contains(&edited[0]));
+    drop(other);
+    // Killed: never told to leave.
+    drop(app);
+    let mut app = start(&[]);
+    assert!(app.editor.notice.is_some() && app.editor.log.iter().any(|l| Some(&l.text) == app.editor.notice.as_ref()));
+    assert_eq!(texts(&app), edited);
+    assert!(app.editor.graphs.iter().all(|o| o.doc.dirty()));
+    assert_eq!(app.editor.graphs[0].doc.path.as_ref().unwrap(), &file);
+    assert_eq!(fs::read_to_string(&file).unwrap(), was);
+    // An edit of the file, undone to it.
+    run(&mut app, &ctx, &["select mine", "undo"]);
+    assert!(!app.editor.graphs[0].doc.dirty());
+    run(&mut app, &ctx, &["redo"]);
+    // And killed again: what was taken over is this one's.
+    drop(app);
+    let mut app = start(&[]);
+    assert_eq!(texts(&app), edited);
+    assert_eq!(drafts(), 1);
+    // Leaving asks, as closing a graph does; what is asked is answered.
+    app.editor.push(Command::Quit);
+    app.logic(&ctx);
+    assert_eq!((app.editor.asking, app.editor.leave), (Some(Asking::Quit), false));
+    run(&mut app, &ctx, &["select mine", "close"]);
+    assert!(matches!(app.editor.asking, Some(Asking::Close(_))));
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 0.1;
+        painted(app, &ctx, time, events)
+    };
+    (0..4).for_each(|_| drop(frame(&mut app, vec![])));
+    let texts = frame(&mut app, vec![]);
+    assert!(["Save", "Discard", "Cancel"].iter().all(|b| texts.iter().any(|t| t.0 == *b)), "{texts:?}");
+    let at = texts.iter().rfind(|t| t.0 == "Save").unwrap().1.center();
+    for e in [egui::Event::PointerMoved(at), click(at, true), click(at, false)] {
+        frame(&mut app, vec![e]);
+    }
+    frame(&mut app, vec![]);
+    assert!(fs::read_to_string(&file).unwrap().contains("tmax=3"));
+    assert_eq!((app.editor.graphs.len(), app.editor.asking), (1, None));
+    // A proper end, what is unsaved dropped: nothing is offered.
+    app.editor.push(Command::Quit);
+    app.logic(&ctx);
+    assert_eq!(app.editor.asking, Some(Asking::Quit));
+    app.editor.push(Command::Leave);
+    app.logic(&ctx);
+    app.logic(&ctx);
+    drop(app);
+    assert_eq!(drafts(), 0);
+    let app = start(&[]);
+    assert!(app.editor.notice.is_none() && app.editor.graphs.is_empty());
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tabs_are_dragged_and_every_gesture_is_listed() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[], None);
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 0.1;
+        painted(app, &ctx, time, events)
+    };
+    app.editor.push(Command::parse("front keys").unwrap());
+    frame(&mut app, vec![]);
+    let texts = frame(&mut app, vec![]);
+    // Those in view; the rest is scrolled to.
+    assert!(texts.iter().any(|t| t.0 == keys::SAVE.doc) && texts.iter().any(|t| t.0 == keys::SAVE.names()), "{texts:?}");
+    for g in keys::ALL {
+        assert!(!g.by.is_empty() && !g.doc.is_empty() && !g.names().is_empty());
+    }
+    // A strip rested on shows its dock until the pointer leaves.
+    let shows = |texts: &[(String, egui::Rect)]| texts.iter().any(|t| t.0 == "No graph is open." && t.1.max.x < 400.0);
+    assert!(!shows(&texts));
+    frame(&mut app, vec![egui::Event::PointerMoved(egui::pos2(3.0, 300.0))]);
+    let texts = (0..8).map(|_| frame(&mut app, vec![])).last().unwrap();
+    assert!(shows(&texts) && app.editor.docks.collapsed(Side::Left), "{texts:?}");
+    frame(&mut app, vec![egui::Event::PointerMoved(egui::pos2(500.0, 300.0))]);
+    let texts = (0..3).map(|_| frame(&mut app, vec![])).last().unwrap();
+    assert!(!shows(&texts));
+    let keys = Pane::named("keys").unwrap();
+    let mut drag = |app: &mut App, to: egui::Pos2| {
+        let texts = frame(app, vec![]);
+        let from = texts.iter().find(|t| t.0 == keys.label()).unwrap().1.center();
+        frame(app, vec![egui::Event::PointerMoved(from)]);
+        frame(app, vec![click(from, true)]);
+        (1..=6).for_each(|k| drop(frame(app, vec![egui::Event::PointerMoved(from.lerp(to, k as f32 / 6.0))])));
+        frame(app, vec![]);
+        frame(app, vec![click(to, false)]);
+        (0..3).for_each(|_| drop(frame(app, vec![])));
+        app.editor.docks.place(keys)
+    };
+    // To the left dock's strip, the bottom's, up in the right dock, over the centre.
+    assert_eq!(drag(&mut app, egui::pos2(3.0, 300.0)), Place::Group(Group::Left));
+    assert_eq!(drag(&mut app, egui::pos2(500.0, 796.0)), Place::Group(Group::Bottom));
+    assert_eq!(drag(&mut app, egui::pos2(1000.0, 200.0)), Place::Group(Group::Right));
+    assert_eq!(drag(&mut app, egui::pos2(500.0, 300.0)), Place::Window);
+    sound(&app.editor.docks);
+    // Keys of the table.
+    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    for (k, scale) in [(egui::Key::Plus, 1.1), (egui::Key::Minus, 1.0), (egui::Key::Minus, 0.9), (egui::Key::Num0, 1.0)] {
+        frame(&mut app, vec![key(k, egui::Modifiers::COMMAND)]);
+        app.logic(&ctx);
+        assert_eq!(app.editor.scales.interface, scale);
+    }
+    frame(&mut app, vec![key(egui::Key::F11, egui::Modifiers::NONE)]);
+    frame(&mut app, vec![]);
+    let texts = frame(&mut app, vec![]);
+    assert!(app.editor.view.fullscreen && !texts.iter().any(|t| t.0 == "cap fps"), "{texts:?}");
 }

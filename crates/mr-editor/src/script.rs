@@ -18,8 +18,18 @@
 //! run
 //! hold on
 //! show text
-//! show inspector
-//! hide log
+//! front keys
+//! dock text right-lower
+//! dock view centre
+//! dock log window
+//! collapse left on
+//! dock-size right 0.4
+//! split 0.5
+//! swap
+//! scale 1.25
+//! text-scale 1.1
+//! preferences on
+//! heard
 //! pick node n
 //! pick-also edge a.out b.in
 //! pick input i
@@ -116,6 +126,7 @@
 //! wait 10
 //! wait compiled
 //! wait 1.5 s
+//! window 1200 700
 //! shot target/editor/some.png
 //! quit
 //! ```
@@ -129,9 +140,13 @@
 //! beside it, `delete` removes what is selected. `move` puts a node's top left corner at a
 //! place of the canvas, `fold` folds its knobs (an input's fields) away, `tidy` lays every node
 //! out anew. `zoom` shows an item (or the graph) in the canvas's middle, `look X Y ZOOM` a
-//! point, `fit` the whole graph until the next. The panes are graph, view, inspector, text and
-//! log. A node's knob is set by `knob`. `describe` and `replace` take the rest of the line, `\n` ending lines in it.
+//! point, `fit` the whole graph until the next. A node's knob is set by `knob`. `describe` and `replace` take the rest of the line, `\n` ending lines in it.
 //!
+//! The panes are graph, view, inspector, keys, text and log; their places the groups of tabs
+//! left, right, right-lower and bottom, the centre and a window. `show` brings a pane in front
+//! and opens its dock (`front`: its tab alone); `dock` takes it to a place, `collapse` makes a
+//! dock a strip, `dock-size` gives it a share of the window, `split` the upper right tabs theirs
+//! of the right dock; `swap` is the toolbar's ⇄. `heard` takes the notice of a start away.
 //!
 //! `ask` opens a picker (`filter` and the words typed in it last): of the component of a new
 //! node at a place, bound by a wire from an output or into an input; of another component of a
@@ -145,8 +160,8 @@
 //! `duplicate` are of what is selected; `insert` adds a graph's text to what is there.
 //!
 //! `wait N` waits N of the window's frames; `wait compiled` until every open graph gave a frame
-//! of its newest program, does not compile or failed; `wait SECONDS s` that long. `shot PATH`
-//! saves the window as a PNG. `quit` closes the editor, unsaved edits dropped. A
+//! of its newest program, does not compile or failed; `wait SECONDS s` that long. `window W H`
+//! asks for that size; `shot PATH` saves the window as a PNG. `quit` closes the editor, unsaved edits dropped. A
 //! script with a line that is no command is refused whole before the window opens; a command
 //! that cannot be made is said in the log and on the error output, and the script goes on.
 use std::{
@@ -163,6 +178,7 @@ pub enum Step {
     WaitFrames(u64),
     WaitCompiled,
     WaitSeconds(f64),
+    Window([f32; 2]),
     Shot(PathBuf),
 }
 
@@ -175,6 +191,10 @@ impl Step {
             ["wait", "compiled"] => Step::WaitCompiled,
             ["wait", n] => Step::WaitFrames(n.parse().map_err(|_| bad(n))?),
             ["wait", n, "s"] => Step::WaitSeconds(n.parse().ok().filter(|s: &f64| s.is_finite() && *s >= 0.0).ok_or_else(|| bad(n))?),
+            ["window", w, h] => {
+                let side = |s: &str| s.parse().ok().filter(|v: &f32| (100.0..=20_000.0).contains(v)).ok_or(format!("`{s}` is no size of a window"));
+                Step::Window([side(w)?, side(h)?])
+            }
             ["shot", path] => Step::Shot(path.into()),
             ["quit"] => Step::Command(Command::Leave),
             _ => Step::Command(Command::parse(line)?),
@@ -206,6 +226,7 @@ pub struct Script {
 /// What a script does in a frame.
 pub enum Act {
     Command(Command),
+    Window([f32; 2]),
     Shot(PathBuf),
 }
 
@@ -236,6 +257,7 @@ impl Script {
                 Step::WaitFrames(n) => self.wait = Some(Wait::Frames(n)),
                 Step::WaitCompiled => self.wait = Some(Wait::Compiled),
                 Step::WaitSeconds(s) => self.wait = Some(Wait::Until(Instant::now() + Duration::from_secs_f64(s))),
+                Step::Window(size) => acts.push(Act::Window(size)),
                 Step::Shot(path) => {
                     self.wait = Some(Wait::Shot);
                     acts.push(Act::Shot(path));
