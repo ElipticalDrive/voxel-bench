@@ -11,7 +11,8 @@ type Placed = (HashMap<Call, usize>, HashMap<usize, HashSet<usize>>);
 
 /// Checks that every function has code for the engine it runs on, that the engine offers what
 /// it does, and that every value read on another engine can cross; returns the open functions
-/// whose callable value a native caller reads, with that caller's engine.
+/// whose callable value a native caller reads, with that caller's engine, and the engines
+/// shadows are called on.
 pub(super) fn place(
     plan: &Plan,
     engines: &[Engine],
@@ -19,101 +20,136 @@ pub(super) fn place(
     states: &[NodeState],
     dynamic: &[Box<dyn DynNode>],
 ) -> Result<Placed, Vec<Invalid>> {
-    let nodes = &plan.nodes;
-    let mut errors = vec![];
-    let mut native_open = HashMap::new();
-    let mut shadow_engines: HashMap<usize, HashSet<usize>> = HashMap::new();
-    // (node, function, engine it runs on) still to visit: every non-open function, then the
-    // open functions they call, on their callers' engines.
-    let mut todo: Vec<(usize, usize, usize)> = vec![];
-    for (n, node) in nodes.iter().enumerate() {
+    let mut p = Placing {
+        plan,
+        engines,
+        exec,
+        states,
+        dynamic,
+        todo: vec![],
+        native_open: HashMap::new(),
+        shadow_engines: HashMap::new(),
+        errors: vec![],
+    };
+    for (n, node) in plan.nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             if decl.domain != Domain::Open {
-                todo.extend(exec[n].iter().map(|&e| (n, f, e)));
+                p.todo.extend(exec[n].iter().map(|&e| (n, f, e)));
             }
         }
     }
     let mut seen = HashSet::new();
-    while let Some((n, f, e)) = todo.pop() {
-        if !seen.insert((n, f, e)) {
-            continue;
-        }
-        let node = &nodes[n];
-        let decl = &node.decl.functions[f];
-        let engine = &engines[e];
-        let (api, native) = (engine.api, engine.facts.native);
-        if let Some(&o) = plan.shadow.get(&n) {
-            // A shadow called by code holding words: its state is given on the caller's
-            // engine, and the empty value's code is compiled in beside it. Called natively,
-            // its value is its original's of the frame before (a native value of open
-            // functions holds the state it was made over), so the original's function runs.
-            let empty = (0..node.slots.len())
-                .filter(|&p| decl.writes_output(p))
-                .find_map(|p| plan.empty.get(&node.slots[p]));
-            // A shadow of what arrived from another program is called natively as any node.
-            if native && o != n {
-                if empty.is_some() {
-                    todo.push((o, open_functions(&nodes[o].decl)[f], e));
+    while let Some((n, f, e)) = p.todo.pop() {
+        if seen.insert((n, f, e)) && p.shadow(n, f, e) && p.function(n, f, e) {
+            for r in &plan.nodes[n].decl.functions[f].reads {
+                if let Read::Input { input, how } = *r {
+                    p.read(n, e, input, how);
                 }
-                continue;
-            }
-            if native && !node.decl.functions.iter().any(|g| g.reads_state()) {
-                // Its state is not read: nothing to give.
-            } else if native && !dynamic[n].takes_words() {
-                // Its open functions run where their caller runs, over its state in a form its
-                // component gives: natively, from those words.
-                errors.push(invalid(
-                    plan.name(n, f),
-                    format!("invalid in {api}: this node's functions are asked to run here, called natively by the node using them, but they arrive from another program together with the node's state, which its component keeps in a layout only the component knows, and the component has no code to rebuild that state here; so this connection is invalid"),
-                ));
-                continue;
-            }
-            if !native {
-                shadow_engines.entry(n).or_default().insert(e);
-            }
-            if let Some(&z) = empty.filter(|_| !native) {
-                todo.push((z, 0, e));
             }
         }
-        if !decl.apis.contains(&api) || (!native && node.decl.code(api).is_none()) {
-            errors.push(invalid(
+    }
+    given_along(plan, &mut p.shadow_engines);
+    if p.errors.is_empty() { Ok((p.native_open, p.shadow_engines)) } else { Err(p.errors) }
+}
+
+/// [`place`] under way.
+struct Placing<'a> {
+    plan: &'a Plan,
+    engines: &'a [Engine],
+    exec: &'a [Vec<usize>],
+    states: &'a [NodeState],
+    dynamic: &'a [Box<dyn DynNode>],
+    /// (node, function, engine it runs on) still to visit: every non-open function, then the
+    /// open functions they call, on their callers' engines.
+    todo: Vec<(usize, usize, usize)>,
+    native_open: HashMap<Call, usize>,
+    shadow_engines: HashMap<usize, HashSet<usize>>,
+    errors: Vec<Invalid>,
+}
+
+impl Placing<'_> {
+    /// What function `f` of node `n` called on engine `e` asks for where `n` is a shadow;
+    /// whether it runs there (it is none, or it does itself).
+    fn shadow(&mut self, n: usize, f: usize, e: usize) -> bool {
+        let (plan, node, native) = (self.plan, &self.plan.nodes[n], self.engines[e].facts.native);
+        let Some(&o) = plan.shadow.get(&n) else { return true };
+        let decl = &node.decl.functions[f];
+        // A shadow called by code holding words: its state is given on the caller's engine, and
+        // the empty value's code is compiled in beside it. Called natively, its value is its
+        // original's of the frame before (a native value of open functions holds the state it
+        // was made over), so the original's function runs.
+        let empty = (0..node.slots.len())
+            .filter(|&p| decl.writes_output(p))
+            .find_map(|p| plan.empty.get(&node.slots[p]));
+        // A shadow of what arrived from another program is called natively as any node.
+        if native && o != n {
+            if empty.is_some() {
+                self.todo.push((o, open_functions(&plan.nodes[o].decl)[f], e));
+            }
+            return false;
+        }
+        let reads_state = node.decl.functions.iter().any(|g| g.reads_state());
+        // A state not read is not given. Else its open functions run where their caller runs,
+        // over its state in a form its component gives: natively, from those words.
+        if native && reads_state && !self.dynamic[n].takes_words() {
+            let api = self.engines[e].api;
+            self.errors.push(invalid(
                 plan.name(n, f),
-                format!("runs on `{}` and has no `{api}` code", engine.device),
+                format!("invalid in {api}: this node's functions are asked to run here, called natively by the node using them, but they arrive from another program together with the node's state, which its component keeps in a layout only the component knows, and the component has no code to rebuild that state here; so this connection is invalid"),
             ));
-            continue;
+            return false;
+        }
+        if !native {
+            self.shadow_engines.entry(n).or_default().insert(e);
+            if let Some(&z) = empty {
+                self.todo.push((z, 0, e));
+            }
+        }
+        true
+    }
+
+    /// Checks that function `f` of node `n` can run on engine `e`: whether what it reads is
+    /// left to check.
+    fn function(&mut self, n: usize, f: usize, e: usize) -> bool {
+        let (plan, node, engine) = (self.plan, &self.plan.nodes[n], &self.engines[e]);
+        let decl = &node.decl.functions[f];
+        let (api, native) = (engine.api, engine.facts.native);
+        if !decl.apis.contains(&api) || (!native && node.decl.code(api).is_none()) {
+            self.errors.push(invalid(plan.name(n, f), format!("runs on `{}` and has no `{api}` code", engine.device)));
+            return false;
         }
         if decl.domain == Domain::Open {
             if native {
-                native_open.insert((n, f), e);
+                self.native_open.insert((n, f), e);
             }
             // Called elsewhere than where its state lives: a caller holding words gets the
             // owner's words through the host (see `Program::state_on`), a native caller gets
             // them back as the node's state when the node can take them.
-            if let Some(owner) = states[n].owner
+            if let Some(owner) = self.states[n].owner
                 && owner != e
                 && native
-                && !dynamic[n].takes_words()
+                && !self.dynamic[n].takes_words()
             {
-                errors.push(invalid(
+                self.errors.push(invalid(
                     plan.name(n, f),
                     format!(
                         "invalid in {api}: this node's functions are asked to run in {}, called natively by the node using them, but its state lives in {}, kept in a layout only its component knows, and the component has no code to rebuild that state here; so this connection is invalid",
                         engine.on(),
-                        engines[owner].on()
+                        self.engines[owner].on()
                     ),
                 ));
-                continue;
+                return false;
             }
         } else if !native {
             if let Err(reason) = engine.backend.offers(plan, n, f) {
-                errors.push(invalid(plan.name(n, f), reason));
-                continue;
+                self.errors.push(invalid(plan.name(n, f), reason));
+                return false;
             }
             for w in &decl.writes {
                 if let Write::Output { port, .. } = *w {
                     let p = &node.decl.outputs[port];
                     if p.stored.and_then(|s| s.element(api)).is_none() {
-                        errors.push(invalid(
+                        self.errors.push(invalid(
                             plan.name(n, f),
                             format!("its output {} has no stored form in `{api}`", p.ty_name),
                         ));
@@ -121,55 +157,48 @@ pub(super) fn place(
                 }
             }
         }
-        for r in &decl.reads {
-            let Read::Input { input, how } = *r else {
-                continue;
-            };
-            // An unconnected input is not read: the node sees it is not there.
-            let Some(slot) = node.bound[input] else {
-                continue;
-            };
-            let (p, g) = plan.writer[&slot];
-            let port = plan.writer_port(slot);
-            let callable = plan.out_kind(p, g, port) == Out::Callable;
-            let at = format!("{}.{}", node.id, node.decl.inputs[input].name);
-            match (how, callable) {
-                (Access::Calls, true) => todo.push((p, g, e)),
-                (Access::Calls, false) => errors.push(invalid(
-                    at,
-                    "is called, and what is bound to it is stored, not open",
-                )),
-                (_, true) => errors.push(invalid(
-                    at,
-                    "is read as stored, and what is bound to it is open",
-                )),
-                (_, false) => {
-                    // Rust values pass between native engines as they are; anything else
-                    // crosses as words, which code holding words also needs a type for.
-                    let from = &engines[exec[p][0]];
-                    let stored = node.decl.inputs[input].stored;
-                    let ok = if !native {
-                        stored.and_then(|s| s.element(api)).is_some()
-                    } else {
-                        exec[p].iter().all(|&x| engines[x].facts.native) || stored.is_some()
-                    };
-                    if !ok {
-                        errors.push(invalid(
-                            at,
-                            format!(
-                                "{} is written in {}, read in {}, and has no stored form to cross",
-                                node.decl.inputs[input].ty_name,
-                                from.on(),
-                                engine.on()
-                            ),
-                        ));
-                    }
+        true
+    }
+
+    /// Checks that a function of node `n` on engine `e` can read input `input` as `how` says: an
+    /// open value called, a stored one read, and able to cross from where it is written.
+    fn read(&mut self, n: usize, e: usize, input: usize, how: Access) {
+        let (plan, node, engine) = (self.plan, &self.plan.nodes[n], &self.engines[e]);
+        // An unconnected input is not read: the node sees it is not there.
+        let Some(slot) = node.bound[input] else { return };
+        let (p, g) = plan.writer[&slot];
+        let port = plan.writer_port(slot);
+        let callable = plan.out_kind(p, g, port) == Out::Callable;
+        let at = format!("{}.{}", node.id, node.decl.inputs[input].name);
+        match (how, callable) {
+            (Access::Calls, true) => self.todo.push((p, g, e)),
+            (Access::Calls, false) => {
+                self.errors.push(invalid(at, "is called, and what is bound to it is stored, not open"))
+            }
+            (_, true) => self.errors.push(invalid(at, "is read as stored, and what is bound to it is open")),
+            (_, false) => {
+                // Rust values pass between native engines as they are; anything else crosses as
+                // words, which code holding words also needs a type for.
+                let stored = node.decl.inputs[input].stored;
+                let ok = if engine.facts.native {
+                    self.exec[p].iter().all(|&x| self.engines[x].facts.native) || stored.is_some()
+                } else {
+                    stored.and_then(|s| s.element(engine.api)).is_some()
+                };
+                if !ok {
+                    self.errors.push(invalid(
+                        at,
+                        format!(
+                            "{} is written in {}, read in {}, and has no stored form to cross",
+                            node.decl.inputs[input].ty_name,
+                            self.engines[self.exec[p][0]].on(),
+                            engine.on()
+                        ),
+                    ));
                 }
             }
         }
     }
-    given_along(plan, &mut shadow_engines);
-    if errors.is_empty() { Ok((native_open, shadow_engines)) } else { Err(errors) }
 }
 
 /// A shadow of a node made again for what crossed or arrived, or of another shadow, takes its

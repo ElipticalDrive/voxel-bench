@@ -12,104 +12,56 @@ pub(super) type Block = (HashSet<Call>, Vec<usize>);
 /// The functions in the order they run, and each block run in rounds.
 type Ordered = (Vec<Call>, Vec<Block>);
 
-/// Orders every function after what it reads (see the module's documentation). Each iterated
-/// edge closes a cycle: its body (every function on a path from a reader of the input it binds
-/// to the writer of its value); bodies sharing a function, directly or through others, are one
-/// block, which runs after everything any of it depends on and before everything depending on
-/// any of it. Returns the order and each block with its edges.
+/// Per function, others by index.
+type Links = Vec<Vec<usize>>;
+
+/// A block's functions by index, and its edges.
+type Body = (HashSet<usize>, Vec<usize>);
+
+/// `links` the other way round.
+fn reversed(links: &Links) -> Links {
+    let mut out = vec![vec![]; links.len()];
+    for (me, deps) in links.iter().enumerate() {
+        for &d in deps {
+            out[d].push(me);
+        }
+    }
+    out
+}
+
+/// What `from` leads to by `links`, itself included.
+fn reach(from: &[usize], links: &Links) -> HashSet<usize> {
+    let mut seen: HashSet<usize> = from.iter().copied().collect();
+    let mut todo = from.to_vec();
+    while let Some(i) = todo.pop() {
+        for &j in &links[i] {
+            if seen.insert(j) {
+                todo.push(j);
+            }
+        }
+    }
+    seen
+}
+
+/// Orders every function after what it reads (see the module's documentation) and as
+/// `given_after` says (the later call, the earlier). Each iterated edge closes a cycle: its body
+/// (every function on a path from a reader of the input it binds to the writer of its value);
+/// bodies sharing a function, directly or through others, are one block, which runs after
+/// everything any of it depends on and before everything depending on any of it. Returns the
+/// order and each block with its edges.
 pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Call)]) -> Result<Ordered, Vec<Invalid>> {
-    let (nodes, writer_of_slot) = (&plan.nodes, &plan.writer);
-    let mut ids = vec![];
-    let mut index = HashMap::new();
-    for (n, node) in nodes.iter().enumerate() {
-        for f in 0..node.decl.functions.len() {
-            index.insert((n, f), ids.len());
-            ids.push((n, f));
-        }
-    }
-    let mut after: Vec<Vec<usize>> = vec![vec![]; ids.len()];
-    for (n, node) in nodes.iter().enumerate() {
-        for (f, decl) in node.decl.functions.iter().enumerate() {
-            let me = index[&(n, f)];
-            for (i, slot) in node.bound.iter().enumerate() {
-                // A late slot's value was written the frame before: no wait for its writer (nor
-                // for a copy of one).
-                if let Some(slot) = slot
-                    && decl.reads_input(i)
-                    && !plan.late.contains_key(plan.copies.get(slot).unwrap_or(slot))
-                {
-                    after[me].push(index[&writer_of_slot[slot]]);
-                }
-            }
-            if decl.reads_state() || decl.writes_state() {
-                for (g, other) in node.decl.functions.iter().enumerate() {
-                    // State writers run in declared order, and before the readers.
-                    if g != f && other.writes_state() && (!decl.writes_state() || g < f) {
-                        after[me].push(index[&(n, g)]);
-                    }
-                }
-            }
-        }
-    }
+    let ids: Vec<Call> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .flat_map(|(n, node)| (0..node.decl.functions.len()).map(move |f| (n, f)))
+        .collect();
+    let index: HashMap<Call, usize> = ids.iter().enumerate().map(|(i, &c)| (c, i)).collect();
+    let mut after = dependencies(plan, &index);
     for &(a, b) in given_after {
         after[index[&a]].push(index[&b]);
     }
-    let reach = |from: &[usize], links: &[Vec<usize>]| {
-        let mut seen: HashSet<usize> = from.iter().copied().collect();
-        let mut todo = from.to_vec();
-        while let Some(i) = todo.pop() {
-            for &j in &links[i] {
-                if seen.insert(j) {
-                    todo.push(j);
-                }
-            }
-        }
-        seen
-    };
-    let mut errors = vec![];
-    let mut before: Vec<Vec<usize>> = vec![vec![]; ids.len()];
-    for (me, deps) in after.iter().enumerate() {
-        for &d in deps {
-            before[d].push(me);
-        }
-    }
-    let mut blocks: Vec<(HashSet<usize>, Vec<usize>)> = vec![];
-    for (e, it) in iterated.iter().enumerate() {
-        let (n, i) = it.input;
-        let readers: Vec<usize> = (0..nodes[n].decl.functions.len())
-            .filter(|&f| nodes[n].decl.functions[f].reads_input(i))
-            .map(|f| index[&(n, f)])
-            .collect();
-        let writer = index[&writer_of_slot[&it.slot]];
-        let down = reach(&readers, &before);
-        let up = reach(&[writer], &after);
-        let body: HashSet<usize> = down.intersection(&up).copied().collect();
-        if let Some(&r) = readers.iter().find(|r| !body.contains(r)) {
-            errors.push(invalid(
-                &it.at,
-                format!(
-                    "it closes no cycle: `{}` reads the input and does not lead to `{}.{}`, which writes the value",
-                    nodes[n].decl.functions[ids[r].1].name,
-                    nodes[ids[writer].0].id,
-                    nodes[ids[writer].0].decl.functions[ids[writer].1].name
-                ),
-            ));
-            continue;
-        }
-        // Every block sharing a function with this body joins it.
-        let (mut body, mut edges) = (body, vec![e]);
-        let (shared, apart): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(b, _)| !b.is_disjoint(&body));
-        blocks = apart;
-        for (b, es) in shared {
-            body.extend(b);
-            edges.extend(es);
-        }
-        edges.sort_unstable();
-        blocks.push((body, edges));
-    }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
+    let blocks = blocks(plan, iterated, &ids, &index, &after)?;
     for (body, _) in &blocks {
         // The block runs as one: whatever any of it depends on comes before all of it, and
         // whatever depends on any of it comes after all of it.
@@ -131,40 +83,10 @@ pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Ca
         deps.sort_unstable();
         deps.dedup();
     }
-    let mut waiting: Vec<usize> = after.iter().map(Vec::len).collect();
-    let mut before: Vec<Vec<usize>> = vec![vec![]; ids.len()];
-    for (me, deps) in after.iter().enumerate() {
-        for &d in deps {
-            before[d].push(me);
-        }
-    }
-    let mut out = vec![];
-    let mut ready: Vec<usize> = (0..ids.len()).filter(|&i| waiting[i] == 0).collect();
-    while let Some(&i) = ready.iter().min() {
-        ready.retain(|&r| r != i);
-        out.push(i);
-        for &b in &before[i] {
-            waiting[b] -= 1;
-            if waiting[b] == 0 {
-                ready.push(b);
-            }
-        }
-    }
-    if out.len() < ids.len() {
-        let stuck: Vec<String> = (0..ids.len())
-            .filter(|&i| waiting[i] > 0)
-            .map(|i| {
-                format!(
-                    "{}.{}",
-                    nodes[ids[i].0].id, nodes[ids[i].0].decl.functions[ids[i].1].name
-                )
-            })
-            .collect();
-        return Err(vec![invalid(
-            stuck.join(", "),
-            "a cycle with no timing to break it",
-        )]);
-    }
+    let mut out = sorted(&after).map_err(|stuck| {
+        let stuck: Vec<String> = stuck.into_iter().map(|i| plan.name(ids[i].0, ids[i].1)).collect();
+        vec![invalid(stuck.join(", "), "a cycle with no timing to break it")]
+    })?;
     // Make each block contiguous: what lies between its first and last function depends on
     // none of it and none of it depends on that (the constraints above), so it moves after.
     for (body, _) in &blocks {
@@ -177,4 +99,104 @@ pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Ca
     }
     let named = |set: &HashSet<usize>| set.iter().map(|&i| ids[i]).collect();
     Ok((out.into_iter().map(|i| ids[i]).collect(), blocks.iter().map(|(b, es)| (named(b), es.clone())).collect()))
+}
+
+/// Per function, those it runs after: the writers of what it reads, and of the state it reads or
+/// writes.
+fn dependencies(plan: &Plan, index: &HashMap<Call, usize>) -> Links {
+    let mut after: Links = vec![vec![]; index.len()];
+    for (n, node) in plan.nodes.iter().enumerate() {
+        for (f, decl) in node.decl.functions.iter().enumerate() {
+            let me = index[&(n, f)];
+            for (i, slot) in node.bound.iter().enumerate() {
+                // A late slot's value was written the frame before: no wait for its writer (nor
+                // for a copy of one).
+                if let Some(slot) = slot
+                    && decl.reads_input(i)
+                    && !plan.late.contains_key(plan.copies.get(slot).unwrap_or(slot))
+                {
+                    after[me].push(index[&plan.writer[slot]]);
+                }
+            }
+            if decl.reads_state() || decl.writes_state() {
+                for (g, other) in node.decl.functions.iter().enumerate() {
+                    // State writers run in declared order, and before the readers.
+                    if g != f && other.writes_state() && (!decl.writes_state() || g < f) {
+                        after[me].push(index[&(n, g)]);
+                    }
+                }
+            }
+        }
+    }
+    after
+}
+
+/// The blocks run in rounds, by index of function (`ids`, `index`), each with its edges.
+fn blocks(
+    plan: &Plan,
+    iterated: &[Iterated],
+    ids: &[Call],
+    index: &HashMap<Call, usize>,
+    after: &Links,
+) -> Result<Vec<Body>, Vec<Invalid>> {
+    let nodes = &plan.nodes;
+    let before = reversed(after);
+    let mut errors = vec![];
+    let mut blocks: Vec<Body> = vec![];
+    for (e, it) in iterated.iter().enumerate() {
+        let (n, i) = it.input;
+        let readers: Vec<usize> = (0..nodes[n].decl.functions.len())
+            .filter(|&f| nodes[n].decl.functions[f].reads_input(i))
+            .map(|f| index[&(n, f)])
+            .collect();
+        let (wn, wf) = plan.writer[&it.slot];
+        let down = reach(&readers, &before);
+        let up = reach(&[index[&(wn, wf)]], after);
+        let mut body: HashSet<usize> = down.intersection(&up).copied().collect();
+        if let Some(&r) = readers.iter().find(|r| !body.contains(r)) {
+            errors.push(invalid(
+                &it.at,
+                format!(
+                    "it closes no cycle: `{}` reads the input and does not lead to `{}`, which writes the value",
+                    nodes[n].decl.functions[ids[r].1].name,
+                    plan.name(wn, wf)
+                ),
+            ));
+            continue;
+        }
+        // Every block sharing a function with this body joins it.
+        let mut edges = vec![e];
+        let (shared, apart): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(b, _)| !b.is_disjoint(&body));
+        blocks = apart;
+        for (b, es) in shared {
+            body.extend(b);
+            edges.extend(es);
+        }
+        edges.sort_unstable();
+        blocks.push((body, edges));
+    }
+    if errors.is_empty() { Ok(blocks) } else { Err(errors) }
+}
+
+/// The functions, each after those `after` gives for it, the first of the ready ones first; or
+/// those stuck in cycles.
+fn sorted(after: &Links) -> Result<Vec<usize>, Vec<usize>> {
+    let mut waiting: Vec<usize> = after.iter().map(Vec::len).collect();
+    let before = reversed(after);
+    let mut out = vec![];
+    let mut ready: Vec<usize> = (0..after.len()).filter(|&i| waiting[i] == 0).collect();
+    while let Some(&i) = ready.iter().min() {
+        ready.retain(|&r| r != i);
+        out.push(i);
+        for &b in &before[i] {
+            waiting[b] -= 1;
+            if waiting[b] == 0 {
+                ready.push(b);
+            }
+        }
+    }
+    if out.len() < after.len() {
+        return Err((0..after.len()).filter(|&i| waiting[i] > 0).collect());
+    }
+    Ok(out)
 }

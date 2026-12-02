@@ -46,62 +46,7 @@ pub(super) fn fusions(
                 let Some(slot) = node.bound[input] else {
                     continue;
                 };
-                let (p, g) = plan.writer[&slot];
-                let w = &plan.nodes[p].decl.functions[g];
-                let pointwise = w.reads.iter().all(|r| {
-                    matches!(
-                        r,
-                        Read::Input {
-                            how: Access::AtOwn | Access::Calls,
-                            ..
-                        }
-                    )
-                });
-                let refused = if plan.late.contains_key(&slot) {
-                    Some("late: its value is the previous frame's".to_string())
-                } else if plan.copies.contains_key(&slot) {
-                    Some("fed by an iterated edge: its first value is a copy".to_string())
-                } else if !on {
-                    Some("fusion is off".to_string())
-                } else if marks.get(&(n, input)) == Some(&false) {
-                    Some("marked `apart`".to_string())
-                } else if !matches!(decl.domain, Domain::Grid(_)) {
-                    Some(format!("`{}` is not a function over a grid", plan.name(n, f)))
-                } else if exec[n].len() != 1 || exec[p] != exec[n] {
-                    Some("reader and writer do not run on the same one back end".to_string())
-                } else if !engines[exec[n][0]].facts.fuses {
-                    Some(format!(
-                        "API `{}` cannot compile code together",
-                        engines[exec[n][0]].api
-                    ))
-                } else if !same_grid(plan, (n, f), (p, g)) {
-                    Some(format!(
-                        "the writer `{}` is not over the same grid",
-                        plan.name(p, g)
-                    ))
-                } else if !w.pure {
-                    Some(format!("the writer `{}` is not pure", plan.name(p, g)))
-                } else if !pointwise {
-                    Some(format!(
-                        "the writer `{}` reads other than at its own index",
-                        plan.name(p, g)
-                    ))
-                } else if w.writes
-                    != [Write::Output {
-                        port: plan.writer_port(slot),
-                        how: Out::One,
-                    }]
-                {
-                    Some(format!(
-                        "the writer `{}` writes more than that one value",
-                        plan.name(p, g)
-                    ))
-                } else {
-                    engines[exec[n][0]]
-                        .backend
-                        .can_fuse(plan, (n, f), (p, g))
-                        .err()
-                };
+                let refused = refused(plan, engines, exec, marks, on, (n, f, input), slot);
                 match refused {
                     None => {
                         out.insert((n, f, input));
@@ -114,6 +59,48 @@ pub(super) fn fusions(
         }
     }
     (out, why)
+}
+
+/// Why the fusion rule refuses read (node, function, input) of `slot` at its own index.
+fn refused(
+    plan: &Plan,
+    engines: &[Engine],
+    exec: &[Vec<usize>],
+    marks: &HashMap<(usize, usize), bool>,
+    on: bool,
+    (n, f, input): (usize, usize, usize),
+    slot: usize,
+) -> Option<String> {
+    let (p, g) = plan.writer[&slot];
+    let w = &plan.nodes[p].decl.functions[g];
+    let pointwise =
+        w.reads.iter().all(|r| matches!(r, Read::Input { how: Access::AtOwn | Access::Calls, .. }));
+    let engine = &engines[exec[n][0]];
+    if plan.late.contains_key(&slot) {
+        Some("late: its value is the previous frame's".to_string())
+    } else if plan.copies.contains_key(&slot) {
+        Some("fed by an iterated edge: its first value is a copy".to_string())
+    } else if !on {
+        Some("fusion is off".to_string())
+    } else if marks.get(&(n, input)) == Some(&false) {
+        Some("marked `apart`".to_string())
+    } else if !matches!(plan.nodes[n].decl.functions[f].domain, Domain::Grid(_)) {
+        Some(format!("`{}` is not a function over a grid", plan.name(n, f)))
+    } else if exec[n].len() != 1 || exec[p] != exec[n] {
+        Some("reader and writer do not run on the same one back end".to_string())
+    } else if !engine.facts.fuses {
+        Some(format!("API `{}` cannot compile code together", engine.api))
+    } else if !same_grid(plan, (n, f), (p, g)) {
+        Some(format!("the writer `{}` is not over the same grid", plan.name(p, g)))
+    } else if !w.pure {
+        Some(format!("the writer `{}` is not pure", plan.name(p, g)))
+    } else if !pointwise {
+        Some(format!("the writer `{}` reads other than at its own index", plan.name(p, g)))
+    } else if w.writes != [Write::Output { port: plan.writer_port(slot), how: Out::One }] {
+        Some(format!("the writer `{}` writes more than that one value", plan.name(p, g)))
+    } else {
+        engine.backend.can_fuse(plan, (n, f), (p, g)).err()
+    }
 }
 
 /// The slots some reader reads stored (not fused) or that are the system's outputs.

@@ -15,6 +15,35 @@ struct Counted {
     emission: usize,
 }
 
+/// What the calls of a unit wrote for its end: the counts its items are read by, and each
+/// emission's slot and counter.
+#[derive(Default)]
+struct Written {
+    counted: HashMap<usize, Counted>,
+    emissions: Vec<(usize, Buf)>,
+}
+
+/// What a call of a unit writes, by slot.
+#[derive(Default)]
+struct Outs {
+    /// Each output's buffer, its number of elements, and whether the call scatters into it.
+    values: Vec<(usize, Buf, usize, bool)>,
+    /// Each emission's buffer and the room it is given.
+    emitted: Vec<(usize, Buf, usize)>,
+}
+
+/// What a unit's end reads, in the order read: each emission's counter, the bindings its checks
+/// decide on, the values the host reads.
+struct EndReads {
+    buffers: Vec<(Buf, usize)>,
+    /// The bindings decided on (node, binding).
+    decides: Vec<(usize, usize)>,
+    /// The nodes whose code marks a refusal.
+    refusers: Vec<usize>,
+    /// The slots the host reads.
+    hosts: Vec<usize>,
+}
+
 impl Program {
     /// Runs `calls` (functions of nodes, none open) on engine `e`, which holds words, as one
     /// unit driven from its device: counts the device wrote stay there, and the checks are made
@@ -37,8 +66,72 @@ impl Program {
                 }
             }
         }
-        // A slot the unit reads as it holds a value already and writes (a value fed back to
-        // the next round) is read as it was before the unit when the unit runs again.
+        let fed = self.fed_to(e, calls);
+        loop {
+            for (slot, held) in &fed {
+                let extent = self.slots[*slot].extent;
+                self.slots[*slot] = Slot { native: None, held: held.clone(), extent };
+            }
+            let start: Vec<Vec<(Buf, usize)>> = writers.iter().map(|&n| self.start_copy(e, n)).collect();
+            let mut done = Written::default();
+            for &(n, f) in calls {
+                self.words_call(n, f, e, rows, &mut done);
+                self.mark_extents(n, f);
+            }
+            // The checks, in one wait, and with them the values written here the host reads.
+            let reads = self.end_reads(e, calls, &writers, &done);
+            let checks = reads.buffers.len() - reads.hosts.len();
+            let mut got: Vec<Vec<u32>> = (0..checks).map(|_| vec![]).collect();
+            got.extend(reads.hosts.iter().map(|&s| std::mem::take(&mut self.scratch[s])));
+            if !reads.buffers.is_empty() {
+                self.waits += 1;
+                let refs: Vec<(&Buf, usize)> = reads.buffers.iter().map(|(b, w)| (b, *w)).collect();
+                self.engines[e].backend.read(&refs, &mut got);
+            }
+            let host_words = got.split_off(checks);
+            let mut outgrown = false;
+            let mut emitted = vec![0; done.emissions.len()];
+            for (j, (slot, _)) in done.emissions.iter().enumerate() {
+                let n = got[j][0] as usize;
+                let room = self.emit_room.get_mut(slot).expect("given room");
+                outgrown |= n > (*room).max(1);
+                *room = n;
+                emitted[j] = n;
+            }
+            let mut read: HashMap<(usize, usize), Vec<u32>> =
+                reads.decides.into_iter().zip(got.drain(done.emissions.len()..)).collect();
+            self.refusals(e, &reads.refusers, &read);
+            let grown = self.growth(e, &writers, &mut read);
+            let again = outgrown || !grown.is_empty();
+            for (slot, words) in reads.hosts.into_iter().zip(host_words) {
+                if again {
+                    self.scratch[slot] = words;
+                } else {
+                    self.host_value(slot, words);
+                }
+            }
+            for (&n, start) in writers.iter().zip(start) {
+                let copy = self.states[n].copies.get_mut(&e).expect("made current");
+                if !again {
+                    copy.spare = start;
+                } else if !grown.contains(&n) {
+                    copy.spare = std::mem::replace(&mut copy.buffers, start);
+                }
+            }
+            if !again {
+                for (slot, c) in done.counted {
+                    let n = emitted[c.emission];
+                    self.slots[slot].held.iter_mut().filter(|h| h.0 == e).for_each(|h| h.2 = n);
+                }
+                return;
+            }
+        }
+    }
+
+    /// The slots `calls` read as they hold a value already and write (a value fed back to the
+    /// next round), put on engine `e`, with what each holds: read as it was before the unit when
+    /// the unit runs again.
+    fn fed_to(&mut self, e: usize, calls: &[(usize, usize)]) -> Vec<(usize, Vec<Held>)> {
         let nodes = &self.plan.nodes;
         let mut both: Vec<usize> = calls
             .iter()
@@ -52,207 +145,127 @@ impl Program {
             .collect();
         both.dedup();
         both.retain(|&s| self.slots[s].native.is_some() || !self.slots[s].held.is_empty());
-        let mut fed: Vec<(usize, Vec<Held>)> = vec![];
+        let mut fed = vec![];
         for slot in both {
             self.put_on(e, slot);
             fed.push((slot, self.slots[slot].held.clone()));
         }
-        loop {
-            for (slot, held) in &fed {
-                let extent = self.slots[*slot].extent;
-                self.slots[*slot] = Slot { native: None, held: held.clone(), extent };
+        fed
+    }
+
+    /// A copy of node `n`'s state on engine `e` as it stands, in memory kept where there is some.
+    fn start_copy(&mut self, e: usize, n: usize) -> Vec<(Buf, usize)> {
+        self.state_on(e, n);
+        let backend = &self.engines[e].backend;
+        let copy = self.states[n].copies.get_mut(&e).expect("made current");
+        copy.buffers
+            .iter()
+            .map(|(b, w)| {
+                let k = copy.spare.iter().position(|s| s.1 == *w && Arc::strong_count(&s.0) == 1);
+                let into = k.map(|k| copy.spare.swap_remove(k).0);
+                (backend.copy(b, *w, into), *w)
+            })
+            .collect()
+    }
+
+    /// What is read at the end of the unit `calls` on engine `e`: each emission's count, the
+    /// bindings each state's growth decides on, those a node's code marks a refusal in; then
+    /// the values written here that the host reads.
+    fn end_reads(&self, e: usize, calls: &[(usize, usize)], writers: &[usize], done: &Written) -> EndReads {
+        let mut buffers: Vec<(Buf, usize)> = done.emissions.iter().map(|(_, c)| (c.clone(), 1)).collect();
+        let mut decides: Vec<(usize, usize)> = vec![];
+        for &n in writers {
+            decides.extend(self.dynamic[n].grow_reads().into_iter().map(|k| (n, k)));
+        }
+        let mut refusers: Vec<usize> = vec![];
+        for &(n, _) in calls {
+            let ks = self.dynamic[n].refusal_reads();
+            if ks.is_empty() || refusers.contains(&n) {
+                continue;
             }
-            let start: Vec<Vec<(Buf, usize)>> = writers
-                .iter()
-                .map(|&n| {
-                    self.state_on(e, n);
-                    let backend = &self.engines[e].backend;
-                    let copy = self.states[n].copies.get_mut(&e).expect("made current");
-                    copy.buffers
-                        .iter()
-                        .map(|(b, w)| {
-                            let k = copy
-                                .spare
-                                .iter()
-                                .position(|s| s.1 == *w && Arc::strong_count(&s.0) == 1);
-                            let into = k.map(|k| copy.spare.swap_remove(k).0);
-                            (backend.copy(b, *w, into), *w)
-                        })
-                        .collect()
-                })
-                .collect();
-            let mut counted: HashMap<usize, Counted> = HashMap::new();
-            let mut emissions: Vec<(usize, Buf)> = vec![];
-            for &(n, f) in calls {
-                self.words_call(n, f, e, rows, &mut counted, &mut emissions);
-                self.mark_extents(n, f);
-            }
-            // The checks, in one wait: each emission's count and the bindings each state's
-            // growth decides on; with them, the values written here that the host reads.
-            let mut reads: Vec<(Buf, usize)> =
-                emissions.iter().map(|(_, c)| (c.clone(), 1)).collect();
-            let mut decides: Vec<(usize, usize)> = vec![];
-            for &n in &writers {
-                for k in self.dynamic[n].grow_reads() {
-                    let (buf, words) = self.states[n].copies[&e].buffers[k].clone();
-                    reads.push((buf, words));
-                    decides.push((n, k));
-                }
-            }
-            // And the bindings a node's code marks a refusal in.
-            let mut refusers: Vec<usize> = vec![];
-            for &(n, _) in calls {
-                let ks = self.dynamic[n].refusal_reads();
-                if ks.is_empty() || refusers.contains(&n) {
-                    continue;
-                }
-                refusers.push(n);
-                for k in ks {
-                    let (buf, words) = self.states[n].copies[&e].buffers[k].clone();
-                    reads.push((buf, words));
-                    decides.push((n, k));
-                }
-            }
-            let checks = reads.len();
-            let mut hosts: Vec<usize> = vec![];
-            for &(n, f) in calls {
-                let decl = &self.plan.nodes[n].decl.functions[f];
-                for (p, &slot) in self.plan.nodes[n].slots.iter().enumerate() {
-                    if decl.writes_output(p)
-                        && self.host_reads.contains(&slot)
-                        && !counted.contains_key(&slot)
-                        && let Some(stored) = self.plan.ports[slot].stored
-                        && let Some(h) = self.slots[slot].held.iter().find(|h| h.0 == e)
-                    {
-                        reads.push((h.1.clone(), h.2 * stored.words));
-                        hosts.push(slot);
-                    }
-                }
-            }
-            let mut got: Vec<Vec<u32>> = (0..checks).map(|_| vec![]).collect();
-            got.extend(hosts.iter().map(|&s| std::mem::take(&mut self.scratch[s])));
-            if !reads.is_empty() {
-                self.waits += 1;
-                let refs: Vec<(&Buf, usize)> = reads.iter().map(|(b, w)| (b, *w)).collect();
-                self.engines[e].backend.read(&refs, &mut got);
-            }
-            let host_words = got.split_off(checks);
-            let mut again = false;
-            let mut emitted = vec![0; emissions.len()];
-            for (j, (slot, _)) in emissions.iter().enumerate() {
-                let n = got[j][0] as usize;
-                let room = self.emit_room.get_mut(slot).expect("given room");
-                again |= n > (*room).max(1);
-                *room = n;
-                emitted[j] = n;
-            }
-            let mut cache: HashMap<(usize, usize), Vec<u32>> = decides
-                .into_iter()
-                .zip(got.drain(emissions.len()..))
-                .collect();
-            for &n in &refusers {
-                let backend = &self.engines[e].backend;
-                let copy = &self.states[n].copies[&e];
-                let mut read = |k: usize| {
-                    cache.get(&(n, k)).cloned().unwrap_or_else(|| {
-                        let (buf, words) = &copy.buffers[k];
-                        backend.download(buf, *words)
-                    })
-                };
-                self.inside = Some(n);
-                if let Some(reason) = self.dynamic[n].refused(&mut read) {
-                    refuse(reason);
-                }
-                self.inside = None;
-            }
-            let mut grown = vec![];
-            for &n in &writers {
-                self.states[n].stale = true;
-                self.states[n].changes += 1;
-                let mut waited = 0;
-                let backend = &self.engines[e].backend;
-                let copy = &self.states[n].copies[&e];
-                let mut read = |k: usize| {
-                    cache.remove(&(n, k)).unwrap_or_else(|| {
-                        waited += 1;
-                        let (buf, words) = &copy.buffers[k];
-                        backend.download(buf, *words)
-                    })
-                };
-                self.inside = Some(n);
-                let more = self.dynamic[n].grow(&mut read);
-                self.inside = None;
-                self.waits += waited;
-                if let Some(more) = more {
-                    self.states[n].copies.get_mut(&e).unwrap().buffers = self.engines[e].upload_all(&more);
-                    grown.push(n);
-                }
-            }
-            if !again && grown.is_empty() {
-                for (slot, c) in counted {
-                    let n = emitted[c.emission];
-                    self.slots[slot]
-                        .held
-                        .iter_mut()
-                        .filter(|h| h.0 == e)
-                        .for_each(|h| h.2 = n);
-                }
-                for (slot, words) in hosts.into_iter().zip(host_words) {
-                    self.host_value(slot, words);
-                }
-                for (&n, start) in writers.iter().zip(start) {
-                    self.states[n].copies.get_mut(&e).unwrap().spare = start;
-                }
-                return;
-            }
-            for (slot, words) in hosts.into_iter().zip(host_words) {
-                self.scratch[slot] = words;
-            }
-            for (&n, start) in writers.iter().zip(start) {
-                if !grown.contains(&n) {
-                    let copy = self.states[n].copies.get_mut(&e).unwrap();
-                    copy.spare = std::mem::replace(&mut copy.buffers, start);
+            refusers.push(n);
+            decides.extend(ks.into_iter().map(|k| (n, k)));
+        }
+        buffers.extend(decides.iter().map(|&(n, k)| self.states[n].copies[&e].buffers[k].clone()));
+        let mut hosts: Vec<usize> = vec![];
+        for &(n, f) in calls {
+            for slot in written(&self.plan.nodes[n], f) {
+                if self.host_reads.contains(&slot)
+                    && !done.counted.contains_key(&slot)
+                    && let Some(stored) = self.plan.ports[slot].stored
+                    && let Some(h) = self.slots[slot].held.iter().find(|h| h.0 == e)
+                {
+                    buffers.push((h.1.clone(), h.2 * stored.words));
+                    hosts.push(slot);
                 }
             }
         }
+        EndReads { buffers, decides, refusers, hosts }
+    }
+
+    /// Refuses where the code of one of `refusers` on engine `e` marked so, by the bindings
+    /// `read` (node, binding) at the unit's end.
+    fn refusals(&mut self, e: usize, refusers: &[usize], read: &HashMap<(usize, usize), Vec<u32>>) {
+        for &n in refusers {
+            let backend = &self.engines[e].backend;
+            let copy = &self.states[n].copies[&e];
+            let mut words = |k: usize| {
+                read.get(&(n, k)).cloned().unwrap_or_else(|| {
+                    let (buf, words) = &copy.buffers[k];
+                    backend.download(buf, *words)
+                })
+            };
+            self.inside = Some(n);
+            if let Some(reason) = self.dynamic[n].refused(&mut words) {
+                refuse(reason);
+            }
+            self.inside = None;
+        }
+    }
+
+    /// After a unit on engine `e` wrote the states of `writers`: lets each grow its own, by the
+    /// bindings `read` (node, binding) at the unit's end; returns those that did.
+    fn growth(&mut self, e: usize, writers: &[usize], read: &mut HashMap<(usize, usize), Vec<u32>>) -> Vec<usize> {
+        let mut grown = vec![];
+        for &n in writers {
+            self.states[n].stale = true;
+            self.states[n].changes += 1;
+            let mut waited = 0;
+            let backend = &self.engines[e].backend;
+            let copy = &self.states[n].copies[&e];
+            let mut words = |k: usize| {
+                read.remove(&(n, k)).unwrap_or_else(|| {
+                    waited += 1;
+                    let (buf, words) = &copy.buffers[k];
+                    backend.download(buf, *words)
+                })
+            };
+            self.inside = Some(n);
+            let more = self.dynamic[n].grow(&mut words);
+            self.inside = None;
+            self.waits += waited;
+            if let Some(more) = more {
+                self.states[n].copies.get_mut(&e).expect("made current").buffers = self.engines[e].upload_all(&more);
+                grown.push(n);
+            }
+        }
+        grown
     }
 
     /// Runs function `f` of node `n`, built for engine `e`, which holds words, as part of a
     /// unit: an items input counted on the device in this unit is read there, and each counter
-    /// of what it emits is added to `emissions`.
-    #[allow(clippy::too_many_arguments)]
-    fn words_call(
-        &mut self,
-        n: usize,
-        f: usize,
-        e: usize,
-        rows: [u32; 2],
-        counted: &mut HashMap<usize, Counted>,
-        emissions: &mut Vec<(usize, Buf)>,
-    ) {
+    /// of what it emits is added to `done`.
+    fn words_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2], done: &mut Written) {
         let binds = self.built[&(n, f, e)].1.clone();
         let extent = self.known_extent(n, f);
         let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
-        let decl = &self.plan.nodes[n].decl.functions[f];
-        let domain = decl.domain;
-        // The slots it scatters into: grids, filled even when nothing lands.
-        let scatters: Vec<(usize, Extent)> = decl
-            .writes
-            .iter()
-            .filter_map(|w| match *w {
-                Write::Output { port, how: Out::Scatter(_, x) } => Some((self.plan.nodes[n].slots[port], x)),
-                _ => None,
-            })
-            .collect();
-        let scattered: Vec<(usize, usize)> = scatters
-            .into_iter()
-            .map(|(slot, x)| (slot, self.extent_now(n, x).map_or(0, |[w, h]| w as usize * h as usize)))
-            .collect();
+        let scattered = self.scattered(n, f);
+        let domain = self.plan.nodes[n].decl.functions[f].domain;
         let mut on_device = None;
         let count = match domain {
             Domain::Items { input } => {
                 let slot = self.plan.nodes[n].bound[input].expect("an items input is needed");
-                match counted.get(&slot) {
+                match done.counted.get(&slot) {
                     Some(c) => {
                         on_device = Some(c.clone());
                         c.room
@@ -283,91 +296,15 @@ impl Program {
             .filter(|f| f.input.0 == n && self.plan.nodes[n].bound[f.input.1] == Some(f.slot))
             .map(|f| (f.first, f.slot))
             .collect();
-        let mut outs = vec![];
-        let mut emitted: Vec<(usize, Buf, usize)> = vec![];
+        let mut outs = Outs::default();
         let mut owned: Vec<Option<Buf>> = vec![];
         for b in &binds {
-            owned.push(match *b {
-                Bind::System => None,
-                Bind::State(m, k) => {
-                    self.state_on(e, m);
-                    Some(
-                        self.states[m].copies[&e]
-                            .buffers
-                            .get(k)
-                            .map(|b| b.0.clone())
-                            .unwrap_or_else(|| {
-                                panic!(
-                                    "{} gives no words for its binding {k}",
-                                    self.plan.nodes[m].id
-                                )
-                            }),
-                    )
-                }
-                Bind::Input(slot) => {
-                    let slot = fed.iter().find(|f| f.0 == slot).map_or(slot, |f| f.1);
-                    self.put_on(e, slot);
-                    let h = self.slots[slot].held.iter().find(|h| h.0 == e).unwrap();
-                    Some(h.1.clone())
-                }
-                Bind::Output(slot) => {
-                    let stored = self.plan.ports[slot].stored.expect("checked");
-                    // A scatter fills its grid; any other output holds one per call.
-                    let grid = scattered.iter().find(|s| s.0 == slot).map(|s| s.1);
-                    let scatters = grid.is_some();
-                    let len = grid.unwrap_or(count);
-                    let buf = match self.spare(slot, e, len) {
-                        Some(buf) => buf,
-                        None => self.engines[e].backend.alloc(len * stored.words),
-                    };
-                    outs.push((slot, buf.clone(), len, scatters));
-                    Some(buf)
-                }
-                Bind::Emit(slot) => {
-                    let words = self.plan.ports[slot].stored.expect("checked").words;
-                    let room = (*self.emit_room.entry(slot).or_insert(64)).max(1);
-                    let buf = self.engines[e].backend.alloc(room * words);
-                    emitted.push((slot, buf.clone(), room));
-                    Some(buf)
-                }
-                Bind::Length(slot) => {
-                    let slot = fed.iter().find(|f| f.0 == slot).map_or(slot, |f| f.1);
-                    match counted.get(&slot) {
-                        Some(c) => Some(c.counter.clone()),
-                        None => {
-                            let len = self.put_on(e, slot);
-                            Some(self.engines[e].backend.upload(&[len as u32]))
-                        }
-                    }
-                }
-                Bind::Keys(slot) if self.keyed(slot) => {
-                    let len = scattered.iter().find(|s| s.0 == slot).expect("a scatter's keys").1;
-                    let buf = self.engines[e].backend.alloc(len.max(1));
-                    self.keys.insert(slot, Keys::Held(e, buf.clone(), len));
-                    Some(buf)
-                }
-                Bind::Keys(_) => None,
-                Bind::Empty(slot) => Some(self.engines[e].backend.upload(&[self.empty_now.contains(&slot) as u32])),
-                Bind::Count(slot) => {
-                    let buf = self.engines[e].backend.alloc(1);
-                    let (_, items, room) = emitted
-                        .iter()
-                        .find(|x| x.0 == slot)
-                        .expect("emit first")
-                        .clone();
-                    self.slots[slot] = Slot { native: None, held: vec![(e, items, room)], extent: None };
-                    counted.insert(
-                        slot,
-                        Counted {
-                            counter: buf.clone(),
-                            room,
-                            emission: emissions.len(),
-                        },
-                    );
-                    emissions.push((slot, buf.clone()));
-                    Some(buf)
-                }
-            });
+            let b = match *b {
+                Bind::Input(slot) => Bind::Input(fed.iter().find(|f| f.0 == slot).map_or(slot, |f| f.1)),
+                Bind::Length(slot) => Bind::Length(fed.iter().find(|f| f.0 == slot).map_or(slot, |f| f.1)),
+                b => b,
+            };
+            owned.push(self.bound_buffer(e, b, count, &scattered, &mut outs, done));
         }
         let refs: Vec<Option<&Buf>> = owned.iter().map(Option::as_ref).collect();
         let calls = match (&on_device, domain) {
@@ -379,13 +316,99 @@ impl Program {
         self.engines[e]
             .backend
             .run(&self.built[&(n, f, e)].0, &refs, calls, extent);
-        for (slot, buf, len, scatters) in outs {
+        for (slot, buf, len, scatters) in outs.values {
             self.slots[slot] = Slot { native: None, held: vec![(e, buf, len)], extent: None };
             // One output per item: as many as the items counted on the device.
             if let Some(c) = &on_device
                 && !scatters
             {
-                counted.insert(slot, c.clone());
+                done.counted.insert(slot, c.clone());
+            }
+        }
+    }
+
+    /// The slots function `f` of node `n` scatters into, each with its grid's number of indices:
+    /// filled even when nothing lands.
+    fn scattered(&mut self, n: usize, f: usize) -> Vec<(usize, usize)> {
+        let node = &self.plan.nodes[n];
+        let scatters: Vec<(usize, Extent)> = node.decl.functions[f]
+            .writes
+            .iter()
+            .filter_map(|w| match *w {
+                Write::Output { port, how: Out::Scatter(_, x) } => Some((node.slots[port], x)),
+                _ => None,
+            })
+            .collect();
+        scatters
+            .into_iter()
+            .map(|(slot, x)| (slot, self.extent_now(n, x).map_or(0, |[w, h]| w as usize * h as usize)))
+            .collect()
+    }
+
+    /// The buffer on engine `e` for binding `b` of a call made `count` times, scattering into
+    /// the grids `scattered`; none where it binds none.
+    fn bound_buffer(
+        &mut self,
+        e: usize,
+        b: Bind,
+        count: usize,
+        scattered: &[(usize, usize)],
+        outs: &mut Outs,
+        done: &mut Written,
+    ) -> Option<Buf> {
+        match b {
+            Bind::System => None,
+            Bind::State(m, k) => {
+                self.state_on(e, m);
+                let held = self.states[m].copies[&e].buffers.get(k);
+                Some(held.unwrap_or_else(|| panic!("{} gives no words for its binding {k}", self.plan.nodes[m].id)).0.clone())
+            }
+            Bind::Input(slot) => {
+                self.put_on(e, slot);
+                let h = self.slots[slot].held.iter().find(|h| h.0 == e).expect("put there");
+                Some(h.1.clone())
+            }
+            Bind::Output(slot) => {
+                let stored = self.plan.ports[slot].stored.expect("checked");
+                // A scatter fills its grid; any other output holds one per call.
+                let grid = scattered.iter().find(|s| s.0 == slot).map(|s| s.1);
+                let len = grid.unwrap_or(count);
+                let buf = match self.spare(slot, e, len) {
+                    Some(buf) => buf,
+                    None => self.engines[e].backend.alloc(len * stored.words),
+                };
+                outs.values.push((slot, buf.clone(), len, grid.is_some()));
+                Some(buf)
+            }
+            Bind::Emit(slot) => {
+                let words = self.plan.ports[slot].stored.expect("checked").words;
+                let room = (*self.emit_room.entry(slot).or_insert(64)).max(1);
+                let buf = self.engines[e].backend.alloc(room * words);
+                outs.emitted.push((slot, buf.clone(), room));
+                Some(buf)
+            }
+            Bind::Length(slot) => match done.counted.get(&slot) {
+                Some(c) => Some(c.counter.clone()),
+                None => {
+                    let len = self.put_on(e, slot);
+                    Some(self.engines[e].backend.upload(&[len as u32]))
+                }
+            },
+            Bind::Keys(slot) if self.keyed(slot) => {
+                let len = scattered.iter().find(|s| s.0 == slot).expect("a scatter's keys").1;
+                let buf = self.engines[e].backend.alloc(len.max(1));
+                self.keys.insert(slot, Keys::Held(e, buf.clone(), len));
+                Some(buf)
+            }
+            Bind::Keys(_) => None,
+            Bind::Empty(slot) => Some(self.engines[e].backend.upload(&[self.empty_now.contains(&slot) as u32])),
+            Bind::Count(slot) => {
+                let buf = self.engines[e].backend.alloc(1);
+                let (_, items, room) = outs.emitted.iter().find(|x| x.0 == slot).expect("emit first").clone();
+                self.slots[slot] = Slot { native: None, held: vec![(e, items, room)], extent: None };
+                done.counted.insert(slot, Counted { counter: buf.clone(), room, emission: done.emissions.len() });
+                done.emissions.push((slot, buf.clone()));
+                Some(buf)
             }
         }
     }
