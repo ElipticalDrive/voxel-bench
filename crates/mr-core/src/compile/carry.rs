@@ -45,6 +45,16 @@ fn decode_states(words: &[u32]) -> Vec<Vec<Vec<u32>>> {
     taken_apart(layout, words)
 }
 
+/// Knob values as words, two each, low first.
+fn knob_words(knobs: &[f64]) -> Vec<u32> {
+    knobs.iter().flat_map(|k| [k.to_bits() as u32, (k.to_bits() >> 32) as u32]).collect()
+}
+
+/// What [`knob_words`] made words of.
+fn knobs_of(words: &[u32]) -> Vec<f64> {
+    words.as_chunks::<2>().0.iter().map(|w| f64::from_bits(w[0] as u64 | (w[1] as u64) << 32)).collect()
+}
+
 impl Program {
     /// Gives each late slot the value its source held at the end of the frame before, or the
     /// empty value of its type in the first frame. A grid's that changed size is made empty
@@ -82,6 +92,12 @@ impl Program {
         let first = self.frames_run == 0;
         self.frames_run += 1;
         let held_empty = std::mem::take(&mut self.empty_now);
+        // Latest made first, as below: each takes its original's knobs with its state.
+        let mut late: Vec<(usize, usize)> = self.plan.shadow.iter().map(|(&s, &o)| (s, o)).filter(|(s, o)| s != o).collect();
+        late.sort_by(|a, b| b.cmp(a));
+        for (s, o) in late {
+            self.give_knobs(s, self.words_knobs(o));
+        }
         let mut kept: Vec<usize> = self.kept.iter().copied().collect();
         kept.sort();
         for s in kept {
@@ -155,9 +171,15 @@ impl Program {
                 let native = self.plan.empty.get(&root).map(|&z| self.empty_value(z));
                 self.slots[root] = Slot { native, ..Slot::default() };
             }
+            let (carried, empties) = (self.arriving[k].carried.clone(), self.arriving[k].empties.clone());
+            if let Some(states) = &states {
+                let after = shadows.len() + carried.len() + empties.len();
+                for (i, &s) in shadows.iter().enumerate() {
+                    self.give_knobs(s, knobs_of(&states[after + i][0]));
+                }
+            }
             self.give_states(&shadows, states.as_deref());
             if let Some(states) = &states {
-                let (carried, empties) = (self.arriving[k].carried.clone(), self.arriving[k].empties.clone());
                 self.give_carried(&carried, states, shadows.len());
                 self.take_empties(&empties, states, shadows.len() + carried.len());
             }
@@ -203,6 +225,9 @@ impl Program {
             let [layout, words] = &d.words()[..] else { unreachable!("a gate of open functions") };
             taken_apart(layout, words)
         });
+        for (&c, &s) in closure.iter().zip(&shadows) {
+            self.give_knobs(s, self.words_knobs(c));
+        }
         self.give_states(&shadows, Some(&states));
         self.give_carried(&carried, &states, shadows.len());
         self.take_empties(&far, &states, shadows.len() + carried.len());
@@ -219,8 +244,8 @@ impl Program {
 
     /// The state words of nodes `ids`, as they stand after a run, then the stored words of the
     /// values `values` their open functions read (node id, input), then whether each output
-    /// `empties` (node id, output) holds its type's empty value, in one sequence the program
-    /// reading them takes apart ([`decode_states`]): how open functions over them cross to
+    /// `empties` (node id, output) holds its type's empty value, then the knobs each node's
+    /// state was made with, in one sequence the program reading them takes apart ([`decode_states`]): how open functions over them cross to
     /// another program.
     pub(crate) fn closure_words(&mut self, ids: &[String], values: &[(String, usize)], empties: &[(String, usize)]) -> Result<Vec<u32>, Failure> {
         self.contained(|p| p.closure_state(ids, values, empties))
@@ -232,7 +257,9 @@ impl Program {
         let nodes: Vec<usize> = ids.iter().map(|id| at(id)).collect();
         let values: Vec<(usize, usize)> = values.iter().map(|(id, i)| (at(id), *i)).collect();
         let empties: Vec<usize> = empties.iter().map(|(id, o)| self.plan.nodes[at(id)].slots[*o]).collect();
-        encode_states(&self.closure_of(&nodes, &values, &empties))
+        let mut states = self.closure_of(&nodes, &values, &empties);
+        states.extend(nodes.iter().map(|&n| vec![knob_words(&self.words_knobs(n))]));
+        encode_states(&states)
     }
 
     /// The state words of node `m` as they stand now; a node made again for open functions that

@@ -39,7 +39,8 @@
 //! binding one to any other is a type mismatch. A producer that fails gives its failure to the
 //! parts reading it (their programs fail, as for a crash in them), and so on to the frame. A
 //! knob of a producer's node, at any depth, is changed on that producer's thread, between two
-//! of its runs; the values already waiting still arrive.
+//! of its runs; the values already waiting still arrive, as they were made (open functions
+//! with the knobs their nodes' state was made with, which cross beside it).
 //!
 //! A type with neither an empty value nor a stored form, or open functions whose type states
 //! no empty value, is a type mismatch on an asynchronous edge, as on a late one.
@@ -103,6 +104,8 @@ pub(crate) fn waiting(e: &EdgeSpec) -> Result<Option<u64>, String> {
 enum Change {
     /// Node, knob, value.
     Knob(String, String, f64),
+    /// A knob of another program's node, its code tried with the value ([`Program::try_knob`]).
+    TryKnob(String, String, f64),
     /// An input node's value, in its stored form.
     Input(String, Arc<Vec<u32>>),
     /// An input node, a field of its value, the field's value.
@@ -434,6 +437,8 @@ impl DynNode for Receiver {
 /// A part of the graph run on a thread of its own, producing values for asynchronous edges.
 pub(crate) struct Producer {
     nodes: HashSet<String>,
+    /// The nodes of other programs its open functions arriving are made over.
+    called: HashSet<String>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     /// Its edges, as its program compiled them.
@@ -485,6 +490,16 @@ impl Producer {
     /// Changes a knob of one of its nodes, between two of its runs.
     pub(crate) fn set_knob(&self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         self.ask(node, Change::Knob(node.into(), knob.into(), value))
+    }
+
+    /// Refuses a knob of another program's node with a value its code calling open functions
+    /// over that node as they arrived does not build with ([`Program::try_knob`]), between two
+    /// of its runs.
+    pub(crate) fn try_knob(&self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        match self.called.contains(node) {
+            true => self.ask(node, Change::TryKnob(node.into(), knob.into(), value)),
+            false => Ok(()),
+        }
     }
 
     /// Sets one of its input nodes ([`Program::set_input`]) from its next run on.
@@ -601,8 +616,8 @@ type Given = (String, Vec<Gift>, Vec<Reader>);
 /// What a source hands on for one output read asynchronously: the stored form of one of its
 /// program's outputs (by name; an observed edge's: the observation's), or, for open functions,
 /// the state words of the nodes they are made over (the source and every node they call, in
-/// [`Called`] order, by id), then the stored words of the values they read (node id, input;
-/// see [`Program::closure_words`]).
+/// [`Called`] order, by id), then the stored words of the values they read (node id, input),
+/// and the knobs those nodes' state was made with (see [`Program::closure_words`]).
 #[derive(Clone)]
 pub(crate) enum Gift {
     Stored(String),
@@ -618,6 +633,8 @@ pub(crate) enum Gift {
 #[derive(Clone)]
 pub(crate) struct Called {
     pub(crate) id: String,
+    /// The graph's node it is (made again or not).
+    pub(crate) origin: String,
     pub(crate) component: String,
     pub(crate) knobs: Vec<(String, f64)>,
     pub(crate) calls: Vec<(usize, usize, usize)>,
@@ -756,6 +773,7 @@ fn visit(
     index.insert((n, how), k);
     called.push(Called {
         id: spec.id.clone(),
+        origin: spec.id.clone(),
         component: spec.component.clone(),
         knobs: spec.knobs.clone(),
         calls: vec![],
@@ -1332,6 +1350,7 @@ fn start(
         .map(|n| n.id.clone())
         .filter(|id| !arrivals.iter().any(|a| a.node == *id))
         .collect();
+    let called = arrivals.iter().flat_map(|a| a.opened.iter().flatten().flatten()).map(|c| c.origin.clone()).collect();
     let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();
     // Made only of input nodes: nothing to run, the caller's values are its values.
     let fed: HashMap<String, (Port, Vec<u32>)> = match graph.nodes.iter().all(|n| inputs.iter().any(|i| i.node == n.id)) {
@@ -1402,6 +1421,7 @@ fn start(
             let mut producer = Producer {
                 inputs: inputs.into_iter().filter(|(n, _)| !arriving.contains(n)).collect(),
                 nodes,
+                called,
                 shared,
                 thread: Some(thread),
                 edges,
@@ -1447,6 +1467,7 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
             drop(line);
             let _ = tell.send(match change {
                 Change::Knob(node, knob, value) => program.set_knob(&node, &knob, value),
+                Change::TryKnob(node, knob, value) => program.try_knob(&node, &knob, value),
                 Change::Input(node, words) => program.give_input(&node, words),
                 Change::Field(node, field, value) => program.set_input_field(&node, &field, value),
                 Change::Remake(remade, back) => {

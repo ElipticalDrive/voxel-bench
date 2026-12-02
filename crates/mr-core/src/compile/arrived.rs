@@ -26,6 +26,8 @@ pub(super) struct Arriving {
     pub(super) root: usize,
     /// The nodes made again, in the order their words arrive.
     pub(super) shadows: Vec<usize>,
+    /// Per one of them, the graph's node it is made again for.
+    pub(super) origins: Vec<String>,
     /// The nodes giving the stored values their open functions read (`Carried`), in the
     /// order their words arrive after the nodes'.
     pub(super) carried: Vec<usize>,
@@ -87,7 +89,8 @@ pub(super) fn arrived_shadows(
                 empties.push(slot);
             }
             let shadows = (first..first + called.len()).collect();
-            arriving.push(Arriving { observed: a.observed.clone(), tap, root, shadows, carried, empties, own });
+            let origins = called.iter().map(|c| c.origin.clone()).collect();
+            arriving.push(Arriving { observed: a.observed.clone(), tap, root, shadows, origins, carried, empties, own });
         }
     }
     if errors.is_empty() { Ok(arriving) } else { Err(errors) }

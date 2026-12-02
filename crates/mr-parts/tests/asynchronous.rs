@@ -1971,3 +1971,119 @@ fn late_open_functions_call_arrived_ones_as_they_stood_the_frame_before() {
         late_open_over_arrived(producer, gpu, true, both, hundreds, 1).unwrap();
     }
 }
+
+/// The counting by 100 whose open functions also add its knob `add`, as a value of its
+/// node's and (the code holding it) of its code.
+struct Added {
+    counter: Counter,
+    add: u32,
+}
+
+impl DynNode for Added {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            return self.counter.call(f, io);
+        }
+        let sum = self.counter.count + self.add;
+        io.put::<Opened>(0, std::sync::Arc::new(move |x: u32| x + sum));
+    }
+    fn words_version(&self) -> u64 {
+        self.counter.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.counter.words()
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.counter.take_words(words);
+    }
+}
+
+/// The planted counting parts ([`opened`], with an empty value), `note` and `added` ([`Added`]).
+fn adding() -> Library {
+    let mut lib = opened(true);
+    lib.components.push(("note", note));
+    lib.components.push(("added", || Component {
+        knobs: vec![KnobDecl { name: "add", default: 0.0, doc: "", modes: &[] }],
+        new: |k| Box::new(Added { counter: Counter { count: 0, step: 100 }, add: k.get("add") as u32 }),
+        code: vec![(words_api(), "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
+            fn $self.f.f(x: u32) -> u32 { return x + $self.count[0] + u32($knob.add); }\n\
+            const_assert u32($knob.add) < 200000000u;\n")],
+        ..opened_parts(true)[0].clone()
+    }));
+    lib
+}
+
+#[test]
+fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again() {
+    let _serial = serial();
+    const ADD: u32 = 100_000_000;
+    let nodes = "node b = added\nnode t = take\noutput o = t.out\n";
+    let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";
+    let chain = "node b = added\nnode g = give\nnode h = give\nnode t = take\noutput o = t.out\n";
+    let fed = "node b = added\nnode t = take\nnode q = take\nnode n = note\noutput at = t.out\noutput o = n.out\nedge b.f -> t.f\n";
+    for text in [
+        format!("{nodes}edge b.f -> t.f\n"),
+        format!("{nodes}edge b.f -> t.f late\n"),
+        format!("{nodes}edge b.f -> t.f gate\n"),
+        format!("{nodes}edge b.f -> t.f gate gate\n"),
+        format!("{nodes}edge b.f -> t.f late gate\n"),
+        format!("{nodes}edge b.f -> t.f async\n"),
+        format!("{nodes}edge b.f -> t.f async gate\n"),
+        format!("{over}edge b.f -> g.b late\nedge g.f -> t.f late\n"),
+        format!("{over}edge b.f -> g.b late\nedge g.f -> t.f gate\n"),
+        format!("{over}edge b.f -> g.b async\nedge g.f -> t.f late\n"),
+        format!("{over}edge b.f -> g.b async\nedge g.f -> t.f gate\n"),
+        format!("{over}edge b.f -> g.b late\nedge g.f -> t.f async\n"),
+        format!("{over}edge b.f -> g.b async waiting=3\nedge g.f -> t.f async waiting=3\n"),
+        format!("{chain}edge b.f -> g.b late\nedge g.f -> h.b late\nedge h.f -> t.f late\n"),
+        format!("{fed}edge b.f -> q.f async\nedge q.out -> n.in async\n"),
+    ] {
+        for gpu in [false, true] {
+            let graph = match gpu {
+                true => format!("kernel gpu = gpu\n{}", text.replace("= take", "= take in gpu")),
+                false => text.clone(),
+            };
+            *LOGS.lock().unwrap() = vec![vec![]; 1];
+            let Some(p) = compile(&Graph::parse(&graph).unwrap(), &adding()) else {
+                eprintln!("SKIPPED: on the GPU");
+                continue;
+            };
+            let mut p = p.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+            let start = Instant::now();
+            // What was counted, hundreds of it (`g` and `h` count ones), where something was.
+            let mut got: Vec<u32> = vec![];
+            let run = |p: &mut Program, got: &mut Vec<u32>, till: &dyn Fn(&[u32]) -> bool| {
+                while !till(got) {
+                    assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
+                    let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
+                    let o = &out.iter().find(|o| o.0 == "o").expect("an output").1;
+                    got.extend(o.first().filter(|&&v| v >= 100));
+                }
+            };
+            run(&mut p, &mut got, &|v| v.len() >= 8);
+            p.set_knob("b", "add", ADD as f64).unwrap_or_else(|e| panic!("{graph}: {e}"));
+            let before = got.len();
+            run(&mut p, &mut got, &|v| v.iter().filter(|&&v| v >= ADD).count() >= 8);
+            // First those of before the change, then those of after it, which count anew: never
+            // the one's state with the other's knob.
+            let new = got.iter().position(|&v| v >= ADD).expect("the knob arrived");
+            let hundreds: Vec<u32> = got.iter().map(|v| v % ADD / 100).collect();
+            assert!(got[new..].iter().all(|&v| v >= ADD), "{graph}: {got:?}");
+            assert!(new >= before && new <= before + 12, "{graph}: {got:?}");
+            assert!(hundreds[..new].is_sorted() && hundreds[new..].is_sorted(), "{graph}: {got:?}");
+            assert!(hundreds[new] < hundreds[new - 1], "{graph}: {got:?}");
+            // A value its code does not build with, wherever that code is, is refused: the
+            // program runs on with the one before.
+            if gpu {
+                let e = p.set_knob("b", "add", 3e8).expect_err("refused");
+                assert!(e.starts_with("knob `add` of `b` refused: "), "{graph}: {e}");
+                let before = got.len();
+                run(&mut p, &mut got, &|v| v.len() >= before + 8);
+                assert!(got[before..].iter().all(|v| (ADD..2 * ADD).contains(v)), "{graph}: {got:?}");
+            }
+        }
+    }
+}

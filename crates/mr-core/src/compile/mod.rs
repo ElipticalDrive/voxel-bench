@@ -225,6 +225,9 @@ pub struct Program {
     /// Per node made again for open functions that crossed (a gate, or from another program),
     /// the state words it was last given.
     given: HashMap<usize, Vec<Vec<u32>>>,
+    /// Per node made again for open functions, the knobs the state it holds was made with,
+    /// where it was given any.
+    given_knobs: HashMap<usize, Vec<f64>>,
     /// Nodes made as their original ended the frame before whose words cross (a gate's, or
     /// handed to another program): given their original's words at each frame's start.
     kept: HashSet<usize>,

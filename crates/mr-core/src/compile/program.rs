@@ -258,6 +258,7 @@ impl Program {
             own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
             crossings,
             given: HashMap::new(),
+            given_knobs: HashMap::new(),
             kept: HashSet::new(),
             arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
             arriving,

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::{gate, DynNode, Library, asynchronous::Arrival, graph::Graph};
+use crate::{gate, DynNode, Library, asynchronous::Arrival, backend::Plan, graph::Graph};
 use super::{NodeState, Program, failure::{Invalid, invalid}, options::Options};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
@@ -92,6 +92,7 @@ impl Program {
         self.emit_room = old.emit_room.iter().filter_map(|(o, &r)| Some((slot(o)?, r))).collect();
         self.empty_now = old.empty_now.iter().filter_map(slot).collect();
         self.given = std::mem::take(&mut old.given).into_iter().filter_map(|(m, w)| Some((*back.get(&m)?, w))).collect();
+        self.given_knobs = std::mem::take(&mut old.given_knobs).into_iter().filter_map(|(m, k)| Some((*back.get(&m)?, k))).collect();
         self.kept = old.kept.iter().filter_map(|m| back.get(m).copied()).collect();
         self.producers = std::mem::take(&mut old.producers);
         self.knobs_set = std::mem::take(&mut old.knobs_set);
@@ -102,6 +103,17 @@ impl Program {
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
         self.build_costs = costs;
+        // Nodes made again whose state was made with other knobs than now set keep them, as
+        // their objects do, until given state made with these.
+        let of = |p: &Plan, n: usize| -> Vec<f64> { p.nodes[n].knobs.values.iter().map(|(_, v)| *v).collect() };
+        let shadows = map.nodes.iter().enumerate().filter(|(n, _)| self.plan.shadow.contains_key(n));
+        let had: Vec<(usize, Vec<f64>)> = shadows
+            .filter_map(|(n, m)| Some((n, of(&old.plan, (*m)?))))
+            .filter(|(n, knobs)| *knobs != of(&self.plan, *n))
+            .collect();
+        if !had.is_empty() && let Err(e) = self.rebuild(&had) {
+            panic!("with the knobs it ran with: {e}");
+        }
     }
 
     /// A producer's program compiled anew from its part `graph` (the same nodes, other
