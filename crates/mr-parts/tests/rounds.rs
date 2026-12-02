@@ -261,6 +261,16 @@ fn step() -> Component {
     )
 }
 
+/// `step` with one emitted output of no stored form (the same type, so it binds alike):
+/// its `a` (`BARE` 0) or its `seen` (2). Scalar only: a value with no stored form is native.
+fn step_bare<const BARE: usize>() -> Component {
+    let mut c = step();
+    c.outputs[BARE] = Port::of::<Vec<u32>>(c.outputs[BARE].name);
+    c.functions[0].apis = vec![apis().0];
+    c.code = vec![];
+    c
+}
+
 fn lift() -> Component {
     let f = decl("lift", Domain::Grid(flat(1)), vec![at(0, Access::AtOwn)], vec![out(0, Out::One)]);
     let mut c = component(vec![list("m"), list("size")], vec![list("v")], vec![f], |_| Box::new(planted::Lift), LIFT);
@@ -372,7 +382,7 @@ fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step), ("lift", lift), ("spot", spot), ("pass", pass), ("tally", tally), ("ask", ask)]);
+    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step), ("lift", lift), ("spot", spot), ("pass", pass), ("tally", tally), ("ask", ask), ("step_bare_a", step_bare::<0>), ("step_bare_seen", step_bare::<2>)]);
     lib
 }
 
@@ -654,6 +664,59 @@ fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
         r,
         ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (alloc::vec::Vec<u32>) is not items emitted"]
     );
+}
+
+#[test]
+fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
+    let reasons = |text: &str| -> Vec<String> {
+        Program::compile(&graph(text, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect()
+    };
+    // The iterated edge's own items.
+    let r = reasons("node s = seed\nnode x = step_bare_a\nedge s.out -> x.in\nedge x.a -> x.in iterated\noutput last = x.last\n");
+    assert_eq!(
+        r,
+        ["x.a -> x.in: mismatched types: an iterated edge needs the stored form of its items (the system counts, copies and joins them only through it), and x.a (alloc::vec::Vec<u32>) has none"]
+    );
+    // Items emitted in the rounds and read after them, by another node.
+    let r = reasons(
+        "node s = seed\nnode x = step_bare_seen\nnode y = pass\nedge s.out -> x.in\nedge x.a -> x.in iterated\nedge x.seen -> y.in\nedge s.size -> y.grid\noutput out = y.out\n",
+    );
+    assert_eq!(
+        r,
+        ["x.seen: mismatched types: read after the rounds of x.a -> x.in, its rounds' values are joined, and the system joins values only through their stored form, of which alloc::vec::Vec<u32> has none"]
+    );
+    // Not read after the rounds, the same node runs.
+    let text = "node s = seed\nnode x = step_bare_seen\nedge s.out -> x.in\nedge x.a -> x.in iterated\noutput last = x.last\n";
+    let plain = text.replace("step_bare_seen", "step");
+    let frame = |text: &str| Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}")).frame_stored().unwrap_or_else(|f| panic!("{f}"));
+    assert_eq!(frame(text)[0].1, frame(&plain)[0].1);
+}
+
+/// An API whose values are words runs by rooms and readback whatever its code can do: the
+/// words API stating that its code can allocate gives the same frames (emissions outgrowing
+/// their room, joins after the rounds).
+#[test]
+fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
+    let text = "node s = seed\nnode t = tree\nedge s.root -> t.in\nedge s.size -> t.size\nedge t.next -> t.in iterated\n\
+                output seen = t.seen\noutput mark = t.mark\noutput last = t.last\noutput total = t.total\n";
+    let mut lib = library();
+    let frames = |lib: &mr_core::Library| match Program::compile(&graph(text, true), lib) {
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        made => {
+            let mut p = made.unwrap_or_else(|e| panic!("{e:?}"));
+            Some((0..2).map(|_| p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, mut w, _)| (n, { w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>())
+        }
+    };
+    let Some(plain) = frames(&lib) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    for (_, api) in &mut lib.apis {
+        if !api.facts.native {
+            api.facts.allocates = true;
+        }
+    }
+    assert_eq!(frames(&lib), Some(plain));
 }
 
 #[test]

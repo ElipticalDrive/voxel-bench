@@ -345,6 +345,9 @@ decides whether to call again.
   combine: emitted items one after the other, a unique scatter each index from the round
   that wrote it, a nearest-wins scatter the nearest over all rounds; one value at its own
   index and state are the last round's (owner, 2026-11-30).
+- An iterated edge, and a join after the rounds, need the stored form of what they carry or
+  join: the system counts, copies and joins values only through it. Without one it is a type
+  mismatch (owner, 2026-12-01).
 - **◇** Each round ends (calls are bounded); that the rounds end is the component's to ensure
   (tiles shrink to a pixel).
 - Keeping the rounds and their joins on a device that holds the values, with no wait between
@@ -419,6 +422,12 @@ such as a coprocessor.
 - **◇** Items a function emits there go into room the system gives; when a call emits more
   than that room holds, the system gives more and runs the call again from the node's state
   as it was before the call, so a call that writes state may emit too.
+- Every API whose values are words in the device's buffers runs by these two rules, whatever
+  its code can do. Whether an API's code can allocate while it runs matters only for an API
+  whose values are its own language's (owner, 2026-12-01).
+- APIs and nodes may hold state and memory of their own, as long as it is owned by the
+  execution unit that is running the graph; some APIs rely on such things (owner,
+  2026-12-01).
 
 ## Control and compilation
 
@@ -680,9 +689,12 @@ is checked at compile time.
 
 ## Gates and isolation
 
-- A **gate** can sit on any edge, in one place or several. What crosses is serialized, and
-  latency, bandwidth and loss act on the bytes as over a real network; serialization cost is
-  part of the simulation.
+- A **gate** can sit on any edge whose value is bytes, in one place or several. What crosses
+  is serialized, and latency, bandwidth and loss act on the bytes as over a real network;
+  serialization cost is part of the simulation.
+  - A gate sends bytes, and a value is bytes only in its type's stored form (an open
+    function's being the state it runs over, below). A gate on a value with none is a type
+    mismatch (owner, 2026-12-01).
 - An edge carrying an open function is gated like any other: what crosses is the state the
   function runs over (the words of its node and of every node it calls), rebuilt on the far
   side, where the function then runs over it (owner, 2026-11-30). A stored value such a

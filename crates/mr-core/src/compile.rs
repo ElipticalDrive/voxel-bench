@@ -4965,16 +4965,6 @@ fn place(
                 continue;
             }
         } else if !native {
-            if engine.facts.allocates {
-                errors.push(invalid(
-                    plan.name(n, f),
-                    format!(
-                        "not yet: {} holds words and allocates while it runs, and no rule covers that yet (lifted with the first such API)",
-                        engine.on()
-                    ),
-                ));
-                continue;
-            }
             if let Err(reason) = engine.backend.offers(plan, n, f) {
                 errors.push(invalid(plan.name(n, f), reason));
                 continue;
@@ -5482,7 +5472,10 @@ fn rounds_of(
             } else if port.stored.is_none() {
                 errors.push(invalid(
                     &it.at,
-                    format!("not yet: an iterated edge carrying items with no stored form ({})", port.ty_name),
+                    format!(
+                        "mismatched types: an iterated edge needs the stored form of its items (the system counts, copies and joins them only through it), and {from} ({}) has none",
+                        port.ty_name
+                    ),
                 ));
             }
             let first = plan.nodes[it.input.0].bound[it.input.1].expect("checked: bound");
@@ -5522,11 +5515,13 @@ fn rounds_of(
                         collect.push((slot, how));
                         continue;
                     }
-                    Out::Emit | Out::Scatter(..) => "joining its rounds needs a stored form".to_string(),
+                    Out::Emit | Out::Scatter(..) => plan.ports[slot].ty_name,
                 };
                 errors.push(invalid(
                     format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),
-                    format!("not yet: read after the rounds of {at}: {gap}"),
+                    format!(
+                        "mismatched types: read after the rounds of {at}, its rounds' values are joined, and the system joins values only through their stored form, of which {gap} has none"
+                    ),
                 ));
             }
         }

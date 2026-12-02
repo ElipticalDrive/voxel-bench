@@ -393,6 +393,9 @@ N9c o:11-30 must all e: Edge | timing(e) = Iterated and "e carries other than a 
 N9d o:11-30 is "cycles of iterated edges sharing a function are one block, repeated until none of its iterated edges carries items; each fed input takes its own edge's value of the round before, empty when that round wrote none"
 N10 o:11-30 must   all o: Output, k: Nat | "o is an output of the cycle read after it" => value(o, f) = joined_value(o, k)
               -- emitted items one after the other; a unique scatter: each index from the round that wrote it
+N10a o:12-01 must all e: Edge | timing(e) = Iterated and "type(src(e)) has no stored form" => refuses(Compiler, e)   -- TypeMismatch [L4]
+N10b o:12-01 must all o: Output | "o is an emission or a scatter of the cycle read after it, and its type has no stored form" => refuses(Compiler, o)   -- TypeMismatch [L4]
+              -- the system counts, copies and joins values only through the stored form
 N11 p  must   "each round ends" and "that the rounds end is the component's to ensure"   -- tiles shrink to a pixel
 N12 o:11-30 may  on_device_rounds(x) only when correct(x)
               -- rounds and joins kept on the device holding the values, no wait between rounds: an optimisation, after correctness
@@ -470,6 +473,10 @@ D14a o accept "a wait for the device when growth is checked"
 D15 p  must   all f: Function | writes(f, Emit) and not allocates(api(node(f))) =>
                 "items go into room the system gives; on overflow more is given and the call runs again from the node's state as before the call"
 D15a p may    all f: Function | writes(f, Emit) and writes(f, OwnState)
+D15b o:12-01 must all a: Api | not native_values(a) => "a runs by [D14] and [D15], whatever its code can do"
+              -- allocates(a) matters only when native_values(a)
+D15c o:12-01 may  all x | "x is an API or a node" => "x holds state and memory of its own, owned by the execution unit that is running the graph"
+              -- some APIs rely on such things
 
 ## Control and compilation
 enum Outcome = Fused | StoredWhy | OpenCompiledIn | OpenCalled
@@ -706,7 +713,9 @@ fn latency : Any -> Time
 fn frame_time : Frame -> Time
 fn isolation : Renderer -> Isolation
 
-I1  o  may    all e: Edge | count(gates(e)) >= 0             -- on any edge, in one place or several
+I1  o  may    all e: Edge | "the value of e is bytes" => count(gates(e)) >= 0   -- in one place or several
+I1d o:12-01 must all e: Edge | gated(e) and "type(src(e)) has no stored form, and is not an open function crossing by the state it runs over" => refuses(Compiler, e)   -- TypeMismatch [L4]
+              -- a gate sends bytes, and a value is bytes only in its type's stored form
 I1a o  must   all e: Edge | gated(e) => serialized("what crosses e") and "latency, bandwidth and loss act on the bytes as over a real network"
               -- serialization cost is part of the simulation
 I1b o:11-30 must "an edge carrying an open function is gated like any other: the state it runs over (its node's words and those of every node it calls) crosses and is rebuilt on the far side, where the function runs over it"
