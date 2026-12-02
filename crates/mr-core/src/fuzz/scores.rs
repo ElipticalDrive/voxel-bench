@@ -131,6 +131,21 @@ pub fn histogram(m: &Measure) -> String {
     rows.iter().map(|(l, n)| format!("    {l:>wide$} {n:>6} {}\n", "#".repeat((n * BAR).div_ceil(most) as usize))).collect()
 }
 
+/// Counts output `o` at `seed` into `measures` (once per seed; nothing compared is no score).
+fn count(measures: &mut Measures, seed: u32, o: &crate::guard::Output) {
+    if o.total == 0 {
+        return;
+    }
+    let equal = measures.entry((o.name.clone(), EQUAL.into())).or_default();
+    if !equal.seeds.insert(seed) {
+        return;
+    }
+    *equal.scores.entry(Share { equal: o.equal, total: o.total }).or_default() += 1;
+    for k in &o.kinds {
+        measures.entry((o.name.clone(), kind(&k.name))).or_default().seeds.insert(seed);
+    }
+}
+
 /// The record: per component the next seed to fuzz it at, and per key its measures.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Distributions {
@@ -154,16 +169,22 @@ impl Distributions {
         for (key, fuzzed) in set {
             let measures = self.keys.entry(key.clone()).or_default();
             for (seed, outputs) in &fuzzed.scores {
-                for o in outputs.iter().filter(|o| o.total > 0) {
-                    let equal = measures.entry((o.name.clone(), EQUAL.into())).or_default();
-                    if !equal.seeds.insert(*seed) {
-                        continue;
-                    }
-                    *equal.scores.entry(Share { equal: o.equal, total: o.total }).or_default() += 1;
-                    for k in &o.kinds {
-                        measures.entry((o.name.clone(), kind(&k.name))).or_default().seeds.insert(*seed);
-                    }
+                for o in outputs {
+                    count(measures, *seed, o);
                 }
+            }
+        }
+        self.keys.retain(|_, m| !m.is_empty());
+    }
+
+    /// Replaces what is recorded of `output` of `key` (its every measure) by the scores of
+    /// `fuzzed` at the seeds not in `skip`.
+    pub fn replace(&mut self, key: &str, output: &str, fuzzed: &super::Fuzzed, skip: &BTreeSet<u32>) {
+        let measures = self.keys.entry(key.to_string()).or_default();
+        measures.retain(|(o, _), _| o != output);
+        for (seed, outputs) in fuzzed.scores.iter().filter(|s| !skip.contains(&s.0)) {
+            for o in outputs.iter().filter(|o| o.name == output) {
+                count(measures, *seed, o);
             }
         }
         self.keys.retain(|_, m| !m.is_empty());

@@ -4,7 +4,9 @@
 //! takes the component asked whose next seed is lowest (the first asked among equals), so
 //! components advance together. The rounds of a run make one new set of scores per key, judged
 //! when the run ends ([`judge`]) against the distribution recorded for the key
-//! ([`scores::Distributions`]) and then counted into it, unless judged worse. A run stopped
+//! ([`scores::Distributions`]) and then counted into it, unless judged worse; an output judged
+//! better (the same test, the other way, at the same level) has what was recorded of it replaced
+//! by the new scores, so that a later fall back to the old ones is found worse. A run stopped
 //! before its end judges and records nothing; the next one does its seeds again.
 //!
 //! Judged, per output of a key:
@@ -16,7 +18,9 @@
 //!   them, is a finding. The level (the chance of any false finding in a run) is the caller's,
 //!   shared equally by the tests made. A single score below everything recorded, or a new kind
 //!   at too few seeds to be found so, is reported with its seed and is no finding; too few
-//!   scores for the test to find anything is reported so;
+//!   scores for the test to find anything is reported so; the same test the other way finds the
+//!   output better ([`Improved`]), which is no finding; each output's equal share is two tests of
+//!   the level's division (worse, better), each kind one;
 //! - an output recorded and compared no more is a finding.
 //!
 //! A finding is said, and appended to the findings file with what replays it (the component,
@@ -136,10 +140,32 @@ pub struct Fuzzed {
 /// A set of scores to judge, per key.
 pub type Set = BTreeMap<String, Fuzzed>;
 
+/// One output of one key whose new scores are better than recorded: they replace it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Improved {
+    pub key: String,
+    pub output: String,
+    /// The seeds of the new scores.
+    pub seeds: BTreeSet<u32>,
+    /// The summaries of what was recorded and of what is now.
+    pub recorded: String,
+    pub now: String,
+    /// The chance by the rank test.
+    pub chance: f64,
+}
+
+impl std::fmt::Display for Improved {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "replaced: {}: {}: recorded {}; now {} (seeds {}); chance {:.2e} by the rank test", self.key, self.output, self.recorded, self.now, ranges(&self.seeds), self.chance)
+    }
+}
+
 /// A set judged.
 #[derive(Clone, Debug, Default)]
 pub struct Judgement {
     pub findings: Vec<Finding>,
+    /// Outputs found better than recorded (to replace what is recorded of them).
+    pub better: Vec<Improved>,
     /// What is no finding but said: single scores below everything recorded, new kinds, too few
     /// scores to judge.
     pub reported: Vec<String>,
@@ -203,7 +229,7 @@ pub fn judge(record: &Distributions, fixed: &Records, set: &Set, level: f64, fra
             lossy.push(Lossy { key, output, component: &fuzzed.component, new, kinds });
         }
     }
-    let tests: usize = lossy.iter().filter(|l| record.measure(l.key, l.output, EQUAL).is_some() && !l.new.is_empty()).map(|l| 1 + l.kinds.len()).sum();
+    let tests: usize = lossy.iter().filter(|l| record.measure(l.key, l.output, EQUAL).is_some() && !l.new.is_empty()).map(|l| 2 + l.kinds.len()).sum();
     let each = level / tests.max(1) as f64;
     for l in &lossy {
         let name = format!("{}: {}", l.key, l.output);
@@ -241,6 +267,11 @@ pub fn judge(record: &Distributions, fixed: &Records, set: &Set, level: f64, fra
         let p = ranks::worse(&values, &now);
         if !few && p <= each {
             j.findings.push(finding(p, "lower scores than recorded".into(), summary(&values), summary(&now)));
+        }
+        let p = ranks::better(&values, &now);
+        if !few && p <= each {
+            let seeds = l.new.iter().map(|s| s.0).collect();
+            j.better.push(Improved { key: l.key.into(), output: l.output.into(), seeds, recorded: summary(&values), now: summary(&now), chance: p });
         }
         for k in &l.kinds {
             // Absent is better than present.
@@ -293,6 +324,8 @@ pub struct Ran {
     pub findings: Vec<Finding>,
     /// What was reported and is no finding.
     pub reported: Vec<String>,
+    /// Outputs found better, whose recorded distribution was replaced.
+    pub replaced: Vec<Improved>,
     /// Scores not checked (no graph compiled, a run failed), with why.
     pub unchecked: Vec<String>,
 }
@@ -355,7 +388,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
         next[i] = seed.saturating_add(1);
         say(&format!("round {}: {component} seed {seed}: {} scores", ran.rounds.len(), scores.len()));
     }
-    let Judgement { findings: found, reported } = judge(&record, f.fixed, &set, f.level, f.frames);
+    let Judgement { findings: found, reported, better } = judge(&record, f.fixed, &set, f.level, f.frames);
     let mut known: Vec<String> = findings(&f.findings)?.into_iter().map(|x| x.key).collect();
     for r in &reported {
         say(&format!("reported: {r}"));
@@ -371,7 +404,14 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
     }
     let fuzzed: Vec<String> = set.keys().cloned().collect();
     set.retain(|k, _| !found.iter().any(|x| &x.key == k));
+    let before = record.clone();
     record.take(&set);
+    for b in better.into_iter().filter(|b| set.contains_key(&b.key)) {
+        let skip = before.measure(&b.key, &b.output, EQUAL).map(|m| m.seeds.clone()).unwrap_or_default();
+        record.replace(&b.key, &b.output, &set[&b.key], &skip);
+        say(&b.to_string());
+        ran.replaced.push(b);
+    }
     for (c, n) in f.components.iter().zip(&next) {
         let p = record.next.entry(c.to_string()).or_insert(first_seed());
         *p = (*p).max(*n);

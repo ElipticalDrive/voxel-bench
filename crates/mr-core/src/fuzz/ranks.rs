@@ -49,6 +49,12 @@ pub fn worse(was: &[f64], now: &[f64]) -> f64 {
     exact(was, now, STEPS).unwrap_or_else(|| normal(was, now))
 }
 
+/// The chance that sample `now` would lie as high against `was` as it does, or higher, were both
+/// of one distribution: [`worse`] with the samples' parts exchanged (1 with either empty).
+pub fn better(was: &[f64], now: &[f64]) -> f64 {
+    worse(now, was)
+}
+
 /// [`worse`] counted exactly; none when it would take more than `steps` steps.
 pub fn exact(was: &[f64], now: &[f64], steps: usize) -> Option<f64> {
     let (groups, n, m) = (pooled(was, now), was.len() + now.len(), now.len());

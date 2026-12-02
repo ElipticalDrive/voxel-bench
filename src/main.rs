@@ -72,7 +72,8 @@ const USAGE: &str = "usage:
                                                (Mann-Whitney), is a finding, said and appended to
                                                records/fuzz-findings.txt (one per key), and fails;
                                                every other set is counted into the distribution,
-                                               each seed once. P: the chance of a false finding in
+                                               each seed once; a set better by the same test
+                                               replaces the recorded scores of its output, said. P: the chance of a false finding in
                                                the run, shared by its tests (default 0.01). Prints
                                                each key's count, median and 5th-95th percentile.
                                                Goes on at the seeds the record says come next
@@ -671,7 +672,7 @@ fn fuzz(names: &[String]) -> Result<(), String> {
     };
     let ran = fuzz::run(&f, limit, &mut |s| println!("{s}"))?;
     let reached = ran.rounds.iter().map(|(_, s)| *s).max().map_or("none".into(), |s| s.to_string());
-    println!("{} rounds, highest seed {reached}, {} findings, {} reported, {} scores not checked", ran.rounds.len(), ran.findings.len(), ran.reported.len(), ran.unchecked.len());
+    println!("{} rounds, highest seed {reached}, {} findings, {} reported, {} replaced, {} scores not checked", ran.rounds.len(), ran.findings.len(), ran.reported.len(), ran.replaced.len(), ran.unchecked.len());
     match ran.findings.len() {
         0 => Ok(()),
         n => Err(format!("{n} findings")),

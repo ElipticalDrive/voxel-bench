@@ -183,6 +183,7 @@ fn a_lossy_technique_is_judged_by_its_distribution() {
     for _ in 0..4 {
         let ran = fuzz::run(&fuzz_of(&bad, &records, name, &d), rounds(16), &mut say).unwrap();
         assert!(ran.findings.is_empty(), "a lossy technique unchanged yields findings: {:?}", ran.findings);
+        assert!(ran.replaced.is_empty(), "a set neither better nor worse replaced: {:?}", ran.replaced);
     }
     let path = d.join("scores.txt");
     let record = Distributions::load(&path).unwrap();
@@ -207,6 +208,55 @@ fn a_lossy_technique_is_judged_by_its_distribution() {
     let mended = planted(name, function, lossy);
     let replayed = fuzz::replay(&mended, &after, &records, &kept, LEVEL);
     assert!(replayed.iter().all(|r| matches!(r, Replayed::NotWorse(_))), "{replayed:?}");
+}
+
+/// A technique made better is found better and its recorded distribution is replaced (the file
+/// then holds only the new seeds' scores of that output); the first technique's scores again are
+/// a finding, where against the record as it was they are none.
+#[test]
+fn a_better_technique_replaces_the_recorded_distribution() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let lib = mr_parts::library();
+    let (name, function) = plantable(&lib);
+    let lossy: Drops = |seed, before| before > (seed.wrapping_mul(0x9e37_79b1) >> 30) as usize;
+    let bad = planted(name, function, lossy);
+    let records = records(&bad, name);
+    let d = dir("better");
+    let path = d.join("scores.txt");
+    for _ in 0..4 {
+        fuzz::run(&fuzz_of(&bad, &records, name, &d), rounds(16), &mut say).unwrap();
+    }
+    let old = Distributions::load(&path).unwrap();
+    let control = dir("better-control");
+    std::fs::write(control.join("scores.txt"), old.text()).unwrap();
+
+    let mended = planted(name, function, |_, _| false);
+    let ran = fuzz::run(&fuzz_of(&mended, &records, name, &d), rounds(64), &mut say).unwrap();
+    assert!(ran.findings.is_empty(), "{:?}", ran.findings);
+    assert!(!ran.replaced.is_empty(), "made better and not found: {:?}", ran.reported);
+    let new = Distributions::load(&path).unwrap();
+    let new_seeds: BTreeSet<u32> = (first_seed() + 64..first_seed() + 128).collect();
+    for r in &ran.replaced {
+        let m = new.measure(&r.key, &r.output, "equal").unwrap();
+        assert_eq!(m.seeds, new_seeds, "{r}");
+        assert!(m.values().iter().all(|v| *v == 1.0), "{r}");
+        assert!(new.keys[&r.key].keys().all(|(o, m)| *o != r.output || m == "equal"), "a kind stayed: {r}");
+        assert!(r.recorded != r.now && r.seeds == new_seeds && r.chance > 0.0);
+    }
+    assert_eq!(new.next, old.next.iter().map(|(c, n)| (c.clone(), n + 64)).collect(), "the next seed moved");
+
+    // The first technique's scores again, at seeds beyond: worse than what replaced the old ones,
+    // none against the record as it was.
+    // (The planted technique is one global: plant the first again.)
+    let bad = planted(name, function, lossy);
+    let again = |scores: &PathBuf, findings: &str| {
+        let f = Fuzz { findings: scores.with_file_name(findings), seed: Some(first_seed() + 200), ..fuzz_of(&bad, &records, name, scores.parent().unwrap()) };
+        fuzz::run(&f, rounds(64), &mut say).unwrap()
+    };
+    let fell = again(&path, "fell.txt");
+    assert!(ran.replaced.iter().any(|r| fell.findings.iter().any(|f| f.key == r.key && f.why.contains("lower scores than recorded"))), "a fall back not found: {:?}", fell.findings);
+    let control = again(&control.join("scores.txt"), "fell.txt");
+    assert!(control.findings.is_empty(), "{:?}", control.findings);
 }
 
 /// One output's score: `equal` of 100, the rest differing in kind `kind`.
@@ -243,7 +293,14 @@ fn the_judgement_is_the_rules() {
     let among = judged(&record, &set(1000, one));
     assert!(among.findings.is_empty() && said(&among, "seed 1003") && said(&among, "new kind of difference `wrong`") && !said(&among, "too few"));
     let better = judged(&record, &set(1000, (0..20).map(|_| score(95, "off"))));
-    assert!(better.findings.is_empty());
+    assert!(better.findings.is_empty() && better.better.len() == 1 && better.better[0].output == "out");
+    assert!(judged(&record, &set(1000, (0..20).map(|i| score(52 + (i * 7) % 20, "off")))).better.is_empty());
+    assert!(judged(&record, &set(1000, (0..20).map(usual))).better.is_empty());
+    let mut replaced = record.clone();
+    let all = set(1000, (0..20).map(|_| score(100, "")));
+    replaced.replace("k", "out", &all["k"], &BTreeSet::new());
+    assert_eq!(replaced.measure("k", "out", "equal").unwrap().seeds.len(), 20);
+    assert!(replaced.measure("k", "out", "kind off").is_none());
 
     let worse = judged(&record, &set(1000, (0..20).map(|i| score(52 + (i * 7) % 20, "off"))));
     assert!(worse.findings.len() == 1 && worse.findings[0].why.contains("lower scores"), "{:?}", worse.findings);
