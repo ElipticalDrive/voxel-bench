@@ -775,7 +775,7 @@ pub struct ToCheck {
     /// The corner-case modes its nodes state, as compiled.
     pub stated: Vec<mr_core::check::Stated>,
     pub around: Arc<Around>,
-    pub outputs: Vec<Output>,
+    pub outputs: Arc<Vec<Output>>,
     pub driven: Vec<InputValue>,
     /// How many values the worlds had given.
     pub fed: u64,

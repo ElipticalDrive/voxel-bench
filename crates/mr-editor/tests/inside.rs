@@ -316,9 +316,15 @@ fn a_tile_is_shown_as_its_menu_says() {
             break at.1.center();
         }
     };
-    let texts = frame(&mut app, vec![]);
-    // The legend: the field, 0 and the largest value.
-    assert!(texts.iter().any(|x| x.0 == "max: 99th percentile") && texts.iter().any(|x| x.0 == "0"));
+    // The legend, once the picture is made: the field, 0 and the largest value.
+    loop {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        let texts = frame(&mut app, vec![]);
+        if texts.iter().any(|x| x.0 == "max: 99th percentile") {
+            assert!(texts.iter().any(|x| x.0 == "0"));
+            break;
+        }
+    }
     let click = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
     let mut at = |app: &mut App, pos: egui::Pos2| {
         frame(app, vec![egui::Event::PointerMoved(pos)]);

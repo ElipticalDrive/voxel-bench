@@ -144,7 +144,9 @@ struct Got {
     frames: u64,
     /// The newest one's, and what its inputs were given: those driven, and how many values the
     /// worlds had given.
-    outputs: Option<Vec<Output>>,
+    outputs: Option<Arc<Vec<Output>>>,
+    /// Those shown no more: large, they are let go of by the driver.
+    spent: Vec<Arc<Vec<Output>>>,
     driven: Vec<mr_core::InputValue>,
     fed: u64,
     /// What was written last, per output, or why not.
@@ -266,6 +268,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
             status = Some(renderer.status().wait());
             told = Some(Instant::now());
         }
+        let mut spent = std::mem::take(&mut shared.lock().got.spent);
         let mut s = shared.lock();
         s.asking &= given.is_none();
         first &= given.is_none();
@@ -279,7 +282,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                 match given.shot.outputs {
                     Ok(outputs) => {
                         got.frames += 1;
-                        got.outputs = Some(outputs);
+                        spent.extend(got.outputs.replace(Arc::new(outputs)));
                         got.driven = driven;
                         got.fed = boundary.as_ref().map_or(0, Boundary::fed);
                         got.times.push((Instant::now(), given.seconds));
@@ -328,7 +331,7 @@ struct Run {
     driver: Option<JoinHandle<()>>,
     /// Frames taken.
     frames: u64,
-    outputs: Vec<Output>,
+    outputs: Arc<Vec<Output>>,
     driven: Vec<mr_core::InputValue>,
     fed: u64,
     failure: Option<Failure>,
@@ -382,7 +385,7 @@ impl Run {
             shared,
             driver,
             frames: 0,
-            outputs: vec![],
+            outputs: Arc::default(),
             driven: vec![],
             fed: 0,
             failure: None,
@@ -418,7 +421,7 @@ impl Run {
             self.times.pop_front();
         }
         if let Some(outputs) = got.outputs.take() {
-            self.outputs = outputs;
+            got.spent.push(std::mem::replace(&mut self.outputs, outputs));
             self.driven.clone_from(&got.driven);
             self.fed = got.fed;
         }
@@ -842,6 +845,11 @@ impl Session {
     /// The last frame's outputs.
     pub fn outputs(&self) -> &[Output] {
         self.current.as_ref().map_or(&[], |r| &r.outputs)
+    }
+
+    /// The same, to be kept.
+    pub fn given(&self) -> Arc<Vec<Output>> {
+        self.current.as_ref().map_or_else(Arc::default, |r| r.outputs.clone())
     }
 
     /// Frames per second and the mean frame time (seconds) over the last second.

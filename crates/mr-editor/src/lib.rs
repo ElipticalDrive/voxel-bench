@@ -178,7 +178,11 @@ pub fn run(paths: &[String]) -> Result<(), String> {
         Some(dir) => App::kept(paths, script, dir),
         None => App::new(paths, script),
     };
-    let app = App { close_at, ..app };
+    let mut app = App { close_at, ..app };
+    // The window goes at once, whatever its renderers are at.
+    let leaving = app.editor.hand_over();
     let made = Box::new(move |_: &eframe::CreationContext| Ok(Box::new(app) as Box<dyn eframe::App>));
-    eframe::run_native("multirenderer", options, made).map_err(|e| format!("cannot open a window: {e}"))
+    let ran = eframe::run_native("multirenderer", options, made).map_err(|e| format!("cannot open a window: {e}"));
+    leaving.wait();
+    ran
 }

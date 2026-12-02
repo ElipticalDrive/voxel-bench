@@ -65,6 +65,7 @@ impl Hand {
             time: Some(self.time),
             events,
             focused: true,
+            max_texture_side: Some(16384),
             ..Default::default()
         };
         self.app.logic(&self.ctx);
@@ -897,4 +898,62 @@ fn a_kernel_wraps_whole() {
     }
     rows.dedup();
     assert!(rows.len() > 1, "{rows:?}");
+}
+
+/// How long a frame of the window may take.
+const FRAME: Duration = Duration::from_millis(30);
+
+/// A frame of many pixels is made into a picture beside the window: the frames drawn meanwhile,
+/// and the one it is taken in, are as short as any.
+#[test]
+fn a_large_frame_is_shown_without_the_window_waiting() {
+    let mut h = Hand::new("spine.graph", "");
+    h.size = vec2(6000.0, 4500.0);
+    h.run("dock view centre");
+    h.settle();
+    let pixels = |h: &Hand| h.app.editor.graphs[0].session.outputs().first().and_then(|o| o.extent).map_or(0, |[x, y]| x as u64 * y as u64);
+    while pixels(&h) < 10_000_000 {
+        std::thread::sleep(Duration::from_millis(20));
+        h.frames(1);
+    }
+    h.run("pause");
+    h.frames(60);
+    let output = h.app.editor.graphs[0].session.outputs()[0].name.clone();
+    let mut worst: Vec<Duration> = vec![];
+    for look in ["table", "image", "table", "image", "table", "image", "table", "image"] {
+        h.app.editor.push(Command::parse(&format!("show-as {output} {look}")).unwrap());
+        let mut most = Duration::ZERO;
+        for _ in 0..40 {
+            let t = Instant::now();
+            h.frame(vec![]);
+            most = most.max(t.elapsed());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if look == "image" {
+            worst.push(most);
+        }
+    }
+    // The least of them: what else the machine does lengthens some.
+    let least = *worst.iter().min().unwrap();
+    assert!(least < FRAME, "{worst:?}");
+}
+
+/// The window is gone at once, its renderer in the middle of a frame.
+#[test]
+fn closing_does_not_wait_for_a_renderer() {
+    let mut h = Hand::new("reference.graph", "");
+    h.settle();
+    let t = Instant::now();
+    while h.app.editor.graphs[0].session.counts().1 == 0 || t.elapsed() < Duration::from_millis(500) {
+        h.frames(1);
+    }
+    let mut app = std::mem::replace(&mut h.app, App::new(&[], None));
+    let leaving = app.editor.hand_over();
+    let t = Instant::now();
+    drop(app);
+    let closed = t.elapsed();
+    let t = Instant::now();
+    leaving.wait();
+    assert!(closed < Duration::from_millis(100), "{closed:?}");
+    assert!(t.elapsed() > closed, "no frame was under way");
 }

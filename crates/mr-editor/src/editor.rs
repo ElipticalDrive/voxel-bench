@@ -169,7 +169,9 @@ pub struct Editor {
     /// The editor is to close.
     pub leave: bool,
     started: Instant,
-    leaving: Leaving,
+    pub(crate) leaving: Leaving,
+    /// Another waits for the renderers' threads ([`Editor::hand_over`]).
+    outlived: bool,
 }
 
 impl Default for Editor {
@@ -213,6 +215,7 @@ impl Default for Editor {
             leave: false,
             started: Instant::now(),
             leaving: Leaving::default(),
+            outlived: false,
         }
     }
 }
@@ -229,6 +232,13 @@ fn rate(fps: Option<f64>) -> Result<Option<f64>, String> {
 }
 
 impl Editor {
+    /// The threads to wait for once it is gone: it does not wait itself (a renderer may be long
+    /// in a frame or a compilation).
+    pub fn hand_over(&mut self) -> Leaving {
+        self.outlived = true;
+        self.leaving.clone()
+    }
+
     pub fn push(&mut self, c: Command) {
         self.queue.push(c);
     }
@@ -756,9 +766,11 @@ impl Editor {
 }
 
 impl Drop for Editor {
-    /// Waits for every renderer's thread.
+    /// Waits for every renderer's thread, unless another does.
     fn drop(&mut self) {
         self.graphs.clear();
-        self.leaving.wait();
+        if !self.outlived {
+            self.leaving.wait();
+        }
     }
 }
