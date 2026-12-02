@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use crate::{gate, DynNode, Library, asynchronous::Arrival, graph::Graph};
 use super::{NodeState, Program, failure::{Invalid, invalid}, options::Options};
 
-/// Open functions arriving from another program, as a reading program holds them.
 /// Per node and per slot of a program compiled anew, the same one of the running program it
 /// takes over from ([`Program::mapping`]).
 pub(super) struct Mapping {

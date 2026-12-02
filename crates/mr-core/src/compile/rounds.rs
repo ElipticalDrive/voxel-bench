@@ -9,6 +9,8 @@ use super::{Program, failure::{Invalid, invalid}, order::Block};
 /// it carries.
 pub(super) struct Iterated {
     pub(super) at: String,
+    /// The output it carries, as the graph names it.
+    pub(super) from: String,
     pub(super) input: (usize, usize),
     pub(super) slot: usize,
 }
@@ -23,7 +25,7 @@ pub(super) struct Rounds {
     pub(super) collect: Vec<(usize, Out)>,
 }
 
-/// A nearest-wins scatter's keys ([`Bind::Keys`]), handed by native code or held on an engine
+/// A nearest-wins scatter's keys (`Bind::Keys`), handed by native code or held on an engine
 /// (engine, buffer, words).
 pub(super) enum Keys {
     Handed(Vec<u32>),
@@ -40,8 +42,9 @@ pub(super) struct Fed {
     pub(super) copy: Option<usize>,
 }
 
-/// What each block run in rounds feeds and joins after its rounds; an iterated edge carrying
-/// other than emitted items is a type mismatch; refuses what it cannot run yet.
+/// What each block run in rounds feeds and joins after its rounds. An iterated edge carrying
+/// other than emitted items with a stored form, or a value read after the rounds without one,
+/// is a type mismatch.
 pub(super) fn rounds_of(
     lib: &Library,
     plan: &Plan,
@@ -64,7 +67,7 @@ pub(super) fn rounds_of(
             let port = &plan.ports[it.slot];
             let (wn, wf) = plan.writer[&it.slot];
             let p = plan.nodes[wn].slots.iter().position(|&s| s == it.slot).expect("its writer's");
-            let from = it.at.split(" -> ").next().unwrap_or(&it.at);
+            let from = &it.from;
             if how_written(wn, wf, p) != Some(Out::Emit) {
                 errors.push(invalid(
                     &it.at,
@@ -108,7 +111,7 @@ pub(super) fn rounds_of(
                 if !read_after.contains(&slot) {
                     continue;
                 }
-                let gap = match how {
+                let unjoined = match how {
                     // The last round's value is the one the slot holds; open functions run
                     // over their node's state, which is the last round's.
                     Out::One | Out::Callable => continue,
@@ -121,7 +124,7 @@ pub(super) fn rounds_of(
                 errors.push(invalid(
                     format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),
                     format!(
-                        "mismatched types: read after the rounds of {at}, its rounds' values are joined, and the system joins values only through their stored form, of which {gap} has none"
+                        "mismatched types: read after the rounds of {at}, its rounds' values are joined, and the system joins values only through their stored form, of which {unjoined} has none"
                     ),
                 ));
             }
@@ -152,10 +155,8 @@ impl Program {
             for c in 0..self.rounds[k].collect.len() {
                 let (slot, how) = self.rounds[k].collect[c];
                 // Read back at the round's end check where held as words (a host read).
-                self.bring_native(slot);
-                let stored = self.plan.ports[slot].stored.expect("checked: a stored form");
-                let size = stored.words;
-                let words = (stored.upload)(self.slots[slot].native.as_ref().expect("brought"));
+                let words = self.host_words(slot);
+                let size = self.plan.ports[slot].stored.expect("checked: a stored form").words;
                 if let Out::Scatter(Combine::Nearest, _) = how {
                     let mut keys = self.take_keys(slot);
                     keys.resize(words.len() / size, 0);

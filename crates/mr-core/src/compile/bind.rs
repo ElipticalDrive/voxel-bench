@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{graph::End, model::Need};
+use crate::{graph::End, model::{Need, Out, Write}};
 use super::{Node, failure::{Invalid, invalid}};
 
 /// The node and port index of `e`, among outputs or inputs.
@@ -85,4 +85,15 @@ pub(super) fn output_of(nodes: &[Node], slot: usize) -> Option<(usize, usize)> {
         .iter()
         .enumerate()
         .find_map(|(n, node)| Some((n, node.slots.iter().position(|&s| s == slot)?)))
+}
+
+/// The slots function `f` of `node` writes.
+pub(super) fn written(node: &Node, f: usize) -> Vec<usize> {
+    (0..node.slots.len()).filter(|&p| node.decl.functions[f].writes_output(p)).map(|p| node.slots[p]).collect()
+}
+
+/// The open function of `node` output `port` gives the callable value of, if it gives one.
+pub(super) fn open_function(node: &Node, port: usize) -> Option<usize> {
+    let callable = Write::Output { port, how: Out::Callable };
+    node.decl.functions.iter().position(|f| f.writes.contains(&callable))
 }

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::backend::{Backend, Bind, Built, Plan};
-use super::{Program, checks::{Checking, Shown}, failure::{Invalid, invalid, panic_text}};
+use super::{Program, each_once, checks::{Checking, Shown}, failure::{Invalid, invalid, panic_text}};
 
 /// A program dropped while its fused form is being built waits for the build: a build left
 /// running past the program can still be using a device when the process ends and the
@@ -25,6 +25,7 @@ pub struct BuildCost {
     pub function: String,
     /// The API it was built in.
     pub api: &'static str,
+    /// When it was built.
     pub when: BuildWhen,
     /// The wall time the build took.
     pub seconds: f64,
@@ -95,6 +96,7 @@ pub(super) struct Form {
     pub(super) host_reads: HashSet<usize>,
 }
 
+/// Builds made, by the (node, function, engine) they are of.
 pub(super) type Made = Vec<((usize, usize, usize), (Built, Vec<Bind>))>;
 
 /// The fused form and the builds it waits for, made on a thread of their own.
@@ -133,18 +135,7 @@ fn build_apart(
 impl Program {
     /// Starts building `keys` for `form` apart, with the knobs as they are now.
     pub(super) fn build_later(&mut self, form: Form, keys: Vec<(usize, usize, usize)>) {
-        let plan = Plan {
-            nodes: self.plan.nodes.clone(),
-            writer: self.plan.writer.clone(),
-            late: self.plan.late.clone(),
-            copies: self.plan.copies.clone(),
-            ports: self.plan.ports.clone(),
-            shadow: self.plan.shadow.clone(),
-            empty: self.plan.empty.clone(),
-            inline: form.inline.clone(),
-            for_machine: self.plan.for_machine,
-            caches: self.plan.caches.clone(),
-        };
+        let plan = Plan { inline: form.inline.clone(), ..self.plan.clone() };
         let backends = self.engines.iter().map(|e| (e.backend.clone(), e.api)).collect();
         let thread = build_apart(plan, backends, keys.clone());
         self.pending = Some(Pending {
@@ -171,9 +162,7 @@ impl Program {
             match made {
                 Ok(made) if self.swap_checks > 0 => {
                     self.checks.clear();
-                    let mut functions: Vec<(usize, usize)> = made.iter().map(|&((n, f, _), _)| (n, f)).collect();
-                    functions.sort();
-                    functions.dedup();
+                    let functions = each_once(made.iter().map(|&((n, f, _), _)| (n, f)));
                     self.checking = Some(Checking {
                         functions,
                         shown: Shown::Dynamic { form: p.form, made },
@@ -197,18 +186,16 @@ impl Program {
     /// The functions (`node.function`) whose fused form is still being built, or checked
     /// before it replaces the dynamic form (which runs meanwhile); none: no build is under way.
     pub fn building(&self) -> Vec<String> {
-        let mut functions: Vec<(usize, usize)> = match (&self.pending, &self.checking) {
+        let functions: Vec<(usize, usize)> = match (&self.pending, &self.checking) {
             (Some(p), _) => p.keys.iter().map(|&(n, f, _)| (n, f)).collect(),
             (None, Some(Checking { functions, shown: Shown::Dynamic { .. }, .. })) => functions.clone(),
             _ => vec![],
         };
-        functions.sort();
-        functions.dedup();
-        functions.into_iter().map(|(n, f)| self.plan.name(n, f)).collect()
+        each_once(functions).into_iter().map(|(n, f)| self.plan.name(n, f)).collect()
     }
 
     /// Waits for the fused form's builds; it runs from the next frame, or after the frames
-    /// that check it ([`Options::swap_checks`]). Does nothing if none is being built.
+    /// that check it (`Options::swap_checks`). Does nothing if none is being built.
     pub fn finish_builds(&mut self) {
         self.take_builds(true);
     }

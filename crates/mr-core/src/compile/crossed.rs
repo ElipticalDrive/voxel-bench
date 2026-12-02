@@ -25,7 +25,7 @@ pub(super) struct Crossed {
     /// The stored values their open functions read, each once: (node, input) on the near side,
     /// their words crossing after the nodes'.
     pub(super) values: Vec<(usize, usize)>,
-    /// The nodes giving each of them on the far side ([`Carried`]), in the same order.
+    /// The nodes giving each of them on the far side (`Carried`), in the same order.
     pub(super) carried: Vec<usize>,
     /// The slots of the nodes they are made over that may hold their type's empty value (open
     /// functions called through a late or asynchronous edge): (near side, far side), whether
@@ -46,13 +46,13 @@ enum Walk {
 
 /// Per gate carrying open functions ([`gate::Gate::open`]): the nodes those functions are
 /// made over (their node, then every node they call, at any depth: through a late edge the
-/// nodes made as its source ended the frame before ([`shadows`], made here when a gate needs
+/// nodes made as its source ended the frame before (`shadows`, made here when a gate needs
 /// them, `of` and `late_done`), through an asynchronous one those made as they arrived
-/// ([`arrived_shadows`])), made again past the gate ([`gate::across`]: the same component and
+/// (`arrived_shadows`)), made again past the gate ([`gate::across`]: the same component and
 /// knobs, open functions only, each calling the next as there), their state given whenever
-/// the gate has carried their words ([`Program::cross_closure`]); a stored value they read
+/// the gate has carried their words (`Program::cross_closure`); a stored value they read
 /// crosses beside those words, each once, and is given on the far side by a node of its own
-/// ([`Carried`]); an output that may hold its type's empty value is made so past the gate where
+/// (`Carried`); an output that may hold its type's empty value is made so past the gate where
 /// it held it ([`Crossed::empties`]); every input bound to the gate, in this frame or late
 /// (`late_open`), bound to the first one's output instead. Returns the gates, the functions of
 /// the nodes made again with their index among their component's own (`arrived_own`: those of

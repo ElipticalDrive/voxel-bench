@@ -24,7 +24,7 @@
 //! compiled in, when the writer is a pure function over the same grid (its extent stated by the
 //! same shape from the same value) writing that one value and reading nothing but at its own
 //! index or by calling, both run on the same one back end, and
-//! its API states it can ([`ApiFacts::fuses`]). A fused value is still stored for every other
+//! its API states it can (`ApiFacts::fuses`). A fused value is still stored for every other
 //! reader and output; a writer whose every read is fused is not run. The graph decides per
 //! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
 //!
@@ -59,7 +59,7 @@
 //! type in a frame in which none arrived; the frame never waits for it. A producer takes
 //! asynchronous edges as the frame does, one value a run of its program. The input must
 //! declare it takes one. Open functions arrive as the state words of the nodes they are made
-//! over, which the reading program makes again ([`arrived_shadows`]). See the `asynchronous`
+//! over, which the reading program makes again (`arrived_shadows`). See the `asynchronous`
 //! module.
 //!
 //! Observed edges (`observe NAME` in the graph, or [`Program::observe`] on a running
@@ -73,7 +73,7 @@
 //! program, each value it finished reaching the frame's caller as an asynchronous edge's does
 //! (the value arrived this frame, else the empty value), never holding the producer.
 //!
-//! Every rule is stated over the facts of an API ([`ApiFacts`]); no device kind or API is named
+//! Every rule is stated over the facts of an API (`ApiFacts`); no device kind or API is named
 //! here.
 
 mod arrived;
@@ -134,6 +134,7 @@ pub(crate) use engines::Engine;
 pub(crate) use failure::panic_text;
 pub(crate) use late::{carried_late, late_id};
 
+/// A node as the compiler places it.
 type Node = PlanNode;
 
 /// A function of a node: (node, function).
@@ -209,7 +210,7 @@ pub struct Program {
     /// The slots of [`Plan::empty`] holding their type's empty value this frame.
     empty_now: HashSet<usize>,
     /// Open functions arriving from another program: where their words arrive, the slot they
-    /// are read from and the nodes made again for them ([`arrived_shadows`]).
+    /// are read from and the nodes made again for them (`arrived_shadows`).
     arriving: Vec<Arriving>,
     /// Per node made again for arriving open functions, the slot of those functions.
     arrived_root: HashMap<usize, usize>,
@@ -219,7 +220,7 @@ pub struct Program {
     own_fn: HashMap<Call, usize>,
     /// What each output node supports and leaves out ([`crate::features`]).
     features: Vec<crate::features::Supported>,
-    /// Open functions carried across gates ([`crossed_shadows`]).
+    /// Open functions carried across gates (`crossed_shadows`).
     crossings: Vec<Crossed>,
     /// Per node made again for open functions that crossed (a gate, or from another program),
     /// the state words it was last given.
@@ -236,7 +237,7 @@ pub struct Program {
     /// Slots whose value the host reads (outputs, inputs of native calls): a unit writing one
     /// reads it back in the wait that checks the unit's end.
     host_reads: HashSet<usize>,
-    /// The system's outputs: name, slot, how to show it.
+    /// The system's outputs: name and slot.
     outputs: Vec<(String, usize)>,
     /// The system's nodes handing their one input on as their one output (gates).
     hands_on: HashSet<usize>,
@@ -294,4 +295,12 @@ pub struct Program {
     inputs_set: Vec<InputSet>,
     /// The library it was compiled with, for naming types.
     lib: Library,
+}
+
+/// `calls` in order, each once.
+fn each_once(calls: impl IntoIterator<Item = Call>) -> Vec<Call> {
+    let mut all: Vec<Call> = calls.into_iter().collect();
+    all.sort();
+    all.dedup();
+    all
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::{input::InputSet, renderer::Knob};
 use super::{
-    Program,
+    Program, each_once,
     builds::{BuildWhen, build_timed},
     checks::{Checking, Shown},
     failure::{Failure, panic_text},
@@ -21,7 +21,7 @@ impl Program {
 
     /// Sets knob `knob` of node `node` to `value`, live: the node is made anew from its knobs
     /// (its state starts over, as at the first frame), its words are uploaded again where
-    /// used, and code holding knob values (by [`Backend::bakes_knobs`]) is rebuilt on its
+    /// used, and code holding knob values (by `Backend::bakes_knobs`) is rebuilt on its
     /// engine. If that code does not build with the new value, the change is refused and the
     /// program runs on as before. A crash while changing it fails the program
     /// ([`Program::failure`]), as a crash in a frame does; a failed program refuses changes.
@@ -82,6 +82,7 @@ impl Program {
         &self.inputs_set
     }
 
+    /// [`Program::set_input_field`], without keeping what was set.
     fn give_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
@@ -94,7 +95,8 @@ impl Program {
         giver.set(Arc::new(words.expect("fields given")))
     }
 
-    pub(super) fn giver(&mut self, name: &str) -> Result<&mut crate::input::Giver, String> {
+    /// The node object of input node `name`.
+    fn giver(&mut self, name: &str) -> Result<&mut crate::input::Giver, String> {
         let n = self.plan.nodes.iter().position(|p| p.id == name);
         n.and_then(|n| self.dynamic[n].as_any_mut().downcast_mut::<crate::input::Giver>())
             .ok_or(format!("no input node `{name}`"))
@@ -107,6 +109,7 @@ impl Program {
         &self.knobs_set
     }
 
+    /// [`Program::set_knob`], without keeping what was set.
     fn change_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
@@ -128,6 +131,7 @@ impl Program {
         })
     }
 
+    /// [`Program::set_knob`] on a node this program runs, a crash not contained.
     fn set_knob_unguarded(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         let n = self
             .plan
@@ -199,8 +203,7 @@ impl Program {
             Some(Checking { functions: before, shown: Shown::Built { .. }, .. }) => functions.extend(before),
             None => {}
         }
-        functions.sort();
-        functions.dedup();
+        let functions = each_once(functions);
         if self.swap_checks > 0 && !functions.is_empty() {
             self.check_beside(functions, BuildWhen::Knob);
         }

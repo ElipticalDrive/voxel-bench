@@ -8,12 +8,12 @@ use crate::{
     asynchronous::{self, Arrival},
     backend::Plan,
     graph::Graph,
-    model::{Domain, Out, Write},
+    model::Domain,
 };
 use super::{
-    Call, Node, NodeState, Program, Slot,
+    Call, Node, NodeState, Program, Slot, each_once,
     arrived::arrived_shadows,
-    bind::{find, missing_inputs, writers},
+    bind::{find, missing_inputs, open_function, writers, written},
     builds::{BuildWhen, Form, build_timed},
     crossed::crossed_shadows,
     edges::{EdgeHow, edge_origins, edge_report, in_graph_order},
@@ -126,6 +126,9 @@ impl Program {
         })
     }
 
+    /// [`Program::compile_with`] of a part of a graph (its frame's, a producer's), expanded and
+    /// split, its arrivals, gates and input nodes given, on the engines `reuse` where it runs on
+    /// them; a crash not contained.
     pub(crate) fn compile_unguarded(
         graph: &Graph,
         lib: &Library,
@@ -355,6 +358,7 @@ impl Program {
                 } else {
                     iterated.push(Iterated {
                         at,
+                        from: edge.from.to_string(),
                         input: to,
                         slot: nodes[from.0].slots[from.1],
                     });
@@ -365,9 +369,7 @@ impl Program {
             } else if edge.late
                 || (edge.asynchronous && !arrivals.iter().any(|a| a.node == edge.from.node))
             {
-                let open = nodes[from.0].decl.functions.iter().any(|f| {
-                    f.writes.contains(&Write::Output { port: from.1, how: Out::Callable })
-                });
+                let open = open_function(&nodes[from.0], from.1).is_some();
                 if let Some(reason) = carried_late(lib, out, open) {
                     errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", edge.from)));
                 }
@@ -589,7 +591,7 @@ impl Program {
                 _ => nodes[to.0].bound[to.1].expect("a bound edge"),
             };
             let port = &nodes[n].decl.outputs[p];
-            let open = nodes[n].decl.functions.iter().any(|f| f.writes.contains(&Write::Output { port: p, how: Out::Callable }));
+            let open = open_function(&nodes[n], p).is_some();
             if open {
                 open_observed.push((name.clone(), (n, p), slot));
             } else if port.stored.is_none() {
@@ -724,11 +726,7 @@ impl Program {
             // A writer whose every read was fused is not run (the rule made it pure, writing
             // that one output).
             schedule.retain(|&(n, f)| {
-                let decl = &plan.nodes[n].decl.functions[f];
-                let slots: Vec<usize> = (0..plan.nodes[n].slots.len())
-                    .filter(|&p| decl.writes_output(p))
-                    .map(|p| plan.nodes[n].slots[p])
-                    .collect();
+                let slots = written(&plan.nodes[n], f);
                 !(slots.iter().any(|s| fused.contains(s))
                     && slots.iter().all(|s| !needed.contains(s)))
             });
@@ -859,9 +857,7 @@ impl Program {
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);
         } else if program.swap_checks > 0 {
-            let mut functions: Vec<(usize, usize)> = fused_keys.iter().map(|&(n, f, _)| (n, f)).collect();
-            functions.sort();
-            functions.dedup();
+            let functions = each_once(fused_keys.iter().map(|&(n, f, _)| (n, f)));
             program.check_beside(functions, BuildWhen::Compile);
         }
         Ok(program)

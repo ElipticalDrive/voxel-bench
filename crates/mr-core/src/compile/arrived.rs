@@ -11,6 +11,7 @@ pub(crate) fn arrived_id(id: &str) -> String {
     format!("{id} as it arrived")
 }
 
+/// Open functions arriving from another program, as a reading program holds them.
 pub(super) struct Arriving {
     /// For an observed edge a producer reads: the observation's name, whose handle these
     /// open functions are.
@@ -20,7 +21,7 @@ pub(super) struct Arriving {
     pub(super) root: usize,
     /// The nodes made again, in the order their words arrive.
     pub(super) shadows: Vec<usize>,
-    /// The nodes giving the stored values their open functions read ([`Carried`]), in the
+    /// The nodes giving the stored values their open functions read (`Carried`), in the
     /// order their words arrive after the nodes'.
     pub(super) carried: Vec<usize>,
     /// The slots of the nodes made again that may hold their type's empty value, in the order
@@ -32,12 +33,12 @@ pub(super) struct Arriving {
 }
 
 /// For each output of an arriving node carrying open functions: the nodes they are made over
-/// in the program they come from, made again here as shadows of themselves ([`Plan::shadow`]:
+/// in the program they come from, made again here as shadows of themselves (`Plan::shadow`:
 /// the same component and knobs, open functions only, each calling the next as there), their
-/// state given at each run's start from the words that arrived ([`Program::carry_arrived`]);
+/// state given at each run's start from the words that arrived (`Program::carry_arrived`);
 /// every input bound to the output bound to the first one's instead, with the empty value of
-/// the type for a run in which none arrived ([`Plan::empty`]). A stored value they read
-/// arrives beside their words and is given by a node of its own ([`Carried`]).
+/// the type for a run in which none arrived (`Plan::empty`). A stored value they read
+/// arrives beside their words and is given by a node of its own (`Carried`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn arrived_shadows(
     nodes: &mut Vec<Node>,
@@ -102,12 +103,11 @@ pub(super) fn arrived_shadows(
             }
             // Each stored value read, given by a node of its own to every input reading it.
             let mut carried: Vec<usize> = vec![];
-            for (v, (id, input)) in asynchronous::values(&called).into_iter().enumerate() {
+            for (id, input) in asynchronous::values(&called) {
                 let i = called.iter().position(|c| c.id == id).expect("a node made again");
                 let port = nodes[first + i].decl.inputs[input].clone();
                 let id = format!("{id}.{} as it arrived", port.name);
                 carried.push(carried_node(nodes, exec, dynamic, slot_count, id, port, n, lib));
-                debug_assert_eq!(carried.len(), v + 1);
             }
             for (i, c) in called.iter().enumerate() {
                 for &(input, v) in &c.reads {

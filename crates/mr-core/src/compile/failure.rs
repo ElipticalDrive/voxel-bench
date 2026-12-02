@@ -5,7 +5,9 @@ use super::Program;
 /// Why a graph cannot run, attached to the node or edge at fault.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invalid {
+    /// The node, edge, kernel or device at fault, as the graph names it.
     pub at: String,
+    /// What is wrong there.
     pub reason: String,
 }
 
@@ -24,6 +26,7 @@ pub struct Failure {
     /// Where it failed: the node the system was calling into, the calls running
     /// (`node.function`), or "the system".
     pub at: String,
+    /// `panicked: ...` or `refused: ...`, with the text given.
     pub reason: String,
 }
 
@@ -33,7 +36,6 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// The message a panic carried.
 /// A node's refusal of an input, carried out of the frame as a contained crash is (by
 /// [`refuse`]), read there as `refused: REASON`.
 struct Refusal(String);
@@ -48,6 +50,7 @@ pub fn refuse(reason: impl Into<String>) -> ! {
     std::panic::resume_unwind(Box::new(Refusal(reason.into())))
 }
 
+/// The message a panic carried.
 pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<String>()
@@ -56,6 +59,7 @@ pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_default()
 }
 
+/// An [`Invalid`] of its two texts.
 pub(super) fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid {
         at: at.to_string(),

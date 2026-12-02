@@ -29,7 +29,7 @@ impl Program {
     }
 
     /// The names of the devices the program opened back ends on, where a device has a name of
-    /// its own ([`Backend::device_name`]), each once, in the order opened.
+    /// its own (`Backend::device_name`), each once, in the order opened.
     pub fn device_names(&self) -> Vec<String> {
         let mut names: Vec<String> = vec![];
         for e in &self.engines {

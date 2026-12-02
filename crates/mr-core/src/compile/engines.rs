@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Library, backend::{ApiFacts, Backend}, model::{Domain, Out, Write}};
+use crate::{Library, backend::{ApiFacts, Backend, Buf}, model::{Domain, Out, Write}};
 
 /// A slot of the run's device configuration and the APIs (indices into the library's) that
 /// can run on it.
@@ -59,6 +59,11 @@ impl Engine {
     /// `the API on the device`, for messages.
     pub(super) fn on(&self) -> String {
         format!("`{}` on `{}`", self.api, self.device)
+    }
+
+    /// Each of `words` uploaded to it, with its length: a state's bindings as a copy holds them.
+    pub(super) fn upload_all(&self, words: &[Vec<u32>]) -> Vec<(Buf, usize)> {
+        words.iter().map(|w| (self.backend.upload(w), w.len())).collect()
     }
 }
 

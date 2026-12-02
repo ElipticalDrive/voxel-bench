@@ -3,16 +3,20 @@
 use std::collections::HashMap;
 
 use crate::{asynchronous, model::{Access, Domain, Read}};
-use super::{ALL, Program, failure::Failure};
+use super::{ALL, Program, bind::written, failure::Failure};
 
 /// One output of a frame: the output node's name, its type ([`crate::input::type_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
 /// height. The program outside decides how to show or save it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
+    /// The output node's name.
     pub name: String,
+    /// Its type's name.
     pub ty: String,
+    /// Its value in its stored form.
     pub words: Vec<u32>,
+    /// The width and height of the grid it was written over, if it was.
     pub extent: Option<[u32; 2]>,
 }
 
@@ -27,11 +31,9 @@ impl Program {
             outputs
                 .into_iter()
                 .map(|(name, slot)| {
-                    let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
-                    p.bring_native(slot);
-                    let value = p.slots[slot].native.as_ref().expect("an output was not produced");
+                    let words = p.host_words(slot);
                     let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
-                    Output { name, ty, words: (stored.upload)(value), extent: p.slots[slot].extent }
+                    Output { name, ty, words, extent: p.slots[slot].extent }
                 })
                 .collect()
         })
@@ -47,11 +49,9 @@ impl Program {
             let outputs = p.outputs.clone();
             outputs
                 .into_iter()
-                .filter_map(|(name, slot)| {
-                    let stored = p.plan.ports[slot].stored?;
-                    p.bring_native(slot);
-                    let value = p.slots[slot].native.as_ref().expect("an output was not produced");
-                    Some((name, (stored.upload)(value), stored))
+                .map(|(name, slot)| {
+                    let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
+                    (name, p.host_words(slot), stored)
                 })
                 .collect()
         })
@@ -62,10 +62,7 @@ impl Program {
         let Some((gives, given)) = self.gives.take() else { return };
         let mut words: HashMap<&str, asynchronous::Words> = HashMap::new();
         for (name, slot) in &given {
-            let stored = self.plan.ports[*slot].stored.expect("checked: an asynchronous edge is stored");
-            self.bring_native(*slot);
-            let value = self.slots[*slot].native.as_ref().expect("a given output was not produced");
-            words.insert(name, ((stored.upload)(value), self.slots[*slot].extent));
+            words.insert(name, (self.host_words(*slot), self.slots[*slot].extent));
         }
         gives.give(|g| match g {
             asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
@@ -141,7 +138,6 @@ impl Program {
 
     /// Runs the functions of `span` of the schedule once, in order.
     pub(super) fn run_span(&mut self, span: std::ops::Range<usize>) {
-        let all = ALL;
         let mut i = span.start;
         while i < span.end {
             let (n, f) = self.schedule[i];
@@ -164,7 +160,7 @@ impl Program {
                 }
                 self.keep_starts(&calls);
                 self.running = calls.clone();
-                self.unit(e, &calls, all);
+                self.unit(e, &calls, ALL);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 // Holding its type's empty value (or made for what arrived, none having
                 // arrived), it is not called.
@@ -173,7 +169,7 @@ impl Program {
                 if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty) {
                     self.running = vec![(n, f)];
                     self.take_back(n);
-                    self.native_call(n, f, caller, all);
+                    self.native_call(n, f, caller, ALL);
                 }
             } else if let [e] = self.exec[n][..] {
                 self.fit_late(n, f);
@@ -181,7 +177,7 @@ impl Program {
                 self.running = vec![(n, f)];
                 match self.crossings.iter().position(|c| c.gate == n) {
                     Some(k) => self.cross_closure(k, f, e),
-                    None => self.run_on(n, f, e, all),
+                    None => self.run_on(n, f, e, ALL),
                 }
             } else {
                 self.fit_late(n, f);
@@ -237,10 +233,7 @@ impl Program {
     /// (one value per index, row by row) into the whole grid's value.
     fn split_call(&mut self, n: usize, f: usize) {
         let parts = self.exec[n].clone();
-        let outs: Vec<usize> = (0..self.plan.nodes[n].slots.len())
-            .filter(|&p| self.plan.nodes[n].decl.functions[f].writes_output(p))
-            .map(|p| self.plan.nodes[n].slots[p])
-            .collect();
+        let outs = written(&self.plan.nodes[n], f);
         let mut joined: Vec<Vec<u32>> = vec![vec![]; outs.len()];
         let h = self.known_extent(n, f)[1];
         for (k, &e) in parts.iter().enumerate() {

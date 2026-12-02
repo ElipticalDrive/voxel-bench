@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::{Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}};
-use super::{Held, Program, Slot, failure::refuse, rounds::Keys};
+use super::{Held, Program, Slot, bind::written, failure::refuse, rounds::Keys};
 
 /// A count of items a unit's call wrote on the device, for the unit's later calls: the counter
 /// (one word), the room it may not exceed, and which of the unit's emissions it is.
@@ -42,11 +42,7 @@ impl Program {
         let nodes = &self.plan.nodes;
         let mut both: Vec<usize> = calls
             .iter()
-            .flat_map(|&(n, f)| {
-                (0..nodes[n].slots.len())
-                    .filter(move |&p| nodes[n].decl.functions[f].writes_output(p))
-                    .map(move |p| nodes[n].slots[p])
-            })
+            .flat_map(|&(n, f)| written(&nodes[n], f))
             .filter(|&slot| {
                 calls.iter().any(|&(m, g)| {
                     let other = &nodes[m];
@@ -188,9 +184,7 @@ impl Program {
                 self.inside = None;
                 self.waits += waited;
                 if let Some(more) = more {
-                    let backend = &self.engines[e].backend;
-                    self.states[n].copies.get_mut(&e).unwrap().buffers =
-                        more.iter().map(|w| (backend.upload(w), w.len())).collect();
+                    self.states[n].copies.get_mut(&e).unwrap().buffers = self.engines[e].upload_all(&more);
                     grown.push(n);
                 }
             }

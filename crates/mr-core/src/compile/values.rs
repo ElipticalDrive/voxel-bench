@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::backend::Buf;
+use crate::{DynNode, Value, backend::Buf};
 use super::{Program, Slot};
 
 impl Program {
@@ -12,15 +12,9 @@ impl Program {
         match self.states[n].owner {
             Some(o) => {
                 self.state_on(o, n);
-                let buffers = self.states[n].copies[&o].buffers.clone();
-                Ok(buffers.iter().map(|(b, w)| self.download(o, b, *w)).collect())
+                Ok(self.copied_back(o, n))
             }
-            None if self.dynamic[n].takes_words() => {
-                self.inside = Some(n);
-                let words = self.dynamic[n].words();
-                self.inside = None;
-                Ok(words)
-            }
+            None if self.dynamic[n].takes_words() => Ok(self.with_node(n, |d| d.words())),
             None => Err(format!(
                 "its state is held in the node object of `{}`, which takes no words, so it cannot be copied",
                 self.plan.nodes[n].id
@@ -32,17 +26,12 @@ impl Program {
     pub(super) fn set_state(&mut self, n: usize, words: Vec<Vec<u32>>) {
         match self.states[n].owner {
             Some(o) => {
-                let backend = &self.engines[o].backend;
-                let buffers = words.iter().map(|w| (backend.upload(w), w.len())).collect();
+                let buffers = self.engines[o].upload_all(&words);
                 self.states[n].copies.entry(o).or_default().buffers = buffers;
                 self.states[n].stale = true;
                 self.states[n].changes += 1;
             }
-            None => {
-                self.inside = Some(n);
-                self.dynamic[n].take_words(words);
-                self.inside = None;
-            }
+            None => self.with_node(n, |d| d.take_words(words)),
         }
     }
 
@@ -87,14 +76,34 @@ impl Program {
             return;
         }
         state.stale = false;
-        let buffers = state.copies[&owner].buffers.clone();
-        let words = buffers
-            .iter()
-            .map(|(buf, w)| self.download(owner, buf, *w))
-            .collect();
+        let words = self.copied_back(owner, n);
+        self.with_node(n, |d| d.take_words(words));
+    }
+
+    /// The words of engine `e`'s copy of node `n`'s state, read back (a wait per binding).
+    pub(super) fn copied_back(&mut self, e: usize, n: usize) -> Vec<Vec<u32>> {
+        let buffers = self.states[n].copies[&e].buffers.clone();
+        buffers.iter().map(|(buf, w)| self.download(e, buf, *w)).collect()
+    }
+
+    /// `work` on node `n`'s object, outside its functions: a crash in it names the node.
+    pub(super) fn with_node<T>(&mut self, n: usize, work: impl FnOnce(&mut dyn DynNode) -> T) -> T {
         self.inside = Some(n);
-        self.dynamic[n].take_words(words);
+        let out = work(&mut *self.dynamic[n]);
         self.inside = None;
+        out
+    }
+
+    /// The empty value node `z` ([`Program::plan`]'s `empty`) is made of.
+    pub(super) fn empty_value(&self, z: usize) -> Value {
+        (self.plan.nodes[z].decl.outputs[0].empty.expect("a type with an empty value").native)()
+    }
+
+    /// Slot `slot`'s value in its stored form, its Rust value made if only that is there.
+    pub(super) fn host_words(&mut self, slot: usize) -> Vec<u32> {
+        self.bring_native(slot);
+        let stored = self.plan.ports[slot].stored.expect("brought through its stored form");
+        (stored.upload)(self.slots[slot].native.as_ref().expect("brought"))
     }
 
     /// Makes the Rust value of `slot` from its stored form if only that is there.
@@ -191,29 +200,18 @@ impl Program {
             self.waits += 1;
             let refs: Vec<(&Buf, usize)> = from.iter().map(|(b, w)| (b, *w)).collect();
             self.engines[o].backend.read(&refs, &mut words);
-            let backend = &self.engines[e].backend;
             let copy = self.states[m].copies.entry(e).or_default();
-            copy.buffers = words.iter().map(|w| (backend.upload(w), w.len())).collect();
+            copy.buffers = self.engines[e].upload_all(&words);
             copy.version = Some(version);
             return;
         }
         let owned = self.states[m].owner == Some(e);
-        self.inside = Some(m);
-        let version = if owned {
-            0
-        } else {
-            self.dynamic[m].words_version()
-        };
-        let copy = self.states[m].copies.entry(e).or_default();
-        if copy.version != Some(version) {
-            let backend = &self.engines[e].backend;
-            copy.buffers = self.dynamic[m]
-                .words()
-                .iter()
-                .map(|w| (backend.upload(w), w.len()))
-                .collect();
+        let version = if owned { 0 } else { self.with_node(m, |d| d.words_version()) };
+        if self.states[m].copies.get(&e).and_then(|c| c.version) != Some(version) {
+            let words = self.with_node(m, |d| d.words());
+            let copy = self.states[m].copies.entry(e).or_default();
+            copy.buffers = self.engines[e].upload_all(&words);
             copy.version = Some(version);
         }
-        self.inside = None;
     }
 }

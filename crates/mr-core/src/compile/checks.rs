@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::backend::{Bind, Built};
-use super::{ALL, Program, Slot, builds::{BuildWhen, Form, Made, build_timed}};
+use super::{ALL, Program, Slot, bind::written, builds::{BuildWhen, Form, Made, build_timed}};
 
 /// Built code being compared beside the dynamic form it replaces: the functions compared,
 /// which form the frame runs, and the frames left to compare on.
@@ -192,13 +192,7 @@ impl Program {
         {
             return Err(format!("its fused writer {} writes state", self.plan.name(m, g)));
         }
-        let outs_of = |p: &Program, m: usize, g: usize| -> Vec<usize> {
-            (0..p.plan.nodes[m].slots.len())
-                .filter(|&q| p.plan.nodes[m].decl.functions[g].writes_output(q))
-                .map(|q| p.plan.nodes[m].slots[q])
-                .collect()
-        };
-        let outs = outs_of(self, n, f);
+        let outs = written(&self.plan.nodes[n], f);
         if let Some(&slot) = outs.iter().find(|&&s| self.plan.ports[s].stored.is_none()) {
             return Err(format!("output slot {slot} has no stored form to compare"));
         }
@@ -214,7 +208,7 @@ impl Program {
             Some(_) => Some(self.state_words(n)?),
             None => None,
         };
-        let mut touched: Vec<usize> = run.iter().flat_map(|&(m, g)| outs_of(self, m, g)).collect();
+        let mut touched: Vec<usize> = run.iter().flat_map(|&(m, g)| written(&self.plan.nodes[m], g)).collect();
         touched.sort();
         touched.dedup();
         let kept: Vec<Slot> = touched.iter().map(|&s| std::mem::take(&mut self.slots[s])).collect();

@@ -28,11 +28,13 @@ pub enum EdgeHow {
 /// An edge of the graph (`from -> to`, as written) and how it came out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EdgeShown {
+    /// The edge, `A.x -> B.y`.
     pub edge: String,
+    /// How it came out.
     pub how: EdgeHow,
     /// The gates on it, each as its knobs say, in the order what crosses passes them.
     pub gates: Vec<String>,
-    /// For a gated in-frame edge when [`Options::gates_async`] is on: made asynchronous, or
+    /// For a gated in-frame edge when `Options::gates_async` is on: made asynchronous, or
     /// why it could not be.
     pub forced: Option<Result<(), String>>,
     /// An asynchronous edge from the frame into a producer: when `waiting` values wait
@@ -49,7 +51,9 @@ pub struct EdgeShown {
 /// How an optional function of an edge's type is given to its reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FnGiven {
+    /// The function's name in its type.
     pub name: &'static str,
+    /// How its reader gets it.
     pub how: Given,
 }
 
@@ -111,6 +115,7 @@ pub const REPLACES: &str =
     "from the frame: when `waiting` values wait untaken, its newest replaces the oldest, the number replaced counted";
 
 impl EdgeShown {
+    /// The edge and how it came out, without what else is shown of it.
     fn how_shown(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match &self.how {
             EdgeHow::Fused => write!(f, "{}: fused", self.edge),

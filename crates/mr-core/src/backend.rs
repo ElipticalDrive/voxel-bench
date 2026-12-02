@@ -373,6 +373,7 @@ pub struct PlanNode {
 }
 
 /// The graph as compiled: nodes, the writer of every slot and every slot's port.
+#[derive(Clone)]
 pub struct Plan {
     pub nodes: Vec<PlanNode>,
     /// Per slot, the (node, function) writing it. A late slot's is its source's, which wrote

@@ -46,6 +46,7 @@ impl DynNode for NotCalled {
     }
 }
 
+/// Their [`crate::Component::new`]: the system makes its nodes' objects itself.
 fn made_by_the_system(_: &Knobs) -> Box<dyn DynNode> {
     Box::new(NotCalled)
 }

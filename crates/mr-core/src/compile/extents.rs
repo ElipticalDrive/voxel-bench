@@ -102,7 +102,7 @@ impl Program {
         out
     }
 
-    /// The grid function `f` of node `n` knows ([`Io::extent`]), `[0, 0]` for none.
+    /// The grid function `f` of node `n` knows (`Io::extent`), `[0, 0]` for none.
     pub(super) fn known_extent(&mut self, n: usize, f: usize) -> [u32; 2] {
         match self.plan.nodes[n].decl.functions[f].known_extent() {
             Some(e) => self.extent_now(n, e).unwrap_or([0, 0]),
@@ -112,7 +112,7 @@ impl Program {
 
     /// After function `f` of node `n` ran: each slot it wrote over a grid knows that grid; a
     /// value handed on knows the grid it was written over: a gate's its input's, an arriving
-    /// one what its node says ([`DynNode::extents`]).
+    /// one what its node says (`DynNode::extents`).
     pub(super) fn mark_extents(&mut self, n: usize, f: usize) {
         if self.hands_on.contains(&n)
             && let (Some(from), &[to]) = (self.plan.nodes[n].bound[0], &self.plan.nodes[n].slots[..])

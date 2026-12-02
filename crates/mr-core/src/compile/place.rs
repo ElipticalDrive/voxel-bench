@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{DynNode, backend::Plan, model::{Access, Domain, Out, Read, Write}};
-use super::{Call, NodeState, engines::Engine, failure::{Invalid, invalid}, rounds::Rounds};
+use super::{Call, NodeState, bind::open_function, engines::Engine, failure::{Invalid, invalid}, rounds::Rounds};
 
 /// The open functions whose callable value a native caller reads, with that caller's engine,
 /// and per shadow the engines holding words code calling it runs on.
@@ -185,12 +185,7 @@ pub(super) fn handles(
     observed
         .into_iter()
         .map(|(name, (n, p), slot)| {
-            let g = plan.nodes[n]
-                .decl
-                .functions
-                .iter()
-                .position(|f| f.writes.contains(&Write::Output { port: p, how: Out::Callable }))
-                .expect("an open output has its function");
+            let g = open_function(&plan.nodes[n], p).expect("an open output has its function");
             let native = exec[n].iter().copied().find(|&e| engines[e].facts.native);
             let handle = match (native, states[n].owner) {
                 (None, _) => Err(format!(

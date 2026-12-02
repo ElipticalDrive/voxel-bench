@@ -11,7 +11,7 @@ pub struct Options {
     /// When fused code is built ([`Builds`]).
     pub builds: Builds,
     /// On how many frames built code is run beside the dynamic form it replaces and their
-    /// outputs compared ([`Program::swap_checks`]): built in the background (before the swap),
+    /// outputs compared (`Program::swap_checks`): built in the background (before the swap),
     /// built before the first frame (from it), rebuilt for a knob change (from the next frame).
     /// 0: none, at no cost. A difference is shown, not refused.
     pub swap_checks: u32,
@@ -30,10 +30,10 @@ pub struct Options {
 pub enum Builds {
     /// In the background: the graph runs at once in its dynamic form (fusion's reads stored),
     /// and the fused form replaces it between two frames when every build is ready
-    /// ([`Program::building`], [`Program::finish_builds`]). A build that fails leaves the
-    /// dynamic form running, the failure shown ([`Program::build_failures`]).
+    /// (`Program::building`, `Program::finish_builds`). A build that fails leaves the
+    /// dynamic form running, the failure shown (`Program::build_failures`).
     Background,
-    /// Before [`Program::compile`] returns, which fails if a build does.
+    /// Before `Program::compile` returns, which fails if a build does.
     Wait,
 }
 
@@ -49,6 +49,7 @@ impl Default for Options {
     }
 }
 
+/// The modes of an option that is on or off.
 const OFF_ON: &[crate::Mode] = &[crate::Mode { value: 0.0, name: "off" }, crate::Mode { value: 1.0, name: "on" }];
 
 /// An option as a knob.
@@ -56,6 +57,7 @@ const OFF_ON: &[crate::Mode] = &[crate::Mode { value: 0.0, name: "off" }, crate:
 pub struct OptionDecl {
     /// What it is called where it is shown.
     pub words: &'static str,
+    /// Its name, default and modes as a knob's.
     pub knob: crate::KnobDecl,
 }
 
@@ -137,8 +139,9 @@ impl Options {
             "builds" => to.builds = if on { Builds::Wait } else { Builds::Background },
             "for_machine" => to.for_machine = on,
             "gates_async" => to.gates_async = on,
-            _ if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) => to.swap_checks = value as u32,
-            _ => return Err(format!("option `{name}` is a whole number from 0, not {value}")),
+            "swap_checks" if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) => to.swap_checks = value as u32,
+            "swap_checks" => return Err(format!("option `{name}` is a whole number from 0, not {value}")),
+            _ => unreachable!("every option declared is set"),
         }
         Ok(to)
     }
