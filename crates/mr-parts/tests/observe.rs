@@ -168,7 +168,7 @@ fn observed_with_every_timing() {
         obs.edges[k].gates = vec![GateSpec { knobs: vec![("latency".into(), 0.0)] }];
         obs.edges[k].observe = Some(SEEN.into());
         match compile(&obs, true).unwrap() {
-            Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("not yet: a gate")), "{edge} gated: {e:?}"),
+            Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("mismatched types: a gate")), "{edge} gated: {e:?}"),
             Ok(mut p) => {
                 let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
                 assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");

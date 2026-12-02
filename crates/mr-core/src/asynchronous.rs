@@ -705,7 +705,7 @@ fn visit(
                 let port = &decl.inputs[input];
                 if port.stored.is_none() {
                     return Err(format!(
-                        "not yet: open functions handed between programs reading {}, which has no stored form ({}.{name})",
+                        "mismatched types: open functions handed between programs read {}, which has no stored form to hand beside their state ({}.{name})",
                         port.ty_name, spec.id
                     ));
                 }

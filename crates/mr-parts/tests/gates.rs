@@ -1,6 +1,6 @@
 //! Gates on edges. Every edge of the spine, spine-all-gpu and faces graphs gated in turn with
 //! no latency gives the plain graph's frames (marked late too: the late graph's frames), or is
-//! refused as not yet carried, saying why. On the first edge of spine.graph that takes a gate
+//! refused as a type mismatch, saying why. On the first edge of spine.graph that takes a gate
 //! (found by trying, none named): latency L makes every frame take at least L with the same
 //! frames, two gates add up, bandwidth B makes every frame take at least the bytes the relay
 //! passed over B (the relay's sockets are real: it passes bytes every frame). The world's
@@ -117,9 +117,9 @@ fn shown(e: &mr_core::graph::EdgeSpec) -> String {
     format!("{} -> {}", e.from, e.to)
 }
 
-/// A refusal of a gate the system cannot carry yet.
-fn not_yet(e: &[mr_core::Invalid]) -> bool {
-    e.iter().all(|e| e.reason.starts_with("not yet: a gate on an edge carrying"))
+/// A refusal of a gate on a type with nothing to send (no stored form, not open).
+fn unsendable(e: &[mr_core::Invalid]) -> bool {
+    e.iter().all(|e| e.reason.starts_with("mismatched types: a gate on an edge carrying"))
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn every_edge_gated_without_latency_gives_the_plain_frames() {
             let mut p = match compile(&with, &lib).unwrap() {
                 Ok(p) => p,
                 Err(e) => {
-                    assert!(not_yet(&e), "{name}, {edge} gated: {e:?}");
+                    assert!(unsendable(&e), "{name}, {edge} gated: {e:?}");
                     continue;
                 }
             };
@@ -296,7 +296,7 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
         let mut p = match compile_with(&gated(&g, k, vec![gate(&[])]), &lib, forcing).unwrap() {
             Ok(p) => p,
             Err(e) => {
-                assert!(not_yet(&e), "{edge}: {e:?}");
+                assert!(unsendable(&e), "{edge}: {e:?}");
                 continue;
             }
         };
@@ -641,7 +641,7 @@ fn every_edge_at_loss_runs_or_fails_contained() {
             let mut p = match compile(&with, &lib).unwrap() {
                 Ok(p) => p,
                 Err(e) => {
-                    assert!(late || not_yet(&e), "{edge}: {e:?}");
+                    assert!(late || unsendable(&e), "{edge}: {e:?}");
                     continue;
                 }
             };

@@ -4277,7 +4277,7 @@ fn crossed_shadows(
                                 let port = &nodes[m].decl.inputs[input];
                                 if nodes[m].bound[input].is_some() && port.stored.is_none() {
                                     return Err(format!(
-                                        "not yet: open functions carried across a gate reading {}, which has no stored form ({}.{name})",
+                                        "mismatched types: open functions carried across a gate read {}, which has no stored form to cross beside their state ({}.{name})",
                                         port.ty_name, nodes[m].id
                                     ));
                                 }
@@ -5380,14 +5380,14 @@ fn rounds_of(
                     continue;
                 }
                 let gap = match how {
-                    // The last round's value is the one the slot holds.
-                    Out::One => continue,
+                    // The last round's value is the one the slot holds; open functions run
+                    // over their node's state, which is the last round's.
+                    Out::One | Out::Callable => continue,
                     Out::Emit | Out::Scatter(..) if plan.ports[slot].stored.is_some() => {
                         collect.push((slot, how));
                         continue;
                     }
                     Out::Emit | Out::Scatter(..) => "joining its rounds needs a stored form".to_string(),
-                    Out::Callable => "an open value".to_string(),
                 };
                 errors.push(invalid(
                     format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),
@@ -5943,6 +5943,11 @@ mod tests {
         let r =
             reasons("node a = double\nnode b = double\nedge a.out -> b.in\nedge b.out -> a.in\n");
         assert_eq!(r, ["a.f, b.f: a cycle with no timing to break it"]);
+        let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in gate latency=0\n");
+        assert_eq!(
+            r,
+            ["a.out -> b.in: mismatched types: a gate on an edge carrying u32, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form"]
+        );
         let r = reasons("node a = source\noutput shown = a.out\n");
         assert!(
             r[0].starts_with("a.out: mismatched types: output `shown` carries u32, which has no stored form"),

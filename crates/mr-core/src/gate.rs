@@ -39,8 +39,8 @@
 //! each value they read, once (the same sequence an asynchronous edge hands between programs),
 //! and the far side makes those nodes again, their open functions only, over the words that
 //! arrived, each value given to them as it crossed, which its readers then call. Lost pieces
-//! leave zeros in those words as in any others. Not yet: a gate on an edge carrying a type with
-//! no stored form.
+//! leave zeros in those words as in any others. A gate on an edge carrying a type with no stored
+//! form is a type mismatch: nothing of such a value can be sent as bytes.
 use std::{
     collections::HashSet,
     io::{self, BufReader, BufWriter, Read as _, Write as _},
@@ -354,7 +354,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             Some("a gated edge is never fused: its gates stand on it in the compiled program".into())
         } else if how != Some(Out::Callable) && port.stored.is_none() {
             Some(format!(
-                "not yet: a gate on an edge carrying {}, which has no stored form (a gate carries a value as the bytes of its stored form)",
+                "mismatched types: a gate on an edge carrying {}, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form",
                 port.ty_name
             ))
         } else {

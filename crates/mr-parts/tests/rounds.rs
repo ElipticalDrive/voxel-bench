@@ -14,6 +14,9 @@
 //! iterated edges closing the same function, one cycle inside another, two cycles partly
 //! overlapping; each equal to a hand-rolled loop of the rule. An iterated edge carrying one
 //! value per item is a type mismatch.
+//!
+//! Open functions read after the rounds run over their node's state as the last round left it
+//! (`tally`: counts its calls over the rounds; its open count equals its stored total).
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -314,11 +317,62 @@ fn pass() -> Component {
     component(vec![list("in"), list("grid")], vec![list("out")], vec![f], |_| Box::new(Pass), PASS)
 }
 
+/// Open functions of `tally`: its count of calls.
+type Counted = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+/// Items over `in` (tree ids): `next` their children as `tree`'s in a grid `N` wide, calls
+/// counted in the state; once: `total` the count; open: `count` the count (plus its argument).
+struct Tally(u32);
+
+impl DynNode for Tally {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        match function {
+            0 => {
+                let items: &Vec<u32> = io.input(0);
+                let next: Vec<u32> = items.iter().flat_map(|&v| tree_of(v, N).0).collect();
+                self.0 += items.len() as u32;
+                io.put(0, next);
+            }
+            1 => io.put(1, vec![self.0]),
+            _ => {
+                let calls = self.0;
+                io.put::<Counted>(2, std::sync::Arc::new(move |x| calls + x));
+            }
+        }
+    }
+}
+
+fn tally() -> Component {
+    let mut grow = decl("grow", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn), Read::State], vec![out(0, Out::Emit), Write::State]);
+    let mut total = decl("total", Domain::Once, vec![Read::State], vec![out(1, Out::One)]);
+    let mut count = decl("count", Domain::Open, vec![Read::State], vec![out(2, Out::Callable)]);
+    for f in [&mut grow, &mut total, &mut count] {
+        f.apis = vec![apis().0];
+    }
+    component(vec![list("in")], vec![list("next"), list("total"), Port::of::<Counted>("count")], vec![grow, total, count], |_| Box::new(Tally(0)), "")
+}
+
+/// Hands on what the open functions it takes give for 0.
+struct Ask;
+
+impl DynNode for Ask {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let f = io.input::<Counted>(0).clone();
+        io.put(0, vec![f(0)]);
+    }
+}
+
+fn ask() -> Component {
+    let mut f = decl("ask", Domain::Once, vec![at(0, Access::Calls)], vec![out(0, Out::One)]);
+    f.apis = vec![apis().0];
+    component(vec![Port::of::<Counted>("f")], vec![list("out")], vec![f], |_| Box::new(Ask), "")
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step), ("lift", lift), ("spot", spot), ("pass", pass)]);
+    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step), ("lift", lift), ("spot", spot), ("pass", pass), ("tally", tally), ("ask", ask)]);
     lib
 }
 
@@ -571,6 +625,25 @@ fn partly_overlapping_cycles_are_one_block() {
     let q = Hand { input: (From::Node(0, 0), Some(From::Node(2, 0))), more: None };
     let r = Hand { input: (From::Node(1, 1), None), more: None };
     blocks_as_by_hand(text, &["p", "q", "r"], &[p, q, r]);
+}
+
+#[test]
+fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
+    let text = "node s = seed\nnode t = tally\nnode a = ask\nedge s.root -> t.in\nedge t.next -> t.in iterated\n\
+                edge t.count -> a.f\noutput total = t.total\noutput asked = a.out\n";
+    // By hand: the tree's ids from its root, every round's.
+    let (mut items, mut calls) = (vec![2u32], 0);
+    while !items.is_empty() {
+        calls += items.len() as u32;
+        items = items.iter().flat_map(|&v| tree_of(v, N).0).collect();
+    }
+    assert!(calls > 3, "several rounds: {calls}");
+    let mut p = Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
+    for k in 1..=3u32 {
+        let got: HashMap<String, Vec<u32>> = p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w)).collect();
+        assert_eq!(got["total"], [calls * k], "the stored total: as the last round left the state");
+        assert_eq!(got["asked"], got["total"], "the open count equals the stored total");
+    }
 }
 
 #[test]
