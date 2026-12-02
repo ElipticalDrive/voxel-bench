@@ -34,7 +34,7 @@ pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, CheckedBy, Combine, Component, Container, Cursor, CursorValue, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Group, Io,
-    Field, Keeps, KnobDecl, Knobs, Library, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, Parts, Port, Read, Region, Stored, TypeFn, TypePart, Use, Value, Within, Write,
+    Field, Keeps, KnobDecl, Knobs, Library, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, Parts, Port, Read, Region, Stored, Takes, TypeFn, TypePart, Use, Value, Within, Write,
     chosen, chosen_code, measure_of,
 };
 pub use input::InputElement;

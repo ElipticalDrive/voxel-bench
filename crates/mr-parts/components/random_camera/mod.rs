@@ -2,8 +2,9 @@
 //! place within `distance` cells of the origin (now and then inside the world), looking at a
 //! random point within 4 cells of it, with a field of view of 30 to 90 degrees and, one frame in
 //! four, a lens shift. `seed` chooses all of it. With `level` 1 the target is at the eye's height:
-//! level cameras only (`camera::LEVEL`). With `between` 1 the eye is on a plane between two layers
-//! of cells along x and the target in it (`camera::BETWEEN`).
+//! level cameras only (`camera::level`), tilted as far as `in_plane` allows beyond its default (the
+//! room rounding needs). With `between` 1 the eye is on a plane between two layers of cells along x
+//! and the target in it (`camera::BETWEEN`).
 use std::sync::Arc;
 
 use crate::edges::camera::{self, PINHOLE_WGSL, Pinhole};
@@ -21,6 +22,7 @@ struct Node {
     seed: u32,
     distance: f32,
     level: bool,
+    in_plane: f32,
     between: bool,
     frame: u32,
     camera: Arc<Pinhole>,
@@ -47,7 +49,14 @@ impl Node {
             }
         }
         let shift = if r(6) < 0.25 { 2.0 * r(7) - 1.0 } else { 0.0 };
-        Pinhole::looking(eye, target, 30.0 + 60.0 * r(8), shift)
+        let fov = 30.0 + 60.0 * r(8);
+        if self.level {
+            // A column's rays stray from its plane by less than the sine of the tilt times the
+            // height of the view at distance 1, whatever the frame's shape.
+            let tilt = (self.in_plane - camera::IN_PLANE).max(0.0) / (2.0 * (fov.to_radians() / 2.0).tan());
+            target[1] += (2.0 * r(9) - 1.0) * tilt * (target[0] - eye[0]).hypot(target[2] - eye[2]);
+        }
+        Pinhole::looking(eye, target, fov, shift)
     }
 }
 
@@ -70,9 +79,10 @@ pub fn component() -> Component {
     Component {
         doc: "Random pinhole cameras around the origin, a new one each frame.",
         inputs: vec![],
-        outputs: vec![camera::port("camera").within(camera::LEVEL, &[("level", 1.0)]).within(camera::BETWEEN, &[("between", 1.0)])],
+        outputs: vec![camera::port("camera").within(camera::level("in_plane"), &[("level", 1.0)]).within(camera::BETWEEN, &[("between", 1.0)])],
         knobs: vec![knob("seed", 1.0, "which cameras"), knob("distance", 30.0, "eyes within this many cells of the origin"),
             KnobDecl { name: "level", default: 0.0, doc: "1: level cameras only (target at the eye's height)", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "level" }] },
+            knob("in_plane", camera::IN_PLANE as f64, "with level 1: how far a ray may stray from the vertical plane of its screen column (camera::level); what it has beyond its default is tilt"),
             KnobDecl { name: "between", default: 0.0, doc: "1: eye and target in a plane between two layers of cells along x", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "between" }] },
         ],
         functions: vec![FnDecl {
@@ -84,7 +94,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| {
-            let mut n = Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, level: k.get("level") >= 0.5, between: k.get("between") >= 0.5, frame: 0, camera: Arc::new(Pinhole::looking([1.0; 3], [0.0; 3], 60.0, 0.0)) };
+            let mut n = Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, level: k.get("level") >= 0.5, in_plane: k.get("in_plane") as f32, between: k.get("between") >= 0.5, frame: 0, camera: Arc::new(Pinhole::looking([1.0; 3], [0.0; 3], 60.0, 0.0)) };
             n.camera = Arc::new(n.pose());
             Box::new(n)
         },

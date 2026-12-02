@@ -1,7 +1,7 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Field, Number, Port, Ray, Region, Vec3, math};
+use mr_core::{ApiType, Difference, Element, Field, Number, Port, Ray, Region, Takes, Vec3, math};
 
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left) of a frame
@@ -35,7 +35,7 @@ pub fn port(name: &'static str) -> Port {
 }
 
 /// How far a ray of a screen column may stray from the column's vertical plane and still count
-/// as in it, in units of its direction and of the world.
+/// as in it, in units of its direction and of the world: the default of the knobs saying so.
 pub const IN_PLANE: f32 = 1e-4;
 
 /// The vertical plane a screen column's rays (top to bottom) are taken to lie in: the ground
@@ -50,15 +50,15 @@ pub fn column_plane(rays: &[Ray]) -> ([f64; 2], Vec3) {
 }
 
 /// The first ray of a screen column's `rays` not in the column's vertical plane
-/// ([`column_plane`], within [`IN_PLANE`]), if any.
-pub fn off_plane(rays: &[Ray]) -> Option<usize> {
+/// ([`column_plane`], within `in_plane`), if any.
+pub fn off_plane(rays: &[Ray], in_plane: f32) -> Option<usize> {
     let (g, o0) = column_plane(rays);
     let n = [-g[1], g[0]];
-    let room = (IN_PLANE * (1.0 + o0.iter().map(|v| v.abs()).sum::<f32>())) as f64;
+    let room = (in_plane * (1.0 + o0.iter().map(|v| v.abs()).sum::<f32>())) as f64;
     rays.iter().position(|r| {
         let side = r.dir[0] as f64 * n[0] + r.dir[2] as f64 * n[1];
         let off = (r.origin[0] - o0[0]) as f64 * n[0] + (r.origin[2] - o0[2]) as f64 * n[1];
-        side.abs() > IN_PLANE as f64 || off.abs() > room
+        side.abs() > in_plane as f64 || off.abs() > room
     })
 }
 
@@ -67,22 +67,25 @@ pub fn column(cam: &dyn Camera, c: u32, screen: [u32; 2]) -> Vec<Ray> {
     (0..screen[1]).map(|y| cam.ray([c, y], screen)).collect()
 }
 
-/// Level cameras: every screen column's rays lie in one vertical plane ([`off_plane`]), as a
-/// camera at eye level, looking up or down by lens shift only, gives.
-pub const LEVEL: Region = Region { name: "level", ty: std::any::TypeId::of::<Value>, contains: level };
+/// Level cameras: every screen column's rays lie in one vertical plane ([`off_plane`], within the
+/// value of `knob` of the node stating it), as a camera at eye level, looking up or down by lens
+/// shift only, gives.
+pub const fn level(knob: &'static str) -> Region {
+    Region { name: "level", ty: std::any::TypeId::of::<Value>, takes: Takes::Knob(knob), test: is_level }
+}
 
 /// Tested at two sizes of frame, square and wide.
-fn level(v: &mr_core::Value) -> bool {
+fn is_level(v: &mr_core::Value, in_plane: f64) -> bool {
     let cam = v.downcast_ref::<Value>().expect("a camera");
-    [[32, 32], [7, 3]].into_iter().all(|s: [u32; 2]| (0..s[0]).all(|c| off_plane(&column(&**cam, c, s)).is_none()))
+    [[32, 32], [7, 3]].into_iter().all(|s: [u32; 2]| (0..s[0]).all(|c| off_plane(&column(&**cam, c, s), in_plane as f32).is_none()))
 }
 
 /// Cameras whose middle column of a frame of odd width runs exactly in the plane between two
 /// layers of cells along x: its rays meet faces on edges they share.
-pub const BETWEEN: Region = Region { name: "between", ty: std::any::TypeId::of::<Value>, contains: between };
+pub const BETWEEN: Region = Region { name: "between", ty: std::any::TypeId::of::<Value>, takes: Takes::Nothing, test: between };
 
 /// Tested at two sizes of frame, square and wide.
-fn between(v: &mr_core::Value) -> bool {
+fn between(v: &mr_core::Value, _: f64) -> bool {
     let cam = v.downcast_ref::<Value>().expect("a camera");
     [[33, 33], [7, 3]].into_iter().all(|s: [u32; 2]| column(&**cam, s[0] / 2, s).iter().all(|r| r.origin[0] == r.origin[0].floor() && r.dir[0] == 0.0))
 }

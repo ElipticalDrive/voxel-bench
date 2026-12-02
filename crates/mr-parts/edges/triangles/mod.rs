@@ -85,7 +85,8 @@ pub type Value = Arc<Vec<Triangle>>;
 pub const TOUCHING: mr_core::Region = mr_core::Region {
     name: "touching",
     ty: std::any::TypeId::of::<Value>,
-    contains: |v| {
+    takes: mr_core::Takes::Nothing,
+    test: |v, _| {
         let whole = |t: &Triangle| t.corners.iter().flatten().all(|c| *c == c.floor());
         let flat = |t: &Triangle| (0..3).any(|a| t.corners.iter().all(|c| c[a] == t.corners[0][a]));
         v.downcast_ref::<Value>().is_some_and(|m| m.iter().all(|t| whole(t) && flat(t)))
@@ -99,10 +100,11 @@ pub const TOUCHING: mr_core::Region = mr_core::Region {
 pub const CROWDED: mr_core::Region = mr_core::Region {
     name: "crowded",
     ty: std::any::TypeId::of::<Value>,
-    contains: |v| {
+    takes: mr_core::Takes::Nothing,
+    test: |v, _| {
         let near = |t: &Triangle| t.corners.iter().flatten().all(|c| c.abs() <= 6.0);
         let legs = |t: &Triangle| t.corners[1..].iter().flatten().zip(t.corners[0].iter().cycle()).all(|(p, a)| [0.0, 1.0, 2.0, 4.0].contains(&(p - a).abs()));
-        (TOUCHING.contains)(v) && v.downcast_ref::<Value>().is_some_and(|m| m.iter().all(|t| near(t) && legs(t)))
+        TOUCHING.contains(v) && v.downcast_ref::<Value>().is_some_and(|m| m.iter().all(|t| near(t) && legs(t)))
     },
 };
 

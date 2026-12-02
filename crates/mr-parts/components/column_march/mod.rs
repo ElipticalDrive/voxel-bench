@@ -7,7 +7,7 @@
 //! Only a camera whose screen columns are vertical planes (eye level, looking up or down by lens
 //! shift) gives exact images. The knob `tilt` says what to do with other cameras: `0` (exact)
 //! refuses them openly, the frame failing with the reason on every API (its camera input
-//! states the region `camera::LEVEL`); `1` (project) moves every ray of a column into the vertical plane of its
+//! states the region `camera::level`, its tolerance the knob `in_plane`); `1` (project) moves every ray of a column into the vertical plane of its
 //! column, keeping its slope, as classic voxel-space renderers do.
 use std::sync::Arc;
 
@@ -23,6 +23,8 @@ use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, K
 struct Node {
     tmax: f32,
     project: bool,
+    /// How far a ray may stray from its column's plane in exact mode.
+    in_plane: f32,
     /// Whether its hits hold the orientation.
     oriented: bool,
 }
@@ -110,7 +112,7 @@ impl Node {
                 let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                 r.dir = d.map(|v| (v / l) as f32);
             }
-        } else if camera::off_plane(&rays).is_some() {
+        } else if camera::off_plane(&rays, self.in_plane).is_some() {
             mr_core::refuse(refusal(c));
         }
         // Rays going forward along the ground line, and those going back (and straight up or
@@ -287,10 +289,11 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
     let n = vec2<f32>(-g.y, g.x);
     let o0 = $camera.ray(vec2<u32>(c, 0u), screen).origin;
     if ($knob.tilt < 0.5) {
-        let room = 1.0e-4 * (1.0 + abs(o0.x) + abs(o0.y) + abs(o0.z));
+        let in_plane = f32($knob.in_plane);
+        let room = in_plane * (1.0 + abs(o0.x) + abs(o0.y) + abs(o0.z));
         for (var y = 0u; y < h; y++) {
             let r = $camera.ray(vec2<u32>(c, y), screen);
-            if (abs(dot(r.dir.xz, n)) > 1.0e-4 || abs(dot(r.origin.xz - o0.xz, n)) > room) {
+            if (abs(dot(r.dir.xz, n)) > in_plane || abs(dot(r.origin.xz - o0.xz, n)) > room) {
                 $self.refused[0] = c + 1u;
                 return;
             }
@@ -438,11 +441,12 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
         doc: "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
-        inputs: vec![camera::port("camera").within(camera::LEVEL, &[("tilt", 0.0)]), heightfield::port("heightfield"), camera_data::port("view")],
+        inputs: vec![camera::port("camera").within(camera::level("in_plane"), &[("tilt", 0.0)]), heightfield::port("heightfield"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits")],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
             knob("chunk", 32.0, "pixels of a screen column walked together on the GPU (at least 1; the image is the same, the call's memory and the walks' number differ)"),
+            knob("in_plane", camera::IN_PLANE as f64, "how far a ray may stray from the vertical plane of its screen column and count as in it, in units of its direction and of the world (tilt 0)"),
             KnobDecl {
                 name: "tilt",
                 default: 0.0,
@@ -462,7 +466,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
+        new: |k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

@@ -4,7 +4,7 @@
 //! a field by name: a type's form says what each value means.
 use std::any::TypeId;
 
-use crate::{Component, EdgeOf, Library, Meaning, NodeType};
+use crate::{Component, EdgeOf, Library, Meaning, NodeType, Takes};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -135,7 +135,8 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     })
 }
 
-/// Why component `name` (`c`) does not fit the library's node types, if it does not.
+/// Why component `name` (`c`) does not fit the library's node types, or a region it states names
+/// a knob it does not declare, if so.
 fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
     match type_of(lib, c) {
         None => Some(format!(
@@ -143,7 +144,15 @@ fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
             names(c.inputs.iter().map(|p| p.ty_name)),
             names(c.outputs.iter().map(|p| p.ty_name))
         )),
-        Some((t, ty)) => fit(&ty, c.meta).err().map(|why| format!("component `{name}`: its metadata does not fit the form of its node type `{t}`: {why}")),
+        Some((t, ty)) => fit(&ty, c.meta).err().map(|why| format!("component `{name}`: its metadata does not fit the form of its node type `{t}`: {why}")).or_else(|| {
+            let stated = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.within.iter().map(|w| w.region));
+            stated.chain(c.cases.decides.iter().flat_map(|d| d.made.iter().copied())).find_map(|r| match r.takes {
+                Takes::Knob(k) if !c.knobs.iter().any(|d| d.name == k) => {
+                    Some(format!("component `{name}`: its region `{}` takes the value of knob `{k}`, which it does not declare", r.name))
+                }
+                _ => None,
+            })
+        }),
     }
 }
 

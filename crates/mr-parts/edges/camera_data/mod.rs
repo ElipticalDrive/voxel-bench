@@ -4,7 +4,7 @@
 //! reading it make of it what they like (a camera makes rays of the pose). The grids a function
 //! runs over or writes are stated from its size by its shapes: [`pixels`] (one index per pixel,
 //! row by row) and [`columns`] (one index per column).
-use mr_core::{ApiType, Field, Number, Port, Region, Stored, Value};
+use mr_core::{ApiType, Field, Number, Port, Region, Stored, Takes, Value};
 
 /// What a camera data edge carries.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,7 +96,8 @@ pub fn port(name: &'static str) -> Port {
 pub const ODD: Region = Region {
     name: "odd",
     ty: std::any::TypeId::of::<View>,
-    contains: |v| v.downcast_ref::<View>().is_some_and(|v| v.w % 2 == 1 && v.h % 2 == 1),
+    takes: Takes::Nothing,
+    test: |v, _| v.downcast_ref::<View>().is_some_and(|v| v.w % 2 == 1 && v.h % 2 == 1),
 };
 
 /// A fly window steers camera data as eye and target (its fields `x y z`, `tx ty tz`).

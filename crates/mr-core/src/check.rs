@@ -22,7 +22,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Write, Meaning,
+    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -674,13 +674,19 @@ fn makes(lib: &Library, way: &Way, made: &[Region]) -> bool {
     made.iter().all(|m| way.0.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.outputs.iter().any(|o| o.ty == (m.ty)()))))
 }
 
-/// The knobs a provider's output `port` is set with to stay inside each of `inside`, or `None`
-/// when it states no way to stay inside one of them.
+/// The knobs a provider's output `port` is set with to stay inside each of `inside` (their
+/// numbers given), or `None` when it states no way to stay inside one of them. A region's number
+/// is given to the knob the provider's own statement of it names.
 pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(String, f64)>> {
     let mut knobs = vec![];
     for r in inside {
         let w = port.within.iter().find(|w| w.region == *r)?;
         knobs.extend(w.when.iter().map(|(k, v)| (k.to_string(), *v)));
+        match (w.region.takes, r.takes) {
+            (Takes::Knob(k), Takes::Number(n)) => knobs.push((k.to_string(), n)),
+            (own, asked) if own == asked => {}
+            _ => return None,
+        }
     }
     Some(knobs)
 }
@@ -689,11 +695,12 @@ pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(Stri
 /// `known` (a provider's own inputs sampled inside the regions of their type among `made`, else
 /// anywhere).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
+fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<(&'static str, Option<u64>)>, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
-    let key = (ty, inside.iter().map(|r| r.name).collect::<Vec<_>>(), depth);
+    let number = |r: &Region| if let Takes::Number(n) = r.takes { Some(n.to_bits()) } else { None };
+    let key = (ty, inside.iter().map(|r| (r.name, number(r))).collect::<Vec<_>>(), depth);
     if let Some(ways) = known.get(&key) {
         return ways.clone();
     }
@@ -1028,10 +1035,12 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
                 continue;
             }
             let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, &modes, i).into_iter().map(|r| (p.name, r.name))).collect();
-            let made = std::iter::once(&[][..]).chain(r.cases.decides.iter().map(|d| d.made).filter(|m| !m.is_empty()));
+            // The regions of its made values, their numbers the reference's own.
+            let numbered = |m: &[Region]| m.iter().map(|m| m.at(|k| default(&r, k))).collect::<Vec<_>>();
+            let made = std::iter::once(vec![]).chain(r.cases.decides.iter().filter(|d| !d.made.is_empty()).map(|d| numbered(d.made)));
             for made in made {
                 let mut regions = own.clone();
-                for m in made {
+                for m in &made {
                     let probed = |p: &&crate::Port| probes.iter().any(|(_, q, m)| *m == Some(Meaning::Probe) && q.inputs.iter().any(|i| i.ty == p.ty));
                     for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.ty == (m.ty)()) {
                         if !regions.contains(&(p.name, m.name)) {
@@ -1040,14 +1049,14 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
                     }
                 }
                 // Those of what an input is made from, at each input made from it.
-                let deep = deep(&c, made);
+                let deep = deep(&c, &made);
                 for p in c.inputs.iter().filter(|_| !deep.is_empty()) {
                     let ways = providers(lib, p.ty, &[], &deep, &place, 3, 0, sampling.ways);
                     if ways.iter().any(|w| makes(lib, w, &deep)) {
                         regions.extend(deep.iter().map(|m| (p.name, m.name)));
                     }
                 }
-                let setup = Setup { settings: &policy.settings, made };
+                let setup = Setup { settings: &policy.settings, made: &made };
                 scores.push(Score {
                     component: name.into(),
                     reference: policy.reference.into(),
@@ -1065,12 +1074,18 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     scores
 }
 
+/// The default of knob `k` of `c` (none declared so: not a number).
+fn default(c: &Component, k: &str) -> f64 {
+    c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default)
+}
+
 /// The regions input `i` of `c` accepts only values inside, made with `modes` (other knobs at
-/// their defaults).
+/// their defaults), their numbers given by its knobs so set.
 pub(crate) fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -> Vec<Region> {
     let set: Vec<(&str, f64)> = modes.iter().map(|(k, m)| (*k, m.value)).collect();
-    let default = |k: &str| c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default);
-    c.inputs[i].within.iter().filter(|w| w.holds(&set, default)).map(|w| w.region).collect()
+    let default = |k: &str| default(c, k);
+    let value = |k: &str| set.iter().find(|(n, _)| *n == k).map_or_else(|| default(k), |(_, v)| *v);
+    c.inputs[i].within.iter().filter(|w| w.holds(&set, default)).map(|w| w.region.at(value)).collect()
 }
 
 /// Every combination of the modes `c`'s knobs declare but its corner cases, one mode per such knob (one empty

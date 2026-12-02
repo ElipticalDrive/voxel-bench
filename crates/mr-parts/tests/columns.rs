@@ -196,6 +196,32 @@ fn tilted_camera_refused_when_exact() {
     assert!(reasons.len() == 1, "the APIs refuse differently: {reasons:?}");
 }
 
+/// How far off its plane a ray may be is the knob `in_plane`, on the CPU and on the GPU (skipped
+/// where `gpu` cannot be opened): a camera tilted a little (looking down 0.2 cells) is refused at
+/// the knob's default, taken at 0.1, and a camera tilted more is refused there too.
+#[test]
+fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
+    for name in ["columns.graph", "columns-gpu.graph"] {
+        let tilted = |by: f64, knobs: &[(&str, &str, f64)]| {
+            let view = [("view", "ty", 20.0 - by), ("view", "shift", 0.0)];
+            let g = set(&graph(name), &[&view, knobs].concat());
+            match Program::compile(&g, &mr_parts::library()).map(Fed::new) {
+                Ok(mut p) => Some(frame(&mut p, SCREEN).map(|_| ()).map_err(|f| f.reason)),
+                Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+                Err(e) => panic!("{e:?}"),
+            }
+        };
+        let wide = [("march", "in_plane", 0.1)];
+        let Some(refused) = tilted(0.2, &[]) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        assert!(refused.is_err_and(|e| e.starts_with("refused: ")), "{name}");
+        assert_eq!(tilted(0.2, &wide), Some(Ok(())), "{name}");
+        assert!(tilted(16.0, &wide).unwrap().is_err_and(|e| e.starts_with("refused: ")), "{name}");
+    }
+}
+
 /// The volume the top surface fills, read on the GPU (by a walk compiled there, next to the
 /// heightfield in the same node's code): the same image as the reference walk's on the CPU.
 #[test]

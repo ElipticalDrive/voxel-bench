@@ -379,7 +379,7 @@ const TIE_MODES: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "held" }
 /// The rays asked of a ray query that exercise [`Contact`]: from points on faces, through edges
 /// and corners between cells, along faces. A region of what is asked of the query, not of the
 /// query itself (every query lies inside); a probe states the knobs making its rays so.
-pub const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: std::any::TypeId::of::<Value>, contains: |_| true };
+pub const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: std::any::TypeId::of::<Value>, takes: mr_core::Takes::Nothing, test: |_, _| true };
 
 impl Rules {
     /// The walk references' knobs, at their defaults [`Rules::default`].

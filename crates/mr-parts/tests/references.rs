@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use mr_core::check::{Sampling, Score, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
-use mr_core::{Cases, Component, Domain, DynNode, FnDecl, Io, Keeps, Knobs, Library, Mode, Out, Port, Region, Write};
+use mr_core::{Cases, Component, Domain, DynNode, FnDecl, Io, Keeps, Knobs, Library, Mode, Out, Port, Region, Takes, Write};
 use mr_core::Meaning;
 use mr_core::meta::meaning;
 
@@ -270,6 +270,12 @@ impl DynNode for Planted {
     fn grow_reads(&self) -> Vec<usize> {
         self.inner.grow_reads()
     }
+    fn refusal_reads(&self) -> Vec<usize> {
+        self.inner.refusal_reads()
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        self.inner.refused(read)
+    }
     fn takes_words(&self) -> bool {
         self.inner.takes_words()
     }
@@ -367,7 +373,7 @@ fn narrowed() -> Component {
         let (_, new, input, region, _) = NARROWED.lock().unwrap().expect("a technique to narrow");
         let drop = move |_: usize, io: &Io| {
             if let Some(v) = io.value(input) {
-                assert!((region.contains)(v), "planted: a value of input {input} outside the region `{}`", region.name);
+                assert!(region.contains(v), "planted: a value of input {input} outside the region `{}`", region.name);
             }
             false
         };
@@ -385,7 +391,11 @@ fn a_planted_region_is_respected() {
     let mut lib = mr_parts::library();
     let apis = lib.apis.clone();
     let native = |api: &str| apis.iter().any(|(n, d)| *n == api && d.facts.native);
-    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(_, c)| c().outputs).flat_map(|p| p.within.into_iter().map(|w| w.region)).collect();
+    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(_, c)| {
+        let c = c();
+        let at = |r: Region| r.at(|k| c.knobs.iter().find(|d| d.name == k).expect("declared").default);
+        c.outputs.iter().flat_map(|p| p.within.iter().map(|w| at(w.region))).collect::<Vec<_>>()
+    }).collect();
     assert!(!regions.is_empty(), "no generator states a region it can stay inside");
     let (name, input, region) = lib
         .components
@@ -414,6 +424,131 @@ fn a_planted_region_is_respected() {
             }
         }
     }
+}
+
+/// A technique whose region takes a knob's value: its name, its own `new`, the input, the region
+/// as it states it, the knob's default, and the number the region is stated with in place of the
+/// knob, if any.
+static NUMBERED: Mutex<Option<Numbered>> = Mutex::new(None);
+
+type Numbered = (&'static str, MakeNode, usize, Region, f64, Option<f64>);
+
+/// Of the values the planted technique was fed in native code: how many there were, and how many
+/// of those lay outside the region at the number of [`NUMBERED`]'s library default.
+static FED: Mutex<(usize, usize)> = Mutex::new((0, 0));
+
+/// The knob's default in the library, whose region the values fed are held against.
+static OWN: Mutex<f64> = Mutex::new(0.0);
+
+/// That technique, the knob's default and the region's number as set; native code holds every
+/// value it is fed against the region at the knob's value.
+fn numbered() -> Component {
+    let (name, _, input, region, value, stated) = NUMBERED.lock().unwrap().expect("a technique");
+    let Takes::Knob(knob) = region.takes else { panic!("takes no knob's value") };
+    let mut c = mr_parts::library().component(name).unwrap();
+    c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = value;
+    if let Some(n) = stated {
+        for w in c.inputs[input].within.iter_mut().filter(|w| w.region == region) {
+            w.region.takes = Takes::Number(n);
+        }
+    }
+    c.new = |k| {
+        let (name, new, input, region, value, stated) = NUMBERED.lock().unwrap().expect("a technique");
+        let own = *OWN.lock().unwrap();
+        // In a mode the region does not hold in, it is fed anything.
+        let holds = mr_parts::library().component(name).unwrap().inputs[input].within.iter().any(|w| w.region == region && w.holds(&k.values, |_| f64::NAN));
+        let drop = move |_: usize, io: &Io| {
+            if let Some(v) = io.value(input).filter(|_| holds) {
+                let at = |n: f64| region.at(|_| n).contains(v);
+                assert!(at(stated.unwrap_or(value)), "planted: a value outside the region `{}` it was asked inside", region.name);
+                let mut fed = FED.lock().unwrap();
+                *fed = (fed.0 + 1, fed.1 + usize::from(!at(own)));
+            }
+            false
+        };
+        Box::new(Planted { inner: new(k), drop: Box::new(drop) })
+    };
+    c
+}
+
+/// A region taking a knob's value follows it: of every technique stating one, at the knob's
+/// default every score is the library's own and every value fed lies inside; at a larger value
+/// the values sampled are the wider region's (some outside the default's, all inside the wider)
+/// and the technique is scored on every API; with the wider region's values and the knob at its
+/// default the technique refuses them on every API.
+#[test]
+fn a_region_takes_its_number_from_a_knob() {
+    let mut lib = mr_parts::library();
+    let found: Vec<Numbered> = lib
+        .components
+        .iter()
+        .filter_map(|(name, make)| {
+            let c = make();
+            (meaning(&lib, &c) == Some(Meaning::Compared)).then_some(())?;
+            c.inputs.iter().enumerate().find_map(|(i, p)| {
+                let r = p.within.iter().map(|w| w.region).find(|r| matches!(r.takes, Takes::Knob(_)))?;
+                let Takes::Knob(knob) = r.takes else { unreachable!() };
+                let default = c.knobs.iter().find(|k| k.name == knob).expect("declared").default;
+                Some((*name, c.new, i, r, default, None))
+            })
+        })
+        .collect();
+    assert!(!found.is_empty(), "no technique states a region taking a knob's value");
+    lib.components.push(("numbered", numbered));
+    let sampling = Sampling { seeds: vec![1, 2], frames: 2, ways: Sampling::WAYS };
+    for (name, new, input, region, default, _) in found {
+        let inside = |s: &Score| s.regions.iter().any(|(_, r)| *r == region.name);
+        let wide = 1000.0 * default;
+        *OWN.lock().unwrap() = default;
+        let at = |value, stated| {
+            *NUMBERED.lock().unwrap() = Some((name, new, input, region, value, stated));
+            *FED.lock().unwrap() = (0, 0);
+            let scores: Vec<Score> = check(&lib, "numbered", &sampling).into_iter().filter(inside).collect();
+            (scores, *FED.lock().unwrap())
+        };
+        let own: Vec<Score> = check(&mr_parts::library(), name, &sampling).into_iter().filter(inside).collect();
+        let apis: Vec<&str> = own.iter().map(|s| s.placement.split(' ').next().unwrap()).collect();
+        for api in lib.component(name).unwrap().functions.into_iter().flat_map(|f| f.apis) {
+            assert!(apis.contains(&api), "{name}: not scored on {api}");
+        }
+        let (same, fed) = at(default, None);
+        assert!(fed.0 > 0 && fed.1 == 0, "{name}: {fed:?}");
+        assert_eq!(own.len(), same.len(), "{name}");
+        for (a, b) in own.iter().zip(&same) {
+            let [x, y] = [a, b].map(|s| s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")));
+            assert_eq!((x.equal, x.total), (y.equal, y.total), "{b}");
+        }
+        let (wider, fed) = at(wide, None);
+        assert!(fed.1 > 0, "{name}: nothing outside the default's region sampled ({fed:?})");
+        assert_eq!(own.len(), wider.len(), "{name}");
+        for s in &wider {
+            println!("{region:?} of {name} at {wide}: {s}");
+            assert!(s.outcome.as_ref().is_ok_and(|i| i.total > 0), "{s}");
+        }
+        let (refused, _) = at(default, Some(wide));
+        assert_eq!(own.len(), refused.len(), "{name}");
+        for s in &refused {
+            println!("{name}, its values from {wide}, its knob {default}: {s}");
+            assert!(s.outcome.as_ref().is_err_and(|e| e.contains("refused")), "{s}");
+        }
+    }
+}
+
+/// A region taking the value of a knob its component does not declare is refused, naming both.
+#[test]
+fn a_region_of_an_undeclared_knob_is_refused() {
+    fn undeclared() -> Component {
+        let lib = mr_parts::library();
+        let mut c = lib.components.iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(|p| p.within.iter().any(|w| matches!(w.region.takes, Takes::Knob(_))))).expect("a region taking a knob's value");
+        for w in c.inputs.iter_mut().flat_map(|p| &mut p.within) {
+            w.region.takes = Takes::Knob("undeclared");
+        }
+        c
+    }
+    let mut lib = mr_parts::library();
+    lib.components.push(("planted", undeclared));
+    let said = mr_core::meta::refused(&lib);
+    assert!(said.len() == 1 && said[0].contains("`planted`") && said[0].contains("knob `undeclared`"), "{said:?}");
 }
 
 /// The contract whose breaching known answer a planted source gives: its name and the case.

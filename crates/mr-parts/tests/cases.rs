@@ -159,13 +159,13 @@ fn total(meta: &'static [(&'static str, &'static str)], new: fn(&mr_core::Knobs)
     c
 }
 
-fn has_ties(v: &Value) -> bool {
+fn has_ties(v: &Value, _: f64) -> bool {
     let v = v.downcast_ref::<Vec<u32>>().expect("a list");
     v.iter().enumerate().any(|(i, x)| v[..i].contains(x))
 }
 
 /// Lists with a value twice, the largest among them.
-const TIES: Region = Region { name: "ties", ty: std::any::TypeId::of::<Vec<u32>>, contains: has_ties };
+const TIES: Region = Region { name: "ties", ty: std::any::TypeId::of::<Vec<u32>>, takes: mr_core::Takes::Nothing, test: has_ties };
 
 fn component(doc: &'static str, inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, meta: &'static [(&'static str, &'static str)]) -> Component {
     Component { doc, inputs, outputs, knobs: vec![], functions, new, code: vec![], meta, known: mr_core::known::none, cases: Cases::default() }

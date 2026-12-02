@@ -273,17 +273,51 @@ pub fn chosen(
 /// A region of the values of one edge type, stated by the edge type: a name for reports and a
 /// test of a value. A technique states the regions of inputs it
 /// accepts ([`Port::within`]); a generator states the regions it can be asked to stay inside,
-/// and how.
+/// and how. A region may take a number (a tolerance) from a knob of the node stating it
+/// ([`Takes::Knob`]): the test and the generator staying inside are given the knob's value.
 #[derive(Clone, Copy, Debug)]
 pub struct Region {
     /// The region's name, for reports.
     pub name: &'static str,
     /// The carried type of the values it is a region of.
     pub ty: fn() -> TypeId,
-    /// Whether a value lies inside.
-    pub contains: fn(&Value) -> bool,
+    /// The number it takes, if any.
+    pub takes: Takes,
+    /// Whether a value lies inside, given the number (0 when it takes none).
+    pub test: fn(&Value, f64) -> bool,
 }
 
+/// The number a [`Region`] takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Takes {
+    /// None.
+    Nothing,
+    /// The value of this knob of the node stating the region.
+    Knob(&'static str),
+    /// This number.
+    Number(f64),
+}
+
+impl Region {
+    /// The region of a node whose knobs have the values `knob` gives.
+    pub fn at(self, knob: impl Fn(&str) -> f64) -> Region {
+        match self.takes {
+            Takes::Knob(k) => Region { takes: Takes::Number(knob(k)), ..self },
+            _ => self,
+        }
+    }
+    /// Whether `v` lies inside; panics while its number is a knob's whose value is not given
+    /// ([`Region::at`]).
+    pub fn contains(&self, v: &Value) -> bool {
+        match self.takes {
+            Takes::Nothing => (self.test)(v, 0.0),
+            Takes::Number(n) => (self.test)(v, n),
+            Takes::Knob(k) => panic!("region `{}` takes the value of knob `{k}`, which is not given", self.name),
+        }
+    }
+}
+
+/// The same region of the same type, whatever its number.
 impl PartialEq for Region {
     fn eq(&self, other: &Region) -> bool {
         self.name == other.name && (self.ty)() == (other.ty)()
