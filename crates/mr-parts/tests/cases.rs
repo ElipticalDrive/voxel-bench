@@ -698,11 +698,11 @@ fn a_reference_graph_is_set_to_what_the_pipelines_nodes_agree_on() {
     let (_, knobs, said) = adopted(&picks("pick_last", "pick_nothing"), &reference);
     assert_eq!(knobs, [knob("r", "tie", 1.0), knob("s", "tie", 1.0), knob("e", "empty", 1.0)]);
     assert_eq!(said.len(), 2, "{said:?}");
-    // Disagreed: the default stays, both named.
+    // Disagreed: the value stays, both named.
     let (_, knobs, said) = adopted(&picks("pick_first", "pick_last"), &reference);
     assert_eq!(knobs, [knob("s", "tie", 0.0)]);
     let api = apis().0;
-    assert_eq!(said, [format!("tie: the pipeline's nodes disagree (first by a in {api}, last by b in {api}), the reference's default stays")]);
+    assert_eq!(said, [format!("tie: the pipeline's nodes disagree (first by a in {api}, last by b in {api}), the reference's value stays")]);
     // Free: no mode to set.
     let (_, knobs, said) = adopted(&picks("pick_free_first", "pick_free_last"), &reference);
     assert_eq!((knobs, said.len()), (vec![knob("s", "tie", 0.0)], 1));

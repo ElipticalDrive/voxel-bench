@@ -255,7 +255,7 @@ of its own, given every value the worlds gave), `reference` (a picker: the defau
 file), `check now` (C in the View) and its result: for each output the share equal to the
 reference and each kind of difference with its count and largest, and for each corner case the
 graph's nodes state what was done: the mode the reference's knobs were set to, who disagrees on
-it (the reference's default stays), or that no reference node declares it. The result is also
+it (the reference's value stays), or that no reference node declares it. The result is also
 in the tile and the log. A worker process tells its reasons with their places like a thread does.
 
 ## The view

@@ -493,10 +493,10 @@ pub struct Adopted {
     /// The cases set: name, mode, the reference's nodes whose knob of it was set.
     pub set: Vec<(String, String, Vec<String>)>,
     /// The cases the pipeline's nodes disagree on, with who states what: the reference's
-    /// default stays.
+    /// value stays (its text's, or the knob's default).
     pub disagree: Vec<(String, Vec<Stated>)>,
     /// The cases stated free ([`crate::Case::any`]), with that mode's name: no one answer is
-    /// asked for, the reference's default stays.
+    /// asked for, the reference's value stays (its text's, or the knob's default).
     pub free: Vec<(String, String)>,
     /// The cases stated (name, mode) no node of the reference decides so.
     pub undeclared: Vec<(String, String)>,
@@ -508,9 +508,9 @@ impl Adopted {
         let set = self.set.iter().map(|(case, mode, nodes)| format!("{case} = {mode} (set on {})", nodes.join(", ")));
         let disagree = self.disagree.iter().map(|(case, who)| {
             let who: Vec<String> = who.iter().map(|s| format!("{} by {} in {}", s.mode, s.node, s.api)).collect();
-            format!("{case}: the pipeline's nodes disagree ({}), the reference's default stays", who.join(", "))
+            format!("{case}: the pipeline's nodes disagree ({}), the reference's value stays", who.join(", "))
         });
-        let free = self.free.iter().map(|(case, mode)| format!("{case} = {mode}: free, the reference's default stays"));
+        let free = self.free.iter().map(|(case, mode)| format!("{case} = {mode}: free, the reference's value stays"));
         let undeclared = self.undeclared.iter().map(|(case, mode)| format!("{case} = {mode}: no reference node declares it"));
         set.chain(disagree).chain(free).chain(undeclared).collect()
     }
