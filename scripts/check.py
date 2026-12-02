@@ -11,10 +11,13 @@ clippy over the workspace, every warning a failure. `test`: the workspace's test
 `test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests. `release`:
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
 `rust-toolchain.toml`). `all`: everything."""
+import concurrent.futures
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if {"-h", "--help"} & set(sys.argv[1:]):
@@ -33,10 +36,62 @@ for i, w in enumerate(what):
 what = [w for w in what if w not in files]
 
 
+START = time.monotonic()
+
+
+def took():
+    """The seconds since the last totals line (the step just done), for the line."""
+    global START
+    now = time.monotonic()
+    s, START = now - START, now
+    return f"{s:.0f} s"
+
+
 def cargo(args, log):
     with open(log, "w") as f:
         s = subprocess.run(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
     return s, log.read_text(errors="replace")
+
+
+# Test binaries run at once (up to JOBS cargo processes, the longest first): each is its own
+# process with its own temporary files, and what they share (the GPU, the cores) they already
+# share between the threads of one binary. Run one after the other they took 300 s, 112 s of
+# them `spine` and 54 s `asynchronous`.
+JOBS = max(2, min(6, (os.cpu_count() or 4) // 4))
+LONGEST = ("spine", "asynchronous")
+
+
+# `builds` empties and counts the shared cache of compiled builds (`target/verify/mr-builds`)
+# that every other test binary fills, so it runs alone, after them.
+ALONE = "builds"
+
+
+def run_tests(files):
+    """Runs the test binaries (every `tests/*.rs` of the workspace, or just `files`) and, for
+    all, the libraries' and documentation's tests, concurrently; returns (status, logs). Each is
+    `--workspace --test NAME` as the whole run is, so every one uses the same feature set and
+    the dylibs stay as built."""
+    flags = ["--workspace", "--profile", "verify"]
+    s, t = cargo(["test", "-q", *flags, "--no-run"], logs / "test-build.log")
+    if s != 0:
+        return s, t
+    names = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]}
+    jobs = [(LONGEST.index(n) if n in LONGEST else len(LONGEST), ["--test", n])
+            for n in sorted(names) if (not files or n in files) and n != ALONE]
+    if not files:
+        jobs += [(9, ["--lib", "--bins"]), (9, ["--doc"])]
+    jobs.sort(key=lambda j: j[0])
+    def one(job):
+        name = re.sub(r"[^\w]+", "-", " ".join(job[1])).strip("-")
+        return cargo(["test", "-q", *flags, *job[1]], logs / f"test-{name}.log")
+
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        done = list(pool.map(one, jobs))
+    if ALONE in names and (not files or ALONE in files):
+        done.append(one((0, ["--test", ALONE])))
+    text = "\n".join(d[1] for d in done)
+    (logs / "test.log").write_text(text)
+    return max((d[0] for d in done), default=0), text
 
 
 def tests(name, s, t):
@@ -44,7 +99,7 @@ def tests(name, s, t):
     p = f = i = 0
     for m in re.finditer(r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", t):
         p += int(m[1]); f += int(m[2]); i += int(m[3])
-    print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i}")
+    print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
     for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n)", t, re.M | re.S):
         print(" FAIL", m[1]); print("  " + "\n  ".join(m[2].splitlines()[:8]))
     if s != 0 and p + f == 0:
@@ -56,7 +111,7 @@ def compiled(name, s, t):
     """Prints a build's totals and problems; True if it failed or warned."""
     warn = re.findall(r"^\S+:\d+:\d+: warning.*$", t, re.M)
     err = re.findall(r"^\S+:\d+:\d+: error.*$|^error.*$", t, re.M)
-    print(f"{name}: {'ok' if s == 0 else 'FAILED'} warnings={len(warn)} errors={len(err)}")
+    print(f"{name}: {'ok' if s == 0 else 'FAILED'} warnings={len(warn)} errors={len(err)} ({took()})")
     for l in sorted(set(warn + err))[:40]:
         print(l)
     return s != 0 or bool(warn)
@@ -77,8 +132,7 @@ for w in what:
         s, t = cargo(["clippy", "--workspace", "--all-targets", "--message-format=short", "--", "-D", "warnings"], logs / "clippy.log")
         rc |= compiled("clippy", s, t)
     elif w == "test":
-        only = [a for f in files for a in ("--test", f)]
-        s, t = cargo(["test", "-q", "--workspace", "--profile", "verify", *only], logs / "test.log")
+        s, t = run_tests(files)
         rc |= tests("tests" + (f" {' '.join(files)}" if files else ""), s, t)
     elif w == "windows":
         for target in ("x86_64-pc-windows-gnu", "x86_64-pc-windows-msvc"):
