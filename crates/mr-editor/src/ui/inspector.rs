@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use egui::{Id, RichText, ScrollArea, TextEdit, Ui};
 use mr_core::{Graph, KnobDecl, graph::EdgeSpec};
 
-use super::{RED, canvas::type_colour, keys, knobs};
+use super::{RED, canvas::type_colour, keys, knobs, lines};
 use crate::{
+    boundary,
     command::{Command, Which},
     describe::{self, Place, PortAbout},
     doc::{EdgeId, Edit, Item, Timing},
@@ -29,6 +30,8 @@ pub fn rows(ui: &mut Ui, id: Id, declared: &[KnobDecl], set: &[(String, f64)], r
         let refused: Vec<String> = reasons.iter().filter(|r| r.contains("knob") && r.contains(&mine)).cloned().collect();
         let row = knobs::Row {
             mark: "",
+            marked: "",
+            switch: false,
             value: value(name).or(decl.map(|d| d.default)).unwrap_or(0.0),
             default: decl.map(|d| d.default),
             name,
@@ -104,12 +107,13 @@ impl Inspector {
             return;
         };
         let mut edits = vec![];
+        let mut commands = vec![];
         let id = open.id;
         ScrollArea::vertical().id_salt(("inspector", id)).auto_shrink(false).show(ui, |ui| {
             match open.selected.as_slice() {
                 [Item::Edge(e)] => self.edge(editor, open, e, ui, &mut edits),
-                [item] => self.node(editor, open, item, ui, &mut edits),
-                [] => self.graph(open, ui, &mut edits),
+                [item] => self.node(editor, open, item, ui, &mut edits, &mut commands),
+                [] => self.graph(editor, open, ui, &mut edits, &mut commands),
                 many => {
                     ui.strong(format!("{} selected", many.len()));
                     many.iter().for_each(|i| {
@@ -122,9 +126,10 @@ impl Inspector {
             }
         });
         edits.into_iter().for_each(|e| editor.push(Command::Edit(Which::Id(id), e)));
+        commands.into_iter().for_each(|c| editor.push(c));
     }
 
-    fn node(&self, editor: &Editor, open: &Open, item: &Item, ui: &mut Ui, edits: &mut Vec<Edit>) {
+    fn node(&self, editor: &Editor, open: &Open, item: &Item, ui: &mut Ui, edits: &mut Vec<Edit>, commands: &mut Vec<Command>) {
         let g = open.doc.graph();
         let why = reasons(open, item);
         let outgoing = |name: &str, port: Option<&str>| -> Vec<String> {
@@ -138,17 +143,14 @@ impl Inspector {
                 let Some(i) = g.inputs.iter().find(|i| i.name == *name) else { return };
                 ui.heading(RichText::new(name).strong());
                 line(ui, "input of type", RichText::new(&i.ty).color(type_colour(Some(&i.ty))));
-                said(ui, &why);
+                let mut lines = boundary::input(g, &editor.library, &editor.outside(open), i);
+                said(ui, &boundary::place(&mut lines, why));
                 head(ui, "read by");
                 outgoing(name, None).iter().for_each(|l| {
                     ui.label(l);
                 });
-                let fields = editor.library.fields(i);
-                head(ui, if fields.is_empty() { "no fields: its value is given whole" } else { "fields" });
-                for f in fields {
-                    let colour = if f.given { knobs::BRIGHT } else { knobs::DIM };
-                    line(ui, &f.name, RichText::new(crate::scene::number(f.value)).color(colour));
-                }
+                head(ui, "value");
+                commands.extend(lines::all(ui, ui.id().with(("input", open.id, name)), &lines));
             }
             Item::Output(name) => {
                 let Some((_, from)) = g.outputs.iter().find(|o| o.0 == *name) else { return };
@@ -156,7 +158,10 @@ impl Inspector {
                 ui.heading(RichText::new(name).strong());
                 line(ui, "output of", from.to_string());
                 line(ui, "type", RichText::new(ty.as_deref().unwrap_or("not known")).color(type_colour(ty.as_deref())));
-                said(ui, &why);
+                let mut lines = boundary::output(g, &editor.library, &editor.outside(open), name);
+                said(ui, &boundary::place(&mut lines, why));
+                head(ui, "goes");
+                commands.extend(lines::all(ui, ui.id().with(("output", open.id, name)), &lines));
             }
             Item::Node(id) => {
                 let Some(n) = g.nodes.iter().find(|n| n.id == *id) else { return };
@@ -265,7 +270,7 @@ impl Inspector {
     }
 
     /// The graph's own page.
-    fn graph(&mut self, open: &Open, ui: &mut Ui, edits: &mut Vec<Edit>) {
+    fn graph(&mut self, editor: &Editor, open: &Open, ui: &mut Ui, edits: &mut Vec<Edit>, commands: &mut Vec<Command>) {
         let g: &Graph = open.doc.graph();
         ui.heading(RichText::new(open.doc.name()).strong());
         let counts = [(g.nodes.len(), "node"), (g.edges.len(), "edge"), (g.inputs.len(), "input"), (g.outputs.len(), "output")];
@@ -284,6 +289,11 @@ impl Inspector {
                 false if *typed != now => edits.push(Edit::Describe(typed.clone())),
                 false => {}
             }
+        }
+        let (run, check) = boundary::page(&editor.outside(open));
+        for (title, lines) in [("run", run), ("checked", check)] {
+            head(ui, title);
+            commands.extend(lines::all(ui, ui.id().with(("page", open.id)), &lines));
         }
         let reasons = open.session.reasons();
         if !reasons.is_empty() {

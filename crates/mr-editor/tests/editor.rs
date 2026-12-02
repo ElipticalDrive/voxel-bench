@@ -13,6 +13,7 @@ use std::{
 use mr_core::{Graph, Invalid, Need, Program, graph::{EdgeSpec, End}};
 use mr_editor::{
     App,
+    boundary::{Around, Outside},
     choose::{self, Choice, Offer},
     command::{Asked, Command, Which},
     describe::{self, Described},
@@ -215,7 +216,7 @@ fn edited(g: &Graph, e: &str) -> Graph {
 fn a_session_follows_its_graph() {
     let drive = Drive::default();
     let g = graph("spine.graph");
-    let mut s = Session::start("spine", &g, &drive, Leaving::default());
+    let mut s = Session::start("spine", &g, &Around::default(), &drive, Leaving::default());
     s.shown_at([64, 40]);
     assert_eq!(s.state(), State::Compiling { runs: false });
     until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());
@@ -277,7 +278,7 @@ fn a_failure_is_kept_until_restart() {
     let level = mr_editor::boundary::pose(&g, &mr_parts::library()).unwrap();
     let level = Pose { pitch: 0.0, ..level };
     let drive = Drive { pose: Some(&level), ..Drive::default() };
-    let mut s = Session::start("columns", &g, &drive, Leaving::default());
+    let mut s = Session::start("columns", &g, &Around::default(), &drive, Leaving::default());
     s.shown_at([64, 40]);
     until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());
     // The march refuses a camera that is not level.
@@ -416,7 +417,7 @@ fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
 }
 
 fn scene(g: &Graph, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
-    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, edges: &[], rebuilding: &[] }, &mut measure)
+    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, edges: &[], rebuilding: &[], outside: Outside::of(&Around::default()) }, &mut measure)
 }
 
 /// Whether two boxes are nearer than `gap`.
@@ -776,7 +777,7 @@ fn graphs_are_built_anew_from_nothing() {
 fn the_picker_filters_and_lists_what_fits_first() {
     let library = Described::new(&mr_parts::library());
     let g = graph("spine.graph");
-    let offer = Offer { library: &library, graph: &g, recent: &[], typed: "" };
+    let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), typed: "" };
     let entries = |choice: &Choice| choose::groups(&offer, choice).into_iter().flat_map(|g| g.entries).collect::<Vec<_>>();
     // Every component once, under its node type.
     let all = entries(&Choice::Node { at: [0.0; 2], wire: None });
@@ -1132,10 +1133,21 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     assert!(dir.join("drafts/old/1.graph").exists());
     drop(app);
     // The forms read back.
+    let mut around = Around::default();
+    let changes = [
+        "lock i x", "world i some_world", "setting some_world size 0.1", "goes o file /some where/o.ppm", "goes p nowhere", "goes q view",
+        "isolate process", "option fuse 0", "option swap_checks 3", "check off", "reference /some where/r.graph",
+    ];
+    for c in changes {
+        let Command::Around(_, c) = Command::parse(c).unwrap() else { panic!("{c}") };
+        around.take(&c);
+    }
+    assert_eq!(around.lines(), changes);
     let was = Was {
         path: Some("/some where/a.graph".into()),
         shown: true,
         layout: Layout { moved: vec![(Item::Input("i".into()), [0.1, -3e9])], folded: vec![Item::Output("o".into())] },
+        around: around.clone(),
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
     assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
@@ -1278,4 +1290,41 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
     frame(&mut app, vec![]);
     let texts = frame(&mut app, vec![]);
     assert!(app.editor.view.fullscreen && !texts.iter().any(|t| t.0 == "cap fps"), "{texts:?}");
+}
+
+#[test]
+fn a_click_on_a_mark_switches_who_sets_a_field() {
+    let ctx = egui::Context::default();
+    let steps = script::parse("check off\nwait compiled\nzoom 1.5 input view").unwrap();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
+    let t = Instant::now();
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, &ctx, time, events)
+    };
+    let marks = |texts: &[(String, egui::Rect)], mark: &str| texts.iter().filter(|t| t.0 == mark).map(|t| t.1.center()).collect::<Vec<_>>();
+    let flown = loop {
+        let texts = frame(&mut app, vec![]);
+        let flown = marks(&texts, "✈");
+        if flown.len() == 6 && app.editor.compiled() && !app.editor.shown().unwrap().session.outputs().is_empty() {
+            break flown;
+        }
+    };
+    let mut clicked = |app: &mut App, at: egui::Pos2| {
+        for e in [egui::Event::PointerMoved(at), click(at, true), click(at, false)] {
+            frame(app, vec![e]);
+        }
+        (0..3).map(|_| frame(app, vec![])).last().unwrap()
+    };
+    let x = app.editor.pose.unwrap().eye[0];
+    let texts = clicked(&mut app, flown[0]);
+    assert_eq!((marks(&texts, "✈").len(), marks(&texts, "⛶").len()), (5, 2));
+    let open = app.editor.shown().unwrap();
+    assert!(open.doc.text().contains(&format!("x={x}")) && open.around.typed == [("view".to_string(), "x".to_string())], "{}", open.doc.text());
+    let texts = clicked(&mut app, flown[0]);
+    assert_eq!(marks(&texts, "✈").len(), 6);
+    assert!(app.editor.shown().unwrap().around.typed.is_empty());
 }

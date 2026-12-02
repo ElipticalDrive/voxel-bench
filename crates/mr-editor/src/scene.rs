@@ -3,7 +3,8 @@
 use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, graph::End};
 
 use crate::{
-    describe::{self, Described, FieldAbout, Place, PortAbout},
+    boundary::{self, Outside},
+    describe::{self, Described, Place, PortAbout},
     doc::{EdgeId, Item, Layout, Timing},
     layout::{self, Boxed, Laid, Side, Way, Wire},
 };
@@ -23,8 +24,8 @@ pub const ROW: f32 = 17.5;
 pub const KNOB: f32 = 21.0;
 pub const MARK: f32 = 5.0;
 pub const VALUE: f32 = 64.0;
-/// A row of an input node's field.
-pub const FIELD: f32 = 16.0;
+/// The width of a mark that says who sets a value.
+pub const MARKED: f32 = 20.0;
 const LEAST: f32 = 104.0;
 /// What says a fault is this wide at least.
 const FAULT: f32 = 215.0;
@@ -104,7 +105,10 @@ pub struct Node {
     pub fold: Option<(f32, String)>,
     pub folded: bool,
     pub knobs: Vec<Knob>,
-    pub fields: Vec<(FieldAbout, f32)>,
+    /// What an input or output node says of the boundary, each with its top.
+    pub lines: Vec<(boundary::Line, f32)>,
+    /// Whether it is left out when compiled: an input nothing reads.
+    pub dropped: bool,
     pub at: [f32; 2],
     pub size: [f32; 2],
 }
@@ -150,6 +154,7 @@ pub struct Shown<'a> {
     /// How the running program's edges came out.
     pub edges: &'a [EdgeShown],
     pub rebuilding: &'a [String],
+    pub outside: Outside<'a>,
 }
 
 impl Shown<'_> {
@@ -206,9 +211,9 @@ impl Scene {
         let mut nodes = vec![];
         for i in &g.inputs {
             let item = Item::Input(i.name.clone());
-            let fields = shown.library.fields(i);
+            let lines = boundary::input(g, shown.library, &shown.outside, i);
             let port = PortAbout { name: String::new(), ty: Some(i.ty.clone()), need: Need::Optional, asynchronous: false, stored: true, declared: true, notes: vec![] };
-            nodes.push(boxed(shown, item, &i.name, &i.ty, Contents { outputs: vec![port], fields, ..Contents::default() }, measure));
+            nodes.push(boxed(shown, item, &i.name, &i.ty, Contents { outputs: vec![port], lines, dropped: !boundary::is_read(g, &i.name), ..Contents::default() }, measure));
         }
         for n in &g.nodes {
             let about = shown.library.node(g, n);
@@ -231,14 +236,14 @@ impl Scene {
                 inputs: about.inputs,
                 outputs: about.outputs,
                 knobs,
-                fields: vec![],
+                ..Contents::default()
             };
             nodes.push(boxed(shown, Item::Node(n.id.clone()), &n.id, &n.component, contents, measure));
         }
         for (name, end) in &g.outputs {
             let ty = shown.library.carried(g, end, true);
             let port = PortAbout { name: String::new(), ty: ty.clone(), need: Need::Always, asynchronous: false, stored: true, declared: true, notes: vec![] };
-            let contents = Contents { inputs: vec![port], ..Contents::default() };
+            let contents = Contents { inputs: vec![port], lines: boundary::output(g, shown.library, &shown.outside, name), ..Contents::default() };
             nodes.push(boxed(shown, Item::Output(name.clone()), name, ty.as_deref().unwrap_or(""), contents, measure));
         }
         let host = shown.library.host().map(|d| d.name.to_string());
@@ -382,12 +387,13 @@ struct Contents {
     inputs: Vec<PortAbout>,
     outputs: Vec<PortAbout>,
     knobs: Vec<Knob>,
-    fields: Vec<FieldAbout>,
+    lines: Vec<boundary::Line>,
+    dropped: bool,
 }
 
 impl Default for Contents {
     fn default() -> Contents {
-        Contents { doc: String::new(), kernel: None, chips: vec![], known: true, inputs: vec![], outputs: vec![], knobs: vec![], fields: vec![] }
+        Contents { doc: String::new(), kernel: None, chips: vec![], known: true, inputs: vec![], outputs: vec![], knobs: vec![], lines: vec![], dropped: false }
     }
 }
 
@@ -396,9 +402,22 @@ pub fn number(v: f64) -> String {
     format!("{v}")
 }
 
+/// What is folded away in a box, counted.
+fn folds(knobs: &[Knob], lines: &[boundary::Line]) -> Option<(usize, &'static str)> {
+    use boundary::{Line, Sets};
+    let count = |is: fn(&Sets) -> bool| lines.iter().filter(|l| matches!(l, Line::Row(r) if is(&r.sets))).count();
+    let of = [
+        (knobs.len(), "knobs"),
+        (count(|s| matches!(s, Sets::Field { .. })), "fields"),
+        (count(|s| matches!(s, Sets::Setting { .. })), "settings"),
+        (count(|s| matches!(s, Sets::Feature { .. })), "features"),
+    ];
+    of.into_iter().find(|o| o.0 > 0)
+}
+
 /// A box with `contents`, sized to them.
 fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Contents, measure: &mut Measure) -> Node {
-    let Contents { doc, kernel, chips, known, inputs, outputs, mut knobs, fields } = contents;
+    let Contents { doc, kernel, chips, known, inputs, outputs, mut knobs, mut lines, dropped } = contents;
     let rebuilding = matches!(&item, Item::Node(id) if shown.rebuilding.contains(id));
     let folded = shown.layout.folded.contains(&item);
     let mut reasons = shown.at(&item);
@@ -411,6 +430,7 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
             let (of_it, others): (Vec<_>, Vec<_>) = reasons.into_iter().partition(|r| r.contains("knob") && r.contains(&mine));
             (k.refused, reasons) = (of_it, others);
         }
+        reasons = boundary::place(&mut lines, reasons);
     }
     let mut wide = |text: &str, size: f32| measure(text, size, f32::INFINITY)[0];
     let chip_room: f32 = kernel.iter().chain(chips.iter().map(|c| &c.1)).map(|c| wide(c, CHIP) + 13.0).sum();
@@ -426,8 +446,12 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         for k in &knobs {
             width = width.max(MARK + VALUE + 7.0 + wide(&k.name, BODY));
         }
-        for f in &fields {
-            width = width.max(wide(&f.name, BODY) + 14.0 + wide(&number(f.value), BODY));
+        for l in &lines {
+            width = width.max(match l {
+                boundary::Line::Row(r) => (if r.by.is_some() { MARKED } else { MARK }) + VALUE + 7.0 + wide(&r.name, BODY),
+                boundary::Line::Said(t) => MARK + wide(t, BODY).min(FAULT),
+                boundary::Line::Pick { text, .. } | boundary::Line::Act { text, .. } => MARK + wide(text, BODY).min(FAULT) + 18.0,
+            });
         }
     }
     let faults = faulty || !failures.is_empty();
@@ -451,8 +475,7 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         y += ROW * inputs.len().max(outputs.len()) as f32;
     }
     let mut fold = None;
-    if !knobs.is_empty() || !fields.is_empty() {
-        let (n, what) = if knobs.is_empty() { (fields.len(), "fields") } else { (knobs.len(), "knobs") };
+    if let Some((n, what)) = folds(&knobs, &lines) {
         fold = Some((y, format!("{n} {}", if n == 1 { what.trim_end_matches('s') } else { what })));
         y += ROW;
     }
@@ -467,9 +490,14 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
                 y += measure(r, BODY, room - MARK)[1] + 3.0;
             }
         }
-        for f in fields {
-            rows.push((f, y));
-            y += FIELD;
+        for l in lines {
+            let high = match &l {
+                boundary::Line::Row(r) => KNOB + r.refused.iter().map(|r| measure(r, BODY, room - MARK)[1] + 3.0).sum::<f32>(),
+                boundary::Line::Said(t) => measure(t, BODY, room - MARK)[1] + 3.0,
+                _ => ROW + 1.0,
+            };
+            rows.push((l, y));
+            y += high;
         }
     }
     let size = [width, (y + 5.0).ceil()];
@@ -490,7 +518,8 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         fold,
         folded,
         knobs,
-        fields: rows,
+        lines: rows,
+        dropped,
         at: [0.0; 2],
         size,
     }

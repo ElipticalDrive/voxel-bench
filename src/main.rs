@@ -5,7 +5,7 @@ mod window;
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use mr_core::{
-    Builds, Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Options, Program, Renderer, Worker, compile::Output, kept_limit,
+    Builds, Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Options, Program, Renderer, Unmade, Worker, compile::Output, kept_limit,
     remove_kept,
     worker,
 };
@@ -169,7 +169,7 @@ fn reference(graph: &str) -> String {
     let named = |prefix: &str, f: &dyn Fn(&str) -> Option<String>| args.iter().find_map(|a| a.strip_prefix(prefix).and_then(f));
     named("--reference-for=", &|rest| rest.rsplit_once('=').filter(|(g, _)| *g == graph).map(|(_, p)| p.to_string()))
         .or_else(|| named("--reference=", &|p| Some(p.to_string())))
-        .unwrap_or("graphs/reference.graph".into())
+        .unwrap_or(mr_parts::pipeline::REFERENCE.into())
 }
 
 /// Whether `--process` was given.
@@ -332,11 +332,11 @@ fn read(path: &str) -> Result<String, String> {
 }
 
 fn compile(path: &str) -> Result<(Graph, Program), String> {
-    compile_text(path, &read(path)?)
+    compile_text(path, &read(path)?).map_err(|u| u.text)
 }
 
 /// The graph `text` (read from `path`) compiled with the options and knobs given.
-fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), String> {
+fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), Unmade> {
     let graph = Graph::parse(text).map_err(|e| format!("{path}: {e}"))?;
     let program = Program::compile_with(
         &graph,
@@ -354,13 +354,8 @@ fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), String> {
         },
     )
     .map_err(|errs| {
-        format!(
-            "{path} is invalid:\n{}",
-            errs.iter()
-                .map(|e| format!("  {e}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
+        let lines: Vec<String> = errs.iter().map(|e| format!("  {e}")).collect();
+        Unmade::new(format!("{path} is invalid:\n{}", lines.join("\n")), errs)
     })?;
     let mut program = program;
     let inputs: Vec<String> = program.inputs().into_iter().map(|(name, _)| name).collect();

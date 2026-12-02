@@ -601,7 +601,7 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 }
 
 /// How a graph is compiled.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Apply the fusion rules (on by default). Off, every function runs with its outputs
     /// stored, whatever the graph's edges ask: the dynamic form fused builds are checked
@@ -769,6 +769,78 @@ impl Default for Options {
             for_machine: true,
             gates_async: false,
         }
+    }
+}
+
+const OFF_ON: &[crate::Mode] = &[crate::Mode { value: 0.0, name: "off" }, crate::Mode { value: 1.0, name: "on" }];
+
+impl Options {
+    /// Each option as a knob, for who shows and sets them by name ([`Options::get`],
+    /// [`Options::with`]).
+    pub const KNOBS: &'static [crate::KnobDecl] = &[
+        crate::KnobDecl {
+            name: "fuse",
+            default: 1.0,
+            doc: "apply the fusion rules; off, every function runs with its outputs stored, whatever the graph's edges ask",
+            modes: OFF_ON,
+        },
+        crate::KnobDecl {
+            name: "builds",
+            default: 0.0,
+            doc: "when fused code is built: in the background (the dynamic form runs until it is ready), or before the first frame",
+            modes: &[crate::Mode { value: 0.0, name: "background" }, crate::Mode { value: 1.0, name: "wait" }],
+        },
+        crate::KnobDecl {
+            name: "swap_checks",
+            default: 1.0,
+            doc: "on how many frames built code is run beside the dynamic form it replaces and their outputs compared; 0: none",
+            modes: &[],
+        },
+        crate::KnobDecl {
+            name: "for_machine",
+            default: 1.0,
+            doc: "build for this machine, with its own instruction set; off, for any of its architecture",
+            modes: OFF_ON,
+        },
+        crate::KnobDecl {
+            name: "gates_async",
+            default: 0.0,
+            doc: "make every gated edge in the frame asynchronous where its input takes asynchronous edges",
+            modes: OFF_ON,
+        },
+    ];
+
+    /// The option named `name` ([`Options::KNOBS`]).
+    pub fn get(&self, name: &str) -> Option<f64> {
+        Some(match name {
+            "fuse" => self.fuse as u8 as f64,
+            "builds" => (self.builds == Builds::Wait) as u8 as f64,
+            "swap_checks" => self.swap_checks as f64,
+            "for_machine" => self.for_machine as u8 as f64,
+            "gates_async" => self.gates_async as u8 as f64,
+            _ => return None,
+        })
+    }
+
+    /// With the option named `name` set to `value`, or why it cannot be.
+    pub fn with(self, name: &str, value: f64) -> Result<Options, String> {
+        let names = || Options::KNOBS.iter().map(|k| k.name).collect::<Vec<_>>().join(", ");
+        let decl = Options::KNOBS.iter().find(|k| k.name == name).ok_or_else(|| format!("no option `{name}` (there are: {})", names()))?;
+        let one = |m: &crate::Mode| format!("{} ({})", m.value, m.name);
+        if !decl.modes.is_empty() && !decl.modes.iter().any(|m| m.value == value) {
+            return Err(format!("option `{name}` is {}, not {value}", decl.modes.iter().map(one).collect::<Vec<_>>().join(" or ")));
+        }
+        let on = value == 1.0;
+        let mut to = self;
+        match name {
+            "fuse" => to.fuse = on,
+            "builds" => to.builds = if on { Builds::Wait } else { Builds::Background },
+            "for_machine" => to.for_machine = on,
+            "gates_async" => to.gates_async = on,
+            _ if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) => to.swap_checks = value as u32,
+            _ => return Err(format!("option `{name}` is a whole number from 0, not {value}")),
+        }
+        Ok(to)
     }
 }
 

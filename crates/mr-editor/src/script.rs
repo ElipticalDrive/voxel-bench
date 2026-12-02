@@ -58,6 +58,9 @@
 //! ask new-kernel k
 //! ask file filter some
 //! ask file-beside
+//! ask world i
+//! ask goes o
+//! ask reference filter some
 //! choose some_component
 //! menu background 0 0
 //! menu node n
@@ -120,6 +123,25 @@
 //! rename-output o p
 //! output-from o n.out
 //! output-knob o some_feature 0
+//! lock i x
+//! lock i x 3.5
+//! drive i x
+//! world i some_world
+//! setting some_world size 64
+//! setting some_world size -
+//! goes o view
+//! goes o file target/some.ppm
+//! goes o nowhere
+//! write o on
+//! write-one o
+//! isolate process
+//! isolate thread
+//! option fuse 0
+//! option fuse -
+//! check off
+//! check now
+//! reference graphs/some.graph
+//! reference -
 //! describe The first line.\nThe second.
 //! insert node n = some_component\nnode m = some_component
 //! replace # A graph.\ninput i : SomeType\nnode n = some_component
@@ -152,12 +174,21 @@
 //! node at a place, bound by a wire from an output or into an input; of another component of a
 //! node; of a new input node's type or one's there; of what a new output node or one there
 //! shows; of a node's kernel, API or devices; of a kernel's devices, or the first of a new
-//! kernel; of a graph file. `choose` picks one of its entries by its key (its name; `-`: none
+//! kernel; of a graph file; of the world feeding an input; of where an output goes; of the reference
+//! graph. `choose` picks one of its entries by its key (its name; `-`: none
 //! stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes either. `connect` binds
 //! as a wire dropped on an input does (what is bound there gives way); `rewire` takes an edge
 //! to other ends likewise; `drag` holds a wire at a place of the canvas (a new one, an edge's
 //! end, what an output node shows), `drag -` lets it go with nothing done. `copy`, `paste` and
 //! `duplicate` are of what is selected; `insert` adds a graph's text to what is there.
+//!
+//! `lock` makes a field of an input node the value typed (the one it has, or the one given), kept
+//! in the graph's text, `drive` what drives it again (the pose flown, the size of the view);
+//! `world` says which world feeds an input, `setting` sets one of a world's settings. `goes` says
+//! where an output goes, `write` whether its file is written every frame, `write-one` writes the
+//! frame shown. `isolate` and `option` say how the graph is run and compiled, `check` whether the
+//! first frame after each compile is compared with the reference renderer's (`check now`: the
+//! frame shown), `reference` what that is (`-`: the default).
 //!
 //! `wait N` waits N of the window's frames; `wait compiled` until every open graph gave a frame
 //! of its newest program, does not compile or failed; `wait SECONDS s` that long. `window W H`

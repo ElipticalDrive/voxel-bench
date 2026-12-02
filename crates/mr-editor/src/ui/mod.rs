@@ -9,6 +9,7 @@ mod dock;
 mod inspector;
 pub mod keys;
 pub mod knobs;
+mod lines;
 mod log;
 mod menu;
 pub mod panes;

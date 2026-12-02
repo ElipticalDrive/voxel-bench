@@ -4,6 +4,7 @@
 use mr_core::graph::{End, INPUT_PORT};
 
 use crate::{
+    boundary::Change,
     choose::Choice,
     doc::{Edit, EdgeId, Item, Timing},
     docks::{Place, Side},
@@ -87,6 +88,12 @@ pub enum Command {
     Discard(Which),
     Select(Which),
     Restart(Which),
+    /// A change of how a graph is fed, run and checked, and where its outputs go.
+    Around(Which, Change),
+    /// Writes an output of the frame shown to its file.
+    WriteOne(Which, String),
+    /// Checks the frame shown against the reference renderer.
+    CheckNow(Which),
     /// No frames are asked for, or they are again.
     Pause(bool),
     /// The worlds' values are held, or go on.
@@ -192,14 +199,14 @@ fn edge(from: &str, to: &str) -> Result<EdgeId, String> {
 }
 
 /// A number, or `-`: none.
-fn number(word: &str) -> Result<Option<f64>, String> {
+pub fn number(word: &str) -> Result<Option<f64>, String> {
     match word {
         "-" => Ok(None),
         _ => word.parse().map(Some).map_err(|_| format!("`{word}` is not a number")),
     }
 }
 
-fn given(word: &str) -> Result<f64, String> {
+pub fn given(word: &str) -> Result<f64, String> {
     number(word)?.ok_or("a number is needed".into())
 }
 
@@ -217,7 +224,7 @@ fn names(word: &str) -> Vec<String> {
     name(word).map_or(vec![], |w| w.split(',').map(str::to_string).collect())
 }
 
-fn on_off(word: &str) -> Result<bool, String> {
+pub fn on_off(word: &str) -> Result<bool, String> {
     match word {
         "on" => Ok(true),
         "off" => Ok(false),
@@ -364,6 +371,9 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
         ["new-kernel", n] => Choice::NewKernel { name: s(n) },
         ["file"] => Choice::File { beside: false },
         ["file-beside"] => Choice::File { beside: true },
+        ["world", n] => Choice::World { input: s(n) },
+        ["goes", n] => Choice::Goes { output: s(n) },
+        ["reference"] => Choice::Reference,
         w => return Err(format!("nothing to choose: `{}`", w.join(" "))),
     };
     let at = match choice {
@@ -393,6 +403,9 @@ impl Command {
         if let Some(e) = edit(&words, rest)? {
             return Ok(Command::Edit(Which::Shown, e));
         }
+        if let Some(c) = Change::parse(&words, rest)? {
+            return Ok(Command::Around(Which::Shown, c));
+        }
         Ok(match words.as_slice() {
             ["undo"] => Command::Undo,
             ["redo"] => Command::Redo,
@@ -405,6 +418,8 @@ impl Command {
             ["discard"] => Command::Discard(Which::Shown),
             ["select", _, ..] => Command::Select(Which::Named(rest.into())),
             ["restart"] => Command::Restart(Which::Shown),
+            ["write-one", o] => Command::WriteOne(Which::Shown, o.to_string()),
+            ["check", "now"] => Command::CheckNow(Which::Shown),
             ["pause"] => Command::Pause(true),
             ["run"] => Command::Pause(false),
             ["hold", w] => Command::Hold(on_off(w)?),

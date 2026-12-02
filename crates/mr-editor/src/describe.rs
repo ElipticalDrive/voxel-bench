@@ -1,13 +1,21 @@
 //! What the library declares, as the editor needs it: from declarations only.
-use std::{any::TypeId, collections::HashMap};
+use std::{
+    any::TypeId,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 
 use mr_core::{
-    Component, Graph, KnobDecl, Library, Meaning, Need, Number, Port,
+    Component, Feature, Graph, KnobDecl, Library, Meaning, Need, Number, Port,
     graph::{EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
 };
 
-use crate::doc::{EdgeId, Item, Timing};
+use mr_parts::{Dimensions, Viewpoint};
+
+use crate::{
+    boundary::By,
+    doc::{EdgeId, Item, Timing},
+};
 
 /// The declared default of knob `knob` of `component`; `None`: it declares none of that name.
 pub fn knob_default(lib: &Library, component: &str, knob: &str) -> Option<f64> {
@@ -73,8 +81,19 @@ pub struct NodeAbout {
 pub struct FieldAbout {
     pub name: String,
     pub value: f64,
-    /// Whether the graph's text gives it.
-    pub given: bool,
+    /// Its value in the type's empty value; `None`: the type has no such field.
+    pub default: Option<f64>,
+}
+
+/// A world the program may feed input nodes with.
+#[derive(Clone)]
+pub struct WorldAbout {
+    pub name: &'static str,
+    pub doc: &'static str,
+    /// Its settings: name, default, what it is.
+    pub settings: &'static [(&'static str, f64, &'static str)],
+    /// The types it feeds.
+    types: Vec<TypeId>,
 }
 
 /// Where a reason or a failure belongs.
@@ -92,6 +111,12 @@ pub struct Described {
     types: Vec<(String, Port)>,
     pub apis: Vec<&'static str>,
     pub devices: Vec<Device>,
+    pub worlds: Vec<WorldAbout>,
+    pub features: BTreeMap<&'static str, Feature>,
+    viewpoints: Vec<Viewpoint>,
+    dimensions: Vec<Dimensions>,
+    /// The types an observer shows, by name.
+    shown: HashSet<String>,
 }
 
 /// The device slots some API of `lib` reaches here, the default kernel's the first that is a host.
@@ -162,7 +187,19 @@ impl Described {
                 apis,
             }
         };
-        Described { components: lib.components.iter().map(|(n, make)| (*n, about(make()))).collect(), types, apis: lib.apis.iter().map(|a| a.0).collect(), devices: devices(lib) }
+        let world = |(name, w): (_, mr_parts::World)| WorldAbout { name, doc: w.doc, settings: w.settings, types: w.feeds.iter().map(|f| f.0).collect() };
+        let observers = mr_parts::observers();
+        Described {
+            components: lib.components.iter().map(|(n, make)| (*n, about(make()))).collect(),
+            shown: types.iter().filter(|(_, p)| observers.iter().any(|o| o.ty == p.ty)).map(|t| t.0.clone()).collect(),
+            types,
+            apis: lib.apis.iter().map(|a| a.0).collect(),
+            devices: devices(lib),
+            worlds: mr_parts::worlds().into_iter().map(world).collect(),
+            features: mr_core::features::declared(lib),
+            viewpoints: mr_parts::viewpoints(),
+            dimensions: mr_parts::dimensions(),
+        }
     }
 
     /// Every component, by name.
@@ -176,6 +213,42 @@ impl Described {
     pub fn stored_types(&self) -> Vec<(&str, Vec<&'static str>)> {
         let fields = |p: &Port| p.stored.map_or(vec![], |s| s.fields.iter().map(|f| f.name).collect());
         self.types.iter().map(|(n, p)| (n.as_str(), fields(p))).collect()
+    }
+
+    /// The stored type named `ty`.
+    fn stored_type(&self, ty: &str) -> Option<TypeId> {
+        self.types.iter().find(|t| t.0 == ty).map(|t| t.1.ty)
+    }
+
+    /// Whether an observer shows values of type `ty`.
+    pub fn shows(&self, ty: &str) -> bool {
+        self.shown.contains(ty)
+    }
+
+    /// The worlds feeding inputs of type `ty`.
+    pub fn feeding(&self, ty: &str) -> Vec<&WorldAbout> {
+        let Some(ty) = self.stored_type(ty) else { return vec![] };
+        self.worlds.iter().filter(|w| w.types.contains(&ty)).collect()
+    }
+
+    /// The viewpoint steering values of type `ty`.
+    pub fn viewpoint(&self, ty: &str) -> Option<&Viewpoint> {
+        let ty = self.stored_type(ty)?;
+        self.viewpoints.iter().find(|v| v.ty == ty)
+    }
+
+    /// How values of type `ty` are given a width and height.
+    pub fn dimensions(&self, ty: &str) -> Option<&Dimensions> {
+        let ty = self.stored_type(ty)?;
+        self.dimensions.iter().find(|d| d.ty == ty)
+    }
+
+    /// What drives field `field` of an input of type `ty` unless it is typed, if anything does.
+    pub fn driver(&self, ty: &str, field: &str) -> Option<By> {
+        if self.viewpoint(ty).is_some_and(|v| v.fields.contains(&field)) {
+            return Some(By::Flown);
+        }
+        self.dimensions(ty).filter(|d| d.fields.contains(&field)).map(|_| By::View)
     }
 
     /// The device the default kernel lives on.
@@ -253,13 +326,12 @@ impl Described {
                     Number::U32 => word as f64,
                     Number::I32 => word as i32 as f64,
                 };
-                let set = given(f.name);
-                out.push(FieldAbout { name: f.name.into(), value: set.unwrap_or(empty), given: set.is_some() });
+                out.push(FieldAbout { name: f.name.into(), value: given(f.name).unwrap_or(empty), default: Some(empty) });
             }
         }
         for (name, value) in &i.fields {
             if !out.iter().any(|f| f.name == *name) {
-                out.push(FieldAbout { name: name.clone(), value: *value, given: true });
+                out.push(FieldAbout { name: name.clone(), value: *value, default: None });
             }
         }
         out

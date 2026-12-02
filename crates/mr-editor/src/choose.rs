@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use mr_core::{Graph, graph::{End, NodeSpec}};
 
+use mr_parts::sink::Sink;
+
 use crate::{
+    boundary::{self, Around, Change},
     command::{Command, Which},
     describe::{About, Described, PortAbout},
     doc::{Content, EdgeId, Edit, Item},
@@ -34,6 +37,12 @@ pub enum Choice {
     NewKernel { name: String },
     /// A graph file to open; `beside`: another time even if it is open.
     File { beside: bool },
+    /// The world feeding an input.
+    World { input: String },
+    /// Where an output goes.
+    Goes { output: String },
+    /// The graph file frames are checked against.
+    Reference,
 }
 
 impl Choice {
@@ -68,6 +77,7 @@ pub struct Offer<'a> {
     pub library: &'a Described,
     pub graph: &'a Graph,
     pub recent: &'a [PathBuf],
+    pub around: &'a Around,
     /// What is typed in the picker (a file may be named by its path).
     pub typed: &'a str,
 }
@@ -143,6 +153,20 @@ fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
     let end = |name: &String| End { node: name.clone(), port: mr_core::graph::INPUT_PORT.into() };
     let inputs = o.graph.inputs.iter().map(|i| entry(end(&i.name), &i.name, &i.ty)).collect();
     out.push(Group { name: "inputs".into(), doc: "the values given to the graph".into(), entries: inputs });
+    out
+}
+
+/// The graph files: the one typed, those opened last, those shipped.
+fn files(o: &Offer) -> Vec<Group> {
+    let mut out = vec![];
+    let typed = Path::new(o.typed.trim());
+    let shipped = shipped();
+    if typed.is_file() && !o.recent.iter().chain(&shipped).any(|p| p == typed) {
+        out.push(Group { name: "the file typed".into(), entries: vec![file(typed)], ..Group::default() });
+    }
+    out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p)).collect() });
+    let rest = shipped.iter().filter(|p| !o.recent.contains(p));
+    out.push(Group { name: "graphs/".into(), doc: "the graphs shipped".into(), entries: rest.map(|p| file(p)).collect() });
     out
 }
 
@@ -252,15 +276,43 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
         }
         Choice::File { .. } => {
             let mut out = one("", "", vec![plain(NEW, NEW.into(), "an empty graph".into())]);
-            let typed = Path::new(o.typed.trim());
-            let shipped = shipped();
-            if typed.is_file() && !o.recent.iter().chain(&shipped).any(|p| p == typed) {
-                out.push(Group { name: "the file typed".into(), entries: vec![file(typed)], ..Group::default() });
-            }
-            out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p)).collect() });
-            let rest = shipped.iter().filter(|p| !o.recent.contains(p));
-            out.push(Group { name: "graphs/".into(), doc: "the graphs shipped".into(), entries: rest.map(|p| file(p)).collect() });
+            out.extend(files(o));
             out
+        }
+        Choice::Reference => {
+            let now = o.around.reference();
+            let default = Entry { now: o.around.reference.is_none(), ..plain(NONE, "the default".into(), mr_parts::pipeline::REFERENCE.into()) };
+            let mut out = one("", "", vec![default]);
+            out.extend(files(o));
+            out.iter_mut().skip(1).flat_map(|g| &mut g.entries).for_each(|e| e.now = e.key == now && o.around.reference.is_some());
+            out
+        }
+        Choice::World { input } => {
+            let Some(i) = o.graph.inputs.iter().find(|i| i.name == *input) else { return vec![] };
+            let now = o.around.world(o.library, i).map(|w| w.name);
+            let entry = |w: &&crate::describe::WorldAbout| Entry { now: now == Some(w.name), ..plain(w.name, w.name.into(), w.doc.into()) };
+            one("worlds", "what the program feeds inputs of this type with", o.library.feeding(&i.ty).iter().map(entry).collect())
+        }
+        Choice::Goes { output } => {
+            let Some((_, end)) = o.graph.outputs.iter().find(|p| p.0 == *output) else { return vec![] };
+            let ty = o.library.carried(o.graph, end, true);
+            let shown = ty.as_ref().is_some_and(|ty| o.library.shows(ty));
+            let now = o.around.goes(output, shown);
+            let entry = |to: Sink, doc: &str| Entry { now: to == now, ..plain(&boundary::sink(&to), boundary::sink(&to), doc.into()) };
+            let no = (!shown).then(|| format!("no observer shows {}", ty.unwrap_or("it".into())));
+            let view = Entry { no, ..entry(Sink::Window, "a tile of the view") };
+            let typed = o.typed.trim().trim_start_matches("file ").trim();
+            let mut paths: Vec<PathBuf> = vec![];
+            for p in [now.clone(), Sink::File(typed.into()), Sink::File(boundary::file_of(output, shown))] {
+                match p {
+                    Sink::File(p) if p != Path::new("") && !paths.contains(&p) => paths.push(p),
+                    _ => {}
+                }
+            }
+            let doc = "a .ppm path: its picture; any other: its words. Another path is typed above";
+            let files = paths.into_iter().map(|p| entry(Sink::File(p), doc));
+            let all = std::iter::once(view).chain(files).chain([entry(Sink::Nowhere, "dropped")]).collect();
+            one("", "", all)
         }
     };
     let part = |fitting: bool| {
@@ -296,6 +348,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
     }
     let name = (key != NONE).then(|| key.to_string());
     let edit = |e| Command::Edit(Which::Shown, e);
+    let around = |c| Command::Around(Which::Shown, c);
     let placed = |item: Item, at: [f32; 2], e| vec![edit(e), Command::Move { item: item.clone(), to: at }, Command::Pick { items: vec![item], add: false }];
     let end = || {
         let (node, port) = key.split_once('.').unwrap_or((key, mr_core::graph::INPUT_PORT));
@@ -354,6 +407,9 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         Choice::NewKernel { name } => vec![edit(Edit::AddKernel { name: name.clone(), devices: vec![key.into()] })],
         Choice::File { .. } if key == NEW => vec![Command::New],
         Choice::File { beside } => vec![Command::Open { path: key.into(), beside: *beside }],
+        Choice::World { input } => vec![around(Change::World { input: input.clone(), world: key.into() })],
+        Choice::Goes { output } => vec![around(Change::Goes { output: output.clone(), to: boundary::parse_sink(key)? })],
+        Choice::Reference => vec![around(Change::Reference(name))],
     };
     Ok(Picked { commands, said })
 }

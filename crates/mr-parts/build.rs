@@ -63,7 +63,7 @@ fn main() {
                 )
                 .unwrap();
                 if dir == "worlds" {
-                    writeln!(worlds, "    all.push(worlds::{name}::world());").unwrap();
+                    writeln!(worlds, "    all.push(({name:?}, worlds::{name}::world()));").unwrap();
                     continue;
                 }
                 writeln!(
@@ -100,7 +100,7 @@ fn main() {
     .unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to give its values as a width and height.\npub fn dimensions() -> Vec<Dimensions> {{\n    let mut all = vec![];\n{dimensions}    all\n}}").unwrap();
-    writeln!(code, "/// Every world the program may feed input nodes with.\n#[allow(clippy::vec_init_then_push)]\npub fn worlds() -> Vec<World> {{\n    let mut all = vec![];\n{worlds}    all\n}}").unwrap();
+    writeln!(code, "/// Every world the program may feed input nodes with, by name.\n#[allow(clippy::vec_init_then_push)]\npub fn worlds() -> Vec<(&'static str, World)> {{\n    let mut all = vec![];\n{worlds}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to steer its values as a viewpoint.\npub fn viewpoints() -> Vec<Viewpoint> {{\n    let mut all = vec![];\n{viewpoints}    all\n}}").unwrap();
     fs::write(
         Path::new(&env::var("OUT_DIR").unwrap()).join("parts.rs"),

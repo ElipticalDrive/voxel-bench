@@ -2,7 +2,10 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 
 use super::{Ui, colour, keys};
+use mr_parts::sink::Sink;
+
 use crate::{
+    boundary::{Checked, percent},
     command::{Command, Which},
     editor::Editor,
     session::State,
@@ -40,8 +43,13 @@ impl Ui {
         let mut tiles = vec![];
         for o in &editor.graphs {
             let name = o.name(&editor.graphs);
-            let shown: Vec<_> = o.session.outputs().iter().filter(|v| self.shown.shows(&v.ty)).collect();
-            if shown.is_empty() {
+            let outputs = o.session.outputs();
+            let viewed = |name: &str, shows: bool| o.around.goes(name, shows) == Sink::Window;
+            let shown: Vec<_> = outputs.iter().filter(|v| self.shown.shows(&v.ty) && viewed(&v.name, true)).collect();
+            // All goes elsewhere, or is nothing to be shown: nothing but what is wrong is said.
+            let elsewhere = !outputs.is_empty() && outputs.iter().all(|v| o.around.sinks.iter().any(|s| s.0 == v.name && s.1 != Sink::Window));
+            let runs = matches!(o.session.state(), State::Runs { .. } | State::Building | State::Compiling { .. });
+            if shown.is_empty() && !(elsewhere && runs) {
                 tiles.push(Tile { graph: o.id, name: name.clone(), output: None });
             }
             for v in shown {
@@ -58,7 +66,8 @@ impl Ui {
         self.flying = false;
         let tiles = self.tiles(editor);
         if tiles.is_empty() {
-            ui.painter().text(all.center(), Align2::CENTER_CENTER, "No graph is open: 📂 Open", FontId::proportional(18.0), Color32::GRAY);
+            let why = if editor.graphs.is_empty() { "No graph is open: 📂 Open" } else { "No output goes to the view" };
+            ui.painter().text(all.center(), Align2::CENTER_CENTER, why, FontId::proportional(18.0), Color32::GRAY);
             return;
         }
         let visible: Vec<usize> = match editor.view.large {
@@ -77,8 +86,11 @@ impl Ui {
             let ppp = ui.ctx().pixels_per_point();
             let snap = |p: Pos2| (p * ppp).round() / ppp;
             let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
-            // A graph's frames are of the size of its first tile's.
-            if !sized.contains(&tiles[i].graph) {
+            // A graph's frames are of the size of its first tile's; those of a graph whose frames
+            // are not shown stay of the last.
+            let given = editor.graphs.iter().any(|o| o.id == tiles[i].graph && !o.session.outputs().is_empty());
+            let sizes = tiles[i].output.is_some() || !given;
+            if sizes && !sized.contains(&tiles[i].graph) {
                 sized.push(tiles[i].graph);
                 let pixels = (rect.size() * ppp).round();
                 if let Some(o) = editor.graphs.iter_mut().find(|o| o.id == tiles[i].graph) {
@@ -172,9 +184,23 @@ impl Ui {
             said.push((paced, Color32::LIGHT_GRAY));
         }
         let state = session.state();
-        if state != (State::Runs { left_out: vec![] }) {
+        if !matches!(state, State::Runs { .. }) {
             said.push((state.to_string(), colour(&state)));
-        } else if tile.output.is_none() {
+        }
+        if let Some((name, _)) = &tile.output {
+            let features = session.status().and_then(|s| s.features.iter().find(|f| f.output == *name));
+            if let Some(f) = features.filter(|f| !f.left_out.is_empty()) {
+                said.push((format!("left out: {}", f.left_out.join(", ")), super::ORANGE));
+            }
+            match session.checked() {
+                Some(Checked::Done { outputs, .. }) => {
+                    let mine = outputs.iter().find(|o| o.0 == *name);
+                    said.extend(mine.map(|(_, equal, total)| (format!("{} as the reference", percent(*equal, *total)), Color32::WHITE)));
+                }
+                Some(c) => said.push((c.to_string(), Color32::GRAY)),
+                None => {}
+            }
+        } else if matches!(state, State::Runs { .. }) {
             said.push(("gives nothing an observer shows".into(), Color32::GRAY));
         }
         if r.has_focus() {

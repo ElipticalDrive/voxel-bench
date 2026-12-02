@@ -3,8 +3,9 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
 use mr_core::{EdgeHow, graph::End};
 
-use super::{ORANGE, RED, colour, dot, keys, knobs};
+use super::{ORANGE, RED, colour, dot, keys, knobs, lines};
 use crate::{
+    boundary,
     choose::Choice,
     command::{Ask, Asked, Camera, Command, Of, Which},
     describe,
@@ -278,6 +279,7 @@ impl Canvas {
             // Of a graph that does not compile none came out: what runs is another.
             edges: session.status().filter(|_| session.reasons().is_empty()).map_or(&[], |s| &s.edges),
             rebuilding: session.rebuilding(),
+            outside: editor.outside(open),
         };
         let painter = ui.painter().clone();
         let mut measure = |text: &str, size: f32, width: f32| painter.layout(text.into(), FontId::proportional(size), TEXT, width).size().into();
@@ -288,8 +290,8 @@ impl Canvas {
             Some((_, Ask { asked: Asked::Menu(of), at: None, .. })) => Some(of.clone()),
             Some((_, Ask { asked: Asked::Pick(choice), at: None, .. })) => match choice {
                 Choice::Component { id } | Choice::Kernel { id } | Choice::Api { id } | Choice::Devices { id } => Some(Of::Item(Item::Node(id.clone()))),
-                Choice::InputType { name } => Some(Of::Item(Item::Input(name.clone()))),
-                Choice::OutputFrom { name } => Some(Of::Item(Item::Output(name.clone()))),
+                Choice::World { input: name } | Choice::InputType { name } => Some(Of::Item(Item::Input(name.clone()))),
+                Choice::Goes { output: name } | Choice::OutputFrom { name } => Some(Of::Item(Item::Output(name.clone()))),
                 _ => None,
             },
             _ => None,
@@ -680,6 +682,9 @@ impl Canvas {
         } else {
             collapsed(ui, node, r, frame);
         }
+        if node.dropped {
+            painter.rect_filled(r, corners, BACK.gamma_multiply(0.5));
+        }
         for (ports, x, input) in [(&node.inputs, r.min.x, true), (&node.outputs, r.max.x, false)] {
             for p in ports {
                 let target = target(&node.item, &p.about.name, input);
@@ -987,6 +992,8 @@ impl Canvas {
             let rect = Rect::from_min_size(at(PAD - crate::scene::MARK, k.y), Vec2::new(r.width() - (2.0 * PAD - crate::scene::MARK) * z, KNOB * z));
             let row = knobs::Row {
                 mark: "",
+                marked: "",
+                switch: false,
                 value: k.value,
                 default: k.decl.as_ref().map(|d| d.default),
                 name: &k.name,
@@ -994,7 +1001,7 @@ impl Canvas {
                 modes: k.decl.as_ref().map_or(&[], |d| d.modes),
                 refused: &k.refused,
             };
-            let (set, bad) = knobs::at(ui, rect, id.with(("knob", &k.name)), &row, z);
+            let knobs::Did { set, bad, .. } = knobs::at(ui, rect, id.with(("knob", &k.name)), &row, z);
             if let (Some(set), Item::Node(id)) = (set, &node.item) {
                 done.edit(Edit::SetKnob { id: id.clone(), knob: k.name.clone(), value: set.value() });
             }
@@ -1012,10 +1019,35 @@ impl Canvas {
                 painter.galley(at(PAD, k.y + KNOB), g, RED);
             }
         }
-        for (f, y) in &node.fields {
-            let colour = if f.given { knobs::BRIGHT } else { knobs::DIM };
-            painter.text(at(PAD, y + 7.5), Align2::LEFT_CENTER, &f.name, frame.font(BODY), colour);
-            painter.text(at(r.width() / z - PAD, y + 7.5), Align2::RIGHT_CENTER, crate::scene::number(f.value), frame.font(BODY), colour);
+        for (k, (line, y)) in node.lines.iter().enumerate() {
+            let high = match line {
+                boundary::Line::Row(_) => KNOB,
+                _ => node.lines.get(k + 1).map_or(node.size[1], |l| l.1) - y,
+            };
+            let left = PAD - crate::scene::MARK;
+            let rect = Rect::from_min_size(at(left, *y), Vec2::new(r.width() - (left + PAD) * z, high * z));
+            let name = match line {
+                boundary::Line::Row(row) => row.name.clone(),
+                _ => k.to_string(),
+            };
+            let place = frame.world(rect.left_bottom()).into();
+            let did = lines::at(ui, rect, id.with(("line", name)), line, z, Some(place));
+            done.0.extend(did.commands);
+            let mut y = y + KNOB;
+            if let boundary::Line::Row(row) = line {
+                for reason in &row.refused {
+                    let g = painter.layout(reason.clone(), frame.font(BODY), RED, room - crate::scene::MARK * z + 2.0);
+                    let tall = g.size().y / z + 3.0;
+                    painter.galley(at(PAD, y), g, RED);
+                    y += tall;
+                }
+            }
+            if let Some(bad) = did.bad {
+                let g = painter.layout(bad, frame.font(BODY), RED, room);
+                let under = Rect::from_min_size(at(PAD, y), g.size()).expand(2.0);
+                painter.rect_filled(under, 2.0, Color32::BLACK);
+                painter.galley(at(PAD, y), g, RED);
+            }
         }
     }
 }

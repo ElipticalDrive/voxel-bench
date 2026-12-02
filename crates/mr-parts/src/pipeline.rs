@@ -16,6 +16,9 @@ use mr_core::{Failure, Graph, InputValue, Isolated, Options, Program, check::Com
 
 use crate::Fed;
 
+/// The reference renderer's graph, where none is named for a pipeline.
+pub const REFERENCE: &str = "graphs/reference.graph";
+
 /// A pipeline, with its check against the reference renderer when on.
 pub struct Checked {
     pub pipeline: Fed,
@@ -198,6 +201,15 @@ impl Check {
         }
         self.compare_frame(ours);
         Ok(())
+    }
+
+    /// One frame of the reference, compared with nothing: given `given`, a value the pipeline
+    /// was given before the frame compared. Why it failed, if it did.
+    pub fn feed(&mut self, given: Vec<InputValue>) -> Result<(), Failure> {
+        for (name, words) in given {
+            let _ = self.reference.set_input(&name, words);
+        }
+        self.reference.frame().map(drop)
     }
 
     fn compare_frame(&mut self, ours: &[Output]) {

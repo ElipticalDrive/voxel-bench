@@ -21,6 +21,7 @@ use std::{
 use mr_parts::flown::Pose;
 
 use crate::{
+    boundary::{Around, Change},
     command,
     doc::{Item, Layout},
     docks::Docks,
@@ -104,6 +105,8 @@ pub struct Was {
     /// It was the one shown.
     pub shown: bool,
     pub layout: Layout,
+    /// How it was fed, run and checked, and where its outputs went.
+    pub around: Around,
     /// Its text where that is not its file's.
     pub text: Option<String>,
 }
@@ -111,7 +114,7 @@ pub struct Was {
 impl Was {
     fn of(o: &Open, shown: bool) -> Was {
         let path = o.doc.path.as_ref().map(|p| std::path::absolute(p).unwrap_or(p.clone()));
-        Was { path, shown, layout: o.doc.layout.clone(), text: o.doc.dirty().then(|| o.doc.text()) }
+        Was { path, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.text()) }
     }
 
     /// Its lines, without its text.
@@ -135,6 +138,7 @@ impl Was {
         for i in &self.layout.folded {
             out += &format!("folded {}\n", item(i));
         }
+        self.around.lines().iter().for_each(|l| out += &format!("{l}\n"));
         out
     }
 
@@ -145,7 +149,11 @@ impl Was {
             ["shown"] => self.shown = true,
             ["at", i @ .., x, y] => self.layout.place(command::item(i)?, command::place(x, y)?),
             ["folded", i @ ..] => self.layout.fold(command::item(i)?, true),
-            _ => return Err(format!("`{line}` says nothing of a graph")),
+            _ => {
+                let rest = line.split_once(char::is_whitespace).map_or("", |(_, r)| r.trim());
+                let change = Change::parse(&words, rest)?.ok_or(format!("`{line}` says nothing of a graph"))?;
+                self.around.take(&change);
+            }
         }
         Ok(())
     }
@@ -330,7 +338,7 @@ impl Store {
         } else {
             let was = |p: &String| {
                 let known = graphs.iter().find(|w| w.path.as_ref().is_some_and(|q| same_file(q, Path::new(p))));
-                Was { path: Some(p.into()), layout: known.map_or(Layout::default(), |w| w.layout.clone()), ..Was::default() }
+                Was { path: Some(p.into()), shown: false, text: None, ..known.cloned().unwrap_or_default() }
             };
             graphs = paths.iter().map(was).collect();
         }
@@ -420,12 +428,13 @@ impl Store {
             if !o.doc.dirty() {
                 continue;
             }
-            let arrangement = |was: &Was| was.layout == o.doc.layout && was.shown == (Some(o.id) == shown);
+            let now = Was::of(o, Some(o.id) == shown);
+            let arrangement = |was: &Was| was.layout == now.layout && was.around == now.around && was.shown == (Some(o.id) == shown);
             let same = self.drafted.get(&o.id).is_some_and(|(version, was)| *version == o.doc.version() && (!arranged || arrangement(was)));
             if same {
                 continue;
             }
-            let was = Was::of(o, Some(o.id) == shown);
+            let was = now;
             let done = self.draft_file(o.id).and_then(|f| write(&f, &was.draft()));
             match done {
                 Ok(()) => drop(self.drafted.insert(o.id, (o.doc.version(), was))),

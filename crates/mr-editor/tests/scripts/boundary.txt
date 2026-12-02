@@ -1,0 +1,51 @@
+# The boundary: an input's driven and typed fields, a world's settings, an output's features and
+# file, the graph's own page, a check's result in the tile.
+window 1700 1000
+open graphs/spine-gpu.graph
+wait compiled
+lock view fov 70
+lock view y
+add-input spare Field<Hit>
+goes image file target/editor/i-image.ppm
+wait compiled
+wait 1 s
+write-one image
+zoom 1.6 input view
+pick input view
+wait 0.5 s
+shot target/editor/i-input.png
+zoom 1.6 input world
+pick input world
+wait 0.5 s
+shot target/editor/i-world.png
+zoom 1.6 input spare
+pick input spare
+wait 0.5 s
+shot target/editor/i-spare.png
+output-knob image lighting 0
+wait compiled
+wait 1 s
+zoom 1.6 output image
+pick output image
+ask goes image
+wait 0.5 s
+shot target/editor/i-output.png
+dismiss
+goes image view
+knob prim tmax 40
+option swap_checks 2
+wait compiled
+pick -
+fit
+split 0.45
+wait 12 s
+check now
+wait 6 s
+shot target/editor/i-page.png
+undo
+output-knob image lighting -
+isolate process
+wait compiled
+wait 6 s
+shot target/editor/i-process.png
+quit

@@ -20,8 +20,8 @@ struct Fed1 {
 
 /// The worlds fed to a program's input nodes, each with its settings.
 pub struct Feeder {
-    /// The worlds feeding some input, with their settings' values.
-    worlds: Vec<(World, Vec<f64>)>,
+    /// The worlds feeding some input, by name, with their settings' values.
+    worlds: Vec<(&'static str, World, Vec<f64>)>,
     fed: Vec<Fed1>,
 }
 
@@ -29,18 +29,27 @@ impl Feeder {
     /// For each of `inputs` (name, type as [`mr_core::input::type_name`] names it) whose type a
     /// world feeds, the first such world, at its default settings.
     pub fn new(inputs: &[(String, String)]) -> Feeder {
+        Feeder::choosing(inputs, &[])
+    }
+
+    /// [`Feeder::new`], an input `chosen` names (input, world) being fed by that world where it
+    /// feeds the input's type.
+    pub fn choosing(inputs: &[(String, String)], chosen: &[(String, String)]) -> Feeder {
         let lib = crate::library();
         let all = crate::worlds();
         // The worlds used, by their place in `all`.
         let (mut used, mut worlds, mut fed) = (vec![], vec![], vec![]);
         for (name, ty) in inputs {
             let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
-            let Some((w, new)) = all.iter().enumerate().find_map(|(w, world)| world.feeds.iter().find(|f| f.0 == port.ty).map(|f| (w, f.1))) else {
+            let feeding = || all.iter().enumerate().filter_map(|(w, (_, world))| world.feeds.iter().find(|f| f.0 == port.ty).map(|f| (w, f.1)));
+            let named = chosen.iter().find(|c| c.0 == *name).map(|c| c.1.as_str());
+            let Some((w, new)) = feeding().find(|f| Some(all[f.0].0) == named).or_else(|| feeding().next()) else {
                 continue;
             };
             let world = used.iter().position(|&u| u == w).unwrap_or_else(|| {
                 used.push(w);
-                worlds.push((all[w].clone(), all[w].settings.iter().map(|s| s.1).collect()));
+                let (name, world) = &all[w];
+                worlds.push((*name, world.clone(), world.settings.iter().map(|s| s.1).collect()));
                 worlds.len() - 1
             });
             fed.push(Fed1 { input: name.clone(), world, new, feed: None });
@@ -58,9 +67,14 @@ impl Feeder {
         self.fed.iter().any(|f| f.input == input)
     }
 
+    /// The world feeding input `input`.
+    pub fn world(&self, input: &str) -> Option<&'static str> {
+        self.fed.iter().find(|f| f.input == input).map(|f| self.worlds[f.world].0)
+    }
+
     /// The settings of the world feeding input `input`: name, default, what it is.
     pub fn settings(&self, input: &str) -> &'static [(&'static str, f64, &'static str)] {
-        self.fed.iter().find(|f| f.input == input).map_or(&[], |f| self.worlds[f.world].0.settings)
+        self.fed.iter().find(|f| f.input == input).map_or(&[], |f| self.worlds[f.world].1.settings)
     }
 
     /// Sets `setting` of the world feeding input `input` to `value`; every input it feeds starts
@@ -68,7 +82,7 @@ impl Feeder {
     /// input fed by none or a setting it has not.
     pub fn set(&mut self, input: &str, setting: &str, value: f64) -> Result<(), String> {
         let w = self.fed.iter().find(|f| f.input == input).ok_or(format!("no input node `{input}` fed by a world"))?.world;
-        let (world, values) = &mut self.worlds[w];
+        let (_, world, values) = &mut self.worlds[w];
         let Some(i) = world.settings.iter().position(|s| s.0 == setting) else {
             let names: Vec<&str> = world.settings.iter().map(|s| s.0).collect();
             return Err(format!("the world feeding `{input}` has no setting `{setting}` (it has: {})", names.join(", ")));
@@ -89,7 +103,7 @@ impl Feeder {
         self.fed
             .iter_mut()
             .map(|f| {
-                let feed = f.feed.get_or_insert_with(|| (f.new)(&worlds[f.world].1));
+                let feed = f.feed.get_or_insert_with(|| (f.new)(&worlds[f.world].2));
                 (f.input.clone(), feed())
             })
             .collect()

@@ -3,15 +3,20 @@ use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sens
 use mr_core::Mode;
 
 use super::{RED, keys};
-use crate::scene::{BODY, KNOB, MARK, VALUE, number};
+use crate::{
+    boundary,
+    scene::{BODY, KNOB, MARK, MARKED, VALUE, number},
+};
 
 pub const BRIGHT: Color32 = Color32::from_gray(235);
 pub const DIM: Color32 = Color32::from_gray(140);
 
 /// A value to list.
 pub struct Row<'a> {
-    /// Who sets it, where that differs.
+    /// Who sets it, where that differs, and in words; whether a click on it changes that.
     pub mark: &'a str,
+    pub marked: &'a str,
+    pub switch: bool,
     pub value: f64,
     /// `None`: none is declared.
     pub default: Option<f64>,
@@ -20,6 +25,33 @@ pub struct Row<'a> {
     pub modes: &'a [Mode],
     /// Why the value is refused.
     pub refused: &'a [String],
+}
+
+impl<'a> Row<'a> {
+    /// A row of the boundary.
+    pub fn of(row: &'a boundary::Row) -> Row<'a> {
+        Row {
+            mark: row.by.map_or("", |b| b.mark()),
+            marked: row.by.map_or("", |b| b.doc()),
+            switch: row.other.is_some(),
+            value: row.value,
+            default: row.default,
+            name: &row.name,
+            doc: &row.doc,
+            modes: row.modes,
+            refused: &row.refused,
+        }
+    }
+}
+
+/// What was done at a row.
+#[derive(Default)]
+pub struct Did {
+    pub set: Option<Set>,
+    /// The mark was clicked.
+    pub mark: bool,
+    /// Why what is typed is none.
+    pub bad: Option<String>,
 }
 
 /// A value set.
@@ -61,19 +93,18 @@ fn tick(modes: &[Mode]) -> bool {
 pub fn row(ui: &mut Ui, id: Id, row: &Row) -> Option<Set> {
     let scale = super::text_scale(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), KNOB * scale), Sense::hover());
-    let (set, bad) = at(ui, rect, id, row, scale);
-    for r in row.refused.iter().chain(&bad) {
+    let did = at(ui, rect, id, row, scale);
+    for r in row.refused.iter().chain(&did.bad) {
         ui.horizontal(|ui| {
             ui.add_space(MARK);
             ui.add(egui::Label::new(RichText::new(r).size(BODY * scale).color(RED)).wrap());
         });
     }
-    set
+    did.set
 }
 
-/// The row in `rect`, `scale` times as large as elsewhere: the value set, and why what is
-/// typed is none.
-pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set>, Option<String>) {
+/// The row in `rect`, `scale` times as large as elsewhere.
+pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
     let font = FontId::proportional(BODY * scale);
     let painter = ui.painter_at(rect);
     let changed = row.default.is_none_or(|d| d != row.value);
@@ -82,8 +113,21 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
         _ if changed => BRIGHT,
         _ => DIM,
     };
-    painter.text(rect.left_center(), Align2::LEFT_CENTER, row.mark, font.clone(), DIM);
-    let left = rect.min.x + if row.mark.is_empty() { MARK } else { 4.0 * MARK } * scale;
+    let left = rect.min.x + if row.mark.is_empty() { MARK } else { MARKED } * scale;
+    let mut mark = false;
+    if !row.mark.is_empty() {
+        let place = Rect::from_min_max(rect.min, Pos2::new(left, rect.max.y));
+        let r = ui.interact(place, id.with("mark"), if row.switch { Sense::click() } else { Sense::hover() });
+        let colour = if row.switch && r.hovered() { BRIGHT } else { Color32::from_gray(if row.switch { 190 } else { 95 }) };
+        painter.text(place.center(), Align2::CENTER_CENTER, row.mark, font.clone(), colour);
+        mark = row.switch && keys::SWITCH.clicked(&r);
+        r.on_hover_ui(|ui| {
+            ui.label(row.marked);
+            if row.switch {
+                ui.weak("a click changes who sets it");
+            }
+        });
+    }
     let field = Rect::from_min_max(Pos2::new(left, rect.min.y + 1.5 * scale), Pos2::new(left + VALUE * scale, rect.max.y - 1.5 * scale));
     let named = Rect::from_min_max(Pos2::new(field.max.x + 6.0 * scale, rect.min.y), rect.max);
     painter.text(named.left_center(), Align2::LEFT_CENTER, row.name, font.clone(), if changed { BRIGHT } else { DIM });
@@ -94,7 +138,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
             ui.label(row.doc);
         }
         match row.default {
-            Some(d) => ui.weak(format!("default {}", number(d))),
+            Some(d) => ui.weak(format!("default {}", row.modes.iter().find(|m| m.value == d).map_or(number(d), |m| m.name.into()))),
             None => ui.weak("not declared"),
         };
     });
@@ -147,6 +191,12 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
         painter.rect(field, round, Color32::from_gray(20), Stroke::new(1.0, edge), StrokeKind::Inside);
         let inner = field.shrink2(Vec2::new(5.0, 0.0) * scale);
         let inside = painter.with_clip_rect(inner.intersect(ui.clip_rect()));
+        // Text too wide for its field is drawn smaller.
+        let room = inner.width() - if row.modes.is_empty() || tick(row.modes) { 0.0 } else { 9.0 * scale };
+        let fitted = |text: &str| {
+            let wide = painter.layout_no_wrap(text.into(), font.clone(), colour).size().x;
+            FontId::proportional(font.size * (room / wide).clamp(0.6, 1.0))
+        };
         let mode = row.modes.iter().find(|m| m.value == row.value);
         if tick(row.modes) {
             let on = row.value == 1.0;
@@ -156,7 +206,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
             }
         } else {
             let text = mode.map_or_else(|| number(row.value), |m| m.name.to_string());
-            inside.text(inner.left_center(), Align2::LEFT_CENTER, text, font, colour);
+            inside.text(inner.left_center(), Align2::LEFT_CENTER, &text, fitted(&text), colour);
             if !row.modes.is_empty() {
                 let at = inner.right_center();
                 let d = 3.0 * scale;
@@ -184,5 +234,5 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> (Option<Set
             }
         });
     }
-    (set, bad)
+    Did { set, mark, bad }
 }

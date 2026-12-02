@@ -8,7 +8,7 @@ use mr_core::requested::Grid;
 use mr_parts::flown::Pose;
 
 use crate::{
-    boundary,
+    boundary::{self, Around, Change, Outside},
     choose::{self, Offer},
     command::{Ask, Asked, Camera, Command, Queue, Which},
     describe::Described,
@@ -16,7 +16,7 @@ use crate::{
     docks::Docks,
     gesture::{self, Drag},
     prefs::{Scales, Was},
-    session::{Drive, Leaving, Session, State},
+    session::{Drive, Launch, Leaving, Session, State},
     ui::panes::Pane,
 };
 
@@ -30,6 +30,8 @@ pub struct Open {
     pub id: u64,
     pub doc: Document,
     pub session: Session,
+    /// How it is fed, run and checked, and where its outputs go.
+    pub around: Around,
     /// Why the text given for it last was not taken.
     pub text_error: Option<String>,
     /// What is selected of it.
@@ -104,6 +106,8 @@ pub struct Editor {
     pub held: bool,
     pub cap: Option<f64>,
     pub want: Option<f64>,
+    /// What starts a worker process.
+    pub launch: Launch,
     pub view: View,
     pub docks: Docks,
     /// A pane whose window is to come in front.
@@ -147,6 +151,7 @@ impl Default for Editor {
             held: false,
             cap: None,
             want: None,
+            launch: Launch::default(),
             view: View { overlays: true, ..View::default() },
             docks: Docks::default(),
             to_focus: None,
@@ -241,7 +246,7 @@ impl Editor {
                 self.refused = Some(e);
             }
         }
-        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
+        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
         let mut said = vec![];
         for i in 0..self.graphs.len() {
             let name = self.graphs[i].name(&self.graphs);
@@ -251,6 +256,7 @@ impl Editor {
                 open.session.follow(open.doc.graph(), &drive);
                 open.selected.retain(|s| s.is_in(open.doc.graph()));
             }
+            open.session.surround(&open.around, &drive);
             let mut lines = vec![];
             open.session.tick(&drive, &mut lines);
             said.extend(lines.into_iter().map(|l| (name.clone(), l)));
@@ -280,9 +286,32 @@ impl Editor {
 
     /// What a picker chooses among, `typed` in its filter.
     pub fn offer<'a>(&'a self, typed: &'a str) -> Offer<'a> {
-        static EMPTY: std::sync::LazyLock<mr_core::Graph> = std::sync::LazyLock::new(Default::default);
-        let graph = self.shown().map_or(&*EMPTY, |o| o.doc.graph());
-        Offer { library: &self.library, graph, recent: &self.recent, typed }
+        static EMPTY: std::sync::LazyLock<(mr_core::Graph, Around)> = std::sync::LazyLock::new(Default::default);
+        let (graph, around) = self.shown().map_or((&EMPTY.0, &EMPTY.1), |o| (o.doc.graph(), &o.around));
+        Offer { library: &self.library, graph, recent: &self.recent, around, typed }
+    }
+
+    /// What the boundary of `open` is drawn from.
+    pub fn outside<'a>(&'a self, open: &'a Open) -> Outside<'a> {
+        let s = &open.session;
+        let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), checked: s.checked(), ..Outside::of(&open.around) };
+        of.with(s.status())
+    }
+
+    /// Makes `change` of the graph at `at`.
+    fn around(&mut self, at: usize, change: &Change) -> Result<(), String> {
+        let open = &self.graphs[at];
+        change.refused(open.doc.graph(), &self.library)?;
+        let mut change = change.clone();
+        // A field locked has the value it had, in the graph's text.
+        if let Change::Lock { input, field, value } = &mut change {
+            let spec = open.doc.graph().inputs.iter().find(|i| i.name == *input).expect("not refused");
+            *value = value.or_else(|| self.outside(open).now(&self.library, spec, field));
+            let edit = Edit::SetField { name: input.clone(), field: field.clone(), value: *value };
+            self.graphs[at].doc.edit(&edit)?;
+        }
+        self.graphs[at].around.take(&change);
+        Ok(())
     }
 
     /// Puts the graph `more` beside what the shown one has, a single node of it at `at`.
@@ -308,15 +337,15 @@ impl Editor {
         }
     }
 
-    fn add(&mut self, doc: Document) {
+    fn add(&mut self, doc: Document, around: Around) {
         self.opened += 1;
         let id = self.opened;
         if self.pose.is_none() {
             self.pose = boundary::pose(doc.graph(), &mr_parts::library());
         }
-        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
-        let session = Session::start(&doc.name(), doc.graph(), &drive, self.leaving.clone());
-        self.graphs.push(Open { id, followed: doc.version(), doc, session, text_error: None, selected: vec![], camera: Camera::Fit });
+        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
+        let session = Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone());
+        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, text_error: None, selected: vec![], camera: Camera::Fit });
         self.shown = Some(id);
     }
 
@@ -329,7 +358,7 @@ impl Editor {
         };
         doc.layout = was.layout.clone();
         let name = doc.name();
-        self.add(doc);
+        self.add(doc, was.around.clone());
         if let Some(lost) = lost {
             self.say(&name, lost);
         }
@@ -361,10 +390,9 @@ impl Editor {
                     open.text_error = done.as_ref().err().cloned();
                 }
                 done?;
-                if let Some((from, to)) = edit.renames()
-                    && let Some(s) = open.selected.iter_mut().find(|s| **s == from)
-                {
-                    *s = to;
+                if let Some((from, to)) = edit.renames() {
+                    open.around.renamed(&from, &to);
+                    open.selected.iter_mut().filter(|s| **s == from).for_each(|s| *s = to.clone());
                 }
                 open.rewired(&edit);
                 self.steer();
@@ -387,14 +415,14 @@ impl Editor {
                 } else {
                     let (doc, lost) = Document::open(&path)?;
                     let name = doc.name();
-                    self.add(doc);
+                    self.add(doc, Around::default());
                     if let Some(lost) = lost {
                         self.say(&name, lost);
                     }
                 }
                 self.remember(&path);
             }
-            Command::New => self.add(Document::default()),
+            Command::New => self.add(Document::default(), Around::default()),
             Command::Save => {
                 let doc = &mut self.get(&Which::Shown)?.doc;
                 doc.save()?;
@@ -426,11 +454,27 @@ impl Editor {
                 (self.asked, self.drag) = (None, None);
             }
             Command::Restart(which) => {
-                let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want };
+                let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
                 let at = self.find(&which)?;
                 self.graphs[at].session.restart(&drive);
                 let name = self.graphs[at].name(&self.graphs);
                 self.say(&name, "restarting");
+            }
+            Command::Around(which, change) => {
+                let at = self.find(&which)?;
+                self.around(at, &change)?;
+            }
+            Command::WriteOne(which, output) => {
+                let at = self.find(&which)?;
+                let name = self.graphs[at].name(&self.graphs);
+                let open = &mut self.graphs[at];
+                let said = open.session.write_one(&open.around, &output)?;
+                self.say(&name, said);
+            }
+            Command::CheckNow(which) => {
+                let at = self.find(&which)?;
+                let around = self.graphs[at].around.clone();
+                self.graphs[at].session.check(&around)?;
             }
             Command::Pause(p) => self.paused = p,
             Command::Hold(h) => self.held = h,
