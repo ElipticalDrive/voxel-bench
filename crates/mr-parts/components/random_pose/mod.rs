@@ -50,7 +50,7 @@ pub fn component() -> Component {
     Component {
         doc: "Camera data of random poses around the origin and random lenses, a new one each frame.",
         inputs: vec![],
-        outputs: vec![camera_data::port("view")],
+        outputs: vec![camera_data::port("view").within(camera_data::ODD, &[("w", 33.0), ("h", 33.0)])],
         knobs: vec![
             knob("seed", 1.0, "which poses and lenses"),
             knob("distance", 30.0, "eyes within this many cells of the origin"),

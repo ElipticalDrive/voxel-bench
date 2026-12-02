@@ -72,6 +72,6 @@ pub fn component() -> Component {
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,
-        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "tie", any: Some("any"), made: &[] }], keeps: vec![] },
+        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "tie", any: Some("any"), made: &[camera::BETWEEN, camera_data::ODD] }], keeps: vec![] },
     }
 }

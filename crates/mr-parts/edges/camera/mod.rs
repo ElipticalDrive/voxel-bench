@@ -77,6 +77,16 @@ fn level(v: &mr_core::Value) -> bool {
     [[32, 32], [7, 3]].into_iter().all(|s: [u32; 2]| (0..s[0]).all(|c| off_plane(&column(&**cam, c, s)).is_none()))
 }
 
+/// Cameras whose middle column of a frame of odd width runs exactly in the plane between two
+/// layers of cells along x: its rays meet faces on edges they share.
+pub const BETWEEN: Region = Region { name: "between", ty: std::any::TypeId::of::<Value>, contains: between };
+
+/// Tested at two sizes of frame, square and wide.
+fn between(v: &mr_core::Value) -> bool {
+    let cam = v.downcast_ref::<Value>().expect("a camera");
+    [[33, 33], [7, 3]].into_iter().all(|s: [u32; 2]| column(&**cam, s[0] / 2, s).iter().all(|r| r.origin[0] == r.origin[0].floor() && r.dir[0] == 0.0))
+}
+
 /// One ray a camera gave, stored (for probes comparing cameras): origin, then direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample(pub Ray);

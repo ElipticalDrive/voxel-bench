@@ -445,3 +445,33 @@ fn a_planted_contract_breach_is_caught() {
         }
     }
 }
+
+/// Rays meet faces on edges they share where the case asks for it: between two layers of cells
+/// and at odd frames the reference's modes give other hits, elsewhere the same; and every
+/// technique compared with it is scored there too.
+#[test]
+fn rays_on_shared_edges_tie_the_faces_they_meet() {
+    let lib = mr_parts::library();
+    let hits = |made: &str, size: u32, tie: &str| {
+        let text = format!(
+            "node cam = random_camera {made}\nnode view = random_pose w={size} h={size}\nnode world = random_changes\nnode list = face_list\n\
+             node rays = face_rays tie={tie}\nedge world.changes -> list.changes\nedge cam.camera -> rays.camera\n\
+             edge list.faces -> rays.faces\nedge view.view -> rays.view\noutput hits = rays.hits\n"
+        );
+        let mut p = mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+        (0..4).map(|_| p.frame_stored().unwrap()[0].1.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(hits("", 32, "1"), hits("", 32, "2"), "ordinary cameras meet a tie");
+    assert_ne!(hits("between=1", 33, "1"), hits("between=1", 33, "2"), "no ray on a shared edge");
+    let sampling = Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS };
+    for (name, _) in &lib.components {
+        if reference_of(&lib, &lib.component(name).unwrap()).map(|r| r == "face_rays") != Some(true) {
+            continue;
+        }
+        let scores = check(&lib, name, &sampling);
+        for s in &scores {
+            println!("{s}");
+        }
+        assert!(scores.iter().any(|s| s.regions.iter().any(|r| r.1 == "odd") && s.regions.iter().any(|r| r.1 == "between")), "{name}: not scored on made ties");
+    }
+}
