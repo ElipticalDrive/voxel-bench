@@ -2,7 +2,9 @@
 //! input node asked by a triangle query, the two queries joined, nearest wins) against its
 //! reference graph of reference components, on the CPU and the GPU; a mesh in front of, behind
 //! and inside the voxels resolved by the nearest hit, pixel by pixel; a mesh moved through its
-//! input between frames moving in the image. Names no part: the graphs do.
+//! input between frames moving in the image. These name no part: the graphs do. Two crowded
+//! meshes' queries joined: where the CPU and the GPU differ, the triangles are met, exactly, at
+//! one distance.
 use std::fs;
 
 use mr_parts::{Fed, image::Image};
@@ -177,4 +179,136 @@ fn moving_the_mesh_through_its_input_moves_it_in_the_image() {
         assert_eq!(moved.matching(&expected), 1.0, "gpu {gpu}: moved = placed there from the start");
         assert_eq!(back.matching(&first), 1.0, "gpu {gpu}: moved back");
     }
+}
+
+/// The rays of `query_probe` (its `seed`, 64x64, in the box of 12 cells, not aimed): origin,
+/// direction, `tmax`.
+fn rays(seed: u32) -> Vec<([f64; 3], [f64; 3], f64)> {
+    let hash = |mut x: u32| {
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7feb_352d);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x846c_a68b);
+        x ^ x >> 16
+    };
+    let ray = |i: u32| {
+        let r = |k: u32| hash(hash(seed) ^ (8 * i + k));
+        let point = |k: u32| [0, 1, 2].map(|a| f64::from(r(k + a) % 1536) / 64.0 - 12.0);
+        let (origin, target) = (point(0), point(3));
+        let mut dir = [0, 1, 2].map(|a| target[a] - origin[a]);
+        if r(6).is_multiple_of(8) {
+            dir[(r(6) / 8 % 3) as usize] = 0.0;
+        }
+        if dir == [0.0; 3] {
+            dir[1] = 1.0;
+        }
+        let tmax = if r(7).is_multiple_of(4) { f64::from(r(7) / 4 % 768) / 64.0 } else { 1000.0 };
+        (origin, dir, tmax)
+    };
+    (0..64 * 64).map(ray).collect()
+}
+
+/// Where the ray meets the triangle (ten words), as a numerator and a denominator above 0: exact,
+/// its numbers being whole 64ths of few digits. Edges included, its plane not.
+fn met((o, d, tmax): &([f64; 3], [f64; 3], f64), tri: &[u32; 10]) -> Option<(f64, f64)> {
+    let corner = |c: usize| [0, 1, 2].map(|a| f64::from(f32::from_bits(tri[3 * c + a])));
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (e1, e2, s) = (sub(corner(1), corner(0)), sub(corner(2), corner(0)), sub(*o, corner(0)));
+    let (p, q) = (cross(*d, e2), cross(s, e1));
+    let det = dot(e1, p);
+    let side = det.signum();
+    let (u, v, t, det) = (dot(s, p) * side, dot(*d, q) * side, dot(e2, q) * side, det.abs());
+    (det > 0.0 && u >= 0.0 && v >= 0.0 && u + v <= det && t >= 0.0 && t <= tmax * det).then_some((t, det))
+}
+
+/// Two crowded meshes of squares of 1 to 4 cells, each asked by a triangle query, the two joined,
+/// on the CPU and the GPU. Each API's join is the nearer of its own two hits, the first's of equal
+/// ones, to the bit; each hit is of a triangle met nearest, exactly, at t within a few rounding
+/// steps. Where the two APIs' joins differ, the triangles they hit are met at one distance:
+/// t is `dot * (1 / det)` in `f32`, rounded otherwise on the device, and alike for both triangles
+/// only where one's determinant is a power of two times the other's: not of a side of 3 cells and
+/// one of 1, 2 or 4 in a plane, nor of any two planes. Within one mesh that is the triangle
+/// query's stated overlap `any`; between the meshes the join decides the two t it is given as it
+/// states. So sides of 3 are no region to check the join's tie in: where the reference is given
+/// one t twice, the device is not.
+#[test]
+fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_distance() {
+    let text = |gpu: bool, seed: u32| {
+        let on = if gpu { " in gpu" } else { "" };
+        let mut t = if gpu { "kernel gpu = gpu\n" } else { "" }.to_string() + "input view : View w=64 h=64\n";
+        for k in 0..2 {
+            t += &format!("node m{k} = random_triangles touch=1 range=2 seed={}\nnode q{k} = triangle_query\n", seed + 100 * k);
+            t += &format!("edge m{k}.triangles -> q{k}.triangles\noutput m{k} = m{k}.triangles\n");
+        }
+        t += &format!("node j = query_join{on}\nedge q0.query -> j.first\nedge q1.query -> j.second\n");
+        for (n, q) in ["q0", "q1", "j"].iter().enumerate() {
+            t += &format!("node p{n} = query_probe{on} seed={seed}\nedge {q}.query -> p{n}.query\nedge view -> p{n}.view\noutput h{n} = p{n}.hits\n");
+        }
+        Graph::parse(&t).unwrap()
+    };
+    let t_of = |h: &[u32; 8]| f32::from_bits(h[0]);
+    // A hit's cell and material, as the measure of hits compares.
+    let what = |h: &[u32; 8]| [h[1], h[2], h[3], h[7]];
+    let (mut threes, mut tied, mut within, mut between) = (0, 0, 0, 0);
+    for seed in 1..=40 {
+        // Per API the meshes and the hits of the two and of their join.
+        let run = |gpu| {
+            let out = program(&text(gpu, seed))?.frame().unwrap_or_else(|e| panic!("{e:?}"));
+            let words = |n: &str| out.iter().find(|o| o.name == n).unwrap().words.clone();
+            let meshes = ["m0", "m1"].map(|n| words(n).as_chunks::<10>().0.to_vec());
+            Some((meshes, ["h0", "h1", "h2"].map(|n| words(n).as_chunks::<8>().0.to_vec())))
+        };
+        let (meshes, cpu) = run(false).unwrap();
+        let gpu = run(true);
+        if let Some((m, _)) = &gpu {
+            assert_eq!(*m, meshes);
+        }
+        let three = |t: &[u32; 10]| (0..3).any(|a| (f32::from_bits(t[3 + a]) - f32::from_bits(t[a])).abs() == 3.0);
+        threes += meshes.iter().flatten().filter(|t| three(t)).count();
+        for (i, ray) in rays(seed).iter().enumerate() {
+            // Where each mesh's nearest triangles are met, their materials and determinants.
+            let near = [0, 1].map(|m| {
+                let all: Vec<_> = meshes[m].iter().filter_map(|t| Some((met(ray, t)?, t[9]))).collect();
+                let best = all.iter().map(|a| a.0).reduce(|a, b| if b.0 * a.1 < a.0 * b.1 { b } else { a })?;
+                let nearest: Vec<_> = all.iter().filter(|((t, det), _)| t * best.1 == best.0 * det).collect();
+                Some((best, nearest.iter().map(|a| a.1).collect::<Vec<_>>(), nearest.iter().map(|a| a.0.1).collect::<Vec<_>>()))
+            });
+            let one = matches!(&near, [Some(a), Some(b)] if a.0.0 * b.0.1 == b.0.0 * a.0.1);
+            tied += usize::from(one);
+            for hits in std::iter::once(&cpu).chain(gpu.iter().map(|g| &g.1)) {
+                let [a, b, j] = [0, 1, 2].map(|n| hits[n][i]);
+                let second = b[7] != 0 && (a[7] == 0 || t_of(&b) < t_of(&a));
+                assert_eq!(j, if second { b } else { a }, "seed {seed}, ray {i}");
+                for (h, near) in [a, b].iter().zip(&near) {
+                    let Some((at, materials, _)) = near else {
+                        assert_eq!(h[7], 0, "seed {seed}, ray {i}: {:?}", t_of(h));
+                        continue;
+                    };
+                    let steps = mr_core::math::rounding_steps(t_of(h), (at.0 / at.1) as f32);
+                    assert!(materials.contains(&h[7]) && steps <= 4, "seed {seed}, ray {i}: {h:?}, {steps} steps, of {materials:?}");
+                }
+            }
+            let Some((_, gpu)) = &gpu else { continue };
+            if what(&cpu[2][i]) == what(&gpu[2][i]) {
+                continue;
+            }
+            let mesh = |hits: &[Vec<[u32; 8]>; 3]| usize::from(hits[2][i] != hits[0][i]);
+            let (c, g) = (mesh(&cpu), mesh(gpu));
+            assert_eq!(cpu[2][i][1..4], gpu[2][i][1..4], "seed {seed}, ray {i}: another cell");
+            if c == g {
+                within += 1;
+                assert!(near[c].as_ref().unwrap().1.len() > 1, "seed {seed}, ray {i}: one triangle");
+            } else {
+                between += 1;
+                assert!(one, "seed {seed}, ray {i}: met at two distances");
+                let dets: Vec<f64> = near.iter().flatten().flat_map(|n| n.2.clone()).collect();
+                let alike = |a: f64, b: f64| (a / b).log2().fract() == 0.0;
+                assert!(dets.iter().any(|&d| !alike(d, dets[0])), "seed {seed}, ray {i}: t rounds alike, {dets:?}");
+            }
+        }
+    }
+    println!("{threes} triangles with a side of 3; {tied} rays meet both meshes at one distance; joins differ on {within} within a mesh, {between} between them");
+    assert!(threes > 0 && tied > 0);
 }
