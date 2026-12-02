@@ -10,7 +10,8 @@
 //! library: the spine lit and unlit differ, each equal to the reference renderer given the same
 //! output knob, on the CPU and the GPU, and as two outputs of one graph each equal to it alone;
 //! a node made again for its open functions has its node's features, a knob set on a copy stays
-//! set when an edge is observed;
+//! set when an edge is observed, an observed edge whose reader is made once per way is observed
+//! once per way;
 //! unlit, no built source holds the lit code or the lights, no edge or input node binds them;
 //! `multirenderer show` lists each output's supported and left-out features and the copies it
 //! reads.
@@ -411,6 +412,49 @@ fn a_knob_set_on_a_copy_stays_set_when_an_edge_is_observed() {
         // As one set on a node made once is.
         assert_eq!(p.knobs_set().len(), k + 1);
     }
+}
+
+/// An edge whose reader is made once per way is as many edges: each is observed, under the name
+/// and what tells its reader's copy apart; made once, under its name alone.
+#[test]
+fn an_observed_edge_made_once_per_way_is_observed_once_per_way() {
+    let _s = serial();
+    let lib = library();
+    // `s` (read through `q` with `shine`, through `b` without) and `p` before it.
+    let edges = ["b0.out -> p.x", "p.out -> s.x", "g -> s.glow", "s.out -> q.x", "s.out -> b.x"];
+    let text = |observe: Option<usize>| {
+        let mut t = "input g : Words\nnode b0 = base\nnode p = pass\nnode s = shiny\nnode q = pass\nnode b = block\n\
+            output a = q.out\noutput b = b.out\n".to_string();
+        for (k, e) in edges.iter().enumerate() {
+            t += &format!("edge {e}{}\n", if observe == Some(k) { " observe seen" } else { "" });
+        }
+        t
+    };
+    let sorted = |p: &mut Program| {
+        let mut out = frame(p);
+        out.sort();
+        out
+    };
+    let plain = [("a".to_string(), 11), ("b".to_string(), 1)];
+    let twice = [("seen with shine", 1), ("seen without shine", 1)];
+    for (k, seen) in [&[("seen", 1)][..], &twice, &[("seen", 10)], &[("seen", 11)], &[("seen", 1)]].into_iter().enumerate() {
+        let values: Vec<(String, u32)> = plain.iter().cloned().chain(seen.iter().map(|(n, v)| (n.to_string(), *v))).collect();
+        let what = edges[k];
+        let mut stated = compiled(&parse(&text(Some(k))), &lib).unwrap_or_else(|e| panic!("{what}: {e}"));
+        stated.set_input("g", vec![10]).unwrap();
+        assert_eq!(sorted(&mut stated), values, "{what}");
+        // As observed while it runs, and no longer.
+        let mut p = compiled(&parse(&text(None)), &lib).unwrap();
+        p.set_input("g", vec![10]).unwrap();
+        assert_eq!(sorted(&mut p), plain, "{what}");
+        p.observe(k, Some("seen")).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(sorted(&mut p), values, "{what}");
+        p.observe(k, None).unwrap();
+        assert_eq!(sorted(&mut p), plain, "{what}");
+    }
+    // Another edge or an output of the name is refused as before.
+    let e = refused(&parse(&text(Some(1)).replace("g -> s.glow", "g -> s.glow observe a")), &lib);
+    assert!(e.contains("observed as `a`, a name another output has"), "{e}");
 }
 
 /// Open functions of a number.

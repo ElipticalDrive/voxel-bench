@@ -64,7 +64,8 @@
 //! each frame, as its input takes it (after its gates; with its timing: last frame's, the one
 //! arrived, the value joined after the rounds of an iterated edge), is handed to the caller
 //! under `NAME` as an output node's is. An observed edge exists in the compiled program even
-//! where fusion would erase it (see [`crate::Program::observe`]).
+//! where fusion would erase it (see [`crate::Program::observe`]). An edge into a node made once
+//! per way it is asked a feature is as many edges, each observed ([`crate::features`]).
 
 use crate::{KnobDecl, Library, asynchronous};
 

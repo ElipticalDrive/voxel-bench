@@ -27,7 +27,8 @@
 //! so nothing is handed a value made with a feature its reader's output does not support. Each
 //! output is bound to its copy and each copy's inputs to the copies of their sources it asks; a
 //! node asked one way is shared; a copy is named by its node and the features asked of it
-//! (`s with shine`). A node holding state (a function of its component reads or writes its own
+//! (`s with shine`), and an observed edge into such copies is observed once per edge made, named
+//! likewise (`seen with shine`). A node holding state (a function of its component reads or writes its own
 //! state) is refused when asked more than one way, with the reason: two copies of a state are
 //! not what the graph says, and the user splits the graph.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -270,6 +271,15 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         origins.push(origin);
         true
     });
+    // An observed edge made more than once is observed once per edge made, each under the name
+    // and what tells its reader's copy apart from its node.
+    for (k, e) in out.edges.iter_mut().enumerate() {
+        if let (Some(name), Some(n)) = (&mut e.observe, copied.nodes.iter().position(|s| s.id == e.to.node))
+            && origins.iter().filter(|&&o| o == origins[k]).count() > 1
+        {
+            name.push_str(&copied.nodes[n].id[graph.nodes[src[n]].id.len()..]);
+        }
+    }
     if errors.is_empty() { Ok((out, report, origins)) } else { Err(errors) }
 }
 
