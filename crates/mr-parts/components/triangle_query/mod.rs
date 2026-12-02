@@ -1,12 +1,10 @@
 //! Rays against every triangle of a mesh, brute force (Möller and Trumbore: the ray's
 //! barycentric coordinates in each triangle, edges included), the nearest kept, of equally near
-//! ones the first listed. A hit names the triangle's cell and its axis-aligned normal as the
-//! edge type of triangles states them. The triangles are kept as the node's state, given to the
+//! ones the first listed. A hit names the cell just behind its point along the ray, and where
+//! asked the triangle's orientation as the edge type of triangles states it. The triangles are kept as the node's state, given to the
 //! device as words.
-use std::sync::Arc;
-
 use crate::edges::{
-    ray_query::{self, Hit, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery},
     triangles::{self, Triangle},
 };
 use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, Out, Ray, Read, Write};
@@ -25,10 +23,11 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 struct Mesh(triangles::Value);
 
-impl RayQuery for Mesh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+impl<O: Orient> RayQuery<O> for Mesh {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin, ray.dir);
-        let mut best: Option<Hit> = None;
+        // The nearest so far: t, the triangle, the determinant's sign.
+        let mut best: Option<(f32, &Triangle, bool)> = None;
         for tri in self.0.iter() {
             let [a, b, c] = tri.corners;
             let (e1, e2) = (sub(b, a), sub(c, a));
@@ -49,14 +48,17 @@ impl RayQuery for Mesh {
                 continue;
             }
             let t = dot(e2, q) * inv;
-            if !(t >= 0.0 && t <= tmax) || best.is_some_and(|h| h.t <= t) {
+            if !(t >= 0.0 && t <= tmax) || best.is_some_and(|(b, ..)| b <= t) {
                 continue;
             }
-            let n = cross(e1, e2).map(f64::from);
-            let normal = triangles::hit_normal(n, det > 0.0);
-            best = Some(Hit { t, cell: tri.cell(), normal, material: tri.material });
+            best = Some((t, tri, det > 0.0));
         }
-        best
+        best.map(|(t, tri, facing)| {
+            Hit::new(t, ray_query::cell_behind(ray, t), tri.material, || {
+                let [a, b, c] = tri.corners;
+                triangles::orientation32(cross(sub(b, a), sub(c, a)), facing)
+            })
+        })
     }
 }
 
@@ -77,8 +79,21 @@ fn $self.dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+// The edge type's cell of a hit (ray_query::cell_behind): the point BEHIND (1/1024) past it.
+fn $self.cell_behind(ray: Ray, t: f32) -> vec3<i32> {
+    let d = ray.dir;
+    let s = 0.0009765625 / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    return vec3<i32>(floor(ray.origin + d * t + d * s));
+}
+
+$holds query.orientation
+fn $self.query.cast(ray: Ray, tmax: f32) -> HitN {
+$else
 fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
-    var best: Hit;
+$end
+    var best = -1;
+    var bt = 0.0;
+    var facing = false;
     let o = ray.origin;
     let d = ray.dir;
     let count = $len.0 / 10u;
@@ -97,19 +112,30 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
         let v = $self.dot(d, q) * inv;
         if (v < 0.0 || u + v > 1.0) { continue; }
         let t = $self.dot(e2, q) * inv;
-        if (!(t >= 0.0 && t <= tmax) || (best.material != 0u && best.t <= t)) { continue; }
-        let n = $self.cross(e1, e2);
-        var axis = 0;
-        for (var i = 1; i < 3; i++) {
-            if (abs(n[i]) > abs(n[axis])) { axis = i; }
-        }
-        var normal = vec3<i32>(0);
-        normal[axis] = select(-1, 1, (n[axis] > 0.0) == (det > 0.0));
-        let cell = vec3<i32>(floor(a));
-        best = Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, $self.tris[10u * k + 9u]);
+        if (!(t >= 0.0 && t <= tmax) || (best >= 0 && bt <= t)) { continue; }
+        best = i32(k);
+        bt = t;
+        facing = det > 0.0;
     }
-    return best;
+$holds query.orientation
+    var miss: HitN;
+$else
+    var miss: Hit;
+$end
+    if (best < 0) { return miss; }
+    let k = u32(best);
+    let cell = $self.cell_behind(ray, bt);
+    let material = $self.tris[10u * k + 9u];
+$holds query.orientation
+    let a = $self.corner(k, 0u);
+    let n = $self.cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);
+    let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);
+    return HitN(bt, cell.x, cell.y, cell.z, m.x, m.y, m.z, material);
+$else
+    return Hit(bt, cell.x, cell.y, cell.z, material);
+$end
 }
+
 ";
 
 #[derive(Default)]
@@ -117,6 +143,8 @@ struct Node {
     tris: triangles::Value,
     /// How many times the triangles changed.
     version: u64,
+    /// Whether its query's hits hold the orientation.
+    oriented: bool,
 }
 
 impl DynNode for Node {
@@ -128,7 +156,7 @@ impl DynNode for Node {
                 self.version += 1;
             }
         } else {
-            io.put::<ray_query::Value>(0, Arc::new(Mesh(self.tris.clone())));
+            ray_query::put(io, 0, self.oriented, Mesh(self.tris.clone()));
         }
     }
     fn words_version(&self) -> u64 {
@@ -167,7 +195,7 @@ pub fn component() -> Component {
                 apis: vec!["scalar", "wgsl"],
             },
         ],
-        new: |_| Box::new(Node::default()),
+        new: |k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), ..Node::default() }),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

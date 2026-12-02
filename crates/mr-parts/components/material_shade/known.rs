@@ -1,7 +1,7 @@
 //! Known answers, derived by hand from a look given here (not any world's): the sky on a miss;
 //! else the colour of the material (material k at index k - 1, past the end the last, none in an
-//! empty list: black) times the light of the side the face looks to (+x, -x, +y, -y, +z, -z; no
-//! normal: up), each product an f32 one. The factors are powers of two and their sums, so the
+//! empty list: black) times the light of the side the surface looks most towards (+x, -x, +y,
+//! -y, +z, -z: its orientation's largest component, of equal ones the first; none: up), each product an f32 one. The factors are powers of two and their sums, so the
 //! products are exact.
 use std::sync::Arc;
 
@@ -9,22 +9,26 @@ use crate::edges::{
     field::{self, Field},
     lights::Lights,
     materials::{self, Material},
-    ray_query::Hit,
+    ray_query::{Hit, Orientation},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
 use crate::image::Rgb;
 
-fn hit(material: u16, normal: [i8; 3]) -> Hit {
-    Hit { t: 1.0, cell: [0, 0, 0], normal, material }
+fn hit(material: u16, normal: [i8; 3]) -> Hit<Orientation> {
+    oriented(material, normal.map(f32::from))
+}
+
+fn oriented(material: u16, n: [f32; 3]) -> Hit<Orientation> {
+    Hit { t: 1.0, cell: [0, 0, 0], material, orientation: Orientation(n) }
 }
 
 const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
 const ONE: Rgb = [0.5, 0.25, 1.0];
 const TWO: Rgb = [0.75, 0.5, 0.125];
 
-fn case(name: &'static str, screen: View, hits: Vec<Hit>, colours: &[Rgb], colours_out: Vec<Rgb>) -> Known {
-    let hits: field::Value<Hit> = Arc::new(Field { values: hits });
+fn case(name: &'static str, screen: View, hits: Vec<Hit<Orientation>>, colours: &[Rgb], colours_out: Vec<Rgb>) -> Known {
+    let hits: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits });
     let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour }).collect());
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     Known {
@@ -74,6 +78,15 @@ pub fn answers() -> Vec<Known> {
                 // Material 1 with no normal: as facing +y.
                 ONE,
             ],
+        ),
+        // Sloped surfaces: (0.6, -0.8, 0) looks most towards -y (0.125); (0, 0.6, 0.8) towards +z
+        // (0.75); (0.6, 0, -0.6), x and z equal, towards the first, +x (0.5).
+        case(
+            "sloped surfaces: the side looked most towards",
+            View { w: 3, h: 1, ..View::EMPTY },
+            vec![oriented(1, [0.6, -0.8, 0.0]), oriented(2, [0.0, 0.6, 0.8]), oriented(1, [0.6, 0.0, -0.6])],
+            &[ONE, TWO],
+            vec![times(ONE, 0.125), times(TWO, 0.75), times(ONE, 0.5)],
         ),
         // No colours: a hit is black, a miss the sky.
         case("an empty list", View { w: 2, h: 1, ..View::EMPTY }, vec![hit(3, [-1, 0, 0]), Hit::MISS], &[], vec![[0.0; 3], [0.1, 0.2, 0.3]]),

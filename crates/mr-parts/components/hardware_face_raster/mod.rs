@@ -1,7 +1,7 @@
 //! Faces drawn into the screen by the GPU's rasteriser: each face is drawn over the pixels the
 //! camera bounds it to, every pixel's ray is met with the face exactly, and the nearest hit per
 //! pixel wins (a scatter). Back faces are skipped. Nothing hit: `Hit::MISS`.
-use crate::edges::{camera, faces, field, camera_data, ray_query::Hit};
+use crate::edges::{camera, faces, camera_data, field, ray_query};
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node;
@@ -43,7 +43,11 @@ fn $self.hits_at(i: u32, count: u32, screen: vec2<u32>, face: Face, px: vec2<u32
     let pb = ray.origin[b] + t * ray.dir[b];
     let pc = ray.origin[c] + t * ray.dir[c];
     if (!(pb >= lo[b] && pb <= lo[b] + 1.0 && pc >= lo[c] && pc <= lo[c] + 1.0)) { return; }
-    $scatter.hits(px.y * screen.x + px.x, t, Hit(t, cell.x, cell.y, cell.z, face.nx, face.ny, face.nz, face.material));
+$holds hits.orientation
+    $scatter.hits(px.y * screen.x + px.x, t, HitN(t, cell.x, cell.y, cell.z, f32(face.nx), f32(face.ny), f32(face.nz), face.material));
+$else
+    $scatter.hits(px.y * screen.x + px.x, t, Hit(t, cell.x, cell.y, cell.z, face.material));
+$end
 }
 ";
 
@@ -57,7 +61,7 @@ pub fn component() -> Component {
     Component {
         doc: "The nearest front face hit through each pixel, faces drawn by the GPU's rasteriser.",
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::port::<Hit>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits")],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "hits",

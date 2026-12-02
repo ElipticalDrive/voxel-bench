@@ -2,8 +2,9 @@
 //! from what its readers read.
 //!
 //! An input states the parts of its type its node reads ([`Port::reads`]), always or only with
-//! one of the node's own features on; an output carrying an input of its own type
-//! ([`Port::carries`]) passes the demand on it to that input; a graph output or an observed
+//! one of the node's own features on; an output carrying an input whose type states parts
+//! ([`Port::carries`]: its own type, or another stating parts of the same names, as a field of
+//! hits carries the query it asks) passes the demand on it to that input, part by name; a graph output or an observed
 //! edge asks every part of what it shows. A value read by several readers is one value: its
 //! output is asked what any of them reads, and its edges all hold that. Several values bound to
 //! one input (an iterated edge beside the first value) are asked alike, so the input has one
@@ -70,6 +71,14 @@ pub fn names(port: &Port, bits: u32) -> Vec<&'static str> {
     port.parts.map_or(vec![], |p| p.names(bits))
 }
 
+/// The bits `bits` of `from`'s parts as those of `to`'s of the same names.
+fn by_name(from: &Port, to: &Port, bits: u32) -> u32 {
+    match (from.parts, to.parts) {
+        (Some(f), Some(t)) => t.bits(f.names(bits)),
+        _ => 0,
+    }
+}
+
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid { at: at.to_string(), reason: reason.to_string() }
 }
@@ -123,7 +132,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             *asked_out.entry(o).or_default() |= all(out_port(o));
         }
     }
-    // Carried inputs: per output, the inputs of its type it carries.
+    // Carried inputs: per output, the inputs stating parts it carries.
     let carried: Vec<((usize, usize), (usize, usize))> = comps
         .iter()
         .enumerate()
@@ -132,7 +141,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             c.outputs.iter().enumerate().flat_map(move |(p, out)| {
                 out.carries.iter().filter_map(move |name| {
                     let i = c.inputs.iter().position(|q| q.name == *name)?;
-                    (out.parts.is_some() && c.inputs[i].ty == out.ty).then_some(((n, p), (n, i)))
+                    (out.parts.is_some() && c.inputs[i].parts.is_some()).then_some(((n, p), (n, i)))
                 })
             })
         })
@@ -146,7 +155,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         }
         for &(o, i) in &carried {
             let want = asked_out.get(&o).copied().unwrap_or(0);
-            *asked_in.entry(i).or_default() |= want;
+            *asked_in.entry(i).or_default() |= by_name(out_port(o), in_port(i), want);
         }
         // Several values bound to one input are asked alike: one element there.
         let mut bound: HashMap<(usize, usize), u32> = HashMap::new();

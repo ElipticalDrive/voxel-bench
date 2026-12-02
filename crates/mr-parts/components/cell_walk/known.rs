@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    ray_query::{self, Hit},
+    ray_query::{self, Hit, Orientation},
     world_changes::{self, Change},
 };
 use mr_core::Ray;
@@ -15,7 +15,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
     Ray { origin, dir }
 }
 
-fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit>)>) -> Frame {
+fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> Frame {
     let changes: world_changes::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
     Frame { inputs: vec![given(changes)], expect: vec![Some(ray_query::answers(asked))] }
 }
@@ -28,13 +28,13 @@ pub fn answers() -> Vec<Known> {
             name: "edits applied: a cell removed, a material changed, nothing changed",
             frames: vec![
                 // A [0,0,0] (1) and B [0,0,3] (2): A's face z = 0 at t = 2 comes first.
-                frame(vec![([0, 0, 0], 1), ([0, 0, 3], 2)], vec![(along_z, 100.0, Some(Hit { t: 2.0, cell: [0, 0, 0], normal: [0, 0, -1], material: 1 }))]),
+                frame(vec![([0, 0, 0], 1), ([0, 0, 3], 2)], vec![(along_z, 100.0, Some(ray_query::axis_hit(2.0, [0, 0, 0], [0, 0, -1], 1)))]),
                 // A removed: B's face z = 3 at t = 5.
-                frame(vec![([0, 0, 0], 0)], vec![(along_z, 100.0, Some(Hit { t: 5.0, cell: [0, 0, 3], normal: [0, 0, -1], material: 2 }))]),
+                frame(vec![([0, 0, 0], 0)], vec![(along_z, 100.0, Some(ray_query::axis_hit(5.0, [0, 0, 3], [0, 0, -1], 2)))]),
                 // B now of material 5: same place.
-                frame(vec![([0, 0, 3], 5)], vec![(along_z, 100.0, Some(Hit { t: 5.0, cell: [0, 0, 3], normal: [0, 0, -1], material: 5 }))]),
+                frame(vec![([0, 0, 3], 5)], vec![(along_z, 100.0, Some(ray_query::axis_hit(5.0, [0, 0, 3], [0, 0, -1], 5)))]),
                 // No change: the world stays.
-                frame(vec![], vec![(along_z, 100.0, Some(Hit { t: 5.0, cell: [0, 0, 3], normal: [0, 0, -1], material: 5 }))]),
+                frame(vec![], vec![(along_z, 100.0, Some(ray_query::axis_hit(5.0, [0, 0, 3], [0, 0, -1], 5)))]),
             ],
         },
         Known {
@@ -44,9 +44,9 @@ pub fn answers() -> Vec<Known> {
                 vec![([2, 0, 0], 3), ([4, 0, 0], 1)],
                 vec![
                     // From x = -1.5 along +x: C's face x = 2 at t = 3.5.
-                    (ray([-1.5, 0.5, 0.5], [1.0, 0.0, 0.0]), 100.0, Some(Hit { t: 3.5, cell: [2, 0, 0], normal: [-1, 0, 0], material: 3 })),
+                    (ray([-1.5, 0.5, 0.5], [1.0, 0.0, 0.0]), 100.0, Some(ray_query::axis_hit(3.5, [2, 0, 0], [-1, 0, 0], 3))),
                     // From x = 10.5 along -x: D's face x = 5 at t = 5.5.
-                    (ray([10.5, 0.5, 0.5], [-1.0, 0.0, 0.0]), 100.0, Some(Hit { t: 5.5, cell: [4, 0, 0], normal: [1, 0, 0], material: 1 })),
+                    (ray([10.5, 0.5, 0.5], [-1.0, 0.0, 0.0]), 100.0, Some(ray_query::axis_hit(5.5, [4, 0, 0], [1, 0, 0], 1))),
                     // Down at x = 0.5: no cell has x = 0.
                     (ray([0.5, 5.5, 0.5], [0.0, -1.0, 0.0]), 100.0, None),
                 ],

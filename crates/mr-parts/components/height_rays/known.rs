@@ -9,16 +9,16 @@ use crate::edges::{
     camera::{self, Rays},
     field::{self, Field},
     heightfield::{self, Column, Given},
-    ray_query::Hit,
+    ray_query::{self, Hit, Orientation},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
 use mr_core::Ray;
 
-fn case(name: &'static str, screen: View, rays: Vec<Ray>, h: Given, hits: Vec<Hit>) -> Known {
+fn case(name: &'static str, screen: View, rays: Vec<Ray>, h: Given, hits: Vec<Hit<Orientation>>) -> Known {
     let cam: camera::Value = Arc::new(Rays(rays));
     let h: heightfield::Value = Arc::new(h);
-    let want: field::Value<Hit> = Arc::new(Field { values: hits });
+    let want: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits });
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(h), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
@@ -42,9 +42,9 @@ pub fn answers() -> Vec<Known> {
             ],
             Given { bounds: ([0, 0], [3, 1]), columns: vec![([0, 0], Column { bottom: 0, top: 2, material: 3 }), ([2, 0], Column { bottom: 0, top: 0, material: 1 })] },
             vec![
-                Hit { t: 7.0, cell: [0, 2, 0], normal: [0, 1, 0], material: 3 },
+                ray_query::axis_hit(7.0, [0, 2, 0], [0, 1, 0], 3),
                 Hit::MISS,
-                Hit { t: 2.5, cell: [2, 0, 0], normal: [1, 0, 0], material: 1 },
+                ray_query::axis_hit(2.5, [2, 0, 0], [1, 0, 0], 1),
                 Hit::MISS,
             ],
         ),
@@ -55,7 +55,7 @@ pub fn answers() -> Vec<Known> {
             // Along +z at y = 2.5: R's cell [1,2,1], face z = 1 at t = 4.
             vec![ray([1.5, 2.5, -3.0], [0.0, 0.0, 1.0])],
             Given { bounds: ([-2, -2], [4, 4]), columns: vec![([1, 1], Column { bottom: 2, top: 3, material: 5 })] },
-            vec![Hit { t: 4.0, cell: [1, 2, 1], normal: [0, 0, -1], material: 5 }],
+            vec![ray_query::axis_hit(4.0, [1, 2, 1], [0, 0, -1], 5)],
         ),
         // S at (0, 0): y 3..=4, material 2, floating: the cells y 0..=2 below it are empty.
         case(
@@ -68,7 +68,7 @@ pub fn answers() -> Vec<Known> {
                 ray([-2.0, 3.5, 0.5], [1.0, 0.0, 0.0]),
             ],
             Given { bounds: ([0, 0], [1, 1]), columns: vec![([0, 0], Column { bottom: 3, top: 4, material: 2 })] },
-            vec![Hit::MISS, Hit { t: 2.0, cell: [0, 3, 0], normal: [-1, 0, 0], material: 2 }],
+            vec![Hit::MISS, ray_query::axis_hit(2.0, [0, 3, 0], [-1, 0, 0], 2)],
         ),
     ]
 }

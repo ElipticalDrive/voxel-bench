@@ -12,27 +12,22 @@ pub struct Triangle {
     pub material: u16,
 }
 
-impl Triangle {
-    /// The cell holding its first corner: the cell a hit on it names (a triangle lies in no one
-    /// cell; this tells which triangle was hit, the same in every API).
-    pub fn cell(&self) -> [i32; 3] {
-        self.corners[0].map(|c| c.floor() as i32)
-    }
+/// The orientation a hit on a triangle reports: its geometric normal `n` (corners b - a cross
+/// c - a) as a unit vector, turned towards the side the ray came from (`facing`: the ray met the
+/// side `n` points to).
+pub fn orientation(n: [f64; 3], facing: bool) -> [f32; 3] {
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    let s = if facing { l } else { -l };
+    n.map(|c| (c / s) as f32)
 }
 
-/// The axis-aligned normal a hit on a triangle reports: the axis of the largest component of its
-/// geometric normal `n` (of equal ones the first), signed towards the side the ray came from
-/// (`facing`: the ray met the side `n` points to).
-pub fn hit_normal(n: [f64; 3], facing: bool) -> [i8; 3] {
-    let mut axis = 0;
-    for a in 1..3 {
-        if n[a].abs() > n[axis].abs() {
-            axis = a;
-        }
-    }
-    let mut out = [0i8; 3];
-    out[axis] = if (n[axis] > 0.0) == facing { 1 } else { -1 };
-    out
+/// [`orientation`] in `f32`, as code in `f32` computes it (the same in WGSL: `n / sqrt(dot(n,
+/// n))`, negated where not facing).
+#[inline]
+pub fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    let s = if facing { l } else { -l };
+    n.map(|c| c / s)
 }
 
 /// What WGSL code sees of a triangle.

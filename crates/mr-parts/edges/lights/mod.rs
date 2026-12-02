@@ -20,10 +20,20 @@ pub struct Lights {
 }
 
 impl Lights {
-    /// The light on a face facing the axis direction `normal` (one component 1 or -1).
-    pub fn side(&self, normal: [i8; 3]) -> f32 {
-        let axis = normal.iter().position(|&c| c != 0).unwrap_or(1);
-        self.sides[2 * axis + usize::from(normal[axis] < 0)]
+    /// The light on the side a surface of orientation `n` looks most towards: the axis of its
+    /// largest component (of equal ones the first), by that component's sign; all zero (no
+    /// surface: a ray starting inside a cell) as facing up.
+    pub fn side(&self, n: [f32; 3]) -> f32 {
+        if n == [0.0; 3] {
+            return self.sides[2];
+        }
+        let mut axis = 0;
+        for a in 1..3 {
+            if n[a].abs() > n[axis].abs() {
+                axis = a;
+            }
+        }
+        self.sides[2 * axis + usize::from(n[axis] < 0.0)]
     }
 
     /// Its stored form: the sky's r g b, then the six sides, each as `f32` bits.

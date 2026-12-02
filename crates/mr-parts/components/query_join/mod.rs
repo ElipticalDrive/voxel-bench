@@ -3,13 +3,13 @@
 //! place that casts rays).
 use std::sync::Arc;
 
-use crate::edges::ray_query::{self, Hit, RayQuery};
+use crate::edges::ray_query::{self, Hit, Orient, Orientation, RayQuery};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-struct Join(ray_query::Value, ray_query::Value);
+struct Join<O: Orient>(ray_query::Value<O>, ray_query::Value<O>);
 
-impl RayQuery for Join {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+impl<O: Orient> RayQuery<O> for Join<O> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let a = self.0.cast(ray, tmax);
         match self.1.cast(ray, tmax) {
             Some(b) if a.is_none_or(|a| b.t < a.t) => Some(b),
@@ -19,21 +19,34 @@ impl RayQuery for Join {
 }
 
 const WGSL: &str = "
+$holds query.orientation
+fn $self.query.cast(ray: Ray, tmax: f32) -> HitN {
+$else
 fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
+$end
     let a = $first.cast(ray, tmax);
     let b = $second.cast(ray, tmax);
+$holds query.orientation
     if (b.material != 0u && (a.material == 0u || b.t < a.t)) { return b; }
     return a;
+$else
+    if (b.material != 0u && (a.material == 0u || b.t < a.t)) { return Hit(b.t, b.cx, b.cy, b.cz, b.material); }
+    return Hit(a.t, a.cx, a.cy, a.cz, a.material);
+$end
 }
 ";
 
-struct Node;
+/// Whether its query's hits hold the orientation (its inputs then hold it too: it carries them).
+struct Node(bool);
+
+fn run<O: Orient>(io: &mut Io) {
+    let q: ray_query::Value<O> = Arc::new(Join(ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1)));
+    io.put(0, q);
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let a: &ray_query::Value = io.input(0);
-        let b: &ray_query::Value = io.input(1);
-        io.put::<ray_query::Value>(0, Arc::new(Join(a.clone(), b.clone())));
+        if self.0 { run::<Orientation>(io) } else { run::<()>(io) }
     }
 }
 
@@ -41,7 +54,7 @@ pub fn component() -> Component {
     Component {
         doc: "Two ray queries asked as one: the nearer hit, the first's of equally near ones.",
         inputs: vec![ray_query::port("first"), ray_query::port("second")],
-        outputs: vec![ray_query::port("query")],
+        outputs: vec![ray_query::port("query").carries("first").carries("second")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "cast",
@@ -51,7 +64,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

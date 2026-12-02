@@ -8,27 +8,32 @@ use crate::edges::{
     camera_data,
     camera,
     field::{self, Field},
-    ray_query::{self, Hit},
+    ray_query::{self, Hit, Orient, Orientation},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-struct Node;
+/// Whether its hits hold the orientation.
+struct Node(bool);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let cam: &camera::Value = io.input(0);
-        let query: &ray_query::Value = io.input(1);
-        let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| query.cast(&cam.ray(px, screen), 1000.0).unwrap_or(Hit::MISS));
-        io.put::<field::Value<Hit>>(0, Arc::new(out));
+        if self.0 { run::<Orientation>(io) } else { run::<()>(io) }
     }
+}
+
+fn run<O: Orient>(io: &mut Io) {
+    let cam: &camera::Value = io.input(0);
+    let query = ray_query::input::<O>(io, 1);
+    let screen = io.extent;
+    let out = Field::from_fn(io.extent, io.rows, |px| query.cast(&cam.ray(px, screen), 1000.0).unwrap_or(Hit::MISS));
+    io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
 }
 
 pub fn component() -> Component {
     Component {
         doc: "Reference: the query's answer along each pixel's camera ray.",
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::port::<Hit>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "hits",
@@ -38,7 +43,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,

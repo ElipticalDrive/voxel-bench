@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera,
     field::{self, Field},
-    ray_query::{self, Hit},
+    ray_query::{self, Hit, Orient, Orientation},
     tiles::{self, Tile},
     voxel_volume,
 };
@@ -16,6 +16,8 @@ use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, K
 
 struct Node {
     tmax: f32,
+    /// Whether its hits hold the orientation.
+    oriented: bool,
 }
 
 /// The box's eight corners.
@@ -54,8 +56,12 @@ fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
     let c = Tile(max(t.x0, seen.x), max(t.y0, seen.y), min(t.x1, seen.z), min(t.y1, seen.w));
     if (c.x0 >= c.x1 || c.y0 >= c.y1) { return; }
     if (c.x1 - c.x0 == 1u && c.y1 - c.y0 == 1u) {
-        let hit = $query.cast($camera.ray(vec2<u32>(c.x0, c.y0), screen), f32($knob.tmax));
-        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, hit);
+        let h = $query.cast($camera.ray(vec2<u32>(c.x0, c.y0), screen), f32($knob.tmax));
+$holds hits.orientation
+        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, h);
+$else
+        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, Hit(h.t, h.cx, h.cy, h.cz, h.material));
+$end
         return;
     }
     let m = vec2<u32>((c.x0 + c.x1 + 1u) / 2u, (c.y0 + c.y1 + 1u) / 2u);
@@ -68,14 +74,20 @@ fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
+        if self.oriented { self.run::<Orientation>(io) } else { self.run::<()>(io) }
+    }
+}
+
+impl Node {
+    fn run<O: Orient>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let volume: &voxel_volume::Value = io.input(1);
-        let query: &ray_query::Value = io.input(2);
+        let query = ray_query::input::<O>(io, 2);
         let tiles: &tiles::Value = io.input(3);
         let screen = io.extent;
         let (lo, hi) = volume.bounds();
         let seen = if (0..3).any(|a| hi[a] <= lo[a]) { [0; 4] } else { cam.bounds(&corners((lo, hi)), screen) };
-        let mut values = vec![Hit::MISS; screen[0] as usize * screen[1] as usize];
+        let mut values = vec![Hit::<O>::MISS; screen[0] as usize * screen[1] as usize];
         let mut children = vec![];
         for t in tiles.iter().filter_map(|t| clip(t, seen)) {
             if t.size() == [1, 1] {
@@ -86,7 +98,7 @@ impl DynNode for Node {
             }
         }
         io.put::<tiles::Value>(0, Arc::new(children));
-        io.put::<field::Value<Hit>>(1, Arc::new(Field { values }));
+        io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
     }
 }
 
@@ -94,7 +106,7 @@ pub fn component() -> Component {
     Component {
         doc: "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
-        outputs: vec![tiles::port("children"), field::port::<Hit>("hits")],
+        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query")],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "discover",
@@ -112,7 +124,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
+        new: |k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(1, ray_query::ORIENTATION) }),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

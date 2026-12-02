@@ -2,30 +2,25 @@
 //! for every ray within its `tmax`; the join answers the smaller t, the first's of equal ones.
 use std::sync::Arc;
 
-use crate::edges::ray_query::{self, Hit, RayQuery};
+use crate::edges::ray_query::{self, Hit, Orientation, RayQuery};
 use mr_core::Ray;
 use mr_core::known::{Frame, Known, given};
 
 /// Answers `hit` to every ray whose `tmax` reaches it.
-struct Fixed(Option<Hit>);
+struct Fixed(Option<Hit<Orientation>>);
 
-impl RayQuery for Fixed {
-    fn cast(&self, _: &Ray, tmax: f32) -> Option<Hit> {
+impl RayQuery<Orientation> for Fixed {
+    fn cast(&self, _: &Ray, tmax: f32) -> Option<Hit<Orientation>> {
         self.0.filter(|h| h.t <= tmax)
     }
 }
 
-fn at(t: f32, material: u16) -> Option<Hit> {
-    Some(Hit {
-        t,
-        cell: [material as i32, 0, 0],
-        normal: [0, 1, 0],
-        material,
-    })
+fn at(t: f32, material: u16) -> Option<Hit<Orientation>> {
+    Some(ray_query::axis_hit(t, [material as i32, 0, 0], [0, 1, 0], material))
 }
 
-fn case(first: Option<Hit>, second: Option<Hit>, tmax: f32, want: Option<Hit>) -> Frame {
-    let q = |h| -> ray_query::Value { Arc::new(Fixed(h)) };
+fn case(first: Option<Hit<Orientation>>, second: Option<Hit<Orientation>>, tmax: f32, want: Option<Hit<Orientation>>) -> Frame {
+    let q = |h| -> ray_query::Value<Orientation> { Arc::new(Fixed(h)) };
     let ray = Ray {
         origin: [0.0; 3],
         dir: [0.0, 0.0, 1.0],

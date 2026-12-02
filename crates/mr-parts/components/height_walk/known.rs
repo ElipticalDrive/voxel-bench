@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     heightfield::{self, Column, Given},
-    ray_query::{self, Hit},
+    ray_query::{self, Hit, Orientation},
 };
 use mr_core::Ray;
 use mr_core::known::{Frame, Known, given};
@@ -15,7 +15,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
     Ray { origin, dir }
 }
 
-fn case(name: &'static str, h: Given, asked: Vec<(Ray, f32, Option<Hit>)>) -> Known {
+fn case(name: &'static str, h: Given, asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> Known {
     let h: heightfield::Value = Arc::new(h);
     Known { name, frames: vec![Frame { inputs: vec![given(h)], expect: vec![Some(ray_query::answers(asked))] }] }
 }
@@ -29,15 +29,15 @@ pub fn answers() -> Vec<Known> {
             Given { bounds: ([0, 0], [3, 1]), columns: vec![([0, 0], Column { bottom: 0, top: 2, material: 3 }), ([2, 0], Column { bottom: 0, top: 0, material: 1 })] },
             vec![
                 // Down from y = 10 onto P: its top cell's face y = 3 at t = 7.
-                (ray([0.5, 10.0, 0.5], down), 100.0, Some(Hit { t: 7.0, cell: [0, 2, 0], normal: [0, 1, 0], material: 3 })),
+                (ray([0.5, 10.0, 0.5], down), 100.0, Some(ray_query::axis_hit(7.0, [0, 2, 0], [0, 1, 0], 3))),
                 // Down at x = 1.5: no column at (1, 0).
                 (ray([1.5, 10.0, 0.5], down), 100.0, None),
                 // Down onto Q: its face y = 1 at t = 9.
-                (ray([2.5, 10.0, 0.5], down), 100.0, Some(Hit { t: 9.0, cell: [2, 0, 0], normal: [0, 1, 0], material: 1 })),
+                (ray([2.5, 10.0, 0.5], down), 100.0, Some(ray_query::axis_hit(9.0, [2, 0, 0], [0, 1, 0], 1))),
                 // Along +x at y = 1.5: P's middle cell, face x = 0 at t = 2.
-                (ray([-2.0, 1.5, 0.5], [1.0, 0.0, 0.0]), 100.0, Some(Hit { t: 2.0, cell: [0, 1, 0], normal: [-1, 0, 0], material: 3 })),
+                (ray([-2.0, 1.5, 0.5], [1.0, 0.0, 0.0]), 100.0, Some(ray_query::axis_hit(2.0, [0, 1, 0], [-1, 0, 0], 3))),
                 // Along -x at y = 0.5 from x = 5.5: Q's face x = 3 at t = 2.5, before P's x = 1 at 4.5.
-                (ray([5.5, 0.5, 0.5], [-1.0, 0.0, 0.0]), 100.0, Some(Hit { t: 2.5, cell: [2, 0, 0], normal: [1, 0, 0], material: 1 })),
+                (ray([5.5, 0.5, 0.5], [-1.0, 0.0, 0.0]), 100.0, Some(ray_query::axis_hit(2.5, [2, 0, 0], [1, 0, 0], 1))),
             ],
         ),
         // R at (1, 1): y 2..=3, material 5; the bounds larger than needed.
@@ -48,9 +48,9 @@ pub fn answers() -> Vec<Known> {
                 // Along +z at y = 0.5: under R's bottom.
                 (ray([1.5, 0.5, -3.0], [0.0, 0.0, 1.0]), 100.0, None),
                 // Along +z at y = 2.5: R's cell [1,2,1], face z = 1 at t = 4.
-                (ray([1.5, 2.5, -3.0], [0.0, 0.0, 1.0]), 100.0, Some(Hit { t: 4.0, cell: [1, 2, 1], normal: [0, 0, -1], material: 5 })),
+                (ray([1.5, 2.5, -3.0], [0.0, 0.0, 1.0]), 100.0, Some(ray_query::axis_hit(4.0, [1, 2, 1], [0, 0, -1], 5))),
                 // Down from y = 10: R's top cell [1,3,1], face y = 4 at t = 6.
-                (ray([1.5, 10.0, 1.5], down), 100.0, Some(Hit { t: 6.0, cell: [1, 3, 1], normal: [0, 1, 0], material: 5 })),
+                (ray([1.5, 10.0, 1.5], down), 100.0, Some(ray_query::axis_hit(6.0, [1, 3, 1], [0, 1, 0], 5))),
             ],
         ),
     ]

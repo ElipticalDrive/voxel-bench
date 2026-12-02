@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    ray_query::{self, Hit},
+    ray_query::{self, Hit, Orient, Orientation},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
@@ -67,7 +67,7 @@ fn $self.point(s: u32, i: u32, k: u32, range: u32) -> vec3<f32> {
     let u = vec3<u32>($self.r(s, i, k), $self.r(s, i, k + 1u), $self.r(s, i, k + 2u)) % (128u * range);
     return vec3<f32>(u) * (1.0 / 64.0) - vec3<f32>(f32(range));
 }
-fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> Hit {
+fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> $type.hits {
     let i = px.y * screen.x + px.x;
     let range = u32($knob.range);
     let s = $self.hash(u32($knob.seed));
@@ -97,7 +97,12 @@ fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> Hit {
     if (p % 4u == 0u) {
         tmax = f32(p / 4u % (64u * range)) * (1.0 / 64.0);
     }
-    return $query.cast(Ray(origin, dir), tmax);
+    let h = $query.cast(Ray(origin, dir), tmax);
+$holds hits.orientation
+    return h;
+$else
+    return Hit(h.t, h.cx, h.cy, h.cz, h.material);
+$end
 }
 ";
 
@@ -105,17 +110,25 @@ struct Node {
     seed: u32,
     range: u32,
     aim: bool,
+    /// Whether its hits hold the orientation.
+    oriented: bool,
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let q: &ray_query::Value = io.input(0);
+        if self.oriented { self.run::<Orientation>(io) } else { self.run::<()>(io) }
+    }
+}
+
+impl Node {
+    fn run<O: Orient>(&self, io: &mut Io) {
+        let q = ray_query::input::<O>(io, 0);
         let w = io.extent[0];
         let out = Field::from_fn(io.extent, io.rows, |px| {
             let (ray, tmax) = ray(px[1] * w + px[0], self.seed, self.range, self.aim);
             q.cast(&ray, tmax).unwrap_or(Hit::MISS)
         });
-        io.put::<field::Value<Hit>>(0, Arc::new(out));
+        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
     }
 }
 
@@ -124,7 +137,7 @@ pub fn component() -> Component {
     Component {
         doc: "Samples a ray query: the hits of random rays.",
         inputs: vec![ray_query::port("query").within(ray_query::CONTACTS, &[("aim", 1.0)]), camera_data::port("view")],
-        outputs: vec![field::port::<Hit>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
         knobs: vec![knob("seed", 1.0, "which rays"), knob("range", 12.0, "rays start and aim within this many cells of the origin"), knob("aim", 0.0, "1: rays meet cells where they touch (on faces, through edges and corners)")],
         functions: vec![FnDecl {
             name: "hits",
@@ -134,7 +147,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0 }),
+        new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "probe")],
         known: mr_core::known::none,

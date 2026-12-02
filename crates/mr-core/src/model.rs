@@ -47,8 +47,9 @@ pub struct Port {
     /// feature is off for the node.
     pub only_with: Option<Feature>,
     /// For an output: the inputs (by name) whose features it carries: it supports every
-    /// feature the value bound to one of them supports. Of an input of its own type, it also
-    /// passes on the demand for parts ([`Parts`]): what its readers read, the input must hold.
+    /// feature the value bound to one of them supports. Of an input whose type states parts of
+    /// the same names (its own type, or another), it also passes on the demand for parts
+    /// ([`Parts`]): what its readers read, the input must hold.
     pub carries: Vec<&'static str>,
     /// The parts its type states that providers give on demand ([`Parts`]), stated by the
     /// edge type.
@@ -89,6 +90,23 @@ impl Parts {
     pub fn names(&self, held: u32) -> Vec<&'static str> {
         self.parts.iter().enumerate().filter(|(k, _)| held >> k & 1 == 1).map(|(_, p)| p.name).collect()
     }
+}
+
+/// A family of element types stating parts given on demand ([`Parts`]): per set of parts held,
+/// the element holding them, put into any container of elements ([`Container`]). So a generic
+/// container type (a field of elements) states the parts of the elements it holds without
+/// naming them, and they without naming it.
+pub trait Family: 'static {
+    /// The parts, in the order of their bits.
+    const PARTS: &'static [TypePart];
+    /// The port of container `C` of the element holding the parts whose bits are set in `held`.
+    fn port<C: Container>(held: u32) -> Port;
+}
+
+/// A container type generic over its element ([`Family`]).
+pub trait Container {
+    /// Its port (unnamed) holding elements `T`.
+    fn port<T: Element>() -> Port;
 }
 
 /// A feature of the rendered result (lighting, transparency, ...), declared by the library: a
@@ -345,7 +363,8 @@ impl Port {
         self.only_with = Some(feature);
         self
     }
-    /// An output carrying the features of the input named `input`
+    /// An output carrying the features of the input named `input`, and the demand for the parts
+    /// of its own type that input states by name ([`crate::parts`])
     /// ([`Port::carries`](field@Port::carries)).
     pub fn carries(mut self, input: &'static str) -> Port {
         self.carries.push(input);

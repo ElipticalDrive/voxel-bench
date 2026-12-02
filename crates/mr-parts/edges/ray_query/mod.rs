@@ -1,38 +1,169 @@
 //! A ray query: asked along a ray, answers with the first hit.
+//!
+//! A hit tells where along the ray it is, what was hit and the place: its `material` (never 0:
+//! stored, material 0 means nothing was hit, [`Hit::MISS`]) and its `cell`, the cell of space
+//! holding the point of the hit taken just behind the surface along the ray ([`cell_behind`]):
+//! for a voxel the cell hit, for anything else the same rule from its hit point, so no reader
+//! asks who made a hit. The surface's orientation there is a part providers give on demand
+//! ([`ORIENTATION`]): held only on the edges whose readers state they read it, computed only by
+//! the providers of those ([`Hit`]`<`[`Orientation`]`>`; `Hit<()>` holds none).
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port, Ray, math::rounding_steps};
+use mr_core::{ApiType, Container, Difference, Element, Family, Io, Parts, Port, Ray, TypePart, math::rounding_steps};
 
-/// Where a ray first meets the world. A hit's material is never 0 (empty): stored, a `Hit`
-/// with material 0 means nothing was hit ([`Hit::MISS`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hit {
-    /// Distance along the ray, in units of its direction.
-    pub t: f32,
-    /// The cell hit.
-    pub cell: [i32; 3],
-    /// The outward normal of the face entered (all zero if the ray starts inside the cell).
-    pub normal: [i8; 3],
-    pub material: u16,
+/// The part of a hit given on demand: the surface's orientation where the ray met it.
+pub const ORIENTATION: &str = "orientation";
+
+/// The parts of hits and ray queries (one list: an output of hits carrying a query passes the
+/// demand on by name).
+pub const PARTS: &[TypePart] = &[TypePart {
+    name: ORIENTATION,
+    doc: "the outward unit normal of the surface where the ray met it, on the side the ray came from (a voxel's face axis, a triangle's plane); all zero where the ray starts inside a cell",
+}];
+
+/// A hit's orientation held ([`Orientation`]) or not (`()`); `()` computes nothing: the
+/// closure given to [`Orient::make`] is never called, so not in code built with it.
+pub trait Orient: Copy + Default + std::fmt::Debug + PartialEq + Send + Sync + 'static {
+    const NONE: Self;
+    const WORDS: usize;
+    /// The WGSL name of a hit holding it, and its declarations.
+    const WGSL: (&'static str, &'static str);
+    const TYPES: &'static [ApiType];
+    /// The orientation, computed by `f` only where held.
+    fn make(f: impl FnOnce() -> [f32; 3]) -> Self;
+    /// It, all zero where not held.
+    fn get(self) -> [f32; 3];
+    fn write(self, out: &mut Vec<u32>);
+    fn read(words: &[u32]) -> Self;
+    /// As another holding: kept where both hold it.
+    #[inline]
+    fn to<P: Orient>(self) -> P {
+        P::make(|| self.get())
+    }
 }
 
-impl Hit {
-    pub const MISS: Hit = Hit { t: 0.0, cell: [0; 3], normal: [0; 3], material: 0 };
-}
+/// The orientation held: a unit vector (all zero where the ray starts inside a cell).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Orientation(pub [f32; 3]);
 
-/// What WGSL code sees of a hit, and what a provider of `cast` defines:
-const WGSL: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32 }
+const WGSL0: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, material: u32 }
 // A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> Hit (material 0: nothing hit)
 ";
+const WGSL1: &str = "struct HitN { t: f32, cx: i32, cy: i32, cz: i32, nx: f32, ny: f32, nz: f32, material: u32 }
+// A ray query holding the orientation provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> HitN
+";
 
-impl Element for Hit {
-    const WORDS: usize = 8;
-    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Hit", decls: WGSL }];
+impl Orient for () {
+    const NONE: () = ();
+    const WORDS: usize = 0;
+    const WGSL: (&'static str, &'static str) = ("Hit", WGSL0);
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Hit", decls: WGSL0 }];
+    #[inline]
+    fn make(_: impl FnOnce() -> [f32; 3]) {}
+    #[inline]
+    fn get(self) -> [f32; 3] {
+        [0.0; 3]
+    }
+    #[inline]
+    fn write(self, _: &mut Vec<u32>) {}
+    #[inline]
+    fn read(_: &[u32]) {}
+}
+
+impl Orient for Orientation {
+    const NONE: Orientation = Orientation([0.0; 3]);
+    const WORDS: usize = 3;
+    const WGSL: (&'static str, &'static str) = ("HitN", WGSL1);
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "HitN", decls: WGSL1 }];
+    #[inline]
+    fn make(f: impl FnOnce() -> [f32; 3]) -> Orientation {
+        Orientation(f())
+    }
+    #[inline]
+    fn get(self) -> [f32; 3] {
+        self.0
+    }
+    #[inline]
+    fn write(self, out: &mut Vec<u32>) {
+        out.extend(self.0.map(f32::to_bits));
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Orientation {
+        Orientation([f32::from_bits(w[0]), f32::from_bits(w[1]), f32::from_bits(w[2])])
+    }
+}
+
+/// Where a ray first meets the world; `O`: its orientation held or not ([`Orient`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit<O = ()> {
+    /// Distance along the ray, in units of its direction.
+    pub t: f32,
+    /// The cell holding the point of the hit taken just behind the surface ([`cell_behind`]).
+    pub cell: [i32; 3],
+    pub material: u16,
+    /// The surface's orientation where the ray met it, where held ([`PARTS`]).
+    pub orientation: O,
+}
+
+impl<O: Orient> Hit<O> {
+    pub const MISS: Hit<O> = Hit { t: 0.0, cell: [0; 3], material: 0, orientation: O::NONE };
+
+    /// A hit, its orientation computed by `orientation` only where held.
+    #[inline]
+    pub fn new(t: f32, cell: [i32; 3], material: u16, orientation: impl FnOnce() -> [f32; 3]) -> Hit<O> {
+        Hit { t, cell, material, orientation: O::make(orientation) }
+    }
+    /// As another holding: the orientation kept where both hold it.
+    #[inline]
+    pub fn to<P: Orient>(self) -> Hit<P> {
+        Hit { t: self.t, cell: self.cell, material: self.material, orientation: self.orientation.to() }
+    }
+}
+
+/// The orientation of a voxel's face entered along `axis` by a ray stepping `dir` (none: the
+/// ray starts inside the cell, all zero).
+#[inline]
+pub fn face(axis: Option<usize>, dir: [f32; 3]) -> [f32; 3] {
+    let mut n = [0.0; 3];
+    if let Some(a) = axis {
+        n[a] = if dir[a] > 0.0 { -1.0 } else { 1.0 };
+    }
+    n
+}
+
+/// For known answers: a hit holding the orientation, a voxel face's axis given as `[0, 0, -1]`
+/// (all zero: none).
+pub const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: u16) -> Hit<Orientation> {
+    Hit { t, cell, material, orientation: Orientation([normal[0] as f32, normal[1] as f32, normal[2] as f32]) }
+}
+
+/// How far behind the surface, along the ray (in units of length), the point naming a hit's
+/// cell is taken.
+pub const BEHIND: f32 = 1.0 / 1024.0;
+
+/// The cell of a hit at `t` along `ray` met on a surface that is not a cell's face: the cell
+/// holding the point [`BEHIND`] past the hit along the ray.
+#[inline]
+pub fn cell_behind(ray: &Ray, t: f32) -> [i32; 3] {
+    let d = ray.dir;
+    let s = BEHIND / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    [0, 1, 2].map(|a| (ray.origin[a] + d[a] * t + d[a] * s).floor() as i32)
+}
+
+/// [`cell_behind`] in `f64` (the references').
+pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
+    let s = f64::from(BEHIND) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    [0, 1, 2].map(|a| (o[a] + d[a] * t + d[a] * s).floor() as i32)
+}
+
+impl<O: Orient> Element for Hit<O> {
+    const WORDS: usize = 5 + O::WORDS;
+    const TYPES: &'static [ApiType] = O::TYPES;
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.push(self.t.to_bits());
         out.extend(self.cell.map(|c| c as u32));
-        out.extend(self.normal.map(|n| n as i32 as u32));
+        self.orientation.write(out);
         out.push(self.material as u32);
     }
     #[inline]
@@ -40,19 +171,21 @@ impl Element for Hit {
         Hit {
             t: f32::from_bits(w[0]),
             cell: [w[1] as i32, w[2] as i32, w[3] as i32],
-            normal: [w[4] as i32 as i8, w[5] as i32 as i8, w[6] as i32 as i8],
-            material: w[7] as u16,
+            orientation: O::read(&w[4..]),
+            material: w[4 + O::WORDS] as u16,
         }
     }
-    /// A wrong cell (another cell or material, or a hit for a miss); else the normal entered,
-    /// and t in rounding steps.
+    /// A wrong cell (another cell or material, or a hit for a miss); else the orientation (where
+    /// held) in rounding steps, the most of its three components, and t in rounding steps.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
         if a.cell != b.cell || a.material != b.material {
             return vec![Difference { kind: "wrong cell", steps: None }];
         }
         let mut out = vec![];
-        if a.normal != b.normal {
-            out.push(Difference { kind: "normal", steps: None });
+        let (x, y) = (a.orientation.get(), b.orientation.get());
+        if x.map(f32::to_bits) != y.map(f32::to_bits) {
+            let steps = (0..3).map(|k| rounding_steps(x[k], y[k])).max().unwrap_or(0);
+            out.push(Difference { kind: "orientation", steps: Some(steps) });
         }
         if a.t.to_bits() != b.t.to_bits() {
             out.push(Difference { kind: "t", steps: Some(rounding_steps(a.t, b.t)) });
@@ -61,33 +194,97 @@ impl Element for Hit {
     });
 }
 
-/// A port carrying a ray query. Its empty value: every ray misses.
-pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).code("wgsl", WGSL).empty(mr_core::Empty {
-        native: || Box::new(Arc::new(Misses) as Value),
-        code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> Hit {\n    var miss: Hit;\n    return miss;\n}\n")],
-    })
+/// Hits as a family of elements stating the orientation ([`PARTS`]): a container of hits (a
+/// field of them, one per pixel) holds `Hit<()>` or `Hit<Orientation>` as its readers read.
+pub struct Hits;
+
+impl Family for Hits {
+    const PARTS: &'static [TypePart] = PARTS;
+    fn port<C: Container>(held: u32) -> Port {
+        if held == 0 { C::port::<Hit<()>>() } else { C::port::<Hit<Orientation>>() }
+    }
 }
+
+/// What a ray query answers: the first hit with `0 <= t <= tmax`, if any, its orientation as
+/// `O` holds it.
+pub trait RayQuery<O: Orient = ()> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>>;
+}
+
+/// What a ray-query edge carries, its hits holding `O`.
+pub type Value<O = ()> = Arc<dyn RayQuery<O> + Send + Sync>;
 
 /// The empty ray query: nothing to hit.
 struct Misses;
 
-impl RayQuery for Misses {
-    fn cast(&self, _: &Ray, _: f32) -> Option<Hit> {
+impl<O: Orient> RayQuery<O> for Misses {
+    fn cast(&self, _: &Ray, _: f32) -> Option<Hit<O>> {
         None
     }
 }
 
-pub trait RayQuery {
-    /// The first hit with `0 <= t <= tmax`, if any.
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit>;
+fn query_variant(held: u32) -> Port {
+    let port = match held {
+        0 => Port::of::<Value<()>>("").code("wgsl", WGSL0).empty(mr_core::Empty {
+            native: || Box::new(Arc::new(Misses) as Value<()>),
+            code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> Hit {\n    var miss: Hit;\n    return miss;\n}\n")],
+        }),
+        _ => Port::of::<Value<Orientation>>("").code("wgsl", WGSL1).empty(mr_core::Empty {
+            native: || Box::new(Arc::new(Misses) as Value<Orientation>),
+            code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> HitN {\n    var miss: HitN;\n    return miss;\n}\n")],
+        }),
+    };
+    port.parts(Parts { parts: PARTS, variant: query_variant })
+}
+
+/// A port carrying a ray query (as declared: its hits holding no part). Its empty value: every
+/// ray misses. Its WGSL code: `cast` returns `Hit`, or `HitN` where the port holds the
+/// orientation (`$holds PORT.orientation`).
+pub fn port(name: &'static str) -> Port {
+    Port { name, ..query_variant(0) }
+}
+
+/// A query answering for every holding, as a provider gives it.
+pub trait Provided: RayQuery<()> + RayQuery<Orientation> + Send + Sync + 'static {}
+impl<Q: RayQuery<()> + RayQuery<Orientation> + Send + Sync + 'static> Provided for Q {}
+
+/// Puts `q` on output `port` as the query holding the orientation where `oriented` (what its
+/// node's knobs say the port holds, [`mr_core::Knobs::output_holds`]).
+pub fn put<Q: Provided>(io: &mut Io, port: usize, oriented: bool, q: Q) {
+    if oriented {
+        io.put::<Value<Orientation>>(port, Arc::new(q));
+    } else {
+        io.put::<Value<()>>(port, Arc::new(q));
+    }
+}
+
+/// A query holding the orientation asked as one holding none.
+struct Narrowed(Value<Orientation>);
+
+impl RayQuery<()> for Narrowed {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<()>> {
+        self.0.cast(ray, tmax).map(Hit::to)
+    }
+}
+
+/// The query on input `i` as one whose hits hold `O`: as given where it holds that, narrowed
+/// where it holds more (a reader whose own output holds less than another reader of the same
+/// value asks).
+pub fn input<O: Orient>(io: &Io, i: usize) -> Value<O> {
+    let v = io.value(i).expect("a query bound");
+    if let Some(q) = v.downcast_ref::<Value<O>>() {
+        return q.clone();
+    }
+    let wide = v.downcast_ref::<Value<Orientation>>().expect("a ray query");
+    let narrowed: Value<()> = Arc::new(Narrowed(wide.clone()));
+    (&narrowed as &dyn std::any::Any).downcast_ref::<Value<O>>().expect("a query holds what any reader asks").clone()
 }
 
 /// The references' walk: `ray` against the box of every cell of `cells`, the nearest kept;
 /// of equal `t`, the first in `cells` (references list cells in (z, y, x) order). Slow by
 /// design and simple enough to trust.
-pub fn nearest_cell(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit> {
-    let mut best: Option<Hit> = None;
+pub fn nearest_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+    let mut best: Option<Hit<O>> = None;
     for &(cell, material) in cells {
         let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
         let mut miss = false;
@@ -107,11 +304,7 @@ pub fn nearest_cell(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<H
         if miss || t0 > t1 || best.is_some_and(|b| b.t <= t0) {
             continue;
         }
-        let mut normal = [0i8; 3];
-        if let Some(a) = axis {
-            normal[a] = if ray.dir[a] > 0.0 { -1 } else { 1 };
-        }
-        best = Some(Hit { t: t0, cell, normal, material });
+        best = Some(Hit::new(t0, cell, material, || face(axis, ray.dir)));
     }
     best
 }
@@ -157,7 +350,7 @@ pub fn contact_knob() -> mr_core::KnobDecl {
 }
 
 /// [`nearest_cell`] in mode `contact`.
-pub fn nearest_cell_in(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, contact: Contact) -> Option<Hit> {
+pub fn nearest_cell_in<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, contact: Contact) -> Option<Hit<O>> {
     match contact {
         Contact::Touch => nearest_cell(cells, ray, tmax),
         Contact::Step => stepped_cell(cells, ray, tmax),
@@ -166,9 +359,9 @@ pub fn nearest_cell_in(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, contact:
 
 /// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), each cell
 /// tested on its own: the distances at which the ray enters and leaves each axis's slab of it.
-fn stepped_cell(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit> {
+fn stepped_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
     // The best so far, ordered by (t in, t out, axes entered at t in).
-    let mut best: Option<(Hit, f32, usize)> = None;
+    let mut best: Option<(Hit<O>, f32, usize)> = None;
     'cells: for &(cell, material) in cells {
         let (mut entry, mut exit) = ([None; 3], [f32::INFINITY; 3]);
         for a in 0..3 {
@@ -201,28 +394,22 @@ fn stepped_cell(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit> 
                 continue;
             }
         }
-        let mut normal = [0i8; 3];
-        let mut t = t_in;
-        if let Some(&a) = entering.last() {
-            normal[a] = if ray.dir[a] > 0.0 { -1 } else { 1 };
-            t = entry[a].expect("entered");
-        }
+        let axis = entering.last().copied();
+        let t = axis.map_or(t_in, |a| entry[a].expect("entered"));
         let key = (t_in, t_out, entering.len());
         if best.as_ref().is_some_and(|(b, out, n)| (b.t, *out, *n) <= key) {
             continue;
         }
-        best = Some((Hit { t, cell, normal, material }, t_out, entering.len()));
+        best = Some((Hit::new(t, cell, material, || face(axis, ray.dir)), t_out, entering.len()));
     }
     best.map(|(h, ..)| h)
 }
 
-/// What a ray-query edge carries.
-pub type Value = Arc<dyn RayQuery + Send + Sync>;
 
-
-/// For known answers: rays asked with their `tmax` and the hit expected of each (`None`: none).
-pub fn answers(asked: Vec<(Ray, f32, Option<Hit>)>) -> mr_core::known::Expect {
-    mr_core::known::Expect::asked(move |q: &Value| {
+/// For known answers: rays asked with their `tmax` and the hit expected of each (`None`: none),
+/// its orientation too (known answers are run on whole values).
+pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> mr_core::known::Expect {
+    mr_core::known::Expect::asked(move |q: &Value<Orientation>| {
         asked
             .iter()
             .filter_map(|(ray, tmax, want)| {
@@ -239,7 +426,7 @@ mod tests {
 
     fn cast(cells: &[[i32; 3]], origin: [f32; 3], dir: [f32; 3], contact: Contact) -> Option<([i32; 3], f32, [i8; 3])> {
         let cells: Vec<([i32; 3], u16)> = cells.iter().map(|&c| (c, 1)).collect();
-        nearest_cell_in(&cells, &Ray { origin, dir }, 1000.0, contact).map(|h| (h.cell, h.t, h.normal))
+        nearest_cell_in::<Orientation>(&cells, &Ray { origin, dir }, 1000.0, contact).map(|h| (h.cell, h.t, h.orientation.0.map(|c| c as i8)))
     }
 
     /// A ray starting on the face x = 1 between cells (0, 0, 0) and (1, 0, 0), only the first

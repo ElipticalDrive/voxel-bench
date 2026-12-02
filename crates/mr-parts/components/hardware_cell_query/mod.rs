@@ -12,6 +12,11 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 /// The query in WGSL. Bindings: the boxes (six floats per cell), the cells (x, y, z, material
 /// per box) and the structure over the boxes.
 const WGSL: &str = "
+$holds query.orientation
+alias $self.Hit = HitN;
+$else
+alias $self.Hit = Hit;
+$end
 @group(0) @binding($bind.0) var<storage, read_write> $self.boxes: array<f32>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.cells: array<vec4<i32>>;
 @group(0) @binding($boxes.0) var $self.scene: acceleration_structure;
@@ -40,8 +45,8 @@ fn $self.enter(o: vec3<f32>, d: vec3<f32>, c: vec3<i32>, tmax: f32) -> vec2<f32>
     return vec2<f32>(t0, axis);
 }
 
-fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
-    var miss: Hit;
+fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
+    var miss: $self.Hit;
     var q: ray_query;
     // The nearest box met so far (index, t): of equally near ones the first in (z, y, x) order.
     var best = -1;
@@ -62,12 +67,17 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
     if (best < 0) { return miss; }
     let cell = $self.cells[best];
     let e = $self.enter(ray.origin, ray.dir, cell.xyz, tmax);
+$holds query.orientation
     var normal = vec3<i32>(0);
-    if (e.y >= 0.0) {
-        let a = i32(e.y);
-        normal[a] = select(1, -1, ray.dir[a] > 0.0);
-    }
-    return Hit(e.x, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, u32(cell.w));
+$end
+$holds query.orientation
+    if (e.y >= 0.0) { normal[i32(e.y)] = select(1, -1, ray.dir[i32(e.y)] > 0.0); }
+$end
+$holds query.orientation
+    return HitN(e.x, cell.x, cell.y, cell.z, f32(normal.x), f32(normal.y), f32(normal.z), u32(cell.w));
+$else
+    return Hit(e.x, cell.x, cell.y, cell.z, u32(cell.w));
+$end
 }
 
 // Whether cell `a` comes before cell `b` in (z, y, x) order.

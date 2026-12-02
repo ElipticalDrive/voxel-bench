@@ -2,29 +2,28 @@
 //! the edge type's shared reference walk (the nearest box along the ray).
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     heightfield,
-    ray_query::{self, Hit, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 struct Cells(Vec<([i32; 3], u16)>);
 
-impl RayQuery for Cells {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+impl<O: Orient> RayQuery<O> for Cells {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         ray_query::nearest_cell(&self.0, ray, tmax)
     }
 }
 
-struct Node;
+/// Whether its query's hits hold the orientation.
+struct Node(bool);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let h: &heightfield::Value = io.input(0);
         let cells = heightfield::cells(&**h);
-        io.put::<ray_query::Value>(0, Arc::new(Cells(cells)));
+        ray_query::put(io, 0, self.0, Cells(cells));
     }
 }
 
@@ -42,7 +41,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,

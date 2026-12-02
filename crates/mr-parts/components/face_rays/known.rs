@@ -9,16 +9,16 @@ use crate::edges::{
     camera::{self, Rays},
     faces::{self, Face},
     field::{self, Field},
-    ray_query::Hit,
+    ray_query::{self, Hit, Orientation},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
 use mr_core::Ray;
 
-fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit>) -> Known {
+fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit<Orientation>>) -> Known {
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: faces::Value = Arc::new(set);
-    let want: field::Value<Hit> = Arc::new(Field { values: hits });
+    let want: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits });
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(set), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
@@ -41,8 +41,8 @@ pub fn answers() -> Vec<Known> {
             ],
             vec![face([0, 0, 2], [0, 0, -1], 1), face([0, 0, 5], [0, 0, -1], 2), face([0, 0, 0], [0, 0, 1], 3), face([5, 0, 2000], [0, 0, -1], 4)],
             vec![
-                Hit { t: 3.0, cell: [0, 0, 2], normal: [0, 0, -1], material: 1 },
-                Hit { t: 9.0, cell: [0, 0, 0], normal: [0, 0, 1], material: 3 },
+                ray_query::axis_hit(3.0, [0, 0, 2], [0, 0, -1], 1),
+                ray_query::axis_hit(9.0, [0, 0, 0], [0, 0, 1], 3),
                 Hit::MISS,
             ],
         ),
@@ -53,7 +53,7 @@ pub fn answers() -> Vec<Known> {
             // From x = -2 along +x at z = 3.5: G1 at t = 2, G2 at t = 5.
             vec![ray([-2.0, 0.5, 3.5], [1.0, 0.0, 0.0])],
             vec![face([3, 0, 3], [-1, 0, 0], 5), face([0, 0, 3], [-1, 0, 0], 2)],
-            vec![Hit { t: 2.0, cell: [0, 0, 3], normal: [-1, 0, 0], material: 2 }],
+            vec![ray_query::axis_hit(2.0, [0, 0, 3], [-1, 0, 0], 2)],
         ),
     ]
 }

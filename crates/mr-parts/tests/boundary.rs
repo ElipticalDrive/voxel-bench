@@ -36,9 +36,10 @@ impl DynNode for Pass {
     }
 }
 
-/// The planted pass-through of the `K`-th stored type: input `in`, output `out`.
+/// The planted pass-through of the `K`-th stored type: input `in`, output `out`, the type as
+/// declared (stating no parts given on demand: it passes the declared element's words).
 fn pass<const K: usize>() -> Component {
-    let port = |name| Port { name, ..types()[K].1.clone() };
+    let port = |name| Port { name, parts: None, ..types()[K].1.clone() };
     Component {
         doc: "Passes its input on.",
         inputs: vec![port("in")],

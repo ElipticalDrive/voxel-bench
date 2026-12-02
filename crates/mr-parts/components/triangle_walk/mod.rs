@@ -5,10 +5,8 @@
 //! and simple enough to trust.
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
-    ray_query::{self, Hit, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery},
     triangles::{self, Triangle},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -46,28 +44,28 @@ fn meet(tri: &Triangle, o: V, d: V, tmax: f64) -> Option<(f64, V, bool)> {
 
 struct Mesh(triangles::Value);
 
-impl RayQuery for Mesh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+impl<O: Orient> RayQuery<O> for Mesh {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-        let mut best: Option<(f64, Hit)> = None;
+        let mut best: Option<(f64, V, bool, u16)> = None;
         for tri in self.0.iter() {
             if let Some((t, n, facing)) = meet(tri, o, d, f64::from(tmax))
-                && best.is_none_or(|(b, _)| t < b)
+                && best.is_none_or(|(b, ..)| t < b)
             {
-                let hit = Hit { t: t as f32, cell: tri.cell(), normal: triangles::hit_normal(n, facing), material: tri.material };
-                best = Some((t, hit));
+                best = Some((t, n, facing, tri.material));
             }
         }
-        best.map(|(_, h)| h)
+        best.map(|(t, n, facing, material)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material, || triangles::orientation(n, facing)))
     }
 }
 
-struct Node;
+/// Whether its query's hits hold the orientation.
+struct Node(bool);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let tris: &triangles::Value = io.input(0);
-        io.put::<ray_query::Value>(0, Arc::new(Mesh(tris.clone())));
+        ray_query::put(io, 0, self.0, Mesh(tris.clone()));
     }
 }
 
@@ -85,7 +83,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,

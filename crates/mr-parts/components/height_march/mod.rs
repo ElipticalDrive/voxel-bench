@@ -1,11 +1,9 @@
 //! A heightfield march: steps a ray column by column through a heightfield's (x, z) bounds
 //! (Amanatides and Woo in the plane) and stops at the first column whose solid span the ray
 //! meets while over it. One ray per call, any camera.
-use std::sync::Arc;
-
 use crate::edges::{
     heightfield,
-    ray_query::{self, Hit, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
@@ -14,8 +12,8 @@ const AXES: [usize; 2] = [0, 2];
 
 struct March(heightfield::Value);
 
-impl RayQuery for March {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+impl<O: Orient> RayQuery<O> for March {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (lo, hi) = self.0.bounds();
         if (0..2).any(|i| hi[i] <= lo[i]) {
             return None;
@@ -83,7 +81,7 @@ impl RayQuery for March {
                     } else {
                         ((o[1] + d[1] * t).floor() as i32).clamp(c.bottom, c.top)
                     };
-                    return Some(Hit { t: t.max(y0), cell: [cell[0], y, cell[1]], normal, material: c.material });
+                    return Some(Hit::new(t.max(y0), [cell[0], y, cell[1]], c.material, || normal.map(f32::from)));
                 }
             }
             t = next(cell, i);
@@ -100,8 +98,13 @@ impl RayQuery for March {
 
 /// The same march in WGSL.
 const WGSL: &str = "
-fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
-    var miss: Hit;
+$holds query.orientation
+alias $self.Hit = HitN;
+$else
+alias $self.Hit = Hit;
+$end
+fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
+    var miss: $self.Hit;
     let lo = $heightfield.bounds_min();
     let hi = $heightfield.bounds_max();
     if (any(hi <= lo)) { return miss; }
@@ -127,7 +130,9 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
     if (t > t_out) { return miss; }
     let step = select(vec2<i32>(-1), vec2<i32>(1), d > vec2<f32>(0.0));
     var cell: vec2<i32>;
+$holds query.orientation
     var normal = vec3<i32>(0);
+$end
     for (var a = 0; a < 2; a++) {
         if (axis == a) {
             cell[a] = select(hi[a] - 1, lo[a], step[a] > 0);
@@ -135,8 +140,12 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
             cell[a] = clamp(i32(floor(o[a] + d[a] * t)), lo[a], hi[a] - 1);
         }
     }
+$holds query.orientation
     if (axis == 0) { normal.x = -step.x; }
+$end
+$holds query.orientation
     if (axis == 1) { normal.z = -step.y; }
+$end
     let oy = ray.origin.y;
     let dy = ray.dir.y;
     let limit = (hi.x - lo.x) + (hi.y - lo.y) + 1;
@@ -164,30 +173,41 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
             if (max(t, y0) <= min(leave, y1)) {
                 var y: i32;
                 if (y0 > t) {
+$holds query.orientation
                     normal = vec3<i32>(0, select(1, -1, dy > 0.0), 0);
+$end
                     y = select(c.top, c.bottom, dy > 0.0);
                 } else {
                     y = clamp(i32(floor(oy + dy * t)), c.bottom, c.top);
                 }
-                return Hit(max(t, y0), cell.x, y, cell.y, normal.x, normal.y, normal.z, c.material);
+$holds query.orientation
+                return HitN(max(t, y0), cell.x, y, cell.y, f32(normal.x), f32(normal.y), f32(normal.z), c.material);
+$else
+                return Hit(max(t, y0), cell.x, y, cell.y, c.material);
+$end
             }
         }
         t = select(nz, nx, i == 0);
         cell[i] += step[i];
         if (t > t_out || cell[i] < lo[i] || cell[i] >= hi[i]) { return miss; }
+$holds query.orientation
         normal = vec3<i32>(0);
+$end
+$holds query.orientation
         if (i == 0) { normal.x = -step.x; } else { normal.z = -step.y; }
+$end
     }
     return miss;
 }
 ";
 
-struct Node;
+/// Whether its query's hits hold the orientation.
+struct Node(bool);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let field: &heightfield::Value = io.input(0);
-        io.put::<ray_query::Value>(0, Arc::new(March(field.clone())));
+        ray_query::put(io, 0, self.0, March(field.clone()));
     }
 }
 
@@ -205,7 +225,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

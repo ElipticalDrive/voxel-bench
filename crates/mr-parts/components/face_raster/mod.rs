@@ -7,18 +7,20 @@ use crate::edges::{
     camera::{self, Camera},
     faces::{self, Face},
     field::{self, Field},
-    ray_query::Hit,
+    ray_query::{self, Hit, Orient},
     camera_data,
 };
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
     tmax: f32,
+    /// Whether its hits hold the orientation.
+    oriented: bool,
 }
 
 /// Where the ray through `px` meets `face` from its front, if within `tmax`.
 #[inline]
-fn meet(cam: &dyn Camera, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Option<Hit> {
+fn meet<O: Orient>(cam: &dyn Camera, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Option<Hit<O>> {
     let a = face.axis();
     let n = face.normal[a] as f32;
     let ray = cam.ray(px, screen);
@@ -38,7 +40,7 @@ fn meet(cam: &dyn Camera, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32
             return None;
         }
     }
-    Some(Hit { t, cell: face.cell, normal: face.normal, material: face.material })
+    Some(Hit::new(t, face.cell, face.material, || face.normal.map(f32::from)))
 }
 
 /// The face's four corners.
@@ -83,20 +85,24 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, face: Face) {
             let pb = ray.origin[b] + t * ray.dir[b];
             let pc = ray.origin[c] + t * ray.dir[c];
             if (!(pb >= lo[b] && pb <= hi[b] && pc >= lo[c] && pc <= hi[c])) { continue; }
-            $scatter.hits(y * screen.x + x, t, Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, face.material));
+$holds hits.orientation
+            $scatter.hits(y * screen.x + x, t, HitN(t, cell.x, cell.y, cell.z, f32(normal.x), f32(normal.y), f32(normal.z), face.material));
+$else
+            $scatter.hits(y * screen.x + x, t, Hit(t, cell.x, cell.y, cell.z, face.material));
+$end
         }
     }
 }
 ";
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
+impl Node {
+    fn run<O: Orient>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let faces: &faces::Value = io.input(1);
         let screen = io.extent;
         let size = screen[0] as usize * screen[1] as usize;
         let mut near = vec![f32::INFINITY; size];
-        let mut values = vec![Hit::MISS; size];
+        let mut values = vec![Hit::<O>::MISS; size];
         for face in faces.iter() {
             let [x0, y0, x1, y1] = cam.bounds(&corners(face), screen);
             for y in y0..y1 {
@@ -111,10 +117,16 @@ impl DynNode for Node {
                 }
             }
         }
-        io.put::<field::Value<Hit>>(0, Arc::new(Field { values }));
+        io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
         if io.wants_keys(0) {
             io.put_keys(0, &near.iter().map(|&t| t.is_finite().then_some(t)).collect::<Vec<_>>());
         }
+    }
+}
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        if self.oriented { self.run::<ray_query::Orientation>(io) } else { self.run::<()>(io) }
     }
 }
 
@@ -122,7 +134,7 @@ pub fn component() -> Component {
     Component {
         doc: "The nearest front face hit through each pixel, faces scattered into the screen.",
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::port::<Hit>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits")],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
         functions: vec![FnDecl {
             name: "hits",
@@ -132,7 +144,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
+        new: |k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

@@ -3,10 +3,9 @@
 mod known;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use crate::edges::{
-    ray_query::{self, Contact, Hit, RayQuery},
+    ray_query::{self, Contact, Hit, Orient, RayQuery},
     world_changes,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -14,14 +13,14 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Wr
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
 struct Cells(Vec<([i32; 3], u16)>, Contact);
 
-impl RayQuery for Cells {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+impl<O: Orient> RayQuery<O> for Cells {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         ray_query::nearest_cell_in(&self.0, ray, tmax, self.1)
     }
 }
 
-/// The cells, keyed (z, y, x).
-struct Node(BTreeMap<[i32; 3], u16>, Contact);
+/// The cells, keyed (z, y, x); the contact mode; whether its query's hits hold the orientation.
+struct Node(BTreeMap<[i32; 3], u16>, Contact, bool);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -37,7 +36,7 @@ impl DynNode for Node {
             }
         } else {
             let cells = self.0.iter().map(|(k, m)| ([k[2], k[1], k[0]], *m)).collect();
-            io.put::<ray_query::Value>(0, Arc::new(Cells(cells, self.1)));
+            ray_query::put(io, 0, self.2, Cells(cells, self.1));
         }
     }
 }
@@ -66,7 +65,7 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
         ],
-        new: |k| Box::new(Node(BTreeMap::new(), Contact::of(k.get("contact")))),
+        new: |k| Box::new(Node(BTreeMap::new(), Contact::of(k.get("contact")), k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,

@@ -5,10 +5,8 @@
 //! same distances (so it hits exactly what the plain walk hits); else its plain code is built.
 //! Where its volume offers a cursor, the walk keeps it from one lookup to the next along the
 //! ray (each lookup resuming where the last left off); else its code holds none.
-use std::sync::Arc;
-
 use crate::edges::{
-    ray_query::{self, Hit, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery},
     voxel_volume,
 };
 use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -43,8 +41,8 @@ const CUBE: i32 = 1 << SHIFT;
 /// chosen when its node is made).
 struct Walk<const SKIP: bool, const CURSOR: bool>(voxel_volume::Value);
 
-impl<const SKIP: bool, const CURSOR: bool> RayQuery for Walk<SKIP, CURSOR> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit> {
+impl<const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O> for Walk<SKIP, CURSOR> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (lo, hi) = self.0.bounds();
         if (0..3).any(|a| hi[a] <= lo[a]) {
             return None;
@@ -106,7 +104,7 @@ impl<const SKIP: bool, const CURSOR: bool> RayQuery for Walk<SKIP, CURSOR> {
             }
             let material = if CURSOR { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
             if material != 0 {
-                return Some(Hit { t, cell, normal, material });
+                return Some(Hit::new(t, cell, material, || normal.map(f32::from)));
             }
             // The distance to each face this cell is left through, computed afresh (no drift).
             let next = |a: usize| if d[a] == 0.0 { f32::INFINITY } else { ((cell[a] + (step[a] > 0) as i32) as f32 - o[a]) / d[a] };
@@ -125,8 +123,13 @@ impl<const SKIP: bool, const CURSOR: bool> RayQuery for Walk<SKIP, CURSOR> {
 
 /// The same walk in WGSL.
 const WGSL: &str = "
-fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
-    var miss: Hit;
+$holds query.orientation
+alias $self.Hit = HitN;
+$else
+alias $self.Hit = Hit;
+$end
+fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
+    var miss: $self.Hit;
     let lo = $volume.bounds_min();
     let hi = $volume.bounds_max();
     if (any(hi <= lo)) { return miss; }
@@ -153,11 +156,15 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
     var t = t0;
     let step = select(vec3<i32>(-1), vec3<i32>(1), d > vec3<f32>(0.0));
     var cell: vec3<i32>;
+$holds query.orientation
     var normal = vec3<i32>(0);
+$end
     for (var a = 0; a < 3; a++) {
         if (axis == a) {
             cell[a] = select(hi[a] - 1, lo[a], step[a] > 0);
+$holds query.orientation
             normal[a] = -step[a];
+$end
         } else {
             cell[a] = clamp(i32(floor(o[a] + d[a] * t)), lo[a], hi[a] - 1);
         }
@@ -201,8 +208,12 @@ $end
                 }
                 cell[a] = select(stop[a] - 1, stop[a], step[a] > 0);
                 if (t > t1 || cell[a] < lo[a] || cell[a] >= hi[a]) { return miss; }
+$holds query.orientation
                 normal = vec3<i32>(0);
+$end
+$holds query.orientation
                 normal[a] = -step[a];
+$end
                 continue;
             }
         }
@@ -213,7 +224,11 @@ $else
         let m = $volume.material(cell);
 $end
         if (m != 0u) {
-            return Hit(t, cell.x, cell.y, cell.z, normal.x, normal.y, normal.z, m);
+$holds query.orientation
+            return HitN(t, cell.x, cell.y, cell.z, f32(normal.x), f32(normal.y), f32(normal.z), m);
+$else
+            return Hit(t, cell.x, cell.y, cell.z, m);
+$end
         }
         var best = -1;
         var bt = 0.0;
@@ -226,19 +241,24 @@ $end
         t = bt;
         cell[best] += step[best];
         if (t > t1 || cell[best] < lo[best] || cell[best] >= hi[best]) { return miss; }
+$holds query.orientation
         normal = vec3<i32>(0);
+$end
+$holds query.orientation
         normal[best] = -step[best];
+$end
     }
     return miss;
 }
 ";
 
-struct Node<const SKIP: bool, const CURSOR: bool>;
+/// The node; its field: whether its query's hits hold the orientation.
+struct Node<const SKIP: bool, const CURSOR: bool>(bool);
 
 impl<const SKIP: bool, const CURSOR: bool> DynNode for Node<SKIP, CURSOR> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        io.put::<ray_query::Value>(0, Arc::new(Walk::<SKIP, CURSOR>(volume.clone())));
+        ray_query::put(io, 0, self.0, Walk::<SKIP, CURSOR>(volume.clone()));
     }
 }
 
@@ -256,11 +276,14 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| match (k.offered(0, "empty"), k.offered(0, "cursor")) {
-            (false, false) => Box::new(Node::<false, false>),
-            (false, true) => Box::new(Node::<false, true>),
-            (true, false) => Box::new(Node::<true, false>),
-            (true, true) => Box::new(Node::<true, true>),
+        new: |k| {
+            let o = k.output_holds(0, ray_query::ORIENTATION);
+            match (k.offered(0, "empty"), k.offered(0, "cursor")) {
+                (false, false) => Box::new(Node::<false, false>(o)),
+                (false, true) => Box::new(Node::<false, true>(o)),
+                (true, false) => Box::new(Node::<true, false>(o)),
+                (true, true) => Box::new(Node::<true, true>(o)),
+            }
         },
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],

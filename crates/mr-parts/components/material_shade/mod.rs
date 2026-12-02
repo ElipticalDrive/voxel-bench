@@ -11,21 +11,20 @@ use crate::edges::{
     field::{self, Field},
     lights::{self, Lights},
     materials,
-    ray_query::Hit,
+    ray_query::{self, Hit, Orient, Orientation},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 use crate::image::Rgb;
 
-fn colour(h: &Hit, list: &[materials::Material], l: &Lights) -> Rgb {
+fn colour(h: &Hit<Orientation>, list: &[materials::Material], l: &Lights) -> Rgb {
     if h.material == 0 {
         return l.sky;
     }
-    let normal = if h.normal == [0, 0, 0] { [0, 1, 0] } else { h.normal };
-    let light = l.side(normal);
+    let light = l.side(h.orientation.0);
     materials::colour(list, h.material).map(|c| c * light)
 }
 
-fn unlit(h: &Hit, list: &[materials::Material]) -> Rgb {
+fn unlit<O: Orient>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
     if h.material == 0 { [0.0; 3] } else { materials::colour(list, h.material) }
 }
 
@@ -34,17 +33,26 @@ struct Node {
     lit: bool,
 }
 
+/// Unlit, over hits holding `O`.
+fn flat<O: Orient>(io: &mut Io, hits: &field::Value<Hit<O>>) {
+    let list: &materials::Value = io.input(2);
+    let values = hits.rows(io.extent[0], io.rows).iter().map(|h| unlit(h, list)).collect();
+    io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
+}
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let hits: &field::Value<Hit> = io.input(0);
+        let any = io.value(0).expect("hits bound");
+        if let Some(hits) = any.downcast_ref::<field::Value<Hit>>() {
+            return flat(io, &hits.clone());
+        }
+        let hits: field::Value<Hit<Orientation>> = io.input::<field::Value<Hit<Orientation>>>(0).clone();
+        if !self.lit {
+            return flat(io, &hits);
+        }
         let list: &materials::Value = io.input(2);
-        let hits = hits.rows(io.extent[0], io.rows).iter();
-        let values = if self.lit {
-            let l: &Lights = io.input(3);
-            hits.map(|h| colour(h, list, l)).collect()
-        } else {
-            hits.map(|h| unlit(h, list)).collect()
-        };
+        let l: &Lights = io.input(3);
+        let values = hits.rows(io.extent[0], io.rows).iter().map(|h| colour(h, list, l)).collect();
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
     }
 }
@@ -52,7 +60,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         doc: "Reference: the material's colour times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-        inputs: vec![field::port::<Hit>("hits"), camera_data::port("view"), materials::port("materials"), lights::port("lights").only_with(lights::LIGHTING)],
+        inputs: vec![field::parted::<ray_query::Hits>("hits").reads_with(ray_query::ORIENTATION, lights::LIGHTING), camera_data::port("view"), materials::port("materials"), lights::port("lights").only_with(lights::LIGHTING)],
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![],
         functions: vec![FnDecl {

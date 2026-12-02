@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::image::{Image, Rgb};
-use mr_core::{Element, Port, Stored};
+use mr_core::{Element, Family, Parts, Port, Stored};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field<T> {
@@ -49,6 +49,26 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         measure: mr_core::measure_of::<T>(),
         fields: &[],
     })
+}
+
+/// Fields as a container of elements ([`mr_core::Container`]).
+struct Fields;
+
+impl mr_core::Container for Fields {
+    fn port<T: Element>() -> Port {
+        port::<T>("")
+    }
+}
+
+fn parted_variant<F: Family>(held: u32) -> Port {
+    F::port::<Fields>(held).parts(Parts { parts: F::PARTS, variant: parted_variant::<F> })
+}
+
+/// A port carrying fields of the elements of family `F` (as declared: holding no part): each
+/// edge's value holds the parts its readers read ([`mr_core::Parts`]), its elements those of `F`
+/// holding them.
+pub fn parted<F: Family>(name: &'static str) -> Port {
+    Port { name, ..parted_variant::<F>(0) }
 }
 
 /// The value at index `i` of a whole grid's field.

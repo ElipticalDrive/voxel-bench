@@ -15,7 +15,7 @@ use crate::edges::{
     camera::{self, Camera},
     field::{self, Field},
     heightfield::{self, Column, Heightfield},
-    ray_query::Hit,
+    ray_query::{self, Hit, Orient},
     camera_data::{self, View},
 };
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Write};
@@ -23,12 +23,14 @@ use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, K
 struct Node {
     tmax: f32,
     project: bool,
+    /// Whether its hits hold the orientation.
+    oriented: bool,
 }
 
 /// Where `ray` first meets the solid box of the column at `(x, z)`, within `0..=tmax`: the same
 /// slab test as the reference walk's, over the whole column.
 #[inline]
-fn meet(ray: &Ray, x: i32, z: i32, col: Column, tmax: f32) -> Option<Hit> {
+fn meet<O: Orient>(ray: &Ray, x: i32, z: i32, col: Column, tmax: f32) -> Option<Hit<O>> {
     let lo = [x as f32, col.bottom as f32, z as f32];
     let hi = [x as f32 + 1.0, col.top as f32 + 1.0, z as f32 + 1.0];
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
@@ -50,10 +52,8 @@ fn meet(ray: &Ray, x: i32, z: i32, col: Column, tmax: f32) -> Option<Hit> {
     if t0 > t1 {
         return None;
     }
-    let mut normal = [0i8; 3];
     let y = match axis {
         Some(a) => {
-            normal[a] = if ray.dir[a] > 0.0 { -1 } else { 1 };
             match a {
                 1 if ray.dir[1] < 0.0 => col.top,
                 1 => col.bottom,
@@ -62,7 +62,7 @@ fn meet(ray: &Ray, x: i32, z: i32, col: Column, tmax: f32) -> Option<Hit> {
         }
         None => (ray.origin[1].floor() as i32).clamp(col.bottom, col.top),
     };
-    Some(Hit { t: t0, cell: [x, y, z], normal, material: col.material })
+    Some(Hit::new(t0, [x, y, z], col.material, || ray_query::face(axis, ray.dir)))
 }
 
 /// The 2D cells a line from `p` along unit `g` crosses, in order, with the distance along the
@@ -96,7 +96,7 @@ fn cells_along(p: [f64; 2], g: [f64; 2], start: f64, end: f64, mut visit: impl F
 
 impl Node {
     /// One screen column: its pixels' hits, top to bottom.
-    fn column(&self, cam: &dyn Camera, field: &dyn Heightfield, c: u32, screen: [u32; 2], out: &mut [Hit]) {
+    fn column<O: Orient>(&self, cam: &dyn Camera, field: &dyn Heightfield, c: u32, screen: [u32; 2], out: &mut [Hit<O>]) {
         let mut rays = camera::column(cam, c, screen);
         let (g, o0) = camera::column_plane(&rays);
         let n = [-g[1], g[0]];
@@ -125,7 +125,7 @@ impl Node {
 
     /// Walks the cells along the line from `p` along `g`, front to back, meeting the rays of
     /// `pixels` (all going that way) with the columns there.
-    fn walk(&self, rays: &[Ray], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &dyn Heightfield, out: &mut [Hit]) {
+    fn walk<O: Orient>(&self, rays: &[Ray], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &dyn Heightfield, out: &mut [Hit<O>]) {
         if pending.is_empty() {
             return;
         }
@@ -154,7 +154,7 @@ impl Node {
             return;
         }
         // Each pixel's nearest hit so far and how far along the line it lies.
-        let mut best: Vec<Option<(Hit, f64)>> = vec![None; rays.len()];
+        let mut best: Vec<Option<(Hit<O>, f64)>> = vec![None; rays.len()];
         cells_along(p, g, a, b, |cell, s| {
             // A ray strays a little from the line, so the cells around are met too; a hit
             // more than two cells behind the line's entry here cannot be beaten any more.
@@ -206,8 +206,13 @@ fn refusal(c: u32) -> String {
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.refused: array<u32, 1>;
 const $self.CHUNK: u32 = 32u;
+$holds hits.orientation
+alias $self.Hit = HitN;
+$else
+alias $self.Hit = Hit;
+$end
 const $self.FAR: f32 = 1.0e30;
-fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> Hit {
+fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> $self.Hit {
     let lo = vec3<f32>(f32(x), f32(col.bottom), f32(z));
     let hi = vec3<f32>(f32(x) + 1.0, f32(col.top) + 1.0, f32(z) + 1.0);
     var t0 = 0.0;
@@ -217,7 +222,7 @@ fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> Hit {
         let o = r.origin[a];
         let d = r.dir[a];
         if (d == 0.0) {
-            if (o < lo[a] || o >= hi[a]) { return Hit(0.0, 0, 0, 0, 0, 0, 0, 0u); }
+            if (o < lo[a] || o >= hi[a]) { return $self.Hit(); }
             continue;
         }
         let ta = (lo[a] - o) / d;
@@ -228,18 +233,26 @@ fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> Hit {
         if (near > t0) { t0 = near; axis = a; }
         t1 = min(t1, far);
     }
-    if (t0 > t1) { return Hit(0.0, 0, 0, 0, 0, 0, 0, 0u); }
-    var n = vec3<i32>(0);
+    if (t0 > t1) { return $self.Hit(); }
+$holds hits.orientation
+    var n = vec3<f32>(0.0);
+$end
     var y = clamp(i32(floor(r.origin.y)), col.bottom, col.top);
     if (axis >= 0) {
-        n[axis] = select(1, -1, r.dir[axis] > 0.0);
+$holds hits.orientation
+        n[axis] = select(1.0, -1.0, r.dir[axis] > 0.0);
+$end
         if (axis == 1) {
             y = select(col.bottom, col.top, r.dir.y < 0.0);
         } else {
             y = clamp(i32(floor(r.origin.y + t0 * r.dir.y)), col.bottom, col.top);
         }
     }
-    return Hit(t0, x, y, z, n.x, n.y, n.z, col.material);
+$holds hits.orientation
+    return HitN(t0, x, y, z, n.x, n.y, n.z, col.material);
+$else
+    return Hit(t0, x, y, z, col.material);
+$end
 }
 // The ray through pixel (c, y), projected into the plane through o0 along g if asked.
 fn $self.ray(c: u32, y: u32, screen: vec2<u32>, o0: vec3<f32>, g: vec2<f32>) -> Ray {
@@ -297,7 +310,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
         while (next_y < h) {
             var rays: array<Ray, $self.CHUNK>;
             var ys: array<u32, $self.CHUNK>;
-            var best: array<Hit, $self.CHUNK>;
+            var best: array<$self.Hit, $self.CHUNK>;
             var at: array<f32, $self.CHUNK>;
             var live: array<bool, $self.CHUNK>;
             var m = 0u;
@@ -306,7 +319,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
                 if ((dot(r.dir.xz, g) >= 0.0) == (way == 0u)) {
                     rays[m] = r;
                     ys[m] = next_y;
-                    best[m] = Hit(0.0, 0, 0, 0, 0, 0, 0, 0u);
+                    best[m] = $self.Hit();
                     live[m] = true;
                     m++;
                 }
@@ -385,15 +398,15 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
 }
 ";
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
+impl Node {
+    fn run<O: Orient>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let field: &heightfield::Value = io.input(1);
         let size: &View = io.input(2);
         let screen = [size.w, size.h];
         let (w, h) = (screen[0] as usize, screen[1] as usize);
-        let mut values = vec![Hit::MISS; w * h];
-        let mut col = vec![Hit::MISS; h];
+        let mut values = vec![Hit::<O>::MISS; w * h];
+        let mut col = vec![Hit::<O>::MISS; h];
         for c in 0..screen[0] {
             col.fill(Hit::MISS);
             self.column(&**cam, &**field, c, screen, &mut col);
@@ -401,7 +414,13 @@ impl DynNode for Node {
                 values[y * w + c as usize] = *hit;
             }
         }
-        io.put::<field::Value<Hit>>(0, Arc::new(Field { values }));
+        io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
+    }
+}
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        if self.oriented { self.run::<ray_query::Orientation>(io) } else { self.run::<()>(io) }
     }
     fn words(&self) -> Vec<Vec<u32>> {
         vec![vec![0]]
@@ -420,7 +439,7 @@ pub fn component() -> Component {
     Component {
         doc: "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
         inputs: vec![camera::port("camera").within(camera::LEVEL, &[("tilt", 0.0)]), heightfield::port("heightfield"), camera_data::port("view")],
-        outputs: vec![field::port::<Hit>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits")],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
             KnobDecl {
@@ -442,7 +461,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5 }),
+        new: |k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,

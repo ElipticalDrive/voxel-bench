@@ -11,13 +11,14 @@ use std::sync::Arc;
 use crate::edges::{
     camera, camera_data,
     field::{self, Field},
-    ray_query::{self, Hit},
+    ray_query::{self, Hit, Orient, Orientation},
     tiles::{self, Tile},
     voxel_volume,
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
-struct Node;
+/// Whether its hits hold the orientation.
+struct Node(bool);
 
 /// `t`'s quarters, none empty: split at the middle, rounded up, in x and in y.
 fn quarters(t: Tile) -> Vec<Tile> {
@@ -35,33 +36,37 @@ fn quarters(t: Tile) -> Vec<Tile> {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let cam: &camera::Value = io.input(0);
-        let query: &ray_query::Value = io.input(2);
-        let tiles: &tiles::Value = io.input(3);
-        let screen = io.extent;
-        let mut values = vec![Hit::MISS; screen[0] as usize * screen[1] as usize];
-        let mut children = vec![];
-        for t in tiles.iter() {
-            let t = Tile { x0: t.x0, y0: t.y0, x1: t.x1.min(screen[0]), y1: t.y1.min(screen[1]) };
-            if t.x0 >= t.x1 || t.y0 >= t.y1 {
-                continue;
-            }
-            if t.size() == [1, 1] {
-                values[(t.y0 * screen[0] + t.x0) as usize] = query.cast(&cam.ray([t.x0, t.y0], screen), 1000.0).unwrap_or(Hit::MISS);
-            } else {
-                children.extend(quarters(t));
-            }
-        }
-        io.put::<tiles::Value>(0, Arc::new(children));
-        io.put::<field::Value<Hit>>(1, Arc::new(Field { values }));
+        if self.0 { run::<Orientation>(io) } else { run::<()>(io) }
     }
+}
+
+fn run<O: Orient>(io: &mut Io) {
+    let cam: &camera::Value = io.input(0);
+    let query = ray_query::input::<O>(io, 2);
+    let tiles: &tiles::Value = io.input(3);
+    let screen = io.extent;
+    let mut values = vec![Hit::<O>::MISS; screen[0] as usize * screen[1] as usize];
+    let mut children = vec![];
+    for t in tiles.iter() {
+        let t = Tile { x0: t.x0, y0: t.y0, x1: t.x1.min(screen[0]), y1: t.y1.min(screen[1]) };
+        if t.x0 >= t.x1 || t.y0 >= t.y1 {
+            continue;
+        }
+        if t.size() == [1, 1] {
+            values[(t.y0 * screen[0] + t.x0) as usize] = query.cast(&cam.ray([t.x0, t.y0], screen), 1000.0).unwrap_or(Hit::MISS);
+        } else {
+            children.extend(quarters(t));
+        }
+    }
+    io.put::<tiles::Value>(0, Arc::new(children));
+    io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
 }
 
 pub fn component() -> Component {
     Component {
         doc: "Reference: tiles quartered down to pixels, every pixel cast; no culling.",
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
-        outputs: vec![tiles::port("children"), field::port::<Hit>("hits")],
+        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query")],
         knobs: vec![],
         functions: vec![FnDecl {
             name: "quarter",
@@ -78,7 +83,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Node),
+        new: |k| Box::new(Node(k.output_holds(1, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,
