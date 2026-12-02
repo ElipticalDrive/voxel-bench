@@ -4,10 +4,10 @@
 //! the checks, which their types' metadata forms give (`mr_core::meta`).
 use std::sync::Mutex;
 
-use mr_core::check::{Sampling, check, check_all, reference_of};
+use mr_core::check::{Sampling, Score, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, Knobs, Library, Out, Port, Region, Write};
+use mr_core::{Cases, Component, Domain, DynNode, FnDecl, Io, Keeps, Knobs, Library, Mode, Out, Port, Region, Write};
 use mr_core::Meaning;
 use mr_core::meta::meaning;
 
@@ -446,32 +446,86 @@ fn a_planted_contract_breach_is_caught() {
     }
 }
 
-/// Rays meet faces on edges they share where the case asks for it: between two layers of cells
-/// and at odd frames the reference's modes give other hits, elsewhere the same; and every
-/// technique compared with it is scored there too.
-#[test]
-fn rays_on_shared_edges_tie_the_faces_they_meet() {
+/// The reference a technique is planted of, its case, and the modes planted and stated.
+static SET: Mutex<Option<(&'static str, &'static str, Mode, &'static str)>> = Mutex::new(None);
+
+/// The planted reference as a technique: its case decided in the planted mode (a knob set so,
+/// none of its knobs swept), stated to be kept in the other.
+fn set() -> Component {
+    let (name, case, mode, stated) = SET.lock().unwrap().expect("set");
     let lib = mr_parts::library();
-    let hits = |made: &str, size: u32, tie: &str| {
-        let text = format!(
-            "node cam = random_camera {made}\nnode view = random_pose w={size} h={size}\nnode world = random_changes\nnode list = face_list\n\
-             node rays = face_rays tie={tie}\nedge world.changes -> list.changes\nedge cam.camera -> rays.camera\n\
-             edge list.faces -> rays.faces\nedge view.view -> rays.view\noutput hits = rays.hits\n"
-        );
-        let mut p = mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
-        (0..4).map(|_| p.frame_stored().unwrap()[0].1.clone()).collect::<Vec<_>>()
-    };
-    assert_eq!(hits("", 32, "1"), hits("", 32, "2"), "ordinary cameras meet a tie");
-    assert_ne!(hits("between=1", 33, "1"), hits("between=1", 33, "2"), "no ray on a shared edge");
-    let sampling = Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS };
-    for (name, _) in &lib.components {
-        if reference_of(&lib, &lib.component(name).unwrap()).map(|r| r == "face_rays") != Some(true) {
-            continue;
+    let mut c = lib.component(name).expect("listed");
+    c.meta = compared(&lib, &c);
+    c.cases = Cases { decides: vec![], keeps: vec![Keeps { case, mode: stated, apis: &[] }] };
+    for k in &mut c.knobs {
+        k.modes = &[];
+        if k.name == case {
+            k.default = mode.value;
         }
-        let scores = check(&lib, name, &sampling);
-        for s in &scores {
-            println!("{s}");
-        }
-        assert!(scores.iter().any(|s| s.regions.iter().any(|r| r.1 == "odd") && s.regions.iter().any(|r| r.1 == "between")), "{name}: not scored on made ties");
     }
+    c
+}
+
+/// Values made inside the regions a reference states for a corner case meet it: there each of the
+/// case's modes gives other answers than another does; some case is met there only, its modes
+/// alike on values sampled as usual; and every technique compared with the reference is scored
+/// there too.
+#[test]
+fn values_made_for_a_case_meet_it() {
+    let lib = mr_parts::library();
+    let sampling = Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS };
+    let (mut tried, mut met_only_there) = (0, 0);
+    for name in references(&lib) {
+        let r = lib.component(name).unwrap();
+        for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
+            let on_made =
+                |s: &Score| case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
+            let knob = r.knobs.iter().find(|k| k.name == case.knob).expect("the case's knob");
+            let modes: Vec<Mode> =
+                knob.modes.iter().filter(|m| case.any != Some(m.name)).copied().collect();
+            let mut usual_alike = true;
+            for planted in &modes {
+                let mut differs = false;
+                for stated in modes.iter().filter(|m| m.name != planted.name) {
+                    *SET.lock().unwrap() = Some((name, case.knob, *planted, stated.name));
+                    let mut with = lib.clone();
+                    with.components.push(("set", set));
+                    let scores = check(&with, "set", &sampling);
+                    let both = scores.iter().any(on_made) && !scores.iter().all(on_made);
+                    assert!(both, "{name}: {} not sampled both ways", case.knob);
+                    for s in scores {
+                        println!("{} {}, stated {}: {s}", case.knob, planted.name, stated.name);
+                        assert_eq!(s.reference, name);
+                        let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+                        assert!(ideal.total > 0, "{s}");
+                        let alike = ideal.equal == ideal.total;
+                        if on_made(&s) {
+                            differs |= !alike;
+                        } else if s.regions.is_empty() {
+                            usual_alike &= alike;
+                        }
+                    }
+                }
+                let (case, mode) = (case.knob, planted.name);
+                assert!(differs, "{name}: the values made for {case} tell {mode} from no other mode");
+            }
+            tried += 1;
+            met_only_there += usize::from(usual_alike);
+            for (technique, c, meaning) in mr_core::meta::meanings(&lib) {
+                let has = mr_core::check::references_of(&lib, &c).contains(&name);
+                if meaning != Some(Meaning::Compared) || !has {
+                    continue;
+                }
+                let mut scores = check(&lib, technique, &sampling);
+                scores.retain(|s| s.reference == name);
+                for s in &scores {
+                    println!("{s}");
+                }
+                let there = scores.iter().any(|s| on_made(s) && s.outcome.is_ok());
+                assert!(scores.is_empty() || there, "{technique}: not scored on made {}", case.knob);
+            }
+        }
+    }
+    assert!(tried > 0, "no case of the library has values made for it");
+    assert!(met_only_there > 0, "every case is met by values sampled as usual");
 }
