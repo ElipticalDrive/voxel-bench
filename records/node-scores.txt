@@ -24,8 +24,8 @@ hashed_cells vs cell_map (scalar on cpu; fed by random_changes)	volume.samples	1
 hashed_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	volume.samples	12288/12288
 height_march vs height_walk (scalar on cpu; fed by surface_map, random_changes)	query.hits	12157/12288	wrong cell=123	normal=8	t=8 largest 1 by 0,8
 height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by top_surface, random_changes)	query.hits	10055/12288	t=2110 largest 2 by 0,2103,7	wrong cell=123	normal=8
-pinhole_camera vs pinhole_reference (scalar on cpu; fed by random_pose)	camera.rays	740/12288	direction=11548 largest 3162 by 0,5586,3736,1165,588,169,111,67,20,58,36,10,2
-pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_pose)	camera.rays	1031/12288	direction=11257 largest 4125 by 0,6453,3177,810,418,130,109,53,33,58,14,0,1,1
+pinhole_camera vs pinhole_reference (scalar on cpu; fed by random_pose)	camera.rays	742/12288	direction=11546 largest 3882 by 0,5318,3482,1520,624,291,174,75,44,12,3,0,3
+pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_pose)	camera.rays	343/12288	direction=11945 largest 13304 by 0,2777,2805,1678,1960,1420,674,336,162,98,18,9,5,1,2
 primary vs pixel_rays (scalar on cpu; fed by random_camera, brute_walk, cell_map, random_changes, random_pose)	hits	12288/12288
 primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, triangle_query, random_triangles, random_pose)	hits	8236/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1
 quadtree_discover vs quarter_rays (scalar on cpu; fed by random_camera, cell_map, random_changes, brute_walk, cell_map, random_changes, quarter_rays, random_camera, cell_map, random_changes, cell_walk, random_changes, screen_tiles, random_pose, random_pose, random_pose)	hits	12288/12288

@@ -321,7 +321,8 @@ fn frames(r: &dyn Isolated) -> Frames {
 
 #[test]
 fn a_restarted_worker_starts_over_with_its_knobs() {
-    let name = "spine.graph";
+    // The spine and a tone curve: two nodes with knobs.
+    let name = "spine-post.graph";
     if compile(&graph(name), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
@@ -344,7 +345,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
     let first: Knob = ("prim".into(), "tmax".into(), 35.0);
-    let second: Knob = ("cam".into(), "fov".into(), 50.0);
+    let second: Knob = ("post".into(), "white".into(), 1.0);
     let one = fresh(std::slice::from_ref(&first));
     let both = fresh(&[first.clone(), second.clone()]);
     assert_ne!(one[0], both[0], "the second knob does not show");

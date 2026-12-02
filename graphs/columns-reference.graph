@@ -1,7 +1,7 @@
 # The column march's reference: the reference walk over the voxel volume the same top surface
 # fills, with the same camera.
-input view : View w=320 h=200 ty=20
-node cam = pinhole_camera shift=-0.8
+input view : View w=320 h=200 ty=20 shift=-0.8
+node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>
 node surface = top_surface

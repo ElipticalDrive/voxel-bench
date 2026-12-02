@@ -634,9 +634,9 @@ fn fusion_off_and_on_agree() {
                     p.set_input_field("view", k, *v).unwrap();
                 }
                 // A knob changed meanwhile, and back: built again with the value it ends at.
-                let knob = lib.component(&g.nodes.iter().find(|n| n.id == "cam").unwrap().component).unwrap().knobs[0].clone();
-                p.set_knob("cam", knob.name, knob.default + 1.0).unwrap();
-                p.set_knob("cam", knob.name, knob.default).unwrap();
+                let knob = lib.component(&g.nodes.iter().find(|n| n.id == "prim").unwrap().component).unwrap().knobs[0].clone();
+                p.set_knob("prim", knob.name, knob.default + 1.0).unwrap();
+                p.set_knob("prim", knob.name, knob.default).unwrap();
                 if f == 1 {
                     p.finish_builds();
                     let swapped = if checks == 0 {

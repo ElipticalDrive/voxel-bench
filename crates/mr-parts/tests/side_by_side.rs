@@ -218,10 +218,11 @@ impl Failing {
     }
 }
 
-/// spine.graph with its node `prim` failing when told to, compiled unfused as [`MAKING`]
+/// spine-post.graph (the spine and a tone curve, two nodes with knobs) with its node `prim`
+/// failing when told to, compiled unfused as [`MAKING`]
 /// says.
 fn failing_spine() -> Result<Program, String> {
-    let (mut g, mut lib) = (graph("spine.graph"), mr_parts::library());
+    let (mut g, mut lib) = (graph("spine-post.graph"), mr_parts::library());
     let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
     let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1;
     INNER.get_or_init(|| make);
@@ -231,11 +232,14 @@ fn failing_spine() -> Result<Program, String> {
         INVALID => g.nodes[at].component = "no_such_component".into(),
         PANICS => panic!("injected crash while making"),
         RENAMED => {
-            for n in g.nodes.iter_mut().filter(|n| n.id == "cam") {
-                n.id = "eye".into();
+            for n in g.nodes.iter_mut().filter(|n| n.id == "post") {
+                n.id = "curve".into();
             }
-            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == "cam") {
-                end.node = "eye".into();
+            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == "post") {
+                end.node = "curve".into();
+            }
+            for (_, end) in g.outputs.iter_mut().filter(|(_, end)| end.node == "post") {
+                end.node = "curve".into();
             }
         }
         _ => {}
@@ -280,7 +284,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let knobs: Vec<Knob> = vec![("prim".into(), "tmax".into(), 35.0), ("cam".into(), "fov".into(), 50.0)];
+    let knobs: Vec<Knob> = vec![("prim".into(), "tmax".into(), 35.0), ("post".into(), "white".into(), 1.0)];
     let (expected, plain) = {
         let mut p = failing_spine().unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
@@ -300,7 +304,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         .wait()
         .unwrap();
     assert_eq!(shot.refused.len(), 1);
-    r.ask(|p| p.set_knob("cam", "fov", 50.0)).wait().unwrap().unwrap();
+    r.ask(|p| p.set_knob("post", "white", 1.0)).wait().unwrap().unwrap();
     assert_eq!(frames(&r), expected);
 
     // A crash in a node: failed with the same failure until restarted.
@@ -364,7 +368,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     // A knob refused at a restart is said, and set again by the next.
     MAKING.store(RENAMED, Ordering::SeqCst);
     let refused = r.restart().wait().unwrap();
-    assert!(refused.len() == 1 && refused[0].contains("no node `cam`"), "{refused:?}");
+    assert!(refused.len() == 1 && refused[0].contains("no node `post`"), "{refused:?}");
     r.shoot_with(vec![], sized(), true).wait().unwrap().outputs.unwrap();
     MAKING.store(SOUND, Ordering::SeqCst);
     assert_eq!(r.restart().wait(), Ok(vec![]));

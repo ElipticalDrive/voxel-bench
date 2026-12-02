@@ -91,7 +91,7 @@ fn level_columns_of(name: &str) {
             ("view", "y", 2.5),
             ("view", "z", -6.0),
             ("view", "ty", 2.5),
-            ("cam", "shift", 0.2),
+            ("view", "shift", 0.2),
         ],
     ];
     for (v, view) in views.iter().enumerate() {
@@ -117,7 +117,7 @@ fn level_columns_of(name: &str) {
 /// A tilted camera projected on the GPU: the same image as on the CPU.
 #[test]
 fn tilted_camera_projected_on_the_gpu() {
-    let projected = [("view", "ty", 4.0), ("cam", "shift", 0.0), ("march", "tilt", 1.0)];
+    let projected = [("view", "ty", 4.0), ("view", "shift", 0.0), ("march", "tilt", 1.0)];
     let Some(s) = share_of("columns-gpu.graph", "columns.graph", &projected) else {
         return;
     };
@@ -130,7 +130,7 @@ fn tilted_camera_projected_on_the_gpu() {
 fn tilted_camera_projected_is_close() {
     let s = share(&[
         ("view", "ty", 4.0),
-        ("cam", "shift", 0.0),
+        ("view", "shift", 0.0),
         ("march", "tilt", 1.0),
     ]);
     eprintln!("tilted camera, projected: {:.3} % equal", 100.0 * s);
@@ -150,7 +150,7 @@ fn tilted_camera_refused_when_exact() {
     for name in ["columns.graph", "columns-gpu.graph"] {
         let mut first = None;
         for options in [unfused, fused] {
-            let tilted = set(&graph(name), &[("view", "ty", 4.0), ("cam", "shift", 0.0)]);
+            let tilted = set(&graph(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
             let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options).map(Fed::new) {
                 Ok(p) => p,
                 Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {

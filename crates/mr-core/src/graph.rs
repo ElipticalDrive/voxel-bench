@@ -6,7 +6,7 @@
 //! kernel k = dev
 //! kernel both = dev,dev1
 //! input view : SomeType x=1 y=2.5
-//! node cam = some_camera fov=60
+//! node cam = some_camera tilt=1
 //! edge view -> cam.pose
 //! node prim = primary in k
 //! node walk = some_walk in both api some_api on dev1

@@ -1,4 +1,5 @@
-//! The reference of cameras made of camera data's pose: a pinhole at the eye looking at the target (y up),
+//! The reference of cameras made of camera data: a pinhole at the eye looking at the target (y up), with
+//! the camera data's field of view and lens shift,
 //! written for clarity in `f64`, each ray rounded to `f32` last.
 mod known;
 
@@ -8,7 +9,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 type V = [f64; 3];
 
@@ -46,46 +47,38 @@ impl Camera for Pinhole {
 }
 
 struct Node {
-    fov: f64,
-    shift: f64,
     camera: Arc<Pinhole>,
 }
 
 impl Node {
-    fn aimed(&self, p: &View) -> Pinhole {
+    fn aimed(p: &View) -> Pinhole {
         let eye = p.eye.map(f64::from);
         let forward = unit(sub(p.target.map(f64::from), eye));
         let right = unit(cross(forward, [0.0, 1.0, 0.0]));
-        Pinhole { eye, forward, right, up: cross(right, forward), half: (self.fov.to_radians() / 2.0).tan(), shift: self.shift }
+        Pinhole { eye, forward, right, up: cross(right, forward), half: (f64::from(p.fov).to_radians() / 2.0).tan(), shift: f64::from(p.shift) }
     }
 }
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            self.camera = Arc::new(self.aimed(io.input::<View>(0)));
+            self.camera = Arc::new(Node::aimed(io.input::<View>(0)));
         } else {
             io.put::<camera::Value>(0, self.camera.clone());
         }
     }
 }
 
-fn new(k: &Knobs) -> Box<dyn DynNode> {
-    let mut n = Node { fov: k.get("fov"), shift: k.get("shift"), camera: Arc::new(Pinhole { eye: [0.0; 3], forward: [0.0; 3], right: [0.0; 3], up: [0.0; 3], half: 0.0, shift: 0.0 }) };
-    n.camera = Arc::new(n.aimed(&View::EMPTY));
-    Box::new(n)
+fn new(_: &mr_core::Knobs) -> Box<dyn DynNode> {
+    Box::new(Node { camera: Arc::new(Node::aimed(&View::EMPTY)) })
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
     Component {
-        doc: "Reference of cameras made of camera data's pose: a pinhole at the eye looking at the target.",
+        doc: "Reference of cameras made of camera data: a pinhole at the eye looking at the target, its field of view and lens shift the camera data's.",
         inputs: vec![camera_data::port("view")],
         outputs: vec![camera::port("camera")],
-        knobs: vec![
-            knob("fov", 60.0, "vertical field of view, degrees"),
-            knob("shift", 0.0, "lens shift: the image moved up by this many half-heights"),
-        ],
+        knobs: vec![],
         functions: vec![
             FnDecl {
                 name: "aim",
