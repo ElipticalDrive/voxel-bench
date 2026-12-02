@@ -622,6 +622,7 @@ Q4  o:11-30 must all x | score(x) >= last_recorded(x) unless trade(x)
 Q4a o:11-30 never some x | fixed_floor(x)
 Q4b o:12-01 must "over random inputs a score is a distribution (of the inputs fuzzed, how often each score occurred), recorded and shown for every technique; where one number is needed it is taken from the distribution by standard statistical practice"
 Q4c p  is     "the one number is the median with the range from the 5th to the 95th percentile; a new set of scores is judged against the recorded distribution by a two-sample rank test (Mann-Whitney), worse being a finding; a technique recorded exact fails on any score below 100 %; a single score below everything recorded is reported with its seed, no failure by itself"
+Q4d o:12-01 must "a new set of scores that is better than the recorded distribution by the same rank test at the same level replaces it (a later fall back to the old scores is then worse); the replacement is shown when it happens"
 Q5  o  must   "testing measures exist to catch compiler bugs that a continuous score could hide"
 
 # Two levels

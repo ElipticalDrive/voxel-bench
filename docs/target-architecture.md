@@ -547,7 +547,10 @@ such as a coprocessor.
   the range from the 5th to the 95th percentile. A new set of scores is judged against the
   recorded distribution by a two-sample rank test (Mann-Whitney), and worse is a finding; a
   technique recorded as exact fails on any score below 100 %; a single score below everything
-  recorded is reported with its seed and is no failure by itself.
+  recorded is reported with its seed and is no failure by itself. A new set that is better
+  by the same test at the same level replaces the recorded distribution, so that a later fall
+  back to the old scores is found as worse; the replacement is shown when it happens (owner,
+  2026-12-01).
 - Testing measures exist to catch compiler bugs that a continuous score could otherwise hide.
 
 **Two levels** (owner, 2026-11-30): nodes are checked during development; a compiled pipeline
