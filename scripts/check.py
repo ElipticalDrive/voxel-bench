@@ -85,8 +85,10 @@ def run_tests(files):
         name = re.sub(r"[^\w]+", "-", " ".join(job[1])).strip("-")
         s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log")
         if s != 0 and not re.search(r"test result: FAILED", t):
-            # The binary died (a signal, a build error) before totalling: count it as one failure.
-            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({' '.join(job[1])} died)\n"
+            # The binary died (a signal, a build error; perhaps at exit, its tests passed): count it
+            # as one failure. Cargo says the signal.
+            sig = ", ".join(sorted(set(re.findall(r"signal: \d+(?:, SIG\w+)?", t))))
+            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({' '.join(job[1])} died{f': {sig}' if sig else ''})\n"
         return s, t
 
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
@@ -109,8 +111,8 @@ def tests(name, s, t):
     print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
     for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n)", t, re.M | re.S):
         print(" FAIL", m[1]); print("  " + "\n  ".join(m[2].splitlines()[:8]))
-    for m in re.finditer(r"^test result: FAILED\. 0 passed; 1 failed; 0 ignored \((.*) died\)$", t, re.M):
-        print(" DIED", m[1])
+    for m in re.finditer(r"^test result: FAILED\. 0 passed; 1 failed; 0 ignored \((.*) died(?:: (.*))?\)$", t, re.M):
+        print(" DIED", m[1], *([f"({m[2]})"] if m[2] else []))
     if s != 0 and p + f == 0:
         print(t[-3000:])
     return s != 0

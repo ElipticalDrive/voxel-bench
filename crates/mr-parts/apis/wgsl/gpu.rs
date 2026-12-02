@@ -1,8 +1,11 @@
-//! The GPU's machinery: a device the host opens once per process, compute and render
+//! The GPU's machinery: a device the process opens once for all who use it, compute and render
 //! pipelines built from WGSL, dispatches, draws, and transfers.
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-/// An opened GPU: one per process, shared by every program placed on it.
+/// An opened GPU: one at a time per process, shared by every program placed on it. What is made
+/// on it (buffers, built functions) holds it, so it closes with the last of them: the driver
+/// compiles on threads of its own, and one still compiling when the process runs its exit
+/// handlers crashes it; closing the device ends them.
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -54,12 +57,18 @@ pub enum Groups<'a> {
 }
 
 impl Gpu {
-    /// The process's GPU, opened on first use: the adapter whose name contains `MR_GPU`
+    /// The process's GPU, opened where it is not open: the adapter whose name contains `MR_GPU`
     /// (case-insensitive) if set, else a discrete one, else the best other. Vulkan unless
     /// `WGPU_BACKEND` says otherwise.
     pub fn get() -> Result<Arc<Gpu>, String> {
-        static GPU: OnceLock<Result<Arc<Gpu>, String>> = OnceLock::new();
-        GPU.get_or_init(|| Gpu::open().map(Arc::new)).clone()
+        static GPU: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
+        let mut gpu = GPU.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = gpu.upgrade() {
+            return Ok(open);
+        }
+        let open = Arc::new(Gpu::open()?);
+        *gpu = Arc::downgrade(&open);
+        Ok(open)
     }
 
     fn open() -> Result<Gpu, String> {
@@ -509,11 +518,13 @@ pub struct Held {
     /// The words it holds, as the system made or copied them (its buffer may be larger: an
     /// empty value is still one word, a kept buffer is reused for fewer).
     words: std::sync::atomic::AtomicUsize,
+    _gpu: Arc<Gpu>,
 }
 
 impl Held {
-    pub fn new(buf: wgpu::Buffer, words: usize) -> Held {
-        Held { buf, staging: Mutex::new(None), words: words.into() }
+    /// `buf`, made on `gpu`, which stays open while it is held.
+    pub fn new(gpu: &Arc<Gpu>, buf: wgpu::Buffer, words: usize) -> Held {
+        Held { buf, staging: Mutex::new(None), words: words.into(), _gpu: gpu.clone() }
     }
     pub fn words(&self) -> usize {
         self.words.load(std::sync::atomic::Ordering::Relaxed)

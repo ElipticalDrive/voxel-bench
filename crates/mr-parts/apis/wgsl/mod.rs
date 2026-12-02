@@ -138,6 +138,8 @@ struct Shader {
     lens: Option<(usize, Vec<(usize, usize)>)>,
     /// The bytes of its WGSL source.
     bytes: u64,
+    /// Where its pipeline is, open while it is held.
+    _gpu: Arc<Gpu>,
 }
 
 /// The bindings of a scatter: the output grid (with its element's words) and, with nearest
@@ -210,7 +212,7 @@ impl Backend for Wgsl {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
         })?;
         let bytes = src.len() as u64;
-        Ok((Box::new(Shader { pipeline, scatters, pass, raster, lens, bytes }), binds))
+        Ok((Box::new(Shader { pipeline, scatters, pass, raster, lens, bytes, _gpu: self.0.clone() }), binds))
     }
 
     fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
@@ -356,10 +358,10 @@ impl Backend for Wgsl {
     }
 
     fn upload(&self, words: &[u32]) -> Buf {
-        Arc::new(Held::new(self.0.upload(words), words.len()))
+        Arc::new(Held::new(&self.0, self.0.upload(words), words.len()))
     }
     fn alloc(&self, words: usize) -> Buf {
-        Arc::new(Held::new(self.0.output(words), words))
+        Arc::new(Held::new(&self.0, self.0.output(words), words))
     }
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         let to = into.unwrap_or_else(|| self.alloc(words));
