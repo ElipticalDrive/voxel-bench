@@ -261,8 +261,8 @@ pub struct Program {
     /// Every edge of the graph, in its order, and how it came out.
     edges: Vec<EdgeShown>,
     /// Per shown edge, the index of the edge of the graph given it comes from (a node made once
-    /// per way makes an edge once per copy of its reader), if it comes from one.
-    edge_of: Vec<Option<usize>>,
+    /// per way makes an edge once per copy of its reader).
+    edge_of: Vec<usize>,
     /// The fused form being built in the background, while the dynamic form runs.
     pending: Option<Pending>,
     /// Why the fused form could not be built (the dynamic form runs on).

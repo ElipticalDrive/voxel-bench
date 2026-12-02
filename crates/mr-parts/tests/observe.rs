@@ -404,9 +404,9 @@ fn observing_on_and_off_while_running() {
         for (i, plain) in plain.iter().enumerate().take(2) {
             assert_eq!(&frame(&mut p), plain, "{name}, frame {i}");
         }
-        assert!(p.observe("nowhere.x -> prim.hits", Some(SEEN)).is_err());
-        assert!(p.observe(&edge, Some("image")).unwrap_err().contains("another output"));
-        p.observe(&edge, Some(SEEN)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(p.observe(g.edges.len(), Some(SEEN)).is_err());
+        assert!(p.observe(k, Some("image")).unwrap_err().contains("another output"));
+        p.observe(k, Some(SEEN)).unwrap_or_else(|e| panic!("{name}: {e}"));
         let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
         assert_eq!((report.how.clone(), report.observed.as_deref()), (how, Some(SEEN)), "{report}");
         for i in 2..4 {
@@ -414,7 +414,7 @@ fn observing_on_and_off_while_running() {
             same_frames(&got, &plain[i], &format!("{name}, observed, frame {i}"));
             assert_eq!(named(&got, SEEN), named(&want[i], SEEN), "{name}, frame {i}");
         }
-        p.observe(&edge, None).unwrap();
+        p.observe(k, None).unwrap();
         for (i, plain) in plain.iter().enumerate().skip(4) {
             assert_eq!(&frame(&mut p), plain, "{name}, no longer observed, frame {i}");
         }
@@ -476,12 +476,12 @@ fn an_edge_a_producer_reads_is_observed() {
     assert!(arrived > 1, "{arrived} values seen in 30 frames");
     // On the running program, observed no longer, then again: the producer, compiled anew on
     // its thread, goes on, and the values seen again follow those seen before.
-    p.observe(&edge, None).unwrap_or_else(|e| panic!("{e}"));
+    p.observe(g.edges.len() - 1, None).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed, None);
     for i in 0..3 {
         assert!(named(&frame(&mut p), SEEN).is_none(), "frame {i}: observed no longer");
     }
-    p.observe(&edge, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
+    p.observe(g.edges.len() - 1, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
     let mut again = 0;
     for i in 0..30 {
@@ -585,7 +585,7 @@ fn open_functions_a_producer_reads_are_observed() {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert!(p.handles().is_empty());
-            p.observe(&edge, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
+            p.observe(n, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
         }
         assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
         let (mut arrived, mut got) = (0, vec![]);

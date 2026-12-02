@@ -1,8 +1,8 @@
 //! What an edge came out as, and the report of every edge.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use crate::{asynchronous, backend::Plan, graph::{End, Graph}, model::{Access, Read}};
+use crate::{asynchronous, backend::Plan, graph::Graph, model::{Access, Read}};
 use super::{Program, engines::Engine, failure::{Invalid, invalid}, fuse::Refusals};
 
 /// How an edge of the graph came out of compilation.
@@ -153,33 +153,6 @@ pub(super) fn check_marks(graph: &Graph, shown: &[EdgeShown], fuse: bool) -> Res
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
-/// Puts the edges shown, gathered from the parts a graph was split into, in the graph's order.
-pub(super) fn in_graph_order(edges: &mut Vec<EdgeShown>, graph: &Graph) {
-    let mut gathered = std::mem::take(edges);
-    for e in &graph.edges {
-        let shown = format!("{} -> {}", e.from, e.to);
-        if let Some(k) = gathered.iter().position(|s| s.edge == shown) {
-            edges.push(gathered.remove(k));
-        }
-    }
-}
-
-/// Per edge shown, the index of the edge of `graph` it is made from: `featured` is `graph`
-/// with its nodes made once per way (`origins` names the node each copy copies).
-pub(super) fn edge_origins(shown: &[EdgeShown], graph: &Graph, featured: &Graph, origins: &HashMap<String, String>) -> Vec<Option<usize>> {
-    let original = |end: &End| format!("{}.{}", origins.get(&end.node).unwrap_or(&end.node), end.port);
-    let text = |e: &crate::graph::EdgeSpec| format!("{} -> {}", e.from, e.to);
-    let from: HashMap<String, usize> = featured
-        .edges
-        .iter()
-        .filter_map(|e| {
-            let key = format!("{} -> {}", original(&e.from), original(&e.to));
-            graph.edges.iter().position(|g| text(g) == key).map(|i| (text(e), i))
-        })
-        .collect();
-    shown.iter().map(|s| from.get(&s.edge).copied()).collect()
-}
-
 /// How each edge of `graph` came out (see [`EdgeHow`]); `ends` gives the input each binds.
 pub(super) fn edge_report(
     plan: &Plan,
@@ -266,6 +239,6 @@ impl Program {
     /// The edges shown that are made from edge `i` of the graph compiled: one, one per copy
     /// of its reader when that is made once per way, none when a feature left it out.
     pub fn edges_of(&self, i: usize) -> impl Iterator<Item = &EdgeShown> {
-        self.edges.iter().zip(&self.edge_of).filter(move |(_, o)| **o == Some(i)).map(|(e, _)| e)
+        self.edges.iter().zip(&self.edge_of).filter(move |(_, o)| **o == i).map(|(e, _)| e)
     }
 }

@@ -15,7 +15,7 @@ use super::{
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
     builds::{BuildWhen, Form, build_now, to_build},
     crossed::{Crossings, crossed_shadows, given_after},
-    edges::{check_marks, edge_origins, edge_report, in_graph_order},
+    edges::{EdgeShown, check_marks, edge_report},
     engines::Engine,
     failure::{Invalid, invalid, panic_text},
     fuse::{fused_schedule, fusions},
@@ -103,6 +103,7 @@ impl Program {
                 Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)
                     .map_err(said)?;
             let gives = split.gives.take();
+            let in_frame = std::mem::take(&mut split.edges);
             let old_gives = match old {
                 Some(old) => {
                     // Nothing changed where it cannot take over: then the queues an
@@ -120,16 +121,19 @@ impl Program {
                     None
                 }
             };
-            for p in &program.producers {
-                program.edges.extend(p.edges.iter().cloned());
+            let mut shown = vec![None; gated.graph.edges.len()];
+            for (k, e) in in_frame.into_iter().zip(std::mem::take(&mut program.edges)) {
+                shown[k] = Some(e);
+            }
+            for (k, e) in program.producers.iter().flat_map(|p| &p.edges) {
+                shown[*k] = Some(e.clone());
             }
             if let Some(gives) = gives {
                 // Taken over, the old program's queues to its producers go on.
-                program.hold_gives(old_gives.map_or(gives, |(g, _)| g), &gated.graph);
+                program.hold_gives(old_gives.map_or(gives, |(g, _)| g), &gated.graph, &mut shown);
             }
-            gated.show(&mut program.edges);
-            in_graph_order(&mut program.edges, expanded);
-            program.edge_of = edge_origins(&program.edges, graph, &featured, &origins);
+            program.edges = gated.show(shown);
+            program.edge_of = origins;
             program.source = Some((graph.clone(), options));
             program.features = features;
             Ok(program)
@@ -140,20 +144,16 @@ impl Program {
     }
 
     /// Holds what the frame gives the producers reading it, of `graph` (its gates expanded):
-    /// the outputs it gives are no outputs of the graph, and the edges from it replace what
-    /// waits untaken.
-    fn hold_gives(&mut self, gives: asynchronous::Gives, graph: &Graph) {
+    /// the outputs it gives are no outputs of the graph, and the edges from it (`shown`, per edge
+    /// of `graph`) replace what waits untaken.
+    fn hold_gives(&mut self, gives: asynchronous::Gives, graph: &Graph, shown: &mut [Option<EdgeShown>]) {
         let names: HashSet<&String> = gives.names().collect();
         let (given, outputs) = self.outputs.drain(..).partition(|(n, _)| names.contains(n));
         self.outputs = outputs;
-        let from_frame: HashSet<String> = graph
-            .edges
-            .iter()
-            .filter(|e| e.asynchronous && gives.gives(&e.from.node) && self.producers.iter().any(|p| p.has(&e.to.node)))
-            .map(|e| format!("{} -> {}", e.from, e.to))
-            .collect();
-        for e in self.edges.iter_mut().filter(|e| from_frame.contains(&e.edge)) {
-            e.replaces = true;
+        for (e, shown) in graph.edges.iter().zip(shown) {
+            if e.asynchronous && gives.gives(&e.from.node) && self.producers.iter().any(|p| p.has(&e.to.node)) {
+                shown.as_mut().expect("in one part").replaces = true;
+            }
         }
         self.gives = Some((gives, given));
     }

@@ -151,11 +151,12 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Ve
     apply_with_origins(graph, lib).map(|(g, s, _)| (g, s))
 }
 
-/// What [`apply_with_origins`] gives: the graph, what each output supports, the node each copy copies.
-pub type Applied = (Graph, Vec<Supported>, HashMap<String, String>);
+/// What [`apply_with_origins`] gives: the graph, what each output supports, per edge the edge
+/// (index) of the graph given it is made from.
+pub type Applied = (Graph, Vec<Supported>, Vec<usize>);
 
-/// [`apply`], with per copy of a node (by its name) the node of `graph` it copies (by its id);
-/// nodes made once are not named.
+/// [`apply`], with per edge the edge of `graph` (its index) it is made from: one per copy of its
+/// reader.
 pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<Invalid>> {
     let t = Traced::of(graph, lib);
     let mut errors = vec![];
@@ -214,7 +215,7 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         .map(|o| asked.iter().find(|(_, outputs)| outputs.contains(&o)).map(|(k, _)| k.clone()))
         .collect();
     let copies = Copies::of(graph, &t, asked, &mut errors);
-    let (copied, src, on) = copies.graph(graph, &t, |o| shows[o].clone());
+    let (copied, src, on, made_from) = copies.graph(graph, &t, |o| shows[o].clone());
     for (o, r) in report.iter_mut().enumerate() {
         r.copies = copies.read_by(graph, o);
     }
@@ -238,7 +239,10 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
             (!w.is_empty()).then(|| (s.id.clone(), w))
         })
         .collect();
+    let mut origins = vec![];
+    let mut from = made_from.into_iter();
     out.edges.retain(|e| {
+        let origin = from.next().expect("one per edge");
         if let Some(n) = node_of(&e.to)
             && let Some(input) = comp(n).and_then(|c| c.inputs.iter().find(|i| i.name == e.to.port))
             && off(n, input.only_with)
@@ -259,9 +263,9 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
                 return false;
             }
         }
+        origins.push(origin);
         true
     });
-    let origins = out.nodes.iter().zip(&src).map(|(n, &s)| (n.id.clone(), graph.nodes[s].id.clone())).collect();
     if errors.is_empty() { Ok((out, report, origins)) } else { Err(errors) }
 }
 
@@ -437,8 +441,9 @@ impl Copies {
 
     /// `graph` with every node made once per way: each output bound to the copy serving its
     /// demand, each copy's inputs to the copies serving what it asks of their sources; with per
-    /// node of it the node of `graph` it copies and the features it is made with.
-    fn graph(&self, graph: &Graph, t: &Traced, demands_of: impl Fn(usize) -> Option<(PortAt, Want)>) -> (Graph, Vec<usize>, Vec<HashSet<&'static str>>) {
+    /// node of it the node of `graph` it copies and the features it is made with, and per edge
+    /// the edge of `graph` it is made from.
+    fn graph(&self, graph: &Graph, t: &Traced, demands_of: impl Fn(usize) -> Option<(PortAt, Want)>) -> (Graph, Vec<usize>, Vec<HashSet<&'static str>>, Vec<usize>) {
         let node_of = |e: &End| graph.nodes.iter().position(|s| s.id == e.node);
         let port_at = |e: &End| -> Option<PortAt> {
             let n = node_of(e)?;
@@ -447,7 +452,7 @@ impl Copies {
         let mut out = graph.clone();
         out.nodes.clear();
         out.edges.clear();
-        let (mut src, mut on) = (vec![], vec![]);
+        let (mut src, mut on, mut made_from) = (vec![], vec![], vec![]);
         for (n, node) in graph.nodes.iter().enumerate() {
             for k in 0..self.count(n) {
                 out.nodes.push(crate::graph::NodeSpec { id: self.name(graph, n, k), ..node.clone() });
@@ -471,6 +476,7 @@ impl Copies {
                     edge.from.node = self.name(graph, m, way);
                 }
                 out.edges.push(edge);
+                made_from.push(i);
             }
         }
         for (o, (_, end)) in out.outputs.iter_mut().enumerate() {
@@ -478,7 +484,7 @@ impl Copies {
                 end.node = self.name(graph, n, self.way_asked(n, p, &want).unwrap_or(0));
             }
         }
-        (out, src, on)
+        (out, src, on, made_from)
     }
 }
 

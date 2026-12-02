@@ -134,22 +134,18 @@ impl Program {
         Ok(())
     }
 
-    /// Observes edge `edge` (`A.x -> B.y`, as the graph names it) under `name`, or, given
+    /// Observes edge `edge` of the graph (its index) under `name`, or, given
     /// `None`, observes it no longer: the program is compiled anew where that changes what it
     /// stores (a fused value is then also written for the observer), on the same engines, and
     /// takes over what runs (node objects and their state, slots, late values, producers,
     /// knobs set, input values; a producer reading the edge compiled anew on its thread and
     /// taking over its own), so frames go on as before. Refused, nothing changed, where
     /// the graph has no such edge or the observation cannot be (as in the graph's text).
-    pub fn observe(&mut self, edge: &str, name: Option<&str>) -> Result<(), String> {
+    pub fn observe(&mut self, edge: usize, name: Option<&str>) -> Result<(), String> {
         let Some((mut graph, options)) = self.source.clone() else {
             return Err("a producer's program is observed through the program holding the frame".into());
         };
-        let e = graph
-            .edges
-            .iter_mut()
-            .find(|e| format!("{} -> {}", e.from, e.to) == edge)
-            .ok_or(format!("no edge `{edge}`"))?;
+        let e = graph.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
         e.observe = name.map(str::to_string);
         // The knobs as set since: the nodes made anew take the values the old ones run with.
         for (node, knob, value) in &self.knobs_set {
@@ -166,8 +162,7 @@ impl Program {
         // The graph as given keeps the observation, not the knobs.
         if let Some((g, _)) = &mut program.source {
             *g = self.source.take().expect("checked").0;
-            g.edges.iter_mut().find(|e| format!("{} -> {}", e.from, e.to) == edge).expect("found").observe =
-                name.map(str::to_string);
+            g.edges[edge].observe = name.map(str::to_string);
         }
         *self = program;
         Ok(())

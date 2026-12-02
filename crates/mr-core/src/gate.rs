@@ -43,7 +43,6 @@
 //! leave zeros in those words as in any others. A gate on an edge carrying a type with no stored
 //! form is a type mismatch: nothing of such a value can be sent as bytes.
 use std::{
-    collections::HashSet,
     io::{self, BufReader, BufWriter, Read as _, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
@@ -292,12 +291,16 @@ impl Gate {
 pub(crate) struct Expanded {
     pub(crate) graph: Graph,
     pub(crate) gates: Vec<Gate>,
+    /// Per edge of the graph given, the edge into its input here (an index).
+    last: Vec<usize>,
+    /// The gated ones.
     edges: Vec<Gated>,
 }
 
-/// A gated edge: as written, the edges it became, its gates as shown, whether it was forced
+/// A gated edge: its index in the graph given, as written, the edges it became, its gates as shown, whether it was forced
 /// asynchronous.
 struct Gated {
+    of: usize,
     shown: String,
     pieces: Vec<String>,
     /// Its source, and each gate's end handing it on.
@@ -324,6 +327,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             ..graph.clone()
         },
         gates: vec![],
+        last: vec![],
         edges: vec![],
     };
     let mut errors = vec![];
@@ -334,14 +338,16 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             None => crate::parts::component(lib, graph, spec),
         }
     };
-    for e in &graph.edges {
+    for (of, e) in graph.edges.iter().enumerate() {
         // An edge whose ends are not known is refused when the graph compiles.
         let ends = (component(&e.from), component(&e.to));
         let (false, (Some(fc), Some(tc))) = (e.gates.is_empty(), ends) else {
+            out.last.push(out.graph.edges.len());
             out.graph.edges.push(e.clone());
             continue;
         };
         let Some(o) = fc.outputs.iter().position(|p| p.name == e.from.port) else {
+            out.last.push(out.graph.edges.len());
             out.graph.edges.push(e.clone());
             continue;
         };
@@ -390,7 +396,12 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         let mut from = e.from.clone();
         let (mut pieces, mut ends) = (vec![], vec![]);
         for (i, setting) in settings.iter().enumerate() {
-            let node = format!("gate {} of {shown}", i + 1);
+            let mut node = format!("gate {} of {shown}", i + 1);
+            // Of another edge between the same ports: told apart.
+            let same = out.edges.iter().filter(|g| g.shown == shown).count();
+            if same > 0 {
+                node += &format!(" ({})", same + 1);
+            }
             out.graph.nodes.push(NodeSpec {
                 id: node.clone(),
                 component: String::new(),
@@ -431,8 +442,10 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         }
         last.from = from;
         pieces.push(format!("{} -> {}", last.from, last.to));
+        out.last.push(out.graph.edges.len());
         out.graph.edges.push(last);
         out.edges.push(Gated {
+            of,
             shown,
             pieces,
             source: e.from.to_string(),
@@ -464,30 +477,18 @@ impl Expanded {
         }
     }
 
-    /// The report of the edges a gated edge became, as one of that edge: how its last part
-    /// came out (its own timing), with its gates.
-    pub(crate) fn show(&self, edges: &mut Vec<EdgeShown>) {
+    /// The report of the edges of the graph given, from that of the edges they became (`shown`,
+    /// by index): a gated edge as one, how its last part came out (its own timing), with its
+    /// gates.
+    pub(crate) fn show(&self, mut shown: Vec<Option<EdgeShown>>) -> Vec<EdgeShown> {
+        let mut edges: Vec<EdgeShown> = self.last.iter().map(|&k| shown[k].take().expect("in one part")).collect();
         for g in &self.edges {
-            let last = g.pieces.last().expect("at least the edge into its input");
-            let how = edges
-                .iter()
-                .find(|s| s.edge == *last)
-                .map(|s| (s.how.clone(), s.replaces, s.observed.clone(), s.functions.clone(), s.parts.clone()));
-            let pieces: HashSet<&String> = g.pieces.iter().collect();
-            edges.retain(|s| !pieces.contains(&s.edge));
-            if let Some((how, replaces, observed, functions, parts)) = how {
-                edges.push(EdgeShown {
-                    edge: g.shown.clone(),
-                    how,
-                    gates: g.gates.clone(),
-                    forced: g.forced.clone(),
-                    replaces,
-                    observed,
-                    functions,
-                    parts,
-                });
-            }
+            let e = &mut edges[g.of];
+            e.edge = g.shown.clone();
+            e.gates = g.gates.clone();
+            e.forced = g.forced.clone();
         }
+        edges
     }
 }
 

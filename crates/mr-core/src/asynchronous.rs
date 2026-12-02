@@ -441,8 +441,8 @@ pub(crate) struct Producer {
     called: HashSet<String>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
-    /// Its edges, as its program compiled them.
-    pub(crate) edges: Vec<EdgeShown>,
+    /// Its edges, as its program compiled them, each with its index in the graph split.
+    pub(crate) edges: Vec<(usize, EdgeShown)>,
     /// The modes its nodes keep of corner cases ([`Program::stated`]).
     pub(crate) stated: Vec<Stated>,
     /// Its input nodes: name and type.
@@ -579,7 +579,7 @@ impl Producer {
         if seen == self.observes {
             return Ok(());
         }
-        let Part { graph, arrivals, sources, .. } = part;
+        let Part { graph, edges, arrivals, sources, .. } = part;
         let (back, answer) = mpsc::channel();
         let (tell, _) = mpsc::channel();
         {
@@ -591,8 +591,8 @@ impl Producer {
             line.changes.push_back((Change::Remake(Box::new(remade), back), tell));
             self.shared.wake.notify_all();
         }
-        let edges = answer.recv().unwrap_or_else(|_| Err(vec![invalid("a producer", "its thread ended")]))?;
-        self.edges = edges;
+        let shown = answer.recv().unwrap_or_else(|_| Err(vec![invalid("a producer", "its thread ended")]))?;
+        self.edges = edges.into_iter().zip(shown).collect();
         self.sources = sources;
         self.observes = seen;
         Ok(())
@@ -855,6 +855,8 @@ fn gifts(ports: &[Port], closures: &[Option<Vec<Called>>], name: impl Fn(&str) -
 struct Part {
     /// Its graph: the sources of the producers it reads replaced by arriving nodes.
     graph: Graph,
+    /// Per edge of it, its index in the graph split.
+    edges: Vec<usize>,
     arrivals: Vec<Arrival>,
     sources: Vec<Given>,
     shared: Arc<Shared>,
@@ -874,6 +876,8 @@ type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>, Option<Vec
 pub(crate) struct Split {
     /// The frame's graph: the sources of the producers it reads replaced by arriving nodes.
     pub(crate) frame: Graph,
+    /// Per edge of it, its index in the graph split.
+    pub(crate) edges: Vec<usize>,
     pub(crate) arrivals: Vec<Arrival>,
     /// What the frame gives the producers reading it, if any does.
     pub(crate) gives: Option<Gives>,
@@ -894,6 +898,7 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], lines: &Lines) -> Result<Split, Vec<Invalid>> {
     let unsplit = || Split {
         frame: graph.clone(),
+        edges: (0..graph.edges.len()).collect(),
         arrivals: vec![],
         gives: None,
         parts: vec![],
@@ -1123,6 +1128,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 held: graph.held.clone(),
                 ..Graph::default()
             },
+            edges: vec![],
             arrivals: vec![],
             sources: sources
                 .iter()
@@ -1206,13 +1212,16 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // for the observation (`observed NAME`), read by an output of that name; open functions
     // as the state words of the nodes they are made over, made again in the frame, whose
     // handle the observation hands out.
-    for e in &graph.edges {
+    let mut in_frame = vec![];
+    for (i, e) in graph.edges.iter().enumerate() {
         let end = if e.asynchronous { &e.to } else { &e.from };
         let Some(k) = in_part(end) else {
             frame.edges.push(e.clone());
+            in_frame.push(i);
             continue;
         };
         parts[k].graph.edges.push(e.clone());
+        parts[k].edges.push(i);
         let Some(name) = &e.observe else { continue };
         let shown = format!("{} -> {}", e.from, e.to);
         let source = at(&e.from).and_then(|n| component(&graph.nodes[n]));
@@ -1260,6 +1269,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     }
     Ok(Split {
         frame,
+        edges: in_frame,
         arrivals: frame_arrivals,
         gives,
         parts,
@@ -1339,6 +1349,7 @@ fn start(
 ) -> Result<Producer, Vec<Invalid>> {
     let Part {
         graph,
+        edges,
         arrivals,
         sources,
         shared,
@@ -1417,14 +1428,14 @@ fn start(
         .map_err(|e| vec![invalid(&name, format!("its thread could not start: {e}"))])?;
     match compiled.recv() {
         // Its own input nodes, not the arriving ones.
-        Ok(Ok((edges, inputs, stated))) => {
+        Ok(Ok((shown, inputs, stated))) => {
             let mut producer = Producer {
                 inputs: inputs.into_iter().filter(|(n, _)| !arriving.contains(n)).collect(),
                 nodes,
                 called,
                 shared,
                 thread: Some(thread),
-                edges,
+                edges: edges.into_iter().zip(shown).collect(),
                 stated,
                 fed,
                 sources: given_sources,
