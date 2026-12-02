@@ -13,7 +13,7 @@
 //! worker process ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
 //! when its output is, the others going on. A failed one is asked nothing more until a key
-//! restarts it (compiled anew, the knobs set again); nothing restarts by itself. Unless the
+//! restarts it (compiled anew, the knobs and inputs set again); nothing restarts by itself. Unless the
 //! check is off, each renderer's first frame after it was compiled, at the start and after a
 //! restart, is checked against the reference renderer ([`mr_parts::pipeline::side_by_side`]);
 //! no other frame is.

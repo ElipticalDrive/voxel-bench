@@ -3,7 +3,7 @@
 //! carries: one function, once a frame, handing on the value its caller set last (in its
 //! stored form, so it crosses to a worker process like everything else), else the value the
 //! graph text gives. Setting it remakes no node and builds nothing: it is a value, not a knob.
-use std::any::TypeId;
+use std::{any::TypeId, sync::Arc};
 
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Write,
@@ -148,6 +148,15 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
     Ok(Some(words))
 }
 
+/// What a program's caller set at one input node ([`crate::Program::inputs_set`]): the value set
+/// whole last, if any, and the fields set since, each once with its latest value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputSet {
+    pub name: String,
+    pub words: Option<Arc<Vec<u32>>>,
+    pub fields: Vec<(String, f64)>,
+}
+
 /// An input node as the compiler sees it.
 #[derive(Clone)]
 pub(crate) struct Input {
@@ -238,7 +247,7 @@ impl Input {
     }
 
     pub(crate) fn giver(&self) -> Box<dyn DynNode> {
-        Box::new(Giver { ty: self.ty.clone(), port: self.port.clone(), value: self.given.clone() })
+        Box::new(Giver { ty: self.ty.clone(), port: self.port.clone(), value: self.given.clone().map(Arc::new) })
     }
 }
 
@@ -248,12 +257,12 @@ pub(crate) struct Giver {
     pub(crate) ty: String,
     pub(crate) port: Port,
     /// `None`: the type's empty value.
-    pub(crate) value: Option<Vec<u32>>,
+    pub(crate) value: Option<Arc<Vec<u32>>>,
 }
 
 impl Giver {
     /// Takes `words` as its value from the next frame, or says why they are not one.
-    pub(crate) fn set(&mut self, words: Vec<u32>) -> Result<(), String> {
+    pub(crate) fn set(&mut self, words: Arc<Vec<u32>>) -> Result<(), String> {
         let stored = self.port.stored.expect("an input's type is stored");
         if !words.len().is_multiple_of(stored.words) {
             return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
@@ -266,6 +275,6 @@ impl Giver {
 impl DynNode for Giver {
     fn call(&mut self, _: usize, io: &mut Io) {
         let stored = self.port.stored.expect("an input's type is stored");
-        io.outputs[0] = Some((stored.download)(self.value.as_deref().unwrap_or(&[]), None));
+        io.outputs[0] = Some((stored.download)(self.value.as_ref().map_or(&[], |v| v.as_slice()), None));
     }
 }

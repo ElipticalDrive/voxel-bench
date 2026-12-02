@@ -11,8 +11,8 @@
 //! a process. Both are [`Isolated`]: asked the same way.
 //!
 //! A failed renderer stays failed until it is restarted ([`Isolated::restart`], never by
-//! itself): its program is compiled anew by what first made it, the knobs set since are set
-//! again, and its state starts over as at the first frame. The renderer keeps those knobs
+//! itself): its program is compiled anew by what first made it, the knobs and inputs set since
+//! are set again, and its state starts over as at the first frame. The renderer keeps those
 //! apart from the program, so they outlive its failure.
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -30,6 +30,7 @@ use crate::{
     },
     features::Supported,
     gate,
+    input::InputSet,
 };
 
 /// A knob to set: node, knob, value.
@@ -195,16 +196,17 @@ pub trait Isolated {
 
     /// [`Isolated::shoot`], setting `inputs` after the knobs ([`Program::set_input`]); an input
     /// refused is among the shot's refused. To a worker process the values cross in their
-    /// stored form. A restart starts the inputs again at what the graph gives.
+    /// stored form.
     fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Reply<Shot>;
 
     /// Starts the renderer anew, after the work handed to it before, whether it failed or not:
     /// its program (and a thread or process that died) is dropped, the program is made again
-    /// from the same as at the start, and the knobs set since then ([`Program::knobs_set`])
-    /// are set again. The reply is the knobs refused this time and why (the program runs
-    /// without them; they are kept for the next restart), or why there is no running program:
-    /// the failure later answers give too, until a restart succeeds. A failed restart keeps
-    /// the knobs, so it may be tried again.
+    /// from the same as at the start, and the knobs and inputs set since then
+    /// ([`Program::knobs_set`], [`Program::inputs_set`]) are set again. The reply is the knobs
+    /// and inputs refused this time and why (the program runs without them; they are kept for
+    /// the next restart), or why there is no running program: the failure later answers give
+    /// too, until a restart succeeds. A failed restart keeps them all, so it may be tried
+    /// again.
     fn restart(&mut self) -> Reply<Vec<String>>;
 
     /// Everything the renderer reports ([`Status`]), in one call, as of the work handed to it
@@ -218,11 +220,7 @@ pub trait Isolated {
 /// The shot `shoot` asks for, taken on `program` (by work handed to a renderer, as by
 /// [`Isolated::shoot_with`]).
 pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Shot {
-    let mut refused: Vec<String> = knobs
-        .iter()
-        .filter_map(|(node, knob, v)| program.set_knob(node, knob, *v).err())
-        .collect();
-    refused.extend(inputs.into_iter().filter_map(|(name, words)| program.set_input(&name, words).err()));
+    let (refused, _) = set(program, &knobs, inputs);
     let outputs = match frame {
         true => program.frame(),
         false => program.failure().map_or(Ok(vec![]), |f| Err(f.clone())),
@@ -232,6 +230,15 @@ pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, f
         refused,
         waits: program.waits(),
     }
+}
+
+/// Sets `knobs`, then `inputs`: those refused and why, and per input whether it was taken.
+pub(crate) fn set(program: &mut Program, knobs: &[Knob], inputs: Vec<InputValue>) -> (Vec<String>, Vec<bool>) {
+    let mut refused: Vec<String> = knobs.iter().filter_map(|(node, knob, v)| program.set_knob(node, knob, *v).err()).collect();
+    let given: Vec<Result<(), String>> = inputs.into_iter().map(|(name, words)| program.set_input(&name, words)).collect();
+    let taken = given.iter().map(Result::is_ok).collect();
+    refused.extend(given.into_iter().filter_map(Result::err));
+    (refused, taken)
 }
 
 /// Work for the renderer's thread: its program, or why it has none.
@@ -253,6 +260,14 @@ pub(crate) fn keep(record: &mut Vec<Knob>, set: &[Knob]) {
     }
 }
 
+/// [`keep`], for inputs.
+pub(crate) fn keep_inputs(record: &mut Vec<InputSet>, set: &[InputSet]) {
+    for input in set {
+        record.retain(|i| i.name != input.name);
+        record.push(input.clone());
+    }
+}
+
 /// A program on a thread of its own.
 pub struct Renderer {
     name: String,
@@ -261,6 +276,8 @@ pub struct Renderer {
     reasons: Arc<Mutex<Vec<Invalid>>>,
     /// The knobs set on the program, kept apart from it.
     knobs: Arc<Mutex<Vec<Knob>>>,
+    /// The inputs set on the program, kept apart from it.
+    inputs: Arc<Mutex<Vec<InputSet>>>,
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -313,6 +330,7 @@ impl Renderer {
             make: Arc::new(Mutex::new(Box::new(move || make().map_err(Into::into)))),
             reasons: Arc::default(),
             knobs: Arc::default(),
+            inputs: Arc::default(),
             jobs: None,
             thread: None,
         };
@@ -370,7 +388,7 @@ impl Renderer {
         work: impl FnOnce(&mut Program) -> T + Send + 'static,
     ) -> Reply<T> {
         let (tell, answer) = channel();
-        let record = self.knobs.clone();
+        let (record, inputs) = (self.knobs.clone(), self.inputs.clone());
         let job: Job = Box::new(move |program| {
             let out = match program {
                 Err(f) => Err(f.clone()),
@@ -381,6 +399,7 @@ impl Renderer {
             };
             if let Ok(p) = program {
                 keep(&mut lock(&record), p.knobs_set());
+                keep_inputs(&mut lock(&inputs), p.inputs_set());
             }
             if let Err(f) = &out
                 && program.is_ok()
@@ -419,21 +438,24 @@ fn discard(program: &mut Result<Program, Failure>, why: Failure) {
 }
 
 /// A restart's work on the renderer's thread: the old program dropped, a new one made and the
-/// recorded knobs set on it.
+/// recorded knobs and inputs set on it.
 fn remake(
     program: &mut Result<Program, Failure>,
     make: &Mutex<Make>,
     reasons: &Mutex<Vec<Invalid>>,
     record: &Mutex<Vec<Knob>>,
+    inputs: &Mutex<Vec<InputSet>>,
 ) -> Result<Vec<String>, Failure> {
     discard(program, ended());
     *program = made(make, reasons);
     let p = program.as_mut().map_err(|f| f.clone())?;
     let knobs = lock(record).clone();
-    let refused = knobs
+    let mut refused: Vec<String> = knobs
         .iter()
         .filter_map(|(node, knob, v)| p.set_knob(node, knob, *v).err())
         .collect();
+    let inputs = lock(inputs).clone();
+    refused.extend(inputs.iter().filter_map(|i| p.set_input_again(i).err()));
     // A crash while setting them fails the new program.
     p.failure().map_or(Ok(refused), |f| Err(f.clone()))
 }
@@ -469,10 +491,10 @@ impl Isolated for Renderer {
     /// On the renderer's thread, or on a new one if that died.
     fn restart(&mut self) -> Reply<Vec<String>> {
         let (tell, answer) = channel();
-        let (make, record) = (self.make.clone(), self.knobs.clone());
+        let (make, record, inputs) = (self.make.clone(), self.knobs.clone(), self.inputs.clone());
         let reasons = self.reasons.clone();
         let job: Job = Box::new(move |program| {
-            let _ = tell.send(remake(program, &make, &reasons, &record));
+            let _ = tell.send(remake(program, &make, &reasons, &record, &inputs));
         });
         let alive = self.thread.as_ref().is_some_and(|t| !t.is_finished());
         let unsent = match &self.jobs {

@@ -85,6 +85,7 @@ use crate::{
     backend::{ApiFacts, Backend, Bind, Buf, Built, Calls, Plan, PlanNode},
     check::Stated,
     graph::{End, Graph},
+    input::InputSet,
     model::{Access, Bound, Combine, Domain, Need, Out, Read, Write},
     renderer::Knob,
 };
@@ -410,6 +411,8 @@ pub struct Program {
     gives: Option<(asynchronous::Gives, Vec<(String, usize)>)>,
     /// The knobs set since compilation ([`Program::knobs_set`]).
     knobs_set: Vec<Knob>,
+    /// The inputs set since compilation ([`Program::inputs_set`]).
+    inputs_set: Vec<InputSet>,
     /// The library it was compiled with, for naming types.
     lib: Library,
 }
@@ -1050,6 +1053,7 @@ impl Program {
         self.kept = old.kept.iter().filter_map(|m| back.get(m).copied()).collect();
         self.producers = std::mem::take(&mut old.producers);
         self.knobs_set = std::mem::take(&mut old.knobs_set);
+        self.inputs_set = std::mem::take(&mut old.inputs_set);
         self.failed = old.failed.take();
         self.gives = old.gives.take();
         self.frames_run = old.frames_run;
@@ -1866,6 +1870,7 @@ impl Program {
             feeds: asynchronous::feeds(arrivals),
             gives: None,
             knobs_set: vec![],
+            inputs_set: vec![],
             lib: lib.clone(),
         };
         if let Some((form, keys)) = pending {
@@ -3046,6 +3051,15 @@ impl Program {
     /// changed, when there is no such input (one nothing reads is dropped), when the words are
     /// not whole elements of its type, or when the program has failed.
     pub fn set_input(&mut self, name: &str, words: Vec<u32>) -> Result<(), String> {
+        let words = Arc::new(words);
+        self.give_input(name, words.clone())?;
+        self.inputs_set.retain(|i| i.name != name);
+        self.inputs_set.push(InputSet { name: name.into(), words: Some(words), fields: vec![] });
+        Ok(())
+    }
+
+    /// [`Program::set_input`], without keeping what was set.
+    pub(crate) fn give_input(&mut self, name: &str, words: Arc<Vec<u32>>) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
@@ -3059,6 +3073,30 @@ impl Program {
     /// rest as it was ([`crate::Field`]); refused as [`Program::set_input`] is, or when the
     /// type has no such field.
     pub fn set_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
+        self.give_input_field(name, field, value)?;
+        let at = self.inputs_set.iter().position(|i| i.name == name);
+        let mut set = at.map_or_else(|| InputSet { name: name.into(), words: None, fields: vec![] }, |i| self.inputs_set.remove(i));
+        set.fields.retain(|(f, _)| f != field);
+        set.fields.push((field.into(), value));
+        self.inputs_set.push(set);
+        Ok(())
+    }
+
+    /// Sets an input node as `set` says: its whole value, then its fields, as given before.
+    pub fn set_input_again(&mut self, set: &InputSet) -> Result<(), String> {
+        if let Some(words) = &set.words {
+            self.set_input(&set.name, words.to_vec())?;
+        }
+        set.fields.iter().try_for_each(|(f, v)| self.set_input_field(&set.name, f, *v))
+    }
+
+    /// What the caller set at its input nodes since compilation, each once, in the order of
+    /// their latest change: what a program compiled anew needs to be given as this one is.
+    pub fn inputs_set(&self) -> &[InputSet] {
+        &self.inputs_set
+    }
+
+    fn give_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
@@ -3066,8 +3104,8 @@ impl Program {
             return p.set_input_field(name, field, value);
         }
         let giver = self.giver(name)?;
-        let words = crate::input::with_fields(&giver.port, giver.value.clone(), &[(field.to_string(), value)])?;
-        giver.set(words.expect("fields given"))
+        let words = crate::input::with_fields(&giver.port, giver.value.as_ref().map(|v| v.to_vec()), &[(field.to_string(), value)])?;
+        giver.set(Arc::new(words.expect("fields given")))
     }
 
     /// Per output node, the features it supports, those left out and those of the library

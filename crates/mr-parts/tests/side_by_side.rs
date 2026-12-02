@@ -3,7 +3,7 @@
 //! the work handed to it, a graph that cannot be compiled, a crash while making it) is shown
 //! as that renderer's failure, while the others go on. A failed renderer stays failed until
 //! restarted: then its frames are those of a program compiled anew with the knobs set since
-//! its start, whether a node, the work handed to it or setting a knob again crashed it or its
+//! its start (and the inputs: a frame with none set anew is the same), whether a node, the work handed to it or setting a knob again crashed it or its
 //! thread died; a restart that cannot compile shows why and may be tried again, a knob it
 //! refuses is kept for the next, and a healthy renderer restarted starts over. Names no
 //! component: a crash is injected by wrapping a node's component found from the graph.
@@ -374,6 +374,32 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     assert_eq!(r.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a refused knob");
     others(2);
+}
+
+/// The inputs set before a restart (whole, by field, and one refused, which is not kept) are in
+/// force after it, the crash of a frame or none between.
+#[test]
+fn a_restart_sets_the_inputs_again() {
+    let make = || compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).unwrap();
+    if compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).is_none() {
+        return;
+    }
+    let mut r = Renderer::start("inputs", make);
+    let plain = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
+    let shot = r.shoot_with(vec![], sized(), false).wait().unwrap();
+    assert_eq!(shot.refused, Vec::<String>::new());
+    r.ask(|p| p.set_input_field("view", "x", 3.0)).wait().unwrap().unwrap();
+    let refused = r.shoot_with(vec![], vec![("view".into(), vec![1])], false).wait().unwrap().refused;
+    assert_eq!(refused.len(), 1);
+    let set = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
+    assert_ne!(set, plain, "the inputs do not show");
+    for _ in 0..2 {
+        assert_eq!(r.restart().wait(), Ok(vec![]));
+        assert_eq!(r.shoot(vec![], true).wait().unwrap().outputs.unwrap(), set);
+    }
+    let _ = r.ask::<()>(|_| panic!("injected crash")).wait();
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.shoot(vec![], true).wait().unwrap().outputs.unwrap(), set, "after a crash");
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer

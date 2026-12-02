@@ -34,7 +34,8 @@ use crate::{
         SwapCheck,
     },
     features::Supported,
-    renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot, Status, Unmade, keep, lock},
+    input::InputSet,
+    renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out},
 };
 
@@ -62,6 +63,8 @@ struct Origin {
     source: String,
     /// The knobs its program has set, as it last told.
     knobs: Vec<Knob>,
+    /// The inputs its program took, as last set.
+    inputs: Vec<InputSet>,
 }
 
 /// The worker process and the connection to it, or why there is none.
@@ -130,18 +133,22 @@ fn exchange<T>(link: &mut Link, talk: impl FnOnce(&mut TcpStream) -> io::Result<
 }
 
 /// One shot asked of the worker. It answers twice: first the knobs its program has set, once it
-/// set those asked (kept in `record`; nothing from a renderer that failed), then the shot.
-fn ask(link: &mut Link, asked: Out, record: &mut Vec<Knob>) -> Result<Shot, Failure> {
+/// set those asked (kept in `from`; nothing from a renderer that failed), and which of `inputs`
+/// (those asked) it took (likewise), then the shot.
+fn ask(link: &mut Link, asked: Out, from: &mut Origin, inputs: Vec<InputValue>) -> Result<Shot, Failure> {
     let set = exchange(link, |stream| {
         asked.send(stream)?;
         let mut m = In::receive(stream)?;
         match m.u32()? {
             0 => Ok(None),
-            _ => knobs_in(&mut m).map(Some),
+            _ => Ok(Some((knobs_in(&mut m)?, list(&mut m, In::u32)?))),
         }
     })?;
-    if let Some(set) = set {
-        keep(record, &set);
+    if let Some((knobs, taken)) = set {
+        keep(&mut from.knobs, &knobs);
+        let taken = inputs.into_iter().zip(taken).filter(|(_, t)| *t != 0);
+        let set: Vec<InputSet> = taken.map(|((name, words), _)| InputSet { name, words: Some(Arc::new(words)), fields: vec![] }).collect();
+        keep_inputs(&mut from.inputs, &set);
     }
     let mut m = exchange(link, In::receive)?;
     answered(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))?
@@ -167,6 +174,7 @@ impl Worker {
                 command,
                 source: source.to_string(),
                 knobs: vec![],
+                inputs: vec![],
             })),
             jobs: None,
             thread: None,
@@ -220,7 +228,7 @@ impl Isolated for Worker {
         let (tell, answer) = channel();
         let asked = asking(&knobs, &inputs, frame);
         self.hand(Box::new(move |link, from| {
-            let _ = tell.send(ask(link, asked, &mut from.knobs));
+            let _ = tell.send(ask(link, asked, from, inputs));
         }));
         Reply { answer }
     }
@@ -243,9 +251,10 @@ impl Isolated for Worker {
         self.hand(Box::new(move |link, from| {
             kill(link);
             *link = connect(&mut from.command, &from.source);
-            let asked = asking(&from.knobs, &[], false);
+            let inputs = from.inputs.iter().filter_map(|i| Some((i.name.clone(), i.words.as_ref()?.to_vec()))).collect::<Vec<_>>();
+            let asked = asking(&from.knobs, &inputs, false);
             // The outputs of a shot with no frame say whether the knobs failed the program.
-            let restarted = ask(link, asked, &mut from.knobs)
+            let restarted = ask(link, asked, from, inputs)
                 .and_then(|shot| shot.outputs.map(|_| shot.refused));
             let _ = tell.send(restarted);
         }));
@@ -660,10 +669,10 @@ pub fn serve<E: Into<Unmade>>(
         let Ok((knobs, inputs, frame)) = asked(&mut m) else {
             break;
         };
-        // The knobs first, and told before the frame is made: the process may die in it.
-        let knobbed = renderer.shoot_with(knobs, inputs, false).wait();
+        // The knobs and inputs first, and told before the frame is made: the process may die in it.
+        let knobbed = renderer.ask(move |p| renderer::set(p, &knobs, inputs)).wait();
         let set = match &knobbed {
-            Ok(_) => knobs_out(Out::new().u32(1), &renderer.knobs_set()),
+            Ok((_, taken)) => count(knobs_out(Out::new().u32(1), &renderer.knobs_set()), taken, |m, t| m.u32(*t as u32)),
             Err(_) => Out::new().u32(0),
         };
         if set.send(&mut stream).is_err() {
@@ -671,7 +680,7 @@ pub fn serve<E: Into<Unmade>>(
         }
         let shot = knobbed.and_then(|knobbed| {
             let mut shot = renderer.shoot(vec![], frame).wait()?;
-            shot.refused = knobbed.refused;
+            shot.refused = knobbed.0;
             Ok(shot)
         });
         if answering(&shot).send(&mut stream).is_err() {

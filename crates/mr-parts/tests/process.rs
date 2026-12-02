@@ -4,7 +4,7 @@
 //! cannot make, a command that never connects) is shown as its failure, and stays so, while
 //! the caller and the workers beside it go on, and the graph started anew runs. A failed
 //! worker restarted (a process anew) gives the frames of a program compiled anew from the same
-//! source with the knobs set since its start, those of a frame it died in too; a restart that
+//! source with the knobs and inputs set since its start, those of a frame it died in too; a restart that
 //! cannot compile shows why and may be tried again. The workers are this test binary run again
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the graph.
@@ -408,6 +408,27 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
     assert_eq!(frames(&beside), alone_next(name, 2));
     assert_eq!(alone, alone_next(name, 0));
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The inputs set before a restart are in force after it (one refused is not kept).
+#[test]
+fn a_restarted_worker_has_its_inputs() {
+    let name = "spine.graph";
+    if compile(&graph(name), &mr_parts::library(), Options::default()).is_none() {
+        return;
+    }
+    let mut w = start(name);
+    let outputs = |w: &Worker| w.shoot(vec![], true).wait().unwrap().outputs.unwrap();
+    let plain = outputs(&w);
+    let mut asked = sized();
+    asked.push(("view".into(), vec![1]));
+    assert_eq!(w.shoot_with(vec![], asked, false).wait().unwrap().refused.len(), 1);
+    let set = outputs(&w);
+    assert_ne!(set, plain, "the inputs do not show");
+    for _ in 0..2 {
+        assert_eq!(w.restart().wait(), Ok(vec![]));
+        assert_eq!(outputs(&w), set);
+    }
 }
 
 /// The frames graph `name` gives in its renderer after `before` lots of [`FRAMES`] frames.

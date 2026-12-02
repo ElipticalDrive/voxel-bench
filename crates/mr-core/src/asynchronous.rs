@@ -104,7 +104,7 @@ enum Change {
     /// Node, knob, value.
     Knob(String, String, f64),
     /// An input node's value, in its stored form.
-    Input(String, Vec<u32>),
+    Input(String, Arc<Vec<u32>>),
     /// An input node, a field of its value, the field's value.
     Field(String, String, f64),
     /// The program compiled anew from its part as given (the same nodes, other observations),
@@ -488,9 +488,9 @@ impl Producer {
     }
 
     /// Sets one of its input nodes ([`Program::set_input`]) from its next run on.
-    pub(crate) fn set_input(&mut self, node: &str, words: Vec<u32>) -> Result<(), String> {
+    pub(crate) fn set_input(&mut self, node: &str, words: Arc<Vec<u32>>) -> Result<(), String> {
         if self.fed.contains_key(node) {
-            return self.give(node, words);
+            return self.give(node, &words);
         }
         self.ask(node, Change::Input(node.into(), words))
     }
@@ -498,13 +498,13 @@ impl Producer {
     /// A value the caller set at input node `node` of a part made only of input nodes: it joins
     /// the values waiting for each part reading it, the caller never waiting; where as many as
     /// may wait are waiting, it replaces the oldest, counted (as the frame gives its values).
-    fn give(&mut self, node: &str, words: Vec<u32>) -> Result<(), String> {
+    fn give(&mut self, node: &str, words: &[u32]) -> Result<(), String> {
         let (port, now) = self.fed.get_mut(node).expect("an input fed by the caller");
         let stored = port.stored.expect("an input's type is stored");
         if !words.len().is_multiple_of(stored.words) {
             return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
         }
-        *now = words.clone();
+        *now = words.to_vec();
         let mut line = self.shared.lock();
         if let Some(f) = &line.failed {
             return Err(f.to_string());
@@ -516,7 +516,7 @@ impl Producer {
                     queue.values.pop_front();
                     queue.replaced += 1;
                 }
-                queue.values.push_back(vec![(words.clone(), None)]);
+                queue.values.push_back(vec![(words.to_vec(), None)]);
             }
         }
         self.shared.wake.notify_all();
@@ -533,7 +533,7 @@ impl Producer {
     pub(crate) fn set_input_field(&mut self, node: &str, field: &str, value: f64) -> Result<(), String> {
         if let Some((port, now)) = self.fed.get(node) {
             let words = crate::input::with_fields(port, Some(now.clone()), &[(field.to_string(), value)])?.expect("fields given");
-            return self.give(node, words);
+            return self.give(node, &words);
         }
         self.ask(node, Change::Field(node.into(), field.into(), value))
     }
@@ -1413,7 +1413,7 @@ fn start(
             // A value the text gives is the first.
             let given: Vec<(String, Vec<u32>)> = producer.fed.iter().filter(|(n, _)| given_names.contains(n.as_str())).map(|(n, (_, w))| (n.clone(), w.clone())).collect();
             for (n, w) in given {
-                producer.give(&n, w).map_err(|e| vec![invalid(&n, e)])?;
+                producer.give(&n, &w).map_err(|e| vec![invalid(&n, e)])?;
             }
             Ok(producer)
         }
@@ -1447,7 +1447,7 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
             drop(line);
             let _ = tell.send(match change {
                 Change::Knob(node, knob, value) => program.set_knob(&node, &knob, value),
-                Change::Input(node, words) => program.set_input(&node, words),
+                Change::Input(node, words) => program.give_input(&node, words),
                 Change::Field(node, field, value) => program.set_input_field(&node, &field, value),
                 Change::Remake(remade, back) => {
                     let made = remake(program, &remade);
