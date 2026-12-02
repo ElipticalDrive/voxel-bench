@@ -16,6 +16,7 @@ use mr_parts::{
 };
 
 const USAGE: &str = "usage:
+  multirenderer --help                         this text
   multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
                                                edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a
                                                script of its commands, MR_EDITOR_SECONDS=N closes it)
@@ -959,6 +960,10 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h" || a == "help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let args: Vec<String> = std::env::args()
         .skip(1)
         .filter(|a| !a.starts_with("--") && !a.contains('='))
