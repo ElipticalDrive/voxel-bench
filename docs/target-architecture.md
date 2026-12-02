@@ -284,6 +284,9 @@ needed so far.
 - A type may state parts that providers give on demand; an edge's value holds the parts its
   readers state they read, traced back through the nodes that carry them; nothing else
   holds or computes them (proposal accepted by the owner, 2026-12-01).
+  - A port read with a part by one reader and without it by another gives one value, with
+    the part; the reader that does not read it ignores it. Nothing is computed twice and
+    no node is made twice for it (proposal accepted by the owner, 2026-12-01).
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 
@@ -645,9 +648,12 @@ is checked at compile time.
   interfaces. A graph is valid only if every node has the inputs it needs.
 - A node that cannot support a connection makes the graph invalid, with the reason shown.
 - A feature of the graph that a node's kernel does not offer makes the graph invalid.
+- Late edges whose open functions call each other in a cycle are a self-reference error:
+  each call around the cycle asks for a frame further back, without end. It is an error of
+  its own kind, not a type mismatch (owner, 2026-12-01).
 - **◇** The only reasons for invalidity: mismatched types, a node missing an input it needs,
   no implementation for a node's kernel devices and API, a feature its kernel does not offer,
-  and a cycle with no timing to break it. A component cannot refuse a named partner, a
+  a cycle with no timing to break it, and a self-reference. A component cannot refuse a named partner, a
   pairing, a position or a count.
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.

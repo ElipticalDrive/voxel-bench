@@ -326,6 +326,7 @@ T14a p must   all i: Input | chosen_at_compile("the consumer's code, from what i
 T14b o:12-01 may "an edge type states a capability function that not every provider gives; a consumer states that it requires it; a graph binding it to a provider without it, and without an adapter giving it, is refused with the reason"
 T14c o:12-01 must "what a type tells that some providers must do extra work to give (a hit's real surface orientation) is paid for only where a consumer uses it: the work and what carries it are removed at compilation from every pipeline that does not [P7]"
 T14d o:12-01 may "a type states parts that providers give on demand; an edge's value holds the parts its readers state they read, traced back through the nodes that carry them; nothing else holds or computes them"
+T14e o:12-01 must "a port read with a part by one reader and without it by another gives one value, with the part; the reader that does not read it ignores it; nothing is computed twice and no node is made twice for it"
 T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
@@ -666,7 +667,7 @@ Q20 o  must   judged_per_circumstance(Renderer)              -- judging one once
 Q21 o  must   sampled(Graph)                                  -- not every graph can be verified by enumeration
 
 ## Validity and failure
-enum Invalid = TypeMismatch | MissingInput | NoImplementation | FeatureNotOffered | UntimedCycle
+enum Invalid = TypeMismatch | MissingInput | NoImplementation | FeatureNotOffered | UntimedCycle | SelfReference
 rel compiles(Graph), executes(Graph), intended_image(Graph), not_yet(Any), gap_in_system(Any)
 rel lives_on(Any), compiled_anew(Program), restart_offered(Program)
 fn reason : Any -> Any
@@ -683,7 +684,8 @@ L3a o  must   all n: Node, e: Edge | "n cannot support e" => not valid(g) and sh
 L3b o  must   all n: Node, x | uses(n, x) and not offers(kernel(n), x) => not valid(g)
 L4  p  must   all g: Graph | not valid(g) <=> count(invalid(g)) > 0
               -- the only reasons: mismatched types, a node missing an input it needs, no implementation for a node's
-              -- kernel devices and API, a feature its kernel does not offer, a cycle with no timing to break it
+              -- kernel devices and API, a feature its kernel does not offer, a cycle with no timing to break it, a self-reference
+L4b o:12-01 must "late edges whose open functions call each other in a cycle are a self-reference error, of its own kind, not a type mismatch: each call around the cycle asks for a frame further back, without end"
 L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
 L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
               -- defined behaviour: a build that errors, a device limit, a crash
