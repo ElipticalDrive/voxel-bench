@@ -56,7 +56,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node(Contact::of(k.get("contact")))),
         code: vec![],
-        standing: mr_core::Standing::Reference,
+        meta: &[("is", "reference")],
         known: known::answers,
         cases: mr_core::Cases { decides: vec![ray_query::CONTACT_CASE], keeps: vec![] },
     }

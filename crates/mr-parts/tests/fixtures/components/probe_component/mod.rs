@@ -26,7 +26,7 @@ pub fn component() -> Component {
         }],
         new: |_| Box::new(Probe),
         code: vec![],
-        standing: mr_core::Standing::Technique,
+        meta: &[("is", "fixture"), ("made", "constant")],
         known: mr_core::known::none,
         cases: Default::default(),
     }

@@ -1,6 +1,7 @@
-//! Finds the library's parts: every directory under `components/`, `edges/`, `apis/` and
-//! `worlds/` with a `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
-//! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; an edge
+//! Finds the library's parts: every directory under `components/`, `nodes/`, `edges/`, `apis/`
+//! and `worlds/` with a `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
+//! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; a node
+//! type's `pub fn node_type() -> mr_core::NodeType`; an edge
 //! type's may have `pub fn observers() -> Vec<crate::Observer>` and
 //! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() ->
 //! Vec<crate::Dimensions>`; an API's has `pub fn api() -> mr_core::ApiDecl`; a world's
@@ -15,12 +16,14 @@ fn main() {
     let mut components = String::new();
     let mut observers = String::new();
     let mut apis = String::new();
+    let mut types = String::new();
     let mut viewpoints = String::new();
     let mut dimensions = String::new();
     let mut worlds = String::new();
     for (dir, kind) in [
         ("edges", "EdgeType"),
         ("components", "Component"),
+        ("nodes", "NodeType"),
         ("apis", "Api"),
         ("worlds", ""),
     ] {
@@ -70,6 +73,8 @@ fn main() {
                 .unwrap();
                 if dir == "components" {
                     writeln!(components, "            ({name:?}, components::{name}::component as fn() -> mr_core::Component),").unwrap();
+                } else if dir == "nodes" {
+                    writeln!(types, "            ({name:?}, nodes::{name}::node_type as fn() -> mr_core::NodeType),").unwrap();
                 } else if dir == "apis" {
                     writeln!(apis, "            ({name:?}, apis::{name}::api()),").unwrap();
                 } else {
@@ -87,10 +92,10 @@ fn main() {
         }
         writeln!(code, "}}").unwrap();
     }
-    writeln!(code, "/// Every part found, edge types, then components, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
+    writeln!(code, "/// Every part found, edge types, then components, then node types, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
         code,
-        "/// The library the system uses: every component and API.\npub fn library() -> mr_core::Library {{\n    mr_core::Library {{\n        components: vec![\n{components}        ],\n        apis: vec![\n{apis}        ],\n    }}\n}}"
+        "/// The library the system uses: every component, node type and API.\npub fn library() -> mr_core::Library {{\n    mr_core::Library {{\n        components: vec![\n{components}        ],\n        types: vec![\n{types}        ],\n        apis: vec![\n{apis}        ],\n    }}\n}}"
     )
     .unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();

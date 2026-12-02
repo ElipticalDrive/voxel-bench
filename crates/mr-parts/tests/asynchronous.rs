@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 
 use mr_parts::image::Image;
 use mr_core::graph::{End, NodeSpec};
-use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Standing, Stored, Write};
+use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [80, 50];
@@ -145,7 +145,7 @@ fn stream() -> Component {
             Box::new(Stream { feeder, stored: port.stored.expect("a stored form") })
         },
         code: vec![],
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
     }
@@ -504,7 +504,7 @@ fn relay() -> Component {
             Box::new(Relay(output.stored.expect("a stored form")))
         },
         code: vec![],
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
     }
@@ -908,7 +908,7 @@ fn once(
         }],
         new,
         code: vec![],
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
     }
@@ -1461,7 +1461,7 @@ fn opened_parts(empty: bool) -> [Component; 3] {
             ],
             new,
             code: vec![(words_api(), if calls { CALLING_CODE } else { COUNTER_CODE })],
-            standing: Standing::Technique,
+            meta: &[],
             known: mr_core::known::none,
             cases: Default::default(),
         }
@@ -1589,7 +1589,7 @@ fn reading() -> Library {
             }],
             new: |_| Box::new(Reads),
             code: vec![(words_api(), READS_CODE)],
-            standing: Standing::Technique,
+            meta: &[],
             known: mr_core::known::none,
             cases: Default::default(),
         }

@@ -14,6 +14,7 @@ pub mod guard;
 pub mod input;
 pub mod known;
 pub mod math;
+pub mod meta;
 pub mod model;
 pub mod parts;
 pub mod renderer;
@@ -30,8 +31,8 @@ pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Fai
 pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
-    Access, ApiType, AsAny, Case, Cases, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, Element, Empty, Extent, Feature, FnDecl, Group, Io,
-    Field, Keeps, KnobDecl, Knobs, Library, Measure, Mode, Need, Number, Out, Parts, Port, Read, Region, Standing, Stored, TypeFn, TypePart, Use, Value, Within, Write,
+    Access, ApiType, AsAny, Case, Cases, Combine, Component, Cursor, CursorValue, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Feature, FnDecl, Group, Io,
+    Field, Keeps, KnobDecl, Knobs, Library, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, Parts, Port, Read, Region, Stored, TypeFn, TypePart, Use, Value, Within, Write,
     chosen, chosen_code, measure_of,
 };
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot};
@@ -45,6 +46,8 @@ pub enum PartKind {
     Component,
     /// The contract of what an edge carries.
     EdgeType,
+    /// What nodes taking and giving some edge types are: the form of their metadata.
+    NodeType,
     /// A way of speaking to devices, and its back ends.
     Api,
 }

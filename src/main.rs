@@ -532,9 +532,20 @@ fn size(arg: Option<&String>) -> Result<Option<[u32; 2]>, String> {
     Ok(Some([w.parse().map_err(|_| format!("bad width `{w}`"))?, h.parse().map_err(|_| format!("bad height `{h}`"))?]))
 }
 
+/// What the library refuses (a component of no declared node type, metadata not fitting its
+/// type's form), printed; an error when there is any.
+fn refused() -> Result<(), String> {
+    let refused = mr_core::meta::refused(&mr_parts::library());
+    for r in &refused {
+        eprintln!("refused: {r}");
+    }
+    if refused.is_empty() { Ok(()) } else { Err(format!("the library refuses {} parts", refused.len())) }
+}
+
 /// Every node check's score judged against the record ([`mr_core::guard`]); `record`: the new
 /// and better ones written into it. Fails when one is worse.
 fn scores(record: bool) -> Result<(), String> {
+    refused()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(mr_core::guard::NODE_SCORES);
     let mut records = mr_core::guard::Records::load(&path)?;
     let (scores, _) = mr_core::check::check_all(&mr_parts::library(), &mr_core::check::Sampling::default());
@@ -627,6 +638,7 @@ fn run(args: &[String]) -> Result<(), String> {
             for p in mr_parts::PARTS {
                 println!("{:?} {}", p.kind, p.name);
             }
+            refused()?;
         }
         Some("scores") if args.len() == 1 => scores(false)?,
         Some("scores") if args.len() == 2 && args[1] == "record" => scores(true)?,

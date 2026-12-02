@@ -80,7 +80,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1) }),
         code: vec![("wgsl", WGSL)],
-        standing: mr_core::Standing::Probe,
+        meta: &[("is", "probe")],
         known: mr_core::known::none,
         cases: Default::default(),
     }

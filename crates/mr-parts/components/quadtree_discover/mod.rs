@@ -114,7 +114,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32 }),
         code: vec![("wgsl", WGSL)],
-        standing: mr_core::Standing::Technique,
+        meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),
     }

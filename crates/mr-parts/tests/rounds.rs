@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 
 use mr_core::{
     Access, ApiType, Combine, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read,
-    Standing, Stored, Value, Write,
+    Stored, Value, Write,
 };
 use mr_parts::planted;
 
@@ -69,7 +69,7 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new:
         functions,
         new,
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
     }

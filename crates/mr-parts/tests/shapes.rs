@@ -24,7 +24,7 @@
 //! as a mismatch of facts, alike on the CPU and the GPU.
 use std::sync::OnceLock;
 
-use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Standing, Stored, Value, Write};
+use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
 use mr_parts::planted;
 
 const SCREEN: [u32; 2] = [16, 12];
@@ -85,7 +85,7 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new:
         functions,
         new,
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
     }

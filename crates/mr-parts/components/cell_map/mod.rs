@@ -78,7 +78,7 @@ pub fn component() -> Component {
         ],
         new: |_| Box::new(Node(Arc::default())),
         code: vec![],
-        standing: mr_core::Standing::Reference,
+        meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),
     }

@@ -6,7 +6,7 @@
 use std::any::TypeId;
 
 use crate::{
-    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Standing, Write,
+    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Write,
     compile::Invalid,
     graph::{Graph, INPUT_PORT, NodeSpec},
 };
@@ -198,7 +198,7 @@ impl Input {
             }],
             new: made_by_the_system,
             code: vec![],
-            standing: Standing::Technique,
+            meta: &[],
             known: crate::known::none,
             cases: Default::default(),
         }

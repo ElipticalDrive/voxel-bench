@@ -263,7 +263,7 @@ pub fn component() -> Component {
             (true, true) => Box::new(Node::<true, true>),
         },
         code: vec![("wgsl", WGSL)],
-        standing: mr_core::Standing::Technique,
+        meta: &[("is", "technique")],
         known: mr_core::known::none,
         // Measured: for rays inside the volume's bounds it visits exactly the cells of a walk
         // stepping face by face, scalar and wgsl alike.

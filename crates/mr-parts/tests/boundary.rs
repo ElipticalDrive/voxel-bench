@@ -8,7 +8,7 @@ use std::{
     sync::OnceLock,
 };
 
-use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Standing, Worker, Write, input, worker};
+use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Worker, Write, input, worker};
 
 const SCREEN: [u32; 2] = [4, 3];
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -54,7 +54,7 @@ fn pass<const K: usize>() -> Component {
         }],
         new: |_| Box::new(Pass(K)),
         code: vec![],
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
     }

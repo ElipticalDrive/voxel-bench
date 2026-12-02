@@ -108,7 +108,7 @@ pub fn component() -> Component {
             Box::new(Node { seed: k.get("seed") as u32, size: (k.get("size") as i32).max(1), edits: k.get("edits").max(0.0) as u32, frame: 0, world: BTreeMap::new() })
         },
         code: vec![],
-        standing: mr_core::Standing::Generator,
+        meta: &[("is", "generator")],
         known: mr_core::known::none,
         cases: Default::default(),
     }

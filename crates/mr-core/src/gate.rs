@@ -54,7 +54,7 @@ use std::{
 };
 
 use crate::{
-    Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Port, Read, Standing, Stored,
+    Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Port, Read, Stored,
     compile::{EdgeShown, Invalid},
     graph::{EdgeSpec, End, GateSpec, Graph, NodeSpec},
     model::{Out, Write},
@@ -241,7 +241,7 @@ impl Gate {
                 ],
                 new: made_by_the_system,
                 code: vec![],
-                standing: Standing::Technique,
+                meta: &[],
                 known: crate::known::none,
                 cases: Default::default(),
             };
@@ -267,7 +267,7 @@ impl Gate {
             }],
             new: made_by_the_system,
             code: vec![],
-            standing: Standing::Technique,
+            meta: &[],
             known: crate::known::none,
             cases: Default::default(),
         }

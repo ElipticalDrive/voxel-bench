@@ -38,7 +38,7 @@ pub fn component() -> Component {
         }],
         new: |_| Box::new(Node),
         code: vec![],
-        standing: mr_core::Standing::Contract,
+        meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),
     }

@@ -146,7 +146,7 @@ pub fn component() -> Component {
         ],
         new: |_| Box::new(Node::default()),
         code: vec![("wgsl", WGSL)],
-        standing: mr_core::Standing::Technique,
+        meta: &[("is", "technique")],
         known: mr_core::known::none,
         // Measured: it meets cells as closed boxes (touch), but for some rays at contacts the
         // hardware's box tests round otherwise.

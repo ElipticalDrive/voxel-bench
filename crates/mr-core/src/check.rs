@@ -22,7 +22,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::{
-    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Standing, Stored, Write,
+    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Write, Meaning,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -40,15 +40,30 @@ impl Default for Sampling {
     }
 }
 
-/// The element of a contract's output ([`Standing::Contract`]): one value probed, 0 where it keeps
+/// The element of a contract's output (a source type's reference, [`Meaning::Reference`]): one value probed, 0 where it keeps
 /// its edge type's contract, else the code of the breach, which the edge type's test states.
 /// Its measure has one kind, a breach, whatever the code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Breach(pub u32);
 
+/// The kind of difference of two [`Breach`] elements.
+pub const BREACH: &str = "breach";
+
+/// Whether every output of `r` gives breaches of a contract: stored elements whose measure
+/// tells a kept value (zero words) from another only as a [`BREACH`].
+fn gives_breaches(r: &Component) -> bool {
+    let breaches = |p: &crate::Port| {
+        p.stored.as_ref().is_some_and(|s| s.measure.is_some_and(|m| {
+            let d = m(&vec![0; s.words], &vec![1; s.words]);
+            !d.is_empty() && d.iter().all(|d| d.kind == BREACH)
+        }))
+    };
+    !r.outputs.is_empty() && r.outputs.iter().all(breaches)
+}
+
 impl Breach {
     fn differ(a: &Breach, b: &Breach) -> Vec<Difference> {
-        if a == b { vec![] } else { vec![Difference { kind: "breach", steps: None }] }
+        if a == b { vec![] } else { vec![Difference { kind: BREACH, steps: None }] }
     }
 }
 
@@ -352,16 +367,17 @@ pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
 }
 
 /// The references of `c`'s type in the library's order (a type may have several, for subtypes
-/// and policies). A source (no inputs) has nothing to be compared with: its type's references
-/// are [`Standing::Contract`]s taking its outputs as their inputs; it is never compared with
-/// another's output.
+/// and policies): the components whose metadata carries [`Meaning::Reference`]. A source (no
+/// inputs) has nothing to be compared with: its type's references are the references taking
+/// its outputs as their inputs and giving only breaches of their contract ([`Breach`]); it is
+/// never compared with another's output.
 pub fn references_of(lib: &Library, c: &Component) -> Vec<&'static str> {
-    let parts = components(lib);
-    let same: Vec<&'static str> = parts.iter().filter(|(_, r)| matches!(r.standing, Standing::Reference | Standing::Contract) && kind(r) == kind(c)).map(|(n, _)| *n).collect();
-    if !same.is_empty() {
-        return same;
+    let parts = crate::meta::meanings(lib);
+    let references = || parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Reference));
+    if c.inputs.is_empty() {
+        return references().filter(|(_, r, _)| sorted(&r.inputs) == sorted(&c.outputs) && gives_breaches(r)).map(|(n, _, _)| *n).collect();
     }
-    parts.iter().filter(|(_, r)| r.standing == Standing::Contract && c.inputs.is_empty() && sorted(&r.inputs) == sorted(&c.outputs)).map(|(n, _)| *n).collect()
+    references().filter(|(_, r, _)| kind(r) == kind(c)).map(|(n, _, _)| *n).collect()
 }
 
 /// The reference `c` is checked against wherever it runs on every API alike: the one
@@ -454,8 +470,8 @@ pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy>
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
     let mut scores = vec![];
     let mut uncovered = vec![];
-    for (name, c) in components(lib) {
-        if c.standing != Standing::Technique {
+    for (name, c, meaning) in crate::meta::meanings(lib) {
+        if meaning != Some(Meaning::Compared) {
             continue;
         }
         if !references_of(lib, &c).is_empty() {
@@ -538,7 +554,7 @@ type Way = (Graph, String, &'static str);
 /// can sit wholly at `place`, as when a consumer there calls its input's open functions, which
 /// call theirs). Ways of different providers alternate, so a cap keeps every provider.
 fn providers(lib: &Library, ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32) -> Vec<Way> {
-    ways_of(&components(lib), ty, inside, place, depth, seed, &mut HashMap::new())
+    ways_of(&crate::meta::meanings(lib), ty, inside, place, depth, seed, &mut HashMap::new())
 }
 
 /// The knobs a provider's output `port` is set with to stay inside each of `inside`, or `None`
@@ -555,7 +571,7 @@ pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(Stri
 /// [`providers`] over the library's `parts`, the ways found per type, regions and depth kept in
 /// `known` (a provider's own inputs sampled anywhere).
 #[allow(clippy::type_complexity)]
-fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
+fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
@@ -565,9 +581,9 @@ fn ways_of(parts: &[(&'static str, Component)], ty: TypeId, inside: &[Region], p
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut per: Vec<Vec<Way>> = vec![];
-    for standing in [Standing::Generator, Standing::Reference, Standing::Technique] {
-        for (name, c) in parts {
-            if c.standing != standing {
+    for meaning in [Meaning::Generator, Meaning::Reference, Meaning::Compared] {
+        for (name, c, m) in parts {
+            if *m != Some(meaning) {
                 continue;
             }
             let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
@@ -705,7 +721,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         let ro = r.outputs[rk].name;
         // A probe of the type: one input of it; its other inputs fed by providers.
-        let probe = components(lib).into_iter().find(|(_, p)| p.standing == Standing::Probe && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1);
+        let probe = crate::meta::meanings(lib).into_iter().find(|(_, p, m)| *m == Some(Meaning::Probe) && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1).map(|(n, p, _)| (n, p));
         if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
             for (k, id) in refs.iter().enumerate() {
@@ -857,9 +873,13 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], outcome: Err(e) };
+    if let Some(why) = crate::meta::refusal(lib, name, &c) {
+        return vec![unscored("-", why)];
+    }
     if references_of(lib, &c).is_empty() {
         return vec![unscored("-", "no reference of its type".into())];
     }
+    let probes = crate::meta::meanings(lib);
     let mut scores = vec![];
     // Nothing is scored against a reference before its known answers passed in this run.
     let mut trusted: Vec<(&'static str, bool)> = vec![];
@@ -886,7 +906,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
             for made in made {
                 let mut regions = own.clone();
                 for m in made {
-                    let probed = |p: &&crate::Port| components(lib).iter().any(|(_, q)| q.standing == Standing::Probe && q.inputs.iter().any(|i| i.ty == p.ty));
+                    let probed = |p: &&crate::Port| probes.iter().any(|(_, q, m)| *m == Some(Meaning::Probe) && q.inputs.iter().any(|i| i.ty == p.ty));
                     for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.ty == (m.ty)()) {
                         if !regions.contains(&(p.name, m.name)) {
                             regions.push((p.name, m.name));

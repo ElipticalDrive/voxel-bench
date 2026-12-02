@@ -17,7 +17,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
     Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, Feature,
-    FnDecl, Graph, Group, Invalid, Io, Library, Options, Out, Parts, Plan, Port, Program, Read, Standing, Stored,
+    FnDecl, Graph, Group, Invalid, Io, Library, Options, Out, Parts, Plan, Port, Program, Read, Stored,
     TypePart, Value, Write,
 };
 use mr_parts::planted;
@@ -158,7 +158,7 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core:
         functions: vec![f],
         new,
         code,
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
     }

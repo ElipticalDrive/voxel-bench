@@ -47,7 +47,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { white: k.get("white") }),
         code: vec![],
-        standing: mr_core::Standing::Reference,
+        meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),
     }

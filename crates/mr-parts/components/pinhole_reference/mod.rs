@@ -99,7 +99,7 @@ pub fn component() -> Component {
         ],
         new,
         code: vec![],
-        standing: mr_core::Standing::Reference,
+        meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),
     }

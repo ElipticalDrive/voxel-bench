@@ -1,9 +1,11 @@
 //! The binding tests of `docs/target-architecture.md` ("Keeping to this document") that the
 //! skeleton can already state:
-//! - code outside a part's directory never names it (an edge type may be named by components,
-//!   an API by components and edge types, which state their code per API);
-//! - adding a component, or a new edge type with a component using it, is adding their
-//!   directories: a copy of the tree with only those added builds and lists them.
+//! - code outside a part's directory never names it (an edge type may be named by components
+//!   and node types, an API by components and edge types, which state their code per API);
+//! - adding a component, or a new edge type with a node type and a component using it, is
+//!   adding their directories: a copy of the tree with only those added builds, lists them and
+//!   refuses none (the new node type's metadata form, with a field and values no other type
+//!   has, is touched by nothing else; the component's value fits it).
 //! - the core names no image, colour, screen or pixel: no word of its source, comments
 //!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
@@ -34,7 +36,7 @@ fn root() -> PathBuf {
 /// The parts under `root`: (kind directory, name, part directory).
 fn parts(root: &Path) -> Vec<(&'static str, String, PathBuf)> {
     let mut out = vec![];
-    for kind in ["components", "edges", "apis", "worlds"] {
+    for kind in ["components", "nodes", "edges", "apis", "worlds"] {
         let Ok(entries) = fs::read_dir(root.join(PARTS).join(kind)) else {
             continue;
         };
@@ -96,7 +98,7 @@ fn violations(root: &Path) -> Vec<String> {
         for (kind, name, dir) in &parts {
             let under = |k: &str| file.starts_with(root.join(PARTS).join(k));
             let user = match *kind {
-                "edges" => under("components") || under("worlds"),
+                "edges" => under("components") || under("nodes") || under("worlds"),
                 "apis" => under("components") || under("edges"),
                 _ => false,
             };
@@ -149,7 +151,7 @@ fn adding_parts_touches_only_their_files() {
         .into_iter()
         .filter(|(k, n, _)| fixtures.join(k).join(n).is_dir())
         .collect::<Vec<_>>();
-    assert!(added.iter().any(|p| p.0 == "components") && added.iter().any(|p| p.0 == "edges"));
+    assert!(added.iter().any(|p| p.0 == "components") && added.iter().any(|p| p.0 == "nodes") && added.iter().any(|p| p.0 == "edges"));
 
     let out = Command::new(env!("CARGO"))
         .args(["run", "-q", "--", "parts"])
@@ -168,6 +170,7 @@ fn adding_parts_touches_only_their_files() {
         let line = match *kind {
             "edges" => format!("EdgeType {name}"),
             "apis" => format!("Api {name}"),
+            "nodes" => format!("NodeType {name}"),
             _ => format!("Component {name}"),
         };
         assert!(

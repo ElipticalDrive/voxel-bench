@@ -67,7 +67,7 @@ pub fn component() -> Component {
         }],
         new: |k| Box::new(Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, size: [k.get("w") as u32, k.get("h") as u32], frame: 0 }),
         code: vec![],
-        standing: mr_core::Standing::Generator,
+        meta: &[("is", "generator")],
         known: mr_core::known::none,
         cases: Default::default(),
     }

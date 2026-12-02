@@ -4525,7 +4525,7 @@ fn carried_node(
         }],
         new: made_by_the_system,
         code: vec![],
-        standing: crate::Standing::Technique,
+        meta: &[],
         known: crate::known::none,
         cases: Default::default(),
     };
@@ -4574,7 +4574,7 @@ fn empty_node(port: &crate::Port, empty: crate::Empty, lib: &Library) -> crate::
         }],
         new: made_by_the_system,
         code: empty.code.to_vec(),
-        standing: crate::Standing::Technique,
+        meta: &[],
         known: crate::known::none,
         cases: Default::default(),
     }
@@ -5665,7 +5665,7 @@ mod tests {
             }],
             new: |_| Box::new(Num(0)),
             code: vec![],
-            standing: crate::Standing::Technique,
+            meta: &[],
             known: crate::known::none,
             cases: Default::default(),
         }
@@ -5707,7 +5707,7 @@ mod tests {
             }],
             new: |_| Box::new(Sum),
             code: vec![],
-            standing: crate::Standing::Technique,
+            meta: &[],
             known: crate::known::none,
             cases: Default::default(),
         }
@@ -5779,7 +5779,7 @@ mod tests {
             }],
             new: |_| Box::new(Halve),
             code: vec![],
-            standing: crate::Standing::Technique,
+            meta: &[],
             known: crate::known::none,
             cases: Default::default(),
         }
@@ -5829,7 +5829,7 @@ mod tests {
             }],
             new,
             code: vec![],
-            standing: crate::Standing::Technique,
+            meta: &[],
             known: crate::known::none,
             cases: Default::default(),
         }
@@ -5846,6 +5846,7 @@ mod tests {
                 ("double", || component(true, Port::of::<u32>("out"))),
                 ("other", || component(false, Port::of::<f32>("out"))),
             ],
+            types: vec![],
             apis: apis(),
         }
     }

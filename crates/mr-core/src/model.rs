@@ -764,9 +764,10 @@ pub struct Component {
     /// Per API whose code is text, the code of the functions whose `apis` name it, in the form
     /// that API's part describes.
     pub code: Vec<(&'static str, &'static str)>,
-    /// What the checks of components use it for, beyond rendering (every component may be
-    /// used in any graph).
-    pub standing: Standing,
+    /// What it is within its node type: its value of the metadata whose form the type
+    /// declares ([`NodeType::form`]), as (field, value) pairs, one per field of the form. The
+    /// checks read what it is from here ([`crate::meta`]), never from its name.
+    pub meta: &'static [(&'static str, &'static str)],
     /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
     /// through them; others give [`crate::known::none`].
     pub known: fn() -> Vec<crate::known::Known>,
@@ -811,23 +812,23 @@ pub struct Keeps {
     pub apis: &'static [&'static str],
 }
 
-/// What the checks of components ([`crate::check`]) use a component for. A component's type is
-/// the edge types of its inputs and outputs (port names aside); the checks compare each
-/// component with a reference of its type, on inputs generators make, open outputs turned into
-/// stored values by probes.
+/// What a node is to the checks of components ([`crate::check`]): the four meanings the checks
+/// know. A component's type is the edge types of its inputs and outputs (port names aside);
+/// the checks compare each node with a reference of its type, on inputs generators make, open
+/// outputs turned into stored values by probes. A node type's metadata form says which of its
+/// values carry which meaning ([`MetaValue::meaning`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    /// A technique: checked against its type's reference.
-    Technique,
-    /// Its type's reference: written for clarity, trusted through its known answers
-    /// ([`Component::known`]) before anything is scored against it; it may also stand in for its outputs' types as an input of another check.
+pub enum Meaning {
+    /// A reference of its type: written for clarity, trusted through its known answers
+    /// ([`Component::known`]) before anything is scored against it; it may also stand in for
+    /// its outputs' types as an input of another check. A source (no inputs) has nothing to be
+    /// compared with: its type's references are the references taking its outputs as their
+    /// inputs, which only probe that a value keeps its edge type's contract (the contract's
+    /// test lives with the edge type), each element of their output zero words where kept,
+    /// else a breach in its type's measure.
     Reference,
-    /// The reference of the sources (components with no inputs) giving its input's type: a
-    /// source has nothing to be compared with, so this only probes that a value keeps its edge
-    /// type's contract (the contract's test lives with the edge type), each element of its
-    /// output zero words where kept, else a breach in its type's measure. Trusted through its
-    /// known answers as a reference is.
-    Contract,
+    /// One compared with a reference of its type.
+    Compared,
     /// Makes sampled values of its outputs' types for the checks: no input it needs; a knob
     /// `seed`, if declared, chooses the sample, and every frame may give new values.
     Generator,
@@ -837,6 +838,49 @@ pub enum Standing {
     /// has code in every API it is offered for.
     Probe,
 }
+
+/// A value a field of a node type's metadata form allows, and the meaning to the checks it
+/// carries, if any.
+#[derive(Clone, Copy, Debug)]
+pub struct MetaValue {
+    pub name: &'static str,
+    pub meaning: Option<Meaning>,
+}
+
+/// A field of a node type's metadata form: every node of the type states one of its values.
+#[derive(Clone, Copy, Debug)]
+pub struct MetaField {
+    pub name: &'static str,
+    pub doc: &'static str,
+    pub values: &'static [MetaValue],
+}
+
+/// An edge type as a node type names it: its Rust type and that type's name.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeOf {
+    pub ty: TypeId,
+    pub ty_name: &'static str,
+}
+
+impl EdgeOf {
+    pub fn of<T: Any>() -> EdgeOf {
+        EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>() }
+    }
+}
+
+/// A node type, declared once as a part of the library: what its nodes take and give (edge
+/// types, port names and order aside) and the form of the metadata every node of it states
+/// ([`Component::meta`]). A component's type is found from its ports ([`crate::meta`]).
+#[derive(Clone, Debug)]
+pub struct NodeType {
+    pub doc: &'static str,
+    pub inputs: Vec<EdgeOf>,
+    pub outputs: Vec<EdgeOf>,
+    pub form: &'static [MetaField],
+}
+
+/// Gives a node type's declaration.
+pub type MakeNodeType = fn() -> NodeType;
 
 impl Component {
     pub fn code(&self, api: &str) -> Option<&'static str> {
@@ -1062,10 +1106,12 @@ impl<'a> Group<'a> {
 /// Gives a component's declaration.
 pub type MakeComponent = fn() -> Component;
 
-/// The parts the system may use: components and APIs by name.
+/// The parts the system may use: components, node types and APIs by name.
 #[derive(Clone)]
 pub struct Library {
     pub components: Vec<(&'static str, MakeComponent)>,
+    /// The node types by name ([`NodeType`]).
+    pub types: Vec<(&'static str, MakeNodeType)>,
     pub apis: Vec<(&'static str, crate::ApiDecl)>,
 }
 

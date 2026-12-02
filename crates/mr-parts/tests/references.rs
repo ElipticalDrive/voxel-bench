@@ -1,16 +1,39 @@
 //! Every technique of the library against its type's reference (`mr_core::check`), at every
 //! placement its code offers, on sampled inputs, once the reference passed its known answers
-//! (`mr_core::known`). Names no component: they are found by their types and standings.
+//! (`mr_core::known`). Names no component: they are found by their types and their meaning to
+//! the checks, which their types' metadata forms give (`mr_core::meta`).
 use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, Knobs, Library, Out, Port, Region, Standing, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, Knobs, Library, Out, Port, Region, Write};
+use mr_core::Meaning;
+use mr_core::meta::meaning;
 
-/// The library's references (sources' contracts among them), found by standing.
+/// The library's references (sources' contracts among them), found by their meaning.
 fn references(lib: &Library) -> Vec<&'static str> {
-    lib.components.iter().filter(|(_, c)| matches!(c().standing, Standing::Reference | Standing::Contract)).map(|(n, _)| *n).collect()
+    lib.components.iter().filter(|(_, c)| meaning(lib, &c()) == Some(Meaning::Reference)).map(|(n, _)| *n).collect()
+}
+
+/// The library's contracts: the references of source types (`reference_of` a source of the
+/// library).
+fn contracts(lib: &Library) -> Vec<&'static str> {
+    let sources: Vec<Component> = lib.components.iter().map(|(_, c)| c()).filter(|c| c.inputs.is_empty()).collect();
+    references(lib).into_iter().filter(|n| sources.iter().any(|s| mr_core::check::references_of(lib, s).contains(n))).collect()
+}
+
+/// Metadata a planted component of `c`'s ports states to be compared with its type's
+/// references: the value of its type's form carrying that meaning (the other fields at their
+/// first values).
+fn compared(lib: &Library, c: &Component) -> &'static [(&'static str, &'static str)] {
+    let (_, t) = mr_core::meta::type_of(lib, c).expect("a declared type");
+    let meta: Vec<(&'static str, &'static str)> = t
+        .form
+        .iter()
+        .map(|f| (f.name, f.values.iter().find(|v| v.meaning == Some(Meaning::Compared)).unwrap_or(&f.values[0]).name))
+        .collect();
+    Box::leak(meta.into_boxed_slice())
 }
 
 /// Every reference passes its hand-checked known answers; one with none is untrusted, a
@@ -71,7 +94,7 @@ fn an_untrusted_reference_scores_nothing() {
         let techniques: Vec<&str> = lib
             .components
             .iter()
-            .filter(|(_, c)| c().standing == Standing::Technique && reference_of(&lib, &c()) == Some(name))
+            .filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Compared) && reference_of(&lib, &c()) == Some(name))
             .map(|(n, _)| *n)
             .collect();
         for rotate in [true, false] {
@@ -229,7 +252,7 @@ fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
         .iter()
         .filter_map(|(name, make)| {
             let c = make();
-            if c.standing != Standing::Technique || reference_of(lib, &c).is_none() {
+            if meaning(lib, &c) != Some(Meaning::Compared) || reference_of(lib, &c).is_none() {
                 return None;
             }
             let f = c.functions.iter().position(|f| {
@@ -310,14 +333,14 @@ fn a_planted_region_is_respected() {
     let mut lib = mr_parts::library();
     let apis = lib.apis.clone();
     let native = |api: &str| apis.iter().any(|(n, d)| *n == api && d.facts.native);
-    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| c().standing == Standing::Generator).flat_map(|(_, c)| c().outputs).flat_map(|p| p.within.into_iter().map(|w| w.region)).collect();
+    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(_, c)| c().outputs).flat_map(|p| p.within.into_iter().map(|w| w.region)).collect();
     assert!(!regions.is_empty(), "no generator states a region it can stay inside");
     let (name, input, region) = lib
         .components
         .iter()
         .find_map(|(name, make)| {
             let c = make();
-            if c.standing != Standing::Technique || reference_of(&lib, &c).is_none() || !c.functions.iter().all(|f| f.apis.iter().any(|a| native(a))) {
+            if meaning(&lib, &c) != Some(Meaning::Compared) || reference_of(&lib, &c).is_none() || !c.functions.iter().all(|f| f.apis.iter().any(|a| native(a))) {
                 return None;
             }
             c.inputs.iter().enumerate().find_map(|(i, p)| regions.iter().find(|r| (r.ty)() == p.ty && p.within.is_empty()).map(|r| (*name, i, *r)))
@@ -374,7 +397,7 @@ fn breaking() -> Component {
             FnDecl { name: "out", domain, reads: vec![], writes: vec![Write::Output { port: p, how }], pure: true, apis: vec![native] }
         })
         .collect();
-    Component {
+    let mut planted = Component {
         doc: "a planted source",
         inputs: vec![],
         outputs: contract.inputs.iter().map(|p| Port { within: vec![], ..p.clone() }).collect(),
@@ -382,10 +405,12 @@ fn breaking() -> Component {
         functions,
         new: |_| Box::new(Source),
         code: vec![],
-        standing: Standing::Technique,
+        meta: &[],
         known: mr_core::known::none,
         cases: Default::default(),
-    }
+    };
+    planted.meta = compared(&lib, &planted);
+    planted
 }
 
 /// A planted contract breach of a source is caught: for every contract of the library, a
@@ -394,7 +419,7 @@ fn breaking() -> Component {
 #[test]
 fn a_planted_contract_breach_is_caught() {
     let lib = mr_parts::library();
-    let contracts: Vec<&str> = lib.components.iter().filter(|(_, c)| c().standing == Standing::Contract).map(|(n, _)| *n).collect();
+    let contracts = contracts(&lib);
     assert!(!contracts.is_empty(), "no contract in the library");
     for name in contracts {
         let c = lib.component(name).unwrap();

@@ -68,7 +68,7 @@ pub fn component() -> Component {
             Box::new(Node { w2: w * w })
         },
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
-        standing: mr_core::Standing::Technique,
+        meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),
     }

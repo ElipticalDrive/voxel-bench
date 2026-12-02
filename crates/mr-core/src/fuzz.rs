@@ -32,13 +32,10 @@ pub fn first_seed() -> u32 {
 
 /// The components fuzzed when none is named: every technique with a reference of its type.
 pub fn checked(lib: &Library) -> Vec<&'static str> {
-    lib.components
-        .iter()
-        .filter(|(_, make)| {
-            let c = make();
-            c.standing == crate::Standing::Technique && reference_of(lib, &c).is_some()
-        })
-        .map(|(n, _)| *n)
+    crate::meta::meanings(lib)
+        .into_iter()
+        .filter(|(_, c, m)| *m == Some(crate::Meaning::Compared) && reference_of(lib, c).is_some())
+        .map(|(n, _, _)| n)
         .collect()
 }
 

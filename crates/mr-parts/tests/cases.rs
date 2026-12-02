@@ -11,13 +11,19 @@
 //! one stating a mode no reference decides is flagged, not failed. `land` scatters item indices,
 //! nearest value wins, and states nothing: its tie is its API's (first on the CPU, any on the
 //! GPU), read from the API it is placed on, and scores 100 % on made ties either way.
+//!
+//! What a node is comes from its type's metadata form (`mr_core::meta`): the planted type of
+//! `total` (a list's sum) has a form of its own, with a field no other type has and a value
+//! meaning nothing to the checks; the check picks its references by the values its nodes
+//! state, refuses a value the form does not allow and a component of no declared type, and a
+//! kind added to that type alone touches no other type or node.
 use std::sync::OnceLock;
 
 use mr_core::check::{Sampling, Score, check, policy, reference_of};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
-    Access, ApiType, Case, Cases, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Read, Region, Standing,
-    Stored, Value, Write,
+    Access, ApiType, Case, Cases, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Read, Region,
+    Stored, Value, Write, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
 };
 
 static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
@@ -81,6 +87,73 @@ fn near(name: &'static str) -> Port {
     })
 }
 
+/// What `total` gives: one `u32`, of a type of its own.
+#[derive(Clone, Debug, PartialEq)]
+struct Total(Vec<u32>);
+
+fn total_upload(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Total>().expect("total").0.clone()
+}
+
+fn total_download(w: &[u32], _: Option<Value>) -> Value {
+    Box::new(Total(w.to_vec()))
+}
+
+fn total_port(name: &'static str) -> Port {
+    Port::of::<Total>(name).stored(Stored {
+        words: 1,
+        types: {
+            static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+            TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
+        },
+        shared: None,
+        upload: total_upload,
+        download: total_download,
+        measure: None,
+        fields: &[],
+    })
+}
+
+/// The planted form of `total`'s type: `role` with two values meaning a reference (one per
+/// subtype), one compared, one meaning nothing to the checks; `carry`, a field no other type
+/// has.
+const TOTAL_FORM: &[MetaField] = &[
+    MetaField {
+        name: "role",
+        doc: "what a planted total is",
+        values: &[
+            MetaValue { name: "exact", meaning: Some(Meaning::Reference) },
+            MetaValue { name: "wrapping", meaning: Some(Meaning::Reference) },
+            MetaValue { name: "candidate", meaning: Some(Meaning::Compared) },
+            MetaValue { name: "sketch", meaning: None },
+        ],
+    },
+    MetaField { name: "carry", doc: "how a sum keeps its carry", values: &[MetaValue { name: "wide", meaning: None }, MetaValue { name: "dropped", meaning: None }] },
+];
+
+fn total_type() -> NodeType {
+    NodeType { doc: "planted: a list's sum", inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![EdgeOf::of::<Total>()], form: TOTAL_FORM }
+}
+
+struct Sum(u32);
+
+impl DynNode for Sum {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let s = v.iter().fold(0u32, |a, x| a.wrapping_add(*x)).wrapping_add(self.0);
+        io.put(0, Total(vec![s]));
+    }
+}
+
+fn total(meta: &'static [(&'static str, &'static str)], new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
+    let mut c = component("Planted: a list's sum.", vec![list("v")], vec![total_port("sum")], vec![once("sum", 1, vec![ONE])], new, meta);
+    c.known = || {
+        let frame = |v: Vec<u32>, s: u32| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Total(vec![s])))] };
+        vec![Known { name: "three", frames: vec![frame(vec![1, 2, 3], 6)] }, Known { name: "one", frames: vec![frame(vec![7], 7)] }]
+    };
+    c
+}
+
 fn has_ties(v: &Value) -> bool {
     let v = v.downcast_ref::<Vec<u32>>().expect("a list");
     v.iter().enumerate().any(|(i, x)| v[..i].contains(x))
@@ -89,13 +162,33 @@ fn has_ties(v: &Value) -> bool {
 /// Lists with a value twice, the largest among them.
 const TIES: Region = Region { name: "ties", ty: std::any::TypeId::of::<Vec<u32>>, contains: has_ties };
 
-fn component(doc: &'static str, inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, standing: Standing) -> Component {
-    Component { doc, inputs, outputs, knobs: vec![], functions, new, code: vec![], standing, known: mr_core::known::none, cases: Cases::default() }
+fn component(doc: &'static str, inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, meta: &'static [(&'static str, &'static str)]) -> Component {
+    Component { doc, inputs, outputs, knobs: vec![], functions, new, code: vec![], meta, known: mr_core::known::none, cases: Cases::default() }
 }
 
 fn once(name: &'static str, inputs: usize, writes: Vec<Write>) -> FnDecl {
     let reads = (0..inputs).map(|input| Read::Input { input, how: Access::AtAny }).collect();
     FnDecl { name, domain: Domain::Once, reads, writes, pure: true, apis: vec![apis().0] }
+}
+
+const GENERATOR: &[(&str, &str)] = &[("is", "generator")];
+const REFERENCE: &[(&str, &str)] = &[("is", "reference")];
+const TECHNIQUE: &[(&str, &str)] = &[("is", "technique")];
+
+/// The form of the planted types' metadata.
+const FORM: &[MetaField] = &[MetaField {
+    name: "is",
+    doc: "what a planted node is",
+    values: &[
+        MetaValue { name: "generator", meaning: Some(Meaning::Generator) },
+        MetaValue { name: "reference", meaning: Some(Meaning::Reference) },
+        MetaValue { name: "technique", meaning: Some(Meaning::Compared) },
+    ],
+}];
+
+/// A planted node type of the form [`FORM`].
+fn planted_type(inputs: Vec<EdgeOf>, outputs: Vec<EdgeOf>) -> NodeType {
+    NodeType { doc: "planted", inputs, outputs, form: FORM }
 }
 
 const ONE: Write = Write::Output { port: 0, how: Out::One };
@@ -130,7 +223,7 @@ fn values() -> Component {
         vec![list("values").within(TIES, &[("ties", 1.0)])],
         vec![once("values", 0, vec![ONE])],
         |k| Box::new(Values { seed: k.get("seed") as u32, ties: k.get("ties") == 1.0, frame: 0 }),
-        Standing::Generator,
+        GENERATOR,
     );
     c.knobs = vec![
         KnobDecl { name: "seed", default: 1.0, doc: "which values", modes: &[] },
@@ -162,7 +255,7 @@ impl DynNode for Pick {
 
 /// A `pick` keeping the last of ties if `last`, stating `keeps`.
 fn pick(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, keeps: Vec<Keeps>) -> Component {
-    let mut c = component("Planted technique: the index of the largest value.", vec![list("v")], vec![list("at")], vec![once("pick", 1, vec![ONE])], new, Standing::Technique);
+    let mut c = component("Planted technique: the index of the largest value.", vec![list("v")], vec![list("at")], vec![once("pick", 1, vec![ONE])], new, TECHNIQUE);
     c.cases.keeps = keeps;
     c
 }
@@ -230,7 +323,7 @@ fn pick_ref() -> Component {
         vec![list("at")],
         vec![once("pick", 1, vec![ONE])],
         |k| Box::new(Pick { last: k.get("tie") == 1.0, nothing: false }),
-        Standing::Reference,
+        REFERENCE,
     );
     tie(&mut c);
     c.known = pick_answers;
@@ -245,7 +338,7 @@ fn pick_ref_empty() -> Component {
         vec![list("at")],
         vec![once("pick", 1, vec![ONE])],
         |k| Box::new(Pick { last: false, nothing: k.get("empty") == 1.0 }),
-        Standing::Reference,
+        REFERENCE,
     );
     c.knobs.push(KnobDecl { name: "empty", default: 0.0, doc: "an empty list gives 0 index 0, 1 nothing", modes: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }] });
     c.cases.decides.push(Case { knob: "empty", any: None, made: &[] });
@@ -293,7 +386,7 @@ fn land() -> Component {
         pure: true,
         apis: vec![apis().0, apis().1],
     };
-    let mut c = component("Planted technique: items land by value, the nearest wins.", vec![list("v")], vec![near("near")], vec![f], |_| Box::new(Land), Standing::Technique);
+    let mut c = component("Planted technique: items land by value, the nearest wins.", vec![list("v")], vec![near("near")], vec![f], |_| Box::new(Land), TECHNIQUE);
     c.code = vec![(apis().1, LAND)];
     c
 }
@@ -322,7 +415,7 @@ fn land_ref() -> Component {
         vec![near("near")],
         vec![once("land", 1, vec![ONE])],
         |k| Box::new(LandRef(k.get("tie") == 1.0)),
-        Standing::Reference,
+        REFERENCE,
     );
     tie(&mut c);
     c.known = || {
@@ -339,6 +432,12 @@ fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
+    lib.types.extend([
+        ("planted_values", (|| planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()])) as fn() -> NodeType),
+        ("planted_pick", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Vec<u32>>()])),
+        ("planted_land", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Near>()])),
+        ("planted_total", total_type),
+    ]);
     lib.components.extend([
         ("values", values as fn() -> Component),
         ("pick_ref", pick_ref),
@@ -354,6 +453,10 @@ fn library() -> mr_core::Library {
         ("pick_nothing", pick_nothing),
         ("land", land),
         ("land_ref", land_ref),
+        ("total_exact", || total(&[("role", "exact"), ("carry", "wide")], |_| Box::new(Sum(0)))),
+        ("total_sketch", || total(&[("role", "sketch"), ("carry", "dropped")], |_| Box::new(Sum(1)))),
+        ("total_right", || total(&[("carry", "dropped"), ("role", "candidate")], |_| Box::new(Sum(0)))),
+        ("total_off", || total(&[("role", "candidate"), ("carry", "wide")], |_| Box::new(Sum(1)))),
     ]);
     lib
 }
@@ -474,4 +577,92 @@ fn a_scatter_tie_is_the_api_fact_where_the_component_is_placed() {
     let (plain, made) = pair(&gpu);
     assert_eq!((made.cases.clone(), made.free.clone()), (vec![("tie", "any")], vec!["tie"]));
     assert_eq!((fraction(plain), fraction(made)), (1.0, 1.0));
+}
+
+/// The meaning of every component of `lib` but `except`, by name.
+fn meanings(lib: &mr_core::Library, except: &[&str]) -> Vec<(&'static str, Option<Meaning>)> {
+    mr_core::meta::meanings(lib).into_iter().filter(|(n, _, _)| !except.contains(n)).map(|(n, _, m)| (n, m)).collect()
+}
+
+#[test]
+fn the_check_picks_references_by_the_metadata_of_their_type() {
+    let lib = library();
+    assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new(), "the library and the planted parts fit their types");
+    let c = lib.component("total_right").unwrap();
+    // Same ports, same code: what each is comes from the values it states.
+    assert_eq!(mr_core::check::references_of(&lib, &c), vec!["total_exact"]);
+    assert_eq!(mr_core::meta::meaning(&lib, &lib.component("total_sketch").unwrap()), None, "a value meaning nothing to the checks");
+    // The components the checks compare (those with a reference of their type).
+    let checked = mr_core::fuzz::checked(&lib);
+    assert!(checked.contains(&"total_right") && checked.contains(&"total_off"), "{checked:?}");
+    assert!(!checked.contains(&"total_exact") && !checked.contains(&"total_sketch"), "references and nodes of no meaning are not compared: {checked:?}");
+    assert!(scores(&lib, "total_right").iter().all(|s| fraction(s) == 1.0));
+    assert!(scores(&lib, "total_off").iter().all(|s| s.reference == "total_exact" && fraction(s) < 1.0));
+}
+
+#[test]
+fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
+    let mut lib = library();
+    lib.components.push(("total_sideways", || total(&[("role", "candidate"), ("carry", "sideways")], |_| Box::new(Sum(0)))));
+    lib.components.push(("total_unstated", || total(&[("role", "candidate")], |_| Box::new(Sum(0)))));
+    lib.components.push(("total_foreign", || total(&[("role", "candidate"), ("carry", "wide"), ("tie", "first")], |_| Box::new(Sum(0)))));
+    lib.components.push(("total_twice", || total(&[("role", "exact"), ("carry", "wide"), ("role", "candidate")], |_| Box::new(Sum(0)))));
+    lib.components.push(("no_type", || component("Planted: of no declared type.", vec![total_port("t")], vec![list("v")], vec![once("x", 1, vec![ONE])], |_| Box::new(Sum(0)), TECHNIQUE)));
+    lib.types.push(("planted_total_again", total_type));
+    let refused = mr_core::meta::refused(&lib);
+    for r in &refused {
+        println!("{r}");
+    }
+    let says = |what: &str| refused.iter().any(|r| r.contains(what));
+    assert!(says("node types `planted_total` and `planted_total_again` both declare"));
+    assert!(says("component `total_sideways`: its metadata does not fit the form of its node type `planted_total`: field `carry` allows no value `sideways` (it allows: wide, dropped)"));
+    assert!(says("component `total_unstated`: its metadata does not fit the form of its node type `planted_total`: it states no value of field `carry`"));
+    assert!(says("component `total_foreign`: its metadata does not fit the form of its node type `planted_total`: its type has no field `tie` (its fields: role, carry)"));
+    assert!(says("component `total_twice`: its metadata does not fit the form of its node type `planted_total`: it states field `role` more than once"));
+    assert!(says("component `no_type` takes"), "{refused:?}");
+    assert!(says("no node type of the library declares nodes taking and giving that"));
+    assert_eq!(refused.len(), 6, "nothing else: {refused:?}");
+    // The check refuses them too, saying why, and scores nothing.
+    for name in ["total_sideways", "no_type"] {
+        let s = check(&lib, name, &SAMPLING);
+        assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e.starts_with(&format!("component `{name}`"))), "{name}: {s:?}");
+    }
+}
+
+/// A kind added to one type: a new value of its form, and a node stating it; nothing else
+/// changes.
+fn total_draft_type() -> NodeType {
+    const FORM: &[MetaField] = &[
+        MetaField {
+            name: "role",
+            doc: "what a planted total is",
+            values: &[
+                MetaValue { name: "exact", meaning: Some(Meaning::Reference) },
+                MetaValue { name: "wrapping", meaning: Some(Meaning::Reference) },
+                MetaValue { name: "candidate", meaning: Some(Meaning::Compared) },
+                MetaValue { name: "sketch", meaning: None },
+                MetaValue { name: "draft", meaning: Some(Meaning::Compared) },
+            ],
+        },
+        TOTAL_FORM[1],
+    ];
+    NodeType { form: FORM, ..total_type() }
+}
+
+#[test]
+fn a_kind_added_to_one_type_touches_that_type_and_its_nodes_only() {
+    let before = library();
+    let mut after = library();
+    after.types.iter_mut().find(|(n, _)| *n == "planted_total").unwrap().1 = total_draft_type;
+    after.components.push(("total_draft", || total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0)))));
+    assert!(mr_core::meta::refused(&after).is_empty(), "{:?}", mr_core::meta::refused(&after));
+    assert_eq!(meanings(&before, &[]), meanings(&after, &["total_draft"]), "every other node is what it was");
+    let c = after.component("total_draft").unwrap();
+    assert_eq!(mr_core::meta::meaning(&after, &c), Some(Meaning::Compared));
+    assert_eq!(mr_core::check::references_of(&after, &c), vec!["total_exact"]);
+    assert!(scores(&after, "total_draft").iter().all(|s| fraction(s) == 1.0));
+    // Without the type's new value, the same node is refused.
+    let mut unchanged = library();
+    unchanged.components.push(("total_draft", || total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0)))));
+    assert_eq!(mr_core::meta::refused(&unchanged).len(), 1);
 }

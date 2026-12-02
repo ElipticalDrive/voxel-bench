@@ -8,7 +8,7 @@
 //! it, a renderer's first frame checked, then again after a restart.
 use std::{env, process::Command, process::Stdio, sync::Mutex};
 
-use mr_core::{Component, DynNode, Graph, InputValue, Isolated, Knobs, Library, Options, Program, Renderer, Standing, Worker, worker};
+use mr_core::{Component, DynNode, Graph, InputValue, Isolated, Knobs, Library, Options, Program, Renderer, Worker, worker};
 use mr_parts::{
     Fed, Feeder,
     pipeline::{Check, Checked, side_by_side},
@@ -51,8 +51,8 @@ fn checked(g: &Graph, lib: &Library, on: bool) -> Result<Checked, String> {
 fn every_graph_with_the_same_ends_is_checked() {
     let lib = mr_parts::library();
     for n in &reference().nodes {
-        let standing = lib.component(&n.component).map(|c| c.standing);
-        assert_eq!(standing, Some(Standing::Reference), "the reference renderer's node `{}` is no reference component", n.id);
+        let meaning = lib.component(&n.component).and_then(|c| mr_core::meta::meaning(&lib, &c));
+        assert_eq!(meaning, Some(mr_core::Meaning::Reference), "the reference renderer's node `{}` is no reference component", n.id);
     }
     let (mut checked_n, mut unchecked_n) = (0, 0);
     let mut paths: Vec<_> = std::fs::read_dir(root().join("graphs")).unwrap().map(|e| e.unwrap().path()).collect();
@@ -125,7 +125,7 @@ fn planted(g: &Graph) -> Library {
             let (name, make) = lib.components.iter().find(|(c, _)| *c == n.component)?;
             let c = make();
             let f = c.functions.iter().position(|f| f.writes_state() && f.writes.len() == 1)?;
-            (c.standing == Standing::Technique).then_some((*name, f))
+            (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared)).then_some((*name, f))
         })
         .expect("a technique taking in a fed world in the pipeline");
     *PLANTED.lock().unwrap() = Some((name, lib.component(name).unwrap().new, function));

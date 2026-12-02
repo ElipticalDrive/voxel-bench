@@ -17,8 +17,8 @@ its values as an eye and a point looked at.
 
 An edge type may state regions of its values (`mr_core::Region`: a name and a test of a value,
 such as `camera::LEVEL`), which techniques accept and generators stay inside (`Port::within`);
-and its contract's test (a breach code per value, `mr_core::check::Breach`), which a `Contract`
-component of the type runs to check the sources giving it.
+and its contract's test (a breach code per value, `mr_core::check::Breach`), which a reference of the source type (`mr_core::Meaning::Reference`, a component taking what
+the sources give) runs to check them.
 
 A query that only makes a structure faster is an optional function of its type
 (`mr_core::TypeFn`, stated on its ports by `Port::type_fn`, such as `voxel_volume::EMPTY`): a

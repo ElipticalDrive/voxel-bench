@@ -257,7 +257,7 @@ impl mr_core::DynNode for Ask {
 /// (gives open functions, taking none) and `take` (reads open functions late, gives their value
 /// for 0), native only.
 fn linked() -> mr_core::Library {
-    use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Standing, Stored, Write, Out};
+    use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Stored, Write, Out};
     fn part(inputs: Vec<Port>, outputs: Vec<Port>, domain: Domain, out: Out, calls: bool, new: fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode>) -> Component {
         let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         Component {
@@ -275,7 +275,7 @@ fn linked() -> mr_core::Library {
             }],
             new,
             code: vec![],
-            standing: Standing::Technique,
+            meta: &[],
             known: mr_core::known::none,
             cases: Default::default(),
         }
