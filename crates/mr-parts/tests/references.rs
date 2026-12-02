@@ -2,13 +2,19 @@
 //! placement its code offers, on sampled inputs, once the reference passed its known answers
 //! (`mr_core::known`). Names no component: they are found by their types and their meaning to
 //! the checks, which their types' metadata forms give (`mr_core::meta`).
+use std::any::{Any, TypeId};
+use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
 use mr_core::check::{Sampling, Score, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
-use mr_core::{Cases, Component, Domain, DynNode, FnDecl, Io, Keeps, Knobs, Library, Mode, Need, Out, Port, Region, Takes, Write};
+use mr_core::backend::{Backend, Bind, Buf, Built, Calls, Plan};
+use mr_core::{
+    Access, Cases, Component, Domain, DynNode, FnDecl, Graph, Io, Keeps, Knobs, Library, Mode, Need, Out, Port, Read, Region, Takes,
+    Write,
+};
 use mr_core::Meaning;
 use mr_core::meta::meaning;
 
@@ -530,28 +536,59 @@ fn a_planted_bug_is_caught() {
     assert!(checked > 0, "no planted technique could be checked");
 }
 
-/// The component whose nodes are watched: its own declaration.
-static WATCHED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
+/// The component whose nodes are watched: its own declaration, and how they are watched.
+static WATCHED: Mutex<Option<Watched>> = Mutex::new(None);
+type Watched = (mr_core::model::MakeComponent, Watch);
+
+/// How the calls of functions that declare no write of state are watched.
+#[derive(Clone, Copy, PartialEq)]
+enum Watch {
+    /// Each is made twice (the second's outputs stand) and must leave the node's words and
+    /// their version as they were.
+    Twice,
+    /// Each function's are made on node objects of its own, given every state-writing call the
+    /// node is: one object until the last frame, in it another, never called before.
+    Apart,
+}
 
 /// What the watched nodes did: the functions called natively, and those that changed their
 /// node's state without declaring it.
-static SEEN: Mutex<(BTreeSet<&'static str>, BTreeSet<String>)> = Mutex::new((BTreeSet::new(), BTreeSet::new()));
+static SEEN: Mutex<Seen<&'static str>> = Mutex::new((BTreeSet::new(), BTreeSet::new()));
 
-/// The watched component: each call of a function not declaring that it writes state must leave
-/// the node's words and their version as they were, and is made twice (the second call's outputs
-/// stand: a change the words do not show, the outputs do).
+/// Functions run, and what was changed undeclared (said).
+type Seen<F> = (BTreeSet<F>, BTreeSet<String>);
+
+/// How many frames a check runs.
+const FRAMES: usize = 3;
+
+thread_local! {
+    /// Whether the last of the frames is being made (on the thread making it).
+    static LAST: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The watched component.
 fn watched() -> Component {
-    let own = WATCHED.lock().unwrap().expect("a component to watch");
+    let (own, _) = WATCHED.lock().unwrap().expect("a component to watch");
     Component {
         new: |k| {
-            let own = WATCHED.lock().unwrap().expect("a component to watch");
+            let (own, watch) = WATCHED.lock().unwrap().expect("a component to watch");
             let c = own();
             let inner = (c.new)(k);
+            let mut apart: Vec<[Box<dyn DynNode>; 2]> = match watch {
+                Watch::Twice => vec![],
+                Watch::Apart => c.functions.iter().map(|_| [(c.new)(k), (c.new)(k)]).collect(),
+            };
             let call = move |inner: &mut dyn DynNode, f: usize, io: &mut Io| {
                 let function = &c.functions[f];
                 SEEN.lock().unwrap().0.insert(function.name);
                 if function.writes_state() {
+                    for n in apart.iter_mut().flatten() {
+                        n.call(f, io);
+                    }
                     return inner.call(f, io);
+                }
+                if let Some(own) = apart.get_mut(f) {
+                    return own[LAST.get() as usize].call(f, io);
                 }
                 let state = |n: &dyn DynNode| (n.words_version(), n.words());
                 let before = state(inner);
@@ -570,22 +607,80 @@ fn watched() -> Component {
 /// A component, its name and its meaning to the checks.
 type Part = (&'static str, Component, Option<Meaning>);
 
-/// A graph being written, every node native, each input bound to a node of its type made for it.
-struct Wiring<'a> {
-    /// The components all of whose functions have native code.
-    parts: &'a [Part],
-    text: String,
-    nodes: usize,
+/// An API on a device slot nodes are put on.
+#[derive(Clone, Copy, PartialEq)]
+struct Place {
+    api: &'static str,
+    device: &'static str,
 }
 
-impl Wiring<'_> {
-    /// A node of `c`, named `name`, `knobs` set (others at their defaults), its inputs bound
+/// Every place of the library on this host whose API is native (`native`) or is not.
+fn places(lib: &Library, native: bool) -> Vec<Place> {
+    let apis = lib.apis.iter().filter(|a| a.1.facts.native == native);
+    apis.flat_map(|(api, d)| (d.reaches)().into_iter().map(|r| Place { api, device: r.device })).collect()
+}
+
+/// An output to read open functions of, by index, and the API they are called in.
+type CalledIn = (usize, &'static str);
+
+/// A graph being written: each input bound to a node of its type made for it.
+struct Wiring<'a> {
+    lib: &'a Library,
+    parts: &'a [Part],
+    /// Where nodes are put: each on the first place whose API its functions have code in.
+    places: &'a [Place],
+    /// Whether a value is read by every input it can be bound to (else each has a node of its
+    /// own): reads can be fused only of writers over the same grid, stated by the same value.
+    sharing: bool,
+    text: String,
+    nodes: usize,
+    /// When sharing: the outputs there are.
+    made: Vec<Made>,
+}
+
+/// An output made: its type, the regions it stays in, the APIs its functions (if open) are
+/// called in, and where it is.
+struct Made {
+    ty: TypeId,
+    inside: Vec<Region>,
+    apis: Vec<&'static str>,
+    from: String,
+}
+
+impl<'a> Wiring<'a> {
+    fn new(lib: &'a Library, parts: &'a [Part], places: &'a [Place], sharing: bool) -> Wiring<'a> {
+        let mut text = String::new();
+        for (i, p) in places.iter().enumerate() {
+            text += &format!("kernel k{i} = {}\n", p.device);
+        }
+        Wiring { lib, parts, places, sharing, text, nodes: 0, made: vec![] }
+    }
+    /// What is kept to undo the nodes made since.
+    fn mark(&self) -> (String, usize, usize) {
+        (self.text.clone(), self.nodes, self.made.len())
+    }
+    fn undo(&mut self, (text, nodes, made): (String, usize, usize)) {
+        (self.text, self.nodes) = (text, nodes);
+        self.made.truncate(made);
+    }
+    /// A node of `c`, named `name`, `knobs` set (others at their defaults), on the first place
+    /// of `on` it has code for, its open functions called as `called` says, its inputs bound
     /// (`given`: one to an output there is; one that need not be bound, where it can be), `path`
     /// the components it is made for. `None` where an input it needs has no provider.
-    fn node(&mut self, (name, c): (&'static str, &Component), knobs: &[(&str, f64)], given: Option<(usize, &str)>, path: &[&str]) -> Option<String> {
+    fn node(
+        &mut self,
+        (name, c): (&'static str, &Component),
+        knobs: &[(&str, f64)],
+        on: &[Place],
+        called: &[CalledIn],
+        given: Option<(usize, &str)>,
+        path: &[&str],
+    ) -> Option<String> {
+        let place = *on.iter().find(|p| self.lib.has_code(c, p.api))?;
+        let k = self.places.iter().position(|p| *p == place).expect("one of the places");
         let id = format!("n{}", self.nodes);
         self.nodes += 1;
-        self.text += &format!("node {id} = {name} in k");
+        self.text += &format!("node {id} = {name} in k{k} api {}", place.api);
         for (k, v) in knobs {
             self.text += &format!(" {k}={v}");
         }
@@ -597,7 +692,16 @@ impl Wiring<'_> {
                 Some((at, from)) if at == i => Some(from.to_string()),
                 _ => {
                     let inside: Vec<Region> = input.within.iter().filter(|w| w.holds(knobs, default)).map(|w| w.region).collect();
-                    self.provider(input, &inside, &path)
+                    let mut apis: Vec<&str> = vec![];
+                    for f in c.functions.iter().filter(|f| f.reads_input(i)) {
+                        match f.domain {
+                            Domain::Open => apis.extend(called.iter().filter(|c| f.writes_output(c.0)).map(|c| c.1)),
+                            _ => apis.push(place.api),
+                        }
+                    }
+                    apis.sort();
+                    apis.dedup();
+                    self.provider(input, &inside, &apis, &path)
                 }
             };
             match from {
@@ -608,56 +712,111 @@ impl Wiring<'_> {
         }
         Some(id)
     }
-    /// An output of `input`'s type, of a new node staying in the regions `inside`: a generator's
-    /// where there is one, else that of the first component that can be bound.
-    fn provider(&mut self, input: &Port, inside: &[Region], path: &[&str]) -> Option<String> {
+    /// An output of `input`'s type, its functions (if it is open) with code in each of `apis`,
+    /// of a node staying in the regions `inside`: sharing values, one a read may be fused of
+    /// where there is one, then a generator's, else that of the first component that can be
+    /// bound.
+    fn provider(&mut self, input: &Port, inside: &[Region], apis: &[&'static str], path: &[&str]) -> Option<String> {
+        let fits = |m: &&Made| m.ty == input.ty && m.inside == inside && apis.iter().all(|a| m.apis.contains(a));
+        if let Some(m) = self.made.iter().find(fits) {
+            return Some(m.from.clone());
+        }
         let parts = self.parts;
-        let generators = parts.iter().filter(|p| p.2 == Some(Meaning::Generator));
-        let others = parts.iter().filter(|p| p.2 != Some(Meaning::Generator));
-        for (name, c, _) in generators.chain(others).filter(|p| !path.contains(&p.0)) {
-            let Some(out) = c.outputs.iter().find(|o| o.ty == input.ty) else { continue };
+        let mut order: Vec<&Part> = parts.iter().filter(|p| !path.contains(&p.0)).collect();
+        let fused = |p: &Part| self.sharing && p.1.outputs.iter().position(|o| o.ty == input.ty).is_some_and(|o| fuses(&p.1, o));
+        order.sort_by_key(|p| (!fused(p), p.2 != Some(Meaning::Generator)));
+        for (name, c, _) in order {
+            let Some(port) = c.outputs.iter().position(|o| o.ty == input.ty) else { continue };
+            let out = &c.outputs[port];
+            if out.stored.is_none() && !apis.iter().all(|a| opens(c, port, a)) {
+                continue;
+            }
             let staying: Option<Vec<_>> = inside.iter().map(|r| out.within.iter().find(|w| w.region == *r)).collect();
             let Some(staying) = staying else { continue };
             let knobs: Vec<(&str, f64)> = staying.iter().flat_map(|w| w.when.iter().copied()).collect();
-            let was = (self.text.clone(), self.nodes);
-            match self.node((name, c), &knobs, None, path) {
-                Some(id) => return Some(format!("{id}.{}", out.name)),
-                None => (self.text, self.nodes) = was,
+            let called: Vec<CalledIn> = apis.iter().map(|a| (port, *a)).collect();
+            let was = self.mark();
+            match self.node((name, c), &knobs, self.places, &called, None, path) {
+                Some(id) => {
+                    let from = format!("{id}.{}", out.name);
+                    if self.sharing {
+                        let (inside, apis) = (inside.to_vec(), apis.to_vec());
+                        self.made.push(Made { ty: input.ty, inside, apis, from: from.clone() });
+                    }
+                    return Some(from);
+                }
+                None => self.undo(was),
             }
         }
         None
     }
 }
 
-/// The graph of a node of component `name`, `knobs` set: its stored outputs shown, each open one
-/// through a component reading it (a probe where there is one). `None` where a needed input has
-/// no provider or an output cannot be shown.
-fn shown_natively(parts: &[Part], (name, c): (&'static str, &Component), knobs: &[(&str, f64)]) -> Option<String> {
-    let mut w = Wiring { parts, text: "kernel k = cpu\n".into(), nodes: 0 };
-    let id = w.node((name, c), knobs, None, &[])?;
+/// Whether a read of `c`'s output `port` may be fused, by the facts of the function writing it.
+fn fuses(c: &Component, port: usize) -> bool {
+    c.functions.iter().any(|f| {
+        matches!(f.domain, Domain::Grid(_))
+            && f.pure
+            && f.writes == [Write::Output { port, how: Out::One }]
+            && f.reads.iter().all(|r| matches!(r, Read::Input { how: Access::AtOwn | Access::Calls, .. }))
+    })
+}
+
+/// Whether `c`'s output `port`, of open functions, has code in `api`.
+fn opens(c: &Component, port: usize, api: &str) -> bool {
+    c.functions.iter().any(|f| f.domain == Domain::Open && f.writes_output(port) && f.apis.contains(&api))
+}
+
+/// The graph of a node (`n0`) of component `name`, `knobs` set, each node on the first of
+/// `places` it has code for: its stored outputs shown, each open one through a component reading
+/// it (a probe where there is one) at the first place it has code for; `sharing` values, each
+/// stored output also through a component reading it at its own index, where there is one.
+/// `None` where a needed input has no provider or an output cannot be shown.
+fn shown(
+    lib: &Library,
+    parts: &[Part],
+    (name, c): (&'static str, &Component),
+    knobs: &[(&str, f64)],
+    places: &[Place],
+    sharing: bool,
+) -> Option<String> {
+    let mut w = Wiring::new(lib, parts, places, sharing);
+    let read_at = |p: usize| places.iter().copied().find(|x| c.outputs[p].stored.is_none() && opens(c, p, x.api));
+    let read_at: Vec<Option<Place>> = (0..c.outputs.len()).map(read_at).collect();
+    let called: Vec<CalledIn> = read_at.iter().enumerate().filter_map(|(p, x)| Some((p, (*x)?.api))).collect();
+    let id = w.node((name, c), knobs, places, &called, None, &[])?;
     let mut shown = vec![];
-    for port in &c.outputs {
+    for (p, port) in c.outputs.iter().enumerate() {
         let from = format!("{id}.{}", port.name);
-        if port.stored.is_some() {
-            shown.push(from);
-            continue;
+        let stored = port.stored.is_some();
+        if stored {
+            shown.push(from.clone());
+            if !sharing {
+                continue;
+            }
         }
+        let on: Vec<Place> = if stored { places.to_vec() } else { vec![read_at[p]?] };
         let count = shown.len();
         let probes = parts.iter().filter(|p| p.2 == Some(Meaning::Probe));
         let others = parts.iter().filter(|p| p.2 != Some(Meaning::Probe));
         for (reader, r, _) in probes.chain(others) {
-            let Some(at) = r.inputs.iter().position(|i| i.ty == port.ty) else { continue };
+            let reads = |i: usize, f: &FnDecl| match stored {
+                true => matches!(f.domain, Domain::Grid(_)) && f.reads.contains(&Read::Input { input: i, how: Access::AtOwn }),
+                false => f.domain != Domain::Open && f.reads_input(i),
+            };
+            let takes = |i: &usize| r.inputs[*i].ty == port.ty && r.functions.iter().any(|f| reads(*i, f));
+            let Some(at) = (0..r.inputs.len()).find(takes) else { continue };
             let Some(out) = r.outputs.iter().find(|o| o.stored.is_some()) else { continue };
-            let was = (w.text.clone(), w.nodes);
-            match w.node((reader, r), &[], Some((at, &from)), &[]) {
+            let was = w.mark();
+            match w.node((reader, r), &[], &on, &[], Some((at, &from)), &[]) {
                 Some(id) => {
                     shown.push(format!("{id}.{}", out.name));
                     break;
                 }
-                None => (w.text, w.nodes) = was,
+                None => w.undo(was),
             }
         }
-        if shown.len() == count {
+        if shown.len() == count && !stored {
             return None;
         }
     }
@@ -667,56 +826,351 @@ fn shown_natively(parts: &[Part], (name, c): (&'static str, &Component), knobs: 
     (!shown.is_empty()).then_some(w.text)
 }
 
+/// The graphs a component is run in at `places`, each with what is set in it: its knobs at their
+/// defaults, each mode of one, each pair of modes of two, and each feature its outputs support
+/// off; and the settings no graph could be made for.
+fn settings(
+    lib: &Library,
+    parts: &[Part],
+    part: (&'static str, &Component),
+    places: &[Place],
+    sharing: bool,
+) -> (Vec<(String, Graph)>, Vec<String>) {
+    let modes: Vec<(usize, (&str, f64))> =
+        part.1.knobs.iter().enumerate().flat_map(|(i, k)| k.modes.iter().map(move |m| (i, (k.name, m.value)))).collect();
+    let mut sets: Vec<Vec<(&str, f64)>> = vec![vec![]];
+    sets.extend(modes.iter().map(|m| vec![m.1]));
+    for (i, a) in modes.iter().enumerate() {
+        sets.extend(modes[i..].iter().filter(|b| b.0 != a.0).map(|b| vec![a.1, b.1]));
+    }
+    let (mut graphs, mut not) = (vec![], vec![]);
+    for knobs in sets {
+        let said = format!("{} {knobs:?}", part.0);
+        let Some(text) = shown(lib, parts, part, &knobs, places, sharing) else {
+            not.push(format!("{said}: not run, an input has no provider or an output no reader"));
+            continue;
+        };
+        let graph = Graph::parse(&text).unwrap();
+        if knobs.is_empty() {
+            let (_, supported) = mr_core::features::apply(&graph, lib).unwrap_or_else(|e| panic!("{said}:\n{text}{e:?}"));
+            for feature in supported.iter().flat_map(|s| &s.supported).collect::<BTreeSet<_>>() {
+                let mut off = graph.clone();
+                for s in supported.iter().filter(|s| s.supported.contains(feature)) {
+                    off.set_output_knob(&s.output, feature, 0.0);
+                }
+                graphs.push((format!("{said} {feature} off"), off));
+            }
+        }
+        graphs.push((said, graph));
+    }
+    (graphs, not)
+}
+
+/// The words of every output of each frame.
+type Frames = Vec<Vec<Vec<u32>>>;
+
+/// The program of `graph` and its frames, each on other made values; `None` (said) where a device cannot be opened or lacks
+/// what the code needs.
+fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options) -> Option<(mr_core::Program, Frames)> {
+    LAST.set(false);
+    let lacking = |e: &mr_core::Invalid| e.reason.contains("cannot be opened") || e.reason.contains("no hardware ray queries");
+    let mut p = match mr_core::Program::compile_with(graph, lib, options) {
+        Ok(p) => p,
+        Err(e) if e.iter().all(lacking) => {
+            eprintln!("SKIPPED: {said}: {e:?}");
+            return None;
+        }
+        Err(e) => panic!("{said}:\n{graph}{e:?}"),
+    };
+    // A generator that writes no state gives the same in every frame: it is given another seed.
+    let still = |c: &Component| {
+        mr_core::meta::meaning(lib, c) == Some(Meaning::Generator) && !c.functions.iter().any(|f| f.writes_state())
+    };
+    let seeded = |c: &Component| c.knobs.iter().any(|k| k.name == "seed");
+    let reseeded: Vec<&str> = graph.nodes[1..]
+        .iter()
+        .filter(|n| lib.component(&n.component).is_some_and(|c| still(&c) && seeded(&c)))
+        .map(|n| n.id.as_str())
+        .collect();
+    let mut frames = vec![];
+    for i in 0..FRAMES {
+        LAST.set(i + 1 == FRAMES);
+        for id in reseeded.iter().filter(|_| i > 0) {
+            p.set_knob(id, "seed", (i + 1) as f64).unwrap_or_else(|e| panic!("{said}:\n{graph}{e}"));
+        }
+        let outputs = p.frame_stored().unwrap_or_else(|f| panic!("{said}:\n{graph}{f}"));
+        frames.push(outputs.into_iter().map(|(_, words, _)| words).collect());
+    }
+    Some((p, frames))
+}
+
+/// Every function running apart, nothing compared.
+const UNFUSED: mr_core::Options =
+    mr_core::Options { fuse: false, builds: mr_core::Builds::Wait, swap_checks: 0, for_machine: true, gates_async: false };
+
 /// A function that does not declare that it writes its node's state changes none: every
-/// component of the library whose functions all have native code, with each mode of its knobs,
-/// run natively over three frames on made inputs. A call of such a function leaves the node's
-/// words as they were; made twice instead of once it leaves every frame of the component's
-/// outputs, stored or read through another component, as it was (state with no words). Not seen:
-/// code in other APIs; a change the words do not show that doing it again does not add to.
+/// component of the library with native code, in every graph of [`settings`] (its functions
+/// without native code, and what reads them, on a device), over three frames on made inputs. A
+/// call of such a function leaves the node's words as they were; made twice instead of once it
+/// leaves every frame of the component's outputs, stored or read through another component, as
+/// it was (state with no words); made on a node object of the function's own, in the last frame
+/// one it was never called on, it leaves them so too (state that doing it again does not change:
+/// a cache set once). Not seen: what neither words nor the outputs of three frames show.
 #[test]
 fn a_function_changes_no_state_it_does_not_declare() {
     let lib = mr_parts::library();
-    let native = |f: &FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
-    let mut parts = mr_core::meta::meanings(&lib);
-    for (name, c, _) in parts.iter().filter(|p| !p.1.functions.iter().all(native)) {
-        let not: Vec<&str> = c.functions.iter().filter(|f| !native(f)).map(|f| f.name).collect();
-        println!("not run: {name} (no native code for {not:?})");
-    }
-    parts.retain(|p| p.1.functions.iter().all(native));
-    assert!(!parts.is_empty());
-    let mut failed = vec![];
-    for (name, c, _) in &parts {
+    let parts = mr_core::meta::meanings(&lib);
+    let at = [places(&lib, true), places(&lib, false)].concat();
+    let native = |f: &FnDecl| f.apis.iter().any(|a| places(&lib, true).iter().any(|p| p.api == *a));
+    let (mut failed, mut graphs) = (vec![], 0);
+    for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(native)) {
         let own = lib.components.iter().find(|(n, _)| n == name).expect("listed").1;
-        *WATCHED.lock().unwrap() = Some(own);
-        *SEEN.lock().unwrap() = Default::default();
         let mut with = lib.clone();
         with.components.iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched;
-        let modes = c.knobs.iter().flat_map(|k| k.modes.iter().map(|m| vec![(k.name, m.value)]));
-        for knobs in std::iter::once(vec![]).chain(modes) {
-            let Some(text) = shown_natively(&parts, (name, c), &knobs) else {
-                failed.push(format!("{name} {knobs:?}: not run, an input has no provider or an output cannot be shown"));
+        *SEEN.lock().unwrap() = Default::default();
+        let (made, not) = settings(&lib, &parts, (name, c), &at, false);
+        failed.extend(not);
+        let mut skipped = false;
+        for (said, graph) in made {
+            let Some((_, once)) = run(&said, &graph, &lib, UNFUSED) else {
+                skipped = true;
                 continue;
             };
-            let frames = |lib: &Library| {
-                let options = mr_core::Options { fuse: false, ..Default::default() };
-                let mut p = mr_core::Program::compile_with(&mr_core::Graph::parse(&text).unwrap(), lib, options)
-                    .unwrap_or_else(|e| panic!("{name}:\n{text}{e:?}"));
-                let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{name}:\n{text}{f}"));
-                (0..3).map(|_| frame().into_iter().map(|(_, words, _)| words).collect()).collect::<Vec<Vec<Vec<u32>>>>()
-            };
-            let (once, twice) = (frames(&lib), frames(&with));
-            assert!(once.iter().flatten().any(|words| !words.is_empty()), "{name}: nothing shown\n{text}");
-            if once != twice {
-                failed.push(format!("{name} {knobs:?}: calling its functions that declare no write of state twice changed its outputs"));
+            graphs += 1;
+            assert!(once.iter().flatten().any(|words| !words.is_empty()), "{said}: nothing shown\n{graph}");
+            let how = [
+                (Watch::Twice, "calling its functions that declare no write of state twice"),
+                (Watch::Apart, "calling its functions that declare no write of state on nodes of their own"),
+            ];
+            for (watch, how) in how {
+                *WATCHED.lock().unwrap() = Some((own, watch));
+                let (_, frames) = run(&said, &graph, &with, UNFUSED).expect("it ran before");
+                if frames != once {
+                    failed.push(format!("{said}: {how} changed its outputs"));
+                }
             }
         }
         let (called, undeclared) = std::mem::take(&mut *SEEN.lock().unwrap());
         failed.extend(undeclared.into_iter().map(|u| format!("{name}: {u} and does not declare that it writes its state")));
-        for f in c.functions.iter().filter(|f| !called.contains(f.name)) {
+        for f in c.functions.iter().filter(|f| !skipped && native(f) && !called.contains(f.name)) {
             failed.push(format!("{name}: `{}` was not called", f.name));
         }
     }
-    println!("{} components run", parts.len());
+    println!("{graphs} graphs run");
+    assert!(graphs > 0);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Code built together changes no state its functions do not declare: every component of the
+/// library, in every graph of [`settings`] sharing values so that reads are fused, its built code
+/// run again in its unfused form after every frame, on the same nodes ([`mr_core::SwapCheck`]):
+/// the outputs of both are equal, and every frame is as it is where nothing runs again. Not seen:
+/// a function built nowhere; built code beside which nothing can run (said); state a call again
+/// does not change.
+#[test]
+fn built_code_changes_no_state_its_functions_do_not_declare() {
+    let lib = mr_parts::library();
+    let parts = mr_core::meta::meanings(&lib);
+    let at = places(&lib, true);
+    let (mut failed, mut built) = (vec![], BTreeSet::new());
+    let (mut fused, mut beside) = (BTreeSet::new(), BTreeSet::new());
+    for (name, c, _) in &parts {
+        let (made, not) = settings(&lib, &parts, (name, c), &at, true);
+        not.iter().for_each(|n| println!("{n} (natively)"));
+        for (said, graph) in made {
+            let options = |swap_checks| mr_core::Options { fuse: true, swap_checks, ..UNFUSED };
+            let (p, again) = run(&said, &graph, &lib, options(FRAMES as u32)).expect("native");
+            if p.swap_checks().is_empty() {
+                continue;
+            }
+            // `node.port` with the node's component (a node made per feature: `node with ..`).
+            let named = |at: &str| {
+                let (id, rest) = at.split_once('.').expect("node.name");
+                let id = id.split(' ').next().expect("a name");
+                let node = graph.nodes.iter().find(|n| n.id == id).expect("a node of the graph");
+                format!("{}.{rest}", node.component)
+            };
+            for e in p.edges().iter().filter(|e| e.how == mr_core::EdgeHow::Fused) {
+                fused.insert(named(e.edge.split_once(" -> ").expect("an edge").0));
+            }
+            for s in p.swap_checks() {
+                let function = named(&s.function);
+                match &s.equal {
+                    Ok(_) if s.frames == 0 => {}
+                    Ok(1.0) => _ = built.insert(function),
+                    Ok(x) => failed.push(format!("{said}: {} built gives {x} of what it gives unfused\n{graph}", s.function)),
+                    Err(why) => _ = beside.insert(format!("{function}: {why}")),
+                }
+            }
+            let (_, once) = run(&said, &graph, &lib, options(0)).expect("native");
+            if once != again {
+                failed.push(format!("{said}: running its built functions again changed later frames\n{graph}"));
+            }
+        }
+    }
+    println!("built and run again: {built:?}, with the writers of {fused:?} computed in them");
+    println!("not run again: {beside:#?}");
+    assert!(!built.is_empty());
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Opens the API a [`Reading`] back end wraps.
+static INNER: Mutex<Option<OpenApi>> = Mutex::new(None);
+type OpenApi = fn(&str) -> Result<Box<dyn Backend>, String>;
+
+/// What the functions run on a device did: every (node, function) run there, itself or compiled
+/// into one that was, and those that changed a state they do not declare they write.
+static RUN: Mutex<Seen<(String, &'static str)>> = Mutex::new((BTreeSet::new(), BTreeSet::new()));
+
+/// A back end holding words passing everything through to the wrapped API's, reading the state
+/// bound to each function back before and after it runs: only what the function declares it
+/// writes may change.
+struct Reading {
+    inner: Box<dyn Backend>,
+    /// The buffers made and their words (no buffer kept alive).
+    sizes: Mutex<Vec<(Weak<dyn Any + Send + Sync>, usize)>>,
+}
+
+/// A build of the wrapped API's, with its function's name, what runs in it, and which bindings
+/// are state (of the node named) it may not change.
+struct Watching {
+    built: Built,
+    name: String,
+    runs: Vec<(String, &'static str)>,
+    kept: Vec<(usize, String)>,
+}
+
+fn watching(b: &Built) -> &Watching {
+    b.downcast_ref().expect("built by this back end")
+}
+
+impl Reading {
+    fn sized(&self, buf: Buf, words: usize) -> Buf {
+        self.sizes.lock().unwrap().push((Arc::downgrade(&buf), words));
+        buf
+    }
+    fn state(&self, r: &Watching, binds: &[Option<&Buf>]) -> Vec<Vec<u32>> {
+        let sizes = self.sizes.lock().unwrap();
+        let of = |b: &Buf| sizes.iter().find(|(w, _)| Weak::as_ptr(w).addr() == Arc::as_ptr(b).addr()).expect("made here").1;
+        r.kept.iter().map(|(i, _)| binds[*i].expect("state is bound")).map(|b| self.inner.download(b, of(b))).collect()
+    }
+}
+
+impl Backend for Reading {
+    fn device_name(&self) -> String {
+        self.inner.device_name()
+    }
+    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+        self.inner.offers(plan, n, f)
+    }
+    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
+        self.inner.can_fuse(plan, reader, writer)
+    }
+    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), mr_core::Invalid> {
+        let (built, binds) = self.inner.build(plan, n, f)?;
+        let writes = plan.nodes[n].decl.functions[f].writes_state();
+        let kept = binds.iter().enumerate().filter_map(|(i, b)| match *b {
+            Bind::State(m, _) if !(m == n && writes) => Some((i, plan.nodes[m].id.clone())),
+            _ => None,
+        });
+        // Itself, the writers it computes in place and the open functions these call.
+        let mut all = vec![(n, f)];
+        let mut next = 0;
+        while let Some(&(m, g)) = all.get(next) {
+            next += 1;
+            for r in &plan.nodes[m].decl.functions[g].reads {
+                if let Read::Input { input, how } = *r
+                    && let Some(slot) = plan.nodes[m].bound[input]
+                    && (how == Access::Calls || plan.inline.contains(&(m, g, input)))
+                    && !all.contains(&plan.writer[&slot])
+                {
+                    all.push(plan.writer[&slot]);
+                }
+            }
+        }
+        let runs = all.iter().map(|&(m, g)| (plan.nodes[m].id.clone(), plan.nodes[m].decl.functions[g].name)).collect();
+        Ok((Box::new(Watching { built, name: plan.name(n, f), runs, kept: kept.collect() }), binds))
+    }
+    fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
+        self.inner.source(plan, n, f)
+    }
+    fn build_note(&self, built: &Built) -> String {
+        self.inner.build_note(&watching(built).built)
+    }
+    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
+        self.inner.bakes_knobs(plan, n)
+    }
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
+        let r = watching(built);
+        let before = self.state(r, binds);
+        self.inner.run(&r.built, binds, calls, extent);
+        let after = self.state(r, binds);
+        let mut seen = RUN.lock().unwrap();
+        seen.0.extend(r.runs.iter().cloned());
+        for (k, (_, node)) in r.kept.iter().enumerate() {
+            if before[k] != after[k] {
+                seen.1.insert(format!("`{}` changed the state of {node}", r.name));
+            }
+        }
+    }
+    fn upload(&self, words: &[u32]) -> Buf {
+        self.sized(self.inner.upload(words), words.len())
+    }
+    fn alloc(&self, words: usize) -> Buf {
+        self.sized(self.inner.alloc(words), words)
+    }
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        self.sized(self.inner.copy(buf, words, into), words)
+    }
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        self.inner.read(bufs, into)
+    }
+}
+
+/// Code on a device changes no state its functions do not declare: every component of the
+/// library with code in an API that is not native, at each place such an API reaches, in every
+/// graph of [`settings`], apart and (sharing values) fused, over three frames. The state bound to
+/// a function's code (of its node, of the nodes whose functions are compiled into it) is all it
+/// could change besides its outputs: read back before and after it runs, what is not declared is
+/// as it was.
+#[test]
+fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
+    let lib = mr_parts::library();
+    let parts = mr_core::meta::meanings(&lib);
+    let (mut failed, mut graphs) = (vec![], 0);
+    for place in places(&lib, false) {
+        let mut with = lib.clone();
+        let api = &mut with.apis.iter_mut().find(|a| a.0 == place.api).expect("listed").1;
+        *INNER.lock().unwrap() = Some(api.open);
+        let open = |device: &str| -> Result<Box<dyn Backend>, String> {
+            let open = INNER.lock().unwrap().expect("an API to wrap");
+            Ok(Box::new(Reading { inner: open(device)?, sizes: Mutex::new(vec![]) }))
+        };
+        api.open = open;
+        let at = [vec![place], places(&lib, true)].concat();
+        let has = |f: &FnDecl| f.apis.contains(&place.api);
+        for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(has)) {
+            *RUN.lock().unwrap() = Default::default();
+            let mut skipped = false;
+            for fuse in [false, true] {
+                let (made, not) = settings(&lib, &parts, (name, c), &at, fuse);
+                failed.extend(not);
+                for (said, graph) in made {
+                    match run(&said, &graph, &with, mr_core::Options { fuse, ..UNFUSED }) {
+                        Some(_) => graphs += 1,
+                        None => skipped = true,
+                    }
+                }
+            }
+            let (ran, undeclared) = std::mem::take(&mut *RUN.lock().unwrap());
+            failed.extend(undeclared.into_iter().map(|u| format!("{name} in {}: {u}", place.api)));
+            let ran = |f: &FnDecl| ran.iter().any(|(id, g)| id.split(' ').next() == Some("n0") && *g == f.name);
+            for f in c.functions.iter().filter(|f| !skipped && has(f) && !ran(f)) {
+                failed.push(format!("{name}: `{}` was not run in {}", f.name, place.api));
+            }
+        }
+    }
+    println!("{graphs} graphs run");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
