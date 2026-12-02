@@ -2,12 +2,13 @@
 //! placement its code offers, on sampled inputs, once the reference passed its known answers
 //! (`mr_core::known`). Names no component: they are found by their types and their meaning to
 //! the checks, which their types' metadata forms give (`mr_core::meta`).
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use mr_core::check::{Sampling, Score, check, check_all, reference_of};
 use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
-use mr_core::{Cases, Component, Domain, DynNode, FnDecl, Io, Keeps, Knobs, Library, Mode, Out, Port, Region, Takes, Write};
+use mr_core::{Cases, Component, Domain, DynNode, FnDecl, Io, Keeps, Knobs, Library, Mode, Need, Out, Port, Region, Takes, Write};
 use mr_core::Meaning;
 use mr_core::meta::meaning;
 
@@ -406,21 +407,31 @@ fn planted_now() -> (&'static str, MakeNode, usize) {
     PLANTED.lock().unwrap().expect("a technique to plant a bug in")
 }
 
-/// A technique's node with something planted before each call: `drop` sees the function and
-/// its inputs and says whether the call is dropped; every other call passed through.
+/// A component's node with something planted in each call: `call` is given the node inside, the
+/// function and what the call sees.
 struct Planted {
     inner: Box<dyn DynNode>,
-    drop: Box<Before>,
+    call: Box<Calling>,
 }
 
-/// What a planted node does before a call: whether it drops it.
-type Before = dyn FnMut(usize, &Io) -> bool + Send;
+/// What a planted node does when called.
+type Calling = dyn FnMut(&mut dyn DynNode, usize, &mut Io) + Send;
+
+impl Planted {
+    /// A node whose `drop` says, before each call, whether it is dropped.
+    fn dropping(inner: Box<dyn DynNode>, mut drop: impl FnMut(usize, &Io) -> bool + Send + 'static) -> Planted {
+        let call = move |inner: &mut dyn DynNode, f: usize, io: &mut Io| {
+            if !drop(f, io) {
+                inner.call(f, io);
+            }
+        };
+        Planted { inner, call: Box::new(call) }
+    }
+}
 
 impl DynNode for Planted {
     fn call(&mut self, function: usize, io: &mut Io) {
-        if !(self.drop)(function, io) {
-            self.inner.call(function, io);
-        }
+        (self.call)(&mut *self.inner, function, io);
     }
     fn words_version(&self) -> u64 {
         self.inner.words_version()
@@ -461,7 +472,7 @@ fn planted() -> Component {
                 calls += (f == function) as usize;
                 f == function && calls == 2
             };
-            Box::new(Planted { inner: new(k), drop: Box::new(drop) })
+            Box::new(Planted::dropping(new(k), drop))
         },
         ..mr_parts::library().component(name).unwrap()
     }
@@ -519,6 +530,196 @@ fn a_planted_bug_is_caught() {
     assert!(checked > 0, "no planted technique could be checked");
 }
 
+/// The component whose nodes are watched: its own declaration.
+static WATCHED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
+
+/// What the watched nodes did: the functions called natively, and those that changed their
+/// node's state without declaring it.
+static SEEN: Mutex<(BTreeSet<&'static str>, BTreeSet<String>)> = Mutex::new((BTreeSet::new(), BTreeSet::new()));
+
+/// The watched component: each call of a function not declaring that it writes state must leave
+/// the node's words and their version as they were, and is made twice (the second call's outputs
+/// stand: a change the words do not show, the outputs do).
+fn watched() -> Component {
+    let own = WATCHED.lock().unwrap().expect("a component to watch");
+    Component {
+        new: |k| {
+            let own = WATCHED.lock().unwrap().expect("a component to watch");
+            let c = own();
+            let inner = (c.new)(k);
+            let call = move |inner: &mut dyn DynNode, f: usize, io: &mut Io| {
+                let function = &c.functions[f];
+                SEEN.lock().unwrap().0.insert(function.name);
+                if function.writes_state() {
+                    return inner.call(f, io);
+                }
+                let state = |n: &dyn DynNode| (n.words_version(), n.words());
+                let before = state(inner);
+                inner.call(f, io);
+                inner.call(f, io);
+                if state(inner) != before {
+                    SEEN.lock().unwrap().1.insert(format!("`{}` changed the node's words", function.name));
+                }
+            };
+            Box::new(Planted { inner, call: Box::new(call) })
+        },
+        ..own()
+    }
+}
+
+/// A component, its name and its meaning to the checks.
+type Part = (&'static str, Component, Option<Meaning>);
+
+/// A graph being written, every node native, each input bound to a node of its type made for it.
+struct Wiring<'a> {
+    /// The components all of whose functions have native code.
+    parts: &'a [Part],
+    text: String,
+    nodes: usize,
+}
+
+impl Wiring<'_> {
+    /// A node of `c`, named `name`, `knobs` set (others at their defaults), its inputs bound
+    /// (`given`: one to an output there is; one that need not be bound, where it can be), `path`
+    /// the components it is made for. `None` where an input it needs has no provider.
+    fn node(&mut self, (name, c): (&'static str, &Component), knobs: &[(&str, f64)], given: Option<(usize, &str)>, path: &[&str]) -> Option<String> {
+        let id = format!("n{}", self.nodes);
+        self.nodes += 1;
+        self.text += &format!("node {id} = {name} in k");
+        for (k, v) in knobs {
+            self.text += &format!(" {k}={v}");
+        }
+        self.text += "\n";
+        let path = [path, &[name]].concat();
+        let default = |k: &str| c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default);
+        for (i, input) in c.inputs.iter().enumerate() {
+            let from = match given {
+                Some((at, from)) if at == i => Some(from.to_string()),
+                _ => {
+                    let inside: Vec<Region> = input.within.iter().filter(|w| w.holds(knobs, default)).map(|w| w.region).collect();
+                    self.provider(input, &inside, &path)
+                }
+            };
+            match from {
+                Some(from) => self.text += &format!("edge {from} -> {id}.{}\n", input.name),
+                None if input.need == Need::Always => return None,
+                None => {}
+            }
+        }
+        Some(id)
+    }
+    /// An output of `input`'s type, of a new node staying in the regions `inside`: a generator's
+    /// where there is one, else that of the first component that can be bound.
+    fn provider(&mut self, input: &Port, inside: &[Region], path: &[&str]) -> Option<String> {
+        let parts = self.parts;
+        let generators = parts.iter().filter(|p| p.2 == Some(Meaning::Generator));
+        let others = parts.iter().filter(|p| p.2 != Some(Meaning::Generator));
+        for (name, c, _) in generators.chain(others).filter(|p| !path.contains(&p.0)) {
+            let Some(out) = c.outputs.iter().find(|o| o.ty == input.ty) else { continue };
+            let staying: Option<Vec<_>> = inside.iter().map(|r| out.within.iter().find(|w| w.region == *r)).collect();
+            let Some(staying) = staying else { continue };
+            let knobs: Vec<(&str, f64)> = staying.iter().flat_map(|w| w.when.iter().copied()).collect();
+            let was = (self.text.clone(), self.nodes);
+            match self.node((name, c), &knobs, None, path) {
+                Some(id) => return Some(format!("{id}.{}", out.name)),
+                None => (self.text, self.nodes) = was,
+            }
+        }
+        None
+    }
+}
+
+/// The graph of a node of component `name`, `knobs` set: its stored outputs shown, each open one
+/// through a component reading it (a probe where there is one). `None` where a needed input has
+/// no provider or an output cannot be shown.
+fn shown_natively(parts: &[Part], (name, c): (&'static str, &Component), knobs: &[(&str, f64)]) -> Option<String> {
+    let mut w = Wiring { parts, text: "kernel k = cpu\n".into(), nodes: 0 };
+    let id = w.node((name, c), knobs, None, &[])?;
+    let mut shown = vec![];
+    for port in &c.outputs {
+        let from = format!("{id}.{}", port.name);
+        if port.stored.is_some() {
+            shown.push(from);
+            continue;
+        }
+        let count = shown.len();
+        let probes = parts.iter().filter(|p| p.2 == Some(Meaning::Probe));
+        let others = parts.iter().filter(|p| p.2 != Some(Meaning::Probe));
+        for (reader, r, _) in probes.chain(others) {
+            let Some(at) = r.inputs.iter().position(|i| i.ty == port.ty) else { continue };
+            let Some(out) = r.outputs.iter().find(|o| o.stored.is_some()) else { continue };
+            let was = (w.text.clone(), w.nodes);
+            match w.node((reader, r), &[], Some((at, &from)), &[]) {
+                Some(id) => {
+                    shown.push(format!("{id}.{}", out.name));
+                    break;
+                }
+                None => (w.text, w.nodes) = was,
+            }
+        }
+        if shown.len() == count {
+            return None;
+        }
+    }
+    for (i, from) in shown.iter().enumerate() {
+        w.text += &format!("output out{i} = {from}\n");
+    }
+    (!shown.is_empty()).then_some(w.text)
+}
+
+/// A function that does not declare that it writes its node's state changes none: every
+/// component of the library whose functions all have native code, with each mode of its knobs,
+/// run natively over three frames on made inputs. A call of such a function leaves the node's
+/// words as they were; made twice instead of once it leaves every frame of the component's
+/// outputs, stored or read through another component, as it was (state with no words). Not seen:
+/// code in other APIs; a change the words do not show that doing it again does not add to.
+#[test]
+fn a_function_changes_no_state_it_does_not_declare() {
+    let lib = mr_parts::library();
+    let native = |f: &FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
+    let mut parts = mr_core::meta::meanings(&lib);
+    for (name, c, _) in parts.iter().filter(|p| !p.1.functions.iter().all(native)) {
+        let not: Vec<&str> = c.functions.iter().filter(|f| !native(f)).map(|f| f.name).collect();
+        println!("not run: {name} (no native code for {not:?})");
+    }
+    parts.retain(|p| p.1.functions.iter().all(native));
+    assert!(!parts.is_empty());
+    let mut failed = vec![];
+    for (name, c, _) in &parts {
+        let own = lib.components.iter().find(|(n, _)| n == name).expect("listed").1;
+        *WATCHED.lock().unwrap() = Some(own);
+        *SEEN.lock().unwrap() = Default::default();
+        let mut with = lib.clone();
+        with.components.iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched;
+        let modes = c.knobs.iter().flat_map(|k| k.modes.iter().map(|m| vec![(k.name, m.value)]));
+        for knobs in std::iter::once(vec![]).chain(modes) {
+            let Some(text) = shown_natively(&parts, (name, c), &knobs) else {
+                failed.push(format!("{name} {knobs:?}: not run, an input has no provider or an output cannot be shown"));
+                continue;
+            };
+            let frames = |lib: &Library| {
+                let options = mr_core::Options { fuse: false, ..Default::default() };
+                let mut p = mr_core::Program::compile_with(&mr_core::Graph::parse(&text).unwrap(), lib, options)
+                    .unwrap_or_else(|e| panic!("{name}:\n{text}{e:?}"));
+                let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{name}:\n{text}{f}"));
+                (0..3).map(|_| frame().into_iter().map(|(_, words, _)| words).collect()).collect::<Vec<Vec<Vec<u32>>>>()
+            };
+            let (once, twice) = (frames(&lib), frames(&with));
+            assert!(once.iter().flatten().any(|words| !words.is_empty()), "{name}: nothing shown\n{text}");
+            if once != twice {
+                failed.push(format!("{name} {knobs:?}: calling its functions that declare no write of state twice changed its outputs"));
+            }
+        }
+        let (called, undeclared) = std::mem::take(&mut *SEEN.lock().unwrap());
+        failed.extend(undeclared.into_iter().map(|u| format!("{name}: {u} and does not declare that it writes its state")));
+        for f in c.functions.iter().filter(|f| !called.contains(f.name)) {
+            failed.push(format!("{name}: `{}` was not called", f.name));
+        }
+    }
+    println!("{} components run", parts.len());
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// The technique a region is planted in: its name, its own `new`, the input narrowed, the
 /// region, and whether the narrowed component states it.
 static NARROWED: Mutex<Option<Narrowing>> = Mutex::new(None);
@@ -541,7 +742,7 @@ fn narrowed() -> Component {
             }
             false
         };
-        Box::new(Planted { inner: new(k), drop: Box::new(drop) })
+        Box::new(Planted::dropping(new(k), drop))
     };
     c
 }
@@ -630,7 +831,7 @@ fn numbered() -> Component {
             }
             false
         };
-        Box::new(Planted { inner: new(k), drop: Box::new(drop) })
+        Box::new(Planted::dropping(new(k), drop))
     };
     c
 }
