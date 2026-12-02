@@ -313,6 +313,89 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
     assert!(found > 0, "no generator of open functions");
 }
 
+/// Three frames of the output of `probe` on `kernel`, each input fed by the generator and the
+/// knob settings given for it (`None` where the kernel cannot be opened).
+fn probed_inside(probe: (&str, &Component), feeds: &[(&str, &str, String)], kernel: &str) -> Option<Vec<Shown>> {
+    let (name, c) = probe;
+    let mut text = format!("kernel k = {kernel}\nnode p = {name} in k\n");
+    for (i, (generator, port, knobs)) in feeds.iter().enumerate() {
+        text += &format!("node g{i} = {generator} {knobs}\nedge g{i}.{port} -> p.{}\n", c.inputs[i].name);
+    }
+    text += &format!("output out = p.{}\n", c.outputs[0].name);
+    let mut p = match mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), &mr_parts::library()) {
+        Ok(p) => p,
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+        Err(e) => panic!("{text}{e:?}"),
+    };
+    let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
+    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words, stored)).collect())
+}
+
+/// A generator, its output port, the knobs under which it states a region, and the region.
+type Stating<'a> = (&'a str, &'a str, &'static [(&'static str, f64)], &'a str);
+
+/// Cameras inside a region their generator states, seen through a view inside a region its own
+/// generator states (a frame of odd width and height), give the same rays on the GPU as natively,
+/// in rounding steps only; and where a region puts the middle column's rays in a plane between
+/// two layers of cells, those of that column are exact on both: origin on a whole cell, no
+/// direction along x.
+#[test]
+fn cameras_made_inside_a_region_give_the_same_rays_on_the_gpu() {
+    let lib = mr_parts::library();
+    let parts = mr_core::meta::meanings(&lib);
+    let mut compared = 0;
+    for (name, probe, _) in parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Probe)) {
+        // Per input: the generators of its type stating a region of it, with the knobs it holds.
+        let stating = |ty: std::any::TypeId| -> Vec<Stating> {
+            parts
+                .iter()
+                .filter(|(_, _, m)| *m == Some(Meaning::Generator))
+                .flat_map(|(n, c, _)| c.outputs.iter().flat_map(move |o| o.within.iter().filter(move |_| o.ty == ty).map(move |w| (*n, o.name, w.when, w.region.name))))
+                .collect()
+        };
+        let per_input: Vec<_> = probe.inputs.iter().map(|i| stating(i.ty)).collect();
+        if per_input.iter().any(Vec::is_empty) || probe.outputs[0].stored.is_none() {
+            continue;
+        }
+        for choice in per_input[0].iter() {
+            for second in &per_input[1] {
+                let feeds: Vec<(&str, &str, String)> = [choice, second]
+                    .iter()
+                    .map(|(g, p, when, _)| (*g, *p, when.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")))
+                    .collect();
+                let size = |k| second.2.iter().find(|(n, _)| *n == k).map(|(_, v)| *v as usize);
+                let (Some(w), Some(h)) = (size("w"), size("h")) else { continue };
+                let native = probed_inside((name, probe), &feeds, "cpu").expect("the CPU");
+                let Some(gpu) = probed_inside((name, probe), &feeds, "gpu") else {
+                    eprintln!("SKIPPED: {name} on the GPU");
+                    continue;
+                };
+                for (f, (n, g)) in native.iter().zip(&gpu).enumerate() {
+                    assert!(n.0.len() == w * h * n.1.words && g.0.len() == n.0.len(), "frame {f}: {} words", g.0.len());
+                    let mut c = mr_core::check::Compared::new("out", &n.1);
+                    c.add(&g.0, &n.0);
+                    let other: Vec<_> = c.kinds.iter().filter(|k| k.largest.is_none()).collect();
+                    assert!(other.is_empty(), "frame {f}: rays differ otherwise than in steps: {other:?}");
+                    println!("frame {f}: {} of {} rays differ, in steps {:?}", c.total - c.equal, c.total, c.kinds);
+                    if choice.3 == "between" {
+                        let word = |field: &str| n.1.fields.iter().find(|f| f.name == field).expect("a field").word;
+                        let (ox, dx) = (word("ox"), word("dx"));
+                        for (what, words) in [("native", &n.0), ("GPU", &g.0)] {
+                            for y in 0..h {
+                                let at = (y * w + w / 2) * n.1.words;
+                                let (o, d) = (f32::from_bits(words[at + ox]), f32::from_bits(words[at + dx]));
+                                assert!(o == o.floor() && d == 0.0, "{what}, frame {f}: middle column, row {y}: origin x {o}, direction x {d}");
+                            }
+                        }
+                    }
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 0, "no probe of cameras inside regions run on the GPU");
+}
+
 /// The technique a bug is planted in: its name, its own `new`, and the function whose second
 /// call the planted node drops.
 static PLANTED: Mutex<Option<(&'static str, MakeNode, usize)>> = Mutex::new(None);
