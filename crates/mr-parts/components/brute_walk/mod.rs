@@ -1,6 +1,8 @@
 //! A reference walk: tests the ray against every non-empty cell's box and keeps the nearest
 //! (the edge type's shared reference walk).
 mod known;
+#[cfg(test)]
+mod mixed;
 
 use crate::edges::{
     ray_query::{self, Allowed, Hit, Orient, RayQuery, Rules},
@@ -20,22 +22,27 @@ impl<O: Orient> RayQuery<O> for Cells {
 /// How corner cases are decided, and whether its query's hits hold the orientation.
 struct Node(Allowed, bool);
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let volume: &voxel_volume::Value = io.input(0);
-        let (lo, hi) = volume.bounds();
-        let mut cells = vec![];
-        for z in lo[2]..hi[2] {
-            for y in lo[1]..hi[1] {
-                for x in lo[0]..hi[0] {
-                    let m = volume.material([x, y, z]);
-                    if m != 0 {
-                        cells.push(([x, y, z], m));
-                    }
+/// Every non-empty cell of `volume` in its bounds.
+fn filled(volume: &voxel_volume::Value) -> Vec<([i32; 3], u16)> {
+    let (lo, hi) = volume.bounds();
+    let mut cells = vec![];
+    for z in lo[2]..hi[2] {
+        for y in lo[1]..hi[1] {
+            for x in lo[0]..hi[0] {
+                let m = volume.material([x, y, z]);
+                if m != 0 {
+                    cells.push(([x, y, z], m));
                 }
             }
         }
-        ray_query::put(io, 0, self.1, Cells(cells, self.0.clone()));
+    }
+    cells
+}
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let volume: &voxel_volume::Value = io.input(0);
+        ray_query::put(io, 0, self.1, Cells(filled(volume), self.0.clone()));
     }
 }
 

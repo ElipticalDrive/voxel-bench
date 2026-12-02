@@ -629,6 +629,9 @@ pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> mr_core::kno
     })
 }
 
+#[cfg(test)]
+pub mod mixed;
+
 /// The walk references' modes of their cases, worked by hand.
 #[cfg(test)]
 pub mod worked {

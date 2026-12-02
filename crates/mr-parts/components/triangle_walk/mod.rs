@@ -7,6 +7,8 @@
 //! it nowhere (`miss`, as the edge type says). Of the answers a free case allows it gives the one
 //! of knob `rank`.
 mod known;
+#[cfg(test)]
+mod mixed;
 
 use crate::edges::{
     ray_query::{self, Hit, Orient, RayQuery},
