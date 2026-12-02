@@ -92,14 +92,14 @@ impl Program {
         let first = self.frames_run == 0;
         self.frames_run += 1;
         let held_empty = std::mem::take(&mut self.empty_now);
-        // Latest made first, as below: each takes its original's knobs with its state.
+        // Latest made first, as below: each takes its original's knobs and words with its state.
         let mut late: Vec<(usize, usize)> = self.plan.shadow.iter().map(|(&s, &o)| (s, o)).filter(|(s, o)| s != o).collect();
         late.sort_by(|a, b| b.cmp(a));
         for (s, o) in late {
             self.give_knobs(s, self.words_knobs(o));
         }
         let mut kept: Vec<usize> = self.kept.iter().copied().collect();
-        kept.sort();
+        kept.sort_by(|a, b| b.cmp(a));
         for s in kept {
             let words = self.words_now(self.plan.shadow[&s]);
             self.given.insert(s, words);
@@ -282,9 +282,12 @@ impl Program {
         let mut out = vec![];
         for &m in nodes {
             // Made as its original ended the frame before: given those words from the next
-            // frame on (in this one, the first, it holds the empty value: words unused).
-            if self.plan.shadow.get(&m).is_some_and(|&o| o != m) {
-                self.kept.insert(m);
+            // frame on (in this one, the first, it holds the empty value: words unused); one
+            // made so itself is kept too, its words of the frame before taken from there.
+            let mut s = m;
+            while let Some(&o) = self.plan.shadow.get(&s).filter(|&&o| o != s) {
+                self.kept.insert(s);
+                s = o;
             }
             out.push(self.words_now(m));
         }

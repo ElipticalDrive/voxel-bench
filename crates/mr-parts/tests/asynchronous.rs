@@ -1909,6 +1909,37 @@ fn open_functions_crossing_call_late_and_arrived_ones_as_their_sender_held_them(
     }
 }
 
+/// Open functions crossing a gate, or handed on by a producer, that call late ones calling late
+/// ones: each as its sender held it, the late ones of two frames before among them, whether only
+/// those cross or the late ones they call too.
+#[test]
+fn open_functions_crossing_call_late_ones_over_late_ones_as_their_sender_held_them() {
+    // Frame k: `h` (k) calls `g` late (k - 1), which calls `b` late (100 (k - 2)).
+    let nodes = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
+                 edge b.f -> g.b late\nedge g.f -> h.b late\n";
+    // `u` takes `g` through a gate of its own: `b` late crosses there.
+    let beside = "node u = take\noutput u = u.out\nedge g.f -> u.f gate\n";
+    let five = |v: &[u32]| v.len() == 5;
+    let arrived = |v: &[u32]| -> Vec<u32> { v.iter().copied().filter(|&x| x != 0).collect() };
+    for gpu in [false, true] {
+        let Some(plain) = given_by_t(&format!("{nodes}edge h.f -> t.f\n"), gpu, five) else {
+            eprintln!("SKIPPED: on the GPU");
+            continue;
+        };
+        assert_eq!(plain, vec![1, 3, 105, 207, 309], "ungated, gpu {gpu}");
+        for beside in ["", beside] {
+            for edge in ["gate", "gate gate", "gate latency=2"] {
+                let got = given_by_t(&format!("{nodes}{beside}edge h.f -> t.f {edge}\n"), gpu, five).unwrap();
+                assert_eq!(got, plain, "{edge}, {beside:?}, gpu {gpu}");
+            }
+        }
+        for edge in ["async", "async gate"] {
+            let got = given_by_t(&format!("{nodes}edge h.f -> t.f {edge}\n"), gpu, |v| arrived(v).len() == 5).unwrap();
+            assert_eq!(arrived(&got), plain, "{edge}, gpu {gpu}");
+        }
+    }
+}
+
 /// What `t` gives frame by frame, natively or on the GPU, over the library with the reading
 /// parts, until a third value arrived: the k-th of them (of those that arrived themselves where
 /// `arrives`) is `own` k, and, beyond the `shift`-th, at most the next arrived value more, the

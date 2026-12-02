@@ -229,7 +229,8 @@ pub struct Program {
     /// where it was given any.
     given_knobs: HashMap<usize, Vec<f64>>,
     /// Nodes made as their original ended the frame before whose words cross (a gate's, or
-    /// handed to another program): given their original's words at each frame's start.
+    /// handed to another program), and those whose words of the frame before these are: given
+    /// their original's words at each frame's start.
     kept: HashSet<usize>,
     slots: Vec<Slot>,
     /// Last frame's slots: memory a value of the same size may take again this frame when
