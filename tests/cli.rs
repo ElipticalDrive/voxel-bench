@@ -73,6 +73,7 @@ fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
         (&["run", "graphs/spine.graph", "--bogus=3"], "--reference=PATH"),
         (&["fuzz", "--histogram", "--bogus"], "--seconds=N"),
         (&["time", "graphs/spine.graph", "--seconds=3"], "--judge"),
+        (&["time", "graphs/spine.graph", "--stretch=3"], "--judge"),
         (&["parts", "--unfused"], "none"),
         (&["--bogus"], "none"),
     ] {
@@ -83,6 +84,17 @@ fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
     // Options it has are not refused.
     let (_, _, said) = multirenderer(&["show", "graphs/spine.graph", "--unfused"]);
     assert!(!said.contains("no option"), "{said}");
+}
+
+/// The checker's `--ways=N` is read by `scores` alone, a count of at least 1.
+#[test]
+fn the_ways_of_the_checker_are_a_setting_of_scores() {
+    let (ok, _, said) = multirenderer(&["scores", "--ways=many"]);
+    assert!(!ok && said.contains("--ways: `many` is not a number"), "{said}");
+    let (ok, _, said) = multirenderer(&["scores", "--ways=0"]);
+    assert!(!ok && said.contains("at least 1"), "{said}");
+    let (ok, _, said) = multirenderer(&["fuzz", "--ways=3"]);
+    assert!(!ok && said.contains("no option `--ways`"), "{said}");
 }
 
 /// A knob given on the command line or in graph text by a mode's name is the mode's number;

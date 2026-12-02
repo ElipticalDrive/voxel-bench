@@ -23,7 +23,7 @@ use crate::{
     graph::{End, Graph, INPUT_PORT, InputSpec},
 };
 
-/// At most this many nodes per graph.
+/// At most this many nodes per graph unless [`sample_of`] is given another number.
 pub const NODES: usize = 6;
 
 /// A small deterministic generator (splitmix64).
@@ -82,12 +82,18 @@ fn leads(g: &Graph, from: &str, to: &str) -> bool {
     false
 }
 
-/// The graph of `seed` over the components of `lib`.
+/// The graph of `seed` over the components of `lib`, of at most [`NODES`] nodes.
 pub fn sample(lib: &Library, seed: u64) -> Graph {
+    sample_of(lib, seed, NODES)
+}
+
+/// The graph of `seed` over the components of `lib`, of at most `nodes` nodes (at least 2).
+pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
+    let nodes = nodes.max(2);
     let parts = components(lib);
     let meanings: Vec<Option<Meaning>> = crate::meta::meanings(lib).into_iter().map(|(_, _, m)| m).collect();
     let mut rng = Rng(seed);
-    let size = 2 + rng.below(NODES - 1);
+    let size = 2 + rng.below(nodes - 1);
     let mut g = Graph::default();
     let mut made: Vec<Made> = vec![];
     // Inputs to bind, in the order met: (node, input, the output it must be bound to if any).
@@ -140,7 +146,7 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
     place_node(&mut g, &mut made, &mut pending, &mut rng, first);
 
     // Grown upstream (inputs bound) and downstream (a node reading an output added) in turns.
-    for _ in 0..4 * NODES {
+    for _ in 0..4 * nodes {
         while !pending.is_empty() {
             let (k, i, given) = pending.remove(0);
             let (ty, takes_async) = {

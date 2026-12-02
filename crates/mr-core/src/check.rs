@@ -27,16 +27,23 @@ use crate::{
 };
 
 /// What a check samples: each seed is set on every node declaring a knob `seed`, and the
-/// graph runs `frames` frames (every value, sizes among them, given by providers).
+/// graph runs `frames` frames (every value, sizes among them, given by providers); at most
+/// `ways` ways of providing one type, and of feeding one provider's inputs, are tried.
 #[derive(Clone, Debug)]
 pub struct Sampling {
     pub seeds: Vec<u32>,
     pub frames: usize,
+    pub ways: usize,
+}
+
+impl Sampling {
+    /// The ways tried unless another number is given.
+    pub const WAYS: usize = 64;
 }
 
 impl Default for Sampling {
     fn default() -> Sampling {
-        Sampling { seeds: vec![1, 2, 3], frames: 4 }
+        Sampling { seeds: vec![1, 2, 3], frames: 4, ways: Sampling::WAYS }
     }
 }
 
@@ -633,9 +640,6 @@ pub(crate) fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     out
 }
 
-/// At most this many ways of providing one type, and of feeding one provider's inputs.
-const WAYS: usize = 64;
-
 /// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Graph, String, &'static str);
 
@@ -645,8 +649,8 @@ type Way = (Graph, String, &'static str);
 /// left to the compiler, then at `place`; a provider's inputs provided the same way (so a chain
 /// can sit wholly at `place`, as when a consumer there calls its input's open functions, which
 /// call theirs). Ways of different providers alternate, so a cap keeps every provider.
-fn providers(lib: &Library, ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32) -> Vec<Way> {
-    ways_of(&crate::meta::meanings(lib), ty, inside, place, depth, seed, &mut HashMap::new())
+fn providers(lib: &Library, ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, cap: usize) -> Vec<Way> {
+    ways_of(&crate::meta::meanings(lib), ty, inside, place, depth, seed, cap, &mut HashMap::new())
 }
 
 /// The knobs a provider's output `port` is set with to stay inside each of `inside`, or `None`
@@ -662,8 +666,8 @@ pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(Stri
 
 /// [`providers`] over the library's `parts`, the ways found per type, regions and depth kept in
 /// `known` (a provider's own inputs sampled anywhere).
-#[allow(clippy::type_complexity)]
-fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<&'static str>, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
@@ -687,7 +691,7 @@ fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, ins
                 let mut all = vec![base];
                 let mut fed = true;
                 for (i, input) in c.inputs.iter().enumerate() {
-                    let ways = ways_of(parts, input.ty, &[], place, depth - 1, seed, known);
+                    let ways = ways_of(parts, input.ty, &[], place, depth - 1, seed, cap, known);
                     if ways.is_empty() {
                         if input.need == Need::Always {
                             fed = false;
@@ -698,7 +702,7 @@ fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, ins
                     let mut next = vec![];
                     'all: for g in &all {
                         for (w, (way, id, port)) in ways.iter().enumerate() {
-                            if next.len() == WAYS {
+                            if next.len() >= cap {
                                 break 'all;
                             }
                             let mut g = g.clone();
@@ -718,9 +722,9 @@ fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, ins
     // Alternate: the first way of each provider, then the second of each, and so on.
     let mut out = vec![];
     let mut rest: Vec<std::vec::IntoIter<Way>> = per.into_iter().map(Vec::into_iter).collect();
-    while out.len() < WAYS && !rest.is_empty() {
+    while out.len() < cap && !rest.is_empty() {
         rest.retain_mut(|ways| match ways.next() {
-            Some(w) if out.len() < WAYS => {
+            Some(w) if out.len() < cap => {
                 out.push(w);
                 true
             }
@@ -771,7 +775,7 @@ fn ref_output(port: &str, k: usize) -> String {
 /// without, only the probes of its open outputs are (so its open functions run there, compiled
 /// into the probes' code) and the node goes where the compiler puts it.
 #[allow(clippy::too_many_arguments)]
-fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
+fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
         return Ok(Candidates { sets: contract_graphs(name, c, reference, r, place, whole, modes).into_iter().map(|g| (g, vec![])).collect() });
     }
@@ -834,7 +838,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             base.nodes.last_mut().expect("pushed").knobs.extend(stay.iter().cloned());
             base.edges.push(edge((who, from), (&id, pc.inputs[probed].name)));
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
-                let Some((way, at, port)) = providers(lib, input.ty, &[], place, 3, seed).into_iter().next() else {
+                let Some((way, at, port)) = providers(lib, input.ty, &[], place, 3, seed, cap).into_iter().next() else {
                     if input.need == Need::Always {
                         return Err(format!("nothing provides {} to the probe {probe}", input.ty_name));
                     }
@@ -861,7 +865,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
         let like = c.inputs[..i].iter().filter(|p| p.ty == input.ty).count() as u32;
-        let ways = providers(lib, input.ty, &inside, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)));
+        let ways = providers(lib, input.ty, &inside, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
         if ways.is_empty() {
             if input.need == Need::Always {
                 let names: Vec<&str> = inside.iter().map(|r| r.name).collect();
@@ -1083,10 +1087,10 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
     let open = c.outputs.iter().any(|o| o.stored.is_none());
     let contract = probes_contract(c, r);
     for &seed in &sampling.seeds {
-        let mut candidates = graphs(lib, name, c, reference, r, place, seed, true, modes, setup)?;
+        let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup)?;
         let whole = candidates.len();
         if open {
-            candidates.extend(graphs(lib, name, c, reference, r, place, seed, false, modes, setup)?);
+            candidates.extend(graphs(lib, name, c, reference, r, place, seed, sampling.ways, false, modes, setup)?);
         }
         let mut refusals = vec![];
         let mut program = None;

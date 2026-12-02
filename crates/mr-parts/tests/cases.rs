@@ -464,7 +464,7 @@ fn library() -> mr_core::Library {
     lib
 }
 
-const SAMPLING: Sampling = Sampling { seeds: Vec::new(), frames: 3 };
+const SAMPLING: Sampling = Sampling { seeds: Vec::new(), frames: 3, ways: Sampling::WAYS };
 
 fn scores(lib: &mr_core::Library, name: &str) -> Vec<Score> {
     let sampling = Sampling { seeds: vec![1, 2], ..SAMPLING };

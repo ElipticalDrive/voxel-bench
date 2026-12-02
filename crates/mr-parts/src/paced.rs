@@ -26,17 +26,25 @@ pub struct Live {
     taken: Instant,
     /// The last judgement of each circumstance, the newest last.
     judged: Vec<Judgement>,
+    /// Seconds a judgement shown covers.
+    stretch: f64,
 }
 
 impl Live {
-    /// Seconds a judgement shown covers.
-    const STRETCH: f64 = 2.0;
+    /// Seconds a judgement shown covers unless [`Live::stretched`] says otherwise.
+    pub const STRETCH: f64 = 2.0;
 
     /// Pacing renderer `graph` at `size` under `cap`, judged against `want` (else the cap).
     pub fn new(graph: &str, size: Option<[u32; 2]>, cap: Option<f64>, want: Option<f64>) -> Result<Live, String> {
         let circumstance = Circumstance { graph: graph.into(), size: said(size), name: "flown".into() };
         let now = Instant::now();
-        Ok(Live { pacer: Pacer::new(cap, want.or(cap), circumstance)?, origin: now, taken: now, judged: vec![] })
+        Ok(Live { pacer: Pacer::new(cap, want.or(cap), circumstance)?, origin: now, taken: now, judged: vec![], stretch: Self::STRETCH })
+    }
+
+    /// The same, its judgements covering `seconds` each.
+    pub fn stretched(mut self, seconds: f64) -> Live {
+        self.stretch = seconds;
+        self
     }
 
     fn now(&self) -> f64 {
@@ -86,7 +94,7 @@ impl Live {
     /// The last judgement of each circumstance since the rates were set, the newest last
     /// (judged anew once a stretch is over); none without a rate.
     pub fn judged(&mut self) -> &[Judgement] {
-        if self.taken.elapsed().as_secs_f64() >= Self::STRETCH {
+        if self.taken.elapsed().as_secs_f64() >= self.stretch {
             self.taken = Instant::now();
             for j in self.pacer.take() {
                 self.judged.retain(|k| k.circumstance != j.circumstance);

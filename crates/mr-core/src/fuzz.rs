@@ -370,7 +370,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
         hold(say);
         let i = (0..next.len()).min_by_key(|&i| (next[i], i)).expect("components");
         let (component, seed) = (f.components[i], next[i]);
-        let scores = check(f.lib, component, &Sampling { seeds: vec![seed], frames: f.frames });
+        let scores = check(f.lib, component, &Sampling { seeds: vec![seed], frames: f.frames, ways: Sampling::WAYS });
         for s in &scores {
             match &s.outcome {
                 Ok(i) => {
@@ -451,7 +451,7 @@ pub fn replay(lib: &Library, record: &Distributions, fixed: &Records, found: &[F
             }
             let mut of = Fuzzed { component: x.component.clone(), scores: vec![] };
             for &seed in &x.seeds {
-                let scores = check(lib, &x.component, &Sampling { seeds: vec![seed], frames: x.frames });
+                let scores = check(lib, &x.component, &Sampling { seeds: vec![seed], frames: x.frames, ways: Sampling::WAYS });
                 of.scores.extend(scores.iter().filter(|s| key(s) == x.key).filter_map(|s| Some((seed, recorded(s.outcome.as_ref().ok()?)))));
             }
             if of.scores.is_empty() {

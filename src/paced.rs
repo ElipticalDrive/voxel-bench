@@ -21,6 +21,14 @@ pub fn rates() -> Result<(Option<f64>, Option<f64>), String> {
     Ok((rate("cap")?, rate("want")?))
 }
 
+/// The seconds a window's judgement covers (`--stretch=SECONDS`), positive, if given.
+pub fn stretch() -> Result<Option<f64>, String> {
+    match rate("stretch")? {
+        Some(s) if s.is_nan() || s < 0.0 => Err(format!("bad `--stretch={s}`")),
+        s => Ok(s),
+    }
+}
+
 /// Times `frame` of `graph` at `size` after three unmeasured calls: the median and best frame
 /// time, and with `--want` the judgements against it. `--want` without `--cap` caps at the rate
 /// wanted. Gives each frame's time (seconds) and the circumstance's name.

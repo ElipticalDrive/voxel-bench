@@ -65,10 +65,11 @@ const USAGE: &str = "usage:
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
-  multirenderer scores [record]                every node check's score judged against the last one
+  multirenderer scores [record] [--ways=N]     every node check's score judged against the last one
                                                recorded for its key (records/node-scores.txt): worse
                                                ones fail; record: writes the new and better ones and
-                                               drops keys no check gives any more
+                                               drops keys no check gives any more; N: the ways of
+                                               providing a type each check tries (default 64)
   multirenderer fuzz [COMPONENT...] --seconds=N | --rounds=N [--seed=N] [--level=P]
                                                the node checks (every technique with a
                                                reference, or those named) fed with seeds beyond
@@ -133,6 +134,7 @@ const USAGE: &str = "usage:
                                                the rate wanted unless given
   --want=FPS (anywhere)                        time and fly: judge the run against that rate
                                                (fly: against the cap when not given)
+  --stretch=SECONDS (anywhere)                 fly: the seconds each judgement shown covers (default 2)
   --no-check (anywhere)                        run and fly: no pipeline checked against the
                                                reference renderer (default: each renderer's
                                                checked, its outputs compared with the
@@ -167,12 +169,14 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--gates-async", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
+    ("--stretch=SECONDS", &["fly", "worker"]),
     ("--no-check", &["run", "fly", "worker"]),
     ("--reference=PATH", &["run", "fly", "worker"]),
     ("--reference-for=GRAPH=PATH", &["run", "fly", "worker"]),
     ("--process", &["run", "fly"]),
     ("--judge", &["time"]),
     ("--record", &["time"]),
+    ("--ways=N", &["scores"]),
     ("--seconds=N", &["fuzz"]),
     ("--rounds=N", &["fuzz"]),
     ("--seed=N", &["fuzz"]),
@@ -636,7 +640,15 @@ fn scores(record: bool) -> Result<(), String> {
     refused()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(mr_core::guard::NODE_SCORES);
     let mut records = mr_core::guard::Records::load(&path)?;
-    let (scores, _) = mr_core::check::check_all(&mr_parts::library(), &mr_core::check::Sampling::default());
+    let ways = match option::<usize>("ways")? {
+        Some(0) => return Err("--ways: not a count of at least 1".into()),
+        n => n.unwrap_or(mr_core::check::Sampling::WAYS),
+    };
+    let sampling = mr_core::check::Sampling {
+        ways,
+        ..mr_core::check::Sampling::default()
+    };
+    let (scores, _) = mr_core::check::check_all(&mr_parts::library(), &sampling);
     let judged = records.judge(&scores);
     for j in &judged {
         println!("{j}");
@@ -752,8 +764,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             refused()?;
         }
-        Some("scores") if args.len() == 1 => scores(false)?,
-        Some("scores") if args.len() == 2 && args[1] == "record" => scores(true)?,
+        Some("scores") if args.iter().skip(1).all(|a| a.starts_with("--")) => scores(false)?,
+        Some("scores") if args.get(1).is_some_and(|a| a == "record") && args.iter().skip(2).all(|a| a.starts_with("--")) => scores(true)?,
         Some("fuzz") => fuzz(&args[1..])?,
         Some("builds") if args.len() == 1 => kept_builds(false)?,
         Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,

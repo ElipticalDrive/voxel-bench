@@ -487,6 +487,7 @@ pub fn fly(
     let mut only = only.map(Vec::into_iter);
     let lib = mr_parts::library();
     let (cap, want) = crate::paced::rates()?;
+    let stretch = crate::paced::stretch()?.unwrap_or(Live::STRETCH);
     let mut views = vec![];
     let mut pose = None;
     let mut references = references.into_iter();
@@ -498,7 +499,7 @@ pub fn fly(
         }
         let given = Given::of(&graph, &lib)?;
         let sizes = mr_parts::dimensioned(&mr_parts::inputs_of(&graph));
-        let pace = Live::new(renderer.name(), size, cap, want)?;
+        let pace = Live::new(renderer.name(), size, cap, want)?.stretched(stretch);
         views.push(View {
             renderer,
             graph,

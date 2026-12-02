@@ -348,7 +348,7 @@ fn a_planted_region_is_respected() {
         .expect("a technique with an input some generator's region is of");
     let new = lib.component(name).unwrap().new;
     lib.components.push(("narrowed", narrowed));
-    let sampling = Sampling { seeds: vec![1], frames: 2 };
+    let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
     for stated in [true, false] {
         *NARROWED.lock().unwrap() = Some((name, new, input, region, stated));
         let scores: Vec<_> = check(&lib, "narrowed", &sampling).into_iter().filter(|s| native(s.placement.split(' ').next().unwrap())).collect();
@@ -434,7 +434,7 @@ fn a_planted_contract_breach_is_caught() {
         *BREACHING.lock().unwrap() = Some((name, case));
         let mut planted = lib.clone();
         planted.components.push(("breaking", breaking));
-        let sampling = Sampling { seeds: vec![1], frames: 2 };
+        let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
         let scores = check(&planted, "breaking", &sampling);
         assert!(scores.iter().any(|s| s.outcome.is_ok()), "{name}: {:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
         for s in scores.iter().filter(|s| s.outcome.is_ok()) {
