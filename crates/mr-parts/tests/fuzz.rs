@@ -1,15 +1,20 @@
-//! Fuzzing the node checks (`mr_core::fuzz`): a technique planted wrong only for what one seed
-//! beyond the fixed ones makes passes the ordinary check and is found by a bounded fuzz run;
-//! the finding replays by its seed alone; the unbroken technique yields no finding; a run
-//! stopped and started again continues with the next seeds. Records, findings and progress
-//! here are made in the test's own directory, never the repository's. Names no component: the
-//! technique is found by its type and functions.
+//! Fuzzing the node checks (`mr_core::fuzz`): scores judged against the distribution recorded
+//! for their key. A technique recorded exact and planted wrong only for what one seed beyond the
+//! fixed ones makes is found by a bounded fuzz run and replays by its seed alone; one planted
+//! lossy by an amount varying with the seed runs round after round with no finding, and made
+//! worse is found by the rank test; a single score below everything recorded and a new kind of
+//! difference at one seed are reported, the kind at many seeds is a finding; a seed counts once;
+//! a run started again continues. Records, findings and distributions here are made in the test's
+//! own directory, never the repository's. Names no component: the technique is found by its type
+//! and functions.
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, reference_of};
-use mr_core::fuzz::{self, Fuzz, Limit, Replayed, first_seed};
-use mr_core::guard::{Records, failures};
+use mr_core::fuzz::scores::{Distributions, histogram, quantile, ranges, seeds};
+use mr_core::fuzz::{self, Fuzz, Fuzzed, LEVEL, Limit, Replayed, Set, first_seed};
+use mr_core::guard::{Kind, Output, Records, failures};
 use mr_core::{Component, Domain, DynNode, KnobDecl, Knobs, Library};
 use mr_parts::planted::Dropping;
 
@@ -18,8 +23,13 @@ static SERIAL: Mutex<()> = Mutex::new(());
 
 type MakeNode = fn(&Knobs) -> Box<dyn DynNode>;
 
-/// The technique planted: its name, its own `new`, and its once-a-frame state update.
-static PLANTED: Mutex<Option<(&'static str, MakeNode, usize)>> = Mutex::new(None);
+/// Whether the call of the state update is dropped: the check's seed, and how many calls came
+/// before it.
+type Drops = fn(u32, usize) -> bool;
+
+/// The technique planted: its name, its own `new`, its once-a-frame state update, and which of
+/// its calls are dropped.
+static PLANTED: Mutex<Option<(&'static str, MakeNode, usize, Drops)>> = Mutex::new(None);
 
 /// The seed the planted technique is wrong at: the second a fuzz run reaches.
 fn wrong() -> u32 {
@@ -44,11 +54,10 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
 }
 
 /// The library with technique `name` replaced, under its own name, by one taking the check's
-/// seed (a knob `seed`, which every check sets) and, at seed [`wrong`] only, dropping every
-/// state update after the first: its inputs at other seeds give its right outputs.
-fn planted(name: &'static str, function: usize) -> Library {
+/// seed (a knob `seed`, which every check sets) and dropping the state updates `drops` says.
+fn planted(name: &'static str, function: usize, drops: Drops) -> Library {
     let original = mr_parts::library().component(name).unwrap();
-    *PLANTED.lock().unwrap() = Some((name, original.new, function));
+    *PLANTED.lock().unwrap() = Some((name, original.new, function, drops));
     let mut lib = mr_parts::library();
     for (n, make) in lib.components.iter_mut() {
         if *n == name {
@@ -62,14 +71,14 @@ fn planted(name: &'static str, function: usize) -> Library {
                 Component {
                     knobs,
                     new: |k| {
-                        let (_, new, function) = PLANTED.lock().unwrap().expect("planted");
-                        let broken = k.get("seed") as u32 == wrong();
+                        let (_, new, function, drops) = PLANTED.lock().unwrap().expect("planted");
+                        let seed = k.get("seed") as u32;
                         let mut calls = 0;
                         Box::new(Dropping {
                             inner: new(k),
                             drop: Box::new(move |f| {
                                 calls += (f == function) as usize;
-                                broken && f == function && calls >= 2
+                                f == function && drops(seed, calls - 1)
                             }),
                         })
                     },
@@ -97,15 +106,16 @@ fn records(lib: &Library, name: &str) -> Records {
     Records::parse(&r.text()).unwrap()
 }
 
-fn fuzz_of<'a>(lib: &'a Library, records: &'a Records, name: &'static str, dir: &std::path::Path) -> Fuzz<'a> {
+fn fuzz_of<'a>(lib: &'a Library, fixed: &'a Records, name: &'static str, dir: &std::path::Path) -> Fuzz<'a> {
     Fuzz {
         lib,
-        records,
+        fixed,
         components: vec![name],
         findings: dir.join("findings.txt"),
-        progress: dir.join("progress.txt"),
+        scores: dir.join("scores.txt"),
         seed: None,
         frames: Sampling::default().frames,
+        level: LEVEL,
     }
 }
 
@@ -113,43 +123,180 @@ fn say(s: &str) {
     println!("{s}");
 }
 
+fn rounds(n: u64) -> Limit {
+    Limit { rounds: Some(n), seconds: None }
+}
+
 /// The planted technique passes the ordinary check against the unbroken one's record, a fuzz
-/// run of three rounds finds it at seed [`wrong`] (written to the findings file), the finding
-/// replays by its seed alone (still worse planted, not worse unbroken); the unbroken technique
-/// fuzzed over the same seeds yields no finding.
+/// run of three rounds finds it at seed [`wrong`] alone (written to the findings file, its key
+/// not counted), the finding replays by its seed (still worse planted, not worse unbroken); the
+/// unbroken technique fuzzed over the same seeds yields no finding and is counted.
 #[test]
-fn a_technique_wrong_beyond_the_fixed_seeds_is_found_and_replays() {
+fn an_exact_technique_wrong_beyond_the_fixed_seeds_is_found_and_replays() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let (name, function) = plantable(&lib);
     let records = records(&lib, name);
-    let bad = planted(name, function);
+    let bad = planted(name, function, |seed, before| seed == wrong() && before >= 1);
     let ordinary = records.judge(&check(&bad, name, &Sampling::default()));
     assert!(failures(&ordinary).is_empty(), "the planted technique fails the ordinary check: {:?}", failures(&ordinary));
 
     let d = dir("found");
-    let ran = fuzz::run(&fuzz_of(&bad, &records, name, &d), Limit { rounds: Some(3), seconds: None }, &mut say).unwrap();
+    let ran = fuzz::run(&fuzz_of(&bad, &records, name, &d), rounds(3), &mut say).unwrap();
     assert_eq!(ran.rounds.iter().map(|r| r.1).collect::<Vec<_>>(), vec![first_seed(), first_seed() + 1, first_seed() + 2]);
     assert!(!ran.findings.is_empty(), "the planted {name} was not found");
-    assert!(ran.findings.iter().all(|f| f.seed == wrong() && f.component == name), "{:?}", ran.findings);
+    assert!(ran.findings.iter().all(|f| f.seeds == BTreeSet::from([wrong()]) && f.component == name), "{:?}", ran.findings);
     let kept = fuzz::findings(&d.join("findings.txt")).unwrap();
     assert_eq!(kept, ran.findings, "the file does not hold what was found");
     for f in &kept {
-        assert!(f.key.starts_with(&format!("{name} vs ")) && !f.recorded.is_empty() && !f.now.is_empty() && !f.why.is_empty(), "{f}");
+        assert!(f.key.starts_with(&format!("{name} vs ")) && !f.recorded.is_empty() && !f.now.is_empty() && f.why.contains("recorded exact"), "{f}");
     }
-    let again = fuzz::replay(&bad, &records, &kept);
+    let record = Distributions::load(&d.join("scores.txt")).unwrap();
+    assert!(kept.iter().all(|f| !record.keys.contains_key(&f.key)), "a key found worse was counted");
+    let again = fuzz::replay(&bad, &record, &records, &kept, LEVEL);
     assert!(again.iter().all(|r| matches!(r, Replayed::Worse(_))), "{again:?}");
-    let fixed = fuzz::replay(&lib, &records, &kept);
+    let fixed = fuzz::replay(&lib, &record, &records, &kept, LEVEL);
     assert!(fixed.iter().all(|r| matches!(r, Replayed::NotWorse(_))), "{fixed:?}");
 
     let d = dir("unbroken");
-    let ran = fuzz::run(&fuzz_of(&lib, &records, name, &d), Limit { rounds: Some(3), seconds: None }, &mut say).unwrap();
+    let ran = fuzz::run(&fuzz_of(&lib, &records, name, &d), rounds(3), &mut say).unwrap();
     assert_eq!(ran.rounds.len(), 3);
     assert!(ran.findings.is_empty(), "the unbroken {name} yields findings: {:?}", ran.findings);
     assert!(fuzz::findings(&d.join("findings.txt")).unwrap().is_empty());
+    let record = Distributions::load(&d.join("scores.txt")).unwrap();
+    assert!(!record.keys.is_empty() && record.keys.keys().all(|k| record.outputs(k).iter().all(|(_, m)| m.seeds.len() == 3)));
 }
 
-/// A run stopped after two rounds and started again checks the next seeds, not the same ones;
+/// A technique lossy by an amount varying with the seed, run again and again: never a finding,
+/// though its scores differ; the same made worse: found by the rank test, its keys not counted,
+/// the finding replaying (not worse once mended); the seeds fuzzed again count once.
+#[test]
+fn a_lossy_technique_is_judged_by_its_distribution() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let lib = mr_parts::library();
+    let (name, function) = plantable(&lib);
+    // Lossy at some seeds more than at others (a fixed mix of the seed's bits).
+    let lossy: Drops = |seed, before| before > (seed.wrapping_mul(0x9e37_79b1) >> 30) as usize;
+    let bad = planted(name, function, lossy);
+    let records = records(&bad, name);
+    let d = dir("lossy");
+    for _ in 0..4 {
+        let ran = fuzz::run(&fuzz_of(&bad, &records, name, &d), rounds(16), &mut say).unwrap();
+        assert!(ran.findings.is_empty(), "a lossy technique unchanged yields findings: {:?}", ran.findings);
+    }
+    let path = d.join("scores.txt");
+    let record = Distributions::load(&path).unwrap();
+    let varied = record.keys.keys().flat_map(|k| record.outputs(k)).filter(|(_, m)| m.scores.len() > 1 && m.seeds.len() == 64).count();
+    assert!(varied > 0, "the planted technique's scores do not vary with the seed");
+
+    // Seeds fuzzed again count once.
+    let again = Fuzz { seed: Some(first_seed()), ..fuzz_of(&bad, &records, name, &d) };
+    let ran = fuzz::run(&again, rounds(2), &mut say).unwrap();
+    assert!(ran.findings.is_empty() && ran.reported.iter().any(|r| r.ends_with("no new scores")), "{:?}", ran.reported);
+    assert_eq!(Distributions::load(&path).unwrap(), record);
+
+    let worse = planted(name, function, |_, before| before >= 1);
+    let ran = fuzz::run(&fuzz_of(&worse, &records, name, &d), rounds(16), &mut say).unwrap();
+    assert!(ran.findings.iter().any(|f| f.why.contains("lower scores than recorded")), "made worse and not found: {:?}", ran.findings);
+    assert!(ran.findings.iter().all(|f| f.seeds.len() == 16));
+    let after = Distributions::load(&path).unwrap();
+    assert!(ran.findings.iter().all(|f| after.keys[&f.key] == record.keys[&f.key]), "a set found worse was counted");
+    let kept = fuzz::findings(&d.join("findings.txt")).unwrap();
+    let replayed = fuzz::replay(&worse, &after, &records, &kept, LEVEL);
+    assert!(replayed.iter().all(|r| matches!(r, Replayed::Worse(_))), "{replayed:?}");
+    let mended = planted(name, function, lossy);
+    let replayed = fuzz::replay(&mended, &after, &records, &kept, LEVEL);
+    assert!(replayed.iter().all(|r| matches!(r, Replayed::NotWorse(_))), "{replayed:?}");
+}
+
+/// One output's score: `equal` of 100, the rest differing in kind `kind`.
+fn score(equal: usize, kind: &str) -> Vec<Output> {
+    let kinds = if equal < 100 { vec![Kind { name: kind.into(), count: 100 - equal, steps: None }] } else { vec![] };
+    vec![Output { name: "out".into(), equal, total: 100, kinds }]
+}
+
+/// The scores of key `k` at seeds from `first`.
+fn set(first: u32, scores: impl IntoIterator<Item = Vec<Output>>) -> Set {
+    Set::from([("k".to_string(), Fuzzed { component: "c".into(), scores: (first..).zip(scores).collect() })])
+}
+
+fn judged(record: &Distributions, set: &Set) -> fuzz::Judgement {
+    let j = fuzz::judge(record, &Records::default(), set, LEVEL, 4);
+    println!("{j:#?}");
+    j
+}
+
+/// A single score below everything recorded, or with a new kind of difference, is reported with
+/// its seed and is no failure (alone, and among others); many are found; too few said so; an
+/// exact key fails at any; an output compared no more is found.
+#[test]
+fn the_judgement_is_the_rules() {
+    let mut record = Distributions::default();
+    let usual = |i: u32| score(60 + (i as usize * 7) % 20, "off");
+    record.take(&set(4, (0..200).map(usual)));
+    let said = |j: &fuzz::Judgement, what: &str| j.reported.iter().any(|r| r.contains(what));
+
+    let alone = judged(&record, &set(1000, [score(10, "off")]));
+    assert!(alone.findings.is_empty() && said(&alone, "seed 1000") && said(&alone, "below everything recorded") && said(&alone, "too few"));
+    let mut one: Vec<_> = (0..20).map(usual).collect();
+    one[3] = score(10, "wrong");
+    let among = judged(&record, &set(1000, one));
+    assert!(among.findings.is_empty() && said(&among, "seed 1003") && said(&among, "new kind of difference `wrong`") && !said(&among, "too few"));
+    let better = judged(&record, &set(1000, (0..20).map(|_| score(95, "off"))));
+    assert!(better.findings.is_empty());
+
+    let worse = judged(&record, &set(1000, (0..20).map(|i| score(52 + (i * 7) % 20, "off"))));
+    assert!(worse.findings.len() == 1 && worse.findings[0].why.contains("lower scores"), "{:?}", worse.findings);
+    assert_eq!(ranges(&worse.findings[0].seeds), "1000-1019");
+    let kind = judged(&record, &set(1000, (0..20).map(|i| score(60 + (i * 7) % 20, "wrong"))));
+    assert!(kind.findings.len() == 1 && kind.findings[0].why.contains("`wrong` new kind"), "{:?}", kind.findings);
+
+    let mut few = Distributions::default();
+    few.take(&set(4, (0..2).map(usual)));
+    let j = judged(&few, &set(1000, [score(1, "off"), score(1, "off")]));
+    assert!(j.findings.is_empty() && said(&j, "too few scores to judge (2 new, 2 recorded)"));
+    let j = judged(&Distributions::default(), &set(4, [score(1, "off"), score(99, "off")]));
+    assert!(j.findings.is_empty() && said(&j, "nothing recorded"));
+
+    let mut exact = Distributions::default();
+    exact.take(&set(4, (0..3).map(|_| score(100, ""))));
+    let j = judged(&exact, &set(1000, [score(100, ""), score(99, "off"), score(100, "")]));
+    assert!(j.findings.len() == 1 && ranges(&j.findings[0].seeds) == "1001", "{:?}", j.findings);
+    assert_eq!(fuzz::Finding::parse(&j.findings[0].line()).unwrap(), j.findings[0]);
+    let j = judged(&exact, &set(1000, [vec![]]));
+    assert!(j.findings.len() == 1 && j.findings[0].why.contains("no longer compared"));
+}
+
+/// The record reads back from its text as it was, a measure not known kept; a seed counts once
+/// whatever its score; the summary's quantiles and the histogram are by hand.
+#[test]
+fn the_record_round_trips_and_counts_a_seed_once() {
+    let mut record = Distributions::default();
+    record.next.insert("c".into(), 12);
+    record.take(&set(4, [score(90, "off"), score(80, "wrong"), score(90, "off"), score(100, "")]));
+    let before = record.clone();
+    record.take(&set(5, [score(10, "new")]));
+    assert_eq!(record, before);
+    let text = record.text();
+    assert_eq!(Distributions::parse(&text).unwrap(), record);
+    assert!(text.contains("\nk\n\tout\tequal\t4-7\n\t\t80/100\t1\n\t\t90/100\t2\n\t\t100/100\t1\n\tout\tkind off\t4,6\n\tout\tkind wrong\t5\n"), "{text}");
+    let later = text + "\tout\tfurthest\t9\n\t\t1/2\t1\n";
+    let kept = Distributions::parse(&later).unwrap();
+    assert!(Distributions::parse(&kept.text()).unwrap() == kept && kept.text().contains("\tfurthest\t9\n\t\t1/2\t1\n"));
+    assert!(Distributions::parse("k\n\tout\tequal\t4-7\n\t\t1/2\t1\n").is_err());
+    assert_eq!(ranges(&seeds("4-6,9,11-12").unwrap()), "4-6,9,11-12");
+
+    assert_eq!([0.0, 0.5, 0.95, 1.0].map(|q| quantile(&[0.0, 1.0, 2.0, 3.0], q)), [0.0, 1.5, 0.95 * 3.0, 3.0]);
+    let h = histogram(record.measure("k", "out", "equal").unwrap());
+    let rows: Vec<Vec<&str>> = h.lines().map(|l| l.split_whitespace().collect()).collect();
+    assert_eq!(rows.iter().map(|r| (r[0], r[3], r[4].len())).collect::<Vec<_>>(), [("80.000", "1", 25), ("90.000", "2", 50), ("100.000", "1", 25)]);
+    let mut many = Distributions::default();
+    many.take(&set(4, (0..99).map(|i| score(i, "off"))));
+    let h = histogram(many.measure("k", "out", "equal").unwrap());
+    assert_eq!(h.lines().map(|l| l.split_whitespace().nth(2).unwrap().parse::<u64>().unwrap()).sum::<u64>(), 99);
+}
+
+/// A run of two rounds started again checks the next seeds, not the same ones;
 /// a seed given starts there.
 #[test]
 fn a_run_started_again_continues() {
@@ -164,11 +311,13 @@ fn a_run_started_again_continues() {
     let seeds = |r: &fuzz::Ran| r.rounds.iter().map(|r| r.1).collect::<Vec<_>>();
     assert_eq!(seeds(&first), vec![first_seed(), first_seed() + 1]);
     assert_eq!(seeds(&second), vec![first_seed() + 2, first_seed() + 3]);
-    let progress = fuzz::Progress::load(&d.join("progress.txt")).unwrap();
-    assert_eq!(progress.0.get(name), Some(&(first_seed() + 4, 4)));
+    let record = Distributions::load(&d.join("scores.txt")).unwrap();
+    assert_eq!(record.next.get(name), Some(&(first_seed() + 4)));
     let given = fuzz::run(&Fuzz { seed: Some(100), ..fuzz_of(&lib, &records, name, &d) }, Limit { rounds: Some(1), seconds: None }, &mut say).unwrap();
     assert_eq!(seeds(&given), vec![100]);
     // A time limit already reached: no round.
     let none = fuzz::run(&fuzz_of(&lib, &records, name, &d), Limit { rounds: None, seconds: Some(0.0) }, &mut say).unwrap();
     assert!(none.rounds.is_empty());
+    // No limit: nothing would ever be judged.
+    assert!(fuzz::run(&fuzz_of(&lib, &records, name, &d), Limit::default(), &mut say).is_err());
 }

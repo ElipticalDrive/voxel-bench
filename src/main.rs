@@ -61,18 +61,28 @@ const USAGE: &str = "usage:
                                                recorded for its key (records/node-scores.txt): worse
                                                ones fail; record: writes the new and better ones and
                                                drops keys no check gives any more
-  multirenderer fuzz [COMPONENT...] [--seconds=N | --rounds=N] [--seed=N]
+  multirenderer fuzz [COMPONENT...] --seconds=N | --rounds=N [--seed=N] [--level=P]
                                                the node checks (every technique with a
                                                reference, or those named) fed with seeds beyond
                                                the fixed ones, one component at one seed a round,
-                                               until the limit (none: until stopped); each score
-                                               judged against the record: a worse one is a finding,
-                                               said and appended to records/fuzz-findings.txt
-                                               (one per key); continues from the seeds the last
-                                               run reached (target/fuzz/progress.txt) unless
-                                               --seed is given; holds between rounds while the
-                                               file MR_PAUSE_FILE names exists
-  multirenderer fuzz --replay                  every finding checked again: still worse or not
+                                               until the limit; then each key's new scores are
+                                               judged against its recorded distribution
+                                               (records/fuzz-scores.txt): an exact key below
+                                               100 % at any seed, or a set worse by the rank test
+                                               (Mann-Whitney), is a finding, said and appended to
+                                               records/fuzz-findings.txt (one per key), and fails;
+                                               every other set is counted into the distribution,
+                                               each seed once. P: the chance of a false finding in
+                                               the run, shared by its tests (default 0.01). Prints
+                                               each key's count, median and 5th-95th percentile.
+                                               Goes on at the seeds the record says come next
+                                               unless --seed is given; a run stopped before its
+                                               limit records nothing; holds between rounds while
+                                               the file MR_PAUSE_FILE names exists
+  multirenderer fuzz --histogram [TEXT...]     each key's recorded distribution (keys containing
+                                               a TEXT, e.g. a component; none: every key) as a
+                                               text histogram, with its summary and kinds
+  multirenderer fuzz --replay [--level=P]      every finding checked again: still worse or not
   multirenderer builds                         every build each API keeps on disk: its key, size,
                                                last use and what it is of; all together are kept
                                                under MR_BUILDS_LIMIT (bytes, or e.g. 500MB, 2GB;
@@ -596,24 +606,45 @@ fn option<T: std::str::FromStr>(name: &str) -> Result<Option<T>, String> {
         .transpose()
 }
 
-/// `fuzz` (see [`mr_core::fuzz`]): rounds until the limit, or `--replay` every finding.
+/// `fuzz` (see [`mr_core::fuzz`]): rounds until the limit, `--histogram` the recorded
+/// distributions, or `--replay` every finding.
 fn fuzz(names: &[String]) -> Result<(), String> {
-    use mr_core::fuzz;
+    use mr_core::fuzz::{self, scores};
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let given = |name: &str| std::env::args().any(|a| a == name);
+    let distributions = root.join(scores::FUZZ_SCORES);
+    if given("--histogram") {
+        let record = scores::Distributions::load(&distributions)?;
+        for key in record.keys.keys().filter(|k| names.is_empty() || names.iter().any(|n| k.contains(n.as_str()))) {
+            println!("{key}");
+            for (output, m) in record.outputs(key) {
+                println!("  {output}: {}\n{}", scores::summary(&m.values()), scores::histogram(m).trim_end());
+            }
+            for ((output, name), m) in &record.keys[key] {
+                if name != scores::EQUAL {
+                    println!("  {output}: {name} at {} seeds", m.seeds.len());
+                }
+            }
+        }
+        return Ok(());
+    }
     let records = mr_core::guard::Records::load(&root.join(mr_core::guard::NODE_SCORES))?;
     let lib = mr_parts::library();
     let path = root.join(fuzz::FINDINGS);
-    if std::env::args().any(|a| a == "--replay") {
+    let level = option("level")?.unwrap_or(fuzz::LEVEL);
+    if given("--replay") {
         let found = fuzz::findings(&path)?;
+        let record = scores::Distributions::load(&distributions)?;
         let mut worse = 0;
-        for (f, r) in found.iter().zip(fuzz::replay(&lib, &records, &found)) {
+        for (f, r) in found.iter().zip(fuzz::replay(&lib, &record, &records, &found, level)) {
+            let what = format!("{} at seeds {}: {}", f.component, scores::ranges(&f.seeds), f.key);
             match r {
                 fuzz::Replayed::Worse(why) => {
                     worse += 1;
-                    println!("still worse: {} seed {}: {}: {why}", f.component, f.seed, f.key);
+                    println!("still worse: {what}: {why}");
                 }
-                fuzz::Replayed::NotWorse(v) => println!("no longer worse ({v:?}): {} seed {}: {}", f.component, f.seed, f.key),
-                fuzz::Replayed::Gone => println!("no longer checked: {} seed {}: {}", f.component, f.seed, f.key),
+                fuzz::Replayed::NotWorse(said) => println!("no longer worse: {what}: {said}"),
+                fuzz::Replayed::Gone => println!("no longer checked: {what}"),
             }
         }
         println!("{} findings replayed, {worse} still worse", found.len());
@@ -630,19 +661,20 @@ fn fuzz(names: &[String]) -> Result<(), String> {
     let limit = fuzz::Limit { rounds: option("rounds")?, seconds: option("seconds")? };
     let f = fuzz::Fuzz {
         lib: &lib,
-        records: &records,
+        fixed: &records,
         components,
         findings: path,
-        progress: root.join("target/fuzz/progress.txt"),
+        scores: distributions,
         seed: option("seed")?,
         frames: mr_core::check::Sampling::default().frames,
+        level,
     };
     let ran = fuzz::run(&f, limit, &mut |s| println!("{s}"))?;
     let reached = ran.rounds.iter().map(|(_, s)| *s).max().map_or("none".into(), |s| s.to_string());
-    println!("{} rounds, highest seed {reached}, {} findings, {} scores not checked", ran.rounds.len(), ran.findings.len(), ran.unchecked.len());
+    println!("{} rounds, highest seed {reached}, {} findings, {} reported, {} scores not checked", ran.rounds.len(), ran.findings.len(), ran.reported.len(), ran.unchecked.len());
     match ran.findings.len() {
         0 => Ok(()),
-        n => Err(format!("{n} scores worse than recorded")),
+        n => Err(format!("{n} findings")),
     }
 }
 
