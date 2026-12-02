@@ -552,6 +552,8 @@ is checked at compile time.
 - What a component is within its node type (the type's reference, or one compared with it)
   is a value the component itself states. The checks act on that value, never on the
   component's name, and it is not a role (owner, 2026-12-01).
+- A node type defines a set of metadata present in every node of that type, describing
+  what each one is; whether a node is a reference lives there (owner, 2026-12-01).
 - **◇** A node whose type only its own technique has (a discovery round) is checked the same
   way: its reference is the simplest node of that type, and where one round's choices are
   the node's own, what the rounds leave when run to the end is compared. Corner cases such
@@ -578,8 +580,22 @@ is checked at compile time.
   by two cells, a graze, a tie), and that policy dictates how it handles such situations. The
   reference emulates the policy of the technique it checks, so future techniques with other
   policies are each verified against their own. This is no change of architecture (owner,
-  2026-11-30). **◇** A technique states its policy; its type's reference implements every
-  policy stated.
+  2026-11-30).
+  - A technique states its policy, and the reference implements every policy stated: the
+    reference of a node type declares each corner case it can decide as a knob with named
+    modes; a technique states, as a fact of its own, the mode it keeps for each case (per
+    API where its implementations differ); the check sets the reference's knobs to what
+    the technique states and compares. A case a technique does not state is checked under
+    the reference's default and scores as measured (proposal accepted by the owner,
+    2026-12-01).
+  - A policy may leave a case free ("any of the tied"): the reference then gives every
+    answer the case allows, and a result that is one of them scores equal. The score names
+    the cases left free; a technique that wants the case decided pays for it and states
+    the decided mode (proposal accepted by the owner, 2026-12-01).
+  - How a scatter's combine decides a tie is a fact of the API that implements the
+    combine (the first value, or any), stated by the API; a component scattering through
+    it inherits that for the case, and the check reads it from the API the component is
+    placed on (proposal accepted by the owner, 2026-12-01).
 
 **Pipelines.**
 

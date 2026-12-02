@@ -596,7 +596,6 @@ fn reference : NodeType -> Reference
 fn region : Any -> Region                  -- the inputs a technique accepts, stated as a fact
 fn modes : Knob -> {Any}
 fn policy : Any -> Policy                  -- corner cases: a ray starting on a shared face, a graze, a tie
-fn policies : Reference -> {Policy}
 fn wanted : Any -> Any                     -- the speed, timing and consistency the user asks at run time
 const ReferenceRenderer : Graph
 
@@ -643,7 +642,10 @@ Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
 Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
 Q15 o:11-30 must all t: Technique | decides(t, policy(t))    -- a casting algorithm determines its own corner-case policy
 Q15a o:11-30 must all t: Technique | "the reference emulates policy(t) when checking t"   -- no change of architecture
-Q15b p must   all t: Technique | declares(t, policy(t)) and policy(t) in policies(reference(node_type(t)))
+Q15b o:12-01 must "a technique states its policy and the reference implements every policy stated: the reference of a node type declares each corner case it can decide as a knob with named modes; a technique states the mode it keeps for each case, per API where its implementations differ; the check sets the reference's knobs to what the technique states; a case not stated is checked under the reference's default and scores as measured"
+Q15c o:12-01 may "a policy leaves a case free (any of the tied): the reference gives every answer the case allows and a result that is one of them scores equal; the score names the cases left free"
+Q15d o:12-01 must "how a scatter's combine decides a tie is a fact of the API implementing the combine, stated by the API; a component scattering through it inherits it, and the check reads it from the API the component is placed on"
+Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there"
 
 # Pipelines
 Q16 o:11-30 must all p: Program | "p is checked as a black box, by its ends only"
