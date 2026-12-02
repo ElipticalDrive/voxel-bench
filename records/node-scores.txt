@@ -6,10 +6,10 @@ column_march vs height_rays (scalar on cpu; tilt exact; camera level; fed by ran
 column_march vs height_rays (scalar on cpu; tilt project; fed by random_camera, surface_map, random_changes, random_pose)	hits	3875/12288	wrong cell=4284	t=4129 largest 11496062 by 0,62,11,11,32,38,37,52,102,150,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	orientation=398 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,398
 column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level; fed by random_camera, top_surface, random_changes, random_pose)	hits	10481/12288	t=1807 largest 3 by 0,1585,222
 column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project; fed by random_camera, top_surface, random_changes, random_pose)	hits	3767/12288	wrong cell=4284	t=4237 largest 11496062 by 0,134,48,13,30,41,33,52,103,149,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	orientation=398 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,398
-dda vs brute_walk (scalar on cpu; case contact step; fed by cell_map, random_changes)	query.hits	12288/12288
-dda vs brute_walk (scalar on cpu; query contacts; case contact step; fed by cell_map, random_changes)	query.hits	12288/12288
-dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; fed by brick_map, random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
-dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; fed by brick_map, random_changes)	query.hits	10272/12288	t=2003 largest 2 by 0,1991,12	orientation=1 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1	wrong cell=12
+dda vs brute_walk (scalar on cpu; case contact step; case crossing xyz; fed by cell_map, random_changes)	query.hits	12288/12288
+dda vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; fed by cell_map, random_changes)	query.hits	12288/12288
+dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; fed by brick_map, random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
+dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; fed by brick_map, random_changes)	query.hits	10281/12288	t=2007 largest 2 by 0,1995,12
 dense_grid vs cell_map (scalar on cpu; fed by random_changes)	volume.samples	12288/12288
 dense_grid vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	volume.samples	12288/12288
 exposed_faces vs face_list (scalar on cpu; update patch; fed by random_changes)	faces.samples	12288/12288
@@ -20,21 +20,23 @@ face_shade vs material_shade (scalar on cpu; fed by face_rays, random_camera, fa
 face_shade vs material_shade (scalar on cpu; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact touch; fed by random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
-hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact touch; fed by random_changes)	query.hits	10315/12288	t=1942 largest 2 by 0,1930,12	orientation=19 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,19	wrong cell=15
+hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; fed by random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
+hardware_cell_query vs cell_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; fed by random_changes)	query.hits	10339/12288	t=1949 largest 2 by 0,1937,12
 hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	7598/12288	t=4690 largest 17 by 0,3865,813,10,1,1
 hashed_cells vs cell_map (scalar on cpu; fed by random_changes)	volume.samples	12288/12288
 hashed_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)	volume.samples	12288/12288
-height_march vs height_walk (scalar on cpu; fed by surface_map, random_changes)	query.hits	12157/12288	wrong cell=123	orientation=8 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8	t=8 largest 1 by 0,8
-height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by top_surface, random_changes)	query.hits	10055/12288	t=2110 largest 2 by 0,2103,7	wrong cell=123	orientation=8 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8
+height_march vs height_walk (scalar on cpu; case contact step; case crossing xyz; fed by surface_map, random_changes)	query.hits	12288/12288
+height_march vs height_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; fed by surface_map, random_changes)	query.hits	12288/12288
+height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; fed by top_surface, random_changes)	query.hits	10182/12288	t=2106 largest 2 by 0,2099,7
+height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; fed by top_surface, random_changes)	query.hits	10678/12288	t=1610 largest 2 by 0,1598,12
 pinhole_camera vs pinhole_reference (scalar on cpu; fed by random_pose)	camera.rays	742/12288	direction=11546 largest 3882 by 0,5318,3482,1520,624,291,174,75,44,12,3,0,3
 pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_pose)	camera.rays	343/12288	direction=11945 largest 13304 by 0,2777,2805,1678,1960,1420,674,336,162,98,18,9,5,1,2
 primary vs pixel_rays (scalar on cpu; fed by random_camera, brute_walk, cell_map, random_changes, random_pose)	hits	12288/12288
 primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, triangle_query, random_triangles, random_pose)	hits	7210/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1	orientation=3601 largest 3 by 0,3369,232
 quadtree_discover vs quarter_rays (scalar on cpu; fed by random_camera, cell_map, random_changes, brute_walk, cell_map, random_changes, quarter_rays, random_camera, cell_map, random_changes, cell_walk, random_changes, screen_tiles, random_pose, random_pose, random_pose)	hits	12288/12288
 quadtree_discover vs quarter_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, brick_map, random_changes, triangle_query, random_triangles, quarter_rays, random_camera, cell_map, random_changes, cell_walk, random_changes, screen_tiles, random_pose, random_pose, random_pose)	hits	7210/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1	orientation=3601 largest 3 by 0,3369,232
-query_join vs nearest_of (scalar on cpu; fed by brute_walk, cell_map, random_changes, brute_walk, cell_map, random_changes)	query.hits	12288/12288
-query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	8017/12288	orientation=3514 largest 3 by 0,2985,529	t=2110 largest 57 by 0,1442,559,73,25,9,2
+query_join vs nearest_of (scalar on cpu; case join first; fed by brute_walk, cell_map, random_changes, brute_walk, cell_map, random_changes)	query.hits	12288/12288
+query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	7316/12288	orientation=4089 largest 3 by 0,3534,555	t=2406 largest 57 by 0,1627,641,89,32,13,4
 tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	12288/12288
 tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	5936/12288	z=2568 largest 1 by 0,2568	y=2732 largest 1 by 0,2732	x=2620 largest 1 by 0,2620
 top_surface vs surface_map (scalar on cpu; update patch; fed by random_changes)	heightfield.samples	12288/12288
@@ -45,5 +47,7 @@ top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; upd
 top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch; fed by random_changes)	filled.samples	12288/12288
 top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild; fed by random_changes)	heightfield.samples	12288/12288
 top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild; fed by random_changes)	filled.samples	12288/12288
-triangle_query vs triangle_walk (scalar on cpu; fed by random_triangles)	query.hits	7837/12288	orientation=2887 largest 2 by 0,2840,47	t=3242 largest 309 by 0,2559,556,73,35,10,6,1,1,1
-triangle_query vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_triangles)	query.hits	7368/12288	orientation=4012 largest 2 by 0,3672,340	t=3093 largest 309 by 0,2555,450,55,19,9,2,1,1,1
+triangle_query vs triangle_walk (scalar on cpu; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	7837/12288	orientation=2887 largest 2 by 0,2840,47	t=3242 largest 309 by 0,2559,556,73,35,10,6,1,1,1
+triangle_query vs triangle_walk (scalar on cpu; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	12077/12288	t=211 largest 1 by 0,211
+triangle_query vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	7368/12288	orientation=4012 largest 2 by 0,3672,340	t=3093 largest 309 by 0,2555,450,55,19,9,2,1,1,1
+triangle_query vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	12052/12288	t=236 largest 1 by 0,236

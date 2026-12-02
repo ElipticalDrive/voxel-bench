@@ -737,7 +737,7 @@ fn every_decided_case_the_library_states_is_exercised() {
     let _ = library();
     let lib = mr_parts::library();
     let equal = |lib: &mr_core::Library, name: &str| -> usize {
-        let scores = check(lib, name, &Sampling { seeds: vec![1], frames: 4 });
+        let scores = check(lib, name, &Sampling { seeds: vec![1], frames: 4, ways: Sampling::WAYS });
         scores.iter().filter(|s| s.placement.starts_with(apis().0)).filter_map(|s| s.outcome.as_ref().ok()).map(|i| i.equal).sum()
     };
     let mut tried = 0;
