@@ -28,8 +28,10 @@ const USAGE: &str = "usage:
                                                the output's image; any other: its stored words,
                                                little-endian u32), OUTPUT=none; unconnected, an
                                                output shown as an image goes to the first display
-                                               when there is one, else to OUT_DIR/NAME.ppm, and any
-                                               other nowhere (several graphs: side by side, each on
+                                               when there is one (a window that stays until closed
+                                               or Esc: the run ends then; image=none or image=file:
+                                               PATH ends it at once), else to OUT_DIR/NAME.ppm, and
+                                               any other nowhere (several graphs: side by side, each on
                                                a thread of its own, files in OUT_DIR/GRAPH/; one
                                                failing leaves the others going on)
   multirenderer show GRAPH                     the graph with how each edge compiled (fused or not,
