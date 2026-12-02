@@ -403,7 +403,7 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
     let g = graph("spine.graph");
     let lib = mr_parts::library();
     let plain = compiled(&g, &lib).unwrap().stated();
-    let [one] = &plain[..] else { panic!("one node states one case: {plain:?}") };
+    let one = plain.iter().find(|s| s.case == "contact").expect("a node states it");
     // A node of the pipeline stating nothing states another mode of that case, as the
     // reference names it.
     let name = g
@@ -441,7 +441,7 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
     let check = c.check().unwrap();
     println!("two: {}", check.said());
     let (named, who) = &check.cases.disagree[0];
-    assert_eq!((named.as_str(), who.len(), check.cases.set.len()), (case, 2, 0));
+    assert_eq!((named.as_str(), who.len(), check.cases.set.len()), (case, 2, plain.len() - 1));
     assert!(check.said().contains(&format!("{} by {}", one.mode, one.node)) && check.said().contains(&format!("{mode} by ")), "{}", check.said());
     assert!(!clean(check), "the default is not what the walk keeps: {}", check.said());
     let unknown = planted(|| {

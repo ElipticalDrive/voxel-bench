@@ -300,49 +300,25 @@ pub fn input<O: Orient>(io: &Io, i: usize) -> Value<O> {
     (&narrowed as &dyn std::any::Any).downcast_ref::<Value<O>>().expect("a query holds what any reader asks").clone()
 }
 
-/// The references' walk: `ray` against the box of every cell of `cells`, the nearest kept;
-/// of equal `t`, the first in `cells` (references list cells in (z, y, x) order). Slow by
-/// design and simple enough to trust.
+/// The references' walk as it stands by default ([`Rules::default`]).
 pub fn nearest_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-    let mut best: Option<Hit<O>> = None;
-    for &(cell, material) in cells {
-        let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
-        let mut miss = false;
-        for a in 0..3 {
-            let (o, d, lo) = (ray.origin[a], ray.dir[a], cell[a] as f32);
-            if d == 0.0 {
-                miss |= o < lo || o >= lo + 1.0;
-                continue;
-            }
-            let (ta, tb) = ((lo - o) / d, (lo + 1.0 - o) / d);
-            let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
-            if near > t0 {
-                (t0, axis) = (near, Some(a));
-            }
-            t1 = t1.min(far);
-        }
-        if miss || t0 > t1 || best.is_some_and(|b| b.t <= t0) {
-            continue;
-        }
-        best = Some(Hit::new(t0, cell, material, || face(axis, ray.dir)));
-    }
-    best
+    touched_cell(cells, ray, tmax, Rules::default())
 }
 
 /// How a ray meets cells where it touches their faces, edges or corners (it starts on a face
 /// two cells share, passes exactly through an edge or corner between cells): the corner case
-/// `contact` the walk references decide, a knob of theirs with these modes.
+/// `contact` the walk references decide, a knob of theirs with these modes; free mode `any`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contact {
     /// Cells are closed boxes along every axis the ray moves on: a cell it only touches is hit
-    /// at the touch; of equal `t` the first in the list; the normal is the lowest axis among
-    /// those entered last. Along an axis it does not move on, a cell holds `[lo, lo + 1)`.
+    /// at the touch; of equal `t` as [`Tie`] says; the normal is the axis entered last, of those
+    /// entered at once the one crossed first ([`Rules::crossing`]).
     Touch,
     /// The cells a walk stepping one face at a time visits: it starts in the cell holding the
     /// origin (each axis `[lo, lo + 1)`), crosses the faces in the order met, of faces met at
-    /// once the lower axis first; a cell it is in for no length is visited only when it
-    /// enters it by lower axes than it leaves by. Of equal `t` the first visited; the normal is
-    /// the axis of the last face crossed into the cell.
+    /// once in the order of [`Rules::crossing`]; a cell it is in for no length is visited only
+    /// when it enters it by axes crossed before those it leaves by. Of equal `t` the first
+    /// visited; the normal is the axis of the last face crossed into the cell.
     Step,
 }
 
@@ -356,30 +332,128 @@ impl Contact {
     }
 }
 
+/// Which of several cells touched at equal `t` is hit ([`Contact::Touch`]; a walk stepping
+/// visits one at a time): the corner case `tie`, a nearest-wins scatter's; free mode `any`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tie {
+    /// Along an axis the ray does not move on a cell holds `[lo, lo + 1)`, so of the cells
+    /// sharing a face whose plane the ray runs in one is met; of equal `t` the first listed.
+    Held,
+    /// Cells are closed along every axis, so a ray in a shared face's plane meets both cells; of
+    /// equal `t` the first by (x, y, z), the order the world's faces are listed in by cell.
+    First,
+}
+
+/// How the walk references decide their corner cases.
+#[derive(Clone, Copy, Debug)]
+pub struct Rules {
+    pub contact: Contact,
+    /// The order in which faces met at once (through an edge or a corner) are crossed: the
+    /// corner case `crossing`; its free mode `any` is what rounded distances decide.
+    pub crossing: [usize; 3],
+    pub tie: Tie,
+}
+
+impl Default for Rules {
+    fn default() -> Rules {
+        Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::Held }
+    }
+}
+
+/// The orders of [`Rules::crossing`], in the values' order of the knob `crossing`.
+const CROSSINGS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+const CROSSING_MODES: &[mr_core::Mode] = &[
+    mr_core::Mode { value: 0.0, name: "xyz" },
+    mr_core::Mode { value: 1.0, name: "xzy" },
+    mr_core::Mode { value: 2.0, name: "yxz" },
+    mr_core::Mode { value: 3.0, name: "yzx" },
+    mr_core::Mode { value: 4.0, name: "zxy" },
+    mr_core::Mode { value: 5.0, name: "zyx" },
+];
+
+const TIE_MODES: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "held" }, mr_core::Mode { value: 1.0, name: "first" }];
+
 /// The rays asked of a ray query that exercise [`Contact`]: from points on faces, through edges
 /// and corners between cells, along faces. A region of what is asked of the query, not of the
 /// query itself (every query lies inside); a probe states the knobs making its rays so.
 pub const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: std::any::TypeId::of::<Value>, contains: |_| true };
 
-/// The walk references' case: [`Contact`], exercised by [`CONTACTS`].
-pub const CONTACT_CASE: mr_core::Case = mr_core::Case { knob: "contact", any: None, made: &[CONTACTS] };
+impl Rules {
+    /// The walk references' knobs, at their defaults [`Rules::default`].
+    pub fn knobs() -> Vec<mr_core::KnobDecl> {
+        let knob = |name, doc, modes| mr_core::KnobDecl { name, default: 0.0, doc, modes };
+        vec![
+            knob("contact", "how a ray meets faces, edges and corners: 0 touch, 1 step (Contact)", Contact::MODES),
+            knob("crossing", "the order faces met at once are crossed in: 0 xyz, 1 xzy, 2 yxz, 3 yzx, 4 zxy, 5 zyx", CROSSING_MODES),
+            knob("tie", "of cells touched at equal t: 0 held (half-open, the first listed), 1 the first by (x, y, z) of the closed cells (Tie)", TIE_MODES),
+        ]
+    }
 
-/// The knob of [`CONTACT_CASE`], at its default `touch`.
-pub fn contact_knob() -> mr_core::KnobDecl {
-    mr_core::KnobDecl { name: "contact", default: 0.0, doc: "how a ray meets faces, edges and corners: 0 touch, 1 step (Contact)", modes: Contact::MODES }
-}
+    /// What the knobs say.
+    pub fn of(k: &mr_core::Knobs) -> Rules {
+        let order = k.get("crossing").clamp(0.0, 5.0) as usize;
+        Rules { contact: Contact::of(k.get("contact")), crossing: CROSSINGS[order], tie: if k.get("tie") == 1.0 { Tie::First } else { Tie::Held } }
+    }
 
-/// [`nearest_cell`] in mode `contact`.
-pub fn nearest_cell_in<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, contact: Contact) -> Option<Hit<O>> {
-    match contact {
-        Contact::Touch => nearest_cell(cells, ray, tmax),
-        Contact::Step => stepped_cell(cells, ray, tmax),
+    /// The walk references' cases, exercised by [`CONTACTS`].
+    pub fn cases() -> mr_core::Cases {
+        let case = |knob, any, made| mr_core::Case { knob, any, made };
+        mr_core::Cases { decides: vec![case("contact", Some("any"), &[CONTACTS]), case("crossing", Some("any"), &[]), case("tie", Some("any"), &[])], keeps: vec![] }
+    }
+
+    /// For a technique whose walk steps ([`Contact::Step`]): crossing in the axes' order where
+    /// its distances round as the reference's (`exact`), in any where they do not (`rounded`:
+    /// WGSL's division is exact to a few rounding steps, so which of two faces met at once is
+    /// nearer is the device's rounding).
+    pub fn stepping(exact: &'static [&'static str], rounded: &'static [&'static str]) -> mr_core::Cases {
+        let keeps = |case, mode, apis| mr_core::Keeps { case, mode, apis };
+        mr_core::Cases { decides: vec![], keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", exact), keeps("crossing", "any", rounded)] }
     }
 }
 
-/// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), each cell
-/// tested on its own: the distances at which the ray enters and leaves each axis's slab of it.
-fn stepped_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+/// The references' walk, by `rules`: `ray` against the box of every cell of `cells`, the
+/// nearest kept (references list cells in (z, y, x) order). Slow by design and simple enough to
+/// trust.
+pub fn nearest_cell_in<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+    match rules.contact {
+        Contact::Touch => touched_cell(cells, ray, tmax, rules),
+        Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing),
+    }
+}
+
+/// The nearest of `cells` as closed boxes ([`Contact::Touch`]).
+fn touched_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+    let mut best: Option<Hit<O>> = None;
+    for &(cell, material) in cells {
+        let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
+        let mut miss = false;
+        for a in rules.crossing {
+            let (o, d, lo) = (ray.origin[a], ray.dir[a], cell[a] as f32);
+            if d == 0.0 {
+                miss |= o < lo || o > lo + 1.0 || (o == lo + 1.0 && rules.tie == Tie::Held);
+                continue;
+            }
+            let (ta, tb) = ((lo - o) / d, (lo + 1.0 - o) / d);
+            let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
+            if near > t0 {
+                (t0, axis) = (near, Some(a));
+            }
+            t1 = t1.min(far);
+        }
+        let later = |b: Hit<O>| b.t < t0 || (b.t == t0 && (rules.tie == Tie::Held || b.cell < cell));
+        if miss || t0 > t1 || best.is_some_and(later) {
+            continue;
+        }
+        best = Some(Hit::new(t0, cell, material, || face(axis, ray.dir)));
+    }
+    best
+}
+
+/// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), faces met
+/// at once crossed in the order `crossing`, each cell tested on its own: the distances at which
+/// the ray enters and leaves each axis's slab of it.
+fn stepped_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3]) -> Option<Hit<O>> {
     // The best so far, ordered by (t in, t out, axes entered at t in).
     let mut best: Option<(Hit<O>, f32, usize)> = None;
     'cells: for &(cell, material) in cells {
@@ -407,14 +481,15 @@ fn stepped_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> O
         if t_in > tmax || t_in > t_out {
             continue;
         }
-        let entering: Vec<usize> = (0..3).filter(|&a| entry[a] == Some(t_in)).collect();
+        // As places in the order of crossing.
+        let entering: Vec<usize> = (0..3).filter(|&k| entry[crossing[k]] == Some(t_in)).collect();
         if t_in == t_out && !entering.is_empty() {
-            let leaving = (0..3).filter(|&a| exit[a] == t_out).min().unwrap_or(3);
-            if entering.iter().any(|&a| a > leaving) {
+            let leaving = (0..3).find(|&k| exit[crossing[k]] == t_out).unwrap_or(3);
+            if entering.iter().any(|&k| k > leaving) {
                 continue;
             }
         }
-        let axis = entering.last().copied();
+        let axis = entering.last().map(|&k| crossing[k]);
         let t = axis.map_or(t_in, |a| entry[a].expect("entered"));
         let key = (t_in, t_out, entering.len());
         if best.as_ref().is_some_and(|(b, out, n)| (b.t, *out, *n) <= key) {
@@ -446,7 +521,7 @@ mod tests {
 
     fn cast(cells: &[[i32; 3]], origin: [f32; 3], dir: [f32; 3], contact: Contact) -> Option<([i32; 3], f32, [i8; 3])> {
         let cells: Vec<([i32; 3], u16)> = cells.iter().map(|&c| (c, 1)).collect();
-        nearest_cell_in::<Orientation>(&cells, &Ray { origin, dir }, 1000.0, contact).map(|h| (h.cell, h.t, h.orientation.0.map(|c| c as i8)))
+        nearest_cell_in::<Orientation>(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }).map(|h| (h.cell, h.t, h.orientation.0.map(|c| c as i8)))
     }
 
     /// A ray starting on the face x = 1 between cells (0, 0, 0) and (1, 0, 0), only the first
@@ -490,5 +565,38 @@ mod tests {
             assert_eq!(cast(&[[2, 0, 0]], o, d, contact), None);
             assert_eq!(cast(&[[2, 1, 0]], o, d, contact), Some(([2, 1, 0], 1.5, [-1, 0, 0])));
         }
+    }
+
+    /// The ray of [`a_ray_through_an_edge`], y crossed before x: only the side cell across y is
+    /// visited, and the diagonal is entered last across x; touching, the diagonal's normal is
+    /// y's.
+    #[test]
+    fn a_ray_through_an_edge_crossed_the_other_way() {
+        let ray = Ray { origin: [0.5, 0.5, 0.5], dir: [1.0, 1.0, 0.0] };
+        let cast = |cell, contact| {
+            let rules = Rules { contact, crossing: [1, 0, 2], ..Rules::default() };
+            nearest_cell_in::<Orientation>(&[(cell, 1)], &ray, 1000.0, rules)
+        };
+        assert_eq!(cast([1, 0, 0], Contact::Step), None);
+        assert_eq!(cast([0, 1, 0], Contact::Step), Some(axis_hit(0.5, [0, 1, 0], [0, -1, 0], 1)));
+        assert_eq!(cast([1, 1, 0], Contact::Step), Some(axis_hit(0.5, [1, 1, 0], [-1, 0, 0], 1)));
+        assert_eq!(cast([1, 1, 0], Contact::Touch), Some(axis_hit(0.5, [1, 1, 0], [0, -1, 0], 1)));
+    }
+
+    /// A ray down the plane x = 1 between the cells (0, 0, 1) and (1, 0, 0), from y = 3 at
+    /// z = 1 (the face the cells' z slabs share too): held, (1, 0, 1) alone would be met, so
+    /// neither of these; the first, both closed cells are met at t = 2 and the lower x wins,
+    /// wherever it stands in the list ((z, y, x) order lists it last).
+    #[test]
+    fn a_ray_in_the_plane_of_a_shared_face() {
+        let ray = Ray { origin: [1.0, 3.0, 1.0], dir: [0.0, -1.0, 0.0] };
+        let cast = |cells: &[([i32; 3], u16)], tie| nearest_cell_in::<Orientation>(cells, &ray, 1000.0, Rules { tie, ..Rules::default() });
+        let cells = [([1, 0, 0], 2), ([0, 0, 1], 1)];
+        assert_eq!(cast(&cells, Tie::Held), None);
+        assert_eq!(cast(&cells, Tie::First), Some(axis_hit(2.0, [0, 0, 1], [0, 1, 0], 1)));
+        // Of the two over the plane x = 1 at z in [1, 2), the one above the plane is held.
+        let pair = [([0, 0, 1], 1), ([1, 0, 1], 2)];
+        assert_eq!(cast(&pair, Tie::Held), Some(axis_hit(2.0, [1, 0, 1], [0, 1, 0], 2)));
+        assert_eq!(cast(&pair, Tie::First), Some(axis_hit(2.0, [0, 0, 1], [0, 1, 0], 1)));
     }
 }

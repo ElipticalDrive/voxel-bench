@@ -6,7 +6,7 @@
 //! Where its volume offers a cursor, the walk keeps it from one lookup to the next along the
 //! ray (each lookup resuming where the last left off); else its code holds none.
 use crate::edges::{
-    ray_query::{self, Hit, Orient, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery, Rules},
     voxel_volume,
 };
 use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -319,9 +319,8 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         // It visits exactly the cells of a walk stepping face by face, from outside the bounds
-        // too: measured on scalar; wgsl scores below that, differing mostly in t by a rounding
-        // step.
-        cases: mr_core::Cases { decides: vec![], keeps: vec![mr_core::Keeps { case: "contact", mode: "step", apis: &[] }] },
+        // too; in wgsl, of faces met at once, the one the device's division rounds nearer.
+        cases: Rules::stepping(&["scalar"], &["wgsl"]),
     }
 }
 
@@ -339,7 +338,7 @@ mod tests {
     fn cast(origin: [f32; 3], dir: [f32; 3]) -> Option<Hit<Orientation>> {
         let cells = CELLS.map(|c| (c, 1)).to_vec();
         let ray = Ray { origin, dir };
-        let want = nearest_cell_in::<Orientation>(&cells, &ray, 1000.0, Contact::Step);
+        let want = nearest_cell_in::<Orientation>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells });
         let got: Option<Hit<Orientation>> = Walk::<false, false>(volume.clone()).cast(&ray, 1000.0);
         let skipping: Option<Hit<Orientation>> = Walk::<true, false>(volume).cast(&ray, 1000.0);

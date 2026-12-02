@@ -5,13 +5,13 @@ mod known;
 use std::collections::BTreeMap;
 
 use crate::edges::{
-    ray_query::{self, Contact, Hit, Orient, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery, Rules},
     world_changes,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
-struct Cells(Vec<([i32; 3], u16)>, Contact);
+struct Cells(Vec<([i32; 3], u16)>, Rules);
 
 impl<O: Orient> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -19,8 +19,8 @@ impl<O: Orient> RayQuery<O> for Cells {
     }
 }
 
-/// The cells, keyed (z, y, x); the contact mode; whether its query's hits hold the orientation.
-struct Node(BTreeMap<[i32; 3], u16>, Contact, bool);
+/// The cells, keyed (z, y, x); how corner cases are decided; whether its query's hits hold the orientation.
+struct Node(BTreeMap<[i32; 3], u16>, Rules, bool);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -46,7 +46,7 @@ pub fn component() -> Component {
         doc: "Reference: the nearest box of the changed world's cells along the ray.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![ray_query::contact_knob()],
+        knobs: Rules::knobs(),
         functions: vec![
             FnDecl {
                 name: "update",
@@ -65,10 +65,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
         ],
-        new: |k| Box::new(Node(BTreeMap::new(), Contact::of(k.get("contact")), k.output_holds(0, ray_query::ORIENTATION))),
+        new: |k| Box::new(Node(BTreeMap::new(), Rules::of(k), k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,
-        cases: mr_core::Cases { decides: vec![ray_query::CONTACT_CASE], keeps: vec![] },
+        cases: Rules::cases(),
     }
 }

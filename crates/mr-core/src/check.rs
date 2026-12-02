@@ -191,7 +191,9 @@ impl Compared {
 
     /// Compares one frame's elements, `ours` against each of `theirs` (the answers a free
     /// corner case allows, the first the reference's default): an element equal to its
-    /// counterpart in one of them is equal, else measured against the first's. Gives the index
+    /// counterpart in one of them is equal, else measured against the nearest of them (no
+    /// difference but steps before any other, then the fewest steps; the first of equally near
+    /// ones). Gives the index
     /// of the first that differs, if any.
     pub fn add_any(&mut self, ours: &[u32], theirs: &[&[u32]]) -> Option<usize> {
         let (a, b) = (ours.chunks(self.words), theirs[0].chunks(self.words));
@@ -205,8 +207,9 @@ impl Compared {
             None => vec![Difference { kind: "unequal", steps: None }],
         };
         for (i, (x, y)) in a.zip(b).enumerate() {
-            let other = |t: &&[u32]| t.chunks(words).nth(i).is_some_and(|z| differ(x, z).is_empty());
-            let differences = if theirs[1..].iter().any(other) { vec![] } else { differ(x, y) };
+            let far = |d: &[Difference]| (d.iter().any(|d| d.steps.is_none()), d.iter().filter_map(|d| d.steps).max());
+            let others = theirs[1..].iter().filter_map(|t| t.chunks(words).nth(i)).map(|z| differ(x, z));
+            let differences = others.fold(differ(x, y), |near, d| if far(&d) < far(&near) { d } else { near });
             if differences.is_empty() {
                 equal += 1;
                 continue;

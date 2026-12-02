@@ -1,6 +1,6 @@
 //! The world's cells asked by the GPU's hardware ray queries: every non-empty cell is one box
 //! of an acceleration structure the device traverses; each box the ray reaches is met exactly
-//! (its entry, as a cell walk finds it), and the nearest is kept, of equally near ones the
+//! (its entry, as a cell walk finds it, to the device's rounding), and the nearest is kept, of equally near ones the
 //! first in (z, y, x) order. The cells are kept on the
 //! host, changed by each change, and given to the device as boxes (all of them after any
 //! change).
@@ -158,8 +158,11 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
-        // Measured: it meets cells as closed boxes (touch), but for some rays at contacts the
-        // hardware's box tests round otherwise.
-        cases: mr_core::Cases { decides: vec![], keeps: vec![mr_core::Keeps { case: "contact", mode: "touch", apis: &[] }] },
+        // It meets cells as closed boxes by distances the device's division rounds, so a cell
+        // only touched is hit or not, and of faces met at once any is crossed first.
+        cases: mr_core::Cases {
+            decides: vec![],
+            keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", apis: &[] }).to_vec(),
+        },
     }
 }
