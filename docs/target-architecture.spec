@@ -668,6 +668,7 @@ Q16a o:11-30 never some x, g: Graph | "x is a check" and reaches_into(x, g)
 Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
 Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
 Q17b o:12-01 must "a pipeline with post-processing is checked against a reference graph stating the same post-processing in reference components, named by the user for that pipeline; the default reference stays the plain one, and a pipeline differing from it everywhere scores low, as measured"
+Q17c o:12-02 must "the pipeline check sets the reference renderer to the corner-case policy the pipeline's techniques state [Q15b]: for each case on whose mode the pipeline's nodes stating one agree, every knob of that case the reference graph's nodes declare is set to that mode; where they disagree the reference's default stays and the result says so; the result names the modes set; only declared facts are read, by the case's name [Q16]"
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
                 and guaranteed_correct(ReferenceRenderer) and "trusted through tests on small worlds with known answers"

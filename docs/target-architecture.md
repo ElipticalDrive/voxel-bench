@@ -649,6 +649,12 @@ is checked at compile time.
   post-processing in reference components, named by the user for that pipeline. The default
   reference stays the plain one; a pipeline that differs from it everywhere scores low, as
   measured (owner, 2026-12-01).
+- The check sets the reference renderer to the corner-case policy the pipeline's techniques
+  state: for each case on whose mode the pipeline's nodes that state one agree, every knob
+  of that case the reference graph's nodes declare is set to that mode. Where they disagree
+  the reference's default stays, and the result says so; the result names the modes set.
+  Only declared facts are read, by the case's name: the check still reaches into neither
+  graph (proposal accepted by the owner, 2026-12-02).
 - The same inputs for both are the pipeline's input nodes: the check feeds the pipeline and
   the reference renderer through them and never reaches into the graph. The check can be
   turned off, since running the slow reference renderer slows a switch of pipelines (owner,
