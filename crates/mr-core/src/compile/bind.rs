@@ -235,9 +235,6 @@ pub(super) fn outputs(m: &Making, graph: &Graph, errors: &mut Vec<Invalid>) -> V
         }
         let ty = crate::input::type_name(m.lib, port);
         errors.push(invalid(e, format!("mismatched types: output `{name}` carries {ty}, which has no stored form")));
-        for engine in m.exec[n].iter().map(|&x| &m.engines[x]).filter(|e| !e.facts.native) {
-            errors.push(invalid(e, format!("output `{name}` is in {} and {ty} has no stored form to bring it back", engine.on())));
-        }
     }
     outputs
 }

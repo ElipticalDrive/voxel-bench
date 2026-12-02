@@ -275,6 +275,12 @@ fn lib() -> Library {
             ("count", || set_node(true, |_| Box::new(Count))),
             ("sum", sum),
             ("source", || component(false, Port::of::<u32>("out"))),
+            ("text_source", || {
+                let mut c = component(false, Port::of::<u32>("out"));
+                c.functions[0].apis = vec!["text"];
+                c.code = vec![("text", "")];
+                c
+            }),
             ("double", || component(true, Port::of::<u32>("out"))),
             ("other", || component(false, Port::of::<f32>("out"))),
         ],
@@ -419,6 +425,9 @@ fn invalid_graphs_say_why_where() {
         r[0].starts_with("a.out: mismatched types: output `shown` carries u32, which has no stored form"),
         "{r:?}"
     );
+    // So too where the API holds words: one reason for one fault.
+    let r = reasons("kernel k = dev\nnode a = text_source in k\noutput shown = a.out\n");
+    assert_eq!(r, ["a.out: mismatched types: output `shown` carries u32, which has no stored form"]);
 }
 
 #[test]
