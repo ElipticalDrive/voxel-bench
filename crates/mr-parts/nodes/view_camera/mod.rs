@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "A camera for a view.",
         inputs: vec![EdgeOf::of::<camera_data::View>()],
         outputs: vec![EdgeOf::of::<camera::Value>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type, or a technique compared with one.",

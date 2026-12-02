@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "A ray query asked at the samples of a view.",
         inputs: vec![EdgeOf::of::<ray_query::Value>(), EdgeOf::of::<camera_data::View>()],
         outputs: vec![EdgeOf::of::<field::Value<ray_query::Hit>>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A probe turning an open value into stored values for the checks.",

@@ -19,7 +19,8 @@
 //! `total` (a list's sum) has a form of its own, with a field no other type has and a value
 //! meaning nothing to the checks; the check picks its references by the values its nodes
 //! state, refuses a value the form does not allow and a component of no declared type, and a
-//! kind added to that type alone touches no other type or node.
+//! kind added to that type alone touches no other type or node. A source is checked by the
+//! references of the node types its own type declares, by their edge types.
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -27,7 +28,7 @@ use mr_core::check::{Sampling, Score, Stated, adopt, check, policy, reference_of
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
     Access, ApiType, Case, Cases, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Read, Region,
-    Stored, Value, Write, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
+    Stored, Value, Write, CheckedBy, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
 };
 
 static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
@@ -136,7 +137,7 @@ const TOTAL_FORM: &[MetaField] = &[
 ];
 
 fn total_type() -> NodeType {
-    NodeType { doc: "planted: a list's sum", inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![EdgeOf::of::<Total>()], form: TOTAL_FORM }
+    NodeType { doc: "planted: a list's sum", inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![EdgeOf::of::<Total>()], checked_by: vec![], form: TOTAL_FORM }
 }
 
 struct Sum(u32);
@@ -192,7 +193,7 @@ const FORM: &[MetaField] = &[MetaField {
 
 /// A planted node type of the form [`FORM`].
 fn planted_type(inputs: Vec<EdgeOf>, outputs: Vec<EdgeOf>) -> NodeType {
-    NodeType { doc: "planted", inputs, outputs, form: FORM }
+    NodeType { doc: "planted", inputs, outputs, checked_by: vec![], form: FORM }
 }
 
 const ONE: Write = Write::Output { port: 0, how: Out::One };
@@ -631,6 +632,58 @@ fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
         let s = check(&lib, name, &SAMPLING);
         assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e.starts_with(&format!("component `{name}`"))), "{name}: {s:?}");
     }
+}
+
+/// The planted source's type, checked by nodes taking `T` and giving `G`.
+fn values_checked_by<T: 'static, G: 'static>() -> NodeType {
+    let checked_by = vec![CheckedBy { inputs: vec![EdgeOf::of::<T>()], outputs: vec![EdgeOf::of::<G>()] }];
+    NodeType { checked_by, ..planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]) }
+}
+
+/// A type with inputs declaring checks.
+fn land_checked() -> NodeType {
+    NodeType { checked_by: values_checked_by::<Vec<u32>, Near>().checked_by, ..planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Near>()]) }
+}
+
+#[test]
+fn a_source_is_checked_by_what_its_type_declares() {
+    let with = |name: &str, of: fn() -> NodeType| {
+        let mut lib = library();
+        lib.types.iter_mut().find(|(n, _)| *n == name).unwrap().1 = of;
+        lib.components.push(("source", || Component { meta: TECHNIQUE, ..values() }));
+        lib
+    };
+    let found = |lib: &mr_core::Library| mr_core::check::references_of(lib, &lib.component("source").unwrap());
+    let refusal = |lib: &mr_core::Library, why: &str| {
+        assert_eq!(mr_core::meta::refused(lib), vec![why.to_string()]);
+        assert!(found(lib).is_empty());
+        let s = check(lib, "source", &SAMPLING);
+        assert!(s.len() == 1 && s[0].outcome.as_ref().err() == Some(&format!("component `source`: {why}")), "{s:?}");
+    };
+    // Found by the declared edge types alone, whatever the kind its measure tells.
+    let lib = with("planted_values", values_checked_by::<Vec<u32>, Near>);
+    assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
+    assert_eq!(found(&lib), vec!["land_ref"]);
+    let lib = with("planted_values", values_checked_by::<Vec<u32>, Vec<u32>>);
+    assert_eq!(found(&lib), vec!["pick_ref", "pick_ref_empty"]);
+    // None declared: no reference of its type, as any other part.
+    let lib = with("planted_values", || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]));
+    assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
+    let s = check(&lib, "source", &SAMPLING);
+    assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e == "no reference of its type"), "{s:?}");
+    // Declared, and no reference of the library; declared, and not taking the source's outputs.
+    let (list, text, near) = (std::any::type_name::<Vec<u32>>(), std::any::type_name::<String>(), std::any::type_name::<Near>());
+    refusal(
+        &with("planted_values", values_checked_by::<Vec<u32>, String>),
+        &format!("node type `planted_values` declares it is checked by nodes taking {list} and giving {text}: the library has no reference taking and giving that"),
+    );
+    refusal(
+        &with("planted_values", values_checked_by::<Near, Vec<u32>>),
+        &format!("node type `planted_values` declares it is checked by nodes taking {near} and giving {list}, but its nodes give {list}: what checks them takes exactly that"),
+    );
+    // A type that is no source's declares none.
+    let refused = mr_core::meta::refused(&with("planted_land", land_checked));
+    assert_eq!(refused, vec![format!("node type `planted_land` declares it is checked by nodes taking {list} and giving {near}, but it takes {list}: only a source's type declares that")]);
 }
 
 /// A kind added to one type: a new value of its form, and a node stating it; nothing else

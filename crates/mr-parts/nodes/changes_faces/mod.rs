@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "The faces of a world kept up to date by its changes.",
         inputs: vec![EdgeOf::of::<world_changes::Value>()],
         outputs: vec![EdgeOf::of::<faces::Value>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type, or a technique compared with one.",

@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "Probes world changes for breaches of their contract: the reference of world-change sources.",
         inputs: vec![EdgeOf::of::<world_changes::Value>()],
         outputs: vec![EdgeOf::of::<contract::Value>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type.",

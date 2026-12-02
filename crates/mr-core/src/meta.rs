@@ -4,7 +4,7 @@
 //! a field by name: a type's form says what each value means.
 use std::any::TypeId;
 
-use crate::{Component, Library, Meaning, NodeType};
+use crate::{Component, EdgeOf, Library, Meaning, NodeType};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -13,15 +13,15 @@ fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
     t
 }
 
-/// Whether `c`'s ports take and give exactly what `t` declares (port names and order aside).
-pub(crate) fn fits_ports(t: &NodeType, c: &Component) -> bool {
-    sorted(t.inputs.iter().map(|e| e.ty)) == sorted(c.inputs.iter().map(|p| p.ty)) && sorted(t.outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.ty))
+/// Whether `c`'s ports take and give exactly what is declared (port names and order aside).
+fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
+    sorted(inputs.iter().map(|e| e.ty)) == sorted(c.inputs.iter().map(|p| p.ty)) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.ty))
 }
 
 /// The node type of `c`, found from its ports: the declared type of the library taking and
 /// giving what it does.
 pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)> {
-    lib.types.iter().map(|(n, f)| (*n, f())).find(|(_, t)| fits_ports(t, c))
+    lib.types.iter().map(|(n, f)| (*n, f())).find(|(_, t)| fits(&t.inputs, &t.outputs, c))
 }
 
 /// The meaning `meta` carries under `t`'s form, or why it does not fit the form: every field of
@@ -72,15 +72,43 @@ pub fn meanings(lib: &Library) -> Vec<(&'static str, Component, Option<Meaning>)
         .iter()
         .map(|(n, f)| {
             let c = f();
-            let m = types.iter().find(|(_, t)| fits_ports(t, &c)).and_then(|(_, t)| fit(t, c.meta).ok().flatten());
+            let m = types.iter().find(|(_, t)| fits(&t.inputs, &t.outputs, &c)).and_then(|(_, t)| fit(t, c.meta).ok().flatten());
             (*n, c, m)
         })
         .collect()
 }
 
+/// What checks the contract of a source's type `t` (named `name`): the references of the node
+/// types it declares ([`NodeType::checked_by`]), in the library's order, and what is wrong with
+/// each declaration that gives none.
+pub(crate) fn checks(lib: &Library, name: &str, t: &NodeType) -> (Vec<&'static str>, Vec<String>) {
+    if t.checked_by.is_empty() {
+        return (vec![], vec![]);
+    }
+    let mut wrong = vec![];
+    let mut of = vec![];
+    let parts = meanings(lib);
+    let references: Vec<_> = parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Reference)).collect();
+    for d in &t.checked_by {
+        let said = format!("node type `{name}` declares it is checked by nodes taking {} and giving {}", types(&d.inputs), types(&d.outputs));
+        if !t.inputs.is_empty() {
+            wrong.push(format!("{said}, but it takes {}: only a source's type declares that", types(&t.inputs)));
+        } else if sorted(d.inputs.iter().map(|e| e.ty)) != sorted(t.outputs.iter().map(|e| e.ty)) {
+            wrong.push(format!("{said}, but its nodes give {}: what checks them takes exactly that", types(&t.outputs)));
+        } else if !references.iter().any(|(_, r, _)| fits(&d.inputs, &d.outputs, r)) {
+            wrong.push(format!("{said}: the library has no reference taking and giving that"));
+        } else {
+            of.push(d);
+        }
+    }
+    let found = references.iter().filter(|(_, r, _)| of.iter().any(|d| fits(&d.inputs, &d.outputs, r))).map(|(n, _, _)| *n).collect();
+    (found, wrong)
+}
+
 /// What the library refuses, each in plain words: a component whose ports match no declared
 /// node type, one whose metadata does not fit its type's form, two node types declaring the
-/// same edge types (a type is declared in one place).
+/// same edge types (a type is declared in one place), a declared check of a source's type that
+/// is none ([`checks`]).
 pub fn refused(lib: &Library) -> Vec<String> {
     let types: Vec<(&'static str, NodeType)> = lib.types.iter().map(|(n, f)| (*n, f())).collect();
     let mut out = vec![];
@@ -88,17 +116,27 @@ pub fn refused(lib: &Library) -> Vec<String> {
         for (b, u) in &types[i + 1..] {
             let same = sorted(t.inputs.iter().map(|e| e.ty)) == sorted(u.inputs.iter().map(|e| e.ty)) && sorted(t.outputs.iter().map(|e| e.ty)) == sorted(u.outputs.iter().map(|e| e.ty));
             if same {
-                out.push(format!("node types `{a}` and `{b}` both declare what nodes taking {} and giving {} are: a node type is declared in one place", names(t.inputs.iter().map(|e| e.ty_name)), names(t.outputs.iter().map(|e| e.ty_name))));
+                out.push(format!("node types `{a}` and `{b}` both declare what nodes taking {} and giving {} are: a node type is declared in one place", self::types(&t.inputs), self::types(&t.outputs)));
             }
         }
     }
-    out.extend(lib.components.iter().filter_map(|(name, f)| refusal(lib, name, &f())));
+    out.extend(types.iter().flat_map(|(n, t)| checks(lib, n, t).1));
+    out.extend(lib.components.iter().filter_map(|(name, f)| misfit(lib, name, &f())));
     out
 }
 
 /// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
-/// type, or its metadata does not fit its type's form.
+/// type, its metadata does not fit its type's form, or its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
+    misfit(lib, name, c).or_else(|| {
+        let (t, ty) = type_of(lib, c)?;
+        let why = checks(lib, t, &ty).1.into_iter().next()?;
+        Some(format!("component `{name}`: {why}"))
+    })
+}
+
+/// Why component `name` (`c`) does not fit the library's node types, if it does not.
+fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
     match type_of(lib, c) {
         None => Some(format!(
             "component `{name}` takes {} and gives {}: no node type of the library declares nodes taking and giving that",
@@ -113,4 +151,8 @@ fn names<'a>(t: impl Iterator<Item = &'a str>) -> String {
     let mut t: Vec<&str> = t.collect();
     t.sort();
     if t.is_empty() { "nothing".into() } else { t.join(", ") }
+}
+
+fn types(ends: &[EdgeOf]) -> String {
+    names(ends.iter().map(|e| e.ty_name))
 }

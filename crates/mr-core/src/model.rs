@@ -949,8 +949,8 @@ pub enum Meaning {
     /// A reference of its type: written for clarity, trusted through its known answers
     /// ([`Component::known`]) before anything is scored against it; it may also stand in for
     /// its outputs' types as an input of another check. A source (no inputs) has nothing to be
-    /// compared with: its type's references are the references taking its outputs as their
-    /// inputs, which only probe that a value keeps its edge type's contract (the contract's
+    /// compared with: its type's references are those of the node types its type declares
+    /// ([`NodeType::checked_by`]), taking its outputs, which only probe that a value keeps its edge type's contract (the contract's
     /// test lives with the edge type), each element of their output zero words where kept,
     /// else a breach in its type's measure.
     Reference,
@@ -1014,8 +1014,21 @@ pub struct NodeType {
     pub inputs: Vec<EdgeOf>,
     /// The edge types its nodes give.
     pub outputs: Vec<EdgeOf>,
+    /// On a source's type (no inputs): the node types whose references check that its outputs
+    /// keep their contract; empty where none does, and on every other type.
+    pub checked_by: Vec<CheckedBy>,
     /// The form of the metadata every node of the type states.
     pub form: &'static [MetaField],
+}
+
+/// A node type whose references check the contract of a source, named by what a node type is:
+/// the edge types it takes (the source's outputs) and gives.
+#[derive(Clone, Debug)]
+pub struct CheckedBy {
+    /// The edge types it takes, in no order of ports.
+    pub inputs: Vec<EdgeOf>,
+    /// The edge types it gives.
+    pub outputs: Vec<EdgeOf>,
 }
 
 /// Gives a node type's declaration.

@@ -465,6 +465,37 @@ fn breaking() -> Component {
     planted
 }
 
+/// The references a source's type declares check it are exactly those taking its outputs whose
+/// every output is of breaches (a kept value, zero words, told from another as a breach only).
+#[test]
+fn the_declared_checks_of_every_source_are_the_contracts_of_its_outputs() {
+    let lib = mr_parts::library();
+    assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
+    let types = |ports: &[Port]| {
+        let mut t: Vec<_> = ports.iter().map(|p| p.ty).collect();
+        t.sort();
+        t
+    };
+    let breaches = |p: &Port| {
+        p.stored.as_ref().is_some_and(|s| s.measure.is_some_and(|m| {
+            let d = m(&vec![0; s.words], &vec![1; s.words]);
+            !d.is_empty() && d.iter().all(|d| d.kind == "breach")
+        }))
+    };
+    let mut found = 0;
+    for (name, c) in lib.components.iter().map(|(n, c)| (n, c())).filter(|(_, c)| c.inputs.is_empty()) {
+        let mut contracts = references(&lib);
+        contracts.retain(|r| {
+            let r = lib.component(r).unwrap();
+            types(&r.inputs) == types(&c.outputs) && !r.outputs.is_empty() && r.outputs.iter().all(breaches)
+        });
+        println!("{name}: {contracts:?}");
+        assert_eq!(mr_core::check::references_of(&lib, &c), contracts, "{name}");
+        found += contracts.len();
+    }
+    assert!(found > 0, "no source with a contract in the library");
+}
+
 /// A planted contract breach of a source is caught: for every contract of the library, a
 /// source giving the inputs of its first known answer that expects a breach (on that case's
 /// screen) scores below 100 % against it, counted as breaches.

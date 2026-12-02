@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "One ray query of two.",
         inputs: vec![EdgeOf::of::<ray_query::Value>(), EdgeOf::of::<ray_query::Value>()],
         outputs: vec![EdgeOf::of::<ray_query::Value>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type, or a technique compared with one.",

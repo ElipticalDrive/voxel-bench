@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "A heightfield seen through a camera: the hit of each sample of a view.",
         inputs: vec![EdgeOf::of::<camera::Value>(), EdgeOf::of::<heightfield::Value>(), EdgeOf::of::<camera_data::View>()],
         outputs: vec![EdgeOf::of::<field::Value<ray_query::Hit>>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type, or a technique compared with one.",

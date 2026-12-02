@@ -56,24 +56,9 @@ impl Default for Sampling {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Breach(pub u32);
 
-/// The kind of difference of two [`Breach`] elements.
-pub(crate) const BREACH: &str = "breach";
-
-/// Whether every output of `r` gives breaches of a contract: stored elements whose measure
-/// tells a kept value (zero words) from another only as a [`BREACH`].
-fn gives_breaches(r: &Component) -> bool {
-    let breaches = |p: &crate::Port| {
-        p.stored.as_ref().is_some_and(|s| s.measure.is_some_and(|m| {
-            let d = m(&vec![0; s.words], &vec![1; s.words]);
-            !d.is_empty() && d.iter().all(|d| d.kind == BREACH)
-        }))
-    };
-    !r.outputs.is_empty() && r.outputs.iter().all(breaches)
-}
-
 impl Breach {
     fn differ(a: &Breach, b: &Breach) -> Vec<Difference> {
-        if a == b { vec![] } else { vec![Difference { kind: BREACH, steps: None }] }
+        if a == b { vec![] } else { vec![Difference { kind: "breach", steps: None }] }
     }
 }
 
@@ -393,16 +378,15 @@ pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
 
 /// The references of `c`'s type in the library's order (a type may have several, for subtypes
 /// and policies): the components whose metadata carries [`Meaning::Reference`]. A source (no
-/// inputs) has nothing to be compared with: its type's references are the references taking
-/// its outputs as their inputs and giving only breaches of their contract ([`Breach`]); it is
-/// never compared with another's output.
+/// inputs) has nothing to be compared with: its type's references are those of the node types
+/// its type declares ([`crate::NodeType::checked_by`]); it is never compared with another's
+/// output.
 pub fn references_of(lib: &Library, c: &Component) -> Vec<&'static str> {
-    let parts = crate::meta::meanings(lib);
-    let references = || parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Reference));
     if c.inputs.is_empty() {
-        return references().filter(|(_, r, _)| sorted(&r.inputs) == sorted(&c.outputs) && gives_breaches(r)).map(|(n, _, _)| *n).collect();
+        return crate::meta::type_of(lib, c).map_or(vec![], |(n, t)| crate::meta::checks(lib, n, &t).0);
     }
-    references().filter(|(_, r, _)| kind(r) == kind(c)).map(|(n, _, _)| *n).collect()
+    let parts = crate::meta::meanings(lib);
+    parts.iter().filter(|(_, r, m)| *m == Some(Meaning::Reference) && kind(r) == kind(c)).map(|(n, _, _)| *n).collect()
 }
 
 /// The reference `c` is checked against wherever it runs on every API alike: the one

@@ -610,7 +610,13 @@ is checked at compile time.
   for level cameras); generators sample inside it and the score names the region. A knob may
   declare its distinct modes, and the check tries each (owner, 2026-11-30).
 - A source has nothing to be compared with: its reference only probes that its output keeps
-  its type's contract (owner, 2026-11-30).
+  its type's contract (owner, 2026-11-30). The source's node type declares what checks its
+  contract (owner, 2026-12-02).
+  - **◇** It declares them as node types, by the edge types they take (the source's outputs)
+    and give, never by a component's name; the references of those types check it. A
+    declared node type that takes something else, or of which the library has no reference,
+    is refused with a plain message naming the source's type and the edge types. One
+    declaring none has no reference, as any other node type without one.
 - A casting algorithm determines its own corner-case policy (a ray starting on a face shared
   by two cells, a graze, a tie), and that policy dictates how it handles such situations. The
   reference emulates the policy of the technique it checks, so future techniques with other

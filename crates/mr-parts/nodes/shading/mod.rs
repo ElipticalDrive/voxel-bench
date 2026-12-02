@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "Shades a view's hits with materials and lights.",
         inputs: vec![EdgeOf::of::<materials::Value>(), EdgeOf::of::<field::Value<ray_query::Hit>>(), EdgeOf::of::<camera_data::View>(), EdgeOf::of::<lights::Lights>()],
         outputs: vec![EdgeOf::of::<field::Value<[f32; 3]>>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type, or a technique compared with one.",

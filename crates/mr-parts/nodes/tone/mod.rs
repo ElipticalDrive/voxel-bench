@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "Maps a view's colours to shown ones.",
         inputs: vec![EdgeOf::of::<field::Value<[f32; 3]>>(), EdgeOf::of::<camera_data::View>()],
         outputs: vec![EdgeOf::of::<field::Value<[f32; 3]>>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type, or a technique compared with one.",

@@ -7,6 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "A world kept up to date by its changes, as a heightfield and a volume.",
         inputs: vec![EdgeOf::of::<world_changes::Value>()],
         outputs: vec![EdgeOf::of::<heightfield::Value>(), EdgeOf::of::<voxel_volume::Value>()],
+        checked_by: vec![],
         form: &[MetaField {
             name: "is",
             doc: "A reference of the type, or a technique compared with one.",

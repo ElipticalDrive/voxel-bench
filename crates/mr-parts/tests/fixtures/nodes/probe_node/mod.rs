@@ -8,6 +8,7 @@ pub fn node_type() -> NodeType {
         doc: "Gives the probe value.",
         inputs: vec![],
         outputs: vec![EdgeOf::of::<ProbeValue>()],
+        checked_by: vec![],
         form: &[
             MetaField { name: "is", doc: "What it is: none of its values means anything to the checks.", values: &[MetaValue { name: "fixture", meaning: None }] },
             MetaField {
