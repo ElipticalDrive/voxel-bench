@@ -56,7 +56,7 @@ use std::{
 use crate::{
     Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Port, Read, Stored,
     compile::{EdgeShown, Invalid},
-    graph::{EdgeSpec, End, GateSpec, Graph, NodeSpec},
+    graph::{EdgeSpec, End, GateSpec, Graph, NodeSpec, Through},
     model::{Out, Write},
     wire,
 };
@@ -287,7 +287,8 @@ impl Gate {
     }
 }
 
-/// A graph with each gate stood on its edge as a node, and how to say what became of it.
+/// A graph with each gate stood on its edge as a node ([`Graph::gated`] says which), and how to
+/// say what became of it.
 pub(crate) struct Expanded {
     pub(crate) graph: Graph,
     pub(crate) gates: Vec<Gate>,
@@ -297,15 +298,11 @@ pub(crate) struct Expanded {
     edges: Vec<Gated>,
 }
 
-/// A gated edge: its index in the graph given, as written, the edges it became, its gates as shown, whether it was forced
-/// asynchronous.
+/// A gated edge: its index in the graph given, as written, its gates as shown, whether it was
+/// forced asynchronous.
 struct Gated {
     of: usize,
     shown: String,
-    pieces: Vec<String>,
-    /// Its source, and each gate's end handing it on.
-    source: String,
-    ends: Vec<String>,
     gates: Vec<String>,
     forced: Option<Result<(), String>>,
 }
@@ -394,7 +391,6 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         // Each gate a node; the value passes them in turn within the frame, then the edge's
         // own timing takes it to its input.
         let mut from = e.from.clone();
-        let (mut pieces, mut ends) = (vec![], vec![]);
         for (i, setting) in settings.iter().enumerate() {
             let mut node = format!("gate {} of {shown}", i + 1);
             // Of another edge between the same ports: told apart.
@@ -421,11 +417,12 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 setting: *setting,
                 open: how == Some(Out::Callable),
             });
+            let through = Through { edge: shown.clone(), source: e.from.clone(), gate: i + 1 };
+            out.graph.gated.push((node.clone(), through));
             let to = End {
                 node,
                 port: port.name.into(),
             };
-            pieces.push(format!("{from} -> {to}"));
             out.graph.edges.push(EdgeSpec {
                 from: from.clone(),
                 to: to.clone(),
@@ -437,19 +434,14 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 gates: vec![],
                 observe: None,
             });
-            ends.push(to.to_string());
             from = to;
         }
         last.from = from;
-        pieces.push(format!("{} -> {}", last.from, last.to));
         out.last.push(out.graph.edges.len());
         out.graph.edges.push(last);
         out.edges.push(Gated {
             of,
             shown,
-            pieces,
-            source: e.from.to_string(),
-            ends,
             gates: settings.iter().map(Setting::to_string).collect(),
             forced,
         });
@@ -462,21 +454,6 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
 }
 
 impl Expanded {
-    /// Problems found on the edges a gated edge became, said of that edge: its source, not the
-    /// gate's node handing its value on.
-    pub(crate) fn rename(&self, errors: &mut [Invalid]) {
-        for e in errors {
-            for g in &self.edges {
-                for (i, end) in g.ends.iter().enumerate() {
-                    e.reason = e.reason.replace(end, &format!("{} (through gate {})", g.source, i + 1));
-                }
-            }
-            if let Some(g) = self.edges.iter().find(|g| g.pieces.contains(&e.at)) {
-                e.at = g.shown.clone();
-            }
-        }
-    }
-
     /// The report of the edges of the graph given, from that of the edges they became (`shown`,
     /// by index): a gated edge as one, how its last part came out (its own timing), with its
     /// gates.
@@ -484,7 +461,6 @@ impl Expanded {
         let mut edges: Vec<EdgeShown> = self.last.iter().map(|&k| shown[k].take().expect("in one part")).collect();
         for g in &self.edges {
             let e = &mut edges[g.of];
-            e.edge = g.shown.clone();
             e.gates = g.gates.clone();
             e.forced = g.forced.clone();
         }

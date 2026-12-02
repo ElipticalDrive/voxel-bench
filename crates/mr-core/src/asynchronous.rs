@@ -992,12 +992,12 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         if let Some(name) = &e.observe
             && (graph.outputs.iter().any(|(n, _)| n == name) || graph.edges[..k].iter().any(|d| d.observe.as_ref() == Some(name)))
         {
-            errors.push(invalid(format!("{} -> {}", e.from, e.to), format!("observed as `{name}`, a name another output has")));
+            errors.push(invalid(graph.edge_said(e), format!("observed as `{name}`, a name another output has")));
         }
     }
     let mut taken: Vec<Crossing> = vec![];
     for (i, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.asynchronous) {
-        let shown = format!("{} -> {}", e.from, e.to);
+        let shown = graph.edge_said(e);
         let (Some(f), Some(t)) = (at(&e.from), at(&e.to)) else {
             for end in [&e.from, &e.to] {
                 if at(end).is_none() {
@@ -1038,7 +1038,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let refused = if out.ty != inp.ty {
             Some(format!(
                 "mismatched types: {} carries {}, {} takes {}",
-                e.from, crate::input::type_name(lib, out), e.to, crate::input::type_name(lib, inp)
+                graph.end_said(&e.from), crate::input::type_name(lib, out), e.to, crate::input::type_name(lib, inp)
             ))
         } else if !inp.asynchronous {
             Some(format!(
@@ -1046,7 +1046,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 e.to
             ))
         } else {
-            crate::compile::carried_late(lib, out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", e.from))
+            crate::compile::carried_late(lib, out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", graph.end_said(&e.from)))
         };
         match (refused, waiting(e)) {
             (Some(reason), _) | (None, Err(reason)) => errors.push(invalid(shown, reason)),
@@ -1075,7 +1075,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             let e = &graph.edges[t.0];
             match closure_of(lib, graph, &component, &at, gates, &arrives, &e.from) {
                 Ok(c) => t.6 = Some(c),
-                Err(reason) => errors.push(invalid(format!("{} -> {}", e.from, e.to), reason)),
+                Err(reason) => errors.push(invalid(graph.edge_said(e), reason)),
             }
         }
     }
@@ -1143,6 +1143,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         outputs: graph.outputs.clone(),
         without: graph.without.clone(),
         held: graph.held.clone(),
+        gated: graph.gated.clone(),
         ..Graph::default()
     };
     let mut frame_arrivals = vec![];
@@ -1169,6 +1170,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 kernels: graph.kernels.clone(),
                 without: graph.without.clone(),
                 held: graph.held.clone(),
+                gated: graph.gated.clone(),
                 ..Graph::default()
             },
             edges: vec![],
@@ -1266,7 +1268,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         parts[k].graph.edges.push(e.clone());
         parts[k].edges.push(i);
         let Some(name) = &e.observe else { continue };
-        let shown = format!("{} -> {}", e.from, e.to);
+        let shown = graph.edge_said(e);
         let source = at(&e.from).and_then(|n| component(&graph.nodes[n]));
         let Some((c, o)) = source.and_then(|c| Some((c.clone(), c.outputs.iter().position(|p| p.name == e.from.port)?))) else {
             continue;

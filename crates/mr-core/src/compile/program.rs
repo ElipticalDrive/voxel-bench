@@ -99,17 +99,12 @@ impl Program {
             let featured = crate::parts::apply(&featured, lib)?;
             let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
             let gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
-            let said = |mut errors: Vec<Invalid>| {
-                gated.rename(&mut errors);
-                errors
-            };
             // Compiled anew, the program goes on with the running one's producers' lines.
             let lines = old.as_ref().map_or_else(Default::default, |o| asynchronous::lines(&o.producers, o.gives.as_ref().map(|g| &g.0)));
-            let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines).map_err(said)?;
+            let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines)?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
             let mut program =
-                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)
-                    .map_err(said)?;
+                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)?;
             let gives = split.gives.take();
             let in_frame = std::mem::take(&mut split.edges);
             let old_gives = match old {
@@ -119,13 +114,13 @@ impl Program {
                     // frame runs, and the queues no observation needs any more removed.
                     let map = program.mapping(old).map_err(|e| vec![invalid("the program", e)])?;
                     split.install();
-                    split.remake(&mut old.producers).map_err(said)?;
+                    split.remake(&mut old.producers)?;
                     program.take_over(old, &map);
                     split.prune();
                     program.gives.take()
                 }
                 None => {
-                    program.producers = split.start(lib, options, &gated.gates, inputs).map_err(said)?;
+                    program.producers = split.start(lib, options, &gated.gates, inputs)?;
                     None
                 }
             };

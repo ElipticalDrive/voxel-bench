@@ -28,7 +28,7 @@ pub(super) struct Edges {
 pub(super) fn bind_edges(m: &mut Making, graph: &Graph, arrivals: &[Arrival], errors: &mut Vec<Invalid>) -> Edges {
     let mut edges = Edges::default();
     for edge in &graph.edges {
-        let end = bind_edge(m, edge, arrivals, &mut edges, errors);
+        let end = bind_edge(m, graph, edge, arrivals, &mut edges, errors);
         edges.ends.push(end);
     }
     edges.late.done = vec![false; edges.late.open.len()];
@@ -54,12 +54,13 @@ pub(super) fn bind_edges(m: &mut Making, graph: &Graph, arrivals: &[Arrival], er
 /// Binds `edge`; returns the input it binds (node, input), if it does.
 fn bind_edge(
     m: &mut Making,
+    graph: &Graph,
     edge: &EdgeSpec,
     arrivals: &[Arrival],
     edges: &mut Edges,
     errors: &mut Vec<Invalid>,
 ) -> Option<(usize, usize)> {
-    let at = format!("{} -> {}", edge.from, edge.to);
+    let at = graph.edge_said(edge);
     let declared = edge.declared_knobs();
     for (name, _) in &edge.knobs {
         if !declared.iter().any(|k| k.name == name) {
@@ -82,7 +83,7 @@ fn bind_edge(
     let slot = m.nodes[from.0].slots[from.1];
     if out.ty != inp.ty {
         let (carries, takes) = (crate::input::type_name(m.lib, out), crate::input::type_name(m.lib, inp));
-        errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}", edge.from, edge.to)));
+        errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}", graph.end_said(&edge.from), edge.to)));
         return None;
     }
     if edge.iterated {
@@ -90,7 +91,7 @@ fn bind_edge(
             errors.push(invalid(&at, format!("{} already has an iterated edge", edge.to)));
             return None;
         }
-        edges.iterated.push(Iterated { at, from: edge.from.to_string(), input: to, slot });
+        edges.iterated.push(Iterated { at, from: graph.end_said(&edge.from), input: to, slot });
         return Some(to);
     }
     if m.nodes[to.0].bound[to.1].is_some() {
@@ -102,7 +103,7 @@ fn bind_edge(
         // the frame before, a stored one to a slot of its own.
         let open = open_function(&m.nodes[from.0], from.1).is_some();
         if let Some(reason) = carried_late(m.lib, out, open) {
-            errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", edge.from)));
+            errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", graph.end_said(&edge.from))));
         }
         if open {
             edges.late.open.push((to, from));
@@ -257,7 +258,7 @@ pub(super) fn observed(
         let (Some(name), Some(to)) = (&edge.observe, edges.ends[k]) else {
             continue;
         };
-        let at = format!("{} -> {}", edge.from, edge.to);
+        let at = graph.edge_said(edge);
         if graph.outputs.iter().any(|(n, _)| n == name)
             || graph.edges[..k].iter().any(|e| e.observe.as_ref() == Some(name))
         {

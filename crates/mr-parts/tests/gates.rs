@@ -801,3 +801,17 @@ fn open_functions_crossing_a_gate_call_late_ones_as_ungated() {
     }
     assert!(crossed > 0, "no gated open edge called a late one");
 }
+
+#[test]
+fn a_problem_of_a_gated_edge_is_said_of_the_edge_and_quotes_names_as_given() {
+    let (mut g, lib) = through_pass(vec![gate(&[])]);
+    let k = g.edges.iter().position(|e| !e.gates.is_empty()).expect("gated");
+    let edge = shown(&g.edges[k]);
+    // Two outputs of one name; the name reads as what the system calls the gate's end.
+    let name = format!("gate 1 of {edge}.{}", g.edges[k].from.port);
+    g.edges[k].observe = Some(name.clone());
+    g.outputs[0].0 = name.clone();
+    let e = compile(&g, &lib).expect("a CPU").err().expect("refused");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!((e[0].at.as_str(), e[0].reason.clone()), (edge.as_str(), format!("observed as `{name}`, a name another output has")));
+}

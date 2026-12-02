@@ -205,6 +205,19 @@ pub struct Graph {
     /// Per node, the parts of their types its ports hold, as [`crate::parts::apply`] traced
     /// them from the readers; set by the compiler, never written in the text.
     pub held: Vec<(String, crate::parts::Held)>,
+    /// Per gate's node, the gate it stands for; set by the compiler, never written in the text.
+    pub gated: Vec<(String, Through)>,
+}
+
+/// A gate of an edge, as the node standing for it on the edge is said in messages.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Through {
+    /// The edge as written.
+    pub edge: String,
+    /// The edge's source.
+    pub source: End,
+    /// Which of the edge's gates it is, counted from 1 in the order what crosses passes them.
+    pub gate: usize,
 }
 
 /// `node.port`; a bare name is an input node's output (see [`Graph::parse`]).
@@ -235,6 +248,27 @@ fn knobs(words: &[&str], line: usize, decls: &[KnobDecl]) -> Result<Vec<(String,
 }
 
 impl Graph {
+    /// The gate node `node` stands for, if it is one ([`Graph::gated`]).
+    fn through(&self, node: &str) -> Option<&Through> {
+        self.gated.iter().find(|(n, _)| n == node).map(|(_, t)| t)
+    }
+
+    /// `end` as messages say it: a gate's as its edge's source through that gate.
+    pub(crate) fn end_said(&self, end: &End) -> String {
+        match self.through(&end.node) {
+            Some(t) => format!("{} (through gate {})", t.source, t.gate),
+            None => end.to_string(),
+        }
+    }
+
+    /// `edge` as messages say it: one a gated edge became as that edge.
+    pub(crate) fn edge_said(&self, edge: &EdgeSpec) -> String {
+        match self.through(&edge.from.node).or(self.through(&edge.to.node)) {
+            Some(t) => t.edge.clone(),
+            None => format!("{} -> {}", edge.from, edge.to),
+        }
+    }
+
     /// The knobs set on output node `output`, by name.
     pub fn output_knob_list(&self, output: &str) -> &[(String, f64)] {
         self.output_knobs.iter().find(|(o, _)| o == output).map_or(&[], |(_, k)| k)

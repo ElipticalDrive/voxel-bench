@@ -168,7 +168,7 @@ pub(super) fn edge_report(
         .iter()
         .zip(ends)
         .map(|(e, end)| {
-            let edge = format!("{} -> {}", e.from, e.to);
+            let edge = graph.edge_said(e);
             let (n, input) = end.expect("every edge is bound once the graph compiles this far");
             let reads = plan.nodes[n].decl.functions.iter().flat_map(|f| &f.reads);
             let calls = reads.clone().any(|r| {
