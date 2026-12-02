@@ -147,24 +147,10 @@ impl Program {
         };
         let e = graph.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
         e.observe = name.map(str::to_string);
-        // The knobs as set since: the nodes made anew take the values the old ones run with.
-        for (node, knob, value) in &self.knobs_set {
-            if let Some(n) = graph.nodes.iter_mut().find(|n| n.id == *node) {
-                n.knobs.retain(|(k, _)| k != knob);
-                n.knobs.push((knob.clone(), *value));
-            }
-        }
         let lib = self.lib.clone();
-        let program = Program::compile_from(&graph, &lib, options, Some(self)).map_err(|errors| {
+        *self = Program::compile_from(&graph, &lib, options, Some(self)).map_err(|errors| {
             errors.iter().map(|e| format!("{}: {}", e.at, e.reason)).collect::<Vec<_>>().join("; ")
         })?;
-        let mut program = program;
-        // The graph as given keeps the observation, not the knobs.
-        if let Some((g, _)) = &mut program.source {
-            *g = self.source.take().expect("checked").0;
-            g.edges[edge].observe = name.map(str::to_string);
-        }
-        *self = program;
         Ok(())
     }
 }

@@ -365,6 +365,52 @@ fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
     assert!(e.contains("p.x") && e.contains("exists only with `shine`"), "{e}");
 }
 
+/// Shiny, adding its knob `by` too.
+struct Gained(bool, u32);
+impl DynNode for Gained {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glow = if self.0 { first(io, 1) } else { 0 };
+        io.put(0, Words(vec![first(io, 0) + glow + self.1]));
+    }
+}
+
+fn gained() -> Component {
+    let mut c = shiny();
+    c.knobs = vec![mr_core::KnobDecl { name: "by", default: 0.0, doc: "", modes: &[] }];
+    c.new = |k| Box::new(Gained(k.with(SHINE.name), k.get("by") as u32));
+    c
+}
+
+#[test]
+fn a_knob_set_on_a_copy_stays_set_when_an_edge_is_observed() {
+    let _s = serial();
+    let mut lib = library();
+    lib.components.push(("gained", gained));
+    let text = "input g : Words\nnode base = base\nnode s = gained\nnode p = pass\nnode b = block\n\
+        edge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\nedge s.out -> b.x\noutput a = p.out\noutput b = b.out\n";
+    let mut p = compiled(&parse(text), &lib).unwrap();
+    p.set_input("g", vec![10]).unwrap();
+    // Read through `p` with `shine` and through `b` without: made once per way.
+    let ids = calls_of(&p, "s", "paint").into_iter().map(|c| c.rsplit_once('.').unwrap().0.to_string()).collect::<Vec<_>>();
+    assert_eq!(ids, ["s with shine", "s without shine"]);
+    let read = |p: &mut Program, name: &str| frame(p).into_iter().find(|(n, _)| n == name).unwrap().1;
+    for (k, id) in ids.iter().enumerate() {
+        let (out, plain) = [("a", 11), ("b", 1)][k];
+        p.set_knob(id, "by", 5.0).unwrap();
+        assert_eq!(read(&mut p, out), plain + 5, "{id}");
+        for name in [Some("seen"), None] {
+            p.observe(2, name).unwrap();
+            assert_eq!(read(&mut p, out), plain + 5, "{id}, observed {name:?}");
+            // The knob stands at the value set: set back, the node is made with it.
+            p.set_knob(id, "by", 0.0).unwrap();
+            assert_eq!(read(&mut p, out), plain, "{id}, observed {name:?}");
+            p.set_knob(id, "by", 5.0).unwrap();
+        }
+        // As one set on a node made once is.
+        assert_eq!(p.knobs_set().len(), k + 1);
+    }
+}
+
 /// Open functions of a number.
 type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
 

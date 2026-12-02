@@ -87,7 +87,15 @@ impl Program {
         old: Option<&mut Program>,
     ) -> Result<Program, Vec<Invalid>> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (featured, features, origins) = crate::features::apply_with_origins(graph, lib)?;
+            let (mut featured, features, origins) = crate::features::apply_with_origins(graph, lib)?;
+            // The knobs as set since, on the nodes as made (one made once per way by its copies'
+            // ids): the nodes made anew take the values the old ones run with.
+            for (node, knob, value) in old.iter().flat_map(|o| &o.knobs_set) {
+                if let Some(n) = featured.nodes.iter_mut().find(|n| n.id == *node) {
+                    n.knobs.retain(|(k, _)| k != knob);
+                    n.knobs.push((knob.clone(), *value));
+                }
+            }
             let featured = crate::parts::apply(&featured, lib)?;
             let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
             let gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
