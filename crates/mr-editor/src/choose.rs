@@ -12,6 +12,7 @@ use crate::{
     command::{Command, Which},
     describe::{About, Described, PortAbout},
     doc::{Content, EdgeId, Edit, Item},
+    editor::same_file,
     gesture::{self, Loose},
 };
 
@@ -93,10 +94,10 @@ pub struct Picked {
 const NONE: &str = "-";
 const NEW: &str = "New";
 
-/// The graph files of `graphs/`.
+/// The graph files shipped.
 fn shipped() -> Vec<PathBuf> {
     let graph = |p: &PathBuf| p.extension().is_some_and(|x| x == "graph");
-    let mut all: Vec<PathBuf> = std::fs::read_dir("graphs").map_or(vec![], |d| d.flatten().map(|e| e.path()).filter(graph).collect());
+    let mut all: Vec<PathBuf> = std::fs::read_dir(mr_parts::pipeline::shipped("graphs")).map_or(vec![], |d| d.flatten().map(|e| e.path()).filter(graph).collect());
     all.sort();
     all
 }
@@ -161,11 +162,11 @@ fn files(o: &Offer) -> Vec<Group> {
     let mut out = vec![];
     let typed = Path::new(o.typed.trim());
     let shipped = shipped();
-    if typed.is_file() && !o.recent.iter().chain(&shipped).any(|p| p == typed) {
+    if typed.is_file() && !o.recent.iter().chain(&shipped).any(|p| same_file(p, typed)) {
         out.push(Group { name: "the file typed".into(), entries: vec![file(typed)], ..Group::default() });
     }
     out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p)).collect() });
-    let rest = shipped.iter().filter(|p| !o.recent.contains(p));
+    let rest = shipped.iter().filter(|p| !o.recent.iter().any(|r| same_file(r, p)));
     out.push(Group { name: "graphs/".into(), doc: "the graphs shipped".into(), entries: rest.map(|p| file(p)).collect() });
     out
 }

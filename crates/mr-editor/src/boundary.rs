@@ -357,6 +357,11 @@ impl Around {
     pub fn reference(&self) -> &str {
         self.reference.as_deref().unwrap_or(pipeline::REFERENCE)
     }
+
+    /// Where it is.
+    pub fn reference_at(&self) -> String {
+        self.reference.clone().unwrap_or_else(|| pipeline::shipped(pipeline::REFERENCE).to_string_lossy().into_owned())
+    }
 }
 
 /// What a line of the boundary is drawn from, beside the graph and the library.
@@ -786,8 +791,8 @@ pub struct ToCheck {
 /// frame. `None`: told to stop.
 pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
     let checked = || -> Result<Option<Checked>, String> {
-        let path = of.around.reference();
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let path = of.around.reference_at();
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
         let reference = Graph::parse_in(&text, &mr_parts::library()).map_err(|e| format!("{path}: {e}"))?;
         let mut check = Check::beside(&of.graph, &of.stated, &reference)?;
         let mut before = Boundary::of(&of.graph, &mr_parts::library(), &Around { typed: vec![], ..(*of.around).clone() })?;

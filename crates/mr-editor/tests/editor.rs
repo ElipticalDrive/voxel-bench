@@ -1414,3 +1414,16 @@ fn a_knob_takes_the_name_of_a_mode_as_well_as_its_number() {
     let said = Content::parse(&named.replace("update=rebuild", "update=bogus")).unwrap_err();
     assert!(said.contains("`bogus`") && said.contains("rebuild = 0"), "{said}");
 }
+
+/// The chooser lists the shipped graphs wherever the editor runs (here: in its crate).
+#[test]
+fn the_shipped_graphs_are_chosen_from_another_directory() {
+    assert!(!std::path::Path::new("graphs").exists());
+    let e = App::new(&[], None).editor;
+    let groups = choose::groups(&e.offer(""), &Choice::File { beside: false });
+    let listed: Vec<String> = groups.into_iter().find(|g| g.name == "graphs/").unwrap().entries.into_iter().map(|e| e.key).collect();
+    assert_eq!(listed.len(), shipped().len());
+    for path in &listed {
+        mr_editor::doc::Document::open(path).unwrap();
+    }
+}

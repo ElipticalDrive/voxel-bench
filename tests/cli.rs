@@ -151,3 +151,18 @@ fn show_pairs_edges_with_their_lines_by_identity() {
     assert!(line("edge view -> prim.view").contains("`prim` reads it"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The default reference is found wherever the command is run from.
+#[test]
+fn the_default_reference_is_found_from_another_directory() {
+    let out = std::env::temp_dir().join(format!("mr-cli-reference-{}.ppm", std::process::id()));
+    let ran = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
+        .args(["run", concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/spine.graph"), "32x20"])
+        .arg(format!("image=file:{}", out.display()))
+        .current_dir(std::env::temp_dir())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&out);
+    let (said, why) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    assert!(ran.status.success() && said.contains("pipeline check against") && said.contains("reference.graph"), "{said}{why}");
+}

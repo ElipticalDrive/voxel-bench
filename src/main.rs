@@ -215,13 +215,13 @@ fn no_check() -> bool {
 }
 
 /// The reference renderer's graph for the pipeline given as `graph`: the one named for it
-/// (`--reference-for=GRAPH=PATH`), else `--reference=PATH`, else `graphs/reference.graph`.
+/// (`--reference-for=GRAPH=PATH`), else `--reference=PATH`, else the shipped `graphs/reference.graph`.
 fn reference(graph: &str) -> String {
     let args: Vec<String> = std::env::args().collect();
     let named = |prefix: &str, f: &dyn Fn(&str) -> Option<String>| args.iter().find_map(|a| a.strip_prefix(prefix).and_then(f));
     named("--reference-for=", &|rest| rest.rsplit_once('=').filter(|(g, _)| *g == graph).map(|(_, p)| p.to_string()))
         .or_else(|| named("--reference=", &|p| Some(p.to_string())))
-        .unwrap_or(mr_parts::pipeline::REFERENCE.into())
+        .unwrap_or_else(|| mr_parts::pipeline::shipped(mr_parts::pipeline::REFERENCE).to_string_lossy().into_owned())
 }
 
 /// Whether `--process` was given.

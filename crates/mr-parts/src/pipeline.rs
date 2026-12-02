@@ -13,12 +13,22 @@
 //! worker process, several side by side, the one flown) is checked the same way from where it
 //! is asked for frames: the reference runs there, given the values the renderer is given, and
 //! compares the outputs the renderer hands back ([`Check::beside`], [`side_by_side`]).
+use std::path::{Path, PathBuf};
+
 use mr_core::{Failure, Graph, InputValue, Isolated, Options, Program, check::{Adopted, Compared, Stated}, compile::Output};
 
 use crate::Fed;
 
 /// The reference renderer's graph, where none is named for a pipeline.
 pub const REFERENCE: &str = "graphs/reference.graph";
+
+/// Where the shipped file or directory `name` is: beside the executable, else in the source tree
+/// it was built from.
+pub fn shipped(name: &str) -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|me| Some(me.parent()?.join(name)));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("a crate of the workspace");
+    beside.filter(|p| p.exists()).unwrap_or_else(|| source.join(name))
+}
 
 /// A pipeline, with its check against the reference renderer when on.
 pub struct Checked {
