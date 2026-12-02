@@ -184,9 +184,10 @@ fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let right = vec3<f32>($self.p[6], $self.p[7], $self.p[8]);
     let up = vec3<f32>($self.p[9], $self.p[10], $self.p[11]);
     let half = $self.p[12];
-    let aspect = f32(screen.x) / f32(screen.y);
-    let u = ((f32(px.x) + 0.5) / f32(screen.x) * 2.0 - 1.0) * half * aspect;
-    let v = (1.0 - (f32(px.y) + 0.5) / f32(screen.y) * 2.0 + $self.p[13]) * half;
+    // From the frame's middle, divided last: a division may round here where the CPU's is exact,
+    // and the middle (0) must stay it.
+    let u = (f32(px.x) * 2.0 + 1.0 - f32(screen.x)) / f32(screen.y) * half;
+    let v = ((f32(screen.y) - 1.0 - f32(px.y) * 2.0) / f32(screen.y) + $self.p[13]) * half;
     let dir = forward + (right * u + up * v);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
 }

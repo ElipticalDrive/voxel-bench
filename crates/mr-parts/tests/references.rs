@@ -687,12 +687,12 @@ fn set() -> Component {
 /// Values made inside the regions a reference states for a corner case meet it: there each of the
 /// case's modes gives other answers than another does; some case is met there only, its modes
 /// alike on values sampled as usual; and every technique compared with the reference is scored
-/// there too.
+/// there too, one stating the case with no answer there but those the case allows.
 #[test]
 fn values_made_for_a_case_meet_it() {
     let lib = mr_parts::library();
     let sampling = Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS };
-    let (mut tried, mut met_only_there) = (0, 0);
+    let (mut tried, mut met_only_there, mut stated) = (0, 0, 0);
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
         for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
@@ -739,11 +739,22 @@ fn values_made_for_a_case_meet_it() {
                 for s in &scores {
                     println!("{s}");
                 }
+                // A technique stating the case gives an answer it allows, its numbers off by steps
+                // of the type's measure at most: no other answer, no element missing.
+                for s in scores.iter().filter(|s| on_made(s) && s.cases.iter().any(|(c, _)| *c == case.knob)) {
+                    let Ok(ideal) = &s.outcome else { continue };
+                    for o in &ideal.outputs {
+                        let other: Vec<_> = o.kinds.iter().filter(|k| k.largest.is_none()).collect();
+                        assert!(other.is_empty(), "{s}: answers {} does not allow: {other:?}", case.knob);
+                    }
+                    stated += 1;
+                }
                 let there = scores.iter().any(|s| on_made(s) && s.outcome.is_ok());
                 assert!(scores.is_empty() || there, "{technique}: not scored on made {}", case.knob);
             }
         }
     }
     assert!(tried > 0, "no case of the library has values made for it");
+    assert!(stated > 0, "no technique stating a case was scored on its made values");
     assert!(met_only_there > 0, "every case is met by values sampled as usual");
 }
