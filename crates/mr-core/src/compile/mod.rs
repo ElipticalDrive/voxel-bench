@@ -130,7 +130,7 @@ pub use failure::{Failure, Invalid, refuse};
 pub use frame::Output;
 pub use options::{Builds, OptionDecl, Options};
 pub(crate) use arrived::arrived_id;
-pub(crate) use engines::Engine;
+use engines::Engine;
 pub(crate) use failure::panic_text;
 pub(crate) use late::{carried_late, late_id};
 

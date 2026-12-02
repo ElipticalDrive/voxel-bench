@@ -295,7 +295,7 @@ pub(super) fn observed(
 }
 
 /// The node and port index of `e`, among outputs or inputs.
-pub(super) fn find(nodes: &[Node], e: &End, outputs: bool) -> Result<(usize, usize), Invalid> {
+fn find(nodes: &[Node], e: &End, outputs: bool) -> Result<(usize, usize), Invalid> {
     let n = nodes
         .iter()
         .position(|n| n.id == e.node)
@@ -322,7 +322,7 @@ pub(super) fn find(nodes: &[Node], e: &End, outputs: bool) -> Result<(usize, usi
 
 /// Why `n` lacks inputs it needs: each one it always needs, and each group of alternatives
 /// with none connected.
-pub(super) fn missing_inputs(n: &Node) -> Vec<Invalid> {
+fn missing_inputs(n: &Node) -> Vec<Invalid> {
     let mut errors = vec![];
     let mut groups: Vec<&str> = vec![];
     for (i, port) in n.decl.inputs.iter().enumerate() {
@@ -354,7 +354,7 @@ pub(super) fn missing_inputs(n: &Node) -> Vec<Invalid> {
 }
 
 /// Per slot, the (node, function) writing it.
-pub(super) fn writers(nodes: &[Node]) -> HashMap<usize, (usize, usize)> {
+fn writers(nodes: &[Node]) -> HashMap<usize, (usize, usize)> {
     // A shadow's outputs other than its open functions' are written by none.
     nodes
         .iter()

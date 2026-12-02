@@ -18,7 +18,7 @@ pub(super) struct Crossed {
     /// The gate's node.
     pub(super) gate: usize,
     /// The slot it is bound to: the open functions on the near side.
-    pub(super) source: usize,
+    source: usize,
     /// The nodes they are made over on the near side, in the order their words cross.
     pub(super) closure: Vec<usize>,
     /// The nodes made again on the far side, in the same order.

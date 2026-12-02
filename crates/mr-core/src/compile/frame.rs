@@ -100,7 +100,7 @@ impl Program {
     }
 
     /// Runs one frame: every function of the schedule.
-    pub(super) fn run(&mut self) {
+    fn run(&mut self) {
         self.take_builds(false);
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.

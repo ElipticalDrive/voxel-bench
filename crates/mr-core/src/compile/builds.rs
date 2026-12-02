@@ -131,10 +131,10 @@ pub(super) type Made = Vec<((usize, usize, usize), (Built, Vec<Bind>))>;
 
 /// The fused form and the builds it waits for, made on a thread of their own.
 pub(super) struct Pending {
-    pub(super) form: Form,
-    pub(super) keys: Vec<(usize, usize, usize)>,
-    pub(super) knob_changes: u64,
-    pub(super) thread: std::thread::JoinHandle<Apart>,
+    form: Form,
+    keys: Vec<(usize, usize, usize)>,
+    knob_changes: u64,
+    thread: std::thread::JoinHandle<Apart>,
 }
 
 /// What a build thread gives: its builds, or why some failed, and what each cost.
