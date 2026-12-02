@@ -4,26 +4,27 @@ mod known;
 
 use crate::edges::{
     heightfield,
-    ray_query::{self, Hit, Orient, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery, Rules},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-struct Cells(Vec<([i32; 3], u16)>);
+/// The cells, and how a ray meets them where it touches faces, edges or corners.
+struct Cells(Vec<([i32; 3], u16)>, Rules);
 
 impl<O: Orient> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        ray_query::nearest_cell(&self.0, ray, tmax)
+        ray_query::nearest_cell_in(&self.0, ray, tmax, self.1)
     }
 }
 
-/// Whether its query's hits hold the orientation.
-struct Node(bool);
+/// How corner cases are decided, and whether its query's hits hold the orientation.
+struct Node(Rules, bool);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let h: &heightfield::Value = io.input(0);
         let cells = heightfield::cells(&**h);
-        ray_query::put(io, 0, self.0, Cells(cells));
+        ray_query::put(io, 0, self.1, Cells(cells, self.0));
     }
 }
 
@@ -32,7 +33,7 @@ pub fn component() -> Component {
         doc: "Reference: the nearest box of every column's cells along the ray.",
         inputs: vec![heightfield::port("heightfield")],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![],
+        knobs: Rules::knobs(),
         functions: vec![FnDecl {
             name: "cast",
             domain: Domain::Open,
@@ -41,10 +42,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
+        new: |k| Box::new(Node(Rules::of(k), k.output_holds(0, ray_query::ORIENTATION))),
         code: vec![],
         meta: &[("is", "reference")],
         known: known::answers,
-        cases: Default::default(),
+        cases: Rules::cases(),
     }
 }

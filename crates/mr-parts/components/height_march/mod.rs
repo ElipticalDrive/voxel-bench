@@ -1,9 +1,11 @@
 //! A heightfield march: steps a ray column by column through a heightfield's (x, z) bounds
 //! (Amanatides and Woo in the plane) and stops at the first column whose solid span the ray
-//! meets while over it. One ray per call, any camera.
+//! meets while over it. One ray per call, any camera. It hits what a walk stepping cell by cell
+//! would: the faces of columns and the ends of their spans are crossed in the order met, of
+//! those met at once the lower axis first, and each column and span holds `[lo, hi)` per axis.
 use crate::edges::{
     heightfield,
-    ray_query::{self, Hit, Orient, RayQuery},
+    ray_query::{self, Hit, Orient, RayQuery, Rules},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
@@ -19,19 +21,21 @@ impl<O: Orient> RayQuery<O> for March {
             return None;
         }
         let (o, d) = (ray.origin, ray.dir);
-        // Where the ray enters the plane's box within [0, tmax], and the axis entered.
+        // Where the ray enters the plane's box within [0, tmax], and the axis entered (none when
+        // it starts inside, each axis [lo, hi)); of axes entered at once the last crossed.
         let (mut t, mut t_out, mut axis) = (0.0f32, tmax, None);
         for (i, a) in AXES.into_iter().enumerate() {
             let (l, h) = (lo[i] as f32, hi[i] as f32);
+            let (before, past) = if d[a] > 0.0 { (o[a] < l, o[a] >= h) } else { (o[a] >= h, o[a] < l) };
+            if past || (d[a] == 0.0 && before) {
+                return None;
+            }
             if d[a] == 0.0 {
-                if o[a] < l || o[a] >= h {
-                    return None;
-                }
                 continue;
             }
-            let (ta, tb) = ((l - o[a]) / d[a], (h - o[a]) / d[a]);
-            let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
-            if near > t {
+            let (near, far) = if d[a] > 0.0 { (l, h) } else { (h, l) };
+            let (near, far) = ((near - o[a]) / d[a], (far - o[a]) / d[a]);
+            if before && near >= t {
                 (t, axis) = (near, Some(i));
             }
             t_out = t_out.min(far);
@@ -40,18 +44,46 @@ impl<O: Orient> RayQuery<O> for March {
             return None;
         }
         let step = AXES.map(|a| if d[a] > 0.0 { 1 } else { -1 });
+        // The distance to face `f` of axis `a` (where a cell index changes).
+        let face = |a: usize, f: i32| (f as f32 - o[a]) / d[a];
+        // The cell on axis `a` once the faces crossed before the crossing of axis `by` at `t`
+        // (nearer, or as near and the axis lower) are, found from the point there; `none` by: at
+        // the start.
+        let reached = |a: usize, t: f32, by: Option<usize>| {
+            let first = o[a].floor() as i32;
+            let Some(by) = by.filter(|_| d[a] != 0.0) else { return first };
+            let up = d[a] > 0.0;
+            let step = if up { 1 } else { -1 };
+            let crossed = |f: i32| face(a, f) < t || (face(a, f) == t && a < by);
+            let mut c = (o[a] + d[a] * t).floor() as i32;
+            while (c - first) * step > 0 && !crossed(c + !up as i32) {
+                c -= step;
+            }
+            if (c - first) * step < 0 {
+                c = first;
+            }
+            while crossed(c + up as i32) {
+                c += step;
+            }
+            c
+        };
         let mut cell = [0; 2];
         for (i, a) in AXES.into_iter().enumerate() {
             cell[i] = if axis == Some(i) {
                 if step[i] > 0 { lo[i] } else { hi[i] - 1 }
             } else {
-                ((o[a] + d[a] * t).floor() as i32).clamp(lo[i], hi[i] - 1)
+                reached(a, t, axis.map(|i| AXES[i]))
             };
+            if cell[i] < lo[i] || cell[i] >= hi[i] {
+                return None;
+            }
         }
         let mut normal = [0i8; 3];
         if let Some(i) = axis {
             normal[AXES[i]] = -step[i] as i8;
         }
+        // What the ray crossed into this column: the axis (before all at the start).
+        let mut by = axis.map(|i| AXES[i]);
         // The distance to each side this column is left through, computed afresh (no drift).
         let next = |cell: [i32; 2], i: usize| {
             let a = AXES[i];
@@ -60,28 +92,26 @@ impl<O: Orient> RayQuery<O> for March {
         let limit = (0..2).map(|i| (hi[i] - lo[i]) as usize).sum::<usize>() + 1;
         for _ in 0..limit {
             let i = if next(cell, 0) <= next(cell, 1) { 0 } else { 1 };
-            let leave = next(cell, i).min(t_out);
             if let Some(c) = self.0.column(cell[0], cell[1]) {
-                // The span of t over which the ray is within the column's heights.
-                let (b, top) = (c.bottom as f32, c.top as f32 + 1.0);
-                let (y0, y1) = if d[1] == 0.0 {
-                    if o[1] < b || o[1] >= top {
-                        (f32::INFINITY, f32::NEG_INFINITY)
-                    } else {
-                        (f32::NEG_INFINITY, f32::INFINITY)
-                    }
-                } else {
-                    let (ta, tb) = ((b - o[1]) / d[1], (top - o[1]) / d[1]);
-                    if ta < tb { (ta, tb) } else { (tb, ta) }
-                };
-                if t.max(y0) <= leave.min(y1) {
-                    let y = if y0 > t {
-                        normal = [0, if d[1] > 0.0 { -1 } else { 1 }, 0];
-                        if d[1] > 0.0 { c.bottom } else { c.top }
-                    } else {
-                        ((o[1] + d[1] * t).floor() as i32).clamp(c.bottom, c.top)
-                    };
-                    return Some(Hit::new(t.max(y0), [cell[0], y, cell[1]], c.material, || normal.map(f32::from)));
+                // Where the ray enters and leaves the column's heights, [bottom, top + 1).
+                let (b, top) = (c.bottom, c.top + 1);
+                let inside = o[1] >= b as f32 && o[1] < top as f32;
+                let (near, far) = if d[1] > 0.0 { (b, top) } else { (top, b) };
+                let ahead = inside || (d[1] != 0.0 && (o[1] < b as f32) == (d[1] > 0.0));
+                let y1 = if d[1] == 0.0 { f32::INFINITY } else { face(1, far) };
+                // Whether crossing (t, axis) comes before another.
+                let before = |x: (f32, usize), y: (f32, usize)| x.0 < y.0 || (x.0 == y.0 && x.1 < y.1);
+                let left = (next(cell, i), AXES[i]);
+                // Entered within the heights, or the heights entered within the column.
+                let entered = by.is_none() && inside || by.is_some_and(|x| before((t, x), (y1, 1)) && (inside || !before((t, x), (face(1, near), 1))));
+                if ahead && entered {
+                    let y = reached(1, t, by).clamp(c.bottom, c.top);
+                    return Some(Hit::new(t, [cell[0], y, cell[1]], c.material, || normal.map(f32::from)));
+                }
+                let y0 = (face(1, near), 1);
+                if ahead && !inside && y0.0 <= t_out && before(y0, left) && by.is_none_or(|x| before((t, x), y0)) {
+                    let y = if d[1] > 0.0 { c.bottom } else { c.top };
+                    return Some(Hit::new(y0.0, [cell[0], y, cell[1]], c.material, || [0.0, -d[1].signum(), 0.0]));
                 }
             }
             t = next(cell, i);
@@ -91,6 +121,7 @@ impl<O: Orient> RayQuery<O> for March {
             }
             normal = [0; 3];
             normal[AXES[i]] = -step[i] as i8;
+            by = Some(AXES[i]);
         }
         None
     }
@@ -103,6 +134,34 @@ alias $self.Hit = HitN;
 $else
 alias $self.Hit = Hit;
 $end
+// The cell on an axis (origin `o`, direction `d`, its number `a`) once the faces crossed before
+// the crossing of axis `by` at `t` are; by < 0: at the start.
+fn $self.reached(o: f32, d: f32, a: i32, t: f32, by: i32) -> i32 {
+    let first = i32(floor(o));
+    if (by < 0 || d == 0.0) { return first; }
+    let up = d > 0.0;
+    let step = select(-1, 1, up);
+    var c = i32(floor(o + d * t));
+    loop {
+        if ((c - first) * step <= 0) { break; }
+        let tx = (f32(c + select(1, 0, up)) - o) / d;
+        if (tx < t || (tx == t && a < by)) { break; }
+        c -= step;
+    }
+    if ((c - first) * step < 0) { c = first; }
+    loop {
+        let tx = (f32(c + select(0, 1, up)) - o) / d;
+        if (!(tx < t || (tx == t && a < by))) { break; }
+        c += step;
+    }
+    return c;
+}
+
+// Whether crossing (t, axis) comes before another.
+fn $self.before(t: f32, a: i32, u: f32, b: i32) -> bool {
+    return t < u || (t == u && a < b);
+}
+
 fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
     var miss: $self.Hit;
     let lo = $heightfield.bounds_min();
@@ -116,18 +175,16 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
     var t_out = tmax;
     var axis = -1;
     for (var a = 0; a < 2; a++) {
-        if (d[a] == 0.0) {
-            if (o[a] < lof[a] || o[a] >= hif[a]) { return miss; }
-            continue;
-        }
-        let ta = (lof[a] - o[a]) / d[a];
-        let tb = (hif[a] - o[a]) / d[a];
-        let near = select(tb, ta, ta < tb);
-        let far = select(ta, tb, ta < tb);
-        if (near > t) { t = near; axis = a; }
+        let under = o[a] < lof[a];
+        let over = o[a] >= hif[a];
+        if (select(under, over, d[a] > 0.0) || (d[a] == 0.0 && over)) { return miss; }
+        if (d[a] == 0.0) { continue; }
+        let near = (select(hif[a], lof[a], d[a] > 0.0) - o[a]) / d[a];
+        let far = (select(lof[a], hif[a], d[a] > 0.0) - o[a]) / d[a];
+        if (select(over, under, d[a] > 0.0) && near >= t) { t = near; axis = a; }
         t_out = min(t_out, far);
     }
-    if (t > t_out) { return miss; }
+    if (!(t <= t_out)) { return miss; }
     let step = select(vec2<i32>(-1), vec2<i32>(1), d > vec2<f32>(0.0));
     var cell: vec2<i32>;
 $holds query.orientation
@@ -137,9 +194,12 @@ $end
         if (axis == a) {
             cell[a] = select(hi[a] - 1, lo[a], step[a] > 0);
         } else {
-            cell[a] = clamp(i32(floor(o[a] + d[a] * t)), lo[a], hi[a] - 1);
+            cell[a] = $self.reached(o[a], d[a], 2 * a, t, 2 * axis);
         }
+        if (cell[a] < lo[a] || cell[a] >= hi[a]) { return miss; }
     }
+    // What the ray crossed into this column: the axis (of three; negative at the start).
+    var by = 2 * axis;
 $holds query.orientation
     if (axis == 0) { normal.x = -step.x; }
 $end
@@ -155,35 +215,34 @@ $end
         if (d.x != 0.0) { nx = (f32(cell.x + select(0, 1, step.x > 0)) - o.x) / d.x; }
         if (d.y != 0.0) { nz = (f32(cell.y + select(0, 1, step.y > 0)) - o.y) / d.y; }
         let i = select(1, 0, nx <= nz);
-        let leave = min(select(nz, nx, i == 0), t_out);
+        let leave = select(nz, nx, i == 0);
         let c = $heightfield.column(cell.x, cell.y);
         if (c.material != 0u) {
             let b = f32(c.bottom);
             let top = f32(c.top) + 1.0;
+            let inside = oy >= b && oy < top;
+            let ahead = inside || (dy != 0.0 && (oy < b) == (dy > 0.0));
             var y0 = 1e30;
-            var y1 = -1e30;
-            if (dy == 0.0) {
-                if (oy >= b && oy < top) { y0 = -1e30; y1 = 1e30; }
-            } else {
-                let ta = (b - oy) / dy;
-                let tb = (top - oy) / dy;
-                y0 = min(ta, tb);
-                y1 = max(ta, tb);
+            var y1 = 1e30;
+            if (dy != 0.0) {
+                y0 = (select(top, b, dy > 0.0) - oy) / dy;
+                y1 = (select(b, top, dy > 0.0) - oy) / dy;
             }
-            if (max(t, y0) <= min(leave, y1)) {
-                var y: i32;
-                if (y0 > t) {
+            let within = by >= 0 && $self.before(t, by, y1, 1) && (inside || !$self.before(t, by, y0, 1));
+            if (ahead && (within || (by < 0 && inside))) {
+                let y = clamp($self.reached(oy, dy, 1, t, by), c.bottom, c.top);
 $holds query.orientation
-                    normal = vec3<i32>(0, select(1, -1, dy > 0.0), 0);
-$end
-                    y = select(c.top, c.bottom, dy > 0.0);
-                } else {
-                    y = clamp(i32(floor(oy + dy * t)), c.bottom, c.top);
-                }
-$holds query.orientation
-                return HitN(max(t, y0), cell.x, y, cell.y, f32(normal.x), f32(normal.y), f32(normal.z), c.material);
+                return HitN(t, cell.x, y, cell.y, f32(normal.x), f32(normal.y), f32(normal.z), c.material);
 $else
-                return Hit(max(t, y0), cell.x, y, cell.y, c.material);
+                return Hit(t, cell.x, y, cell.y, c.material);
+$end
+            }
+            if (ahead && !inside && y0 <= t_out && $self.before(y0, 1, leave, 2 * i) && (by < 0 || $self.before(t, by, y0, 1))) {
+                let y = select(c.top, c.bottom, dy > 0.0);
+$holds query.orientation
+                return HitN(y0, cell.x, y, cell.y, 0.0, select(1.0, -1.0, dy > 0.0), 0.0, c.material);
+$else
+                return Hit(y0, cell.x, y, cell.y, c.material);
 $end
             }
         }
@@ -196,6 +255,7 @@ $end
 $holds query.orientation
         if (i == 0) { normal.x = -step.x; } else { normal.z = -step.y; }
 $end
+        by = 2 * i;
     }
     return miss;
 }
@@ -229,6 +289,8 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
-        cases: Default::default(),
+        // It hits what a walk stepping face by face through the columns' cells does; in wgsl, of
+        // faces met at once, by the one the device's division rounds nearer.
+        cases: Rules::stepping(&["scalar"], &["wgsl"]),
     }
 }

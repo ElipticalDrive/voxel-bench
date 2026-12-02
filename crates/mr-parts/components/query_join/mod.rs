@@ -68,6 +68,6 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
-        cases: Default::default(),
+        cases: mr_core::Cases { decides: vec![], keeps: vec![mr_core::Keeps { case: "join", mode: "first", apis: &[] }] },
     }
 }

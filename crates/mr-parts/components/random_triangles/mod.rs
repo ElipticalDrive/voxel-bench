@@ -3,7 +3,10 @@
 //! are exact in every API, some lie in a cell face's plane and some meet the rays of probes on
 //! that grid exactly on an edge), random materials (now and then the largest, 65535). One
 //! triangle in eight is flat in an axis plane, one in sixteen degenerate (two corners the
-//! same). `seed` chooses all of it; each frame's mesh is new.
+//! same). With `touch` 1 they are made to touch instead ([`triangles::TOUCHING`]): squares of 1 to
+//! 4 cells a side on the cell grid, each two triangles, a second square folded up at an edge of
+//! the first, one in four lying on the first instead. `seed` chooses all of it; each frame's mesh
+//! is new.
 use std::sync::Arc;
 
 use crate::edges::triangles::{self, Triangle};
@@ -13,6 +16,7 @@ struct Node {
     seed: u32,
     count: u32,
     range: u32,
+    touch: bool,
     frame: u32,
 }
 
@@ -22,6 +26,11 @@ fn hash(mut x: u32) -> u32 {
     x ^= x >> 15;
     x = x.wrapping_mul(0x846c_a68b);
     x ^ x >> 16
+}
+
+/// A random material, now and then the largest.
+fn material(m: u32) -> u16 {
+    if m.is_multiple_of(16) { u16::MAX } else { 1 + (m >> 4) as u16 % 7 }
 }
 
 impl Node {
@@ -43,15 +52,34 @@ impl Node {
         } else if pick % 16 == 1 {
             corners[2] = corners[1];
         }
-        let m = r(10);
-        let material = if m.is_multiple_of(16) { u16::MAX } else { 1 + (m >> 4) as u16 % 7 };
-        Triangle { corners, material }
+        Triangle { corners, material: material(r(10)) }
+    }
+
+    /// Triangle `k` of a touching mesh: the one or the other half of one of the two squares of a
+    /// group of four triangles.
+    fn touching(&self, k: u32) -> Triangle {
+        let r = |j: u32| self.random(16 * (k / 4) + j);
+        let side = (1 + r(3) % 4) as f32;
+        let range = self.range.max(1);
+        let at = [0, 1, 2].map(|a| (r(a) % (2 * range)) as f32 - range as f32);
+        let a = (r(4) % 3) as usize;
+        let along = |axes: [usize; 2], by: [f32; 2]| {
+            let mut p = at;
+            p[axes[0]] += by[0] * side;
+            p[axes[1]] += by[1] * side;
+            p
+        };
+        // The second square shares the edge from `at` along the first axis.
+        let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+        let axes = if k % 4 < 2 || r(5).is_multiple_of(4) { [b, c] } else { [b, a] };
+        let half = if k.is_multiple_of(2) { [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] } else { [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]] };
+        Triangle { corners: half.map(|by| along(axes, by)), material: material(self.random(16 * k + 10)) }
     }
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let tris = (0..self.count).map(|k| self.triangle(k)).collect();
+        let tris = (0..self.count).map(|k| if self.touch { self.touching(k) } else { self.triangle(k) }).collect();
         self.frame += 1;
         io.put::<triangles::Value>(0, Arc::new(tris));
     }
@@ -62,11 +90,12 @@ pub fn component() -> Component {
     Component {
         doc: "Random meshes, for the checks of components.",
         inputs: vec![],
-        outputs: vec![triangles::port("triangles")],
+        outputs: vec![triangles::port("triangles").within(triangles::TOUCHING, &[("touch", 1.0)])],
         knobs: vec![
             knob("seed", 1.0, "which sample"),
             knob("count", 24.0, "triangles a frame"),
             knob("range", 8.0, "the box of corners, cells each side of the origin"),
+            knob("touch", 0.0, "1: triangles on the cell grid that touch (share edges, fold, lie on each other)"),
         ],
         functions: vec![FnDecl {
             name: "triangles",
@@ -76,7 +105,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, frame: 0 }),
+        new: |k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, touch: k.get("touch") == 1.0, frame: 0 }),
         code: vec![],
         meta: &[("is", "generator")],
         known: mr_core::known::none,

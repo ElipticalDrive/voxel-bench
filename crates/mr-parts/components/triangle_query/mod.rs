@@ -1,6 +1,7 @@
 //! Rays against every triangle of a mesh, brute force (Möller and Trumbore: the ray's
-//! barycentric coordinates in each triangle, edges included), the nearest kept, of equally near
-//! ones the first listed. A hit names the cell just behind its point along the ray, and where
+//! barycentric coordinates in each triangle, edges included, decided before any division), the nearest
+//! kept by the computed t, of equal ones the first listed (so of triangles met at one distance
+//! any, as t rounds). A hit names the cell just behind its point along the ray, and where
 //! asked the triangle's orientation as the edge type of triangles states it. The triangles are kept as the node's state, given to the
 //! device as words.
 use crate::edges::{
@@ -38,13 +39,16 @@ impl<O: Orient> RayQuery<O> for Mesh {
             }
             let inv = 1.0 / det;
             let s = sub(o, a);
-            let u = dot(s, p) * inv;
-            if !(0.0..=1.0).contains(&u) {
+            // Inside by the coordinates times the determinant (no division's rounding), its sign
+            // taken off.
+            let side = det.signum();
+            let u = dot(s, p) * side;
+            if !(0.0..=det.abs()).contains(&u) {
                 continue;
             }
             let q = cross(s, e1);
-            let v = dot(d, q) * inv;
-            if v < 0.0 || u + v > 1.0 {
+            let v = dot(d, q) * side;
+            if v < 0.0 || u + v > det.abs() {
                 continue;
             }
             let t = dot(e2, q) * inv;
@@ -106,11 +110,12 @@ $end
         if (det == 0.0) { continue; }
         let inv = 1.0 / det;
         let s = o - a;
-        let u = $self.dot(s, p) * inv;
-        if (u < 0.0 || u > 1.0) { continue; }
+        let side = select(-1.0, 1.0, det > 0.0);
+        let u = $self.dot(s, p) * side;
+        if (u < 0.0 || u > abs(det)) { continue; }
         let q = $self.cross(s, e1);
-        let v = $self.dot(d, q) * inv;
-        if (v < 0.0 || u + v > 1.0) { continue; }
+        let v = $self.dot(d, q) * side;
+        if (v < 0.0 || u + v > abs(det)) { continue; }
         let t = $self.dot(e2, q) * inv;
         if (!(t >= 0.0 && t <= tmax) || (best >= 0 && bt <= t)) { continue; }
         best = i32(k);
@@ -199,6 +204,11 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
-        cases: Default::default(),
+        cases: mr_core::Cases {
+            decides: vec![],
+            // Of triangles met at one distance the one whose computed t rounds lower is hit (of
+            // equal ones the first listed).
+            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, apis: &[] }).to_vec(),
+        },
     }
 }

@@ -859,7 +859,9 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
                 inside.push(*m);
             }
         }
-        let ways = providers(lib, input.ty, &inside, place, 3, seed);
+        // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
+        let like = c.inputs[..i].iter().filter(|p| p.ty == input.ty).count() as u32;
+        let ways = providers(lib, input.ty, &inside, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)));
         if ways.is_empty() {
             if input.need == Need::Always {
                 let names: Vec<&str> = inside.iter().map(|r| r.name).collect();

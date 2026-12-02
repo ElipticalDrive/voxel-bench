@@ -1,6 +1,7 @@
 //! A set of triangles: a mesh in world coordinates (a cell is one unit), each triangle with a
 //! material, never 0. Seen from both sides; a ray in a triangle's plane meets it nowhere (it has
-//! no thickness). Where two triangles are met at the same distance, the one listed first counts.
+//! no thickness). Where two triangles are met at the same distance, the one listed first counts, unless
+//! a technique states otherwise (the corner case `overlap` of its reference).
 use std::sync::Arc;
 
 use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, math::rounding_steps, measure_of};
@@ -76,6 +77,20 @@ impl Element for Triangle {
 
 /// What a triangles edge carries: this frame's mesh.
 pub type Value = Arc<Vec<Triangle>>;
+
+/// Meshes that exercise how a ray meets triangles where they touch: right triangles in axis
+/// planes with their corners on the cell grid, in pairs sharing an edge and folded at edges, some
+/// listed twice (so rays asked through cells' edges and corners and along their faces, a query's
+/// `contacts`, pass through triangles' edges and corners and run in their planes).
+pub const TOUCHING: mr_core::Region = mr_core::Region {
+    name: "touching",
+    ty: std::any::TypeId::of::<Value>,
+    contains: |v| {
+        let whole = |t: &Triangle| t.corners.iter().flatten().all(|c| *c == c.floor());
+        let flat = |t: &Triangle| (0..3).any(|a| t.corners.iter().all(|c| c[a] == t.corners[0][a]));
+        v.downcast_ref::<Value>().is_some_and(|m| m.iter().all(|t| whole(t) && flat(t)))
+    },
+};
 
 /// A port carrying triangles; stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
