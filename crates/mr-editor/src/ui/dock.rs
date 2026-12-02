@@ -120,14 +120,14 @@ impl Ui {
 
     /// The gap beside a dock, dragged to size it.
     fn gap(&mut self, editor: &mut Editor, ui: &egui::Ui, side: Side, gap: Rect, all: Rect) {
-        let (r, at) = sizer(ui, gap, Id::new(("dock size", side)), side != Side::Bottom);
+        let (r, to) = sizer(ui, gap, Id::new(("dock size", side)), side != Side::Bottom);
         if keys::SIZE_DOCK.dragged(&r)
-            && let Some(at) = at
+            && let Some(to) = to
         {
             let share = match side {
-                Side::Left => (at.x - all.min.x) / all.width(),
-                Side::Right => (all.max.x - at.x) / all.width(),
-                Side::Bottom => (all.max.y - at.y) / all.height(),
+                Side::Left => (to.min.x - all.min.x) / all.width(),
+                Side::Right => (all.max.x - to.max.x) / all.width(),
+                Side::Bottom => (all.max.y - to.max.y) / all.height(),
             };
             editor.push(Command::DockSize(side, share));
         }
@@ -149,7 +149,7 @@ impl Ui {
                 if keys::SIZE_DOCK.dragged(&r)
                     && let Some(to) = to
                 {
-                    editor.push(Command::Split((to.y - rect.min.y) / rect.height().max(1.0)));
+                    editor.push(Command::Split((to.center().y - rect.min.y) / rect.height().max(1.0)));
                 }
             }
             [a] => {
@@ -424,14 +424,20 @@ fn cut(rest: &mut Rect, side: Side, size: f32) -> Rect {
     taken
 }
 
-/// What is dragged to size what is beside it, and where the pointer has it.
-fn sizer(ui: &egui::Ui, rect: Rect, id: Id, sideways: bool) -> (Response, Option<Pos2>) {
+/// What is dragged to size what is beside it, and where it is dragged to: held where it was
+/// taken.
+fn sizer(ui: &egui::Ui, rect: Rect, id: Id, sideways: bool) -> (Response, Option<Rect>) {
     let r = ui.interact(rect, id, Sense::drag()).on_hover_cursor(if sideways { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
     if r.hovered() || r.dragged() {
         ui.painter().rect_filled(rect, 0.0, ui.visuals().widgets.hovered.bg_fill);
     }
+    let held = id.with("held");
     let at = r.interact_pointer_pos();
-    (r, at)
+    if let Some(at) = at.filter(|_| r.drag_started()) {
+        ui.data_mut(|d| d.insert_temp(held, rect.center() - at));
+    }
+    let to = at.zip(ui.data(|d| d.get_temp::<Vec2>(held))).map(|(at, held)| Rect::from_center_size(at + held, rect.size()));
+    (r, to)
 }
 
 /// A pane's tab.

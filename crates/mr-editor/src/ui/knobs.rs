@@ -227,7 +227,8 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
         value = Some(r);
     }
     for r in value.iter().chain([&name]) {
-        r.context_menu(|ui| {
+        // Not the popup the value's list of modes is: its click would close it.
+        egui::Popup::context_menu(r).id(r.id.with("menu")).show(|ui| {
             if ui.add_enabled(changed, egui::Button::new("back to default")).clicked() {
                 set = Some(Set::Default);
                 ui.close();

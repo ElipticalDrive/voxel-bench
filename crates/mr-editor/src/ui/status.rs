@@ -69,6 +69,7 @@ fn plot(ui: &mut egui::Ui, id: u64, times: &[(f64, f64)], want: Option<f64>) {
         .allow_drag(false)
         .allow_zoom(false)
         .allow_boxed_zoom(false)
+        .allow_axis_zoom_drag(false)
         .label_formatter(name)
         .show(ui, |p| {
             p.line(Line::new("frame time", points).color(BLUE).width(1.5));

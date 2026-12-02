@@ -204,6 +204,11 @@ impl Queue {
         self.0.push(c);
     }
 
+    /// Before what is waiting.
+    pub fn precede(&mut self, c: Command) {
+        self.0.insert(0, c);
+    }
+
     pub fn drain(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.0)
     }

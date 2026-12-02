@@ -171,7 +171,7 @@ impl Toolbar {
     fn saving(&mut self, editor: &mut Editor, ctx: &egui::Context) {
         let Some(path) = &mut self.save_as else { return };
         let (mut save, mut cancel) = (false, false);
-        egui::Modal::new("saving".into()).show(ctx, |ui| {
+        let modal = egui::Modal::new("saving".into()).show(ctx, |ui| {
             ui.label("Save as");
             let r = ui.add(TextEdit::singleline(path).desired_width(420.0));
             save = r.lost_focus() && ui.input(|i| keys::TAKE.pressed(i));
@@ -183,6 +183,7 @@ impl Toolbar {
                 cancel = ui.button("Cancel").clicked();
             });
         });
+        cancel |= modal.should_close();
         if save {
             editor.push(Command::SaveAs(path.clone()));
         }

@@ -14,7 +14,7 @@ use mr_editor::{
     command::{Asked, Camera, Command, Of},
     choose::Choice,
     doc::{Item, Timing},
-    docks::{Group, Place},
+    docks::{self, Group, Place},
     script::{self, Script},
     session::State,
     ui::panes::Pane,
@@ -35,6 +35,7 @@ struct Hand {
     mods: Modifiers,
     texts: Vec<(String, Rect)>,
     size: Vec2,
+    cursor: egui::CursorIcon,
     /// The copy of the graph.
     file: PathBuf,
 }
@@ -50,7 +51,7 @@ impl Hand {
         fs::copy(format!("{ROOT}/graphs/{graph}"), &file).unwrap();
         let steps = script::parse(&format!("check off\n{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)));
-        let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], size: vec2(1200.0, 800.0), file };
+        let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };
         h.frames(4);
         h
     }
@@ -79,6 +80,7 @@ impl Hand {
                 _ => {}
             }
         }
+        self.cursor = out.platform_output.cursor_icon;
         out.shapes.iter().for_each(|s| gather(&s.shape, &mut self.texts));
         out.drop_without_applying_deltas();
     }
@@ -956,4 +958,128 @@ fn closing_does_not_wait_for_a_renderer() {
     leaving.wait();
     assert!(closed < Duration::from_millis(100), "{closed:?}");
     assert!(t.elapsed() > closed, "no frame was under way");
+}
+
+/// A button that asks for a choice does so also while another is open (the click closes that one).
+#[test]
+fn a_button_works_while_a_picker_or_menu_is_open() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let file = |h: &Hand| match h.asked() {
+        Some(Asked::Pick(Choice::File { beside })) => Some(*beside),
+        _ => None,
+    };
+    h.press("📂 Open");
+    assert_eq!(file(&h), Some(false));
+    h.press("+");
+    assert_eq!(file(&h), Some(true));
+    h.press("📂 Open");
+    assert_eq!(file(&h), Some(false));
+    h.run("dismiss");
+    h.menu(EMPTY);
+    assert!(matches!(h.asked(), Some(Asked::Menu(Of::Background(_)))));
+    h.press("+");
+    assert_eq!(file(&h), Some(true));
+    // Beside it, where nothing is asked: none is open.
+    h.click(EMPTY);
+    assert!(h.asked().is_none());
+}
+
+/// The bars between the panes: pressed they stay, dragged they go as far as the pointer, from
+/// wherever they were taken; only pointed at, they do nothing.
+#[test]
+fn the_bars_between_panes_go_with_the_pointer() {
+    let mut h = Hand::new("spine.graph", "wait compiled\nshow log\ndock inspector left");
+    h.settle();
+    const SIDES: [docks::Side; 3] = [docks::Side::Left, docks::Side::Right, docks::Side::Bottom];
+    let sizes = |h: &Hand| {
+        let d = &h.app.editor.docks;
+        [d.size(SIDES[0]), d.size(SIDES[1]), d.size(SIDES[2]), d.split()]
+    };
+    let pointed = |h: &mut Hand, from: Pos2, along: Vec2, icon: egui::CursorIcon| {
+        // The bar's places, by the cursor over them.
+        (0..1200).map(|k| from + along * (k as f32)).filter(|p| {
+            h.at(*p);
+            h.cursor == icon
+        }).collect::<Vec<_>>()
+    };
+    use egui::CursorIcon::{ResizeHorizontal, ResizeVertical};
+    let was = sizes(&h);
+    let across = pointed(&mut h, pos2(0.0, 300.0), vec2(1.0, 0.0), ResizeHorizontal);
+    let down = pointed(&mut h, pos2(600.0, 0.0), vec2(0.0, 1.0), ResizeVertical);
+    let split = pointed(&mut h, pos2(1000.0, 0.0), vec2(0.0, 1.0), ResizeVertical);
+    assert_eq!(sizes(&h), was, "pointed at");
+    let left: Vec<Pos2> = across.iter().copied().filter(|p| p.x < 500.0).collect();
+    let right: Vec<Pos2> = across.iter().copied().filter(|p| p.x > 500.0).collect();
+    let split: Vec<Pos2> = split.into_iter().filter(|p| p.y < 500.0).collect();
+    let width = 1200.0;
+    let mut moved = vec![];
+    for (which, places, by) in [(0, &left, vec2(30.0, 0.0)), (1, &right, vec2(-30.0, 0.0)), (2, &down, vec2(0.0, -30.0)), (3, &split, vec2(0.0, 30.0))] {
+        for p in [places[0], places[places.len() / 2], places[places.len() - 1]] {
+            let was = sizes(&h);
+            h.at(p);
+            h.button(p, LEFT, true);
+            h.frames(3);
+            assert!((sizes(&h)[which] - was[which]).abs() < 1e-3, "{which} pressed at {p:?}: {was:?} {:?}", sizes(&h));
+            h.button(p, LEFT, false);
+            h.frames(2);
+            let was = sizes(&h);
+            h.drag(p, p + by, LEFT);
+            let by_now = sizes(&h)[which] - was[which];
+            moved.push(by_now);
+            assert!(by_now > 0.0, "{which}");
+            if which < 2 {
+                assert!((by_now * width - 30.0).abs() < 1.5, "{which} dragged at {p:?}: {}", by_now * width);
+            }
+            h.drag(p + by, p, LEFT);
+            assert!((sizes(&h)[which] - was[which]).abs() < 2e-3, "{which} back: {was:?} {:?}", sizes(&h));
+        }
+    }
+    assert_eq!(moved.len(), 12);
+}
+
+/// Beside the plot of the frames' times nothing offers to be dragged: it is not zoomed.
+#[test]
+fn the_plot_of_times_offers_no_drag() {
+    let mut h = Hand::new("spine.graph", "wait compiled\nshow status");
+    h.settle();
+    let icons: Vec<egui::CursorIcon> = (450..800).map(|y| {
+        h.at(pos2(1150.0, y as f32));
+        h.cursor
+    }).collect();
+    let plot = icons.iter().position(|c| *c == egui::CursorIcon::Crosshair).expect("no plot");
+    assert!(!icons[plot..].iter().any(|c| matches!(c, egui::CursorIcon::ResizeHorizontal | egui::CursorIcon::ResizeVertical)));
+}
+
+/// The question where to save is closed by Escape and by a click beside it, as the others are.
+#[test]
+fn the_question_where_to_save_is_left() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    for by_key in [true, false] {
+        h.press("Save as");
+        assert!(h.seen("Cancel").is_some());
+        match by_key {
+            true => h.key(Key::Escape),
+            false => h.click(pos2(20.0, 780.0)),
+        }
+        h.frames(3);
+        assert!(h.seen("Cancel").is_none(), "{by_key}");
+    }
+}
+
+/// A value of several modes is clicked for the list of them; its right click offers its default.
+#[test]
+fn a_value_of_modes_opens_its_list() {
+    let mut h = Hand::new("spine.graph", "wait compiled\nshow inspector");
+    h.settle();
+    let process = |h: &Hand| h.app.editor.shown().unwrap().around.process;
+    h.press("thread");
+    assert!(h.seen("process").is_some(), "no list");
+    h.press("process");
+    assert!(process(&h));
+    let p = h.top("process");
+    h.menu(p);
+    h.press("back to default");
+    assert!(!process(&h));
 }

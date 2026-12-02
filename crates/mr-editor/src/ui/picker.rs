@@ -87,7 +87,8 @@ impl Picker {
         if let Some(key) = picked {
             editor.push(Command::Choose(key));
         } else if !open {
-            editor.push(Command::Dismiss);
+            // The click beside it may have asked for another.
+            editor.queue.precede(Command::Dismiss);
         }
     }
 

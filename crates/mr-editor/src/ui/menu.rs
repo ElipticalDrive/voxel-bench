@@ -87,7 +87,10 @@ impl Menu {
         // What opened a picker is closed by it.
         let another = given.commands.iter().any(|c| matches!(c, Command::Ask(_)));
         let gone = matches!(&of, Of::Item(i) if !i.is_in(graph));
-        if (given.close || !stays || gone) && !another {
+        if !stays && !another {
+            // The click beside it may have asked for another.
+            editor.queue.precede(Command::Dismiss);
+        } else if (given.close || gone) && !another {
             given.commands.push(Command::Dismiss);
         }
         given.commands.into_iter().for_each(|c| editor.push(c));
