@@ -314,9 +314,9 @@ pub(crate) struct Arrival {
     pub(crate) node: String,
     ports: Vec<Port>,
     outs: Vec<Out>,
-    /// Per output, for open functions, the nodes they are made over: the reading program
+    /// Per output, for open functions, what they are made over: the reading program
     /// makes them again ([`Arrival::opened`]); the arriving node writes no such output.
-    opened: Vec<Option<Vec<Called>>>,
+    opened: Vec<Option<Closure>>,
     shared: Arc<Shared>,
     reader: Reader,
     /// For an observed edge a producer reads: the observation's name.
@@ -368,9 +368,9 @@ impl Arrival {
         }
     }
 
-    /// Per output carrying open functions: its index, the nodes they are made over, and where
-    /// their state words arrive.
-    pub(crate) fn opened(&self) -> Vec<(usize, Vec<Called>, Tap)> {
+    /// Per output carrying open functions: its index, what they are made over, and where their
+    /// state words arrive.
+    pub(crate) fn opened(&self) -> Vec<(usize, Closure, Tap)> {
         self.opened
             .iter()
             .enumerate()
@@ -684,6 +684,54 @@ impl Tap {
     }
 }
 
+/// What open functions handed between programs are made over.
+#[derive(Clone)]
+pub(crate) struct Closure {
+    /// Their node, then every node they call, at any depth ([`closure`]).
+    pub(crate) nodes: Vec<Called>,
+    /// The output of the first one (its index) they are the value of.
+    pub(crate) output: usize,
+}
+
+impl Closure {
+    /// What a source hands on for them.
+    fn gift(&self) -> Gift {
+        Gift::Open(self.nodes.iter().map(|n| n.id.clone()).collect(), values(&self.nodes), empties(&self.nodes))
+    }
+}
+
+/// The node of `graph` whose output `end` hands on, across any gates, and that output's index.
+fn source_of<'a>(
+    graph: &'a Graph,
+    component: &dyn Fn(&NodeSpec) -> Option<Component>,
+    at: &dyn Fn(&End) -> Option<usize>,
+    gates: &[Gate],
+    mut end: &'a End,
+) -> Result<(usize, usize), String> {
+    while let Some(g) = gates.iter().find(|g| g.node == end.node) {
+        end = &graph.edges.iter().find(|e| e.to.node == g.node).ok_or(format!("nothing reaches {}", g.node))?.from;
+    }
+    let n = at(end).ok_or(format!("no node `{}`", end.node))?;
+    let decl = component(&graph.nodes[n]).ok_or(format!("no component `{}` in the library", graph.nodes[n].component))?;
+    let output = decl.outputs.iter().position(|o| o.name == end.port).ok_or(format!("no output `{}`", end.port))?;
+    Ok((n, output))
+}
+
+/// What the open functions output `end` gives are made over ([`closure`]).
+fn closure_of(
+    lib: &Library,
+    graph: &Graph,
+    component: &dyn Fn(&NodeSpec) -> Option<Component>,
+    at: &dyn Fn(&End) -> Option<usize>,
+    gates: &[Gate],
+    arrives: &dyn Fn(usize) -> bool,
+    end: &End,
+) -> Result<Closure, String> {
+    let (_, output) = source_of(graph, component, at, gates, end)?;
+    let f = at(end).ok_or(format!("no node `{}`", end.node))?;
+    Ok(Closure { nodes: closure(lib, graph, component, at, gates, arrives, f)?, output })
+}
+
 /// The nodes the open functions of node `f` of `graph` are made over: `f` first, then every
 /// node they call, at any depth, each once; or why they cannot be handed between programs.
 /// Open functions that crossed a gate are made over the nodes made again on its far side
@@ -811,16 +859,8 @@ fn visit(
                 continue;
             }
             let Some(p) = at(&e.from) else { continue };
-            // Across a gate, the output called is its source's, of the same name.
-            let callee_node = match gates.iter().find(|g| g.node == graph.nodes[p].id) {
-                Some(g) => {
-                    let into = graph.edges.iter().find(|e| e.to.node == g.node).ok_or(format!("nothing reaches {}", g.node))?;
-                    at(&into.from).ok_or(format!("no node `{}`", into.from.node))?
-                }
-                None => p,
-            };
-            let callee = component(&graph.nodes[callee_node]).ok_or(format!("no component `{}`", graph.nodes[callee_node].component))?;
-            let port = callee.outputs.iter().position(|o| o.name == e.from.port).ok_or(format!("no output `{}`", e.from.port))?;
+            // Across gates, the output called is their source's.
+            let (_, port) = source_of(graph, component, at, gates, &e.from)?;
             // Through a late edge (an asynchronous one within a program is late there), what
             // the program holds for its source; through one arriving, what arrived.
             let made = match (e.asynchronous && arrives(j), e.late || e.asynchronous) {
@@ -844,12 +884,12 @@ fn visit(
 
 /// What a source hands on per output: open functions as the state words of `closures`' nodes,
 /// any other output as the program's output `name` gives it its port's name.
-fn gifts(ports: &[Port], closures: &[Option<Vec<Called>>], name: impl Fn(&str) -> String) -> Vec<Gift> {
+fn gifts(ports: &[Port], closures: &[Option<Closure>], name: impl Fn(&str) -> String) -> Vec<Gift> {
     ports
         .iter()
         .zip(closures)
         .map(|(p, c)| match c {
-            Some(c) => Gift::Open(c.iter().map(|n| n.id.clone()).collect(), values(c), empties(c)),
+            Some(c) => c.gift(),
             None => Gift::Stored(name(p.name)),
         })
         .collect()
@@ -869,12 +909,12 @@ struct Part {
 /// A source node read asynchronously: its id, the outputs read so and how each is written,
 /// and the parts reading it (each with how many values may wait for it and whether it is on a
 /// cycle with the source's producer).
-type Source = (String, Vec<Port>, Vec<Out>, Vec<(Reader, Option<u64>, bool)>, Vec<Option<Vec<Called>>>);
+type Source = (String, Vec<Port>, Vec<Out>, Vec<(Reader, Option<u64>, bool)>, Vec<Option<Closure>>);
 
 /// An asynchronous edge run: its index, the roots of its source's and its reader's parts, its
 /// output port, how that output is written, how many values may wait on it, and for open
-/// functions the nodes they are made over.
-type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>, Option<Vec<Called>>);
+/// functions what they are made over.
+type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>, Option<Closure>);
 
 /// A graph split at its asynchronous edges.
 pub(crate) struct Split {
@@ -1033,8 +1073,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     for t in &mut taken {
         if t.4 == Some(Out::Callable) {
             let e = &graph.edges[t.0];
-            let f = at(&e.from).expect("found above");
-            match closure(lib, graph, &component, &at, gates, &arrives, f) {
+            match closure_of(lib, graph, &component, &at, gates, &arrives, &e.from) {
                 Ok(c) => t.6 = Some(c),
                 Err(reason) => errors.push(invalid(format!("{} -> {}", e.from, e.to), reason)),
             }
@@ -1235,9 +1274,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let port = c.outputs[o].clone();
         let node = format!("observed {name}");
         let (gift, out, opened) = if c.functions.iter().any(|f| f.writes.contains(&Write::Output { port: o, how: Out::Callable })) {
-            let f = at(&e.from).expect("its component found");
-            match closure(lib, graph, &component, &at, gates, &arrives, f) {
-                Ok(called) => (Gift::Open(called.iter().map(|n| n.id.clone()).collect(), values(&called), empties(&called)), Out::Callable, Some(called)),
+            match closure_of(lib, graph, &component, &at, gates, &arrives, &e.from) {
+                Ok(over) => (over.gift(), Out::Callable, Some(over)),
                 Err(reason) => {
                     errors.push(invalid(&shown, reason));
                     continue;
@@ -1365,7 +1403,7 @@ fn start(
         .map(|n| n.id.clone())
         .filter(|id| !arrivals.iter().any(|a| a.node == *id))
         .collect();
-    let called = arrivals.iter().flat_map(|a| a.opened.iter().flatten().flatten()).map(|c| c.origin.clone()).collect();
+    let called = arrivals.iter().flat_map(|a| a.opened.iter().flatten().flat_map(|c| &c.nodes)).map(|c| c.origin.clone()).collect();
     let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();
     // Made only of input nodes: nothing to run, the caller's values are its values.
     let fed: HashMap<String, (Port, Vec<u32>)> = match graph.nodes.iter().all(|n| inputs.iter().any(|i| i.node == n.id)) {

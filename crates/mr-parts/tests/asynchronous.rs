@@ -2181,3 +2181,34 @@ fn open_functions_arrive_at_the_output_they_left() {
         }
     }
 }
+
+#[test]
+fn open_functions_arriving_call_the_output_they_called_past_any_gates() {
+    let _serial = serial();
+    let mut lib = opened(true);
+    lib.components.push(("two", two));
+    for gates in ["", "gate", "gate gate"] {
+        for (output, want) in [("f", 1), ("g", 2)] {
+            for gpu in [false, true] {
+                let at = if gpu { " in gpu" } else { "" };
+                let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
+                // `give` (k-th run) adds k to what it calls gives for 0.
+                let text = format!(
+                    "{kernel}node s = two\nnode x = give\nnode t = take{at}\nedge s.{output} -> x.b {gates}\nedge x.f -> t.f async\noutput o = t.out\n"
+                );
+                let Some(p) = compile(&Graph::parse(&text).unwrap(), &lib) else {
+                    eprintln!("SKIPPED: on the GPU");
+                    continue;
+                };
+                let mut p = p.unwrap_or_else(|e| panic!("{text}: {e:?}"));
+                let (start, mut got) = (Instant::now(), vec![]);
+                while got.len() < 3 {
+                    assert!(start.elapsed() < Duration::from_secs(30), "{text}: gave {got:?}");
+                    let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{text}: {f}"));
+                    got.extend(out[0].1.iter().copied().filter(|&v| v != 0));
+                }
+                assert_eq!(got, (1..=3).map(|k| k + want).collect::<Vec<u32>>(), "{text}");
+            }
+        }
+    }
+}

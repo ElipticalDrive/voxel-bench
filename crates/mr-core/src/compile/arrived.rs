@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::{Knobs, asynchronous::{self, Arrival, Called}};
+use crate::{Knobs, asynchronous::{self, Arrival, Called, Closure}};
 use super::{
-    Call, Node,
+    Call,
     failure::{Invalid, invalid},
     nodes::{Making, default_knobs, open_functions},
     system::{carried_node, empty_for},
@@ -56,7 +56,7 @@ pub(super) fn arrived_shadows(
     let mut arriving = vec![];
     for a in arrivals {
         let Some(n) = m.nodes.iter().position(|x| x.id == a.node) else { continue };
-        for (port, called, tap) in a.opened() {
+        for (port, Closure { nodes: called, output }, tap) in a.opened() {
             let first = m.nodes.len();
             let own = called_again(m, &called, n, shadow, &mut errors);
             if !errors.is_empty() {
@@ -68,7 +68,7 @@ pub(super) fn arrived_shadows(
                 }
             }
             let carried = values_given(m, &called, first, n);
-            let root = m.nodes[first].slots[port_of(&m.nodes[n], &m.nodes[first], port)];
+            let root = m.nodes[first].slots[output];
             let from = m.nodes[n].slots[port];
             for node in m.nodes.iter_mut() {
                 for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
@@ -144,10 +144,4 @@ fn values_given(m: &mut Making, called: &[Called], first: usize, beside: usize) 
         }
     }
     carried
-}
-
-/// The index among `made`'s outputs of output `port` of `arrival` (same name).
-fn port_of(arrival: &Node, made: &Node, port: usize) -> usize {
-    let name = arrival.decl.outputs[port].name;
-    made.decl.outputs.iter().position(|p| p.name == name).expect("the source's own output")
 }
