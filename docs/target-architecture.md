@@ -648,6 +648,10 @@ is checked at compile time.
   interfaces. A graph is valid only if every node has the inputs it needs.
 - A node that cannot support a connection makes the graph invalid, with the reason shown.
 - A feature of the graph that a node's kernel does not offer makes the graph invalid.
+- A connection may be invalid for a technical reason (a component whose state cannot be
+  moved to where its function is asked to run, for one). The refusal says plainly that the
+  action is invalid and states the technical reason; no message misleads about why (owner,
+  2026-12-01).
 - Late edges whose open functions call each other in a cycle are a self-reference error:
   each call around the cycle asks for a frame further back, without end. It is an error of
   its own kind, not a type mismatch (owner, 2026-12-01).

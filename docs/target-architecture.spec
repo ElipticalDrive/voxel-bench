@@ -682,6 +682,7 @@ L3  o  must   all g: Graph | valid(g) => all i: Input | (need(i) = Always => con
               -- some inputs are optional, some alternative interfaces
 L3a o  must   all n: Node, e: Edge | "n cannot support e" => not valid(g) and shows(System, reason(e))
 L3b o  must   all n: Node, x | uses(n, x) and not offers(kernel(n), x) => not valid(g)
+L3c o:12-01 must "a connection may be invalid for a technical reason; the refusal says plainly that the action is invalid and states the technical reason; no message misleads about why"
 L4  p  must   all g: Graph | not valid(g) <=> count(invalid(g)) > 0
               -- the only reasons: mismatched types, a node missing an input it needs, no implementation for a node's
               -- kernel devices and API, a feature its kernel does not offer, a cycle with no timing to break it, a self-reference
