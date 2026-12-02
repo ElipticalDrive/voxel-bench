@@ -1,7 +1,7 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port, Ray, Region, Vec3, math};
+use mr_core::{ApiType, Difference, Element, Field, Number, Port, Ray, Region, Vec3, math};
 
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left) of a frame
@@ -83,6 +83,14 @@ pub struct Sample(pub Ray);
 
 impl Element for Sample {
     const WORDS: usize = 6;
+    const FIELDS: &'static [Field] = &[
+        Field { name: "ox", word: 0, number: Number::F32 },
+        Field { name: "oy", word: 1, number: Number::F32 },
+        Field { name: "oz", word: 2, number: Number::F32 },
+        Field { name: "dx", word: 3, number: Number::F32 },
+        Field { name: "dy", word: 4, number: Number::F32 },
+        Field { name: "dz", word: 5, number: Number::F32 },
+    ];
     const TYPES: &'static [ApiType] = &[ApiType {
         api: "wgsl",
         name: "RaySample",

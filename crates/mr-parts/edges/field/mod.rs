@@ -47,7 +47,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         upload: upload::<T>,
         download: download::<T>,
         measure: mr_core::measure_of::<T>(),
-        fields: &[],
+        fields: T::FIELDS,
     })
 }
 

@@ -35,6 +35,19 @@ const WGSL: &str = "struct Triangle { ax: f32, ay: f32, az: f32, bx: f32, by: f3
 
 impl Element for Triangle {
     const WORDS: usize = 10;
+    /// Corners `ax ay az`, `bx by bz`, `cx cy cz`, and the `material`.
+    const FIELDS: &'static [Field] = &[
+        Field { name: "ax", word: 0, number: Number::F32 },
+        Field { name: "ay", word: 1, number: Number::F32 },
+        Field { name: "az", word: 2, number: Number::F32 },
+        Field { name: "bx", word: 3, number: Number::F32 },
+        Field { name: "by", word: 4, number: Number::F32 },
+        Field { name: "bz", word: 5, number: Number::F32 },
+        Field { name: "cx", word: 6, number: Number::F32 },
+        Field { name: "cy", word: 7, number: Number::F32 },
+        Field { name: "cz", word: 8, number: Number::F32 },
+        Field { name: "material", word: 9, number: Number::U32 },
+    ];
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Triangle", decls: WGSL }];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
@@ -64,20 +77,6 @@ impl Element for Triangle {
 /// What a triangles edge carries: this frame's mesh.
 pub type Value = Arc<Vec<Triangle>>;
 
-/// One triangle given in text: corners `ax ay az`, `bx by bz`, `cx cy cz`, and its `material`.
-const FIELDS: &[Field] = &[
-    Field { name: "ax", word: 0, number: Number::F32 },
-    Field { name: "ay", word: 1, number: Number::F32 },
-    Field { name: "az", word: 2, number: Number::F32 },
-    Field { name: "bx", word: 3, number: Number::F32 },
-    Field { name: "by", word: 4, number: Number::F32 },
-    Field { name: "bz", word: 5, number: Number::F32 },
-    Field { name: "cx", word: 6, number: Number::F32 },
-    Field { name: "cy", word: 7, number: Number::F32 },
-    Field { name: "cz", word: 8, number: Number::F32 },
-    Field { name: "material", word: 9, number: Number::U32 },
-];
-
 /// A port carrying triangles; stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).stored(Stored {
@@ -87,7 +86,7 @@ pub fn port(name: &'static str) -> Port {
         upload,
         download,
         measure: measure_of::<Triangle>(),
-        fields: FIELDS,
+        fields: Triangle::FIELDS,
     })
 }
 

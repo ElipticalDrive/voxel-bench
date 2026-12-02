@@ -1,7 +1,7 @@
 //! A set of screen tiles: rectangles of pixels `[x0, x1) x [y0, y1)`, none empty.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Port, Stored};
+use mr_core::{ApiType, Field, Number, Port, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tile {
@@ -23,10 +23,18 @@ pub type Value = Arc<Vec<Tile>>;
 
 const WGSL: &str = "struct Tile { x0: u32, y0: u32, x1: u32, y1: u32 }\n";
 
+/// A tile's rectangle: `x0 y0` its first pixel, `x1 y1` one past the last.
+const FIELDS: &[Field] = &[
+    Field { name: "x0", word: 0, number: Number::U32 },
+    Field { name: "y0", word: 1, number: Number::U32 },
+    Field { name: "x1", word: 2, number: Number::U32 },
+    Field { name: "y1", word: 3, number: Number::U32 },
+];
+
 /// A port carrying tiles; stored, one `Tile` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Tile", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: &[] })
+    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

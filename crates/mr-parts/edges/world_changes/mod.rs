@@ -3,7 +3,7 @@
 //! in one frame's set, so the items may be applied in any order, or all at once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Port, Stored};
+use mr_core::{ApiType, Field, Number, Port, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -17,10 +17,18 @@ pub type Value = Arc<Vec<Change>>;
 /// What WGSL code sees of a change.
 const WGSL: &str = "struct Change { cx: i32, cy: i32, cz: i32, material: u32 }\n";
 
+/// A change: the `cx cy cz` cell and the `material` it is set to.
+const FIELDS: &[Field] = &[
+    Field { name: "cx", word: 0, number: Number::I32 },
+    Field { name: "cy", word: 1, number: Number::I32 },
+    Field { name: "cz", word: 2, number: Number::I32 },
+    Field { name: "material", word: 3, number: Number::U32 },
+];
+
 /// A port carrying world changes; stored, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: &[] })
+    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

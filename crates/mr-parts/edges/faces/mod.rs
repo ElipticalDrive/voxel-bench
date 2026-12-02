@@ -3,7 +3,7 @@
 //! world can be seen (faces hidden behind others may be included); a face appears at most once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port, Stored, math::rounding_steps};
+use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, math::rounding_steps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Face {
@@ -53,10 +53,21 @@ pub type Value = Arc<Vec<Face>>;
 /// What WGSL code sees of a face.
 const WGSL: &str = "struct Face { cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32 }\n";
 
+/// A face: the `cx cy cz` cell, the `nx ny nz` normal and the `material`.
+const FACE_FIELDS: &[Field] = &[
+    Field { name: "cx", word: 0, number: Number::I32 },
+    Field { name: "cy", word: 1, number: Number::I32 },
+    Field { name: "cz", word: 2, number: Number::I32 },
+    Field { name: "nx", word: 3, number: Number::I32 },
+    Field { name: "ny", word: 4, number: Number::I32 },
+    Field { name: "nz", word: 5, number: Number::I32 },
+    Field { name: "material", word: 6, number: Number::U32 },
+];
+
 /// A port carrying faces; stored, one `Face` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, measure: None, fields: &[] })
+    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, measure: None, fields: FACE_FIELDS })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {
@@ -100,6 +111,17 @@ const SAMPLE_WGSL: &str = "struct FaceSample { t: f32, cx: i32, cy: i32, cz: i32
 
 impl Element for Sample {
     const WORDS: usize = 9;
+    const FIELDS: &'static [Field] = &[
+        Field { name: "t", word: 0, number: Number::F32 },
+        Field { name: "cx", word: 1, number: Number::I32 },
+        Field { name: "cy", word: 2, number: Number::I32 },
+        Field { name: "cz", word: 3, number: Number::I32 },
+        Field { name: "nx", word: 4, number: Number::I32 },
+        Field { name: "ny", word: 5, number: Number::I32 },
+        Field { name: "nz", word: 6, number: Number::I32 },
+        Field { name: "material", word: 7, number: Number::U32 },
+        Field { name: "copies", word: 8, number: Number::U32 },
+    ];
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "FaceSample", decls: SAMPLE_WGSL }];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {

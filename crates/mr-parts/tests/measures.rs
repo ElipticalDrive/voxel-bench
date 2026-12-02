@@ -121,3 +121,60 @@ fn unmeasured_is_equality_only_and_missing_is_counted() {
     assert_eq!(c.kind(MISSING).map(|k| k.count), Some(1));
     assert!(c.to_string().contains("equality only"), "{c}");
 }
+
+/// Every stored type of the library's ports, once, with its name: also each variant of a type
+/// with parts (the hits with and without the orientation).
+fn stored_types() -> Vec<(String, Stored)> {
+    let mut seen: Vec<TypeId> = vec![];
+    let mut out = vec![];
+    for (_, make) in &mr_parts::library().components {
+        let c = make();
+        for p in c.inputs.iter().chain(&c.outputs) {
+            let mut ports = vec![p.clone()];
+            if let Some(parts) = p.parts {
+                ports.extend((1..1u32 << parts.parts.len()).map(|held| (parts.variant)(held)));
+            }
+            for p in ports {
+                if let Some(s) = p.stored
+                    && !seen.contains(&p.ty)
+                {
+                    seen.push(p.ty);
+                    out.push((short(p.ty_name).to_string(), s));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every stored type states the fields of its element (so the program outside can name what
+/// an element holds): each lies inside the element's words, no two share a word or a name, and
+/// every word of the element is one of them; a type covering none or part of its words fails,
+/// named, so a new element type cannot forget them.
+#[test]
+fn every_stored_type_names_every_word_of_its_element() {
+    let types = stored_types();
+    assert!(types.len() >= 10, "stored types: {:?}", types.iter().map(|t| &t.0).collect::<Vec<_>>());
+    let mut problems = vec![];
+    for (name, s) in &types {
+        let mut named = vec![false; s.words];
+        for (i, f) in s.fields.iter().enumerate() {
+            if f.word >= s.words {
+                problems.push(format!("{name}: field `{}` is word {} of {}", f.name, f.word, s.words));
+                continue;
+            }
+            if named[f.word] {
+                problems.push(format!("{name}: word {} is named twice (`{}`)", f.word, f.name));
+            }
+            named[f.word] = true;
+            if s.fields[..i].iter().any(|g| g.name == f.name) {
+                problems.push(format!("{name}: two fields are named `{}`", f.name));
+            }
+        }
+        let missing: Vec<usize> = (0..s.words).filter(|&w| !named[w]).collect();
+        if !missing.is_empty() {
+            problems.push(format!("{name}: words {missing:?} of {} have no field", s.words));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

@@ -2,7 +2,7 @@
 //! per column.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Port};
+use mr_core::{ApiType, Difference, Element, Field, Number, Port};
 
 /// One column: the cells `bottom..=top` at its (x, z) are solid, all of `material` (never 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +90,14 @@ const SAMPLE_WGSL: &str = "struct ColumnSample { x: i32, z: i32, bottom: i32, to
 
 impl Element for Sample {
     const WORDS: usize = 6;
+    const FIELDS: &'static [Field] = &[
+        Field { name: "x", word: 0, number: Number::I32 },
+        Field { name: "z", word: 1, number: Number::I32 },
+        Field { name: "bottom", word: 2, number: Number::I32 },
+        Field { name: "top", word: 3, number: Number::I32 },
+        Field { name: "material", word: 4, number: Number::U32 },
+        Field { name: "stray", word: 5, number: Number::U32 },
+    ];
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "ColumnSample", decls: SAMPLE_WGSL }];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {

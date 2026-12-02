@@ -472,6 +472,9 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// The type's own measure of how two of its elements differ (see [`Difference`]), stated
     /// with the type; `None`: compared for equality only.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = None;
+    /// The numbers the element is given by (named, each one word of its `WORDS`), declared
+    /// once with the type: the stored form of every container of it carries them.
+    const FIELDS: &'static [Field] = &[];
 }
 
 /// One way two elements of a type differ, in the type's own measure: a kind the type names
@@ -512,8 +515,9 @@ pub struct Stored {
     /// The type's own measure of difference between two elements; `None`: compared for
     /// equality only.
     pub measure: Option<Measure>,
-    /// The numbers a value of one element is given by in text, each one word of the element
-    /// ([`Field`]); empty: none (the value is given only whole, as words).
+    /// The numbers one element holds, each one word of it ([`Field`]; for an element type, its
+    /// [`Element::FIELDS`]): what a value of one element is given by in text, and what the
+    /// program outside names in a value; empty: none (given only whole, as words).
     pub fields: &'static [Field],
 }
 

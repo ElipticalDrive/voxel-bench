@@ -61,6 +61,11 @@ impl crate::Element for Vec3 {
     const WORDS: usize = 3;
     const TYPES: &'static [crate::ApiType] = &[];
     const SHARED: Option<&'static str> = Some("Vec3");
+    const FIELDS: &'static [crate::Field] = &[
+        crate::Field { name: "x", word: 0, number: crate::Number::F32 },
+        crate::Field { name: "y", word: 1, number: crate::Number::F32 },
+        crate::Field { name: "z", word: 2, number: crate::Number::F32 },
+    ];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.extend(self.map(f32::to_bits));

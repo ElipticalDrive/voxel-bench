@@ -9,7 +9,7 @@
 //! the providers of those ([`Hit`]`<`[`Orientation`]`>`; `Hit<()>` holds none).
 use std::sync::Arc;
 
-use mr_core::{ApiType, Container, Difference, Element, Family, Io, Parts, Port, Ray, TypePart, math::rounding_steps};
+use mr_core::{ApiType, Container, Difference, Element, Family, Field, Number, Io, Parts, Port, Ray, TypePart, math::rounding_steps};
 
 /// The part of a hit given on demand: the surface's orientation where the ray met it.
 pub const ORIENTATION: &str = "orientation";
@@ -29,6 +29,8 @@ pub trait Orient: Copy + Default + std::fmt::Debug + PartialEq + Send + Sync + '
     /// The WGSL name of a hit holding it, and its declarations.
     const WGSL: (&'static str, &'static str);
     const TYPES: &'static [ApiType];
+    /// The fields of a hit holding it.
+    const HIT_FIELDS: &'static [Field];
     /// The orientation, computed by `f` only where held.
     fn make(f: impl FnOnce() -> [f32; 3]) -> Self;
     /// It, all zero where not held.
@@ -56,6 +58,13 @@ const WGSL1: &str = "struct HitN { t: f32, cx: i32, cy: i32, cz: i32, nx: f32, n
 impl Orient for () {
     const NONE: () = ();
     const WORDS: usize = 0;
+    const HIT_FIELDS: &'static [Field] = &[
+        Field { name: "t", word: 0, number: Number::F32 },
+        Field { name: "cx", word: 1, number: Number::I32 },
+        Field { name: "cy", word: 2, number: Number::I32 },
+        Field { name: "cz", word: 3, number: Number::I32 },
+        Field { name: "material", word: 4, number: Number::U32 },
+    ];
     const WGSL: (&'static str, &'static str) = ("Hit", WGSL0);
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Hit", decls: WGSL0 }];
     #[inline]
@@ -73,6 +82,16 @@ impl Orient for () {
 impl Orient for Orientation {
     const NONE: Orientation = Orientation([0.0; 3]);
     const WORDS: usize = 3;
+    const HIT_FIELDS: &'static [Field] = &[
+        Field { name: "t", word: 0, number: Number::F32 },
+        Field { name: "cx", word: 1, number: Number::I32 },
+        Field { name: "cy", word: 2, number: Number::I32 },
+        Field { name: "cz", word: 3, number: Number::I32 },
+        Field { name: "nx", word: 4, number: Number::F32 },
+        Field { name: "ny", word: 5, number: Number::F32 },
+        Field { name: "nz", word: 6, number: Number::F32 },
+        Field { name: "material", word: 7, number: Number::U32 },
+    ];
     const WGSL: (&'static str, &'static str) = ("HitN", WGSL1);
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "HitN", decls: WGSL1 }];
     #[inline]
@@ -159,6 +178,7 @@ pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
 impl<O: Orient> Element for Hit<O> {
     const WORDS: usize = 5 + O::WORDS;
     const TYPES: &'static [ApiType] = O::TYPES;
+    const FIELDS: &'static [Field] = O::HIT_FIELDS;
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.push(self.t.to_bits());

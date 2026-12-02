@@ -2,7 +2,7 @@
 //! outside the bounds is empty.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Cursor, Difference, Element, Port, TypeFn};
+use mr_core::{ApiType, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
 pub trait VoxelVolume {
     /// A box holding every non-empty cell, perhaps larger (a tighter box only saves work):
@@ -128,6 +128,13 @@ const SAMPLE_WGSL: &str = "struct VolumeSample { cx: i32, cy: i32, cz: i32, mate
 
 impl Element for Sample {
     const WORDS: usize = 5;
+    const FIELDS: &'static [Field] = &[
+        Field { name: "cx", word: 0, number: Number::I32 },
+        Field { name: "cy", word: 1, number: Number::I32 },
+        Field { name: "cz", word: 2, number: Number::I32 },
+        Field { name: "material", word: 3, number: Number::U32 },
+        Field { name: "stray", word: 4, number: Number::U32 },
+    ];
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "VolumeSample", decls: SAMPLE_WGSL }];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {

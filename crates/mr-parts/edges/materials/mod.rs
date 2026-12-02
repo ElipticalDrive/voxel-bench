@@ -26,6 +26,11 @@ impl Element for Material {
         Material { colour: Vec3::read(w) }
     }
     /// Per component of the colour, its rounding steps.
+    const FIELDS: &'static [Field] = &[
+        Field { name: "r", word: 0, number: Number::F32 },
+        Field { name: "g", word: 1, number: Number::F32 },
+        Field { name: "b", word: 2, number: Number::F32 },
+    ];
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| (Vec3::MEASURE.expect("measured"))(&a.colour, &b.colour));
 }
 
@@ -38,13 +43,6 @@ pub fn colour(list: &[Material], material: u16) -> Vec3 {
     list.get(k).or(list.last()).map_or([0.0; 3], |m| m.colour)
 }
 
-/// One material given in text: its colour's `r g b`.
-const FIELDS: &[Field] = &[
-    Field { name: "r", word: 0, number: Number::F32 },
-    Field { name: "g", word: 1, number: Number::F32 },
-    Field { name: "b", word: 2, number: Number::F32 },
-];
-
 /// A port carrying materials; stored, one `Material` per item.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).stored(Stored {
@@ -54,7 +52,7 @@ pub fn port(name: &'static str) -> Port {
         upload,
         download,
         measure: measure_of::<Material>(),
-        fields: FIELDS,
+        fields: Material::FIELDS,
     })
 }
 
