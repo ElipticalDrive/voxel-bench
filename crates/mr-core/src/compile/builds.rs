@@ -1,10 +1,10 @@
 //! Builds: what one costs, fused code built in the background and swapped in.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::backend::{Backend, Bind, Built, Plan};
-use super::{Program, each_once, checks::{Checking, Shown}, failure::{Invalid, invalid, panic_text}};
+use crate::{backend::{Backend, Bind, Built, Plan}, model::Domain};
+use super::{Program, each_once, checks::{Checking, Shown}, engines::Engine, failure::{Invalid, invalid, panic_text}};
 
 /// A program dropped while its fused form is being built waits for the build: a build left
 /// running past the program can still be using a device when the process ends and the
@@ -94,6 +94,36 @@ pub(super) struct Form {
     pub(super) inline: HashSet<(usize, usize, usize)>,
     pub(super) schedule: Vec<(usize, usize)>,
     pub(super) host_reads: HashSet<usize>,
+}
+
+/// What `form` needs built (node, function, engine): code of an API that is not native, or of
+/// one that is, for a function with fused reads.
+pub(super) fn to_build(plan: &Plan, exec: &[Vec<usize>], engines: &[Engine], form: &Form) -> Vec<(usize, usize, usize)> {
+    let wants = |n: usize, f: usize, e: usize| {
+        let fused = form.inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
+        (!engines[e].facts.native || fused) && plan.nodes[n].decl.functions[f].domain != Domain::Open
+    };
+    let keys = form.schedule.iter().flat_map(|&(n, f)| exec[n].iter().map(move |&e| (n, f, e)));
+    keys.filter(|&(n, f, e)| wants(n, f, e)).collect()
+}
+
+/// Builds by the (node, function, engine) they are of, and what each cost.
+type BuiltNow = (HashMap<(usize, usize, usize), (Built, Vec<Bind>)>, Vec<BuildCost>);
+
+/// Builds `keys` before the first frame.
+pub(super) fn build_now(plan: &Plan, engines: &[Engine], keys: Vec<(usize, usize, usize)>) -> Result<BuiltNow, Vec<Invalid>> {
+    let (mut built, mut costs, mut errors) = (HashMap::new(), vec![], vec![]);
+    for (n, f, e) in keys {
+        let (made, cost) = build_timed(&*engines[e].backend, engines[e].api, plan, (n, f), BuildWhen::Compile);
+        costs.push(cost);
+        match made {
+            Ok(b) => {
+                built.insert((n, f, e), b);
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    if errors.is_empty() { Ok((built, costs)) } else { Err(errors) }
 }
 
 /// Builds made, by the (node, function, engine) they are of.

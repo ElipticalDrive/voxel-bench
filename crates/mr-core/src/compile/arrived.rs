@@ -2,8 +2,13 @@
 
 use std::collections::HashMap;
 
-use crate::{asynchronous, DynNode, Knobs, Library, asynchronous::Arrival, model::Domain};
-use super::{Call, Node, failure::{Invalid, invalid}, system::{carried_node, empty_for}};
+use crate::asynchronous::{self, Arrival, Called};
+use super::{
+    Call, Node,
+    failure::{Invalid, invalid},
+    nodes::{Making, default_knobs, open_functions},
+    system::{carried_node, empty_for},
+};
 
 /// The id of the node made again for node `id` of another program, as it arrived
 /// ([`arrived_shadows`]).
@@ -33,113 +38,108 @@ pub(super) struct Arriving {
 }
 
 /// For each output of an arriving node carrying open functions: the nodes they are made over
-/// in the program they come from, made again here as shadows of themselves (`Plan::shadow`:
-/// the same component and knobs, open functions only, each calling the next as there), their
-/// state given at each run's start from the words that arrived (`Program::carry_arrived`);
-/// every input bound to the output bound to the first one's instead, with the empty value of
-/// the type for a run in which none arrived (`Plan::empty`). A stored value they read
-/// arrives beside their words and is given by a node of its own (`Carried`).
-#[allow(clippy::too_many_arguments)]
+/// in the program they come from, made again here as shadows of themselves (`shadow`, as in
+/// `Plan::shadow`: the same component and knobs, open functions only, each calling the next as
+/// there), their state given at each run's start from the words that arrived
+/// (`Program::carry_arrived`); every input bound to the output bound to the first one's
+/// instead, with the empty value of the type for a run in which none arrived (`Plan::empty`).
+/// A stored value they read arrives beside their words and is given by a node of its own
+/// (`Carried`).
 pub(super) fn arrived_shadows(
-    nodes: &mut Vec<Node>,
-    exec: &mut Vec<Vec<usize>>,
-    dynamic: &mut Vec<Box<dyn DynNode>>,
-    slot_count: &mut usize,
+    m: &mut Making,
     arrivals: &[Arrival],
-    lib: &Library,
     shadow: &mut HashMap<usize, usize>,
-    empty: &mut HashMap<usize, usize>,
 ) -> Result<Vec<Arriving>, Vec<Invalid>> {
     let mut errors = vec![];
     let mut arriving = vec![];
     for a in arrivals {
-        let Some(n) = nodes.iter().position(|x| x.id == a.node) else { continue };
+        let Some(n) = m.nodes.iter().position(|x| x.id == a.node) else { continue };
         for (port, called, tap) in a.opened() {
-            let first = nodes.len();
-            let mut own = vec![];
-            for c in &called {
-                let Some(mut decl) = lib.component(&c.component).map(|d| crate::parts::declared(d, &c.held)) else {
-                    errors.push(invalid(&c.id, format!("no component `{}` in the library", c.component)));
-                    continue;
-                };
-                let mut knobs = crate::parts::knobs(
-                    Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() },
-                    &decl,
-                    &c.held,
-                );
-                for (name, value) in &c.knobs {
-                    if let Some(k) = knobs.values.iter_mut().find(|(k, _)| k == name) {
-                        k.1 = *value;
-                    }
-                }
-                own.extend(
-                    (0..decl.functions.len())
-                        .filter(|&f| decl.functions[f].domain == Domain::Open)
-                        .enumerate()
-                        .map(|(g, f)| ((nodes.len(), g), f)),
-                );
-                decl.functions.retain(|f| f.domain == Domain::Open);
-                let slots = (*slot_count..*slot_count + decl.outputs.len()).collect();
-                *slot_count += decl.outputs.len();
-                shadow.insert(nodes.len(), nodes.len());
-                dynamic.push((decl.new)(&knobs));
-                exec.push(exec[n].clone());
-                nodes.push(Node {
-                    id: arrived_id(&c.id),
-                    bound: vec![None; decl.inputs.len()],
-                    decl,
-                    knobs,
-                    slots,
-                });
-            }
+            let first = m.nodes.len();
+            let own = called_again(m, &called, n, shadow, &mut errors);
             if !errors.is_empty() {
                 continue;
             }
             for (i, c) in called.iter().enumerate() {
                 for &(input, k, out) in &c.calls {
-                    let slot = nodes[first + k].slots[out];
-                    nodes[first + i].bound[input] = Some(slot);
+                    m.nodes[first + i].bound[input] = Some(m.nodes[first + k].slots[out]);
                 }
             }
-            // Each stored value read, given by a node of its own to every input reading it.
-            let mut carried: Vec<usize> = vec![];
-            for (id, input) in asynchronous::values(&called) {
-                let i = called.iter().position(|c| c.id == id).expect("a node made again");
-                let port = nodes[first + i].decl.inputs[input].clone();
-                let id = format!("{id}.{} as it arrived", port.name);
-                carried.push(carried_node(nodes, exec, dynamic, slot_count, id, port, n, lib));
-            }
-            for (i, c) in called.iter().enumerate() {
-                for &(input, v) in &c.reads {
-                    nodes[first + i].bound[input] = Some(nodes[carried[v]].slots[0]);
-                }
-            }
-            let root = nodes[first].slots[port_of(&nodes[n], &nodes[first], port)];
-            let from = nodes[n].slots[port];
-            for node in nodes.iter_mut() {
+            let carried = values_given(m, &called, first, n);
+            let root = m.nodes[first].slots[port_of(&m.nodes[n], &m.nodes[first], port)];
+            let from = m.nodes[n].slots[port];
+            for node in m.nodes.iter_mut() {
                 for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
                     *b = Some(root);
                 }
             }
-            let out = nodes[n].decl.outputs[port].clone();
+            let out = m.nodes[n].decl.outputs[port].clone();
             // Checked when the graph was split for an asynchronous edge; an observation of a
             // type with no empty value holds none in a frame in which nothing arrived.
             assert!(out.empty.is_some() || a.observed.is_some(), "checked when the graph was split");
-            if out.empty.is_some() {
-                empty_for(nodes, exec, dynamic, slot_count, empty, root, &out, n, lib);
-            }
+            empty_for(m, root, &out, n);
             // Open functions they call that may hold the empty value of their type there.
             let mut empties = vec![];
             for (id, o) in asynchronous::empties(&called) {
                 let i = called.iter().position(|c| c.id == id).expect("a node made again");
-                let (slot, out) = (nodes[first + i].slots[o], nodes[first + i].decl.outputs[o].clone());
-                empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, n, lib);
+                let (slot, out) = (m.nodes[first + i].slots[o], m.nodes[first + i].decl.outputs[o].clone());
+                empty_for(m, slot, &out, n);
                 empties.push(slot);
             }
-            arriving.push(Arriving { observed: a.observed.clone(), tap, root, shadows: (first..first + called.len()).collect(), carried, empties, own });
+            let shadows = (first..first + called.len()).collect();
+            arriving.push(Arriving { observed: a.observed.clone(), tap, root, shadows, carried, empties, own });
         }
     }
     if errors.is_empty() { Ok(arriving) } else { Err(errors) }
+}
+
+/// Makes the nodes `called` again where node `beside` runs; returns each of their functions
+/// with its index among its component's own.
+fn called_again(
+    m: &mut Making,
+    called: &[Called],
+    beside: usize,
+    shadow: &mut HashMap<usize, usize>,
+    errors: &mut Vec<Invalid>,
+) -> Vec<(Call, usize)> {
+    let mut own = vec![];
+    for c in called {
+        let Some(mut decl) = m.lib.component(&c.component).map(|d| crate::parts::declared(d, &c.held)) else {
+            errors.push(invalid(&c.id, format!("no component `{}` in the library", c.component)));
+            continue;
+        };
+        let mut knobs = crate::parts::knobs(default_knobs(&decl), &decl, &c.held);
+        for (name, value) in &c.knobs {
+            if let Some(k) = knobs.values.iter_mut().find(|(k, _)| k == name) {
+                k.1 = *value;
+            }
+        }
+        let open = open_functions(&decl);
+        decl.functions = open.iter().map(|&f| decl.functions[f].clone()).collect();
+        let object = (decl.new)(&knobs);
+        let s = m.add(arrived_id(&c.id), decl, knobs, object, m.exec[beside].clone());
+        own.extend(open.into_iter().enumerate().map(|(g, f)| ((s, g), f)));
+        shadow.insert(s, s);
+    }
+    own
+}
+
+/// Makes the node giving each stored value the nodes `called` (made again from node `first`
+/// on) read, and binds every input reading it to that node; returns those nodes.
+fn values_given(m: &mut Making, called: &[Called], first: usize, beside: usize) -> Vec<usize> {
+    let mut carried: Vec<usize> = vec![];
+    for (id, input) in asynchronous::values(called) {
+        let i = called.iter().position(|c| c.id == id).expect("a node made again");
+        let port = m.nodes[first + i].decl.inputs[input].clone();
+        let id = format!("{id}.{} as it arrived", port.name);
+        carried.push(carried_node(m, id, port, beside));
+    }
+    for (i, c) in called.iter().enumerate() {
+        for &(input, v) in &c.reads {
+            m.nodes[first + i].bound[input] = Some(m.nodes[carried[v]].slots[0]);
+        }
+    }
+    carried
 }
 
 /// The index among `made`'s outputs of output `port` of `arrival` (same name).

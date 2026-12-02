@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{asynchronous, backend::Plan, graph::{End, Graph}, model::{Access, Read}};
-use super::{Program, engines::Engine, fuse::Refusals};
+use super::{Program, engines::Engine, failure::{Invalid, invalid}, fuse::Refusals};
 
 /// How an edge of the graph came out of compilation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +132,25 @@ impl EdgeShown {
             ),
         }
     }
+}
+
+/// Refuses the edges of `graph` marked `fuse` or `apart` in vain, by how they came out
+/// (`shown`, one per edge); `fuse`: whether fusion is on.
+pub(super) fn check_marks(graph: &Graph, shown: &[EdgeShown], fuse: bool) -> Result<(), Vec<Invalid>> {
+    let mut errors = vec![];
+    for (e, shown) in graph.edges.iter().zip(shown) {
+        match (&shown.how, e.fuse) {
+            (EdgeHow::Stored(reason), Some(true)) if fuse => {
+                errors.push(invalid(&shown.edge, format!("marked `fuse`, and it cannot be: {reason}")))
+            }
+            (EdgeHow::CompiledIn | EdgeHow::Called, Some(_)) => errors.push(invalid(
+                &shown.edge,
+                "marked `fuse` or `apart`, and it carries an open function, which always runs where its caller runs",
+            )),
+            _ => {}
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
 /// Puts the edges shown, gathered from the parts a graph was split into, in the graph's order.

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{backend::Plan, model::{Access, Domain, Out, Read, Write}};
-use super::engines::Engine;
+use super::{Call, bind::written, engines::Engine};
 
 /// Whether functions `a` and `b` (node, function) run over the same grid: both over a grid
 /// stated by the same shape from the same value.
@@ -117,7 +117,7 @@ pub(super) fn fusions(
 }
 
 /// The slots some reader reads stored (not fused) or that are the system's outputs.
-pub(super) fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
+fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
     let mut needed: HashSet<usize> = outputs.collect();
     for (n, node) in plan.nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
@@ -132,4 +132,26 @@ pub(super) fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashS
         }
     }
     needed
+}
+
+/// The functions of `full` that run with the reads `inline` fused: a writer whose every read was
+/// fused is not run (the rule made it pure, writing that one output).
+pub(super) fn fused_schedule(
+    plan: &mut Plan,
+    inline: &HashSet<(usize, usize, usize)>,
+    full: &[Call],
+    outputs: &[(String, usize)],
+) -> Vec<Call> {
+    plan.inline = inline.clone();
+    let needed = needed(plan, outputs.iter().map(|o| o.1));
+    plan.inline = HashSet::new();
+    let fused: HashSet<usize> = inline
+        .iter()
+        .map(|&(n, _, i)| plan.nodes[n].bound[i].expect("a fused read is bound"))
+        .collect();
+    let runs = |&(n, f): &Call| {
+        let slots = written(&plan.nodes[n], f);
+        !(slots.iter().any(|s| fused.contains(s)) && slots.iter().all(|s| !needed.contains(s)))
+    };
+    full.iter().copied().filter(runs).collect()
 }

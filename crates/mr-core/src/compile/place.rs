@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{DynNode, backend::Plan, model::{Access, Domain, Out, Read, Write}};
-use super::{Call, NodeState, bind::open_function, engines::Engine, failure::{Invalid, invalid}, rounds::Rounds};
+use super::{Call, NodeState, bind::open_function, engines::Engine, failure::{Invalid, invalid}, nodes::open_functions, rounds::Rounds};
 
 /// The open functions whose callable value a native caller reads, with that caller's engine,
 /// and per shadow the engines holding words code calling it runs on.
@@ -18,9 +18,9 @@ pub(super) fn place(
     exec: &[Vec<usize>],
     states: &[NodeState],
     dynamic: &[Box<dyn DynNode>],
-    errors: &mut Vec<Invalid>,
-) -> Placed {
+) -> Result<Placed, Vec<Invalid>> {
     let nodes = &plan.nodes;
+    let mut errors = vec![];
     let mut native_open = HashMap::new();
     let mut shadow_engines: HashMap<usize, HashSet<usize>> = HashMap::new();
     // (node, function, engine it runs on) still to visit: every non-open function, then the
@@ -52,8 +52,8 @@ pub(super) fn place(
                 .find_map(|p| plan.empty.get(&node.slots[p]));
             // A shadow of what arrived from another program is called natively as any node.
             if native && o != n {
-                if let Some(g) = empty.and_then(|_| nodes[o].decl.functions.iter().position(|x| x.name == decl.name)) {
-                    todo.push((o, g, e));
+                if empty.is_some() {
+                    todo.push((o, open_functions(&nodes[o].decl)[f], e));
                 }
                 continue;
             }
@@ -168,7 +168,29 @@ pub(super) fn place(
             }
         }
     }
-    (native_open, shadow_engines)
+    given_along(plan, &mut shadow_engines);
+    if errors.is_empty() { Ok((native_open, shadow_engines)) } else { Err(errors) }
+}
+
+/// A shadow of a node made again for what crossed or arrived, or of another shadow, takes its
+/// words on the engines it is called on: that node is given them there too (along a chain of
+/// shadows, each).
+fn given_along(plan: &Plan, shadow_engines: &mut HashMap<usize, HashSet<usize>>) {
+    loop {
+        let mut grew = false;
+        for (s, es) in shadow_engines.clone() {
+            let o = plan.shadow[&s];
+            if o != s && plan.shadow.contains_key(&o) {
+                let to = shadow_engines.entry(o).or_default();
+                let before = to.len();
+                to.extend(es);
+                grew |= to.len() > before;
+            }
+        }
+        if !grew {
+            return;
+        }
+    }
 }
 
 /// Observed open functions: each called on a native engine its node runs on, every frame,

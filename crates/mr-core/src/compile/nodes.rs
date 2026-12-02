@@ -1,6 +1,231 @@
-//! What a component must declare of itself to be made a node.
+//! The nodes of a program being compiled: made from the graph's, and added by the system.
 
-use crate::{Library, model::{Access, Domain, Out, Read, Write}};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::{
+    Component, DynNode, Knobs, Library,
+    asynchronous::Arrival,
+    gate::Gate,
+    graph::{Graph, NodeSpec},
+    input::Input,
+    model::{Access, Domain, Out, Read, Write},
+};
+use super::{
+    Call, Node,
+    engines::{Devices, Engine, choose, splits},
+    failure::{Invalid, invalid},
+};
+
+/// The nodes of a graph the system stands for, by id: what arrives from another program, gates
+/// and input nodes.
+#[derive(Clone, Copy)]
+pub(super) struct Given<'a> {
+    pub(super) arrivals: &'a [Arrival],
+    pub(super) gates: &'a [Gate],
+    pub(super) inputs: &'a [Input],
+}
+
+/// The nodes of a program being compiled, with their objects and engines.
+pub(super) struct Making<'a> {
+    pub(super) lib: &'a Library,
+    pub(super) nodes: Vec<Node>,
+    /// Per node, its object.
+    pub(super) dynamic: Vec<Box<dyn DynNode>>,
+    /// Per node, the engines it runs on.
+    pub(super) exec: Vec<Vec<usize>>,
+    /// Per node, whether its component made its object (which chooses code by what its inputs
+    /// offer, so it is made again once that is known).
+    pub(super) by_component: Vec<bool>,
+    pub(super) engines: Vec<Engine>,
+    pub(super) slot_count: usize,
+    /// Per slot that may hold its type's empty value, the node of that value.
+    pub(super) empty: HashMap<usize, usize>,
+    /// The functions of nodes made without a feature, each with its index among the
+    /// component's own (by which the node object is called).
+    pub(super) feature_own: Vec<(Call, usize)>,
+}
+
+impl Making<'_> {
+    /// Adds a node, its inputs not bound yet; returns it.
+    pub(super) fn add(&mut self, id: String, decl: Component, knobs: Knobs, object: Box<dyn DynNode>, engines: Vec<usize>) -> usize {
+        let slots = (self.slot_count..self.slot_count + decl.outputs.len()).collect();
+        self.slot_count += decl.outputs.len();
+        self.nodes.push(Node { id, bound: vec![None; decl.inputs.len()], decl, knobs, slots });
+        self.dynamic.push(object);
+        self.exec.push(engines);
+        self.by_component.push(true);
+        self.nodes.len() - 1
+    }
+
+    /// The engine of API `api` on device `device` (indices), opened if it is not yet.
+    fn engine(&mut self, devices: &Devices, device: usize, api: usize) -> Result<usize, Invalid> {
+        let (device, (name, api)) = (devices.slots[device].name, &self.lib.apis[api]);
+        if let Some(e) = self.engines.iter().position(|e| e.device == device && e.api == *name) {
+            return Ok(e);
+        }
+        let backend = (api.open)(device).map_err(|err| invalid(device, format!("cannot be opened for `{name}`: {err}")))?;
+        self.engines.push(Engine { device, api: name, facts: api.facts, backend: Arc::from(backend) });
+        Ok(self.engines.len() - 1)
+    }
+}
+
+/// The open functions among `decl`'s, by index.
+pub(super) fn open_functions(decl: &Component) -> Vec<usize> {
+    (0..decl.functions.len()).filter(|&f| decl.functions[f].domain == Domain::Open).collect()
+}
+
+/// `decl`'s knobs at their defaults.
+pub(super) fn default_knobs(decl: &Component) -> Knobs {
+    Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() }
+}
+
+/// The devices of each kernel by name; the default kernel has no name.
+fn kernels<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -> HashMap<Option<&'a str>, Vec<usize>> {
+    let mut kernels: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
+    kernels.insert(None, devices.host.into_iter().collect());
+    for (name, list) in &graph.kernels {
+        let mut ds = vec![];
+        for d in list {
+            match devices.slots.iter().position(|s| s.name == d) {
+                Some(i) if !ds.contains(&i) => ds.push(i),
+                Some(_) => errors.push(invalid(name, format!("device `{d}` given twice"))),
+                None => {
+                    let names: Vec<_> = devices.slots.iter().map(|d| d.name).collect();
+                    errors.push(invalid(name, format!("no device `{d}` in this run (there are: {})", names.join(", "))));
+                }
+            }
+        }
+        if kernels.insert(Some(name), ds).is_some() {
+            errors.push(invalid(name, "a second kernel with this name"));
+        }
+    }
+    kernels
+}
+
+/// Makes the nodes of `graph`, opening the engines they run on beside those of `reuse`.
+pub(super) fn make_nodes<'a>(
+    graph: &Graph,
+    lib: &'a Library,
+    given: Given,
+    reuse: &[Engine],
+) -> Result<Making<'a>, Vec<Invalid>> {
+    let devices = Devices::of(lib);
+    let mut errors = vec![];
+    let kernels = kernels(graph, &devices, &mut errors);
+    let mut m = Making {
+        lib,
+        nodes: vec![],
+        dynamic: vec![],
+        exec: vec![],
+        by_component: vec![],
+        engines: reuse.to_vec(),
+        slot_count: 0,
+        empty: HashMap::new(),
+        feature_own: vec![],
+    };
+    for spec in &graph.nodes {
+        if m.nodes.iter().any(|n| n.id == spec.id) {
+            errors.push(invalid(&spec.id, "a second node with this id"));
+            continue;
+        }
+        let checked = checked(graph, lib, given, &kernels, &devices, spec);
+        let (decl, own, chosen) = match checked {
+            Ok(c) => c,
+            Err(e) => {
+                errors.push(invalid(&spec.id, e));
+                continue;
+            }
+        };
+        let n = m.nodes.len();
+        m.feature_own.extend(own.iter().enumerate().filter(|&(f, &k)| f != k).map(|(f, &k)| ((n, f), k)));
+        let mut engines = vec![];
+        for (device, api) in chosen {
+            match m.engine(&devices, device, api) {
+                Ok(e) => engines.push(e),
+                Err(e) => errors.push(e),
+            }
+        }
+        if !errors.is_empty() {
+            continue;
+        }
+        make_node(&mut m, graph, given, spec, decl, engines, &mut errors);
+    }
+    if errors.is_empty() { Ok(m) } else { Err(errors) }
+}
+
+/// What a node is made of: its declaration without the features traced off for it, the index of
+/// each function left among its component's own, and the devices and APIs (indices) it runs on.
+type Checked = (Component, Vec<usize>, Vec<(usize, usize)>);
+
+/// What node `spec` is made of, or why it cannot be.
+fn checked(
+    graph: &Graph,
+    lib: &Library,
+    given: Given,
+    kernels: &HashMap<Option<&str>, Vec<usize>>,
+    devices: &Devices,
+    spec: &NodeSpec,
+) -> Result<Checked, String> {
+    let id = &spec.id;
+    let decl = given
+        .arrivals
+        .iter()
+        .find(|a| a.node == *id)
+        .map(|a| a.component(lib))
+        .or_else(|| given.gates.iter().find(|g| g.node == *id).map(|g| g.component(lib)))
+        .or_else(|| given.inputs.iter().find(|i| i.node == *id).map(|i| i.component(lib)))
+        .or_else(|| crate::parts::component(lib, graph, spec))
+        .ok_or_else(|| format!("no component `{}` in the library", spec.component))?;
+    check_declaration(&decl, lib).map_err(|e| format!("component `{}` declares itself wrongly: {e}", spec.component))?;
+    let (decl, own) = crate::features::strip(decl, &graph.without(id));
+    let kernel = kernels
+        .get(&spec.kernel.as_deref())
+        .ok_or_else(|| format!("no kernel `{}`", spec.kernel.as_deref().unwrap_or_default()))?;
+    let chosen = choose(lib, devices, kernel, spec, &decl)?;
+    if chosen.len() > 1 {
+        splits(&decl)?;
+    }
+    Ok((decl, own, chosen))
+}
+
+/// Makes node `spec`, declared as `decl`, on `engines`.
+fn make_node(
+    m: &mut Making,
+    graph: &Graph,
+    given: Given,
+    spec: &NodeSpec,
+    decl: Component,
+    engines: Vec<usize>,
+    errors: &mut Vec<Invalid>,
+) {
+    let mut knobs = crate::parts::knobs(
+        Knobs { without: graph.without(&spec.id), ..default_knobs(&decl) },
+        &decl,
+        &graph.held(&spec.id),
+    );
+    for (name, value) in &spec.knobs {
+        match knobs.values.iter_mut().find(|(n, _)| n == name) {
+            Some(k) => k.1 = *value,
+            None => errors.push(invalid(&spec.id, format!("`{}` has no knob `{name}`", spec.component))),
+        }
+    }
+    let arrival = given.arrivals.iter().find(|a| a.node == spec.id);
+    let gate = given.gates.iter().find(|g| g.node == spec.id);
+    let input = given.inputs.iter().find(|i| i.node == spec.id);
+    // As the declaration: an input node a producer reads arrives here as its values.
+    let object = match (arrival, input, gate) {
+        (Some(a), _, _) => a.receiver(),
+        (_, Some(i), _) => i.giver(),
+        (_, _, Some(g)) => match g.crossing() {
+            Ok(node) => node,
+            Err(e) => return errors.push(invalid(&spec.id, e)),
+        },
+        _ => (decl.new)(&knobs),
+    };
+    let n = m.add(spec.id.clone(), decl, knobs, object, engines);
+    m.by_component[n] = arrival.is_none() && gate.is_none() && input.is_none();
+}
 
 /// What a component must say of itself for the system to drive it (in `lib`'s APIs).
 pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(), String> {

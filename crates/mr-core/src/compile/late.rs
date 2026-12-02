@@ -3,14 +3,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{DynNode, Library, backend::Plan, model::{Access, Domain, Read}};
+use crate::{Library, backend::Plan, model::{Access, Read}};
 use super::{
-    Call, Node, NodeState,
+    Call, NodeState,
     bind::output_of,
     failure::{Invalid, invalid},
+    nodes::{Making, open_functions},
     rounds::Rounds,
     system::empty_for,
 };
+
+/// What an input bound by a late edge is bound to until it has its own slot or node.
+pub(super) const LATE: usize = usize::MAX;
 
 /// Why a late or asynchronous edge cannot carry what output `out` gives (open functions if
 /// `open`): it holds the empty value of its type in a frame with no value, so an open type
@@ -107,7 +111,7 @@ pub(super) fn shadow_copies(
     copy
 }
 
-/// The id of the node made again as node `id` ended the frame before ([`shadows`]).
+/// The id of the node made again as node `id` ended the frame before ([`Late::make_one`]).
 pub(crate) fn late_id(id: &str) -> String {
     format!("{id} as the frame before ended")
 }
@@ -120,168 +124,170 @@ pub(super) enum LateOf {
     Input(usize, usize),
 }
 
-/// Makes the nodes of the late edges `which` (indices into `all`, `done` marking those made)
-/// as [`shadows`] does, each once the open functions of its source, at any depth, call none
-/// through a late edge not made yet: that one is made first, so the nodes made as the source
-/// ended the frame before call the nodes made as that edge's source's did (functions two
-/// frames old, and so on along a chain of late edges). Late edges calling each other in a
-/// cycle would need as many frames as have run, and are refused by [`shadows`].
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(super) fn shadows_in_order(
-    nodes: &mut Vec<Node>,
-    exec: &mut Vec<Vec<usize>>,
-    dynamic: &mut Vec<Box<dyn DynNode>>,
-    slot_count: &mut usize,
-    late_stored: &mut Vec<((usize, usize), LateOf)>,
-    (all, done, which): (&[((usize, usize), (usize, usize))], &mut [bool], &[usize]),
-    lib: &Library,
-    of: &mut HashMap<usize, usize>,
-    empty: &mut HashMap<usize, usize>,
-) -> Result<(), Vec<Invalid>> {
-    let mut errors = vec![];
-    let mut stack: Vec<usize> = which.iter().rev().copied().collect();
-    while let Some(&l) = stack.last() {
-        if done[l] {
-            stack.pop();
-            continue;
-        }
-        // A late edge not made yet that the source's open functions call through.
-        let mut waits = None;
-        let (mut seen, mut todo) = (HashSet::from([all[l].1.0]), vec![all[l].1.0]);
-        while let Some(m) = todo.pop() {
-            for f in nodes[m].decl.functions.iter().filter(|f| f.domain == Domain::Open) {
-                for r in &f.reads {
-                    let Read::Input { input, how: Access::Calls } = *r else { continue };
-                    match nodes[m].bound[input] {
-                        None => {}
-                        Some(usize::MAX) => {
-                            if let Some(j) = all.iter().position(|x| x.0 == (m, input)).filter(|&j| !done[j]) {
-                                waits.get_or_insert(j);
-                            }
-                        }
-                        Some(slot) => {
-                            if let Some((p, _)) = output_of(nodes, slot)
-                                && seen.insert(p)
-                            {
-                                todo.push(p);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        match waits {
-            Some(j) if !stack.contains(&j) => stack.push(j),
-            // In a cycle: made as far as it can be, the call through the cycle refused.
-            _ => {
-                done[l] = true;
-                stack.pop();
-                if let Err(e) = shadows(nodes, exec, dynamic, slot_count, late_stored, &[all[l]], lib, of, empty) {
-                    errors.extend(e);
-                }
-            }
-        }
-    }
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+/// The late edges of a program being compiled.
+#[derive(Default)]
+pub(super) struct Late {
+    /// Those carrying a stored value: the input (node, input) and what it carries.
+    pub(super) stored: Vec<((usize, usize), LateOf)>,
+    /// Those carrying open functions: the input, and the source (node, output).
+    pub(super) open: Vec<((usize, usize), (usize, usize))>,
+    /// Per edge of `open`, whether its nodes are made.
+    pub(super) done: Vec<bool>,
+    /// Per node, the one made as it ended the frame before ([`Late::make_one`]).
+    pub(super) of: HashMap<usize, usize>,
 }
 
-/// Binds each input of a late edge carrying open functions (`late_open`: input, source node
-/// and output) to the output of a node the system makes as its source's state as it ended the
-/// frame before ([`Plan::shadow`]): the same component, its open functions only. Every node
-/// those functions call, at any depth, gets one too, called by it in its original's place;
-/// a stored value they read is read late (`late_stored`): as it stood at the end of the frame
-/// before, so one read late itself is given as it was two frames before. Records each shadow by its original
-/// in `of` (made once, however many late edges reach it), and per slot so bound the node of
-/// its type's empty value, the value in the first frame, in `empty`.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn shadows(
-    nodes: &mut Vec<Node>,
-    exec: &mut Vec<Vec<usize>>,
-    dynamic: &mut Vec<Box<dyn DynNode>>,
-    slot_count: &mut usize,
-    late_stored: &mut Vec<((usize, usize), LateOf)>,
-    late_open: &[((usize, usize), (usize, usize))],
-    lib: &Library,
-    of: &mut HashMap<usize, usize>,
-    empty: &mut HashMap<usize, usize>,
-) -> Result<(), Vec<Invalid>> {
-    let mut errors = vec![];
-    let mut todo: Vec<usize> = late_open.iter().map(|&(_, (o, _))| o).collect();
-    let mut made = vec![];
-    while let Some(o) = todo.pop() {
-        if of.contains_key(&o) {
-            continue;
-        }
-        of.insert(o, nodes.len());
-        made.push(o);
-        let original = &nodes[o];
-        let mut decl = original.decl.clone();
-        decl.functions.retain(|f| f.domain == Domain::Open);
-        for f in &decl.functions {
-            for r in &f.reads {
-                let Read::Input { input, how } = *r else { continue };
-                match original.bound[input] {
-                    // Made first unless the late edges call each other in a cycle.
-                    Some(usize::MAX) if how == Access::Calls => errors.push(invalid(
-                        format!("{}.{}", original.id, original.decl.inputs[input].name),
-                        format!(
-                            "a self-reference: the late edge into {}.{} carries open functions that call (through late edges) the open functions of {}, each call around the cycle asking for a frame further back, without end",
-                            original.id, original.decl.inputs[input].name, original.id
-                        ),
-                    )),
-                    Some(slot) if how == Access::Calls && slot != usize::MAX => {
-                        todo.extend(output_of(nodes, slot).map(|(p, _)| p));
+/// The inputs the open functions of node `n` call.
+pub(super) fn called_inputs(m: &Making, n: usize) -> Vec<usize> {
+    let decl = &m.nodes[n].decl;
+    open_functions(decl)
+        .into_iter()
+        .flat_map(|f| &decl.functions[f].reads)
+        .filter_map(|r| match *r {
+            Read::Input { input, how: Access::Calls } => Some(input),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Late {
+    /// The edges carrying open functions whose nodes are not made.
+    pub(super) fn rest(&self) -> Vec<usize> {
+        (0..self.open.len()).filter(|&l| !self.done[l]).collect()
+    }
+
+    /// Makes the nodes of the edges `which` (indices into `open`) as [`Late::make_one`] does,
+    /// each once the open functions of its source, at any depth, call none through a late edge
+    /// not made yet: that one is made first, so the nodes made as the source ended the frame
+    /// before call the nodes made as that edge's source's did (functions two frames old, and
+    /// so on along a chain of late edges). Late edges calling each other in a cycle would need
+    /// as many frames as have run, and are refused by [`Late::make_one`].
+    pub(super) fn make(&mut self, m: &mut Making, which: &[usize]) -> Result<(), Vec<Invalid>> {
+        let mut errors = vec![];
+        let mut stack: Vec<usize> = which.iter().rev().copied().collect();
+        while let Some(&l) = stack.last() {
+            if self.done[l] {
+                stack.pop();
+                continue;
+            }
+            match self.waits(m, self.open[l].1.0) {
+                Some(j) if !stack.contains(&j) => stack.push(j),
+                // In a cycle: made as far as it can be, the call through the cycle refused.
+                _ => {
+                    self.done[l] = true;
+                    stack.pop();
+                    if let Err(e) = self.make_one(m, l) {
+                        errors.extend(e);
                     }
-                    _ => {}
                 }
             }
         }
-        let slots = (*slot_count..*slot_count + decl.outputs.len()).collect();
-        *slot_count += decl.outputs.len();
-        let shadow = Node {
-            id: late_id(&original.id),
-            bound: vec![None; decl.inputs.len()],
-            knobs: original.knobs.clone(),
-            decl,
-            slots,
-        };
-        dynamic.push((original.decl.new)(&original.knobs));
-        nodes.push(shadow);
-        exec.push(exec[o].clone());
+        if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
-    if !errors.is_empty() {
-        return Err(errors);
+
+    /// A late edge not made yet that the open functions of node `o`, at any depth, call through.
+    fn waits(&self, m: &Making, o: usize) -> Option<usize> {
+        let mut waits = None;
+        let (mut seen, mut todo) = (HashSet::from([o]), vec![o]);
+        while let Some(n) = todo.pop() {
+            for input in called_inputs(m, n) {
+                match m.nodes[n].bound[input] {
+                    None => {}
+                    Some(LATE) => {
+                        if let Some(j) = self.open.iter().position(|x| x.0 == (n, input)).filter(|&j| !self.done[j]) {
+                            waits.get_or_insert(j);
+                        }
+                    }
+                    Some(slot) => {
+                        if let Some((p, _)) = output_of(&m.nodes, slot)
+                            && seen.insert(p)
+                        {
+                            todo.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        waits
     }
-    for &o in &made {
-        let s = of[&o];
-        let reads: Vec<Read> = nodes[s].decl.functions.iter().flat_map(|f| f.reads.clone()).collect();
+
+    /// Binds the input of late edge `open[l]` to the output of a node the system makes as its
+    /// source's state as it ended the frame before (`Plan::shadow`): the same component, its
+    /// open functions only. Every node those functions call, at any depth, gets one too, called
+    /// by it in its original's place; a stored value they read is read late (`stored`): as it
+    /// stood at the end of the frame before, so one read late itself is given as it was two
+    /// frames before. Records each shadow by its original in `of` (made once, however many late
+    /// edges reach it), and per slot so bound the node of its type's empty value, the value in
+    /// the first frame ([`Making::empty`]).
+    fn make_one(&mut self, m: &mut Making, l: usize) -> Result<(), Vec<Invalid>> {
+        let ((n, i), (source, port)) = self.open[l];
+        let mut errors = vec![];
+        let mut todo = vec![source];
+        let mut made = vec![];
+        while let Some(o) = todo.pop() {
+            if self.of.contains_key(&o) {
+                continue;
+            }
+            made.push(o);
+            let original = &m.nodes[o];
+            for input in called_inputs(m, o) {
+                match original.bound[input] {
+                    // Made first unless the late edges call each other in a cycle.
+                    Some(LATE) => {
+                        let at = format!("{}.{}", original.id, original.decl.inputs[input].name);
+                        errors.push(invalid(&at, format!(
+                            "a self-reference: the late edge into {at} carries open functions that call (through late edges) the open functions of {}, each call around the cycle asking for a frame further back, without end",
+                            original.id
+                        )));
+                    }
+                    Some(slot) => todo.extend(output_of(&m.nodes, slot).map(|(p, _)| p)),
+                    None => {}
+                }
+            }
+            let mut decl = original.decl.clone();
+            decl.functions = open_functions(&decl).into_iter().map(|f| decl.functions[f].clone()).collect();
+            let (id, knobs, object) = (late_id(&original.id), original.knobs.clone(), (decl.new)(&original.knobs));
+            let s = m.add(id, decl, knobs, object, m.exec[o].clone());
+            self.of.insert(o, s);
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        for &o in &made {
+            self.bind_shadow(m, o);
+        }
+        // An output that may hold its type's empty value may hold it as the frame before ended.
+        for &o in &made {
+            for p in 0..m.nodes[o].slots.len() {
+                if m.empty.contains_key(&m.nodes[o].slots[p]) {
+                    let (slot, out) = (m.nodes[self.of[&o]].slots[p], m.nodes[o].decl.outputs[p].clone());
+                    empty_for(m, slot, &out, o);
+                }
+            }
+        }
+        let slot = m.nodes[self.of[&source]].slots[port];
+        m.nodes[n].bound[i] = Some(slot);
+        let out = m.nodes[source].decl.outputs[port].clone();
+        empty_for(m, slot, &out, source);
+        Ok(())
+    }
+
+    /// Binds the inputs of node `o`'s shadow: those it calls to the shadows of what they call,
+    /// those it reads stored late.
+    fn bind_shadow(&mut self, m: &mut Making, o: usize) {
+        let s = self.of[&o];
+        let reads: Vec<Read> = m.nodes[s].decl.functions.iter().flat_map(|f| f.reads.clone()).collect();
         for r in reads {
             let Read::Input { input, how } = r else { continue };
-            let Some(slot) = nodes[o].bound[input] else { continue };
+            let Some(slot) = m.nodes[o].bound[input] else { continue };
             if how == Access::Calls {
-                let (p, port) = output_of(nodes, slot).expect("an output's slot");
-                nodes[s].bound[input] = Some(nodes[of[&p]].slots[port]);
-            } else if nodes[s].bound[input].is_none() {
-                let of = if slot == usize::MAX { LateOf::Input(o, input) } else { LateOf::Slot(slot) };
-                late_stored.push(((s, input), of));
-                nodes[s].bound[input] = Some(usize::MAX);
+                let (p, port) = output_of(&m.nodes, slot).expect("an output's slot");
+                m.nodes[s].bound[input] = Some(m.nodes[self.of[&p]].slots[port]);
+            } else if m.nodes[s].bound[input].is_none() {
+                let of = if slot == LATE { LateOf::Input(o, input) } else { LateOf::Slot(slot) };
+                self.stored.push(((s, input), of));
+                m.nodes[s].bound[input] = Some(LATE);
             }
         }
     }
-    // An output that may hold its type's empty value may hold it as the frame before ended.
-    for &o in &made {
-        for p in 0..nodes[o].slots.len() {
-            if empty.contains_key(&nodes[o].slots[p]) {
-                let (slot, out) = (nodes[of[&o]].slots[p], nodes[o].decl.outputs[p].clone());
-                empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, o, lib);
-            }
-        }
-    }
-    for &((n, i), (o, port)) in late_open {
-        let slot = nodes[of[&o]].slots[port];
-        nodes[n].bound[i] = Some(slot);
-        let out = nodes[o].decl.outputs[port].clone();
-        empty_for(nodes, exec, dynamic, slot_count, empty, slot, &out, o, lib);
-    }
-    Ok(())
 }
