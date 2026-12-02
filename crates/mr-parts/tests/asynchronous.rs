@@ -1717,7 +1717,7 @@ fn late_open_functions_call_late_ones_as_they_stood_the_frame_before() {
     // Late edges calling each other in a cycle would need as many frames as have run.
     let cycle = "node g = give\nnode h = give\nnode t = take\noutput t = t.out\nedge g.f -> h.b late\nedge h.f -> g.b late\nedge h.f -> t.f late\n";
     let e = compile(&Graph::parse(cycle).unwrap(), &opened(true)).unwrap().err().expect("refused");
-    assert!(!e.is_empty() && e.iter().all(|e| e.reason.contains("through a cycle of late edges")), "{e:?}");
+    assert!(!e.is_empty() && e.iter().all(|e| e.reason.starts_with("a self-reference")), "{e:?}");
 }
 
 /// A planted node as `Counter`, except that it cannot take its words back.

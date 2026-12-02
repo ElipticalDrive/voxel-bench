@@ -49,6 +49,7 @@ const LASTING: &[(&str, &[&str])] = &[
     ("no implementation for a node's kernel devices and API", &["runs on", "no implementation in "]),
     ("a feature its kernel does not offer", &[]),
     ("a cycle with no timing to break it", &["a cycle with no timing to break it"]),
+    ("a self-reference", &["a self-reference"]),
 ];
 
 /// Gaps the system once stated and no longer has: one stated again is a finding. An iterated

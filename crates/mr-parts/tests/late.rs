@@ -230,3 +230,94 @@ fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_co
     let _ = mr_parts::set_size(p, s);
     p.frame_stored()
 }
+
+type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+/// Gives open functions adding 1 to what the open functions it takes (if it does) give.
+struct Link(bool);
+
+impl mr_core::DynNode for Link {
+    fn call(&mut self, _: usize, io: &mut mr_core::Io) {
+        let called: Option<Opened> = self.0.then(|| io.input::<Opened>(0).clone());
+        io.put::<Opened>(0, std::sync::Arc::new(move |x: u32| x + 1 + called.as_ref().map_or(0, |c| c(0))));
+    }
+}
+
+/// Hands on what the open functions it takes give for 0.
+struct Ask;
+
+impl mr_core::DynNode for Ask {
+    fn call(&mut self, _: usize, io: &mut mr_core::Io) {
+        let f = io.input::<Opened>(0).clone();
+        io.put(0, vec![f(0)]);
+    }
+}
+
+/// Planted `link` (takes open functions late, gives open functions calling them), `base`
+/// (gives open functions, taking none) and `take` (reads open functions late, gives their value
+/// for 0), native only.
+fn linked() -> mr_core::Library {
+    use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Standing, Stored, Write, Out};
+    fn part(inputs: Vec<Port>, outputs: Vec<Port>, domain: Domain, out: Out, calls: bool, new: fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode>) -> Component {
+        let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        Component {
+            doc: "A planted node.",
+            inputs,
+            outputs,
+            knobs: vec![],
+            functions: vec![FnDecl {
+                name: "f",
+                domain,
+                reads: if calls { vec![Read::Input { input: 0, how: Access::Calls }] } else { vec![] },
+                writes: vec![Write::Output { port: 0, how: out }],
+                pure: false,
+                apis: native,
+            }],
+            new,
+            code: vec![],
+            standing: Standing::Technique,
+            known: mr_core::known::none,
+            cases: Default::default(),
+        }
+    }
+    fn open(name: &'static str) -> Port {
+        Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[] })
+    }
+    let mut lib = mr_parts::library();
+    lib.components.extend([
+        ("link", (|| part(vec![open("b")], vec![open("f")], Domain::Open, Out::Callable, true, |_| Box::new(Link(true)))) as fn() -> Component),
+        ("base", (|| part(vec![], vec![open("f")], Domain::Open, Out::Callable, false, |_| Box::new(Link(false)))) as fn() -> Component),
+        ("take", (|| {
+            let number = Port::of::<Vec<u32>>("out").stored(Stored {
+                words: 1,
+                types: &[],
+                shared: None,
+                upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+                download: |w, _| Box::new(w.to_vec()),
+                measure: None,
+                fields: &[],
+            });
+            part(vec![open("f")], vec![number], Domain::Once, Out::One, true, |_| Box::new(Ask))
+        }) as fn() -> Component),
+    ]);
+    lib
+}
+
+/// Late edges whose open functions call each other in a cycle are a self-reference error, of
+/// its own kind (not a type mismatch): each call around the cycle asks for a frame further
+/// back. A chain of late edges is no cycle, and runs.
+#[test]
+fn late_edges_calling_each_other_in_a_cycle_are_a_self_reference() {
+    let run = |text: &str| -> Result<Vec<u32>, Vec<mr_core::Invalid>> {
+        let g = Graph::parse(text).unwrap();
+        let mut p = Program::compile_with(&g, &linked(), options(false))?;
+        Ok((0..3).map(|_| p.frame_stored().unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect())
+    };
+    let cycle = "node g = link\nnode h = link\nnode t = take\noutput t = t.out\nedge g.f -> h.b late\nedge h.f -> g.b late\nedge h.f -> t.f late\n";
+    let e = run(cycle).expect_err("refused");
+    assert!(!e.is_empty() && e.iter().all(|e| e.reason.starts_with("a self-reference") && !e.reason.contains("mismatched")), "{e:?}");
+    assert!(e.iter().all(|e| e.at.starts_with("g.b") || e.at.starts_with("h.b")), "{e:?}");
+    let chain = "node b = base\nnode h = link\nnode t = take\noutput t = t.out\nedge b.f -> h.b late\nedge h.f -> t.f late\n";
+    let got = run(chain).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(got.len(), 3, "{got:?}");
+}

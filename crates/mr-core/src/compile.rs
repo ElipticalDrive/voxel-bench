@@ -4691,10 +4691,10 @@ fn shadows(
                 match original.bound[input] {
                     // Made first unless the late edges call each other in a cycle.
                     Some(usize::MAX) if how == Access::Calls => errors.push(invalid(
-                        &original.id,
+                        format!("{}.{}", original.id, original.decl.inputs[input].name),
                         format!(
-                            "not yet: its open functions are carried late, and they call {}, carried late through a cycle of late edges calling each other (functions as many frames old as frames have run)",
-                            original.decl.inputs[input].name
+                            "a self-reference: the late edge into {}.{} carries open functions that call (through late edges) the open functions of {}, each call around the cycle asking for a frame further back, without end",
+                            original.id, original.decl.inputs[input].name, original.id
                         ),
                     )),
                     Some(slot) if how == Access::Calls && slot != usize::MAX => {
