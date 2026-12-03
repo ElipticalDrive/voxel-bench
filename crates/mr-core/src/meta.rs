@@ -5,7 +5,7 @@
 use std::any::TypeId;
 use std::sync::Arc;
 
-use crate::{Component, EdgeOf, Library, Meaning, MetaField, NodeType, Takes};
+use crate::{ApiDecl, Component, EdgeOf, Library, Meaning, MetaField, NodeType, Takes};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -233,17 +233,17 @@ pub fn refused(lib: &Library) -> Vec<String> {
         }
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
-    out.extend(made.parts.iter().filter_map(|p| misfit(&made, p.name, &p.component)));
+    out.extend(made.parts.iter().filter_map(|p| misfit(&made, &lib.apis, p.name, &p.component)));
     out
 }
 
 /// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
 /// type, its metadata does not fit its type's form, it reads a part only with a feature none of
-/// its ports exists only with, no reference of its type states its subtype ([`subtype`]), or
-/// its type declares a check that is none.
+/// its ports exists only with, no reference of its type states its subtype ([`subtype`]), it
+/// names an API wrongly ([`api_misfit`]), or its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
-    misfit(&made, name, c).or_else(|| {
+    misfit(&made, &lib.apis, name, c).or_else(|| {
         let (t, ty) = &made.types[made.type_at(c)?];
         let why = checks(&made, t, ty).1.into_iter().next()?;
         Some(format!("component `{name}`: {why}"))
@@ -252,8 +252,41 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 
 /// Why component `name` (`c`) does not fit the library's node types, or a region it states names
 /// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), or
-/// it reads a part only with a feature none of its ports exists only with, if so.
-fn misfit(made: &Made, name: &str, c: &Component) -> Option<String> {
+/// it reads a part only with a feature none of its ports exists only with, or it names an API
+/// wrongly ([`api_misfit`]), if so.
+fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
+    api_misfit(apis, name, c).or_else(|| misfit_in_type(made, name, c))
+}
+
+/// Why component `name` (`c`) names an API wrongly, if it does: a function, a code entry (its
+/// own or a port's) or a kept case naming an API the library lacks; code for an API none of its
+/// functions runs in; a function listed to run in an API that is not native with no code of
+/// the component for it. Each would leave the placement it names unoffered, unseen.
+fn api_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
+    let api = |a: &str| apis.iter().find(|(n, _)| *n == a).map(|(_, d)| d);
+    let known: Vec<&str> = apis.iter().map(|(n, _)| *n).collect();
+    let lacks = |a: &str, what: String| {
+        api(a).is_none().then(|| format!("component `{name}`: {what} names API `{a}`, which the library lacks (its APIs: {})", known.join(", ")))
+    };
+    let functions = c.functions.iter().flat_map(|f| f.apis.iter().map(move |a| (*a, format!("its function `{}`", f.name))));
+    let code = c.code.iter().map(|(a, _)| (*a, "its code".to_string()));
+    let ports = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.code.iter().map(move |(a, _)| (*a, format!("the code of its port `{}`", p.name))));
+    let keeps = c.cases.keeps.iter().flat_map(|k| k.apis.iter().map(move |a| (*a, format!("the case `{}` it keeps", k.case))));
+    if let Some(why) = functions.chain(code).chain(ports).chain(keeps).find_map(|(a, what)| lacks(a, what)) {
+        return Some(why);
+    }
+    let listed = |a: &str| c.functions.iter().any(|f| f.apis.contains(&a));
+    if let Some((a, _)) = c.code.iter().find(|(a, _)| !listed(a)) {
+        return Some(format!("component `{name}`: it has code for API `{a}`, which none of its functions lists to run in"));
+    }
+    c.functions.iter().find_map(|f| {
+        let a = f.apis.iter().find(|a| api(a).is_some_and(|d| !d.facts.native) && c.code(a).is_none())?;
+        Some(format!("component `{name}`: its function `{}` lists API `{a}`, which is not native, and it has no code for that API", f.name))
+    })
+}
+
+/// [`misfit`] within its node type.
+fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
     match made.type_at(c).map(|t| &made.types[t]) {
         None => Some(format!(
             "component `{name}` takes {} and gives {}: no node type of the library declares nodes taking and giving that",

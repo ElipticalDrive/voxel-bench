@@ -12,7 +12,8 @@
 //! unless what it needed cannot be reached on this machine ([`crate::check::Unscored`]: not
 //! checked, [`Verdict::Unchecked`]). A recorded key that a component which ran no longer gives
 //! is a failure ([`Verdict::Gone`]: record anew), unless a score of it at the key's placement
-//! was not checked ([`Checked`]); a component that did not run is not judged.
+//! was not checked ([`Checked`]); a component that did not run is not judged, unless the run
+//! was of every component recorded ([`Records::judge_whole`]): one giving no score at all fails.
 //!
 //! The record is a directory of plain text files, one per component (`COMPONENT.txt`, its
 //! keys alone, so checks of different components are recorded apart), one line per key and
@@ -229,6 +230,11 @@ impl Checked {
                 }
             }
         }
+    }
+
+    /// Adds that component `name` ran, whether or not it gave a score.
+    pub fn ran(&mut self, name: &str) {
+        self.0.entry(name.to_string()).or_default();
     }
 
     /// Whether recorded key `key`, given by no score now, is gone: its component ran, no
@@ -460,6 +466,19 @@ impl Records {
     /// Judges each score against the record of its key, and each recorded key of a component
     /// that ran and no score gives now: [`Verdict::Gone`] (see [`Checked`]).
     pub fn judge(&self, scores: &[Score]) -> Vec<Judged> {
+        self.judge_of(scores, &[])
+    }
+
+    /// [`Records::judge`] of a run of every component recorded: one giving no score at all
+    /// (gone from the library, or no longer checked) has each recorded key gone.
+    pub fn judge_whole(&self, scores: &[Score]) -> Vec<Judged> {
+        let recorded: BTreeSet<&str> = self.scores.keys().map(|k| component_of(k)).collect();
+        self.judge_of(scores, &recorded.into_iter().collect::<Vec<_>>())
+    }
+
+    /// [`Records::judge`] where the components `ran` ran besides those giving scores: one of
+    /// them giving no score at all has each recorded key gone.
+    pub fn judge_of(&self, scores: &[Score], ran: &[&str]) -> Vec<Judged> {
         let mut judged: Vec<Judged> = scores
             .iter()
             .map(|s| {
@@ -477,7 +496,10 @@ impl Records {
                 }
             })
             .collect();
-        let checked = Checked::of(scores);
+        let mut checked = Checked::of(scores);
+        for name in ran {
+            checked.ran(name);
+        }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
             let fed = (None, self.fed.get(key).cloned());

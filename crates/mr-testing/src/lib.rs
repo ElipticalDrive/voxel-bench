@@ -211,3 +211,16 @@ pub fn unbuildable(lib: &Library) -> (&'static str, &'static str, Library, Libra
     };
     (name, api, with(broken), with(c))
 }
+
+/// Planted: the library's first technique (compared with a reference) given one open function
+/// more, listing no API to run in, so its code offers no placement (an open function runs
+/// where its callers do: no API has code for all of them): its name and the library planted.
+pub fn unplaceable(lib: &Library) -> (&'static str, Library) {
+    let made = lib.made();
+    let p = made.parts.iter().find(|p| p.meaning == Some(mr_core::Meaning::Compared)).expect("a technique");
+    let (name, mut c) = (p.name, p.component.clone());
+    c.functions.push(mr_core::FnDecl::new("planted_nowhere", mr_core::Domain::Open));
+    let mut l = lib.clone();
+    l.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+    (name, l)
+}

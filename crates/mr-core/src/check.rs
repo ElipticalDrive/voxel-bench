@@ -788,6 +788,30 @@ pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     out
 }
 
+/// Why `c`'s code offers no placement ([`placements`] empty): of each API its functions list,
+/// what keeps it from being one.
+pub fn unplaced(lib: &Library, c: &Component) -> String {
+    let mut apis: Vec<&'static str> = vec![];
+    for a in c.functions.iter().flat_map(|f| &f.apis) {
+        if !apis.contains(a) {
+            apis.push(a);
+        }
+    }
+    if apis.is_empty() {
+        return "its code offers no placement: none of its functions lists an API to run in".into();
+    }
+    let why: Vec<String> = apis
+        .iter()
+        .map(|a| match (lib.apis.iter().find(|(n, _)| n == a), c.functions.iter().find(|f| f.domain == crate::Domain::Open && !f.apis.contains(a))) {
+            (None, _) => format!("`{a}`: the library lacks it"),
+            (_, Some(f)) => format!("`{a}`: its open function `{}` has no code there", f.name),
+            (Some((_, d)), None) if (d.reaches)().is_empty() => format!("`{a}`: it reaches no device"),
+            (Some(_), None) => format!("`{a}`: offered"),
+        })
+        .collect();
+    format!("its code offers no placement: {}", why.join("; "))
+}
+
 /// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Graph, String, &'static str);
 
@@ -1145,6 +1169,7 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 }
 
 /// Checks component `name` against a reference of its type at every placement its code offers
+/// (none: one failed score saying why, [`unplaced`]; a check never gives no score)
 /// (the one [`policy`] picks for the cases it keeps there, set to them; a source, against each
 /// of [`policies`], every one judging), once that reference's
 /// known answers passed (else one score saying why it is untrusted). Besides its inputs
@@ -1165,12 +1190,16 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     if references_of(lib, &c).is_empty() {
         return vec![unscored("-", "no reference of its type".into())];
     }
+    let places = placements(lib, &c);
+    if places.is_empty() {
+        return vec![unscored("-", format!("component `{name}`: {}", unplaced(lib, &c)))];
+    }
     let probes = lib.made();
     let mut scores = vec![];
     // Nothing is scored against a reference before its known answers passed in this run.
     let mut trusted: Vec<(&'static str, bool)> = vec![];
     for modes in mode_sets(&c) {
-        for (place, policy) in placements(lib, &c).into_iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
+        for (place, policy) in places.iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
             let r = decl(lib, policy.reference).expect("listed");
             let ok = match trusted.iter().find(|(n, _)| *n == policy.reference) {
                 Some((_, ok)) => *ok,
@@ -1225,6 +1254,9 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
                 });
             }
         }
+    }
+    if scores.is_empty() {
+        scores.push(unscored("-", format!("component `{name}`: no reference was set to judge it at any of its placements")));
     }
     scores
 }

@@ -715,7 +715,12 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
             names.iter().flat_map(|n| mr_core::check::check(&lib, n, &sampling)).collect()
         }
     };
-    let judged = records.judge(&scores);
+    // A component asked (every one, none named) that gives no score at all fails.
+    let only: Vec<&str> = names.iter().map(String::as_str).collect();
+    let judged = match names {
+        [] => records.judge_whole(&scores),
+        _ => records.judge_of(&scores, &only),
+    };
     for j in &judged {
         println!("{j}");
     }
@@ -730,7 +735,6 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
         for j in judged.iter().filter(|j| j.verdict == mr_core::guard::Verdict::Gone) {
             println!("dropped (recorded anew): {}", j.key);
         }
-        let only: Vec<&str> = names.iter().map(String::as_str).collect();
         records.write(&path, (!only.is_empty()).then_some(&only[..]))?;
         println!("recorded in {}", path.display());
     }

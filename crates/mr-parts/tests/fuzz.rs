@@ -448,3 +448,16 @@ fn a_technique_whose_code_does_not_build_is_a_finding() {
     let ran = fuzz::run(&fuzz_of(&mended, &records, name, &dir("mended")), rounds(1), &mut say).unwrap();
     assert!(ran.findings.is_empty() && ran.unchecked.is_empty(), "{:?} {:?}", ran.findings, ran.unchecked);
 }
+
+/// Planted: a technique whose code offers no placement ([`mr_testing::unplaceable`]): a fuzz run
+/// of one round has a finding of its check, failed saying why, and no key unchecked.
+#[test]
+fn a_technique_offering_no_placement_is_a_finding() {
+    let lib = mr_parts::library();
+    let (name, planted) = mr_testing::unplaceable(&lib);
+    let records = records(&lib, name);
+    let ran = fuzz::run(&fuzz_of(&planted, &records, name, &dir("unplaceable")), rounds(1), &mut say).unwrap();
+    assert!(ran.unchecked.is_empty(), "{:?}", ran.unchecked);
+    let failed = |f: &fuzz::Finding| f.why.starts_with("failed: ") && f.why.contains("offers no placement");
+    assert!(ran.findings.iter().any(failed), "{:#?}", ran.findings);
+}

@@ -258,3 +258,47 @@ fn a_record_is_a_file_per_component() {
     assert!(Records::load(&out).unwrap_err().contains("key of another component"));
     std::fs::remove_dir_all(&out).unwrap();
 }
+
+/// Planted: a technique whose code offers no placement ([`mr_testing::unplaceable`]): its check
+/// is one failed score saying so (never one not checked), a failure of the guard, and each key
+/// recorded of it unplanted is gone besides.
+#[test]
+fn a_technique_offering_no_placement_fails() {
+    let lib = mr_parts::library();
+    let (name, planted) = mr_testing::unplaceable(&lib);
+    let mut records = Records::default();
+    let judged = records.judge(&check(&lib, name, &sampling()));
+    records.take(&judged);
+    assert!(!records.scores.is_empty());
+    let scores = check(&planted, name, &sampling());
+    let said = |e: &mr_core::check::Unscored| !e.unreachable && e.why.contains("offers no placement") && e.why.contains("planted_nowhere");
+    assert!(scores.len() == 1 && scores[0].outcome.as_ref().is_err_and(said), "{:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
+    let judged = records.judge(&scores);
+    let failed = failures(&judged);
+    println!("{}", failed.join("\n"));
+    assert_eq!(failed.len(), records.scores.len() + 1, "{failed:#?}");
+    assert_eq!(judged.iter().filter(|j| j.verdict == Verdict::Gone).count(), records.scores.len());
+}
+
+/// A component recorded that gives no score at all now (planted: a key of a component that is
+/// none): judged as a run of every component recorded, or of the components named with it, each
+/// of its keys is gone; judged as a run of what gave scores, it is not judged.
+#[test]
+fn a_recorded_component_giving_no_score_fails() {
+    let lib = mr_parts::library();
+    let (name, _) = plantable(&lib);
+    let good = check(&lib, name, &sampling());
+    let mut records = Records::default();
+    let judged = records.judge(&good);
+    records.take(&judged);
+    let k = records.scores.keys().next().unwrap().clone();
+    let silent = k.replacen(name, "a_planted_component", 1);
+    let score = records.scores[&k].clone();
+    records.scores.insert(silent.clone(), score);
+    assert!(failures(&records.judge(&good)).is_empty());
+    for judged in [records.judge_whole(&good), records.judge_of(&good, &["a_planted_component"])] {
+        let failed = failures(&judged);
+        assert_eq!(failed.len(), 1, "{failed:#?}");
+        assert!(failed[0].starts_with(&silent) && failed[0].contains("gone: a_planted_component"), "{}", failed[0]);
+    }
+}

@@ -143,8 +143,9 @@ fn an_untrusted_reference_scores_nothing() {
 /// every other unless what it needs cannot be reached here (a device that cannot be opened or
 /// lacks a capability the code declares: a refusal or a failed run of any other kind fails);
 /// scores are printed, not graded, and guarded: none may be worse than the last recorded for
-/// its key (`records/node-scores/`, written only by `multirenderer scores record`); keys
-/// without a record are listed. A technique no reference covers fails; what states itself
+/// its key (`records/node-scores/`, written only by `multirenderer scores record`), and a
+/// component recorded that gives no score at all fails; keys without a record are listed.
+/// Every component [`mr_core::check::checked`] lists is scored somewhere. A technique no reference covers fails; what states itself
 /// unchecked is listed.
 #[test]
 fn every_technique_scores_against_its_reference() {
@@ -157,7 +158,7 @@ fn every_technique_scores_against_its_reference() {
     }
     println!("check_all made {made} component declarations ({} components)", lib.components.len());
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
-    let judged = mr_core::guard::Records::load(&path).unwrap().judge(&scores);
+    let judged = mr_core::guard::Records::load(&path).unwrap().judge_whole(&scores);
     for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
         println!("guard: {j}");
     }
@@ -170,9 +171,8 @@ fn every_technique_scores_against_its_reference() {
     assert_eq!(uncovered, mr_core::check::unreferenced(&lib));
     println!("stated unchecked (their metadata carries no meaning to the checks): {:?}", mr_core::check::unchecked(&lib));
     assert!(uncovered.is_empty(), "techniques no reference of their type covers (to be compared, or stated unchecked): {uncovered:?}");
-    let mut names: Vec<&str> = scores.iter().map(|s| s.component.as_str()).collect();
-    names.dedup();
-    for name in names {
+    // Everything checked is scored somewhere, not only what gave a score.
+    for name in mr_core::check::checked(&lib) {
         assert!(
             scores.iter().any(|s| s.component == name && s.outcome.is_ok()),
             "{name} was not scored anywhere: {:?}",
@@ -1717,6 +1717,43 @@ fn a_technique_whose_code_does_not_build_fails() {
     let scores = check(&mended, name, &sampling);
     assert!(scores.iter().all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
     assert!(mr_core::guard::failures(&empty.judge(&scores)).is_empty());
+}
+
+/// Planted: a technique one of whose functions lists an API the library lacks, and one with
+/// code for an API (not native) none of its functions lists: each refused in plain words naming
+/// the API, by the library and by its check (one failed score, a failure of the guard).
+#[test]
+fn a_component_naming_an_api_wrongly_is_refused() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let (name, c, api) = made
+        .parts
+        .iter()
+        .filter(|p| p.meaning == Some(Meaning::Compared))
+        .find_map(|p| Some((p.name, p.component.clone(), p.component.code.iter().map(|(a, _)| *a).find(|a| !native(a))?)))
+        .expect("a technique with code for an API not native");
+    let with = |c: Component| {
+        let mut l = lib.clone();
+        l.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+        l
+    };
+    let mut typo = c.clone();
+    typo.functions[0].apis.push("no_such_api");
+    let mut stray = c.clone();
+    for f in &mut stray.functions {
+        f.apis.retain(|a| *a != api);
+    }
+    let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
+    for (planted, said) in [(with(typo), ["`no_such_api`", "lacks"]), (with(stray), [&format!("`{api}`"), "none of its functions lists"])] {
+        let why = mr_core::meta::refusal(&planted, name, &planted.component(name).unwrap()).expect("refused");
+        println!("{why}");
+        assert!(said.iter().all(|s| why.contains(s)), "{why}");
+        assert!(mr_core::meta::refused(&planted).contains(&why));
+        let scores = check(&planted, name, &sampling);
+        let failed = mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores));
+        assert!(scores.len() == 1 && failed.len() == 1 && failed[0].contains(&why), "{failed:#?}");
+    }
 }
 
 /// Planted: an API whose one device cannot be opened, and a technique running natively given it
