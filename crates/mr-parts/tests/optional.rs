@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use mr_core::{
     Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, FnDecl,
@@ -24,13 +24,20 @@ use mr_parts::{image::Image, planted};
 const DATA: [u32; 16] = [0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 9];
 const N: u32 = DATA.len() as u32;
 
-/// Calls of `get` on the CPU, counted by the planted providers.
-static GETS: AtomicU64 = AtomicU64::new(0);
+/// What the planted providers count and the recording back end records: one per library, so
+/// tests run side by side.
+#[derive(Default)]
+struct Seen {
+    /// Calls of `get` on the CPU.
+    gets: AtomicU64,
+    /// The sources of the shaders the text API built since the last call of [`Seen::recorded`].
+    sources: Mutex<Vec<String>>,
+}
 
-/// Tests here count `GETS` and record shaders: one at a time.
-fn serial() -> MutexGuard<'static, ()> {
-    static SERIAL: Mutex<()> = Mutex::new(());
-    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+impl Seen {
+    fn recorded(&self) -> Vec<String> {
+        std::mem::take(&mut *self.sources.lock().unwrap())
+    }
 }
 
 trait Table {
@@ -117,7 +124,7 @@ fn list(name: &'static str) -> Port {
         .code(apis().0, planted::grid::CODE)
 }
 
-fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {
+fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, wgsl: &'static str) -> Component {
     Component {
         doc: "A planted part.",
         inputs,
@@ -156,11 +163,12 @@ fn size() -> Component {
 /// A provider's values: [`DATA`], `get` counted; `fast`: answers `zero` itself.
 struct Data {
     fast: bool,
+    seen: Arc<Seen>,
 }
 
 impl Table for Data {
     fn get(&self, k: u32) -> u32 {
-        GETS.fetch_add(1, Ordering::Relaxed);
+        self.seen.gets.fetch_add(1, Ordering::Relaxed);
         DATA.get(k as usize).copied().unwrap_or(0)
     }
     fn zero(&self, lo: u32, hi: u32) -> bool {
@@ -169,11 +177,11 @@ impl Table for Data {
     }
 }
 
-struct Provider(bool);
+struct Provider(bool, Arc<Seen>);
 
 impl DynNode for Provider {
     fn call(&mut self, _: usize, io: &mut Io) {
-        io.put::<TableValue>(0, Arc::new(Data { fast: self.0 }));
+        io.put::<TableValue>(0, Arc::new(Data { fast: self.0, seen: self.1.clone() }));
     }
 }
 
@@ -209,13 +217,13 @@ fn provider_decl() -> FnDecl {
 }
 
 /// A provider not offering `zero`.
-fn plain_table() -> Component {
-    component(vec![], vec![table("table")], provider_decl(), |_| Box::new(Provider(false)), GET_WGSL)
+fn plain_table(seen: Arc<Seen>) -> Component {
+    component(vec![], vec![table("table")], provider_decl(), move |_| Box::new(Provider(false, seen.clone())), GET_WGSL)
 }
 
 /// A provider offering `zero`.
-fn fast_table() -> Component {
-    component(vec![], vec![table("table").offers("zero")], provider_decl(), |_| Box::new(Provider(true)), FAST_WGSL)
+fn fast_table(seen: Arc<Seen>) -> Component {
+    component(vec![], vec![table("table").offers("zero")], provider_decl(), move |_| Box::new(Provider(true, seen.clone())), FAST_WGSL)
 }
 
 /// Per index `k` of a grid `size` states: the first non-zero value at or after `k` (0 if
@@ -332,18 +340,8 @@ fn topper() -> Component {
     )
 }
 
-/// The sources of the shaders the text API built since the last call of [`recorded`].
-static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
-/// How an API opens its back end on a device.
-type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
-static INNER: OnceLock<Open> = OnceLock::new();
-
-fn recorded() -> Vec<String> {
-    std::mem::take(&mut *SOURCES.lock().unwrap())
-}
-
 /// The text API's back end, recording each shader it builds.
-struct Recording(Box<dyn Backend>);
+struct Recording(Box<dyn Backend>, Arc<Seen>);
 
 impl Backend for Recording {
     fn device_name(&self) -> String {
@@ -357,7 +355,7 @@ impl Backend for Recording {
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         if let Some(src) = self.0.source(plan, n, f) {
-            SOURCES.lock().unwrap().push(src);
+            self.1.sources.lock().unwrap().push(src);
         }
         self.0.build(plan, n, f)
     }
@@ -390,23 +388,26 @@ impl Backend for Recording {
     }
 }
 
-fn recording_open(device: &str) -> Result<Box<dyn Backend>, String> {
-    Ok(Box::new(Recording(INNER.get().expect("the text API's")(device)?)))
-}
-
 /// The library with the planted parts, its text API recording shaders.
-fn library() -> Library {
+fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
     let text = lib.apis.iter().position(|(_, a)| !a.facts.native).unwrap();
     let d = lib.apis[text].1.clone();
-    INNER.get_or_init(|| d.open);
-    lib.apis[text].1 = ApiDecl { open: recording_open, ..d };
+    let (inner, recording) = (d.open.clone(), seen.clone());
+    lib.apis[text].1 = ApiDecl {
+        open: mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, recording.clone())))),
+        ..d
+    };
+    let table = |make: fn(Arc<Seen>) -> Component| {
+        let seen = seen.clone();
+        mr_core::component_maker(move || make(seen.clone()))
+    };
     lib.components.extend([
         ("size", mr_core::component_maker(size)),
-        ("plain_table", mr_core::component_maker(plain_table)),
-        ("fast_table", mr_core::component_maker(fast_table)),
+        ("plain_table", table(plain_table)),
+        ("fast_table", table(fast_table)),
         ("seeker", mr_core::component_maker(seeker)),
         ("zeros", mr_core::component_maker(zeros)),
         ("topper", mr_core::component_maker(topper)),
@@ -454,10 +455,10 @@ fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
 /// `zero` gets the provider's own or the type's adapter; every result equals.
 #[test]
 fn the_reader_s_code_follows_what_its_input_offers() {
-    let _serial = serial();
-    let lib = library();
-    let seek: Vec<u32> = (0..N).map(|k| seek::<false>(&Data { fast: false }, k)).collect();
-    let zeros: Vec<u32> = (0..N).map(|k| zero_adapted(&Data { fast: false }, k, k + 4) as u32).collect();
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
+    let seek: Vec<u32> = (0..N).map(|k| seek::<false>(&Data { fast: false, seen: seen.clone() }, k)).collect();
+    let zeros: Vec<u32> = (0..N).map(|k| zero_adapted(&Data { fast: false, seen: seen.clone() }, k, k + 4) as u32).collect();
     let gpu = gpu_opens(&lib);
     let mut gets = HashMap::new();
     for on_gpu in [false, true] {
@@ -466,16 +467,16 @@ fn the_reader_s_code_follows_what_its_input_offers() {
         }
         for (table, fast) in [("plain_table", false), ("fast_table", true)] {
             let what = format!("{table}, {}", if on_gpu { "gpu" } else { "cpu" });
-            recorded();
+            seen.recorded();
             let mut p = mr_core::Program::compile(&planted_graph(table, on_gpu), &lib).unwrap_or_else(|e| panic!("{what}: {e:?}"));
-            let sources = recorded();
+            let sources = seen.recorded();
             let (choose, require) = if fast { (Given::Own, Given::Own) } else { (Given::Without, Given::Adapter) };
             assert_eq!(given(&p, "t.table -> s.table"), vec![FnGiven { name: "zero", how: choose }], "{what}");
             assert_eq!(given(&p, "t.table -> z.table"), vec![FnGiven { name: "zero", how: require }], "{what}");
             let shown = p.edges().iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n");
             assert!(shown.contains(if fast { "`zero` offered" } else { "`zero` not offered" }), "{what}: {shown}");
             assert_eq!(shown.contains("adapter"), !fast, "{what}: the adapter in use is named: {shown}");
-            GETS.store(0, Ordering::Relaxed);
+            seen.gets.store(0, Ordering::Relaxed);
             for frame in 0..2 {
                 let out = outputs(&mut p);
                 assert_eq!(out["seek"], seek, "{what}, frame {frame}");
@@ -494,7 +495,7 @@ fn the_reader_s_code_follows_what_its_input_offers() {
                     }
                 }
             } else {
-                gets.insert(fast, GETS.load(Ordering::Relaxed));
+                gets.insert(fast, seen.gets.load(Ordering::Relaxed));
             }
         }
     }
@@ -505,8 +506,8 @@ fn the_reader_s_code_follows_what_its_input_offers() {
 /// refused when the graph compiles, naming the function.
 #[test]
 fn a_required_function_without_adapter_is_refused() {
-    let _serial = serial();
-    let lib = library();
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
     for table in ["plain_table", "fast_table"] {
         let text = format!("node n = size\nnode t = {table}\nnode x = topper\nedge n.size -> x.size\nedge t.table -> x.table\noutput top = x.out\n");
         let e = mr_core::Program::compile(&Graph::parse(&text).unwrap(), &lib).err().expect("refused");
@@ -551,12 +552,12 @@ fn late<const ZERO: bool>(component: Component) -> Component {
 /// of 0 everywhere; its own, that of the code, cannot say).
 #[test]
 fn an_empty_value_offers_what_its_type_says() {
-    let _serial = serial();
-    let mut lib = library();
+    let seen = Arc::new(Seen::default());
+    let mut lib = library(&seen);
     lib.components.extend([
-        ("late_fast", mr_core::component_maker(|| late::<false>(fast_table()))),
+        ("late_fast", mr_core::component_maker({ let seen = seen.clone(); move || late::<false>(fast_table(seen.clone())) })),
         ("late_zeros", mr_core::component_maker(|| late::<false>(zeros()))),
-        ("zero_fast", mr_core::component_maker(|| late::<true>(fast_table()))),
+        ("zero_fast", mr_core::component_maker({ let seen = seen.clone(); move || late::<true>(fast_table(seen.clone())) })),
         ("zero_zeros", mr_core::component_maker(|| late::<true>(zeros()))),
     ]);
     if !gpu_opens(&lib) {
@@ -615,8 +616,8 @@ fn images(lib: &Library, g: &Graph, options: Options) -> (mr_core::Program, Vec<
 fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
-    let lib = library();
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
     let (_, reference) = images(&lib, &graph("spine-reference.graph"), Options::default());
     // The storages: the components that fit the spine's `store` on the CPU, with whether each
     // offers `empty`.
@@ -640,16 +641,16 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
                 g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = store.into();
                 let what = format!("{name}, {store}, fuse {fuse}");
                 let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
-                recorded();
+                seen.recorded();
                 if let Err(e) = mr_core::Program::compile_with(&g, &lib, options) {
                     // No GPU here, or a storage without code for it.
                     assert!(name.contains("gpu"), "{what}: {e:?}");
                     eprintln!("SKIPPED {what}: {e:?}");
                     continue;
                 }
-                recorded();
+                seen.recorded();
                 let (p, got) = images(&lib, &g, options);
-                let sources = recorded();
+                let sources = seen.recorded();
                 for (f, image) in got.iter().enumerate() {
                     assert_eq!(image.matching(&reference[f]), 1.0, "{what}, frame {f}");
                 }

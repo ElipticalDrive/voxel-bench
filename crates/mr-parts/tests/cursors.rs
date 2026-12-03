@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use mr_core::{
     Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Calls, Component, Cursor, CursorValue, Domain, DynNode, Extent,
@@ -24,15 +24,22 @@ use mr_parts::{image::Image, planted};
 const DATA: [u32; 16] = [0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 9];
 const N: u32 = DATA.len() as u32;
 
-/// Descents to a block (a lookup not resumed), counted by the planted providers.
-static DESCENTS: AtomicU64 = AtomicU64::new(0);
-/// Lookups given a cursor, counted by the planted providers.
-static WITH_CURSOR: AtomicU64 = AtomicU64::new(0);
+/// What the planted providers count and the recording back end records: one per library, so
+/// tests run side by side.
+#[derive(Default)]
+struct Seen {
+    /// Descents to a block (a lookup not resumed).
+    descents: AtomicU64,
+    /// Lookups given a cursor.
+    with_cursor: AtomicU64,
+    /// The sources of the shaders the text API built since the last call of [`Seen::recorded`].
+    sources: Mutex<Vec<String>>,
+}
 
-/// Tests here count and record shaders: one at a time.
-fn serial() -> MutexGuard<'static, ()> {
-    static SERIAL: Mutex<()> = Mutex::new(());
-    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+impl Seen {
+    fn recorded(&self) -> Vec<String> {
+        std::mem::take(&mut *self.sources.lock().unwrap())
+    }
 }
 
 trait Table {
@@ -87,7 +94,7 @@ fn list(name: &'static str) -> Port {
         .code(apis().0, planted::grid::CODE)
 }
 
-fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {
+fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, wgsl: &'static str) -> Component {
     Component {
         doc: "A planted part.",
         inputs,
@@ -166,21 +173,21 @@ enum Kind {
     Large,
 }
 
-struct Data(Kind);
+struct Data(Kind, Arc<Seen>);
 
 /// The block's values, found by a descent.
-fn descend(k: u32) -> &'static [u32] {
-    DESCENTS.fetch_add(1, Ordering::Relaxed);
+fn descend(seen: &Seen, k: u32) -> &'static [u32] {
+    seen.descents.fetch_add(1, Ordering::Relaxed);
     let b = (k / 4) as usize * 4;
     DATA.get(b..b + 4).unwrap_or(&[0; 4])
 }
 
 impl Table for Data {
     fn get(&self, k: u32) -> u32 {
-        descend(k)[k as usize % 4]
+        descend(&self.1, k)[k as usize % 4]
     }
     fn get_at(&self, k: u32, at: &mut Cursor) -> u32 {
-        WITH_CURSOR.fetch_add(1, Ordering::Relaxed);
+        self.1.with_cursor.fetch_add(1, Ordering::Relaxed);
         let block = k / 4 + 1;
         let resumed = match self.0 {
             Kind::Plain => panic!("a cursor given to a provider not offering one"),
@@ -201,11 +208,11 @@ impl Table for Data {
     }
 }
 
-struct Provider(Kind);
+struct Provider(Kind, Arc<Seen>);
 
 impl DynNode for Provider {
     fn call(&mut self, _: usize, io: &mut Io) {
-        io.put::<TableValue>(0, Arc::new(Data(self.0)));
+        io.put::<TableValue>(0, Arc::new(Data(self.0, self.1.clone())));
     }
 }
 
@@ -266,20 +273,20 @@ fn provider_decl() -> FnDecl {
     }
 }
 
-fn plain_table() -> Component {
-    component(vec![], vec![table("table")], provider_decl(), |_| Box::new(Provider(Kind::Plain)), GET_WGSL)
+fn plain_table(seen: Arc<Seen>) -> Component {
+    component(vec![], vec![table("table")], provider_decl(), move |_| Box::new(Provider(Kind::Plain, seen.clone())), GET_WGSL)
 }
 
-fn restart_table() -> Component {
-    component(vec![], vec![table("table").offers("cursor")], provider_decl(), |_| Box::new(Provider(Kind::Restart)), RESTART_WGSL)
+fn restart_table(seen: Arc<Seen>) -> Component {
+    component(vec![], vec![table("table").offers("cursor")], provider_decl(), move |_| Box::new(Provider(Kind::Restart, seen.clone())), RESTART_WGSL)
 }
 
-fn small_table() -> Component {
-    component(vec![], vec![table("table").offers("cursor")], provider_decl(), |_| Box::new(Provider(Kind::Small)), SMALL_WGSL)
+fn small_table(seen: Arc<Seen>) -> Component {
+    component(vec![], vec![table("table").offers("cursor")], provider_decl(), move |_| Box::new(Provider(Kind::Small, seen.clone())), SMALL_WGSL)
 }
 
-fn large_table() -> Component {
-    component(vec![], vec![table("table").offers("cursor")], provider_decl(), |_| Box::new(Provider(Kind::Large)), LARGE_WGSL)
+fn large_table(seen: Arc<Seen>) -> Component {
+    component(vec![], vec![table("table").offers("cursor")], provider_decl(), move |_| Box::new(Provider(Kind::Large, seen.clone())), LARGE_WGSL)
 }
 
 /// Per index `k`: the first non-zero value at or after `k` (0 if none), with a cursor kept
@@ -357,18 +364,8 @@ fn plain_seeker() -> Component {
     component(vec![list("size"), table("table")], vec![list("out")], grid_decl(), |_| Box::new(Seeker::<false>), PLAIN_SEEK_WGSL)
 }
 
-/// The sources of the shaders the text API built since the last call of [`recorded`].
-static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
-/// How an API opens its back end on a device.
-type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
-static INNER: OnceLock<Open> = OnceLock::new();
-
-fn recorded() -> Vec<String> {
-    std::mem::take(&mut *SOURCES.lock().unwrap())
-}
-
 /// The text API's back end, recording each shader it builds.
-struct Recording(Box<dyn Backend>);
+struct Recording(Box<dyn Backend>, Arc<Seen>);
 
 impl Backend for Recording {
     fn device_name(&self) -> String {
@@ -382,7 +379,7 @@ impl Backend for Recording {
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         if let Some(src) = self.0.source(plan, n, f) {
-            SOURCES.lock().unwrap().push(src);
+            self.1.sources.lock().unwrap().push(src);
         }
         self.0.build(plan, n, f)
     }
@@ -415,25 +412,28 @@ impl Backend for Recording {
     }
 }
 
-fn recording_open(device: &str) -> Result<Box<dyn Backend>, String> {
-    Ok(Box::new(Recording(INNER.get().expect("the text API's")(device)?)))
-}
-
 /// The library with the planted parts, its text API recording shaders.
-fn library() -> Library {
+fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
     let text = lib.apis.iter().position(|(_, a)| !a.facts.native).unwrap();
     let d = lib.apis[text].1.clone();
-    INNER.get_or_init(|| d.open);
-    lib.apis[text].1 = ApiDecl { open: recording_open, ..d };
+    let (inner, recording) = (d.open.clone(), seen.clone());
+    lib.apis[text].1 = ApiDecl {
+        open: mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, recording.clone())))),
+        ..d
+    };
+    let table = |make: fn(Arc<Seen>) -> Component| {
+        let seen = seen.clone();
+        mr_core::component_maker(move || make(seen.clone()))
+    };
     lib.components.extend([
         ("size", mr_core::component_maker(size)),
-        ("plain_table", mr_core::component_maker(plain_table)),
-        ("restart_table", mr_core::component_maker(restart_table)),
-        ("small_table", mr_core::component_maker(small_table)),
-        ("large_table", mr_core::component_maker(large_table)),
+        ("plain_table", table(plain_table)),
+        ("restart_table", table(restart_table)),
+        ("small_table", table(small_table)),
+        ("large_table", table(large_table)),
         ("seeker", mr_core::component_maker(seeker)),
         ("plain_seeker", mr_core::component_maker(plain_seeker)),
     ]);
@@ -481,9 +481,9 @@ fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
 /// whose code names none of its fields.
 #[test]
 fn a_cursor_is_kept_by_the_caller_and_resumes_the_provider_s_lookups() {
-    let _serial = serial();
-    let lib = library();
-    let want: Vec<u32> = (0..N).map(|k| seek::<false>(&Data(Kind::Plain), k)).collect();
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
+    let want: Vec<u32> = (0..N).map(|k| seek::<false>(&Data(Kind::Plain, seen.clone()), k)).collect();
     for field in ["block", "base", "check", "unused"] {
         assert!(!SEEK_WGSL.contains(field), "the reader names the cursor's field {field}");
     }
@@ -496,16 +496,16 @@ fn a_cursor_is_kept_by_the_caller_and_resumes_the_provider_s_lookups() {
         let mut descents = HashMap::new();
         for tables in [&["small_table", "large_table"][..], &["restart_table"], &["plain_table"]] {
             let what = format!("{tables:?}, {place}");
-            recorded();
+            seen.recorded();
             let mut p = mr_core::Program::compile(&planted_graph(tables, "seeker", on_gpu), &lib).unwrap_or_else(|e| panic!("{what}: {e:?}"));
-            let sources = recorded();
+            let sources = seen.recorded();
             let offered = tables[0] != "plain_table";
             for k in 0..tables.len() {
                 let how = if offered { Given::Own } else { Given::Without };
                 assert_eq!(given(&p, &format!("t{k}.table -> s{k}.table")), vec![FnGiven { name: "cursor", how }], "{what}");
             }
-            DESCENTS.store(0, Ordering::Relaxed);
-            WITH_CURSOR.store(0, Ordering::Relaxed);
+            seen.descents.store(0, Ordering::Relaxed);
+            seen.with_cursor.store(0, Ordering::Relaxed);
             for frame in 0..2 {
                 let out = outputs(&mut p);
                 for k in 0..tables.len() {
@@ -525,7 +525,7 @@ fn a_cursor_is_kept_by_the_caller_and_resumes_the_provider_s_lookups() {
                 }
                 assert_eq!(sources.iter().any(|s| s.contains("_table__get_at(")), offered, "{what}");
             } else {
-                let (d, w) = (DESCENTS.load(Ordering::Relaxed), WITH_CURSOR.load(Ordering::Relaxed));
+                let (d, w) = (seen.descents.load(Ordering::Relaxed), seen.with_cursor.load(Ordering::Relaxed));
                 if !offered {
                     assert_eq!(w, 0, "{what}: a cursor given");
                 }
@@ -546,17 +546,17 @@ fn a_cursor_is_kept_by_the_caller_and_resumes_the_provider_s_lookups() {
 /// written without cursors, word for word.
 #[test]
 fn the_empty_cursor_leaves_the_built_code_as_before() {
-    let _serial = serial();
-    let lib = library();
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
     if !gpu_opens(&lib) {
         return;
     }
     let mut built = vec![];
     for reader in ["seeker", "plain_seeker"] {
-        recorded();
+        seen.recorded();
         let mut p = mr_core::Program::compile(&planted_graph(&["plain_table"], reader, true), &lib).unwrap_or_else(|e| panic!("{e:?}"));
         outputs(&mut p);
-        built.push(recorded());
+        built.push(seen.recorded());
     }
     assert!(!built[0].is_empty());
     assert_eq!(built[0], built[1]);
@@ -589,8 +589,8 @@ fn images(lib: &Library, g: &Graph) -> (mr_core::Program, Vec<Image>) {
 /// passes it to `material_at` and `empty_at` where given and holds none elsewhere.
 #[test]
 fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor() {
-    let _serial = serial();
-    let lib = library();
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
     let (_, reference) = images(&lib, &graph("spine-reference.graph"));
     let spine = graph("spine.graph");
     let storages: Vec<(&str, bool)> = lib
@@ -615,9 +615,9 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
                 eprintln!("SKIPPED {what}: {e:?}");
                 continue;
             }
-            recorded();
+            seen.recorded();
             let (p, got) = images(&lib, &g);
-            let sources = recorded();
+            let sources = seen.recorded();
             for (f, image) in got.iter().enumerate() {
                 assert_eq!(image.matching(&reference[f]), 1.0, "{what}, frame {f}");
             }

@@ -57,7 +57,10 @@ const FRAMES: usize = 3;
 /// The world's values the asynchronous edge is seen to show.
 const VALUES: usize = 4;
 
-/// Timings and the relay's byte count are read alone: one test at a time.
+/// What this lock guards is process-wide: the gates' counters of bytes taken in, passed on
+/// and pieces dropped (`gate::taken`, `gate::relayed`, `gate::dropped`, statics of the core's
+/// gate module that every relay of the process adds to) and wall-clock timings, which a test
+/// running beside another would disturb. Every test running a gate holds it: one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> MutexGuard<'static, ()> {
@@ -973,15 +976,15 @@ fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
     assert!((2..=4).contains(&late.len()), "{got:?}");
 }
 
-/// Runs of the planted counting sources so far (one test at a time).
-static COUNTS: AtomicU64 = AtomicU64::new(0);
+/// Runs of the planted counting sources so far, one count to a test.
+type Counts = Arc<AtomicU64>;
 
-/// Gives [1], [2], [3], ... one a run, counting its runs in [`COUNTS`].
-struct Count;
+/// Gives [1], [2], [3], ... one a run, counting its runs in its [`Counts`].
+struct Count(Counts);
 
 impl DynNode for Count {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let n = COUNTS.fetch_add(1, Ordering::SeqCst) as u32 + 1;
+        let n = self.0.fetch_add(1, Ordering::SeqCst) as u32 + 1;
         io.put_value(0, Box::new(vec![n]));
     }
 }
@@ -991,7 +994,7 @@ fn native() -> Vec<&'static str> {
 }
 
 /// No input; output `out` giving the next number each run.
-fn count_node() -> Component {
+fn count_node(counts: Counts) -> Component {
     Component {
         doc: "Counts its runs.",
         inputs: vec![],
@@ -1005,7 +1008,7 @@ fn count_node() -> Component {
             pure: false,
             apis: native(),
         }],
-        new: mr_core::node_maker(|_| Box::new(Count)),
+        new: mr_core::node_maker(move |_| Box::new(Count(counts.clone()))),
         code: vec![],
         meta: &[],
         known: mr_core::known_maker(mr_core::known::none),
@@ -1024,13 +1027,13 @@ fn opened(name: &'static str) -> Port {
     })
 }
 
-/// A count as its state, raised each run (counted in [`COUNTS`]); its open functions add it.
-struct Opens(u32);
+/// A count as its state, raised each run (counted in its [`Counts`]); its open functions add it.
+struct Opens(u32, Counts);
 
 impl DynNode for Opens {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            self.0 = COUNTS.fetch_add(1, Ordering::SeqCst) as u32 + 1;
+            self.0 = self.1.fetch_add(1, Ordering::SeqCst) as u32 + 1;
             return;
         }
         let count = self.0;
@@ -1051,7 +1054,7 @@ impl DynNode for Opens {
 }
 
 /// No input; output `out` of open functions adding the count of its runs.
-fn opens_node() -> Component {
+fn opens_node(counts: Counts) -> Component {
     Component {
         doc: "Counts its runs; its open functions add the count.",
         inputs: vec![],
@@ -1068,7 +1071,7 @@ fn opens_node() -> Component {
                 apis: native(),
             },
         ],
-        new: mr_core::node_maker(|_| Box::new(Opens(0))),
+        new: mr_core::node_maker(move |_| Box::new(Opens(0, counts.clone()))),
         code: vec![],
         meta: &[],
         known: mr_core::known_maker(mr_core::known::none),
@@ -1124,16 +1127,16 @@ const SOURCES: [(&str, bool, &str); 4] = [
 ];
 
 /// `text` with its edge asynchronous on which `waiting` may wait, gated at `latency` ms.
-fn gated_source(text: &str, waiting: &str, latency: u32) -> Program {
+fn gated_source(counts: &Counts, text: &str, waiting: &str, latency: u32) -> Program {
     let mut lib = mr_parts::library();
     lib.components.extend([
         ("shown", mr_core::component_maker(shown_node)),
-        ("count", mr_core::component_maker(count_node)),
-        ("opens", mr_core::component_maker(opens_node)),
+        ("count", { let counts = counts.clone(); mr_core::component_maker(move || count_node(counts.clone())) }),
+        ("opens", { let counts = counts.clone(); mr_core::component_maker(move || opens_node(counts.clone())) }),
         ("asks", mr_core::component_maker(asks_node)),
     ]);
     let edge = format!("edge src.out -> f.in async waiting={waiting} gate latency={latency}");
-    COUNTS.store(0, Ordering::SeqCst);
+    counts.store(0, Ordering::SeqCst);
     Program::compile_with(&Graph::parse(&text.replace("EDGE", &edge)).unwrap(), &lib, options())
         .unwrap_or_else(|e| panic!("{e:?}"))
 }
@@ -1151,13 +1154,14 @@ fn at_f(p: &mut Program) -> Vec<u32> {
 #[test]
 fn the_source_of_a_gated_asynchronous_edge_never_waits_for_the_gate() {
     let _serial = serial();
+    let counts = Counts::default();
     for (kind, framed, text) in SOURCES {
-        let mut p = gated_source(text, "1", 2000);
+        let mut p = gated_source(&counts, text, "1", 2000);
         for _ in 0..3 {
             assert!(at_f(&mut p).is_empty(), "{kind}: a value arrived before the source ran on");
         }
         let start = Instant::now();
-        while !framed && COUNTS.load(Ordering::SeqCst) < 2 {
+        while !framed && counts.load(Ordering::SeqCst) < 2 {
             assert!(start.elapsed() < Duration::from_secs(30), "{kind}: the producer never ran again");
             assert!(at_f(&mut p).is_empty(), "{kind}: the producer waited for the gate");
         }
@@ -1171,19 +1175,20 @@ fn the_source_of_a_gated_asynchronous_edge_never_waits_for_the_gate() {
 #[test]
 fn every_value_through_a_gated_asynchronous_edge_arrives_once_in_order() {
     let _serial = serial();
+    let counts = Counts::default();
     for (kind, framed, text) in SOURCES {
         for waiting in ["1", "2", "inf"] {
             if !framed && waiting == "inf" {
                 // A producer would run without end.
                 continue;
             }
-            let mut p = gated_source(text, waiting, 3);
+            let mut p = gated_source(&counts, text, waiting, 3);
             let (mut got, start) = (vec![], Instant::now());
             while got.len() < 12 {
                 assert!(start.elapsed() < Duration::from_secs(30), "{kind}, waiting={waiting}: arrived {got:?}");
                 got.extend(at_f(&mut p));
                 let replaced = p.replaced().iter().map(|r| r.1).sum::<u64>();
-                let given = COUNTS.load(Ordering::SeqCst);
+                let given = counts.load(Ordering::SeqCst);
                 assert!(got.windows(2).all(|w| w[0] < w[1]), "{kind}, waiting={waiting}: {got:?}");
                 if !framed || waiting == "inf" {
                     assert_eq!(replaced, 0, "{kind}, waiting={waiting}");
@@ -1205,6 +1210,7 @@ fn every_value_through_a_gated_asynchronous_edge_arrives_once_in_order() {
 #[test]
 fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
     let _serial = serial();
+    let counts = Counts::default();
     let mut p = set_through_a_gate("2");
     (1..=10).for_each(|v| set(&mut p, v));
     let mut got = vec![];
@@ -1216,7 +1222,7 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
     let k = |n: u64| vec![("k".to_string(), n)];
     assert_eq!((p.arrived(), p.replaced()), (k(2), k(8)));
     for (kind, _, text) in SOURCES {
-        let mut p = gated_source(text, "2", 3);
+        let mut p = gated_source(&counts, text, "2", 3);
         let (mut got, start) = (vec![], Instant::now());
         while got.len() < 5 {
             assert!(start.elapsed() < Duration::from_secs(30), "{kind}: arrived {got:?}");
@@ -1234,14 +1240,15 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
 #[test]
 fn an_observation_in_a_producer_is_no_arrival() {
     let _serial = serial();
+    let counts = Counts::default();
     let mut lib = mr_parts::library();
-    lib.components.extend([("shown", mr_core::component_maker(shown_node)), ("count", mr_core::component_maker(count_node))]);
+    lib.components.extend([("shown", mr_core::component_maker(shown_node)), ("count", { let counts = counts.clone(); mr_core::component_maker(move || count_node(counts.clone())) })]);
     for (timing, sources) in [("", ["m"].as_slice()), (" async", ["m", "src"].as_slice())] {
         let text = format!(
             "node src = count\nnode m = shown\nnode f = shown\nedge src.out -> m.in{timing} observe seen\n\
              edge m.out -> f.in async\noutput f = f.out\n"
         );
-        COUNTS.store(0, Ordering::SeqCst);
+        counts.store(0, Ordering::SeqCst);
         let mut p = Program::compile_with(&Graph::parse(&text).unwrap(), &lib, options()).unwrap_or_else(|e| panic!("{e:?}"));
         let (mut seen, mut got, start) = (0, 0, Instant::now());
         while seen < 3 || got < 3 {
@@ -1265,8 +1272,9 @@ fn an_observation_in_a_producer_is_no_arrival() {
 #[test]
 fn a_drop_never_waits_for_what_a_gate_holds() {
     let _serial = serial();
+    let counts = Counts::default();
     for (kind, _, text) in SOURCES {
-        let mut p = gated_source(text, "1", u32::MAX);
+        let mut p = gated_source(&counts, text, "1", u32::MAX);
         let (before, start) = (gate::taken(), Instant::now());
         while gate::taken() == before {
             assert!(start.elapsed() < Duration::from_secs(30), "{kind}: no value entered the gate");

@@ -18,10 +18,10 @@
 //! reads.
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use mr_core::{
-    Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Group,
+    Access, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Group,
     Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::{Fed, pipeline::Checked};
@@ -31,13 +31,20 @@ const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
 const SIZE: [u32; 2] = [64, 40];
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 
-/// Calls of `extra.spark`.
-static SPARKS: AtomicU64 = AtomicU64::new(0);
+/// What a library's planted parts count and its back ends record: one per library, so tests
+/// run side by side.
+#[derive(Default)]
+struct Seen {
+    /// Calls of `extra.spark`.
+    sparks: AtomicU64,
+    /// The sources its back ends built since the last [`Seen::recorded`].
+    sources: Mutex<Vec<String>>,
+}
 
-/// Tests here count `SPARKS` and record sources: one at a time.
-fn serial() -> MutexGuard<'static, ()> {
-    static SERIAL: Mutex<()> = Mutex::new(());
-    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+impl Seen {
+    fn recorded(&self) -> Vec<String> {
+        std::mem::take(&mut *self.sources.lock().unwrap())
+    }
 }
 
 /// A planted value: a list of words.
@@ -75,7 +82,7 @@ fn once(name: &'static str, reads: &[usize], writes: &[usize]) -> FnDecl {
     }
 }
 
-fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
+fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static) -> Component {
     Component {
         doc: "A planted part.",
         inputs,
@@ -126,13 +133,13 @@ impl DynNode for Same {
 }
 
 /// `main`: its input; `spark` (only with `shine`): 100 times it, counted.
-struct Extra;
+struct Extra(Arc<Seen>);
 impl DynNode for Extra {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             io.put(0, Words(vec![first(io, 0)]));
         } else {
-            SPARKS.fetch_add(1, Ordering::Relaxed);
+            self.0.sparks.fetch_add(1, Ordering::Relaxed);
             io.put(1, Words(vec![100 * first(io, 0)]));
         }
     }
@@ -168,23 +175,24 @@ fn pass() -> Component {
 fn block() -> Component {
     planted(vec![words("x")], vec![words("out")], vec![once("block", &[0], &[0])], |_| Box::new(Same))
 }
-fn extra() -> Component {
+fn extra(seen: Arc<Seen>) -> Component {
     planted(
         vec![words("x")],
         vec![words("out"), words("sparkle").only_with(SHINE)],
         vec![once("main", &[0], &[0]), once("spark", &[0], &[1])],
-        |_| Box::new(Extra),
+        move |_| Box::new(Extra(seen.clone())),
     )
 }
 
-fn library() -> Library {
-    let mut lib = recording();
+fn library(seen: &Arc<Seen>) -> Library {
+    let mut lib = recording(seen);
+    let spark = seen.clone();
     lib.components.extend([
         ("base", mr_core::component_maker(base)),
         ("shiny", mr_core::component_maker(shiny)),
         ("pass", mr_core::component_maker(pass)),
         ("block", mr_core::component_maker(block)),
-        ("extra", mr_core::component_maker(extra)),
+        ("extra", mr_core::component_maker(move || extra(spark.clone()))),
         ("both", mr_core::component_maker(both)),
         ("kept", mr_core::component_maker(kept)),
     ]);
@@ -216,8 +224,8 @@ const TWO: &str = "input g : Words\nnode base = base\nnode s = shiny\nnode p = p
 
 #[test]
 fn two_outputs_of_one_graph_support_different_sets() {
-    let _s = serial();
-    let lib = library();
+    let seen = Arc::<Seen>::default();
+    let lib = library(&seen);
     let mut p = compiled(&parse(&format!("{TWO}output a = q.out\noutput b = b.out\n")), &lib).unwrap();
     let f = p.features().to_vec();
     assert_eq!((f[0].output.as_str(), f[0].supported.clone(), f[0].left_out.clone()), ("a", vec!["shine"], vec![]));
@@ -230,8 +238,8 @@ fn two_outputs_of_one_graph_support_different_sets() {
 
 #[test]
 fn a_feature_asked_where_unsupported_is_refused_naming_the_path() {
-    let _s = serial();
-    let lib = library();
+    let seen = Arc::<Seen>::default();
+    let lib = library(&seen);
     let e = refused(&parse(&format!("{TWO}output a = q.out\noutput b = b.out shine=0\n")), &lib);
     assert!(e.contains("does not support `shine`") && e.contains("`b.out`, which neither gives nor carries it"), "{e}");
     let e = refused(&parse(&format!("{TWO}output a = q.out glitter=1\n")), &lib);
@@ -242,7 +250,7 @@ fn a_feature_asked_where_unsupported_is_refused_naming_the_path() {
 
 /// Each output's first word of `text` compiled, its inputs among `given` set.
 fn shown(text: &str, given: &[(&str, u32)]) -> (Vec<(String, u32)>, Program) {
-    let mut p = compiled(&parse(text), &library()).unwrap();
+    let mut p = compiled(&parse(text), &library(&Arc::default())).unwrap();
     for &(name, v) in given {
         if p.inputs().iter().any(|(n, _)| n == name) {
             p.set_input(name, &InputElement::of("Words", &[]), vec![v]).unwrap();
@@ -261,7 +269,6 @@ fn calls_of(p: &Program, node: &str, f: &str) -> Vec<String> {
 
 #[test]
 fn a_node_asked_both_ways_is_made_once_per_way_each_output_as_alone() {
-    let _s = serial();
     let g = [("g", 10)];
     // `s`, `p` and `q` asked both ways down to the glow's input; `base` one way, shared; `b`
     // (not carrying) reads `s` without it.
@@ -286,7 +293,6 @@ fn a_node_asked_both_ways_is_made_once_per_way_each_output_as_alone() {
 /// `x` reads the copy of `s` made without it, whichever output comes first.
 #[test]
 fn a_node_not_carrying_a_feature_reads_its_source_made_without_it() {
-    let _s = serial();
     let g = "input g : Words\nnode base = base\nnode s = shiny\nnode x = block\nedge base.out -> s.x\nedge g -> s.glow\nedge s.out -> x.x\n";
     let given = [("g", 10)];
     let alone = shown(&format!("{g}output a = x.out\n"), &given).0;
@@ -303,9 +309,9 @@ fn a_node_not_carrying_a_feature_reads_its_source_made_without_it() {
 
 #[test]
 fn a_node_holding_state_asked_both_ways_is_refused_with_the_reason() {
-    let _s = serial();
+    let seen = Arc::<Seen>::default();
     let g = "input g : Words\nnode base = base\nnode k = kept\nnode p = pass\nedge base.out -> k.x\nedge g -> k.glow\nedge k.out -> p.x\n";
-    let e = refused(&parse(&format!("{g}output a = p.out\noutput c = p.out shine=0\n")), &library());
+    let e = refused(&parse(&format!("{g}output a = p.out\noutput c = p.out shine=0\n")), &library(&seen));
     assert!(e.contains("k: holds state, and output `a` asks it with `shine` while output `c` asks it without"), "{e}");
     assert!(e.contains("two copies of a state are not what the graph says; split the graph") && !e.contains("p:"), "{e}");
     // Asked one way, it is made once.
@@ -315,7 +321,6 @@ fn a_node_holding_state_asked_both_ways_is_refused_with_the_reason() {
 
 #[test]
 fn two_features_over_four_outputs_make_a_copy_per_distinct_set() {
-    let _s = serial();
     let g = "input g : Words\ninput h : Words\nnode base = base\nnode s = both\nnode p = pass\n\
         edge base.out -> s.x\nedge g -> s.glow\nedge h -> s.gleam\nedge s.out -> p.x\n";
     let given = [("g", 10), ("h", 300)];
@@ -338,8 +343,8 @@ fn two_features_over_four_outputs_make_a_copy_per_distinct_set() {
 
 #[test]
 fn left_out_its_input_is_not_bound() {
-    let _s = serial();
-    let lib = library();
+    let seen = Arc::<Seen>::default();
+    let lib = library(&seen);
     let mut p = compiled(&parse(&format!("{TWO}output a = q.out shine=0\noutput b = b.out\n")), &lib).unwrap();
     assert_eq!(p.features()[0].left_out, ["shine"]);
     assert!(p.inputs().is_empty(), "the glow's input node is dropped: {:?}", p.inputs());
@@ -349,11 +354,11 @@ fn left_out_its_input_is_not_bound() {
 
 #[test]
 fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
-    let _s = serial();
-    let lib = library();
+    let seen = Arc::<Seen>::default();
+    let lib = library(&seen);
     let g = "node base = base\nnode e = extra\nedge base.out -> e.x\n";
     for (outputs, sparks) in [("output o = e.out\n", false), ("output o = e.out\noutput s = e.sparkle\n", true)] {
-        SPARKS.store(0, Ordering::Relaxed);
+        seen.sparks.store(0, Ordering::Relaxed);
         let mut p = compiled(&parse(&format!("{g}{outputs}")), &lib).unwrap();
         let mut ran = 0;
         let frames: Vec<_> = (0..3)
@@ -365,7 +370,7 @@ fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
             .collect();
         assert_eq!(p.calls().contains(&"e.spark".to_string()), sparks, "{:?}", p.calls());
         // Called each time it runs (once: the frames after the first read what it read).
-        assert_eq!(SPARKS.load(Ordering::Relaxed), ran);
+        assert_eq!(seen.sparks.load(Ordering::Relaxed), ran);
         assert_eq!(ran > 0, sparks);
         assert_eq!(frames[2][0], ("o".to_string(), 1));
         if sparks {
@@ -477,8 +482,8 @@ fn joins() -> Component {
 /// the GPU.
 #[test]
 fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
-    let _s = serial();
-    let mut lib = library();
+    let seen = Arc::<Seen>::default();
+    let mut lib = library(&seen);
     lib.components.extend([("glimmers", mr_core::component_maker(glimmers)), ("joins", mr_core::component_maker(joins))]);
     let nodes = "input g : Words\ninput h : Words\ninput k : Words\nnode base = base\n";
     let edges = "edge base.out -> e.x\nedge g -> e.glow\nedge h -> e.gleam\nedge k -> e.glimmer\n";
@@ -489,7 +494,6 @@ fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
                 "{nodes}{made}node j = joins\n{edges}edge e.out -> j.x\nedge e.sparkle -> j.y\n\
                  output o = j.out shine={shine} gleam={gleam}\n"
             );
-            SOURCES.lock().unwrap().clear();
             let mut p = match compiled(&parse(&text), &lib) {
                 Ok(p) => p,
                 Err(e) if e.contains("cannot be opened") => {
@@ -498,7 +502,7 @@ fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
                 }
                 Err(e) => panic!("{at}: {e}"),
             };
-            let sources = std::mem::take(&mut *SOURCES.lock().unwrap());
+            let sources = seen.recorded();
             let both = shine + gleam == 2;
             assert_eq!(p.inputs().iter().any(|(n, _)| n == "k"), both, "{at}: {:?}", p.inputs());
             for port in ["e.glimmer", "e.sparkle"] {
@@ -542,8 +546,8 @@ fn gained() -> Component {
 
 #[test]
 fn a_knob_set_on_a_copy_stays_set_when_an_edge_is_observed() {
-    let _s = serial();
-    let mut lib = library();
+    let seen = Arc::<Seen>::default();
+    let mut lib = library(&seen);
     lib.components.push(("gained", mr_core::component_maker(gained)));
     let text = "input g : Words\nnode base = base\nnode s = gained\nnode p = pass\nnode b = block\n\
         edge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\nedge s.out -> b.x\noutput a = p.out\noutput b = b.out\n";
@@ -574,8 +578,8 @@ fn a_knob_set_on_a_copy_stays_set_when_an_edge_is_observed() {
 /// and what tells its reader's copy apart; made once, under its name alone.
 #[test]
 fn an_observed_edge_made_once_per_way_is_observed_once_per_way() {
-    let _s = serial();
-    let lib = library();
+    let seen = Arc::<Seen>::default();
+    let lib = library(&seen);
     // `s` (read through `q` with `shine`, through `b` without) and `p` before it.
     let edges = ["b0.out -> p.x", "p.out -> s.x", "g -> s.glow", "s.out -> q.x", "s.out -> b.x"];
     let text = |observe: Option<usize>| {
@@ -662,8 +666,8 @@ fn asks() -> Component {
 
 #[test]
 fn open_functions_of_a_node_made_without_a_feature_cross_as_themselves() {
-    let _s = serial();
-    let mut lib = library();
+    let seen = Arc::<Seen>::default();
+    let mut lib = library(&seen);
     lib.components.extend([("opens", mr_core::component_maker(opens)), ("asks", mr_core::component_maker(asks))]);
     for timing in ["", "late", "gate", "gate gate", "late gate", "async", "async gate"] {
         let text = format!("node o = opens\nnode t = asks\nedge o.f -> t.f {timing}\noutput out = t.out\n");
@@ -713,8 +717,8 @@ fn asks_carrying() -> Component {
 
 #[test]
 fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made_with() {
-    let _s = serial();
-    let mut lib = library();
+    let seen = Arc::<Seen>::default();
+    let mut lib = library(&seen);
     lib.components.extend([("opens", mr_core::component_maker(opens)), ("tints", mr_core::component_maker(tints)), ("asks", mr_core::component_maker(asks_carrying))]);
     for (shine, want) in [("", 7 + 1 + 100 * 8), (" shine=0", 7 + 1)] {
         for timing in ["", "late", "gate", "gate gate", "late gate", "async", "async gate"] {
@@ -734,13 +738,7 @@ fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made
 
 // ---- Lighting, with the library: sources recorded by wrapping every API's back end.
 
-static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
-/// An API's opening of a back end.
-type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
-
-static OPENS: OnceLock<Vec<Open>> = OnceLock::new();
-
-struct Recording(Box<dyn Backend>);
+struct Recording(Box<dyn Backend>, Arc<Seen>);
 
 impl Backend for Recording {
     fn device_name(&self) -> String {
@@ -754,7 +752,7 @@ impl Backend for Recording {
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         if let Some(src) = self.0.source(plan, n, f) {
-            SOURCES.lock().unwrap().push(src);
+            self.1.sources.lock().unwrap().push(src);
         }
         self.0.build(plan, n, f)
     }
@@ -787,19 +785,12 @@ impl Backend for Recording {
     }
 }
 
-fn open(k: usize, device: &str) -> Result<Box<dyn Backend>, String> {
-    Ok(Box::new(Recording(OPENS.get().expect("set")[k](device)?)))
-}
-
-/// The library, every API's back end recording the sources it builds.
-fn recording() -> Library {
+/// The library, every API's back end recording the sources it builds into `seen`.
+fn recording(seen: &Arc<Seen>) -> Library {
     let mut lib = mr_parts::library();
-    let opens: [Open; 4] =
-        [|d| open(0, d), |d| open(1, d), |d| open(2, d), |d| open(3, d)];
-    assert!(lib.apis.len() <= opens.len(), "more APIs than wrappers");
-    OPENS.get_or_init(|| lib.apis.iter().map(|(_, a)| a.open).collect());
-    for (k, (_, api)) in lib.apis.iter_mut().enumerate() {
-        *api = ApiDecl { open: opens[k], ..api.clone() };
+    for (_, api) in lib.apis.iter_mut() {
+        let (inner, seen) = (api.open.clone(), seen.clone());
+        api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, seen.clone()))));
     }
     lib
 }
@@ -819,8 +810,8 @@ type Rendered = (Vec<u32>, Vec<String>, Program);
 /// the image's words and the sources built; `None` where a device does not open here.
 fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
     let g = spine(name, lighting);
-    SOURCES.lock().unwrap().clear();
-    let program = match compiled(&g, &library()) {
+    let seen = Arc::<Seen>::default();
+    let program = match compiled(&g, &library(&seen)) {
         Ok(p) => p,
         Err(e) if e.contains("cannot be opened") => {
             eprintln!("SKIPPED {name}: {e}");
@@ -828,7 +819,7 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
         }
         Err(e) => panic!("{name}: {e}"),
     };
-    let sources = std::mem::take(&mut *SOURCES.lock().unwrap());
+    let sources = seen.recorded();
     let reference = parse(&std::fs::read_to_string(format!("{GRAPHS}/reference.graph")).unwrap());
     let mut c = Checked::new(Fed::new(program), &g, Some(&reference));
     assert!(c.not_checked.is_none(), "{name}: {:?}", c.not_checked);
@@ -844,7 +835,6 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
 
 #[test]
 fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
-    let _s = serial();
     let (lit, lit_src, lit_p) = rendered("spine.graph", None).unwrap();
     let (unlit, unlit_src, unlit_p) = rendered("spine.graph", Some(0.0)).unwrap();
     assert_ne!(lit, unlit, "lit and unlit give the same image");
@@ -868,10 +858,10 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
 /// equal to the spine asked that way alone, on the CPU and the GPU.
 #[test]
 fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
-    let _s = serial();
+    let seen = Arc::<Seen>::default();
     for name in ["spine.graph", "spine-gpu.graph"] {
         let text = std::fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap();
-        let mut program = match compiled(&parse(&format!("{text}output plain = shade.colour lighting=0\n")), &library()) {
+        let mut program = match compiled(&parse(&format!("{text}output plain = shade.colour lighting=0\n")), &library(&seen)) {
             Ok(p) => p,
             Err(e) if e.contains("cannot be opened") => {
                 eprintln!("SKIPPED {name}: {e}");

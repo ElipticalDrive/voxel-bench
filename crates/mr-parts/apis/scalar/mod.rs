@@ -877,7 +877,7 @@ pub fn api() -> ApiDecl {
                 host: true,
             }]
         },
-        open: |_| Ok(Box::new(Scalar)),
+        open: mr_core::opener(|_| Ok(Box::new(Scalar))),
         cache: Cache::Kept { list: kept, remove, clear },
     }
 }

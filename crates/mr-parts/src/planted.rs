@@ -15,7 +15,7 @@ use mr_core::{DynNode, Io};
 /// longer than `limit`, at that: a wait within one of its frames that no check between two frames
 /// ends. Then, its thread left where it waits, `free` lets go of whatever the test holds back,
 /// as when it ends.
-pub fn within(limit: Duration, free: fn(), test: fn()) {
+pub fn within(limit: Duration, free: impl FnOnce(), test: impl FnOnce() + Send + 'static) {
     let (ended, end) = mpsc::channel::<()>();
     // Named as the test's thread, so what is said of it names the test.
     let name = std::thread::current().name().unwrap_or("").to_string();

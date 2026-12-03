@@ -1151,9 +1151,6 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// Opens the API a [`Reading`] back end wraps.
-static INNER: Mutex<Option<OpenApi>> = Mutex::new(None);
-type OpenApi = fn(&str) -> Result<Box<dyn Backend>, String>;
 
 /// What the functions run on a device did: every (node, function) run there, itself or compiled
 /// into one that was, and those that changed a state they do not declare they write.
@@ -1279,12 +1276,8 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
     for place in places(&lib, false) {
         let mut with = lib.clone();
         let api = &mut with.apis.iter_mut().find(|a| a.0 == place.api).expect("listed").1;
-        *INNER.lock().unwrap() = Some(api.open);
-        let open = |device: &str| -> Result<Box<dyn Backend>, String> {
-            let open = INNER.lock().unwrap().expect("an API to wrap");
-            Ok(Box::new(Reading { inner: open(device)?, sizes: Mutex::new(vec![]) }))
-        };
-        api.open = open;
+        let inner = api.open.clone();
+        api.open = mr_core::opener(move |device| Ok(Box::new(Reading { inner: inner(device)?, sizes: Mutex::new(vec![]) })));
         let at = [vec![place], places(&lib, true)].concat();
         let has = |f: &FnDecl| f.apis.contains(&place.api);
         for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(has)) {

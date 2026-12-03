@@ -5,27 +5,20 @@
 //! it, and a gate carries three words a pixel more. A sloped triangle's hits give its real unit
 //! normal, turned towards the eye, on every API (the node object, WGSL, the reference); voxel
 //! hits give the axis of the face entered. Names no part: the graphs do.
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex};
 
-use mr_core::{ApiDecl, Backend, Bind, Buf, Built, Builds, Calls, DynNode, Graph, Group, Invalid, Io, Library, Options, Plan, Program};
+use mr_core::{Backend, Bind, Buf, Built, Builds, Calls, DynNode, Graph, Group, Invalid, Io, Library, Options, Plan, Program};
 use mr_parts::Fed;
 
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
 
-/// Tests here record sources and count bytes relayed: one at a time.
-fn serial() -> MutexGuard<'static, ()> {
-    static SERIAL: Mutex<()> = Mutex::new(());
-    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
-}
-
 // ---- Sources recorded by wrapping every API's back end.
 
-static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
-type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
-static OPENS: OnceLock<Vec<Open>> = OnceLock::new();
+/// The sources a library's back ends have built.
+type Sources = Arc<Mutex<Vec<String>>>;
 
-struct Recording(Box<dyn Backend>);
+struct Recording(Box<dyn Backend>, Sources);
 
 impl Backend for Recording {
     fn device_name(&self) -> String {
@@ -39,7 +32,7 @@ impl Backend for Recording {
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         if let Some(src) = self.0.source(plan, n, f) {
-            SOURCES.lock().unwrap().push(src);
+            self.1.lock().unwrap().push(src);
         }
         self.0.build(plan, n, f)
     }
@@ -72,18 +65,12 @@ impl Backend for Recording {
     }
 }
 
-fn open(k: usize, device: &str) -> Result<Box<dyn Backend>, String> {
-    Ok(Box::new(Recording(OPENS.get().expect("set")[k](device)?)))
-}
-
-/// The library, every API's back end recording the sources it builds.
-fn library() -> Library {
+/// The library, every API's back end recording the sources it builds into `sources`.
+fn library(sources: &Sources) -> Library {
     let mut lib = mr_parts::library();
-    let opens: [Open; 4] = [|d| open(0, d), |d| open(1, d), |d| open(2, d), |d| open(3, d)];
-    assert!(lib.apis.len() <= opens.len(), "more APIs than wrappers");
-    OPENS.get_or_init(|| lib.apis.iter().map(|(_, a)| a.open).collect());
-    for (k, (_, api)) in lib.apis.iter_mut().enumerate() {
-        *api = ApiDecl { open: opens[k], ..api.clone() };
+    for (_, api) in lib.apis.iter_mut() {
+        let (inner, sources) = (api.open.clone(), sources.clone());
+        api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, sources.clone()))));
     }
     lib
 }
@@ -151,12 +138,12 @@ fn chain(lit: bool) -> String {
 /// `text` compiled (builds waited for), its world inputs fed, the sources built for it; `None`
 /// where a device does not open here.
 fn compiled(text: &str) -> Option<(Fed, Vec<String>)> {
-    SOURCES.lock().unwrap().clear();
+    let sources = Sources::default();
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    match Program::compile_with(&g, &library(), Options { builds: Builds::Wait, ..Options::default() }) {
+    match Program::compile_with(&g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
         Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
-        Ok(p) => Some((Fed::new(p), std::mem::take(&mut *SOURCES.lock().unwrap()))),
+        Ok(p) => Some((Fed::new(p), std::mem::take(&mut *sources.lock().unwrap()))),
     }
 }
 
@@ -186,7 +173,6 @@ const WIDE: &[&str] = &["HitN", "nx", "Orientation", "oriented::", "wide::"];
 
 #[test]
 fn unlit_nothing_holds_or_computes_the_orientation() {
-    let _s = serial();
     let mut images = vec![];
     for how in HOWS {
         let Some((mut prog, sources)) = compiled(&text(&chain(false), how)) else {
@@ -213,7 +199,6 @@ fn unlit_nothing_holds_or_computes_the_orientation() {
 
 #[test]
 fn lit_it_is_held_and_built_only_where_read() {
-    let _s = serial();
     let mut images = vec![];
     for how in HOWS {
         let Some((mut prog, sources)) = compiled(&text(&chain(true), how)) else {
@@ -252,7 +237,6 @@ output image = shade.colour\noutput both = both.colour lighting=0\noutput flat =
 
 #[test]
 fn read_on_one_branch_it_is_held_on_the_edges_leading_there_only() {
-    let _s = serial();
     let mut seen = vec![];
     for how in HOWS {
         let Some((mut prog, _)) = compiled(&text(BRANCHES, how)) else { continue };
@@ -272,9 +256,10 @@ fn read_on_one_branch_it_is_held_on_the_edges_leading_there_only() {
     }
 }
 
+// The only test of this binary with a gate: the process-wide count of bytes relayed
+// (`mr_core::gate::relayed`) is its alone, so it needs no lock.
 #[test]
 fn a_gate_on_the_hits_carries_the_orientation_only_where_read() {
-    let _s = serial();
     let relayed = |lit: bool| {
         let body = chain(lit).replace("MARK", "gate piece=100000000");
         let (mut prog, _) = compiled(&text(&body, How::CpuApart)).unwrap();
@@ -302,7 +287,6 @@ fn orientation(h: &[u32; 8]) -> [f32; 3] {
 
 #[test]
 fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
-    let _s = serial();
     let want = sloped();
     let reference = "node tris = triangle_walk\nnode prim = pixel_rays\nedge mesh -> tris.triangles\n\
         edge cam.camera -> prim.camera\nedge tris.query -> prim.query\nedge view -> prim.view\n";
@@ -329,7 +313,6 @@ fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
 
 #[test]
 fn voxel_hits_give_the_axis_of_the_face_entered() {
-    let _s = serial();
     let graphs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
     for name in ["spine.graph", "spine-all-gpu.graph"] {
         let text = std::fs::read_to_string(format!("{graphs}/{name}")).unwrap() + "output hits = prim.hits\n";

@@ -11,7 +11,7 @@
 use mr_parts::{Fed, image::Image};
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Arc;
 
 use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
 
@@ -19,52 +19,82 @@ const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
 const GRAPH_NAMES: [&str; 2] = ["spine.graph", "spine-all-gpu.graph"];
 
-/// The tests share the injection's state: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
 }
 
-/// Set: the wrapped node crashes the next time the system calls into it.
-static ARMED: AtomicBool = AtomicBool::new(false);
-/// Set: armed, the wrapped node refuses (`mr_core::refuse`) instead of panicking.
-static REFUSES: AtomicBool = AtomicBool::new(false);
-/// Whether it did.
-static CRASHED: AtomicBool = AtomicBool::new(false);
+/// The injection's state, one per library: tests run side by side.
+#[derive(Default)]
+struct Inject {
+    /// Set: the wrapped node crashes the next time the system calls into it.
+    armed: AtomicBool,
+    /// Set: armed, the wrapped node refuses (`mr_core::refuse`) instead of panicking.
+    refuses: AtomicBool,
+    /// Whether it did.
+    crashed: AtomicBool,
+    /// The back end's [`Mode`], as its number.
+    mode: AtomicU8,
+    /// Set: the wrapped API says its code holds knob values (a knob change rebuilds it).
+    bakes: AtomicBool,
+    /// How many differing builds were made.
+    differing: AtomicUsize,
+    /// How many times [`Another`] was put.
+    misput: AtomicUsize,
+    /// How [`Misputting`] puts its value of another type: 0 not, 1 by `Io::put`, 2 by
+    /// `Io::put_value`.
+    misputting: AtomicU8,
+}
 
-fn crash_if_armed() {
-    if ARMED.load(Ordering::SeqCst) {
-        CRASHED.store(true, Ordering::SeqCst);
-        if REFUSES.load(Ordering::SeqCst) {
-            mr_core::refuse("injected refusal");
+impl Inject {
+    fn crash_if_armed(&self) {
+        if self.armed.load(Ordering::SeqCst) {
+            self.crashed.store(true, Ordering::SeqCst);
+            if self.refuses.load(Ordering::SeqCst) {
+                mr_core::refuse("injected refusal");
+            }
+            panic!("injected crash");
         }
-        panic!("injected crash");
+    }
+
+    fn mode(&self) -> Mode {
+        const ALL: [Mode; 10] = [
+            Mode::Nothing,
+            Mode::FusedBuildFails,
+            Mode::FusedBuildPanics,
+            Mode::BuildFails,
+            Mode::BuildPanics,
+            Mode::OffersPanics,
+            Mode::BeyondSize,
+            Mode::BeyondDispatch,
+            Mode::FusedBuildDiffers,
+            Mode::BuiltPutsAnother,
+        ];
+        ALL[self.mode.load(Ordering::SeqCst) as usize]
+    }
+
+    fn set_mode(&self, m: Mode) {
+        self.mode.store(m as u8, Ordering::SeqCst);
     }
 }
 
 /// A node passing every call through to its component's own, crashing while armed.
-struct Crashing(Box<dyn DynNode>);
+struct Crashing(Box<dyn DynNode>, Arc<Inject>);
 
 impl DynNode for Crashing {
     fn call(&mut self, function: usize, io: &mut Io) {
-        crash_if_armed();
+        self.1.crash_if_armed();
         self.0.call(function, io);
     }
     fn words_version(&self) -> u64 {
-        crash_if_armed();
+        self.1.crash_if_armed();
         self.0.words_version()
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        crash_if_armed();
+        self.1.crash_if_armed();
         self.0.words()
     }
     fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
-        crash_if_armed();
+        self.1.crash_if_armed();
         self.0.grow(read)
     }
     fn grow_reads(&self) -> Vec<usize> {
@@ -74,23 +104,24 @@ impl DynNode for Crashing {
         self.0.takes_words()
     }
     fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        crash_if_armed();
+        self.1.crash_if_armed();
         self.0.take_words(words);
     }
 }
 
 /// Component `make`, each of its nodes `wrap`ped.
-fn wrapped(make: &MakeComponent, wrap: fn(Box<dyn DynNode>) -> Box<dyn DynNode>) -> MakeComponent {
+fn wrapped(make: &MakeComponent, wrap: impl Fn(Box<dyn DynNode>) -> Box<dyn DynNode> + Clone + Send + Sync + 'static) -> MakeComponent {
     let make = make.clone();
     mr_core::component_maker(move || {
         let c = make();
-        let new = c.new.clone();
+        let (new, wrap) = (c.new.clone(), wrap.clone());
         Component { new: mr_core::node_maker(move |k| wrap(new(k))), ..c }
     })
 }
 
-fn crashing(make: &MakeComponent) -> MakeComponent {
-    wrapped(make, |n| Box::new(Crashing(n)))
+fn crashing(make: &MakeComponent, inject: &Arc<Inject>) -> MakeComponent {
+    let inject = inject.clone();
+    wrapped(make, move |n| Box::new(Crashing(n, inject.clone())))
 }
 
 /// `g` compiled unfused (so every native call goes through the nodes), or `None` where its
@@ -115,33 +146,33 @@ fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
 fn a_crash_in_any_node_leaves_the_program_running() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
+    let inj = Arc::<Inject>::default();
     for name in GRAPH_NAMES {
         let g = graph(name);
         let mut crashed = 0;
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
             let make = &lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1;
-            lib.components.push(("crashing", crashing(make)));
+            lib.components.push(("crashing", crashing(make, &inj)));
             let mut with = g.clone();
             with.nodes[i].component = "crashing".into();
             // A crash, then the same node refusing natively.
             for refuses in [false, true] {
                 let Some(mut p) = compile(&with, &lib) else { return };
-                REFUSES.store(refuses, Ordering::SeqCst);
-                ARMED.store(false, Ordering::SeqCst);
+                inj.refuses.store(refuses, Ordering::SeqCst);
+                inj.armed.store(false, Ordering::SeqCst);
                 frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {}: unarmed: {f}", node.id));
-                CRASHED.store(false, Ordering::SeqCst);
+                inj.crashed.store(false, Ordering::SeqCst);
                 // A refusal prints nothing: the panic hook is not run.
                 let hooked = std::sync::Arc::new(AtomicBool::new(false));
                 let flag = hooked.clone();
                 let previous = std::panic::take_hook();
                 std::panic::set_hook(Box::new(move |_| flag.store(true, Ordering::SeqCst)));
-                ARMED.store(true, Ordering::SeqCst);
+                inj.armed.store(true, Ordering::SeqCst);
                 let second = frame(&mut p, SCREEN);
-                ARMED.store(false, Ordering::SeqCst);
+                inj.armed.store(false, Ordering::SeqCst);
                 std::panic::set_hook(previous);
-                if !CRASHED.load(Ordering::SeqCst) {
+                if !inj.crashed.load(Ordering::SeqCst) {
                     // Not called into during a frame (its functions compiled into its callers).
                     second.unwrap_or_else(|f| panic!("{name}, {}: failed uncrashed: {f}", node.id));
                     continue;
@@ -165,7 +196,7 @@ fn a_crash_in_any_node_leaves_the_program_running() {
                 }
             }
         }
-        REFUSES.store(false, Ordering::SeqCst);
+        inj.refuses.store(false, Ordering::SeqCst);
         assert!(crashed > 0, "{name}: no node was called into");
     }
 }
@@ -202,7 +233,6 @@ fn break_code(code: &str) -> String {
 /// form runs on, its frames those of the unbroken graph.
 #[test]
 fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
-    let _serial = serial();
     let (mut refused, mut ran_on) = (0, 0);
     let mut skipped = false;
     for name in GRAPH_NAMES {
@@ -275,37 +305,6 @@ enum Mode {
     BuiltPutsAnother,
 }
 
-static MODE: AtomicU8 = AtomicU8::new(Mode::Nothing as u8);
-/// The wrapped API's own opening.
-static INNER: Mutex<Option<Open>> = Mutex::new(None);
-
-type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
-
-fn mode() -> Mode {
-    const ALL: [Mode; 10] = [
-        Mode::Nothing,
-        Mode::FusedBuildFails,
-        Mode::FusedBuildPanics,
-        Mode::BuildFails,
-        Mode::BuildPanics,
-        Mode::OffersPanics,
-        Mode::BeyondSize,
-        Mode::BeyondDispatch,
-        Mode::FusedBuildDiffers,
-        Mode::BuiltPutsAnother,
-    ];
-    ALL[MODE.load(Ordering::SeqCst) as usize]
-}
-
-fn set_mode(m: Mode) {
-    MODE.store(m as u8, Ordering::SeqCst);
-}
-
-/// Set: the wrapped API says its code holds knob values (a knob change rebuilds it).
-static BAKES: AtomicBool = AtomicBool::new(false);
-/// How many differing builds were made.
-static DIFFERING: AtomicUsize = AtomicUsize::new(0);
-
 /// A build that differs (see [`Mode::FusedBuildDiffers`]): the wrapped API's own.
 struct Differs(Built);
 
@@ -316,9 +315,6 @@ struct Another;
 /// binds.
 struct Misputs(Built, usize);
 
-/// How many times [`Another`] was put.
-static MISPUT: AtomicUsize = AtomicUsize::new(0);
-
 /// The grid a differing build runs over: twice as tall.
 fn taller(extent: [u32; 2]) -> [u32; 2] {
     [extent[0], extent[1] * 2]
@@ -327,12 +323,12 @@ fn taller(extent: [u32; 2]) -> [u32; 2] {
 /// More words than any device holds in one buffer (2^62 bytes); asking allocates nothing.
 const HUGE: usize = 1 << 60;
 
-/// A back end passing everything through to the wrapped API's, going wrong as [`MODE`] says.
-struct Injecting(Box<dyn Backend>);
+/// A back end passing everything through to the wrapped API's, going wrong as [`Inject::mode`] says.
+struct Injecting(Box<dyn Backend>, Arc<Inject>);
 
 impl Backend for Injecting {
     fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
-        if mode() == Mode::OffersPanics {
+        if self.1.mode() == Mode::OffersPanics {
             panic!("injected crash in the compiler");
         }
         self.0.offers(plan, n, f)
@@ -342,16 +338,16 @@ impl Backend for Injecting {
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         let fused = plan.inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
-        match mode() {
-            Mode::BuildFails | Mode::FusedBuildFails if fused || mode() == Mode::BuildFails => {
+        match self.1.mode() {
+            Mode::BuildFails | Mode::FusedBuildFails if fused || self.1.mode() == Mode::BuildFails => {
                 Err(Invalid { at: plan.name(n, f), reason: "injected build failure".into() })
             }
-            Mode::BuildPanics | Mode::FusedBuildPanics if fused || mode() == Mode::BuildPanics => {
+            Mode::BuildPanics | Mode::FusedBuildPanics if fused || self.1.mode() == Mode::BuildPanics => {
                 panic!("injected crash in a build")
             }
             Mode::FusedBuildDiffers if fused => {
                 let (built, binds) = self.0.build(plan, n, f)?;
-                DIFFERING.fetch_add(1, Ordering::SeqCst);
+                self.1.differing.fetch_add(1, Ordering::SeqCst);
                 Ok((Box::new(Differs(built)), binds))
             }
             Mode::BuiltPutsAnother => {
@@ -371,7 +367,7 @@ impl Backend for Injecting {
         }
     }
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
-        BAKES.load(Ordering::SeqCst) || self.0.bakes_knobs(plan, n)
+        self.1.bakes.load(Ordering::SeqCst) || self.0.bakes_knobs(plan, n)
     }
     fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
         self.0.call(node, f, io)
@@ -386,7 +382,7 @@ impl Backend for Injecting {
         }
         if let Some(Misputs(b, k)) = built.downcast_ref::<Misputs>() {
             self.0.call_built(b, group);
-            MISPUT.fetch_add(1, Ordering::SeqCst);
+            self.1.misput.fetch_add(1, Ordering::SeqCst);
             return group.put(*k, Another);
         }
         self.0.call_built(built, group)
@@ -396,7 +392,7 @@ impl Backend for Injecting {
             return self.0.run(b, binds, calls, taller(screen));
         }
         let built = built.downcast_ref::<Misputs>().map_or(built, |m| &m.0);
-        match (mode(), calls) {
+        match (self.1.mode(), calls) {
             (Mode::BeyondDispatch, Calls::Grid { extent, rows }) => {
                 self.0.run(built, binds, Calls::Grid { extent: [1 << 24, extent[1]], rows }, [1 << 24, screen[1]])
             }
@@ -405,13 +401,13 @@ impl Backend for Injecting {
         }
     }
     fn upload(&self, words: &[u32]) -> Buf {
-        if mode() == Mode::BeyondSize {
+        if self.1.mode() == Mode::BeyondSize {
             return self.0.alloc(HUGE);
         }
         self.0.upload(words)
     }
     fn alloc(&self, words: usize) -> Buf {
-        self.0.alloc(if mode() == Mode::BeyondSize { HUGE } else { words })
+        self.0.alloc(if self.1.mode() == Mode::BeyondSize { HUGE } else { words })
     }
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         self.0.copy(buf, words, into)
@@ -421,17 +417,15 @@ impl Backend for Injecting {
     }
 }
 
-fn injecting_open(device: &str) -> Result<Box<dyn Backend>, String> {
-    let open = INNER.lock().unwrap().expect("an API to wrap");
-    Ok(Box::new(Injecting(open(device)?)))
-}
-
 /// The library with API `a` wrapped.
-fn with_api_wrapped(a: usize) -> mr_core::Library {
+fn with_api_wrapped(a: usize, inject: &Arc<Inject>) -> mr_core::Library {
     let mut lib = mr_parts::library();
     let d = &lib.apis[a].1;
-    *INNER.lock().unwrap() = Some(d.open);
-    lib.apis[a].1 = ApiDecl { open: injecting_open, ..d.clone() };
+    let (inner, inject) = (d.open.clone(), inject.clone());
+    lib.apis[a].1 = ApiDecl {
+        open: mr_core::opener(move |device| Ok(Box::new(Injecting(inner(device)?, inject.clone())))),
+        ..d.clone()
+    };
     lib
 }
 
@@ -439,21 +433,21 @@ fn with_api_wrapped(a: usize) -> mr_core::Library {
 /// inject is shown, and the program (or the caller of the compiler) lives on.
 #[test]
 fn injected_failures_leave_the_program_running() {
-    let _serial = serial();
+    let inj = Arc::<Inject>::default();
     let mut caught: Vec<Mode> = vec![];
     for name in GRAPH_NAMES {
         let g = graph(name);
         for a in 0..mr_parts::library().apis.len() {
-            let lib = with_api_wrapped(a);
+            let lib = with_api_wrapped(a, &inj);
             let api = lib.apis[a].0;
-            set_mode(Mode::Nothing);
+            inj.set_mode(Mode::Nothing);
             let Some(mut clean) = compile(&g, &lib) else { continue };
             let expected: Vec<_> = (0..2).map(|_| frame(&mut clean, SCREEN).unwrap()).collect();
 
             // A crash in the compiler: compilation refused, naming it.
-            set_mode(Mode::OffersPanics);
+            inj.set_mode(Mode::OffersPanics);
             let crashed = Program::compile(&g, &lib).map(Fed::new);
-            set_mode(Mode::Nothing);
+            inj.set_mode(Mode::Nothing);
             if let Err(e) = crashed {
                 println!("{name}, {api}: compiler crash: {}", e[0]);
                 assert!(e[0].at == "the compiler" && e[0].reason.contains("injected"), "{e:?}");
@@ -462,11 +456,11 @@ fn injected_failures_leave_the_program_running() {
 
             // A fused build failing or crashing: shown, the dynamic form running on.
             for m in [Mode::FusedBuildFails, Mode::FusedBuildPanics] {
-                set_mode(m);
+                inj.set_mode(m);
                 let mut p = Program::compile(&g, &lib).map(Fed::new).unwrap_or_else(|e| panic!("{name}, {api}, {m:?}: {e:?}"));
                 p.finish_builds();
                 let image = frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {api}, {m:?}: {f}"));
-                set_mode(Mode::Nothing);
+                inj.set_mode(Mode::Nothing);
                 if let Some(f) = p.build_failures().first() {
                     println!("{name}, {api}, {m:?}: {f}");
                     assert!(f.reason.contains("injected"), "{f}");
@@ -489,18 +483,18 @@ fn injected_failures_leave_the_program_running() {
                 let mut p = compile(&g, &lib).unwrap();
                 p.finish_builds();
                 frame(&mut p, SCREEN).unwrap();
-                set_mode(Mode::BuildFails);
+                inj.set_mode(Mode::BuildFails);
                 let refused = p.set_knob(&node, knob, value);
-                set_mode(Mode::Nothing);
+                inj.set_mode(Mode::Nothing);
                 let Err(e) = refused else { continue };
                 println!("{name}, {api}: knob change refused: {e}");
                 assert!(e.contains("injected"), "{e}");
                 assert!(p.failure().is_none());
                 assert_eq!(frame(&mut p, SCREEN).unwrap(), expected[1], "{name}, {api}: the knob kept");
                 caught.push(Mode::BuildFails);
-                set_mode(Mode::BuildPanics);
+                inj.set_mode(Mode::BuildPanics);
                 let crashed = p.set_knob(&node, knob, value);
-                set_mode(Mode::Nothing);
+                inj.set_mode(Mode::Nothing);
                 println!("{name}, {api}: knob change crashed: {crashed:?}");
                 let failure = p.failure().expect("a crash in a knob change fails the program").clone();
                 assert!(failure.reason.contains("injected") && failure.at == node, "{failure}");
@@ -516,9 +510,9 @@ fn injected_failures_leave_the_program_running() {
                 let mut p = compile(&g, &lib).unwrap();
                 p.finish_builds();
                 frame(&mut p, SCREEN).unwrap();
-                set_mode(m);
+                inj.set_mode(m);
                 let got = frame(&mut p, SCREEN);
-                set_mode(Mode::Nothing);
+                inj.set_mode(Mode::Nothing);
                 let Err(failure) = got else { continue };
                 println!("{name}, {api}, {m:?}: {failure}");
                 assert_eq!(frame(&mut p, SCREEN).expect_err("a failed program ran"), failure);
@@ -540,21 +534,17 @@ fn injected_failures_leave_the_program_running() {
     }
 }
 
-/// How [`Misputting`] puts its value of another type: 0 not, 1 by `Io::put`, 2 by
-/// `Io::put_value`.
-static MISPUTTING: AtomicU8 = AtomicU8::new(0);
-
 /// A node passing every call through to its component's own, then putting [`Another`] on every
 /// output the function writes, each time it is called while [`MISPUTTING`].
 /// With per function the outputs it writes.
-struct Misputting(Box<dyn DynNode>, Vec<Vec<usize>>);
+struct Misputting(Box<dyn DynNode>, Vec<Vec<usize>>, Arc<Inject>);
 
 impl DynNode for Misputting {
     fn call(&mut self, function: usize, io: &mut Io) {
         self.0.call(function, io);
-        let how = MISPUTTING.load(Ordering::SeqCst);
+        let how = self.2.misputting.load(Ordering::SeqCst);
         for &p in self.1[function].iter().filter(|_| how > 0) {
-            MISPUT.fetch_add(1, Ordering::SeqCst);
+            self.2.misput.fetch_add(1, Ordering::SeqCst);
             if how == 1 { io.put(p, Another) } else { io.put_value(p, Box::new(Another)) }
         }
     }
@@ -572,13 +562,13 @@ impl DynNode for Misputting {
     }
 }
 
-fn misputting(make: &MakeComponent) -> MakeComponent {
-    let make = make.clone();
+fn misputting(make: &MakeComponent, inject: &Arc<Inject>) -> MakeComponent {
+    let (make, inject) = (make.clone(), inject.clone());
     mr_core::component_maker(move || {
         let c = make();
         let writes: Vec<Vec<usize>> = c.functions.iter().map(|f| (0..c.outputs.len()).filter(|&p| f.writes_output(p)).collect()).collect();
-        let new = c.new.clone();
-        Component { new: mr_core::node_maker(move |k| Box::new(Misputting(new(k), writes.clone()))), ..c }
+        let (new, inject) = (c.new.clone(), inject.clone());
+        Component { new: mr_core::node_maker(move |k| Box::new(Misputting(new(k), writes.clone(), inject.clone()))), ..c }
     })
 }
 
@@ -589,7 +579,7 @@ fn misputting(make: &MakeComponent) -> MakeComponent {
 fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
+    let inj = Arc::<Inject>::default();
     let (mut put, mut built) = (0, 0);
     let names = |name: &str, node: &mr_core::graph::NodeSpec, f: &mr_core::Failure| {
         println!("{name}, {}: {f}", node.id);
@@ -602,29 +592,29 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
             let make = &lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1;
-            lib.components.push(("misputting", misputting(make)));
+            lib.components.push(("misputting", misputting(make, &inj)));
             let mut with = g.clone();
             with.nodes[i].component = "misputting".into();
             for how in [1, 2] {
                 let Some(mut p) = compile(&with, &lib) else { return };
-                MISPUT.store(0, Ordering::SeqCst);
-                MISPUTTING.store(how, Ordering::SeqCst);
+                inj.misput.store(0, Ordering::SeqCst);
+                inj.misputting.store(how, Ordering::SeqCst);
                 let got = frame(&mut p, SCREEN);
-                MISPUTTING.store(0, Ordering::SeqCst);
-                if MISPUT.load(Ordering::SeqCst) > 0 {
+                inj.misputting.store(0, Ordering::SeqCst);
+                if inj.misput.load(Ordering::SeqCst) > 0 {
                     put += 1;
                     names(name, node, &got.expect_err("a value of another type gave a frame"));
                 }
             }
         }
         for a in 0..mr_parts::library().apis.len() {
-            let lib = with_api_wrapped(a);
-            set_mode(Mode::BuiltPutsAnother);
-            MISPUT.store(0, Ordering::SeqCst);
+            let lib = with_api_wrapped(a, &inj);
+            inj.set_mode(Mode::BuiltPutsAnother);
+            inj.misput.store(0, Ordering::SeqCst);
             let options = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
             let got = Program::compile_with(&g, &lib, options).map(Fed::new).map(|mut p| frame(&mut p, SCREEN));
-            set_mode(Mode::Nothing);
-            if MISPUT.load(Ordering::SeqCst) > 0 {
+            inj.set_mode(Mode::Nothing);
+            if inj.misput.load(Ordering::SeqCst) > 0 {
                 let f = got.expect("compiled").expect_err("built code's value of another type gave a frame");
                 let node = g.nodes.iter().find(|n| f.reason.contains(&n.id)).unwrap_or_else(|| panic!("{name}: {f}"));
                 names(name, node, &f);
@@ -636,9 +626,9 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
     // Called alone, outside any program.
     let lib = mr_parts::library();
     let (name, make) = lib.components.iter().find(|(_, make)| make().inputs.is_empty() && make().outputs.len() == 1).expect("a component of no inputs");
-    MISPUTTING.store(1, Ordering::SeqCst);
-    let alone = mr_core::known::call(&misputting(make)(), &[]);
-    MISPUTTING.store(0, Ordering::SeqCst);
+    inj.misputting.store(1, Ordering::SeqCst);
+    let alone = mr_core::known::call(&misputting(make, &inj)(), &[]);
+    inj.misputting.store(0, Ordering::SeqCst);
     let e = alone.err().unwrap_or_else(|| panic!("{name}: a value of another type was given"));
     assert!(e.contains("another type") && e.contains(&format!("output `{}`", make().outputs[0].name)), "{e}");
 }
@@ -652,13 +642,13 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
 fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
-    BAKES.store(true, Ordering::SeqCst);
+    let inj = Arc::<Inject>::default();
+    inj.bakes.store(true, Ordering::SeqCst);
     let mut shown = 0;
     for name in GRAPH_NAMES {
         let g = graph(name);
         for a in 0..mr_parts::library().apis.len() {
-            let lib = with_api_wrapped(a);
+            let lib = with_api_wrapped(a, &inj);
             let api = lib.apis[a].0;
             let knob = g.nodes.iter().find_map(|n| {
                 let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
@@ -667,8 +657,8 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
             for (differs, checks) in [(false, 1), (true, 1), (false, 0)] {
                 for builds in [Builds::Wait, Builds::Background] {
                     let what = format!("{name}, {api}, {builds:?}, differing {differs}, {checks} checks");
-                    set_mode(if differs { Mode::FusedBuildDiffers } else { Mode::Nothing });
-                    DIFFERING.store(0, Ordering::SeqCst);
+                    inj.set_mode(if differs { Mode::FusedBuildDiffers } else { Mode::Nothing });
+                    inj.differing.store(0, Ordering::SeqCst);
                     let options = Options { builds, swap_checks: checks, ..Options::default() };
                     let mut p = match Program::compile_with(&g, &lib, options).map(Fed::new) {
                         Ok(p) => p,
@@ -676,7 +666,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                         Err(e) => panic!("{what}: {e:?}"),
                     };
                     p.finish_builds();
-                    let built = DIFFERING.load(Ordering::SeqCst);
+                    let built = inj.differing.load(Ordering::SeqCst);
                     let mut assert_checked = |p: &mut Fed, when: &str| {
                         for _ in 0..2 {
                             frame(p, SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
@@ -712,8 +702,8 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
             }
         }
     }
-    set_mode(Mode::Nothing);
-    BAKES.store(false, Ordering::SeqCst);
+    inj.set_mode(Mode::Nothing);
+    inj.bakes.store(false, Ordering::SeqCst);
     assert!(shown >= 3, "a differing build shown {shown} times");
 }
 
@@ -777,7 +767,6 @@ fn marks<const BESIDE: bool>() -> Component {
 /// the frame.
 #[test]
 fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input() {
-    let _serial = serial();
     let types = mr_core::input::stored_types(&mr_parts::library());
     let (mut others, mut fewer) = (0, 0);
     for (name, port) in &types {
@@ -823,7 +812,6 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
 /// the check, saying why; a value it takes does not.
 #[test]
 fn a_value_the_reference_refuses_ends_the_check_saying_why() {
-    let _serial = serial();
     let g = graph(GRAPH_NAMES[0]);
     let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
     let inputs = p.inputs();
@@ -842,7 +830,6 @@ fn a_value_the_reference_refuses_ends_the_check_saying_why() {
 /// Reading a refusal in a binding beside those read with the unit's checks waits once more.
 #[test]
 fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
-    let _serial = serial();
     let mut lib = mr_parts::library();
     lib.components.extend([("named", mr_core::component_maker(marks::<false>)), ("beside", mr_core::component_maker(marks::<true>))]);
     let mut waits = vec![];

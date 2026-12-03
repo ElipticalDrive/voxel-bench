@@ -408,7 +408,7 @@ pub fn api() -> ApiDecl {
                 host: false,
             }]
         },
-        open: |_| Ok(Box::new(Wgsl(Gpu::get()?))),
+        open: mr_core::opener(|_| Ok(Box::new(Wgsl(Gpu::get()?)))),
         cache: Cache::None("the GPU driver caches compiled code"),
     }
 }

@@ -32,7 +32,7 @@ fn apis() -> Vec<(&'static str, ApiDecl)> {
                         host: true,
                     }]
                 },
-                open: |_| Ok(Box::new(NativeBackend)),
+                open: crate::opener(|_| Ok(Box::new(NativeBackend))),
                 cache: Cache::None("a test's"),
             },
         ),
@@ -52,7 +52,7 @@ fn apis() -> Vec<(&'static str, ApiDecl)> {
                         host: false,
                     }]
                 },
-                open: |_| Ok(Box::new(TextBackend)),
+                open: crate::opener(|_| Ok(Box::new(TextBackend))),
                 cache: Cache::None("a test's"),
             },
         ),

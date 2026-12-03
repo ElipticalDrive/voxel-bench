@@ -71,6 +71,14 @@ pub struct Reach {
     pub host: bool,
 }
 
+/// Opens a back end on the device slot named.
+pub type OpenApi = Arc<dyn Fn(&str) -> Result<Box<dyn Backend>, String> + Send + Sync>;
+
+/// `f` held as an [`OpenApi`].
+pub fn opener(f: impl Fn(&str) -> Result<Box<dyn Backend>, String> + Send + Sync + 'static) -> OpenApi {
+    Arc::new(f)
+}
+
 /// An API as its part declares it. Its name is its directory's, given by the library.
 #[derive(Clone)]
 pub struct ApiDecl {
@@ -79,7 +87,7 @@ pub struct ApiDecl {
     /// The device slots of this host it can run on (without opening anything).
     pub reaches: fn() -> Vec<Reach>,
     /// Opens a back end on the device slot named.
-    pub open: fn(device: &str) -> Result<Box<dyn Backend>, String>,
+    pub open: OpenApi,
     /// The builds of its own it keeps on disk (without opening anything).
     pub cache: Cache,
 }

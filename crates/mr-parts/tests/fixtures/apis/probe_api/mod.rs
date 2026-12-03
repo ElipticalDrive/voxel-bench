@@ -14,7 +14,7 @@ pub fn api() -> ApiDecl {
     ApiDecl {
         facts: ApiFacts { native: true, allocates: true, fuses: false, ties: &[], repeats: &[] },
         reaches: || vec![Reach { device: "probe_device", host: false }],
-        open: |_| Ok(Box::new(Probe)),
+        open: mr_core::opener(|_| Ok(Box::new(Probe))),
         cache: Cache::None("it builds nothing"),
     }
 }

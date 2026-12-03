@@ -17,10 +17,10 @@
 //! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
 //! producer, nothing changes anywhere.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use mr_core::{
-    Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, Feature,
+    Access, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, Feature,
     FnDecl, Graph, InputElement, Group, Invalid, Io, Library, Options, Out, Parts, Plan, Port, Program, Read, Stored,
     TypePart, Value, Write,
 };
@@ -39,10 +39,60 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-/// Tests here count the parts computed and record sources: one at a time.
+/// What this lock guards is process-wide: the counters of the parts computed
+/// (`planted::parts::TWICE`, `A`, `B`: statics of the library crate that every planted node of
+/// the process adds to). A test running planted nodes holds it: one at a time.
 fn serial() -> MutexGuard<'static, ()> {
     static SERIAL: Mutex<()> = Mutex::new(());
     SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// What a library's back ends record and its planted nodes are told to do: one per library,
+/// so tests run side by side.
+#[derive(Default)]
+struct Seen {
+    /// The sources its back ends built since the last [`Seen::recorded`].
+    sources: Mutex<Vec<String>>,
+    /// How a call of the node object named crashes next: 0 none, else 10 times the node's
+    /// number and 1 (giving its words), 2 (taking them), 3 (made), 4 (dropped).
+    crash: AtomicU32,
+    /// The number of the node whose next run is held until let go on, then crashes (0: none).
+    hold: AtomicU32,
+    /// Whether a run is held.
+    held: AtomicBool,
+    /// Whether a held run may go on.
+    go_on: AtomicBool,
+}
+
+impl Seen {
+    fn recorded(&self) -> Vec<String> {
+        std::mem::take(&mut *self.sources.lock().unwrap())
+    }
+
+    fn crash(&self, node: u32, how: u32) {
+        if self.crash.compare_exchange(10 * node + how, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            panic!("planted crash");
+        }
+    }
+
+    /// Nothing held.
+    fn let_go(&self) {
+        self.hold.store(0, Ordering::SeqCst);
+        self.go_on.store(true, Ordering::SeqCst);
+    }
+
+    fn hold_then_crash(&self, node: u32) {
+        if self.hold.compare_exchange(node, 0, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return;
+        }
+        self.held.store(true, Ordering::SeqCst);
+        let start = std::time::Instant::now();
+        while !self.go_on.load(Ordering::SeqCst) {
+            assert!(start.elapsed().as_secs() < 30, "nothing let the run go on");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("planted crash of a run");
+    }
 }
 
 // ---- The planted types.
@@ -165,7 +215,7 @@ fn list(name: &'static str) -> Port {
 
 // ---- The planted components.
 
-fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, scalar: &'static str, wgsl: &'static str) -> Component {
+fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, scalar: &'static str, wgsl: &'static str) -> Component {
     let mut code = vec![];
     if !scalar.is_empty() {
         code.push((apis().0, scalar));
@@ -452,44 +502,10 @@ fn counting() -> Component {
     c
 }
 
-/// How a call of the node object named crashes next: 0 none, else 10 times the node's number
-/// and 1 (giving its words), 2 (taking them), 3 (made), 4 (dropped).
-static CRASH: AtomicU32 = AtomicU32::new(0);
-
-fn crash(node: u32, how: u32) {
-    if CRASH.compare_exchange(10 * node + how, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-        panic!("planted crash");
-    }
-}
-
-/// The number of the node whose next run is held until let go on, then crashes (0: none).
-static HOLD: AtomicU32 = AtomicU32::new(0);
-/// Whether a run is held; whether it may go on.
-static HELD: AtomicBool = AtomicBool::new(false);
-static LET: AtomicBool = AtomicBool::new(false);
-
-/// Nothing held.
-fn let_go() {
-    HOLD.store(0, Ordering::SeqCst);
-    LET.store(true, Ordering::SeqCst);
-}
-
-fn hold_then_crash(node: u32) {
-    if HOLD.compare_exchange(node, 0, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-        return;
-    }
-    HELD.store(true, Ordering::SeqCst);
-    let start = std::time::Instant::now();
-    while !LET.load(Ordering::SeqCst) {
-        assert!(start.elapsed().as_secs() < 30, "nothing let the run go on");
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    panic!("planted crash of a run");
-}
-
 /// Node `N`: what it takes, `v` of its first element and its part (0 and none where nothing
 /// arrived), given on; a state (its runs), copied as words.
 struct Relay<const N: u32> {
+    seen: Arc<Seen>,
     runs: u32,
     takes: bool,
     gives: bool,
@@ -497,32 +513,32 @@ struct Relay<const N: u32> {
 
 impl<const N: u32> DynNode for Relay<N> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        hold_then_crash(N);
+        self.seen.hold_then_crash(N);
         self.runs += 1;
         let x: Vec<One<Option<u32>>> = elements(io, 0, self.takes);
         let x = x.into_iter().next().unwrap_or(One { v: 0, twice: self.takes.then_some(0) });
         put_elements(io, 0, self.gives, &[x], carried);
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        crash(N, 1);
+        self.seen.crash(N, 1);
         vec![vec![self.runs]]
     }
     fn takes_words(&self) -> bool {
         true
     }
     fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        crash(N, 2);
+        self.seen.crash(N, 2);
         self.runs = words[0][0];
     }
 }
 
 impl<const N: u32> Drop for Relay<N> {
     fn drop(&mut self) {
-        crash(N, 4);
+        self.seen.crash(N, 4);
     }
 }
 
-fn relay<const N: u32>() -> Component {
+fn relay<const N: u32>(seen: Arc<Seen>) -> Component {
     let f = FnDecl {
         name: "relay",
         domain: Domain::Once,
@@ -531,9 +547,9 @@ fn relay<const N: u32>() -> Component {
         pure: true,
         apis: vec![apis().0],
     };
-    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> {
-        crash(N, 3);
-        Box::new(Relay::<N> { runs: 0, takes: k.input_holds(0, "twice"), gives: k.output_holds(0, "twice") })
+    let new = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
+        seen.crash(N, 3);
+        Box::new(Relay::<N> { seen: seen.clone(), runs: 0, takes: k.input_holds(0, "twice"), gives: k.output_holds(0, "twice") })
     };
     component(vec![one("x").asynchronous()], vec![one("out").carries("x")], f, new, "", "")
 }
@@ -828,8 +844,9 @@ fn item_sum() -> Component {
     component(vec![x], vec![list("out")], over_items("word", vec![Write::Output { port: 0, how: Out::One }]), new, "", ITEM_SUM)
 }
 
-fn library() -> Library {
-    let mut lib = recording();
+fn library(seen: &Arc<Seen>) -> Library {
+    let mut lib = recording(seen);
+    let (r1, r2) = (seen.clone(), seen.clone());
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
     lib.components.extend([
@@ -845,8 +862,8 @@ fn library() -> Library {
         ("stuck", mr_core::component_maker(kept::<false>)),
         ("counting", mr_core::component_maker(counting)),
         ("hand", mr_core::component_maker(hand)),
-        ("relay1", mr_core::component_maker(relay::<1>)),
-        ("relay2", mr_core::component_maker(relay::<2>)),
+        ("relay1", mr_core::component_maker(move || relay::<1>(r1.clone()))),
+        ("relay2", mr_core::component_maker(move || relay::<2>(r2.clone()))),
         ("give_two", mr_core::component_maker(give_two)),
         ("read_a", mr_core::component_maker(read_a)),
         ("looks", mr_core::component_maker(looks)),
@@ -863,11 +880,7 @@ fn library() -> Library {
 
 // ---- Sources recorded by wrapping every API's back end.
 
-static SOURCES: Mutex<Vec<String>> = Mutex::new(vec![]);
-type Open = fn(&str) -> Result<Box<dyn Backend>, String>;
-static OPENS: OnceLock<Vec<Open>> = OnceLock::new();
-
-struct Recording(Box<dyn Backend>);
+struct Recording(Box<dyn Backend>, Arc<Seen>);
 
 impl Backend for Recording {
     fn device_name(&self) -> String {
@@ -881,7 +894,7 @@ impl Backend for Recording {
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
         if let Some(src) = self.0.source(plan, n, f) {
-            SOURCES.lock().unwrap().push(src);
+            self.1.sources.lock().unwrap().push(src);
         }
         self.0.build(plan, n, f)
     }
@@ -914,17 +927,12 @@ impl Backend for Recording {
     }
 }
 
-fn open(k: usize, device: &str) -> Result<Box<dyn Backend>, String> {
-    Ok(Box::new(Recording(OPENS.get().expect("set")[k](device)?)))
-}
-
-fn recording() -> Library {
+/// The library, every API's back end recording the sources it builds into `seen`.
+fn recording(seen: &Arc<Seen>) -> Library {
     let mut lib = mr_parts::library();
-    let opens: [Open; 4] = [|d| open(0, d), |d| open(1, d), |d| open(2, d), |d| open(3, d)];
-    assert!(lib.apis.len() <= opens.len(), "more APIs than wrappers");
-    OPENS.get_or_init(|| lib.apis.iter().map(|(_, a)| a.open).collect());
-    for (k, (_, api)) in lib.apis.iter_mut().enumerate() {
-        *api = ApiDecl { open: opens[k], ..api.clone() };
+    for (_, api) in lib.apis.iter_mut() {
+        let (inner, seen) = (api.open.clone(), seen.clone());
+        api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, seen.clone()))));
     }
     lib
 }
@@ -960,19 +968,18 @@ fn text(body: &str, how: How) -> String {
 }
 
 /// `text` compiled, the sources built for it; `None` where a device does not open here.
-fn compiled(text: &str) -> Option<(Program, Vec<String>)> {
-    SOURCES.lock().unwrap().clear();
+fn compiled(seen: &Arc<Seen>, text: &str) -> Option<(Program, Vec<String>)> {
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    match Program::compile_with(&g, &library(), Options { builds: Builds::Wait, ..Options::default() }) {
+    match Program::compile_with(&g, &library(seen), Options { builds: Builds::Wait, ..Options::default() }) {
         Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
         Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
-        Ok(p) => Some((p, std::mem::take(&mut *SOURCES.lock().unwrap()))),
+        Ok(p) => Some((p, seen.recorded())),
     }
 }
 
-fn refused(text: &str) -> String {
+fn refused(seen: &Arc<Seen>, text: &str) -> String {
     let g = Graph::parse(text).unwrap();
-    let e = Program::compile_with(&g, &library(), Options::default()).err().expect("refused");
+    let e = Program::compile_with(&g, &library(seen), Options::default()).err().expect("refused");
     e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
 }
 
@@ -1015,10 +1022,11 @@ const NOBODY: &str = "node z = size\nnode g = give\nnode r = plain\nnode q = pas
 
 #[test]
 fn nobody_reading_the_part_holds_or_computes_none_of_it() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let mut gpu_seen = false;
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&text(NOBODY, how)) else {
+        let Some((mut prog, sources)) = compiled(&seen, &text(NOBODY, how)) else {
             eprintln!("{how:?}: no GPU, skipped");
             continue;
         };
@@ -1059,7 +1067,8 @@ const ONE_READER: &str = "node z = size\nnode g = give\nnode p = pass\nnode s = 
 
 #[test]
 fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let want = vec![
         ("r".to_string(), expect(|v| v)),
         ("s".to_string(), expect(|v| 3 * v + 1)),
@@ -1067,7 +1076,7 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
         ("u".to_string(), expect(|v| v)),
     ];
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&text(ONE_READER, how)) else { continue };
+        let Some((mut prog, sources)) = compiled(&seen, &text(ONE_READER, how)) else { continue };
         p::TWICE.store(0, Ordering::Relaxed);
         let mut runs = 0u64;
         for _ in 0..2 {
@@ -1097,12 +1106,13 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
 
 #[test]
 fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give\nnode s = sum\nnode r = plain\n\
         edge z.size -> g.size\nedge z.size -> s.size\nedge z.size -> r.size\n\
         edge g.out -> s.x MARK\nedge g.out -> r.x MARK\noutput s = s.out\noutput r = r.out\n";
     for how in HOWS {
-        let Some((mut prog, _)) = compiled(&text(body, how)) else { continue };
+        let Some((mut prog, _)) = compiled(&seen, &text(body, how)) else { continue };
         p::TWICE.store(0, Ordering::Relaxed);
         assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
         assert_eq!((holds(&prog, "g.out -> s.x"), holds(&prog, "g.out -> r.x")), (vec!["twice"], vec!["twice"]), "{how:?}");
@@ -1116,11 +1126,12 @@ fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
 
 #[test]
 fn of_two_parts_only_the_one_read_is_computed_and_held() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give_two\nnode r = read_a\n\
         edge z.size -> g.size\nedge z.size -> r.size\nedge g.out -> r.x MARK\noutput r = r.out\n";
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&text(body, how)) else { continue };
+        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { continue };
         p::A.store(0, Ordering::Relaxed);
         p::B.store(0, Ordering::Relaxed);
         assert_eq!(frame(&mut prog), [("r".into(), expect(|v| 4 * v))], "{how:?}");
@@ -1138,7 +1149,7 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
         }
     }
     // Shown whole, the value holds both.
-    let Some((mut prog, _)) = compiled(&text(&format!("{body}output g = g.out\n"), How::CpuApart)) else { unreachable!() };
+    let Some((mut prog, _)) = compiled(&seen, &text(&format!("{body}output g = g.out\n"), How::CpuApart)) else { unreachable!() };
     p::B.store(0, Ordering::Relaxed);
     let f = frame(&mut prog);
     assert_eq!(f[0].1.len() as u64, 3 * PIXELS, "the shown value holds v, a and b");
@@ -1148,11 +1159,12 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
 
 #[test]
 fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\nedge g.out -> l.x MARK\n";
     for how in HOWS {
         for (knob, parts, want) in [("", vec!["twice"], expect(|v| 3 * v + 1)), (" shine=0", vec![], expect(|v| v))] {
-            let Some((mut prog, sources)) = compiled(&text(&format!("{body}output l = l.out{knob}\n"), how)) else { continue };
+            let Some((mut prog, sources)) = compiled(&seen, &text(&format!("{body}output l = l.out{knob}\n"), how)) else { continue };
             p::TWICE.store(0, Ordering::Relaxed);
             assert_eq!(frame(&mut prog), [("l".into(), want)], "{how:?}{knob}");
             assert_eq!(holds(&prog, "g.out -> l.x"), parts, "{how:?}{knob}");
@@ -1167,10 +1179,11 @@ fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
 
 #[test]
 fn the_demand_crosses_a_late_edge() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give\nnode s = sum\nedge z.size -> g.size\nedge z.size -> s.size\nedge g.out -> s.x late\noutput s = s.out\n";
     for how in [How::CpuApart, How::GpuApart] {
-        let Some((mut prog, _)) = compiled(&text(body, how)) else { continue };
+        let Some((mut prog, _)) = compiled(&seen, &text(body, how)) else { continue };
         assert_eq!(holds(&prog, "g.out -> s.x"), ["twice"], "{how:?}");
         frame(&mut prog);
         assert_eq!(frame(&mut prog), [("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
@@ -1188,7 +1201,8 @@ fn items_of_the_rounds() -> (Vec<u32>, Vec<u32>) {
 fn the_demand_crosses_an_iterated_edge() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _s = serial();
+    let _serial = serial();
+    let state = Arc::<Seen>::default();
     let (seen, next) = items_of_the_rounds();
     let sorted = |mut v: Vec<u32>| {
         v.sort();
@@ -1207,7 +1221,7 @@ fn the_demand_crosses_an_iterated_edge() {
                     for c in readers {
                         body += &format!("node {c} = {c}\nedge t.{port} -> {c}.x\noutput {c} = {c}.out\n");
                     }
-                    let (mut prog, sources) = compiled(&text(&body, how))?;
+                    let (mut prog, sources) = compiled(&state, &text(&body, how))?;
                     let after: Vec<String> = readers.iter().map(|c| format!("t.{port} -> {c}.x")).collect();
                     for _ in 0..2 {
                         p::TWICE.store(0, Ordering::Relaxed);
@@ -1250,10 +1264,11 @@ fn the_demand_crosses_an_iterated_edge() {
 
 #[test]
 fn the_demand_crosses_an_asynchronous_edge() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let body = "node y = size\nnode z = size\nnode g = give\nnode a = any\n\
         edge y.size -> g.size\nedge z.size -> a.size\nedge g.out -> a.x async\noutput a = a.out\n";
-    let (mut prog, _) = compiled(body).unwrap();
+    let (mut prog, _) = compiled(&seen, body).unwrap();
     assert_eq!(holds(&prog, "g.out -> a.x"), ["twice"]);
     let want = expect(|v| 3 * v + 1);
     let start = std::time::Instant::now();
@@ -1264,13 +1279,14 @@ fn the_demand_crosses_an_asynchronous_edge() {
 
 #[test]
 fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let bytes = |reader: &str| {
         let body = format!(
             "node z = size\nnode g = give\nnode r = {reader}\nedge z.size -> g.size\nedge z.size -> r.size\n\
              edge g.out -> r.x gate piece=100000000\noutput r = r.out\n"
         );
-        let (mut prog, _) = compiled(&body).unwrap();
+        let (mut prog, _) = compiled(&seen, &body).unwrap();
         let shown = prog.edges().iter().find(|e| e.edge == "g.out -> r.x").map(|e| (e.parts.clone(), e.to_string())).unwrap();
         let before = mr_core::gate::relayed();
         let mut out = vec![];
@@ -1289,13 +1305,14 @@ fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
 
 #[test]
 fn open_functions_carry_the_demand_into_their_callers() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode l = looks\nnode s = sample_sum\nnode r = sample_plain\nnode m = looks\nnode n = sample_plain\n\
         edge z.size -> s.size\nedge z.size -> r.size\nedge z.size -> n.size\n\
         edge l.out -> s.x\nedge l.out -> r.x\nedge m.out -> n.x\noutput s = s.out\noutput r = r.out\noutput n = n.out\n";
     let want = vec![("n".to_string(), expect(|v| v)), ("r".to_string(), expect(|v| v)), ("s".to_string(), expect(|v| 3 * v + 1))];
     for how in [How::CpuApart, How::GpuApart] {
-        let Some((mut prog, sources)) = compiled(&text(body, how)) else { continue };
+        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { continue };
         assert_eq!(frame(&mut prog), want, "{how:?}");
         assert_eq!(
             (holds(&prog, "l.out -> s.x"), holds(&prog, "l.out -> r.x"), holds(&prog, "m.out -> n.x")),
@@ -1318,7 +1335,8 @@ fn open_functions_carry_the_demand_into_their_callers() {
 fn an_input_node_gives_the_parts_its_readers_read() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let head = "input i : Vec<One<()>>\nnode z = size\nnode s = READER\nedge z.size -> s.size\n";
     let passed = "node p = pass\nedge z.size -> p.size\nedge i -> p.x\nedge p.out -> s.x MARK\noutput s = s.out\n";
     let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
@@ -1328,7 +1346,7 @@ fn an_input_node_gives_the_parts_its_readers_read() {
         for (edges, late) in [("edge i -> s.x\noutput s = s.out\n", 0), (passed, 0), ("edge i -> s.x gate\noutput s = s.out\n", 0), ("edge i -> s.x late\noutput s = s.out\n", 1)] {
             for (reader, given, want) in [("sum", &wide, &read), ("plain", &narrow, &narrow)] {
                 let body = format!("{head}{edges}").replace("READER", reader);
-                let Some((mut prog, _)) = compiled(&text(&body, how)) else { continue };
+                let Some((mut prog, _)) = compiled(&seen, &text(&body, how)) else { continue };
                 let element = InputElement::of("Vec<One<()>>", if reader == "sum" { &["twice"] } else { &[] });
                 assert_eq!(prog.input_element("i"), Ok(&element), "{how:?}, {body}");
                 prog.set_input("i", &element, given.clone()).unwrap();
@@ -1344,14 +1362,14 @@ fn an_input_node_gives_the_parts_its_readers_read() {
     // Part of an element is refused, and an element without the part, or with it where none
     // reads it; the empty value holds it too; an asynchronous edge (the
     // caller is the producer) carries the element held.
-    let (mut prog, _) = compiled(&text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
+    let (mut prog, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
     let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
     assert!(prog.set_input("i", &with, vec![1]).unwrap_err().contains("elements of 2 words"));
     let refused = |p: &mut Program, given: &InputElement| p.set_input("i", given, wide.clone()).unwrap_err();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
-    let (mut narrow, _) = compiled(&text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "plain"), How::CpuApart)).unwrap();
+    let (mut narrow, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "plain"), How::CpuApart)).unwrap();
     assert_eq!(refused(&mut narrow, &with), "input node `i` holds `Vec<One<()>>`, given `Vec<One<()>>` with twice");
-    let (mut prog, _) = compiled(&text(&format!("{head}edge i -> s.x async\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
+    let (mut prog, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x async\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
     prog.set_input("i", &with, wide.clone()).unwrap();
     assert_eq!(frame(&mut prog), [("s".to_string(), read.clone())]);
@@ -1377,7 +1395,8 @@ fn named<'a>(frame: &'a [(String, Vec<u32>)], name: &str) -> &'a Vec<u32> {
 fn a_generator_s_edge_observed_while_running_holds_all_parts() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let direct = "node z = size\nnode g = give\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
         edge g.out -> r.x MARK\noutput r = r.out\n";
     let passed = "node z = size\nnode g = give\nnode p = pass\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
@@ -1386,7 +1405,7 @@ fn a_generator_s_edge_observed_while_running_holds_all_parts() {
     for how in HOWS {
         for (body, from) in [(direct, "g.out"), (passed, "g.out"), (passed, "p.out")] {
             let text = text(body, how);
-            let Some((mut p, _)) = compiled(&text) else { continue };
+            let Some((mut p, _)) = compiled(&seen, &text) else { continue };
             for round in 0..2 {
                 let at = format!("{how:?} {from} round {round}: {body}");
                 for _ in 0..2 {
@@ -1410,13 +1429,14 @@ fn a_generator_s_edge_observed_while_running_holds_all_parts() {
 /// The value a late edge held before is none of the parts now held: the empty value for a frame.
 #[test]
 fn a_node_made_anew_by_an_observation_keeps_its_state() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let text = |node: &str, mark: &str| format!(
         "node z = size\nnode k = {node}\nnode r = any_plain\nedge z.size -> r.size\nedge k.out -> r.x {mark}\noutput r = r.out\n"
     );
     let first = |p: &mut Program| named(&frame(p), "r")[0];
     let plain = text("kept", "");
-    let (mut p, _) = compiled(&plain).unwrap();
+    let (mut p, _) = compiled(&seen, &plain).unwrap();
     assert_eq!([first(&mut p), first(&mut p)], [1, 2]);
     observe(&mut p, &plain, "k.out", true).unwrap();
     let got = frame(&mut p);
@@ -1424,12 +1444,12 @@ fn a_node_made_anew_by_an_observation_keeps_its_state() {
     observe(&mut p, &plain, "k.out", false).unwrap();
     assert_eq!(first(&mut p), 4);
     let late = text("kept", "late");
-    let (mut p, _) = compiled(&late).unwrap();
+    let (mut p, _) = compiled(&seen, &late).unwrap();
     assert_eq!([first(&mut p), first(&mut p), first(&mut p)], [0, 1, 2]);
     observe(&mut p, &late, "k.out", true).unwrap();
     assert_eq!([first(&mut p), first(&mut p), first(&mut p)], [0, 4, 5]);
     let stuck = text("stuck", "");
-    let (mut p, _) = compiled(&stuck).unwrap();
+    let (mut p, _) = compiled(&seen, &stuck).unwrap();
     assert_eq!(first(&mut p), 1);
     let why = observe(&mut p, &stuck, "k.out", true).expect_err("its state was lost");
     assert!(why.contains("`k` would be made anew"), "{why}");
@@ -1442,14 +1462,16 @@ fn a_node_made_anew_by_an_observation_keeps_its_state() {
 /// producer), where what waited is dropped.
 #[test]
 fn an_input_s_edge_observed_while_running_holds_all_parts() {
-    let _s = serial();
-    within(std::time::Duration::from_secs(60), let_go, || {
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
+    let free = seen.clone();
+    within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
         let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
         let narrow: Vec<u32> = (0..PIXELS as u32).map(base).collect();
         let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
         for mark in ["", "gate", "async"] {
             let text = format!("input i : Vec<One<()>>\nnode z = size\nnode s = any_plain\nedge z.size -> s.size\nedge i -> s.x {mark}\noutput s = s.out\n");
-            let (mut p, _) = compiled(&text).unwrap();
+            let (mut p, _) = compiled(&seen, &text).unwrap();
             for round in 0..2 {
                 let at = format!("{mark}, round {round}");
                 assert_eq!(p.input_element("i"), Ok(&without), "{at}");
@@ -1477,12 +1499,13 @@ fn an_input_s_edge_observed_while_running_holds_all_parts() {
 /// its thread, gives every part from then on, what it gave before read as nothing.
 #[test]
 fn a_producer_s_edge_observed_while_running_holds_all_parts() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 2 * base(i) + 1]).collect();
     let body = "node y = size\nnode z = size\nnode g = give\nnode p = pass\nnode a = any_plain\n\
         edge y.size -> g.size\nedge y.size -> p.size\nedge z.size -> a.size\nedge g.out -> p.x\nedge p.out -> a.x async\noutput a = a.out\n";
     for from in ["g.out", "p.out"] {
-        let (mut p, _) = compiled(body).unwrap();
+        let (mut p, _) = compiled(&seen, body).unwrap();
         // Frames until the output's value, and the observed one's, are seen.
         let arrives = |p: &mut Program, seen: bool, at: &str| {
             let (mut value, mut shown) = (false, !seen);
@@ -1528,7 +1551,8 @@ fn seen_through_the_handle(p: &Program, r: &[u32], at: &str) {
 fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x TIMING\noutput s = s.out\n";
     for how in [How::CpuApart, How::GpuApart] {
         for (late, timing) in [(0, ""), (1, "late"), (0, "gate")] {
@@ -1541,7 +1565,7 @@ fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had(
                         format!("{}\n", if here { l } else { l.trim_end_matches(" in gpu") })
                     })
                     .collect();
-                let Some((mut p, _)) = compiled(&text) else { continue };
+                let Some((mut p, _)) = compiled(&seen, &text) else { continue };
                 // The count the reader's functions are over in frame `n` (from 1), 0 empty.
                 let mut n = 0;
                 let mut step = |p: &mut Program, empty: bool, at: &str| {
@@ -1578,13 +1602,14 @@ fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had(
 /// is called.
 #[test]
 fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     let crossing = "node y = size\nnode z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x async\noutput s = s.out\n";
     let within = "node z = size\nnode k = counting\nnode r = sample_plain\nnode h = hand\nedge z.size -> r.size\nedge k.look -> r.x\nedge r.out -> h.x async\noutput s = h.out\n";
     for how in [How::CpuApart, How::GpuApart] {
         for (body, inside) in [(crossing, false), (within, true)] {
             let text = text(body, how).replace("= hand in gpu", "= hand").replace("= counting in gpu", "= counting");
-            let Some((mut p, _)) = compiled(&text) else { continue };
+            let Some((mut p, _)) = compiled(&seen, &text) else { continue };
             let mut last = 0;
             let mut arrive = |p: &mut Program, seen: bool, at: &str| {
                 let start = std::time::Instant::now();
@@ -1626,13 +1651,14 @@ fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
 /// state, read as a value (in the frame and late) and by open functions called natively.
 #[test]
 fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     for (late, timing) in [(0, ""), (1, "late")] {
         let text = format!(
             "kernel gpu = gpu\nnode z = size\nnode k = counting in gpu\nnode r = any_plain\nnode s = sample_plain\nedge z.size -> r.size\n\
              edge z.size -> s.size\nedge k.out -> r.x {timing}\nedge k.look -> s.x\noutput r = r.out\noutput s = s.out\n"
         );
-        let Some((mut p, _)) = compiled(&text) else { return eprintln!("SKIPPED: no GPU") };
+        let Some((mut p, _)) = compiled(&seen, &text) else { return eprintln!("SKIPPED: no GPU") };
         let mut n = 0;
         let mut step = |p: &mut Program, empty: bool, observed: bool, at: &str| {
             n += 1;
@@ -1664,8 +1690,10 @@ fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
 /// object running before is dropped, all have taken over: the next frame gives the crash.
 #[test]
 fn an_observation_changes_every_producer_or_none() {
-    let _s = serial();
-    within(std::time::Duration::from_secs(60), let_go, || {
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
+    let free = seen.clone();
+    within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
         // `k`'s producer is read by that of `a`, whose values reach `b` in the frame.
         let text = "node k = kept\nnode a = relay1\nnode b = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
             edge k.out -> a.x async\nedge a.out -> b.x async\nedge b.out -> r.x\noutput r = r.out\n";
@@ -1685,15 +1713,15 @@ fn an_observation_changes_every_producer_or_none() {
         for node in [1, 2] {
             for how in [1, 2, 3] {
                 let at = format!("node {node}, crash {how}");
-                let (mut p, _) = compiled(text).unwrap();
+                let (mut p, _) = compiled(&seen, text).unwrap();
                 let mut last = 0;
                 for on in [true, false] {
                     arrive(&mut p, &mut last, false, &at);
                     let before = held(&p);
-                    CRASH.store(10 * node + how, Ordering::SeqCst);
+                    seen.crash.store(10 * node + how, Ordering::SeqCst);
                     let why = observe(&mut p, text, "b.out", on).expect_err("made anew");
                     assert!(why.contains("planted crash"), "{at}: {why}");
-                    assert_eq!(CRASH.load(Ordering::SeqCst), 0, "{at}");
+                    assert_eq!(seen.crash.load(Ordering::SeqCst), 0, "{at}");
                     assert_eq!(held(&p), before, "{at}");
                     arrive(&mut p, &mut last, true, &format!("{at}, refused"));
                     observe(&mut p, text, "b.out", on).unwrap_or_else(|e| panic!("{at}: {e}"));
@@ -1702,9 +1730,9 @@ fn an_observation_changes_every_producer_or_none() {
                 arrive(&mut p, &mut last, false, &at);
             }
         }
-        let (mut p, _) = compiled(text).unwrap();
+        let (mut p, _) = compiled(&seen, text).unwrap();
         arrive(&mut p, &mut 0, false, "first");
-        CRASH.store(14, Ordering::SeqCst);
+        seen.crash.store(14, Ordering::SeqCst);
         observe(&mut p, text, "b.out", true).unwrap();
         assert!(held(&p).iter().filter(|(e, _)| !e.starts_with("z.")).all(|(_, parts)| parts == &["twice"]), "{:?}", held(&p));
         let start = std::time::Instant::now();
@@ -1722,29 +1750,32 @@ fn an_observation_changes_every_producer_or_none() {
 /// refused saying why, the program as it was, and failed by that crash.
 #[test]
 fn an_observation_is_refused_where_a_run_under_way_fails() {
-    let _s = serial();
-    within(std::time::Duration::from_secs(60), let_go, || {
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
+    let free = seen.clone();
+    within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
         let text = "node k = kept\nnode a = relay1\nnode c = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
             edge k.out -> a.x async\nedge a.out -> c.x async\nedge c.out -> r.x async\noutput r = r.out\n";
         for (node, at) in [(1, "a.relay"), (2, "c.relay")] {
-            let (mut p, _) = compiled(text).unwrap();
-            HELD.store(false, Ordering::SeqCst);
-            LET.store(false, Ordering::SeqCst);
-            HOLD.store(node, Ordering::SeqCst);
+            let (mut p, _) = compiled(&seen, text).unwrap();
+            seen.held.store(false, Ordering::SeqCst);
+            seen.go_on.store(false, Ordering::SeqCst);
+            seen.hold.store(node, Ordering::SeqCst);
             let start = std::time::Instant::now();
-            while !HELD.load(Ordering::SeqCst) {
+            while !seen.held.load(Ordering::SeqCst) {
                 assert!(start.elapsed().as_secs() < 30, "{at}: no run");
                 frame(&mut p);
             }
             let before = held(&p);
             let asked = mr_core::asked_in_runs();
+            let go_on = seen.clone();
             std::thread::spawn(move || {
                 // Once the observation waits for the run to end (30 s bound a hang).
                 let start = std::time::Instant::now();
                 while mr_core::asked_in_runs() == asked && start.elapsed().as_secs() < 30 {
                     std::thread::yield_now();
                 }
-                LET.store(true, Ordering::SeqCst);
+                go_on.go_on.store(true, Ordering::SeqCst);
             });
             let why = observe(&mut p, text, "c.out", true).expect_err("the run failed");
             assert!(why.contains(at) && why.contains("planted crash of a run"), "{why}");
@@ -1767,22 +1798,24 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
 /// not: refused for the type.
 #[test]
 fn an_input_of_another_type_is_refused_for_the_type() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     for (ty, why) in [("Vec<u32>", "mismatched types"), ("NoSuchType", "no stored type `NoSuchType`")] {
-        let e = refused(&format!("input i : {ty}\nnode z = size\nnode s = sum\nedge z.size -> s.size\nedge i -> s.x\noutput s = s.out\n"));
+        let e = refused(&seen, &format!("input i : {ty}\nnode z = size\nnode s = sum\nedge z.size -> s.size\nedge i -> s.x\noutput s = s.out\n"));
         assert!(e.contains(why) && !e.contains("on demand"), "{e}");
     }
 }
 
 #[test]
 fn a_provider_split_over_two_devices_joins_the_element_held() {
-    let _s = serial();
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
     for reader in ["sum", "plain"] {
         let body = format!(
             "kernel both = cpu,gpu\nnode z = size\nnode g = give in both on cpu,gpu\nnode s = {reader}\n\
              edge z.size -> g.size\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n"
         );
-        let Some((mut prog, sources)) = compiled(&body) else {
+        let Some((mut prog, sources)) = compiled(&seen, &body) else {
             eprintln!("no GPU: skipped");
             return;
         };
@@ -1797,8 +1830,9 @@ fn a_provider_split_over_two_devices_joins_the_element_held() {
 /// for a part nobody gives.
 #[test]
 fn an_unknown_giver_is_refused_for_itself_not_for_the_part() {
-    let _s = serial();
-    let why = refused("node z = size\nnode g = no_such_component\nnode s = sum\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n");
+    let _serial = serial();
+    let seen = Arc::<Seen>::default();
+    let why = refused(&seen, "node z = size\nnode g = no_such_component\nnode s = sum\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n");
     assert!(why.contains("no_such_component") && !why.contains("on demand"), "{why}");
 }
 
