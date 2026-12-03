@@ -29,7 +29,11 @@
 //! of a gated edge names the edge, quoting names as given. Values set on an input led through a
 //! gate to a planted node taking an asynchronous edge each arrive once, in order, however many
 //! are set between frames, none again once frames run on; as many as the edge lets wait at the
-//! gate (before any frame: the newest replacing the oldest, counted). Graphs are configured
+//! gate (before any frame: the newest replacing the oldest, counted). An asynchronous gated
+//! edge from a planted counting node or planted open functions, in the frame or in a producer:
+//! the source's part never waits for the gate (frames take less than its latency, a producer
+//! runs again while a value crosses); each value arrives once, in order, what is neither
+//! arrived nor replaced at most what may wait on each side of the gate. Graphs are configured
 //! only by node ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -970,4 +974,235 @@ fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
     let late = &got[2..];
     assert!(late.windows(2).all(|w| w[0] < w[1]) && late.last() == Some(&30), "{got:?}");
     assert!((2..=4).contains(&late.len()), "{got:?}");
+}
+
+/// Runs of the planted counting sources so far (one test at a time).
+static COUNTS: AtomicU64 = AtomicU64::new(0);
+
+/// Gives [1], [2], [3], ... one a run, counting its runs in [`COUNTS`].
+struct Count;
+
+impl DynNode for Count {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let n = COUNTS.fetch_add(1, Ordering::SeqCst) as u32 + 1;
+        io.put_value(0, Box::new(vec![n]));
+    }
+}
+
+fn native() -> Vec<&'static str> {
+    mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect()
+}
+
+/// No input; output `out` giving the next number each run.
+fn count_node() -> Component {
+    Component {
+        doc: "Counts its runs.",
+        inputs: vec![],
+        outputs: vec![numbers("out")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "run",
+            domain: Domain::Once,
+            reads: vec![],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
+            apis: native(),
+        }],
+        new: |_| Box::new(Count),
+        code: vec![],
+        meta: &[],
+        known: mr_core::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// A planted type of open functions (a function of a number), its empty value giving 0.
+type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+fn opened(name: &'static str) -> Port {
+    Port::of::<Opened>(name).empty(mr_core::Empty {
+        native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened),
+        code: &[],
+        offers: &[],
+    })
+}
+
+/// A count as its state, raised each run (counted in [`COUNTS`]); its open functions add it.
+struct Opens(u32);
+
+impl DynNode for Opens {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            self.0 = COUNTS.fetch_add(1, Ordering::SeqCst) as u32 + 1;
+            return;
+        }
+        let count = self.0;
+        io.put::<Opened>(0, std::sync::Arc::new(move |x: u32| x + count));
+    }
+    fn words_version(&self) -> u64 {
+        self.0 as u64
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.0]]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0 = words[0][0];
+    }
+}
+
+/// No input; output `out` of open functions adding the count of its runs.
+fn opens_node() -> Component {
+    Component {
+        doc: "Counts its runs; its open functions add the count.",
+        inputs: vec![],
+        outputs: vec![opened("out")],
+        knobs: vec![],
+        functions: vec![
+            FnDecl { name: "tick", domain: Domain::Once, reads: vec![Read::State], writes: vec![Write::State], pure: false, apis: native() },
+            FnDecl {
+                name: "f",
+                domain: Domain::Open,
+                reads: vec![Read::State],
+                writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                pure: true,
+                apis: native(),
+            },
+        ],
+        new: |_| Box::new(Opens(0)),
+        code: vec![],
+        meta: &[],
+        known: mr_core::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// Gives what the open functions it takes give for 0, where nonzero.
+struct Asks;
+
+impl DynNode for Asks {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = io.input::<Opened>(0)(0);
+        io.put_value(0, Box::new(if v == 0 { vec![] } else { vec![v] }));
+    }
+}
+
+/// Input `in` taking open functions asynchronously, output `out` what they give for 0.
+fn asks_node() -> Component {
+    Component {
+        doc: "Asks the open functions it takes.",
+        inputs: vec![opened("in").asynchronous()],
+        outputs: vec![numbers("out")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "run",
+            domain: Domain::Once,
+            reads: vec![Read::Input { input: 0, how: Access::Calls }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
+            apis: native(),
+        }],
+        new: |_| Box::new(Asks),
+        code: vec![],
+        meta: &[],
+        known: mr_core::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// The kinds of source an asynchronous gated edge can leave from (beside an input node): what
+/// it is, whether it is in the frame, and the graph's text with the edge `src.out -> f.in`
+/// written `EDGE`, the reader's output `f`.
+const SOURCES: [(&str, bool, &str); 4] = [
+    ("the frame", true, "node src = count\nnode f = shown\nEDGE\noutput src = src.out\noutput f = f.out\n"),
+    ("a producer", false, "node src = count\nnode f = shown\nEDGE\noutput f = f.out\n"),
+    (
+        "open functions of the frame",
+        true,
+        "node src = opens\nnode f = asks\nnode h = asks\nedge src.out -> h.in\nEDGE\noutput f = f.out\noutput h = h.out\n",
+    ),
+    ("open functions of a producer", false, "node src = opens\nnode f = asks\nEDGE\noutput f = f.out\n"),
+];
+
+/// `text` with its edge asynchronous on which `waiting` may wait, gated at `latency` ms.
+fn gated_source(text: &str, waiting: &str, latency: u32) -> Program {
+    let mut lib = mr_parts::library();
+    lib.components.extend([
+        ("shown", shown_node as fn() -> Component),
+        ("count", count_node),
+        ("opens", opens_node),
+        ("asks", asks_node),
+    ]);
+    let edge = format!("edge src.out -> f.in async waiting={waiting} gate latency={latency}");
+    COUNTS.store(0, Ordering::SeqCst);
+    Program::compile_with(&Graph::parse(&text.replace("EDGE", &edge)).unwrap(), &lib, options())
+        .unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// The numbers the reader `f` gave in a frame of `p`.
+fn at_f(p: &mut Program) -> Vec<u32> {
+    let out = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
+    out.into_iter().find(|o| o.0 == "f").expect("an output f").1
+}
+
+/// Whatever the edge leaves from, its source's part never waits for the gate: the frame runs
+/// on while the first value crosses (a frame takes less than the latency); a producer runs
+/// again while it crosses (it finishes more values than one before the latency passed).
+#[test]
+fn the_source_of_a_gated_asynchronous_edge_never_waits_for_the_gate() {
+    let _serial = serial();
+    let latency = 2000;
+    for (kind, framed, text) in SOURCES {
+        let mut p = gated_source(text, "1", latency);
+        let start = Instant::now();
+        for _ in 0..3 {
+            assert!(at_f(&mut p).is_empty(), "{kind}: a value arrived before the latency passed");
+        }
+        let frames = start.elapsed();
+        assert!(frames < Duration::from_millis(latency as u64 / 2), "{kind}: three frames took {frames:?}");
+        if !framed {
+            let start = Instant::now();
+            while COUNTS.load(Ordering::SeqCst) < 2 {
+                assert!(start.elapsed() < Duration::from_millis(latency as u64 / 2), "{kind}: the source waited for the gate");
+                std::thread::yield_now();
+            }
+        }
+    }
+}
+
+/// Whatever the edge leaves from, each value arrives once, in order, as many waiting as the
+/// edge's knob lets: what the source gave and neither arrived nor was replaced is at most what
+/// waits at each side of the gate (`waiting` each), crosses it and is held by each part; with
+/// nothing replaced (a producer waits for room; the frame with `inf`), every value arrives.
+#[test]
+fn every_value_through_a_gated_asynchronous_edge_arrives_once_in_order() {
+    let _serial = serial();
+    for (kind, framed, text) in SOURCES {
+        for waiting in ["1", "2", "inf"] {
+            if !framed && waiting == "inf" {
+                // A producer would run without end.
+                continue;
+            }
+            let mut p = gated_source(text, waiting, 3);
+            let (mut got, start) = (vec![], Instant::now());
+            while got.len() < 12 {
+                assert!(start.elapsed() < Duration::from_secs(30), "{kind}, waiting={waiting}: arrived {got:?}");
+                got.extend(at_f(&mut p));
+                let replaced = p.replaced().iter().map(|r| r.1).sum::<u64>();
+                let given = COUNTS.load(Ordering::SeqCst);
+                assert!(got.windows(2).all(|w| w[0] < w[1]), "{kind}, waiting={waiting}: {got:?}");
+                if !framed || waiting == "inf" {
+                    assert_eq!(replaced, 0, "{kind}, waiting={waiting}");
+                    assert!(got.iter().copied().eq(1..=got.len() as u32), "{kind}, waiting={waiting}: {got:?}");
+                }
+                if waiting != "inf" {
+                    let most = 2 * waiting.parse::<u64>().unwrap() + 3;
+                    let away = given - got.len() as u64 - replaced;
+                    assert!(away <= most, "{kind}, waiting={waiting}: {given} given, {got:?} arrived, {replaced} replaced");
+                }
+            }
+        }
+    }
 }

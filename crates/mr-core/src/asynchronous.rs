@@ -34,8 +34,9 @@
 //! made only of input nodes runs nothing: the caller is its producer, each value it sets
 //! joining the values waiting for each part reading it in the same way, the caller never
 //! waiting. A part made only of gates is an asynchronous node with an asynchronous input (the
-//! gates of an asynchronous edge from an input node, [`crate::gate`]): it runs only when a value
-//! waits for it, each value crossing once, in order; a value joining what it reads wakes it.
+//! gates of an asynchronous edge, [`crate::gate`]): it runs only when a value waits for it (or
+//! what it reads failed), each value crossing once, in order; a value joining what it reads
+//! wakes it, and the producers it reads start once it is started.
 //!
 //! The input taking an asynchronous edge must declare it ([`crate::Port::asynchronous`]);
 //! binding one to any other is a type mismatch. A producer that fails gives its failure to the
@@ -363,10 +364,22 @@ impl Feed {
         line.failed.clone()
     }
 
-    /// Whether a value waits in any of its reader's queues.
+    /// Before a run of a reader run only on a value arriving: tells the producer its reader
+    /// runs, taking nothing; the producer's failure, if it failed.
+    pub(crate) fn start(&self) -> Option<Failure> {
+        let mut line = self.0.lock();
+        if !line.started {
+            line.started = true;
+            self.0.wake.notify_all();
+        }
+        line.failed.clone()
+    }
+
+    /// Whether a value waits in any of its reader's queues, or the producer failed (its reader
+    /// runs to take the failure).
     pub(crate) fn waiting(&self) -> bool {
         let line = self.0.lock();
-        self.1.iter().any(|key| !line.queues[key].values.is_empty())
+        line.failed.is_some() || self.1.iter().any(|key| !line.queues[key].values.is_empty())
     }
 }
 
@@ -873,6 +886,17 @@ enum Made {
     Arrived,
 }
 
+/// How the nodes made over open functions coming through edge `e` (index `j`) are made:
+/// through a late edge (an asynchronous one within a program is late there), as the program
+/// holds them for its source; through one arriving (`arrives`), as they arrived.
+fn made_through(e: &EdgeSpec, j: usize, arrives: &dyn Fn(usize) -> bool) -> Made {
+    match (e.asynchronous && arrives(j), e.late || e.asynchronous) {
+        (true, _) => Made::Arrived,
+        (false, true) => Made::Late,
+        _ => Made::Itself,
+    }
+}
+
 /// Appends `made` (a closure of its own) to `called`, each id renamed by `id`, the values it
 /// reads each its own (`read`); returns the place of its first node.
 fn append(called: &mut Vec<Called>, read: &mut Vec<Option<End>>, made: Vec<Called>, id: impl Fn(&str) -> String) -> usize {
@@ -920,10 +944,17 @@ fn visit(
         return Ok(first);
     }
     if gates.iter().any(|g| g.node == spec.id) {
-        // The nodes made again across the gate, over what crossed it.
-        let into = graph.edges.iter().find(|e| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
+        // The nodes made again across the gate, over what crossed it: what reached it, made as
+        // the edge into it says (an asynchronous one from another program: as they arrived).
+        let (j, into) = graph.edges.iter().enumerate().find(|(_, e)| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
         let source = at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
-        let made = closure(lib, graph, component, at, gates, arrives, source)?;
+        let through = made_through(into, j, arrives);
+        let mut made = vec![];
+        visit(lib, graph, component, at, gates, arrives, (source, through), &mut made, &mut HashMap::new(), &mut vec![])?;
+        if through != Made::Itself {
+            let (_, port) = source_of(graph, component, at, gates, &into.from)?;
+            made[0].empties.push(port);
+        }
         let first = append(called, read, made, |id| crate::gate::across(id, &spec.id));
         index.insert((n, how), first);
         return Ok(first);
@@ -971,13 +1002,7 @@ fn visit(
             let Some(p) = at(&e.from) else { continue };
             // Across gates, the output called is their source's.
             let (_, port) = source_of(graph, component, at, gates, &e.from)?;
-            // Through a late edge (an asynchronous one within a program is late there), what
-            // the program holds for its source; through one arriving, what arrived.
-            let made = match (e.asynchronous && arrives(j), e.late || e.asynchronous) {
-                (true, _) => Made::Arrived,
-                (false, true) => Made::Late,
-                _ => Made::Itself,
-            };
+            let made = made_through(e, j, arrives);
             let to = visit(lib, graph, component, at, gates, arrives, (p, made), called, index, read)?;
             if made != Made::Itself && !called[to].empties.contains(&port) {
                 called[to].empties.push(port);
@@ -1621,13 +1646,15 @@ fn start(
             };
             let run = catch_unwind(AssertUnwindSafe(|| produce(&mut program, &line, sources, &remake, on_arrival)));
             if let Err(panic) = run {
-                let mut line = line.lock();
-                line.failed = Some(Failure {
+                let mut locked = line.lock();
+                locked.failed = Some(Failure {
                     at: "the producer's thread".into(),
                     reason: format!("panicked: {}", panic_text(&*panic)),
                 });
                 // Asked since, never made: those asking are told the thread ended.
-                line.changes.clear();
+                locked.changes.clear();
+                drop(locked);
+                line.joined();
             }
         })
         .map_err(|e| vec![invalid(&name, format!("its thread could not start: {e}"))])?;
@@ -1739,6 +1766,10 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
             continue;
         }
         let room = line.queues.values().all(|q| q.in_cycle || q.takes());
+        // Run only on a value arriving: the producers it reads start once it is started.
+        if on_arrival && line.started {
+            program.start_producers();
+        }
         if line.failed.is_some() || !line.started || !room || (on_arrival && !program.value_waits()) {
             line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
             continue;
@@ -1771,6 +1802,12 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
                 }
             }
             Err(f) => line.failed = Some(f),
+        }
+        if line.failed.is_some() {
+            // Readers run only on a value arriving take the failure.
+            drop(line);
+            shared.joined();
+            line = shared.lock();
         }
     }
 }

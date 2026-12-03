@@ -90,6 +90,15 @@ impl Program {
         self.failed = self.feeds.iter().find_map(|f| f.frame());
     }
 
+    /// Tells every producer this program reads that it runs, taking nothing: a program run only
+    /// on a value arriving lets them start before its first run. A producer that failed fails
+    /// the program with its failure, which its next run gives.
+    pub(crate) fn start_producers(&mut self) {
+        if self.failed.is_none() {
+            self.failed = self.feeds.iter().find_map(asynchronous::Feed::start);
+        }
+    }
+
     /// Whether a value waits for this program in a queue of any producer it reads.
     pub(crate) fn value_waits(&self) -> bool {
         self.feeds.iter().any(asynchronous::Feed::waiting)

@@ -33,10 +33,12 @@
 //! the previous frame the value crosses within the frame it was made in and is read in the
 //! next; on an asynchronous edge the gate is passed in the producer, the frame never waiting.
 //! A gate and the node it feeds are together an asynchronous node with an asynchronous input:
-//! on an asynchronous edge from an input node, the values the caller sets reach the first gate
-//! over an asynchronous edge with the edge's knobs, so each waits its turn (as many as
-//! `waiting` lets, the newest replacing the oldest, counted), crosses once, in order, and goes
-//! on to its node; the gates run only on a value arriving ([`crate::asynchronous`]).
+//! on an asynchronous edge, whatever its source (an input node the caller sets, a node of the
+//! frame or of a producer, open functions), the source's values reach the first gate over an
+//! asynchronous edge with the edge's knobs, so its part never waits for the gates, and each
+//! value waits its turn as ungated (as many as `waiting` lets; the caller's and the frame's
+//! newest replacing the oldest, counted; a producer waiting for room), crosses once, in order,
+//! and goes on to its node; the gates run only on a value arriving ([`crate::asynchronous`]).
 //! [`crate::Options::gates_async`] makes a gated in-frame edge asynchronous where its input
 //! takes such edges; the edge report says which it changed and which it could not, and why.
 //!
@@ -397,10 +399,11 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             _ => None,
         };
         // Each gate a node; the value passes them in turn within the frame, then the edge's
-        // own timing takes it to its input. An asynchronous edge from an input node reaches
-        // the first gate asynchronously too, with the edge's knobs: the values the caller sets
-        // wait for the gates as for the node ungated, each crossing once, in order.
-        let caller = last.asynchronous && inputs.iter().any(|i| i.node == e.from.node);
+        // own timing takes it to its input. An asynchronous edge reaches its first gate
+        // asynchronously too, with the edge's knobs: its source's part never waits for the
+        // gates, and the values it gives wait for them as for the node ungated, each crossing
+        // once, in order.
+        let caller = last.asynchronous;
         let mut from = e.from.clone();
         for (i, setting) in settings.iter().enumerate() {
             let mut node = format!("gate {} of {shown}", i + 1);
