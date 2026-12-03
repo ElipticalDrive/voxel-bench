@@ -35,8 +35,9 @@
 //! while the first value crosses, a producer runs again before it arrives); each value arrives
 //! once, in order, what is neither arrived nor replaced at most what may wait on each side of
 //! the gate. An edge observed in a producer (in its frame or asynchronous) is an output: the
-//! arrivals reported are the edges' as drawn, no name the system gave. Graphs are configured
-//! only by node ids; no component is named.
+//! arrivals reported are the edges' as drawn, no name the system gave. A program dropped while
+//! a value crosses a gate of any latency is gone at once. Graphs are configured only by node
+//! ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -280,8 +281,10 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
     assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
     assert_eq!(report.gates.len(), 1, "{report}");
-    // The gates run from the first frame on, which takes what waited before: a value in it was
-    // waited for. Only the gates may have taken a value (from the edge's source), none the frame.
+    // Decided by the order of events, whatever the latency (0 alike): the world's value is
+    // given before the first frame, the gates run from that frame on, and it takes what waited
+    // at its start: a value in it was waited for. Only the gates may have taken a value (from
+    // the edge's source), none the frame.
     let first = shot(&mut p);
     assert!(
         same(&[first], std::slice::from_ref(&empty)) && arrived(&p, &g.edges[k]) == 0,
@@ -1261,5 +1264,29 @@ fn an_observation_in_a_producer_is_no_arrival() {
         let named: Vec<String> = p.arrived().into_iter().map(|a| a.0).collect();
         assert_eq!(named, sources, "{timing}");
         assert!(p.replaced().iter().all(|(n, _)| sources.contains(&n.as_str())), "{timing}: {:?}", p.replaced());
+    }
+}
+
+/// Dropping a program while a value crosses a gate ends at once, whatever its latency: the
+/// relay's waits wake and end, the crossing under way is owed to no one, and the producer
+/// running it ends. Decided by events: the value entered the relay ([`gate::taken`]), then
+/// the drop returns, while the latency (49 days) would hold it past any run (30 s bound the
+/// drop failing, not a hang).
+#[test]
+fn a_drop_never_waits_for_what_a_gate_holds() {
+    let _serial = serial();
+    for (kind, _, text) in SOURCES {
+        let mut p = gated_source(text, "1", u32::MAX);
+        let (before, start) = (gate::taken(), Instant::now());
+        while gate::taken() == before {
+            assert!(start.elapsed() < Duration::from_secs(30), "{kind}: no value entered the gate");
+            assert!(at_f(&mut p).is_empty(), "{kind}: a value crossed");
+        }
+        let (done, dropped) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(p);
+            let _ = done.send(());
+        });
+        assert!(dropped.recv_timeout(Duration::from_secs(30)).is_ok(), "{kind}: the drop waited for the gate");
     }
 }

@@ -52,7 +52,9 @@
 use std::{
     io::{self, BufReader, BufWriter, Read as _, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
+    cell::RefCell,
     sync::{
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -113,6 +115,15 @@ static RELAYED: AtomicU64 = AtomicU64::new(0);
 
 /// Pieces every relay of this process has dropped.
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Bytes every relay of this process has taken in from its sender.
+static TAKEN: AtomicU64 = AtomicU64::new(0);
+
+/// How many bytes the relays of all gates in this process have taken in so far: what entered
+/// them, whether passed on yet or not.
+pub fn taken() -> u64 {
+    TAKEN.load(Ordering::SeqCst)
+}
 
 /// How many bytes the relays of all gates in this process have passed on so far.
 pub fn relayed() -> u64 {
@@ -491,10 +502,7 @@ struct Crossing {
 impl DynNode for Crossing {
     fn call(&mut self, _: usize, io: &mut Io) {
         let words = io.value(0).map(|v| (self.stored.upload)(v)).unwrap_or_default();
-        let (arrived, _) = self
-            .link
-            .cross(&words, &[])
-            .unwrap_or_else(|e| panic!("the gate's connection failed: {e}"));
+        let (arrived, _) = self.link.cross(&words, &[]).unwrap_or_else(|e| self.link.failed(e));
         io.outputs[0] = Some((self.stored.download)(&arrived, None));
     }
 }
@@ -510,10 +518,7 @@ struct Closure {
 
 impl DynNode for Closure {
     fn call(&mut self, _: usize, _: &mut Io) {
-        (self.words, self.layout) = self
-            .link
-            .cross(&self.words, &self.layout)
-            .unwrap_or_else(|e| panic!("the gate's connection failed: {e}"));
+        (self.words, self.layout) = self.link.cross(&self.words, &self.layout).unwrap_or_else(|e| self.link.failed(e));
     }
 
     fn takes_words(&self) -> bool {
@@ -544,6 +549,81 @@ struct Link {
     /// How many values were sent: the number of the next.
     sent: u64,
     relay: Vec<JoinHandle<()>>,
+    closing: Arc<Closing>,
+}
+
+/// What ends a link at once: its relay's waits wake and end, a crossing under way fails, its
+/// connections shut. Nothing still crossing is owed to anyone once it closed.
+struct Closing {
+    closed: Mutex<bool>,
+    wake: Condvar,
+    /// The link's sender's and receiver's connections.
+    connections: [TcpStream; 2],
+}
+
+impl Closing {
+    fn close(&self) {
+        *self.closed.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.wake.notify_all();
+        for c in &self.connections {
+            let _ = c.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn closed(&self) -> bool {
+        *self.closed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits until `due` or the link closes; whether it closed.
+    fn wait_until(&self, due: Instant) -> bool {
+        let mut closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        while !*closed {
+            let Some(left) = due.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
+                return false;
+            };
+            closed = self.wake.wait_timeout(closed, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        true
+    }
+}
+
+/// The links opened on a thread whose owner ends them at once when it goes (a producer's
+/// thread, its program running a gate there while the program that owns it is dropped).
+/// `None` once closed: a link opened into it then closes at once.
+pub(crate) struct Links(Mutex<Option<Vec<Weak<Closing>>>>);
+
+impl Default for Links {
+    fn default() -> Links {
+        Links(Mutex::new(Some(vec![])))
+    }
+}
+
+impl Links {
+    /// Every link opened into it, and every one opened into it from now on, closes.
+    pub(crate) fn close(&self) {
+        let links = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        links.iter().flatten().filter_map(Weak::upgrade).for_each(|c| c.close());
+    }
+
+    fn join(&self, link: &Arc<Closing>) {
+        match &mut *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(links) => {
+                links.retain(|l| l.strong_count() > 0);
+                links.push(Arc::downgrade(link));
+            }
+            None => link.close(),
+        }
+    }
+}
+
+thread_local! {
+    /// Where links opened on this thread join ([`opened_into`]).
+    static OPENED_INTO: RefCell<Option<Arc<Links>>> = const { RefCell::new(None) };
+}
+
+/// The links opened on this thread from now on join `links`.
+pub(crate) fn opened_into(links: Arc<Links>) {
+    OPENED_INTO.with(|o| *o.borrow_mut() = Some(links));
 }
 
 /// A message carrying a piece of a value: kind, value no., round, index, count, total bytes,
@@ -578,10 +658,17 @@ impl Link {
         let (back_in, back_out) = (outbound.try_clone()?, inbound.try_clone()?);
         let (notices, answer) = (send.try_clone()?, receive.try_clone()?);
         let (tell, held) = mpsc::channel();
+        let closing = Arc::new(Closing {
+            closed: Mutex::new(false),
+            wake: Condvar::new(),
+            connections: [send.try_clone()?, receive.try_clone()?],
+        });
+        OPENED_INTO.with(|o| o.borrow().iter().for_each(|l| l.join(&closing)));
+        let (out, back) = (closing.clone(), closing.clone());
         let relay = vec![
             thread("gate relay (in)", move || take_in(inbound, tell, setting))?,
-            thread("gate relay (out)", move || pass_on(outbound, held, setting))?,
-            thread("gate relay (back)", move || pass_back(back_in, back_out, setting))?,
+            thread("gate relay (out)", move || pass_on(outbound, held, setting, &out))?,
+            thread("gate relay (back)", move || pass_back(back_in, back_out, setting, &back))?,
         ];
         Ok(Link {
             send: BufWriter::new(send),
@@ -592,7 +679,17 @@ impl Link {
             resend: setting.resend,
             sent: 0,
             relay,
+            closing,
         })
+    }
+
+    /// A crossing failed: a panic, or, the link closed under it, an unwinding no one is told
+    /// of (the program running it is going).
+    fn failed(&self, e: io::Error) -> ! {
+        if self.closing.closed() {
+            std::panic::resume_unwind(Box::new("the gate closed"));
+        }
+        panic!("the gate's connection failed: {e}")
     }
 
     /// Sends `words` as pieces and receives what arrives of them, until the value's closing
@@ -687,10 +784,10 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        // The relay ends when the connections close.
+        // The relay ends when the connections close, at once: what it holds back is owed to
+        // no one.
         let _ = self.send.flush();
-        let _ = self.send.get_ref().shutdown(Shutdown::Both);
-        let _ = self.receive.get_ref().shutdown(Shutdown::Both);
+        self.closing.close();
         for t in self.relay.drain(..) {
             let _ = t.join();
         }
@@ -741,6 +838,7 @@ fn take_in(inbound: TcpStream, tell: mpsc::Sender<Held>, setting: Setting) {
             }
             _ => false,
         };
+        TAKEN.fetch_add(piece.len() as u64, Ordering::SeqCst);
         if tell.send((Instant::now(), lost, piece)).is_err() {
             return;
         }
@@ -749,8 +847,8 @@ fn take_in(inbound: TcpStream, tell: mpsc::Sender<Held>, setting: Setting) {
 
 /// The relay's sending side: each message leaves once the link is free and it has gone through
 /// it at the bandwidth, and arrives after the latency more, the order kept; a lost piece takes
-/// its time on the link and is not passed on.
-fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting) {
+/// its time on the link and is not passed on; until the link closes.
+fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting, closing: &Closing) {
     let mut outbound = BufWriter::new(outbound);
     let mut free = Instant::now();
     let mut next = held.recv().ok();
@@ -764,12 +862,8 @@ fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting) {
             DROPPED.fetch_add(1, Ordering::SeqCst);
         } else {
             let due = free + setting.latency;
-            let now = Instant::now();
-            if due > now {
-                if outbound.flush().is_err() {
-                    return;
-                }
-                std::thread::sleep(due - now);
+            if due > Instant::now() && (outbound.flush().is_err() || closing.wait_until(due)) {
+                return;
             }
             if outbound.write_all(&piece).is_err() {
                 return;
@@ -791,14 +885,16 @@ fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting) {
 }
 
 /// The relay's way back: each notice of the receiver held back by the latency and passed on to
-/// the sender (never dropped), until the receiver's connection closes.
-fn pass_back(from: TcpStream, to: TcpStream, setting: Setting) {
+/// the sender (never dropped), until the receiver's connection or the link closes.
+fn pass_back(from: TcpStream, to: TcpStream, setting: Setting, closing: &Closing) {
     let (mut from, mut to) = (BufReader::new(from), to);
     loop {
         let Some(notice) = whole(&mut from) else {
             return;
         };
-        std::thread::sleep(setting.latency);
+        if closing.wait_until(Instant::now() + setting.latency) {
+            return;
+        }
         if to.write_all(&notice).is_err() {
             return;
         }

@@ -747,18 +747,19 @@ fn a_producer_reading_itself_runs() {
     }
 }
 
-/// Waits until `runs` is `want`, then sees that it stays so.
-fn runs_stop_at(runs: &AtomicU64, want: impl Fn() -> u64, what: &str) {
-    runs_stop_at_with(|| runs.load(Ordering::SeqCst), want, what);
+/// Sees that `runs` stops at `want` with no frame run, by the order of events: once at least
+/// `want` and every producer of `p` waits with nothing to wake it ([`Program::settled`]), they
+/// run nothing more until a frame runs, so `runs` is then all there is (30 s bound a hang).
+fn runs_stop_at(p: &Program, runs: &AtomicU64, want: impl Fn() -> u64, what: &str) {
+    runs_stop_at_with(p, || runs.load(Ordering::SeqCst), want, what);
 }
 
-fn runs_stop_at_with(runs: impl Fn() -> u64, want: impl Fn() -> u64, what: &str) {
+fn runs_stop_at_with(p: &Program, runs: impl Fn() -> u64, want: impl Fn() -> u64, what: &str) {
     let start = Instant::now();
-    while runs() < want() {
-        assert!(start.elapsed() < Duration::from_secs(30), "{what}: too few runs");
-        std::thread::sleep(Duration::from_millis(1));
+    while runs() < want() || !p.settled() {
+        assert!(start.elapsed() < Duration::from_secs(30), "{what}: {} runs of {}, settled: {}", runs(), want(), p.settled());
+        std::thread::yield_now();
     }
-    std::thread::sleep(Duration::from_millis(200));
     assert_eq!(runs(), want(), "{what}: runs went on");
 }
 
@@ -796,7 +797,7 @@ fn as_many_values_wait_on_an_edge_as_it_says() {
         assert!(first == if arrived(&p) == 0 { &empty } else { &plain[0] }.clone());
         while arrived(&p) < 10 {
             // No frame taken: exactly as many finished as may wait, then none.
-            runs_stop_at(&SOURCE_RUNS, || arrived(&p) + most, "frames not taken");
+            runs_stop_at(&p, &SOURCE_RUNS, || arrived(&p) + most, "frames not taken");
             let before = arrived(&p);
             let shown = image(&mut p);
             // One waited, so this frame takes it: the oldest not yet taken.
@@ -860,8 +861,8 @@ fn a_producer_reading_a_producer_is_bounded_alike() {
     let start = Instant::now();
     while !may_show.contains(&10) {
         assert!(start.elapsed() < Duration::from_secs(60), "values stopped arriving");
-        runs_stop_at(&RELAY_RUNS, || of(&p, "relay") + relay_most, "the relay");
-        runs_stop_at(&SOURCE_RUNS, || of(&p, "world") + world_most, "the world");
+        runs_stop_at(&p, &RELAY_RUNS, || of(&p, "relay") + relay_most, "the relay");
+        runs_stop_at(&p, &SOURCE_RUNS, || of(&p, "world") + world_most, "the world");
         let got = image(&mut p);
         // Each frame takes one of the relay's values, holding the next of the world's or none.
         let mut next: Vec<usize> = may_show.iter().flat_map(|&m| [m, m + 1]).collect();
@@ -1046,10 +1047,10 @@ fn every_part_reading_a_source_gets_each_value_once_oldest_first() {
                 assert!(start.elapsed() < Duration::from_secs(60), "{waiting:?}: values stopped arriving");
                 // No frame taken: q finishes as many as may wait for the frame, then the source
                 // as many as the part furthest behind lets wait.
-                runs_stop_at_with(|| logged(2) as u64, || of(&p, "q") + g as u64, "the producer");
+                runs_stop_at_with(&p, || logged(2) as u64, || of(&p, "q") + g as u64, "the producer");
                 let (by_frame, by_q) = (got(0).len(), got(2).len());
                 let want = (by_frame as f64 + frame_most).min(by_q as f64 + q) as u64;
-                runs_stop_at(&SOURCE_RUNS, || want, "the source");
+                runs_stop_at(&p, &SOURCE_RUNS, || want, "the source");
                 assert_eq!(of(&p, "src"), by_frame.min(by_q) as u64);
                 let q_taken = of(&p, "q") as usize;
                 let [in_f, in_h, in_g] = taken(&mut p);
@@ -1119,9 +1120,13 @@ fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
         );
         frames_until(&mut p, |_| BEGUN.load(Ordering::SeqCst) == 1, "the run never began");
         BOMB.store(true, Ordering::SeqCst);
-        std::thread::spawn(|| {
-            // While the change waits for the run to end.
-            std::thread::sleep(Duration::from_millis(300));
+        let asked = mr_core::asked_in_runs();
+        std::thread::spawn(move || {
+            // Once the change waits for the run to end (30 s bound a hang).
+            let start = Instant::now();
+            while mr_core::asked_in_runs() == asked && start.elapsed() < Duration::from_secs(30) {
+                std::thread::yield_now();
+            }
             LET.store(u64::MAX, Ordering::SeqCst);
         });
         let answer = p.set_knob("q", "delay", 1.0);
@@ -1284,14 +1289,6 @@ fn each_once_in_order(log: usize, base: u32, what: &str) -> usize {
     values.len()
 }
 
-/// Whether log `log` stays as long for a while.
-fn stays(log: usize) -> usize {
-    let before = logged(log);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(logged(log), before, "log {log} went on");
-    before
-}
-
 #[test]
 fn a_cycle_of_producers_runs_each_taking_the_others_values_once() {
     let _serial = serial();
@@ -1312,8 +1309,9 @@ fn a_cycle_of_producers_runs_each_taking_the_others_values_once() {
             }
             // No frame taking: a finishes as many as may wait for the frame, and both stop.
             let taken = each_once_in_order(2, 100, "f");
-            runs_stop_at_with(|| logged(0) as u64, || (taken + waiting) as u64, "a");
-            let b = stays(1);
+            runs_stop_at_with(&p, || logged(0) as u64, || (taken + waiting) as u64, "a");
+            // Both settled: b ran all it runs until the frame takes again.
+            let b = logged(1);
             assert!(b <= logged(0) + waiting + 1, "{waiting}: b ran {b} times, a {}", logged(0));
             // Taken again, they go on.
             let before = each_once_in_order(1, 100, "b");
@@ -1347,7 +1345,7 @@ fn a_producer_feeding_itself_takes_each_of_its_values_in_its_next_run() {
     each_once_in_order(1, 300, "f");
     // No frame taking: it stops as many runs ahead as may wait.
     let taken = each_once_in_order(1, 300, "f");
-    runs_stop_at_with(|| logged(0) as u64, || taken as u64 + 1, "s");
+    runs_stop_at_with(&p, || logged(0) as u64, || taken as u64 + 1, "s");
 }
 
 #[test]

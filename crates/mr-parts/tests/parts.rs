@@ -1732,9 +1732,13 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
                 frame(&mut p);
             }
             let before = held(&p);
-            std::thread::spawn(|| {
-                // While the observation waits for the run to end.
-                std::thread::sleep(std::time::Duration::from_millis(300));
+            let asked = mr_core::asked_in_runs();
+            std::thread::spawn(move || {
+                // Once the observation waits for the run to end (30 s bound a hang).
+                let start = std::time::Instant::now();
+                while mr_core::asked_in_runs() == asked && start.elapsed().as_secs() < 30 {
+                    std::thread::yield_now();
+                }
                 LET.store(true, Ordering::SeqCst);
             });
             let why = observe(&mut p, text, "c.out", true).expect_err("the run failed");

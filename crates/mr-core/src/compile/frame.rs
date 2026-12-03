@@ -114,6 +114,13 @@ impl Program {
         per_source(all, u64::min)
     }
 
+    /// Whether every producer it owns runs nothing until something changes for it (the frame
+    /// runs, the caller sets something): each waits and nothing woke it since it began to, or
+    /// its thread ended. What the producers did so far is then all they do.
+    pub fn settled(&self) -> bool {
+        self.producers.iter().all(asynchronous::Producer::settled)
+    }
+
     /// Runs one frame: every function of the schedule.
     fn run(&mut self) {
         self.take_builds(false);

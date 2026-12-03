@@ -68,7 +68,11 @@ use std::{
     any::TypeId,
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Condvar, Mutex, MutexGuard, Weak, mpsc},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, Weak,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread::JoinHandle,
 };
 
@@ -137,6 +141,16 @@ pub(crate) struct Remade {
 /// A change and where its answer goes.
 type Asked = (Change, mpsc::Sender<Result<(), String>>);
 
+/// Changes asked of producers in this process while a run of theirs was under way.
+static ASKED_IN_RUNS: AtomicU64 = AtomicU64::new(0);
+
+/// How many changes (a knob, an input, a compiling anew) were asked of producers in this
+/// process so far while a run of theirs was under way: each counted once it waits for that
+/// run to end.
+pub fn asked_in_runs() -> u64 {
+    ASKED_IN_RUNS.load(Ordering::SeqCst)
+}
+
 /// A part reading an asynchronous edge: the frame, or the producer of that index.
 type Reader = Option<usize>;
 
@@ -152,6 +166,20 @@ struct Line {
     stop: bool,
     /// Programs are being compiled anew: the producer runs nothing and gives nothing.
     paused: bool,
+    /// The producer waits and nothing woke it since it began to ([`Shared::rouse`]): it runs
+    /// nothing until something changes for it.
+    asleep: bool,
+    /// A run of the producer is under way.
+    running: bool,
+}
+
+impl Line {
+    /// A change was just asked of the producer: counted where it waits for a run to end.
+    fn asked(&self) {
+        if self.running {
+            ASKED_IN_RUNS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 /// The producers of a running program made to wait ([`Line::paused`]) until dropped.
@@ -168,8 +196,9 @@ impl Paused {
 impl Drop for Paused {
     fn drop(&mut self) {
         for s in &self.0 {
-            s.lock().paused = false;
-            s.wake.notify_all();
+            let mut line = s.lock();
+            line.paused = false;
+            s.rouse(&mut line);
         }
     }
 }
@@ -246,6 +275,18 @@ impl Shared {
         self.line.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Wakes the producer, `line` its line locked: something changed for it.
+    fn rouse(&self, line: &mut Line) {
+        line.asleep = false;
+        self.wake.notify_all();
+    }
+
+    /// The producer waits on its line, until roused.
+    fn sleep<'a>(&self, mut line: MutexGuard<'a, Line>) -> MutexGuard<'a, Line> {
+        line.asleep = true;
+        self.wake.wait(line).unwrap_or_else(|e| e.into_inner())
+    }
+
     /// `reader` is woken when a value joins this line's queues.
     fn read_by(&self, reader: &Arc<Shared>) {
         let mut readers = self.readers.lock().unwrap_or_else(|e| e.into_inner());
@@ -260,8 +301,7 @@ impl Shared {
     fn joined(&self) {
         let readers: Vec<Arc<Shared>> = self.readers.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(Weak::upgrade).collect();
         for r in readers {
-            let _line = r.lock();
-            r.wake.notify_all();
+            r.rouse(&mut r.lock());
         }
     }
 
@@ -336,7 +376,7 @@ impl Gives {
                 queue.values.push_back(value.clone());
             }
         }
-        self.shared.wake.notify_all();
+        self.shared.rouse(&mut line);
         drop(line);
         self.shared.joined();
     }
@@ -371,7 +411,7 @@ impl Feed {
                 queue.taken += 1;
             }
         }
-        self.0.wake.notify_all();
+        self.0.rouse(&mut line);
         line.failed.clone()
     }
 
@@ -381,7 +421,7 @@ impl Feed {
         let mut line = self.0.lock();
         if !line.started {
             line.started = true;
-            self.0.wake.notify_all();
+            self.0.rouse(&mut line);
         }
         line.failed.clone()
     }
@@ -539,6 +579,9 @@ pub(crate) struct Producer {
     called: HashSet<String>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// The gates' links its program opened on its thread: closed when it is dropped, so a value
+    /// crossing holds no drop.
+    links: Arc<crate::gate::Links>,
     /// Its edges, as its program compiled them, each with its index in the graph split.
     pub(crate) edges: Vec<(usize, EdgeShown)>,
     /// The modes its nodes keep of corner cases ([`Program::stated`]).
@@ -590,6 +633,12 @@ impl Producer {
     /// Per source node, the values every part reading it took so far.
     pub(crate) fn arrived(&self) -> Vec<(String, u64)> {
         self.shared.arrived()
+    }
+
+    /// Whether it runs nothing until something changes for it: it waits (for room, a value, a
+    /// reader's run, a failure taken) and nothing roused it since, or its thread ended.
+    pub(crate) fn settled(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished) || self.shared.lock().asleep
     }
 
     /// Changes a knob of one of its nodes, between two of its runs.
@@ -645,7 +694,7 @@ impl Producer {
                 queue.values.push_back(vec![(words.to_vec(), None)]);
             }
         }
-        self.shared.wake.notify_all();
+        self.shared.rouse(&mut line);
         drop(line);
         self.shared.joined();
     }
@@ -674,7 +723,8 @@ impl Producer {
                 return Err(f.to_string());
             }
             line.changes.push_back((change, tell));
-            self.shared.wake.notify_all();
+            line.asked();
+            self.shared.rouse(&mut line);
         }
         answer
             .recv()
@@ -703,7 +753,8 @@ impl Producer {
             }
             let remade = Remade { graph, arrivals, sources: sources.clone(), gates: gates.to_vec(), inputs: inputs.to_vec(), changed };
             line.changes.push_back((Change::Remake(Box::new(remade), back), tell));
-            self.shared.wake.notify_all();
+            line.asked();
+            self.shared.rouse(&mut line);
         }
         let shown = answer.recv().unwrap_or_else(|_| Err(vec![invalid("a producer", "its thread ended")]))?;
         Ok(Some((edges.into_iter().zip(shown).collect(), sources, seen)))
@@ -735,8 +786,11 @@ impl Producer {
 
 impl Drop for Producer {
     fn drop(&mut self) {
-        self.shared.lock().stop = true;
-        self.shared.wake.notify_all();
+        let mut line = self.shared.lock();
+        line.stop = true;
+        self.shared.rouse(&mut line);
+        drop(line);
+        self.links.close();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -1628,9 +1682,12 @@ fn start(
     type Told = Result<(Vec<EdgeShown>, Vec<(String, InputElement)>, Vec<Stated>), Vec<Invalid>>;
     let (tell, told) = mpsc::channel::<Told>();
     let line = shared.clone();
+    let links = Arc::new(crate::gate::Links::default());
+    let opened = links.clone();
     let thread = std::thread::Builder::new()
         .name(name.clone())
         .spawn(move || {
+            crate::gate::opened_into(opened);
             let made = catch_unwind(AssertUnwindSafe(|| {
                 Program::compile_unguarded(&graph, &lib, options, &arrivals, &gates, &inputs, &[])
             }))
@@ -1684,6 +1741,7 @@ fn start(
                 called,
                 shared,
                 thread: Some(thread),
+                links,
                 edges: edges.into_iter().zip(shown).collect(),
                 stated,
                 fed,
@@ -1757,7 +1815,7 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
             return;
         }
         if line.paused {
-            line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
+            line = shared.sleep(line);
             continue;
         }
         if let Some(values) = &finished {
@@ -1773,12 +1831,11 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
                     }
                 }
                 finished = None;
-                shared.wake.notify_all();
                 drop(line);
                 shared.joined();
                 line = shared.lock();
             } else {
-                line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
+                line = shared.sleep(line);
             }
             continue;
         }
@@ -1788,12 +1845,14 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
             program.start_producers();
         }
         if line.failed.is_some() || !line.started || !room || (on_arrival && !program.value_waits()) {
-            line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
+            line = shared.sleep(line);
             continue;
         }
+        line.running = true;
         drop(line);
         let out = program.frame();
         line = shared.lock();
+        line.running = false;
         match out {
             Ok(values) => {
                 let words: Result<Vec<(String, Vec<Words>)>, Failure> = sources
