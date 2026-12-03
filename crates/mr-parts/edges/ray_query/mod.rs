@@ -295,19 +295,24 @@ pub fn give<O: Orient, Q: RayQuery<O> + Send + Sync + 'static>(io: &mut Io, port
 /// orientation), `narrowed` (the query's hits hold it, its own do not) and `plain` (neither),
 /// each with a `NAME` calling the component's generic `NAME` with `I` and `O` fixed (ARGS, R
 /// and the bounds of GENERICS name them; each generic may be unsized). [`holdings_code`] names
-/// the one its ports' holdings choose.
+/// the one its ports' holdings choose. `holdings!(NAME<GENERICS>(ARGS) -> R; OTHER, ...);`
+/// also gives each module the component's functions OTHER, which do not depend on holdings
+/// (named on the same line of code as NAME).
 macro_rules! holdings {
-    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?) => {
+    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)? $(; $($x:ident),+)?) => {
         $crate::edges::ray_query::holdings!(@oriented, $crate::edges::ray_query::Orientation,
-            $crate::edges::ray_query::Orientation, $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?);
+            $crate::edges::ray_query::Orientation, $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; $($($x),+)?);
         $crate::edges::ray_query::holdings!(@narrowed, $crate::edges::ray_query::Orientation, (),
-            $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?);
-        $crate::edges::ray_query::holdings!(@plain, (), (), $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?);
+            $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; $($($x),+)?);
+        $crate::edges::ray_query::holdings!(@plain, (), (), $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?;
+            $($($x),+)?);
     };
-    (@$m:ident, $i:ty, $o:ty, $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?) => {
+    (@$m:ident, $i:ty, $o:ty, $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?;
+        $($x:ident),*) => {
         pub mod $m {
             #[allow(unused_imports)]
             use super::*;
+            $(pub use super::$x;)*
             #[allow(dead_code)]
             type I = $i;
             #[allow(dead_code)]

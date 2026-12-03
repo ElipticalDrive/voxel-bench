@@ -352,21 +352,28 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
 }
 
 /// A node counting the calls of its functions (one a round) in its counter.
-struct Counted(Box<dyn DynNode>, Arc<AtomicU64>);
+/// A node counting the calls of the functions marked.
+struct Counted(Box<dyn DynNode>, Arc<AtomicU64>, Vec<bool>);
 
 impl DynNode for Counted {
     fn call(&mut self, function: usize, io: &mut Io) {
-        self.1.fetch_add(1, Ordering::SeqCst);
+        if self.2[function] {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
         self.0.call(function, io);
     }
 }
 
-/// Component `make`, its nodes counting their calls in `rounds`.
-fn counted(make: MakeComponent, rounds: Arc<AtomicU64>) -> MakeComponent {
+/// Component `make`, its nodes counting in `rounds` the calls of its functions reading its
+/// input `input` (a call a round where an iterated edge feeds it).
+fn counted(make: MakeComponent, rounds: Arc<AtomicU64>, input: String) -> MakeComponent {
     mr_core::component_maker(move || {
         let c = make();
+        let i = c.inputs.iter().position(|p| p.name == input).expect("the input counted");
+        let marked: Vec<bool> = c.functions.iter().map(|f| f.reads_input(i)).collect();
         let (new, rounds) = (c.new.clone(), rounds.clone());
-        Component { new: mr_core::node_maker(move |k| Box::new(Counted(new(k), rounds.clone()))), ..c }
+        let new = mr_core::node_maker(move |k| Box::new(Counted(new(k), rounds.clone(), marked.clone())));
+        Component { new, ..c }
     })
 }
 
@@ -396,7 +403,8 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     let n = count.nodes.iter().position(|n| n.id == node).unwrap();
     let make = lib.listed(&count.nodes[n].component).unwrap().1.clone();
     let calls = Arc::new(AtomicU64::new(0));
-    lib.components.push(("counted", counted(make, calls.clone())));
+    let port = g.edges[k].to.port.clone();
+    lib.components.push(("counted", counted(make, calls.clone(), port)));
     count.nodes[n].component = "counted".into();
     let mut plain = compile(&count, &lib).unwrap().unwrap();
     let mut rounds = vec![];
