@@ -1,7 +1,8 @@
 //! A generator of meshes for the checks of components: each frame `count` random triangles with
-//! corners in the box `range` cells each side of the origin, on a grid of 1/64 of a cell (so they
-//! are exact in every API, some lie in a cell face's plane and some meet the rays of probes on
-//! that grid exactly on an edge), random materials (now and then the largest, 65535). One
+//! corners in the box `range` cells each side of the origin, drawn as [`crate::random`] says
+//! (every bit random), a special one of them with its corners on a grid of 1/64 of a cell (so some
+//! lie in a cell face's plane and some meet the rays of probes on that grid exactly on an edge),
+//! random materials (now and then the largest, 65535). One
 //! triangle in eight is flat in an axis plane, one in sixteen degenerate (two corners the
 //! same). With `touch` 1 they are made to touch instead ([`triangles::TOUCHING`]): squares of 1 to
 //! 4 cells a side on the cell grid, each two triangles, a second square folded up at an edge of
@@ -11,6 +12,7 @@
 use std::sync::Arc;
 
 use crate::edges::triangles::{self, Triangle};
+use crate::random::{self, hash};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
 struct Node {
@@ -19,14 +21,6 @@ struct Node {
     range: u32,
     touch: u32,
     frame: u32,
-}
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
 }
 
 /// A random material, now and then the largest.
@@ -42,8 +36,9 @@ impl Node {
 
     fn triangle(&self, k: u32) -> Triangle {
         let r = |j: u32| self.random(16 * k + j);
-        let side = 128 * self.range.max(1);
-        let point = |j: u32| [0, 1, 2].map(|a| (r(j + a) % side) as f32 * (1.0 / 64.0) - self.range as f32);
+        let (range, grid) = (self.range.max(1) as f32, random::special(r(11)));
+        let on = |x: f32| if grid { (x * 64.0).floor() / 64.0 } else { x };
+        let point = |j: u32| [0, 1, 2].map(|a| on(random::uniform(r(j + a), -range, range)));
         let mut corners = [point(0), point(3), point(6)];
         let pick = r(9);
         if pick.is_multiple_of(8) {

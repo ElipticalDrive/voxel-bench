@@ -1,6 +1,6 @@
 //! A generator of fields of colour for the checks of components: per pixel three random
-//! channels on a grid of 1/64 in [0, 4) (exact in every API; some 0, some exactly 1 or 2),
-//! over the grid of the camera data's pixels. `seed` chooses them.
+//! channels in [0, 4) drawn as [`crate::random`] says (every bit random; now and then exactly
+//! 0, 1 or 2), over the grid of the camera data's pixels. `seed` chooses them.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -8,15 +8,8 @@ use crate::edges::{
     field::{self, Field},
 };
 use crate::image::Rgb;
+use crate::random::{hash, number};
 use mr_core::{Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Write};
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
 
 struct Node {
     seed: u32,
@@ -27,7 +20,7 @@ impl DynNode for Node {
         let (s, w) = (hash(self.seed), io.extent[0]);
         let out = Field::from_fn(io.extent, io.rows, |px| {
             let i = px[1] * w + px[0];
-            [0, 1, 2].map(|k| (hash(s ^ (3 * i + k)) % 256) as f32 * (1.0 / 64.0))
+            [0, 1, 2].map(|k| number(hash(s ^ (3 * i + k)), 0.0, 4.0, &[0.0, 1.0, 2.0]))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

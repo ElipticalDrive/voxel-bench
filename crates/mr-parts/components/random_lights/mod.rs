@@ -1,6 +1,8 @@
 //! A generator of lights and sky for the checks of components: each frame a random sky colour
-//! and six random side lights, each number on a grid of 1/256 from 0 to 1. `seed` chooses them.
+//! and six random side lights, each number from 0 to 1 drawn as [`crate::random`] says (every
+//! bit random; now and then exactly 0 or 1). `seed` chooses them.
 use crate::edges::lights::{self, Lights};
+use crate::random::{hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
@@ -8,18 +10,10 @@ struct Node {
     frame: u32,
 }
 
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let s = hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9));
-        let r = |i: u32| (hash(s ^ i) % 257) as f32 / 256.0;
+        let r = |i: u32| number(hash(s ^ i), 0.0, 1.0, &[0.0, 1.0]);
         self.frame += 1;
         io.put::<Lights>(0, Lights { sky: [0, 1, 2].map(r), sides: [3, 4, 5, 6, 7, 8].map(r) });
     }

@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	12288/12288
-tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	5936/12288	z=2568 largest 1 by 0,2568	y=2732 largest 1 by 0,2732	x=2620 largest 1 by 0,2620
+tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	5012/12288	x=3272 largest 2 by 0,3232,40	z=3232 largest 2 by 0,3164,68	y=3124 largest 2 by 0,3056,68
+tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	3868/12288	x=4012 largest 3 by 0,3880,132	y=3868 largest 3 by 0,3740,128	z=3868 largest 2 by 0,3672,196

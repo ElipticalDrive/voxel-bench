@@ -1,9 +1,10 @@
 //! A generator of material colours for the checks of components: each frame a list of `count`
-//! random colours, each component on a grid of 1/256 from 0 to 1. `seed` chooses them; each
-//! frame's list is new.
+//! random colours, each component from 0 to 1 drawn as [`crate::random`] says (every bit
+//! random; now and then exactly 0 or 1). `seed` chooses them; each frame's list is new.
 use std::sync::Arc;
 
 use crate::edges::materials::{self, Material};
+use crate::random::{hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
 struct Node {
@@ -12,18 +13,10 @@ struct Node {
     frame: u32,
 }
 
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let s = hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9));
-        let r = |i: u32| (hash(s ^ i) % 257) as f32 / 256.0;
+        let r = |i: u32| number(hash(s ^ i), 0.0, 1.0, &[0.0, 1.0]);
         let list = (0..self.count).map(|k| Material { colour: [0, 1, 2].map(|c| r(3 * k + c)) }).collect();
         self.frame += 1;
         io.put::<materials::Value>(0, Arc::new(list));

@@ -1,13 +1,15 @@
 //! Every node of every shipped graph (`graphs/`) with every component of its node type in its
-//! place: each compiles (or lacks only code for its place), runs, and a technique is compared
-//! with the same graph where its type's reference stands, set as its policy says
-//! (`mr_core::check::policy`); where every node score recorded of it against that reference is
-//! exact (`records/node-scores/`), the graph's outputs must be equal. A reference, generator,
-//! probe or a technique of a source (whose reference checks a contract) only compiles and
-//! runs. Names no component and no node: they are found by their types and meanings.
+//! place, placed where the graph places the node and at every placement the component's code
+//! offers (`mr_core::check::placements`): each compiles (or lacks only code for its place), runs,
+//! and a technique is compared with the same graph where its type's reference stands, set as its
+//! policy for the API it runs in says (`mr_core::check::policy`); where every node score recorded
+//! of it against that reference at the placement it ran at is exact (`records/node-scores/`), the
+//! graph's outputs must be equal. A reference, generator, probe or a technique of a source (whose
+//! reference checks a contract) only compiles and runs. Names no component and no node: they are
+//! found by their types and meanings.
 use std::path::{Path, PathBuf};
 
-use mr_core::check::Compared;
+use mr_core::check::{Compared, Place};
 use mr_core::guard::Records;
 use mr_core::meta::Made;
 use mr_core::{Component, DynNode, Graph, Io, Library, Meaning, Options, Program};
@@ -63,15 +65,41 @@ fn swapped(g: &Graph, at: usize, was: &Component, (name, c): (&str, &Component),
     g
 }
 
-/// [`FRAMES`] frames of every output of `g`, or why it did not compile or run.
+/// `g` with node `at` placed at `place`: in a kernel of `g` on its device (one added where `g`
+/// has none), in the default kernel where it is the host's.
+fn placed(g: &Graph, at: usize, place: &Place) -> Graph {
+    let mut g = g.clone();
+    let kernel = place.kernel.as_ref().map(|(name, device)| match g.kernels.iter().find(|(_, d)| d == std::slice::from_ref(device)) {
+        Some((n, _)) => n.clone(),
+        None => {
+            g.kernels.push((name.clone(), vec![device.clone()]));
+            name.clone()
+        }
+    });
+    let node = &mut g.nodes[at];
+    (node.kernel, node.api, node.on) = (kernel, Some(place.api.to_string()), vec![]);
+    g
+}
+
+/// `g` with node `at` placed where the compiler puts it.
+fn unplaced(g: &Graph, at: usize) -> Graph {
+    let mut g = g.clone();
+    let node = &mut g.nodes[at];
+    (node.kernel, node.api, node.on) = (None, None, vec![]);
+    g
+}
+
 /// One frame's outputs: name, words, stored form.
 type Frame = Vec<(String, Vec<u32>, mr_core::Stored)>;
 
-fn frames(g: &Graph, lib: &Library) -> Result<Vec<Frame>, Vec<String>> {
+/// Where node `node` of `g` ran (`API on DEVICE`, as a score's key shows it) and [`FRAMES`]
+/// frames of every output of `g`, or why it did not compile or run.
+fn frames(g: &Graph, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), Vec<String>> {
     let p = Program::compile_with(g, lib, Options { fuse: false, ..Options::default() }).map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    let place = p.placement().into_iter().find(|(id, _)| id == node).map_or("nowhere".into(), |(_, on)| on.join(", "));
     let mut p = Fed::new(p);
     mr_parts::set_size(&mut p, SIZE).map_err(|e| vec![e])?;
-    (0..FRAMES).map(|_| p.frame_stored().map_err(|f| vec![f.to_string()])).collect()
+    Ok((place, (0..FRAMES).map(|_| p.frame_stored().map_err(|f| vec![f.to_string()])).collect::<Result<_, _>>()?))
 }
 
 /// Why a swap may not compile in its place: it lacks code for its back end, carries a type with
@@ -84,14 +112,15 @@ fn lacking(e: &str) -> bool {
         || e.contains("cannot be opened")
 }
 
-/// Whether every node score recorded of `name` against `reference` is exact.
-fn exact(records: &Records, name: &str, reference: &str) -> bool {
-    let key = format!("{name} vs {reference} ");
-    let mut of = records.0.iter().filter(|(k, _)| k.starts_with(&key)).peekable();
+/// Whether every node score recorded of `name` against `reference` at placement `place`
+/// (`API on DEVICE`) is exact.
+fn exact(records: &Records, name: &str, reference: &str, place: &str) -> bool {
+    let key = format!("{name} vs {reference} ({place}");
+    let mut of = records.0.iter().filter(|(k, _)| k.strip_prefix(&key).is_some_and(|r| r.starts_with([';', ')']))).peekable();
     of.peek().is_some() && of.all(|(_, outputs)| outputs.iter().all(|o| o.equal == o.total))
 }
 
-/// What one swap gave.
+/// What the swaps gave, each at each of its placements.
 #[derive(Default, Debug)]
 struct Tally {
     /// Swaps run and compared with their reference in place.
@@ -106,50 +135,83 @@ struct Tally {
     failed: Vec<String>,
 }
 
-/// Every swap of every node of `graphs` with `lib`'s components of its type.
+/// Every swap of every node of `graphs` with `lib`'s components of its type, where the graph
+/// places the node and at every other placement the component's code offers.
 fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> Tally {
     let _keep = mr_core::Keep::new();
     let made = lib.made();
     let mut t = Tally::default();
     for (file, g) in graphs {
-        for (at, node) in g.nodes.iter().enumerate() {
-            let Some(was) = made.part(&node.component) else { continue };
-            let Some(ty) = made.type_name(was) else { continue };
-            for q in made.of_type(ty) {
-                one(lib, &made, records, (file, g, at, &was.component), q, &mut t);
-            }
+        for at in 0..g.nodes.len() {
+            node_swaps(lib, &made, records, (file, g, at), &mut t);
         }
     }
     t
 }
 
-fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str, &Graph, usize, &Component), q: &mr_core::meta::Part, t: &mut Tally) {
-    let what = format!("{file}: node `{}` as `{}`", g.nodes[at].id, q.name);
-    let ours = match frames(&swapped(g, at, was, (q.name, &q.component), None), lib) {
+/// The swaps of node `at` of `g` (graph file `file`) into `t`.
+fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): (&str, &Graph, usize), t: &mut Tally) {
+    let Some(was) = made.part(&g.nodes[at].component) else { return };
+    let Some(ty) = made.type_name(was) else { return };
+    for q in made.of_type(ty) {
+        let mut seen = vec![];
+        one(lib, made, records, (file, g, at, &was.component), q, t, &mut seen);
+        for place in mr_core::check::placements(lib, &q.component) {
+            if !seen.contains(&place.shown) {
+                one(lib, made, records, (file, &placed(g, at, &place), at, &was.component), q, t, &mut seen);
+            }
+        }
+    }
+}
+
+/// The swaps of node `at` of `g` with `lib`.
+fn swaps_of_node(lib: &Library, records: &Records, (file, g, at): (&str, &Graph, usize)) -> Tally {
+    let _keep = mr_core::Keep::new();
+    let mut t = Tally::default();
+    node_swaps(lib, &lib.made(), records, (file, g, at), &mut t);
+    t
+}
+
+/// One swap at the placement `g` gives node `at`, unless it ran there already (`seen`, the
+/// placements it ran at).
+fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str, &Graph, usize, &Component), q: &mr_core::meta::Part, t: &mut Tally, seen: &mut Vec<String>) {
+    let id = &g.nodes[at].id;
+    let (place, ours) = match frames(&swapped(g, at, was, (q.name, &q.component), None), lib, id) {
         Ok(f) => f,
         Err(e) if e.iter().all(|e| lacking(e)) => {
             t.lacking += 1;
             return;
         }
-        Err(e) => return t.failed.push(format!("{what}: {}", e.join("; "))),
+        Err(e) => return t.failed.push(format!("{file}: node `{id}` as `{}` placed {:?} {:?}: {}", q.name, g.nodes[at].kernel, g.nodes[at].api, e.join("; "))),
     };
-    let policy = (q.meaning == Some(Meaning::Compared) && !q.component.inputs.is_empty()).then(|| mr_core::check::policy(lib, &q.component, None)).flatten();
+    if seen.contains(&place) {
+        return;
+    }
+    seen.push(place.clone());
+    let what = format!("{file}: node `{id}` as `{}` on {place}", q.name);
+    let api = place.split(" on ").next();
+    let policy = (q.meaning == Some(Meaning::Compared) && !q.component.inputs.is_empty()).then(|| mr_core::check::policy(lib, &q.component, api)).flatten();
     let Some(policy) = policy else {
         t.ran += 1;
         return;
     };
     let r = &made.part(policy.reference).expect("a reference of the library").component;
     let own = g.nodes[at].knobs.iter().filter(|(k, _)| r.knobs.iter().any(|d| d.name == k) && !policy.setting.iter().any(|(s, _)| s == k)).cloned();
-    let knobs = own.chain(policy.setting.iter().map(|(k, v)| (k.to_string(), *v))).collect();
-    let theirs = match frames(&swapped(g, at, was, (policy.reference, r), Some(knobs)), lib) {
-        Ok(f) => f,
+    let knobs: Vec<(String, f64)> = own.chain(policy.setting.iter().map(|(k, v)| (k.to_string(), *v))).collect();
+    // The reference where the technique ran, else where the compiler puts it.
+    let theirs = match frames(&swapped(g, at, was, (policy.reference, r), Some(knobs.clone())), lib, id) {
+        Err(e) if e.iter().all(|e| lacking(e)) => frames(&swapped(&unplaced(g, at), at, was, (policy.reference, r), Some(knobs)), lib, id),
+        f => f,
+    };
+    let theirs = match theirs {
+        Ok((_, f)) => f,
         Err(e) if e.iter().all(|e| lacking(e)) => {
             t.lacking += 1;
             return;
         }
         Err(e) => return t.failed.push(format!("{what}: its reference `{}` in its place: {}", policy.reference, e.join("; "))),
     };
-    let must = policy.free.is_empty() && policy.rank.is_none() && exact(records, q.name, policy.reference);
+    let must = policy.free.is_empty() && policy.rank.is_none() && exact(records, q.name, policy.reference, &place);
     let mut shown = vec![];
     for (o, (name, _, stored)) in ours[0].iter().enumerate() {
         let mut c = Compared::new(name, stored);
@@ -188,14 +250,17 @@ fn every_component_of_a_nodes_type_stands_in_its_place() {
 /// to the node inside.
 struct Inverting {
     inner: Box<dyn DynNode>,
-    stored: Vec<Option<mr_core::Stored>>,
+    /// Per output, its type and stored form, and those of each variant of its type holding
+    /// parts: the value's own type says which.
+    stored: Vec<Vec<(std::any::TypeId, Option<mr_core::Stored>)>>,
 }
 
 impl DynNode for Inverting {
     fn call(&mut self, function: usize, io: &mut Io) {
         self.inner.call(function, io);
-        for (p, s) in self.stored.iter().enumerate() {
-            if let (Some(s), Some(v)) = (s, io.output(p)) {
+        for (p, forms) in self.stored.iter().enumerate() {
+            let form = io.output(p).and_then(|v| forms.iter().find(|(ty, _)| *ty == std::any::Any::type_id(&**v)));
+            if let (Some((_, Some(s))), Some(v)) = (form, io.output(p)) {
                 let words: Vec<u32> = (s.upload)(v).iter().map(|w| !w).collect();
                 io.put_value(p, (s.download)(&words, None));
             }
@@ -217,7 +282,11 @@ impl DynNode for Inverting {
 
 /// `c` with its nodes [`Inverting`] and no code but its own node's.
 fn inverting(c: Component) -> Component {
-    let stored: Vec<Option<mr_core::Stored>> = c.outputs.iter().map(|o| o.stored).collect();
+    let forms = |o: &mr_core::Port| {
+        let variants = o.parts.as_ref().map_or(0, |p| p.parts.len());
+        (0..1u32 << variants).map(|held| o.holding(held)).map(|v| (v.ty, v.stored)).collect::<Vec<_>>()
+    };
+    let stored: Vec<_> = c.outputs.iter().map(forms).collect();
     let new = c.new.clone();
     Component { new: mr_core::node_maker(move |k| Box::new(Inverting { inner: new(k), stored: stored.clone() })), code: vec![], ..c }
 }
@@ -238,14 +307,74 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
                 p.meaning == Some(Meaning::Compared)
                     && !p.component.inputs.is_empty()
                     && p.component.functions.iter().all(|f| f.apis.iter().all(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native)))
-                    && mr_core::check::reference_of(&lib, &p.component).is_some_and(|r| exact(&records, n, r))
+                    && mr_core::check::reference_of(&lib, &p.component).is_some_and(|r| mr_core::check::placements(&lib, &p.component).iter().any(|pl| exact(&records, n, r, &pl.shown)))
             })
         })
         .expect("a native technique of a shipped graph, exact by its records");
-    let mut planted = lib.clone();
-    let make = planted.components.iter().find(|(n, _)| **n == name).unwrap().1.clone();
-    planted.components.iter_mut().find(|(n, _)| **n == name).unwrap().1 = mr_core::component_maker(move || inverting(make()));
-    let t = swaps(&planted, &[(file.clone(), g.clone())], &records);
+    let t = swaps(&planted(&lib, &name), &[(file.clone(), g.clone())], &records);
     println!("{name} planted wrong at node `{}` of {file}: {:#?}", g.nodes[at].id, t.failed);
     assert!(t.failed.iter().any(|f| f.contains(&format!("as `{name}`"))), "{t:?}");
+}
+
+/// `lib` with component `name` [`inverting`].
+fn planted(lib: &Library, name: &str) -> Library {
+    let mut planted = lib.clone();
+    let make = planted.components.iter().find(|(n, _)| *n == name).unwrap().1.clone();
+    planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || inverting(make()));
+    planted
+}
+
+/// A technique of a shipped graph's node exact by its records at some placements and not at
+/// others (their native and their GPU placements), compared there exactly by the swaps of its
+/// node: its graph file, graph, node, name and the placements it is exact at.
+fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, Graph, usize, String, Vec<String>) {
+    let made = lib.made();
+    shipped()
+        .into_iter()
+        .flat_map(|(f, g)| (0..g.nodes.len()).map(move |at| (f.clone(), g.clone(), at)))
+        .find_map(|(f, g, at)| {
+            let p = made.part(&g.nodes[at].component).filter(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty())?;
+            let r = mr_core::check::reference_of(lib, &p.component)?;
+            let (exact_at, not): (Vec<Place>, Vec<Place>) = mr_core::check::placements(lib, &p.component).into_iter().partition(|pl| exact(records, p.name, r, &pl.shown));
+            let t = (!exact_at.is_empty() && !not.is_empty()).then(|| swaps_of_node(lib, records, (&f, &g, at)))?;
+            (t.exact > 0 && t.failed.is_empty()).then(|| (f, g, at, p.name.to_string(), exact_at.into_iter().map(|pl| pl.shown).collect()))
+        })
+        .expect("a technique of a shipped graph, exact by its records at some placements, compared there")
+}
+
+/// Whether `t` failed `name` at one of `places` where it had to be exact.
+fn caught(t: &Tally, name: &str, places: &[String]) -> bool {
+    t.failed.iter().any(|f| places.iter().any(|p| f.contains(&format!("as `{name}` on {p}:"))) && f.contains("(exact by its records)"))
+}
+
+/// Planted: a technique of a shipped graph's node exact by its records at some placements
+/// only, giving each element of its first stored output another value where it runs (it keeps
+/// only its own node, so it runs natively). Judged per placement, it must be equal there, and is
+/// found.
+#[test]
+fn a_technique_exact_at_one_placement_is_demanded_equal_there() {
+    let lib = mr_parts::library();
+    let records = records();
+    let (file, g, at, name, places) = exact_at_some_placements(&lib, &records);
+    let t = swaps_of_node(&planted(&lib, &name), &records, (&file, &g, at));
+    println!("{name} planted wrong at node `{}` of {file}, exact on {places:?}: {:#?}", g.nodes[at].id, t.failed);
+    assert!(caught(&t, &name, &places), "{t:?}");
+}
+
+/// Planted: the same technique, its node moved to each placement its code offers where it is
+/// not exact by its records and the planted one has no code: the graph's own placement only
+/// lacks code, yet the swaps try a placement it is exact at and find it.
+#[test]
+fn a_technique_planted_wrong_is_found_at_a_placement_its_graph_does_not_give() {
+    let lib = mr_parts::library();
+    let records = records();
+    let (file, g, at, name, places) = exact_at_some_placements(&lib, &records);
+    let elsewhere: Vec<Place> = mr_core::check::placements(&lib, &lib.component(&name).unwrap()).into_iter().filter(|p| !places.contains(&p.shown)).collect();
+    assert!(!elsewhere.is_empty(), "{name} has another placement");
+    for other in elsewhere {
+        let t = swaps_of_node(&planted(&lib, &name), &records, (&file, &placed(&g, at, &other), at));
+        println!("{name} planted wrong at node `{}` of {file} placed on {}: {:#?}", g.nodes[at].id, other.shown, t.failed);
+        assert!(t.lacking > 0, "its own placement lacks code: {t:?}");
+        assert!(caught(&t, &name, &places), "{t:?}");
+    }
 }

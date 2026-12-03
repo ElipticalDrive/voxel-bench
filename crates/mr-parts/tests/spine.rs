@@ -134,8 +134,8 @@ fn scattered_faces_on_the_gpu_match_reference() {
 }
 
 /// Every placement of the nodes of the spine and of the faces graph in the default kernel and a
-/// kernel on the device `gpu`, with every component that fits a node `store` or `raster` (in
-/// either kernel): each valid one
+/// kernel on the device `gpu`, with every component that fits its node of the most alternatives
+/// ([`most_varied`]; in either kernel): each valid one
 /// matches the reference; an invalid one may only lack code for its back end, carry a type with
 /// no stored form across back ends, or ask for what a back end does not run yet. Skipped,
 /// saying so, where that device cannot be opened. The placements are listed ([`gpu_placements`])
@@ -170,7 +170,8 @@ placement_chunks!(
 /// finding them cost.
 struct Placements {
     all: Vec<(&'static str, Graph)>,
-    /// Components of the storage node's type, per graph file, summed: those tried there.
+    /// Components of the type of the node of the most alternatives, per graph file, summed:
+    /// those tried there.
     candidates: usize,
     /// Graphs compiled to find which of them compile.
     compiled: usize,
@@ -180,8 +181,9 @@ struct Placements {
 
 static PLACEMENTS: OnceLock<Option<Placements>> = OnceLock::new();
 
-/// Every graph to try on the GPU: per graph file (its name), each variant of its storage node
-/// (a component of its node type) that compiles at all, each set of nodes in the `gpu` kernel.
+/// Every graph to try on the GPU: per graph file (its name), each variant of its node of the
+/// most alternatives ([`most_varied`]; a component of its node type) that compiles at all, each
+/// set of nodes in the `gpu` kernel.
 /// `None` where `gpu` cannot be opened.
 fn gpu_placements() -> Option<(Library, &'static [(&'static str, Graph)])> {
     let p = PLACEMENTS.get_or_init(find_placements).as_ref()?;
@@ -206,31 +208,25 @@ fn find_placements() -> Option<Placements> {
         let mut base = graph(name);
         base.kernels.push(("gpu".into(), vec!["gpu".into()]));
         let n = base.nodes.len();
-        let variants: Vec<Graph> = match base
-            .nodes
-            .iter()
-            .position(|n| n.id == "store" || n.id == "raster")
-        {
-            Some(at) => made
-                .of_type(slot_type(&made, &base.nodes[at].component))
-                .map(|p| {
-                    candidates += 1;
-                    let mut g = base.clone();
-                    g.nodes[at].component = p.name.to_string();
-                    g
-                })
-                .filter(|g| {
-                    let mut on_gpu = g.clone();
-                    on_gpu.nodes[at].kernel = Some("gpu".into());
+        let at = most_varied(&made, &base);
+        let variants: Vec<Graph> = made
+            .of_type(slot_type(&made, &base.nodes[at].component))
+            .map(|p| {
+                candidates += 1;
+                let mut g = base.clone();
+                g.nodes[at].component = p.name.to_string();
+                g
+            })
+            .filter(|g| {
+                let mut on_gpu = g.clone();
+                on_gpu.nodes[at].kernel = Some("gpu".into());
+                compiled += 1;
+                Program::compile(g, &lib).map(Fed::new).is_ok() || {
                     compiled += 1;
-                    Program::compile(g, &lib).map(Fed::new).is_ok() || {
-                        compiled += 1;
-                        Program::compile(&on_gpu, &lib).map(Fed::new).is_ok()
-                    }
-                })
-                .collect(),
-            None => vec![base],
-        };
+                    Program::compile(&on_gpu, &lib).map(Fed::new).is_ok()
+                }
+            })
+            .collect();
         for variant in &variants {
             for mask in 0..1u32 << n {
                 let mut g = variant.clone();
@@ -245,14 +241,25 @@ fn find_placements() -> Option<Placements> {
     Some(Placements { all, candidates, compiled, made })
 }
 
+/// The node of `g` with the most alternatives: the one whose node type has the most components
+/// in the library (the first among equals), so that each of them in its place tries the most.
+fn most_varied(made: &mr_core::meta::Made, g: &Graph) -> usize {
+    let alternatives = |i: usize| {
+        made.part(&g.nodes[i].component)
+            .and_then(|p| made.type_name(p))
+            .map_or(0, |t| made.of_type(t).count())
+    };
+    (0..g.nodes.len()).rev().max_by_key(|&i| alternatives(i)).expect("a node")
+}
+
 /// The node type of component `c`, which a node of a shipped graph is.
 fn slot_type(made: &mr_core::meta::Made, c: &str) -> &'static str {
     made.part(c).and_then(|p| made.type_name(p)).unwrap_or_else(|| panic!("`{c}` has a node type"))
 }
 
-/// The placements are found once and only components of the storage node's type are compiled
-/// in its place: at most two compiles each (default kernel, then `gpu`), fewer than trying
-/// every component of the library in each graph file.
+/// The placements are found once and only components of the type of the node of the most
+/// alternatives are compiled in its place: at most two compiles each (default kernel, then
+/// `gpu`), fewer than trying every component of the library in each graph file.
 #[test]
 fn placements_are_found_once_from_components_of_the_slots_type() {
     let _keep = mr_core::Keep::new();
@@ -340,14 +347,10 @@ fn nodes_split_across_devices_match_reference() {
     let n = spine.nodes.len();
     let (mut valid, mut refused) = (0, 0);
     let made = lib.made();
-    let store = &spine.nodes.iter().find(|n| n.id == "store").unwrap().component;
-    for c in made.of_type(slot_type(&made, store)).map(|p| p.name) {
+    let store = most_varied(&made, &spine);
+    for c in made.of_type(slot_type(&made, &spine.nodes[store].component)).map(|p| p.name) {
         let mut g = spine.clone();
-        g.nodes
-            .iter_mut()
-            .find(|n| n.id == "store")
-            .unwrap()
-            .component = c.to_string();
+        g.nodes[store].component = c.to_string();
         if Program::compile(&g, &lib).map(Fed::new).is_err() {
             continue;
         }
@@ -500,9 +503,10 @@ fn two_engines() -> Option<(Library, &'static str, &'static str, Vec<Graph>)> {
     let mut spine = graph("spine.graph");
     spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
     let mut all = vec![];
+    let store = most_varied(&lib.made(), &spine);
     for (c, _) in &lib.components {
         let mut base = spine.clone();
-        base.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+        base.nodes[store].component = c.to_string();
         if Program::compile(&base, &lib).map(Fed::new).is_err() {
             continue;
         }
@@ -656,13 +660,10 @@ fn a_kernel_on_one_device_drives_itself() {
         .iter_mut()
         .for_each(|n| n.kernel = Some("gpu".into()));
     let mut tried = 0;
+    let store = most_varied(&lib.made(), &spine);
     for (c, _) in &lib.components {
         let mut g = spine.clone();
-        g.nodes
-            .iter_mut()
-            .find(|n| n.id == "store")
-            .unwrap()
-            .component = c.to_string();
+        g.nodes[store].component = c.to_string();
         // The fused form from the first frame: no frames of the dynamic form or checks.
         let wait = Options {
             builds: Builds::Wait,

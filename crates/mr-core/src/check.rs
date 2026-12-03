@@ -680,16 +680,19 @@ pub(crate) fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
 
 /// Where a check puts the component: a kernel (`None`: the default one) and an API.
 #[derive(Clone)]
-pub(crate) struct Place {
-    pub(crate) kernel: Option<(String, String)>,
-    pub(crate) api: &'static str,
-    shown: String,
+pub struct Place {
+    /// The kernel's name and its one device (`None`: the default kernel, on the host).
+    pub kernel: Option<(String, String)>,
+    /// The API it runs in.
+    pub api: &'static str,
+    /// As a score's key shows it: `API on DEVICE`.
+    pub shown: String,
 }
 
 /// Every placement `c`'s code offers: each API it has code for, on each device that API
 /// reaches. Its open functions run where their callers do, the check's consumers at the place,
 /// so an API some open function has no code for is no placement.
-pub(crate) fn placements(lib: &Library, c: &Component) -> Vec<Place> {
+pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     let mut apis: Vec<&'static str> = vec![];
     for f in &c.functions {
         for a in &f.apis {
