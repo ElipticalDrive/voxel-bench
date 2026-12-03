@@ -342,7 +342,7 @@ impl Backend for Injecting {
         let fused = plan.inline.iter().any(|&(m, g, _)| (m, g) == (n, f));
         match self.1.mode() {
             Mode::BuildFails | Mode::FusedBuildFails if fused || self.1.mode() == Mode::BuildFails => {
-                Err(Invalid { at: plan.name(n, f), reason: "injected build failure".into() })
+                Err(Invalid::new(plan.name(n, f), "injected build failure"))
             }
             Mode::BuildPanics | Mode::FusedBuildPanics if fused || self.1.mode() == Mode::BuildPanics => {
                 panic!("injected crash in a build")

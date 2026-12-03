@@ -194,7 +194,7 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
     assert!(old.judge(&[]).is_empty(), "a component not run was judged");
     let mut unreached = good.clone();
     for s in unreached.iter_mut().filter(|s| key(s) == k) {
-        s.outcome = Err("planted: its device not reached".into());
+        s.outcome = Err(mr_core::check::Unscored { why: "planted: its device not reached".into(), unreachable: true });
     }
     assert!(failures(&old.judge(&unreached)).is_empty(), "a key hidden by a score not checked was judged gone");
 

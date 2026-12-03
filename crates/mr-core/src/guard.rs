@@ -8,9 +8,11 @@
 //! a component added to the library feeds a check another way without re-keying it: the score
 //! is judged against the record, and the change of providers said.
 //!
-//! A recorded key that a component which ran no longer gives is a failure ([`Verdict::Gone`]:
-//! record anew), unless a score of it at the key's placement was not checked (a device not
-//! reached; [`Checked`]); a component that did not run is not judged.
+//! A score its check could not make is a failure ([`Verdict::Failed`], with the error's text)
+//! unless what it needed cannot be reached on this machine ([`crate::check::Unscored`]: not
+//! checked, [`Verdict::Unchecked`]). A recorded key that a component which ran no longer gives
+//! is a failure ([`Verdict::Gone`]: record anew), unless a score of it at the key's placement
+//! was not checked ([`Checked`]); a component that did not run is not judged.
 //!
 //! The record is a directory of plain text files, one per component (`COMPONENT.txt`, its
 //! keys alone, so checks of different components are recorded apart), one line per key and
@@ -96,8 +98,12 @@ pub enum Verdict {
     Better(String),
     /// Worse in what is said: a failure.
     Worse(String),
-    /// Not checked (no graph of it compiled, a run failed): reported, not judged.
+    /// Not checked: what it needs cannot be reached on this machine (a device that cannot be
+    /// opened or lacks a capability the code declares): reported, not judged.
     Unchecked(String),
+    /// Refused (its metadata, its reference, every graph of it) or a run failed, why said: a
+    /// failure.
+    Failed(String),
     /// Recorded, and its component ran but no longer gives it: a failure until recorded anew.
     Gone,
 }
@@ -126,6 +132,7 @@ impl std::fmt::Display for Judged {
             Verdict::Better(why) => write!(f, "{}: better ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
             Verdict::Worse(why) => write!(f, "{}: worse ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
             Verdict::Unchecked(why) => write!(f, "{}: not checked: {why}", self.key),
+            Verdict::Failed(why) => write!(f, "{}: failed: {why}", self.key),
             Verdict::Gone => write!(f, "{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
         }?;
         match &self.fed {
@@ -193,7 +200,8 @@ pub fn key(s: &Score) -> String {
 }
 
 /// What a run checked: each component that ran, with the placements where a score of it was
-/// not checked (`-`: none checked anywhere), which hide what keys it would have given there;
+/// not checked for what cannot be reached here (`-`: none checked anywhere), which hide what
+/// keys it would have given there (a failed score hides nothing: it is a failure itself);
 /// and, of each placement, the devices its checked scores ran on (as a key writes them): a key
 /// recorded on another device is not one this run could have given.
 #[derive(Clone, Debug, Default)]
@@ -212,9 +220,10 @@ impl Checked {
         for s in scores {
             let unchecked = self.0.entry(s.component.clone()).or_default();
             match &s.outcome {
-                Err(_) => {
+                Err(e) if e.unreachable => {
                     unchecked.insert(s.placement.clone());
                 }
+                Err(_) => {}
                 Ok(i) => {
                     self.1.entry(s.placement.clone()).or_default().insert(i.devices.iter().map(|d| format!("; {d}")).collect());
                 }
@@ -458,7 +467,8 @@ impl Records {
                 let was = self.scores.get(&key).cloned();
                 let fed = (fed(s), self.fed.get(&key).cloned());
                 match &s.outcome {
-                    Err(e) => Judged { key, now: None, was, fed, verdict: Verdict::Unchecked(e.clone()) },
+                    Err(e) if e.unreachable => Judged { key, now: None, was, fed, verdict: Verdict::Unchecked(e.why.clone()) },
+                    Err(e) => Judged { key, now: None, was, fed, verdict: Verdict::Failed(e.why.clone()) },
                     Ok(i) => {
                         let now = recorded(i);
                         let verdict = judge(was.as_ref(), &now);
@@ -500,7 +510,7 @@ impl Records {
     }
 }
 
-/// The failures among scores judged: each worse or gone one, shown.
+/// The failures among scores judged: each worse, failed or gone one, shown.
 pub fn failures(judged: &[Judged]) -> Vec<String> {
-    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Gone)).map(ToString::to_string).collect()
+    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone)).map(ToString::to_string).collect()
 }

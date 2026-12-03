@@ -318,10 +318,7 @@ struct Gated {
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
-    Invalid {
-        at: at.to_string(),
-        reason: reason.to_string(),
-    }
+    Invalid::new(at, reason)
 }
 
 /// `graph` with every gate a node of its own on its edge: `A.x -> B.y gate gate` becomes

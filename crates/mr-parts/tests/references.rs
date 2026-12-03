@@ -130,7 +130,7 @@ fn an_untrusted_reference_scores_nothing() {
             for c in std::iter::once(name).chain(techniques.iter().copied()) {
                 let scores = check(&planted, c, &Sampling::default());
                 assert!(
-                    scores.iter().all(|s| s.outcome.as_ref().is_err_and(|e| e.contains("untrusted"))),
+                    scores.iter().all(|s| s.outcome.as_ref().is_err_and(|e| e.why.contains("untrusted"))),
                     "{c} was scored against the untrusted {name}: {:?}",
                     scores.iter().map(ToString::to_string).collect::<Vec<_>>()
                 );
@@ -139,11 +139,13 @@ fn an_untrusted_reference_scores_nothing() {
     }
 }
 
-/// Every technique with a reference of its type is scored at one placement at least (others
-/// refused only where a device cannot be opened); scores are printed, not graded, and guarded:
-/// none may be worse than the last recorded for its key (`records/node-scores/`, written
-/// only by `multirenderer scores record`); keys without a record are listed. A technique no
-/// reference covers fails; what states itself unchecked is listed.
+/// Every technique with a reference of its type is scored at one placement at least, and at
+/// every other unless what it needs cannot be reached here (a device that cannot be opened or
+/// lacks a capability the code declares: a refusal or a failed run of any other kind fails);
+/// scores are printed, not graded, and guarded: none may be worse than the last recorded for
+/// its key (`records/node-scores/`, written only by `multirenderer scores record`); keys
+/// without a record are listed. A technique no reference covers fails; what states itself
+/// unchecked is listed.
 #[test]
 fn every_technique_scores_against_its_reference() {
     let lib = mr_parts::library();
@@ -159,6 +161,8 @@ fn every_technique_scores_against_its_reference() {
     for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
         println!("guard: {j}");
     }
+    let failed: Vec<String> = scores.iter().filter(|s| s.outcome.as_ref().is_err_and(|e| !e.unreachable)).map(ToString::to_string).collect();
+    assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded:\n{}", worse.join("\n"));
     assert!(!scores.is_empty());
@@ -1092,10 +1096,9 @@ type Frames = Vec<Vec<Vec<u32>>>;
 /// what the code needs.
 fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last: &Last) -> Option<(mr_core::Program, Frames)> {
     last.store(false, Ordering::SeqCst);
-    let lacking = |e: &mr_core::Invalid| e.reason.contains("cannot be opened") || e.reason.contains("no hardware ray queries");
     let mut p = match mr_core::Program::compile_with(graph, lib, options) {
         Ok(p) => p,
-        Err(e) if e.iter().all(lacking) => {
+        Err(e) if mr_core::compile::unreachable(&e) => {
             eprintln!("SKIPPED: {said}: {e:?}");
             return None;
         }
@@ -1453,7 +1456,7 @@ fn a_planted_region_is_respected() {
             if stated {
                 assert!(s.outcome.is_ok() && s.to_string().contains(region.name), "{s}");
             } else {
-                assert!(s.outcome.as_ref().is_err_and(|e| e.contains("outside the region")), "{s}");
+                assert!(s.outcome.as_ref().is_err_and(|e| e.why.contains("outside the region")), "{s}");
             }
         }
     }
@@ -1557,7 +1560,7 @@ fn a_region_takes_its_number_from_a_knob() {
         assert_eq!(own.len(), refused.len(), "{name}");
         for s in &refused {
             println!("{name}, its values from {wide}, its knob {default}: {s}");
-            assert!(s.outcome.as_ref().is_err_and(|e| e.contains("refused")), "{s}");
+            assert!(s.outcome.as_ref().is_err_and(|e| e.why.contains("refused")), "{s}");
         }
     }
 }
@@ -1686,6 +1689,80 @@ fn a_planted_contract_breach_is_caught() {
             assert!(ideal.fraction() < 1.0 && ideal.outputs.iter().any(|o| o.kinds.iter().any(|k| k.name != mr_core::check::MISSING)), "{s}");
         }
     }
+}
+
+/// Planted: a technique whose code for an API not native does not build, its native form sound
+/// ([`mr_testing::unbuildable`]): each of its scores there is a failure of the guard, said with
+/// the compiler's words (never a score not checked), the native ones score; mended, none fails.
+/// Where that API's device cannot be opened its scores there are not checked, said so.
+#[test]
+fn a_technique_whose_code_does_not_build_fails() {
+    let lib = mr_parts::library();
+    let (name, api, broken, mended) = mr_testing::unbuildable(&lib);
+    let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
+    let empty = mr_core::guard::Records::default();
+    let there = |s: &Score| s.placement.starts_with(&format!("{api} on "));
+    let scores = check(&broken, name, &sampling);
+    let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(scores.iter().any(there) && scores.iter().filter(|s| !there(s)).all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
+    let judged = empty.judge(&scores);
+    if scores.iter().filter(|s| there(s)).all(|s| s.outcome.as_ref().is_err_and(|e| e.unreachable)) {
+        assert!(mr_core::guard::failures(&judged).is_empty());
+        return eprintln!("SKIPPED: {api} cannot be reached here");
+    }
+    assert!(scores.iter().filter(|s| there(s)).all(|s| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("this is not"))), "{:#?}", shown(&scores));
+    let failures = mr_core::guard::failures(&judged);
+    println!("{}", failures.join("\n"));
+    assert!(failures.len() == scores.iter().filter(|s| there(s)).count() && failures.iter().all(|f| f.contains(": failed: ")), "{failures:#?}");
+    let scores = check(&mended, name, &sampling);
+    assert!(scores.iter().all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
+    assert!(mr_core::guard::failures(&empty.judge(&scores)).is_empty());
+}
+
+/// Planted: an API whose one device cannot be opened, and a technique running natively given it
+/// besides its own: its scores there are not checked (not reachable here, the opener's words
+/// said), never failed; a recorded key there is not judged gone; its other scores are judged.
+#[test]
+fn a_placement_on_a_device_that_cannot_be_opened_stays_unchecked() {
+    let mut lib = mr_parts::library();
+    let made = lib.made();
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let (name, mut c) = made
+        .parts
+        .iter()
+        .filter(|p| p.meaning == Some(Meaning::Compared))
+        .find(|p| p.component.functions.iter().all(|f| f.apis.iter().any(|a| native(a))))
+        .map(|p| (p.name, p.component.clone()))
+        .expect("a technique running natively");
+    let facts = lib.apis.iter().find(|(n, _)| native(n)).expect("a native API").1.facts;
+    lib.apis.push((
+        "unopenable",
+        mr_core::ApiDecl {
+            facts: mr_core::ApiFacts { fuses: false, ..facts },
+            reaches: || vec![mr_core::Reach { device: "nowhere", host: false }],
+            open: mr_core::opener(|_| Err("planted: no such device".into())),
+            cache: mr_core::Cache::None("it opens nothing"),
+        },
+    ));
+    for f in &mut c.functions {
+        f.apis.push("unopenable");
+    }
+    lib.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+    let scores = check(&lib, name, &Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS });
+    let there = |s: &Score| s.placement == "unopenable on nowhere";
+    for s in &scores {
+        println!("{s}");
+    }
+    assert!(scores.iter().any(there), "no score on the device not opened");
+    assert!(scores.iter().filter(|s| there(s)).all(|s| s.outcome.as_ref().is_err_and(|e| e.unreachable && e.why.contains("planted: no such device"))));
+    assert!(scores.iter().filter(|s| !there(s)).all(|s| s.outcome.is_ok()));
+    let mut record = mr_core::guard::Records::default();
+    let gone = format!("{name} vs {} (unopenable on nowhere; a device of another run)", scores[0].reference);
+    record.scores.insert(gone.clone(), vec![]);
+    let judged = record.judge(&scores);
+    assert!(mr_core::guard::failures(&judged).is_empty(), "{:?}", mr_core::guard::failures(&judged));
+    assert!(judged.iter().filter(|j| j.key.contains("unopenable")).all(|j| matches!(j.verdict, mr_core::guard::Verdict::Unchecked(_))));
+    assert!(!judged.iter().any(|j| j.key == gone), "a key on the device not opened judged");
 }
 
 /// Reference `name` planted as a technique: its case `case` decided in mode `mode` (a knob set

@@ -88,7 +88,7 @@ fn by_name(from: &Port, to: &Port, bits: u32) -> u32 {
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
-    Invalid { at: at.to_string(), reason: reason.to_string() }
+    Invalid::new(at, reason)
 }
 
 /// `graph` with what each node's ports hold ([`Graph::held`](field@Graph::held)) traced from

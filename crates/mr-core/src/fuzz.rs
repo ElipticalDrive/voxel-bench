@@ -24,7 +24,10 @@
 //! - an output recorded and compared no more is a finding;
 //! - a key recorded that a component which ran no longer gives is a finding (gone: record
 //!   anew), unless a score of it at the key's placement was not checked
-//!   ([`crate::guard::Checked`]); a component not run is not judged.
+//!   ([`crate::guard::Checked`]); a component not run is not judged;
+//! - a score its check could not make is a finding (failed, with the error's text and the seeds
+//!   it failed at), unless what it needed cannot be reached on this machine
+//!   ([`crate::check::Unscored`]): then it is not checked, said and no finding.
 //!
 //! A finding is said, and appended to the findings (a file per component in a directory) with
 //! what replays it (the component, the seeds, the frames, the key) and the two scores. It stays there until removed by hand;
@@ -364,7 +367,7 @@ pub struct Ran {
     pub reported: Vec<String>,
     /// Outputs found better, whose recorded distribution was replaced.
     pub replaced: Vec<Improved>,
-    /// Scores not checked (no graph compiled, a run failed), with why.
+    /// Scores not checked (what they need cannot be reached here), with why.
     pub unchecked: Vec<String>,
 }
 
@@ -406,6 +409,8 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
     let mut ran = Ran::default();
     let mut set = Set::new();
     let mut checked = Checked::default();
+    // Per key, its check refused or failed: a finding, with the seeds it failed at.
+    let mut failed: BTreeMap<String, Finding> = BTreeMap::new();
     while limit.rounds.is_none_or(|r| (ran.rounds.len() as u64) < r) && limit.seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s) {
         hold(say);
         let i = (0..next.len()).min_by_key(|&i| (next[i], i)).expect("components");
@@ -419,10 +424,15 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
                     of.scores.push((seed, recorded(i)));
                     of.fed = fed(s);
                 }
-                Err(why) => {
-                    let line = format!("not checked: {} seed {seed}: {why}", key(s));
+                Err(e) if e.unreachable => {
+                    let line = format!("not checked: {} seed {seed}: {}", key(s), e.why);
                     say(&line);
                     ran.unchecked.push(line);
+                }
+                Err(e) => {
+                    let why = format!("failed: {}", e.why);
+                    let x = failed.entry(key(s)).or_insert_with(|| Finding { component: component.into(), seeds: BTreeSet::new(), frames: f.frames, key: key(s), why, recorded: "-".into(), now: "-".into() });
+                    x.seeds.insert(seed);
                 }
             }
         }
@@ -430,7 +440,8 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
         next[i] = seed.saturating_add(1);
         say(&format!("round {}: {component} seed {seed}: {} scores", ran.rounds.len(), scores.len()));
     }
-    let Judgement { findings: found, reported, better } = judge(&record, f.fixed, &set, &checked, f.level, f.frames);
+    let Judgement { findings: mut found, reported, better } = judge(&record, f.fixed, &set, &checked, f.level, f.frames);
+    found.extend(failed.into_values());
     let mut known: Vec<String> = findings(&f.findings)?.into_iter().map(|x| x.key).collect();
     for r in &reported {
         say(&format!("reported: {r}"));
@@ -473,7 +484,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
 /// A finding checked again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Replayed {
-    /// Still worse than recorded now: why.
+    /// Still worse than recorded now, or its check still refused or failed: why.
     Worse(String),
     /// Not found again; what the judgement reported.
     NotWorse(String),
@@ -495,6 +506,9 @@ pub fn replay(lib: &Library, record: &Distributions, fixed: &Records, found: &[F
             let mut of = Fuzzed { component: x.component.clone(), ..Fuzzed::default() };
             for &seed in &x.seeds {
                 let scores = check(lib, &x.component, &Sampling { seeds: vec![seed], frames: x.frames, ways: Sampling::WAYS });
+                if let Some(e) = scores.iter().filter(|s| key(s) == x.key).find_map(|s| s.outcome.as_ref().err().filter(|e| !e.unreachable)) {
+                    return Replayed::Worse(format!("failed: {}", e.why));
+                }
                 of.scores.extend(scores.iter().filter(|s| key(s) == x.key).filter_map(|s| Some((seed, recorded(s.outcome.as_ref().ok()?)))));
             }
             if of.scores.is_empty() {

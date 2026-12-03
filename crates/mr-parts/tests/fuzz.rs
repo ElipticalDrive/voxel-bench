@@ -420,9 +420,31 @@ fn a_component_is_tried_only_where_its_open_functions_have_code() {
     for name in mixed {
         let sampling = Sampling { seeds: vec![first_seed()], ..Sampling::default() };
         for s in check(&lib, name, &sampling) {
-            if let Err(why) = &s.outcome {
-                assert!(!why.contains("has no `"), "{name}: not checked: {why}");
+            if let Err(e) = &s.outcome {
+                assert!(!e.why.contains("has no `"), "{name}: {e}");
             }
         }
     }
+}
+
+/// Planted: a technique whose code for an API not native does not build
+/// ([`mr_testing::unbuildable`]): a fuzz run of one round has a finding of each of its keys there,
+/// failed with the compiler's words at its seed, never a score not checked; mended, none.
+/// Where that API's device cannot be opened its scores there are not checked, said so.
+#[test]
+fn a_technique_whose_code_does_not_build_is_a_finding() {
+    let lib = mr_parts::library();
+    let (name, api, broken, mended) = mr_testing::unbuildable(&lib);
+    let records = records(&lib, name);
+    let there = format!("({api} on ");
+    let ran = fuzz::run(&fuzz_of(&broken, &records, name, &dir("unbuildable")), rounds(1), &mut say).unwrap();
+    if ran.findings.is_empty() && ran.unchecked.iter().any(|u| u.contains(&there)) {
+        return eprintln!("SKIPPED: {api} cannot be reached here");
+    }
+    assert!(ran.unchecked.is_empty(), "{:?}", ran.unchecked);
+    assert!(!ran.findings.is_empty(), "the unbuildable {name} was not found");
+    let failed = |f: &fuzz::Finding| f.why.starts_with("failed: ") && f.why.contains("this is not") && f.key.contains(&there);
+    assert!(ran.findings.iter().all(|f| failed(f) && f.seeds == BTreeSet::from([first_seed()])), "{:#?}", ran.findings);
+    let ran = fuzz::run(&fuzz_of(&mended, &records, name, &dir("mended")), rounds(1), &mut say).unwrap();
+    assert!(ran.findings.is_empty() && ran.unchecked.is_empty(), "{:?} {:?}", ran.findings, ran.unchecked);
 }

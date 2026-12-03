@@ -1131,10 +1131,7 @@ pub(crate) struct Split {
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
-    Invalid {
-        at: at.to_string(),
-        reason: reason.to_string(),
-    }
+    Invalid::new(at, reason)
 }
 
 /// Splits `graph` at its asynchronous edges (see the module's documentation); a graph with

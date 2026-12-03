@@ -225,7 +225,7 @@ fn made_by_the_system(_: &crate::Knobs) -> Box<dyn DynNode> {
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
-    Invalid { at: at.to_string(), reason: reason.to_string() }
+    Invalid::new(at, reason)
 }
 
 /// `graph` (after [`crate::parts::apply`]) with each input node someone reads standing as a

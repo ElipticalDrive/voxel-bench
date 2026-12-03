@@ -738,7 +738,7 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
     let judged: Vec<mr_core::guard::Judged> = judged.iter().filter(failed).cloned().collect();
     match mr_core::guard::failures(&judged) {
         f if f.is_empty() => Ok(()),
-        f => Err(format!("{} scores worse than recorded or gone", f.len())),
+        f => Err(format!("{} scores worse than recorded, failed or gone", f.len())),
     }
 }
 

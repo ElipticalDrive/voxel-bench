@@ -9,6 +9,28 @@ pub struct Invalid {
     pub at: String,
     /// What is wrong there.
     pub reason: String,
+    /// Whether it only cannot be reached here: the device cannot be opened on this machine, or
+    /// lacks a capability the code declares (such as hardware ray queries). Any other refusal
+    /// says the graph or a node's code is wrong.
+    pub unreachable: bool,
+}
+
+impl Invalid {
+    /// A refusal saying the graph or a node's code is wrong.
+    pub fn new(at: impl ToString, reason: impl ToString) -> Invalid {
+        Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false }
+    }
+
+    /// A refusal saying only that what is at `at` cannot be reached here ([`Invalid::unreachable`]).
+    pub fn unreachable(at: impl ToString, reason: impl ToString) -> Invalid {
+        Invalid { unreachable: true, ..Invalid::new(at, reason) }
+    }
+}
+
+/// Whether a graph refused with `errors` was refused only for what cannot be reached here: at
+/// least one error, and every one [`Invalid::unreachable`].
+pub fn unreachable(errors: &[Invalid]) -> bool {
+    !errors.is_empty() && errors.iter().all(|e| e.unreachable)
 }
 
 impl std::fmt::Display for Invalid {
@@ -61,10 +83,7 @@ pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
 
 /// An [`Invalid`] of its two texts.
 pub(super) fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
-    Invalid {
-        at: at.to_string(),
-        reason: reason.to_string(),
-    }
+    Invalid::new(at, reason)
 }
 
 impl Program {

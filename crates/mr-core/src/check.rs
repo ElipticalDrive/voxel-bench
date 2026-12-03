@@ -105,9 +105,37 @@ pub struct Score {
     /// What the component keeps (case, mode) that no reference of its type decides: flagged,
     /// neither scored nor failed.
     pub uncovered: Vec<(&'static str, &'static str)>,
-    /// Its ideal-ness, or why it could not be checked there (no graph of it compiles, or a
-    /// run failed).
-    pub outcome: Result<Ideal, String>,
+    /// Its ideal-ness, or why none was made there ([`Unscored`]).
+    pub outcome: Result<Ideal, Unscored>,
+}
+
+/// Why a check made no score: what cannot be reached here (not checked), or a refusal or a
+/// failed run (a failure), with the error's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unscored {
+    /// The error's text.
+    pub why: String,
+    /// Whether every graph tried was refused only for what cannot be reached on this machine (a
+    /// device that cannot be opened, or lacks a capability the code declares;
+    /// [`crate::Invalid::unreachable`]): not checked, never a failure. Any other refusal, of the
+    /// component, its reference or every graph of it, and any failed run, is a failure.
+    pub unreachable: bool,
+}
+
+impl Unscored {
+    /// A refusal or a failed run: a failure.
+    pub fn failed(why: impl Into<String>) -> Unscored {
+        Unscored { why: why.into(), unreachable: false }
+    }
+}
+
+impl std::fmt::Display for Unscored {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.unreachable {
+            true => write!(f, "not reachable here: {}", self.why),
+            false => write!(f, "failed: {}", self.why),
+        }
+    }
 }
 
 /// How near a component came to its reference.
@@ -321,7 +349,7 @@ impl std::fmt::Display for Score {
                     write!(f, "; fed by {}", i.fed.join(", "))
                 }
             }
-            Err(e) => write!(f, "not checked: {e}"),
+            Err(e) => write!(f, "{e}"),
         }
     }
 }
@@ -1114,7 +1142,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], outcome: Err(e) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -1251,7 +1279,7 @@ fn new_answer(answers: &[&[u32]], k: usize, words: usize) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Ideal, String> {
+fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Ideal, Unscored> {
     let options = Options { fuse: false, ..Options::default() };
     let mut kept = Ideal::default();
     // The way of feeding found for the first seed is kept for the others.
@@ -1266,10 +1294,10 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         let setup = &Setup { ranks, ..*setup };
         // Kept once the ranks run were enough for every frame.
         let mut ideal = kept.clone();
-        let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup)?;
+        let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup).map_err(Unscored::failed)?;
         let whole = candidates.len();
         if open {
-            candidates.extend(graphs(lib, name, c, reference, r, place, seed, sampling.ways, false, modes, setup)?);
+            candidates.extend(graphs(lib, name, c, reference, r, place, seed, sampling.ways, false, modes, setup).map_err(Unscored::failed)?);
         }
         let mut refusals = vec![];
         let mut program = None;
@@ -1297,16 +1325,27 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                     program = Some(p);
                     break;
                 }
-                Err(e) => refusals.push(e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")),
+                Err(e) => refusals.push((crate::compile::unreachable(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
             }
         }
+        // Not reachable here where some graph was refused for that alone (it may be the way
+        // that runs where it is reached), said by those; else a failure, said by every
+        // refusal (each once: which way was meant to run is not known).
         let Some(mut p) = program else {
-            return Err(refusals.first().cloned().unwrap_or_else(|| "no graph to try".into()));
+            let unreachable = refusals.iter().any(|(u, _)| *u);
+            let mut said: Vec<&str> = vec![];
+            for (_, why) in refusals.iter().filter(|(u, _)| *u == unreachable) {
+                if !said.contains(&why.as_str()) {
+                    said.push(why);
+                }
+            }
+            let why = if said.is_empty() { "no graph to try".to_string() } else { said.join(" | ") };
+            return Err(Unscored { why, unreachable });
         };
         for frame in 0..sampling.frames {
             let outputs = p
                 .frame_stored()
-                .map_err(|f| format!("seed {seed}, frame {frame}: a run failed: {f}"))?;
+                .map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}: a run failed: {f}")))?;
             // The reference's answers of output `out`, by rank.
             let answers = |out: &str| -> Vec<&[u32]> {
                 let of = |k| outputs.iter().find(|(n, ..)| *n == ref_output(out, k)).map(|(_, w, _)| &w[..]);
@@ -1319,7 +1358,7 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                 match (1..ranks).find(|&k| !news(k)) {
                     Some(k) => allowed = k,
                     None if ranks > rank.most => {
-                        return Err(format!("its reference gives answers that are new at every rank up to {} of its knob `{}`, the most it declares", rank.most, rank.knob));
+                        return Err(Unscored::failed(format!("its reference gives answers that are new at every rank up to {} of its knob `{}`, the most it declares", rank.most, rank.knob)));
                     }
                     None => {
                         ranks = (2 * ranks).min(rank.most + 1);

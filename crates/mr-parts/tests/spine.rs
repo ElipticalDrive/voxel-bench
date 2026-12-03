@@ -214,8 +214,9 @@ struct Placements {
 static PLACEMENTS: OnceLock<Option<Placements>> = OnceLock::new();
 
 /// Every graph to try on the GPU: per graph file (its name), each variant of its node of the
-/// most alternatives ([`most_varied`]; a component of its node type) that compiles at all, each
-/// set of nodes in the `gpu` kernel.
+/// most alternatives ([`most_varied`]; a component of its node type) that compiles at all (one
+/// refused in both kernels for more than what cannot be reached here fails), each set of nodes
+/// in the `gpu` kernel.
 /// `None` where `gpu` cannot be opened.
 fn gpu_placements() -> Option<(Library, &'static [(&'static str, Graph)])> {
     let p = PLACEMENTS.get_or_init(find_placements).as_ref()?;
@@ -235,7 +236,7 @@ fn find_placements() -> Option<Placements> {
     let made_before = lib.components_made();
     let made = lib.made();
     let (mut candidates, mut compiled) = (0, 0);
-    let mut all = vec![];
+    let (mut all, mut wrong) = (vec![], vec![]);
     for name in ["spine.graph", "faces.graph"] {
         let mut base = graph(name);
         base.kernels.push(("gpu".into(), vec!["gpu".into()]));
@@ -253,10 +254,14 @@ fn find_placements() -> Option<Placements> {
                 let mut on_gpu = g.clone();
                 on_gpu.nodes[at].kernel = Some("gpu".into());
                 compiled += 1;
-                Program::compile(g, &lib).map(Fed::new).is_ok() || {
-                    compiled += 1;
-                    Program::compile(&on_gpu, &lib).map(Fed::new).is_ok()
+                let Err(host) = Program::compile(g, &lib).map(Fed::new) else { return true };
+                compiled += 1;
+                let Err(gpu) = Program::compile(&on_gpu, &lib).map(Fed::new) else { return true };
+                // Refused in both kernels: left out where one cannot be reached here, else wrong.
+                if !unopened(&host) && !unopened(&gpu) {
+                    wrong.push(format!("{name} with {}: {host:?}; in the gpu kernel: {gpu:?}", g.nodes[at].component));
                 }
+                false
             })
             .collect();
         for variant in &variants {
@@ -269,6 +274,7 @@ fn find_placements() -> Option<Placements> {
             }
         }
     }
+    assert!(wrong.is_empty(), "variants refused in both kernels for more than a device not reached:\n{}", wrong.join("\n"));
     let made = lib.components_made() - made_before;
     Some(Placements { all, candidates, compiled, made })
 }

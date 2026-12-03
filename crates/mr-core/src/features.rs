@@ -72,7 +72,7 @@ pub fn named<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
-    Invalid { at: at.to_string(), reason: reason.to_string() }
+    Invalid::new(at, reason)
 }
 
 type PortAt = (usize, usize);

@@ -782,7 +782,7 @@ impl Session {
                 // Not compiled (or crashed while compiling): the old program stays.
                 Some(f) if run.unmade() => {
                     let invalid = run.status.as_ref().map_or(vec![], |s| s.invalid.clone());
-                    self.reasons = if invalid.is_empty() { vec![Invalid { at: f.at.clone(), reason: f.reason.clone() }] } else { invalid };
+                    self.reasons = if invalid.is_empty() { vec![Invalid::new(&f.at, &f.reason)] } else { invalid };
                     say.extend(self.reasons.iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not compile: {r}"))));
                     self.leaving.leave(run);
                     if let Some(run) = &self.current {

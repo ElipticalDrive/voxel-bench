@@ -201,6 +201,19 @@ fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
         .map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
 }
 
+/// [`compiled`], or why it cannot be reached here (`Err(None)`, said): a device that cannot be
+/// opened or lacks a capability the code declares.
+fn reached(g: &Graph, lib: &Library, said: &str) -> Result<Program, Option<String>> {
+    match Program::compile_with(g, lib, Options { builds: Builds::Wait, ..Options::default() }) {
+        Ok(p) => Ok(p),
+        Err(e) if mr_core::compile::unreachable(&e) => {
+            eprintln!("SKIPPED {said}: {e:?}");
+            Err(None)
+        }
+        Err(e) => Err(Some(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
+    }
+}
+
 fn refused(g: &Graph, lib: &Library) -> String {
     compiled(g, lib).err().expect("refused")
 }
@@ -487,13 +500,10 @@ fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
                 "{nodes}{made}node j = joins\n{edges}edge e.out -> j.x\nedge e.sparkle -> j.y\n\
                  output o = j.out shine={shine} gleam={gleam}\n"
             );
-            let mut p = match compiled(&parse(&text), &lib) {
+            let mut p = match reached(&parse(&text), &lib, &at) {
                 Ok(p) => p,
-                Err(e) if e.contains("cannot be opened") => {
-                    eprintln!("SKIPPED {at}: {e}");
-                    continue;
-                }
-                Err(e) => panic!("{at}: {e}"),
+                Err(None) => continue,
+                Err(Some(e)) => panic!("{at}: {e}"),
             };
             let sources = seen.recorded();
             let both = shine + gleam == 2;
@@ -804,13 +814,10 @@ type Rendered = (Vec<u32>, Vec<String>, Program);
 fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
     let g = spine(name, lighting);
     let seen = Arc::<Seen>::default();
-    let program = match compiled(&g, &library(&seen)) {
+    let program = match reached(&g, &library(&seen), name) {
         Ok(p) => p,
-        Err(e) if e.contains("cannot be opened") => {
-            eprintln!("SKIPPED {name}: {e}");
-            return None;
-        }
-        Err(e) => panic!("{name}: {e}"),
+        Err(None) => return None,
+        Err(Some(e)) => panic!("{name}: {e}"),
     };
     let sources = seen.recorded();
     let reference = parse(&graph_text("reference.graph"));
@@ -856,13 +863,10 @@ fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
     let seen = Arc::<Seen>::default();
     for name in ["spine.graph", "spine-gpu.graph"] {
         let text = graph_text(name);
-        let mut program = match compiled(&parse(&format!("{text}output plain = shade.colour lighting=0\n")), &library(&seen)) {
+        let mut program = match reached(&parse(&format!("{text}output plain = shade.colour lighting=0\n")), &library(&seen), name) {
             Ok(p) => p,
-            Err(e) if e.contains("cannot be opened") => {
-                eprintln!("SKIPPED {name}: {e}");
-                continue;
-            }
-            Err(e) => panic!("{name}: {e}"),
+            Err(None) => continue,
+            Err(Some(e)) => panic!("{name}: {e}"),
         };
         mr_parts::set_size(&mut program, SIZE).unwrap();
         let mut fed = Fed::new(program);

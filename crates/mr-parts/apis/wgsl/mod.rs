@@ -116,10 +116,7 @@ const API: &str = "wgsl";
 const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n";
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
-    Invalid {
-        at: at.to_string(),
-        reason: reason.to_string(),
-    }
+    Invalid::new(at, reason)
 }
 
 /// The WGSL type of a port's stored element (placement checked it has one).
@@ -208,6 +205,10 @@ impl Backend for Wgsl {
                 }
             })
             .collect();
+        // A capability the code declares and this device lacks: not reachable here.
+        if !boxes.is_empty() && !self.0.ray_query {
+            return Err(Invalid::unreachable(plan.name(n, f), "this device offers no hardware ray queries"));
+        }
         let pipeline = if raster.is_some() {
             self.0.render_pipeline(&src, &bindings)
         } else {

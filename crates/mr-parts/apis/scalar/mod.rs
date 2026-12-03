@@ -846,7 +846,7 @@ impl Backend for Scalar {
         buildable(plan, p, g, false, None)
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        let fail = |reason: String| Invalid { at: plan.name(n, f), reason };
+        let fail = |reason: String| Invalid::new(plan.name(n, f), reason);
         let (text, binds) = source(plan, n, f).map_err(fail)?;
         let (entry, origin) =
             build_and_load(&text, plan.for_machine, &described(plan, n, f), &plan.caches).map_err(fail)?;

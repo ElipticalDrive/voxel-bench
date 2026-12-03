@@ -634,12 +634,12 @@ fn a_reference_giving_no_rank_or_answers_without_end_is_refused() {
         let why = format!("{said}{why}");
         assert_eq!(mr_core::meta::refused(&lib), vec![why.clone()]);
         let s = scores(&lib, "pick_free_first");
-        assert!(s.len() == 1 && s[0].outcome.as_ref().err() == Some(&why), "{s:?}");
+        assert!(s.len() == 1 && s[0].outcome.as_ref().err().map(|e| &e.why) == Some(&why), "{s:?}");
     }
     let lib = with(pick_ref_endless);
     let s = scores(&lib, "pick_free_first");
     let why = "its reference gives answers that are new at every rank up to 16 of its knob `rank`, the most it declares";
-    assert!(s.len() == 2 && s.iter().all(|s| s.outcome.as_ref().err().is_some_and(|e| e == why)), "{s:?}");
+    assert!(s.len() == 2 && s.iter().all(|s| s.outcome.as_ref().err().is_some_and(|e| e.why == why && !e.unreachable)), "{s:?}");
     // Where no case is free no rank is asked for.
     assert!(scores(&lib, "pick_last").iter().all(|s| fraction(s) == 1.0));
 }
@@ -684,7 +684,7 @@ fn a_scatter_tie_is_the_api_fact_where_the_component_is_placed() {
     assert_eq!(made.cases, vec![("tie", "first")]);
     assert!(made.free.is_empty());
     assert_eq!((fraction(plain), fraction(made)), (1.0, 1.0));
-    if gpu.iter().any(|s| s.outcome.as_ref().is_err_and(|e| e.contains("open"))) {
+    if gpu.iter().any(|s| s.outcome.as_ref().is_err_and(|e| e.unreachable)) {
         println!("no GPU opened: the GPU half is skipped");
         return;
     }
@@ -739,7 +739,7 @@ fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
     // The check refuses them too, saying why, and scores nothing.
     for name in ["total_sideways", "no_type"] {
         let s = check(&lib, name, &SAMPLING);
-        assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e.starts_with(&format!("component `{name}`"))), "{name}: {s:?}");
+        assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e.why.starts_with(&format!("component `{name}`"))), "{name}: {s:?}");
     }
 }
 
@@ -767,7 +767,7 @@ fn a_source_is_checked_by_what_its_type_declares() {
         assert_eq!(mr_core::meta::refused(lib), vec![why.to_string()]);
         assert!(found(lib).is_empty());
         let s = check(lib, "source", &SAMPLING);
-        assert!(s.len() == 1 && s[0].outcome.as_ref().err() == Some(&format!("component `source`: {why}")), "{s:?}");
+        assert!(s.len() == 1 && s[0].outcome.as_ref().err().map(|e| &e.why) == Some(&format!("component `source`: {why}")), "{s:?}");
     };
     // Found by the declared edge types alone, whatever the kind its measure tells.
     let lib = with("planted_values", values_checked_by::<Vec<u32>, Near>);
@@ -779,7 +779,7 @@ fn a_source_is_checked_by_what_its_type_declares() {
     let lib = with("planted_values", || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]));
     assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
     let s = check(&lib, "source", &SAMPLING);
-    assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e == "no reference of its type"), "{s:?}");
+    assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e.why == "no reference of its type"), "{s:?}");
     // Declared, and no reference of the library; declared, and not taking the source's outputs.
     let (list, text, near) = (std::any::type_name::<Vec<u32>>(), std::any::type_name::<String>(), std::any::type_name::<Near>());
     refusal(

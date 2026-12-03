@@ -69,7 +69,7 @@ fn a_library_of_copies_is_checked_like_the_library() {
         .0;
     let sampling = check::Sampling { seeds: vec![1], frames: 2, ways: check::Sampling::WAYS };
     // Per placement the elements equal and their total, or why it was not scored.
-    type Scored = Vec<(String, Result<(usize, usize), String>)>;
+    type Scored = Vec<(String, Result<(usize, usize), check::Unscored>)>;
     let scored = |lib: &mr_core::Library, name: &str| -> Scored {
         let scores = check::check(lib, name, &sampling);
         scores.into_iter().map(|s| (s.placement, s.outcome.map(|i| (i.equal, i.total)))).collect()

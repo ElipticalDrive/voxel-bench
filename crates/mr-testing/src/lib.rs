@@ -89,7 +89,7 @@ pub fn sized(g: &Graph, s: [u32; 2]) -> Vec<InputValue> {
 /// Whether every reason a graph failed to compile is a device that cannot be opened here: the
 /// graph is not wrong, the machine lacks what it asks.
 pub fn unopened(e: &[Invalid]) -> bool {
-    e.iter().all(|e| e.reason.contains("cannot be opened"))
+    mr_core::compile::unreachable(e)
 }
 
 /// `g` compiled with `lib` and `options`; `None` where its devices cannot be opened here.
@@ -182,4 +182,32 @@ pub fn hits8(words: &[u32], count: usize) -> Vec<[u32; 8]> {
     let stride = words.len() / count.max(1);
     let hit = |h: &[u32]| std::array::from_fn(|k| if k < 7 { h[k] } else { h[stride - 1] });
     words.chunks(stride).map(hit).collect()
+}
+
+/// Planted: the library's first technique (compared with a reference) with code for an API that
+/// is not native and placements in a native one too, that code made not to build (its native
+/// form sound): its name, that API, the library planted and the library with it mended.
+pub fn unbuildable(lib: &Library) -> (&'static str, &'static str, Library, Library) {
+    let made = lib.made();
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let (name, c, api) = made
+        .parts
+        .iter()
+        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared))
+        .find_map(|p| {
+            let api = p.component.code.iter().map(|(a, _)| *a).find(|a| !native(a))?;
+            let places = mr_core::check::placements(lib, &p.component);
+            (places.iter().any(|q| native(q.api)) && places.iter().any(|q| q.api == api)).then(|| (p.name, p.component.clone(), api))
+        })
+        .expect("a technique with code for an API not native and a native form");
+    let mut broken = c.clone();
+    for (a, code) in broken.code.iter_mut().filter(|(a, _)| *a == api) {
+        *code = Box::leak(format!("{code}\nthis is not {a} code;\n").into_boxed_str());
+    }
+    let with = |c: mr_core::Component| {
+        let mut l = lib.clone();
+        l.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+        l
+    };
+    (name, api, with(broken), with(c))
 }

@@ -557,6 +557,10 @@ such as a coprocessor.
 - A score is guarded against getting worse than the last one recorded, with no fixed floors.
   Some techniques and knobs lower quality in exchange for something else; that is a trade and
   is tolerated (owner, 2026-11-30).
+  - A check that makes no score where the component has code (a refusal, a failed run) is a
+    failure, said with the error. Only what cannot be reached on this machine (a device that
+    cannot be opened, or lacks a capability the code declares) leaves it not checked; the
+    error says which kind it is where it arises.
 - Over random inputs a score is a distribution, not one number: of the inputs fuzzed, how
   often each score occurred. It is recorded and shown for every technique, since it says more
   than a single score; where one number is needed, it is taken from the distribution by
