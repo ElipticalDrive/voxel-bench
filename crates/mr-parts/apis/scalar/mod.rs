@@ -25,7 +25,10 @@
 //! compile it into its caller):
 //! - a component: per function it names, `fn NAME(node, INDEX, ARGS, WRITES) -> E`, one rule
 //!   per fact it states:
-//!   - its node's Rust object first, `&Node`, or `&mut Node` if it writes state;
+//!   - where its code chooses by what its inputs offer, its choices first: a value of the
+//!     `mr_core::Choices` type of them (in the order of `mr_core::offers_chosen`), so its code is
+//!     built once per combination;
+//!   - its node's Rust object next, `&Node`, or `&mut Node` if it writes state;
 //!   - INDEX by its domain: over a grid `px: [u32; 2], extent: [u32; 2]` (its index, column and
 //!     row, and the grid's width and height); over items `i: u32, count: u32, area: [u32; 2]`
 //!     (the item's index, the number of items and the width and height of the grid it scatters
@@ -102,6 +105,21 @@ fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
     let code = node.decl.code("scalar").map(chosen).transpose()?;
     let code = code.as_deref().map(str::trim);
     item(code, name).ok_or(format!("`{}` states no scalar element function", plan.name(n, f)))
+}
+
+/// The choices of node `n`'s code by what its inputs offer, as the first argument of its element
+/// functions (a value of a `mr_core::Choices` type, the first choice outermost, and a comma);
+/// empty where it chooses by nothing.
+fn choices(plan: &Plan, n: usize) -> String {
+    let node = &plan.nodes[n];
+    let on = mr_core::offers_chosen(&node.decl.inputs, &node.knobs);
+    if on.is_empty() {
+        return String::new();
+    }
+    let ty = on.iter().rev().fold("::mr_core::No".to_string(), |inner, &on| {
+        format!("::mr_core::{}<{inner}>", if on { "On" } else { "Off" })
+    });
+    format!("<{ty} as ::mr_core::Choices>::VALUE, ")
 }
 
 /// Edge type function `name` (`at` or `collect`) of the type in `slot`.
@@ -285,13 +303,15 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 self.locals += 1;
                 let call = element(self.plan, n, f)?;
                 let args: String = args.iter().map(|a| format!(", {a}")).collect();
-                writeln!(self.pre, "    let a{k} = {call}(&*{node}{args});").unwrap();
+                let chosen = choices(self.plan, n);
+                writeln!(self.pre, "    let a{k} = {call}({chosen}&*{node}{args});").unwrap();
                 return Ok(format!("a{k}"));
             }
             let args = self.args(n, f, body)?;
             let k = self.locals;
             self.locals += 1;
             let call = element(self.plan, n, f)?;
+            let call = format!("{call}({}", choices(self.plan, n));
             let (index, args) = ("px, extent", args.iter().map(|a| format!(", {a}")).collect::<String>());
             // The value's type pinned by its slot's `at`: a generic element function (one
             // over the parts its type holds) is then called as the type held there.
@@ -300,8 +320,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 _ => None,
             });
             match slot.and_then(|s| port_fn(self.plan, s, "at").ok()) {
-                Some(at) => writeln!(body, "        let a{k} = typed({at}, {call}(&*{node}, {index}{args}));").unwrap(),
-                None => writeln!(body, "        let a{k} = {call}(&*{node}, {index}{args});").unwrap(),
+                Some(at) => writeln!(body, "        let a{k} = typed({at}, {call}&*{node}, {index}{args}));").unwrap(),
+                None => writeln!(body, "        let a{k} = {call}&*{node}, {index}{args});").unwrap(),
             }
             Ok(format!("a{k}"))
         }
@@ -405,6 +425,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     let call = element(plan, n, f)?;
     let index = (!index.is_empty()).then(|| index.to_string());
     let args = [me].into_iter().chain(index).chain(args).collect::<Vec<_>>().join(", ");
+    let args = format!("{}{args}", choices(plan, n));
     let keep = match returned {
         Some(k) => format!("o{k}.push(value);"),
         None => "let () = value;".into(),

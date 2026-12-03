@@ -9,7 +9,11 @@ use crate::edges::{
     ray_query::{self, Hit, Orient, RayQuery, Rules},
     voxel_volume::{self, VoxelVolume},
 };
-use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
+use mr_core::{
+    Access, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, No, Off, Out, Pick, Ray, Read,
+    Write, is_on,
+};
+use std::marker::PhantomData;
 
 /// Where a ray enters the box `[lo, hi)` within `[0, tmax]`: `(t_in, t_out, axis entered)`, the
 /// axis `None` when it starts inside (each axis `[lo, hi)`: from `hi` a ray going down enters
@@ -39,14 +43,18 @@ fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, 
 const SHIFT: u32 = 2;
 const CUBE: i32 = 1 << SHIFT;
 
-/// The walk over volume `V`; `SKIP`: the code asking `empty`, `CURSOR`: the code keeping a
-/// cursor (each chosen when its node is made).
-pub struct Walk<V, const SKIP: bool, const CURSOR: bool>(V);
+/// The optional functions of its volume its code chooses by, in the order of its choices
+/// ([`Choices`]): choice [`EMPTY`] the code asking `empty`, [`CURSOR`] the code keeping a cursor.
+const CHOICES: [&str; 2] = ["empty", "cursor"];
+const EMPTY: u32 = 0;
+const CURSOR: u32 = 1;
 
-impl<V: VoxelVolume, const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O>
-    for Walk<V, SKIP, CURSOR>
-{
+/// The walk over volume `V`, its code chosen by `C` (when its node is made).
+pub struct Walk<V, C>(V, PhantomData<C>);
+
+impl<V: VoxelVolume, C: Choices, O: Orient> RayQuery<O> for Walk<V, C> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+        let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
         let (lo, hi) = self.0.bounds();
         if (0..3).any(|a| hi[a] <= lo[a]) {
             return None;
@@ -90,11 +98,11 @@ impl<V: VoxelVolume, const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O
         let mut asked = [i32::MIN; 3];
         let mut at = Cursor::default();
         for _ in 0..limit {
-            if SKIP && cell.map(|v| v >> SHIFT) != asked {
+            if skip && cell.map(|v| v >> SHIFT) != asked {
                 asked = cell.map(|v| v >> SHIFT);
                 let clo = asked.map(|v| v << SHIFT);
                 let chi = clo.map(|v| v + CUBE);
-                if if CURSOR { self.0.empty_at(clo, chi, &mut at) } else { self.0.empty(clo, chi) } {
+                if if cursor { self.0.empty_at(clo, chi, &mut at) } else { self.0.empty(clo, chi) } {
                     // Per axis the face crossed on leaving the cube or the bounds; the first
                     // crossed (the lowest axis on a tie, as each step chooses) ends the jump.
                     let stop = [0, 1, 2].map(|a| if step[a] > 0 { (clo[a] + CUBE).min(hi[a]) } else { clo[a].max(lo[a]) });
@@ -120,7 +128,7 @@ impl<V: VoxelVolume, const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O
                     continue;
                 }
             }
-            let material = if CURSOR { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
+            let material = if cursor { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
             if material != 0 {
                 return Some(Hit::new(t, cell, material, || normal.map(f32::from)));
             }
@@ -285,63 +293,41 @@ $end
 ";
 
 /// The node; its field: whether its query's hits hold the orientation.
-pub struct Node<const SKIP: bool, const CURSOR: bool>(bool);
+pub struct Node<C>(bool, PhantomData<C>);
 
 /// Its query, for scalar code built together (the volume compiled in where the build gives it
-/// as its provider's own value) and its node's own `call` alike: the walk over the volume.
+/// as its provider's own value, the choices its volume's offers make given first) and its
+/// node's own `call` alike: the walk over the volume.
 #[inline]
-fn walk<V, const SKIP: bool, const CURSOR: bool>(
-    _: &Node<SKIP, CURSOR>,
-    volume: V,
-) -> Walk<V, SKIP, CURSOR> {
-    Walk(volume)
+pub fn cast<C: Choices, V: VoxelVolume>(_: C, _: &Node<C>, volume: V) -> Walk<V, C> {
+    Walk(volume, PhantomData)
 }
 
-/// The same, one function per choice of its code (the build names the node's type).
-macro_rules! cast {
-    ($module:ident, $skip:literal, $cursor:literal) => {
-        pub mod $module {
-            use super::*;
+/// Its scalar code: its element function.
+const SCALAR: &str = concat!(module_path!(), "::{cast}");
 
-            #[inline]
-            pub fn cast<V: VoxelVolume>(
-                node: &Node<$skip, $cursor>,
-                volume: V,
-            ) -> Walk<V, $skip, $cursor> {
-                walk(node, volume)
-            }
-        }
-    };
-}
-cast!(plain, false, false);
-cast!(cursor, false, true);
-cast!(skipping, true, false);
-cast!(skipping_cursor, true, true);
-
-/// Its scalar code: the element function of the choice its volume's offers make.
-const SCALAR: &str = concat!(
-    "$if volume.empty\n$if volume.cursor\n",
-    module_path!(),
-    "::skipping_cursor::{cast}\n$else\n",
-    module_path!(),
-    "::skipping::{cast}\n$end\n$else\n$if volume.cursor\n",
-    module_path!(),
-    "::cursor::{cast}\n$else\n",
-    module_path!(),
-    "::plain::{cast}\n$end\n$end\n"
-);
-
-impl<const SKIP: bool, const CURSOR: bool> DynNode for Node<SKIP, CURSOR> {
+impl<C: Choices> DynNode for Node<C> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.0, walk(self, volume.clone()));
+        ray_query::put(io, 0, self.0, cast(C::VALUE, self, volume.clone()));
+    }
+}
+
+/// Makes its node with the choices it is given; its field: whether its query's hits hold the
+/// orientation.
+struct Make(bool);
+
+impl Pick for Make {
+    type Out = Box<dyn DynNode>;
+    fn make<C: Choices>(self) -> Box<dyn DynNode> {
+        Box::new(Node::<C>(self.0, PhantomData))
     }
 }
 
 pub fn component() -> Component {
     Component {
         doc: "Steps cell by cell through the volume's bounds to the first non-empty cell.",
-        inputs: vec![voxel_volume::port("volume").chooses("empty").chooses("cursor")],
+        inputs: vec![CHOICES.iter().fold(voxel_volume::port("volume"), |p, c| p.chooses(c))],
         outputs: vec![ray_query::port("query")],
         knobs: vec![],
         functions: vec![FnDecl {
@@ -353,13 +339,8 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: mr_core::node_maker(|k| {
-            let o = k.output_holds(0, ray_query::ORIENTATION);
-            match (k.offered(0, "empty"), k.offered(0, "cursor")) {
-                (false, false) => Box::new(Node::<false, false>(o)),
-                (false, true) => Box::new(Node::<false, true>(o)),
-                (true, false) => Box::new(Node::<true, false>(o)),
-                (true, true) => Box::new(Node::<true, true>(o)),
-            }
+            let made = Make(k.output_holds(0, ray_query::ORIENTATION));
+            mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
         }),
         code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
         meta: &[("is", "technique")],
@@ -386,13 +367,33 @@ mod tests {
         let ray = Ray { origin, dir };
         let want = nearest_cell_in::<Orientation>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells });
-        let plain = Walk::<_, false, false>(volume.clone());
+        let plain = Walk::<_, Off<Off<No>>>(volume.clone(), PhantomData);
         let got: Option<Hit<Orientation>> = plain.cast(&ray, 1000.0);
-        let skipping: Option<Hit<Orientation>> = Walk::<_, true, false>(volume).cast(&ray, 1000.0);
+        let skipping = Walk::<_, mr_core::On<Off<No>>>(volume, PhantomData);
+        let skipping: Option<Hit<Orientation>> = skipping.cast(&ray, 1000.0);
         let bits = |h: Option<Hit<Orientation>>| h.map(|h| (h.t.to_bits(), h.cell, h.orientation.0.map(f32::to_bits)));
         assert_eq!(bits(got), bits(want), "{ray:?}");
         assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
         got
+    }
+
+    /// Each combination of what its volume offers makes a node of a type of its own, the walk
+    /// built once per combination with each choice a constant in it.
+    #[test]
+    fn each_combination_of_offers_is_a_node_type_of_its_own() {
+        let new = component().new;
+        let mut types: Vec<_> = (0..1usize << CHOICES.len())
+            .map(|bits| {
+                let on = CHOICES.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1);
+                let offered = on.map(|(_, &c)| (0, c)).collect();
+                let knobs = mr_core::Knobs { offered, ..Default::default() };
+                let node = new(&knobs);
+                (*node).as_any().type_id()
+            })
+            .collect();
+        types.sort();
+        types.dedup();
+        assert_eq!(types.len(), 1 << CHOICES.len());
     }
 
     /// A ray starting on the bounds' upper face z = 2: it is outside (each axis [lo, hi)), so
