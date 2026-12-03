@@ -247,9 +247,12 @@ fn bandwidth_paces_the_bytes() {
     println!("{edge} at {mb} MB/s: (frame time, bytes) {times:?}");
 }
 
-/// The values that arrived on asynchronous edges, all together.
-fn arrived(p: &Program) -> u64 {
-    p.arrived().iter().map(|a| a.1).sum()
+/// The values that arrived at the reader of the asynchronous edge `e`, reported under the
+/// source it was drawn from whatever stands on it; no other node is reported.
+fn arrived(p: &Program, e: &mr_core::graph::EdgeSpec) -> u64 {
+    let all = p.arrived();
+    assert!(all.iter().all(|(n, _)| *n == e.from.node), "{}: arrivals reported as {all:?}", shown(e));
+    all.iter().map(|a| a.1).sum()
 }
 
 #[test]
@@ -277,10 +280,9 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     assert_eq!(report.gates.len(), 1, "{report}");
     // The gates run from the first frame on, which takes what waited before: a value in it was
     // waited for. Only the gates may have taken a value (from the edge's source), none the frame.
-    let source = &g.edges[k].from.node;
     let first = shot(&mut p);
     assert!(
-        same(&[first], std::slice::from_ref(&empty)) && p.arrived().iter().all(|(n, _)| n == source),
+        same(&[first], std::slice::from_ref(&empty)) && arrived(&p, &g.edges[k]) == 0,
         "{edge}: the frame waited for the gate: {:?}",
         p.arrived()
     );
@@ -298,7 +300,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
             Ok(o) => mr_parts::images(&o, Some(SCREEN)).into_iter().map(|(_, i)| i).collect(),
             Err(f) => panic!("{f}"),
         };
-        let at_frame: u64 = p.arrived().iter().filter(|(n, _)| n != source).map(|a| a.1).sum();
+        let at_frame = arrived(&p, &g.edges[k]);
         let most = (at_frame as usize).min(set);
         shows = (shows..=most)
             .find(|&m| same(std::slice::from_ref(&shown), std::slice::from_ref(if m == 0 { &empty } else { &plain[m - 1] })))
@@ -336,7 +338,7 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
             Some(Ok(())) => {
                 assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
                 let start = Instant::now();
-                while arrived(&p) == 0 {
+                while arrived(&p, &g.edges[k]) == 0 {
                     assert!(start.elapsed() < Duration::from_secs(60), "{edge}: nothing arrives");
                     shot(&mut p);
                 }
@@ -697,7 +699,7 @@ fn every_edge_at_loss_runs_or_fails_contained() {
     let k = g.edges.iter().position(|e| e.asynchronous).expect("an asynchronous edge");
     let mut p = compile(&gated(&g, k, lossy()), &lib).unwrap().unwrap();
     let start = Instant::now();
-    while arrived(&p) < 2 {
+    while arrived(&p, &g.edges[k]) < 2 {
         assert!(start.elapsed() < Duration::from_secs(60), "values stopped arriving");
         if let Err(f) = frame(&mut p, SCREEN) {
             println!("spine-async's world edge at loss 0.3 failed, contained: {f}");
@@ -1204,5 +1206,33 @@ fn every_value_through_a_gated_asynchronous_edge_arrives_once_in_order() {
                 }
             }
         }
+    }
+}
+
+/// Arrivals and replaced values are reported by the edge as drawn, whatever the system stood on
+/// it: under its source node alone, the arrivals being the values its reader took (an input
+/// node's and the other kinds of source).
+#[test]
+fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
+    let _serial = serial();
+    let mut p = set_through_a_gate("2");
+    (1..=10).for_each(|v| set(&mut p, v));
+    let mut got = vec![];
+    arrive(&mut p, &mut got, |got| got.len() >= 2);
+    for _ in 0..5 {
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+    }
+    assert_eq!(got, [9, 10]);
+    let k = |n: u64| vec![("k".to_string(), n)];
+    assert_eq!((p.arrived(), p.replaced()), (k(2), k(8)));
+    for (kind, _, text) in SOURCES {
+        let mut p = gated_source(text, "2", 3);
+        let (mut got, start) = (vec![], Instant::now());
+        while got.len() < 5 {
+            assert!(start.elapsed() < Duration::from_secs(30), "{kind}: arrived {got:?}");
+            got.extend(at_f(&mut p));
+        }
+        assert_eq!(p.arrived(), [("src".to_string(), got.len() as u64)], "{kind}");
+        assert!(p.replaced().iter().all(|(n, _)| n == "src"), "{kind}: {:?}", p.replaced());
     }
 }

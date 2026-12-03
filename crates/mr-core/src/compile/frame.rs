@@ -73,12 +73,12 @@ impl Program {
 
     /// Per source node in the frame read by a producer, or input node alone on its side of an
     /// asynchronous edge, the most values a part reading it never took because a newer value
-    /// (the frame's, the caller's) replaced them as they waited.
+    /// (the frame's, the caller's) replaced them as they waited. Reported by the edge as drawn:
+    /// under its source node, whatever gates stand on it.
     pub fn replaced(&self) -> Vec<(String, u64)> {
         let mut all = self.gives.as_ref().map_or(vec![], |(g, _)| g.replaced());
         all.extend(self.producers.iter().flat_map(|p| p.replaced()));
-        all.sort();
-        all
+        per_source(all, u64::max)
     }
 
     /// Tells every producer this program reads that it runs; a producer that failed
@@ -105,12 +105,13 @@ impl Program {
     }
 
     /// Per source node of an asynchronous edge, how many of its values have arrived in frames
-    /// so far (each in one frame; a frame in which none arrived holds the empty value).
+    /// so far (each in one frame; a frame in which none arrived holds the empty value). Reported
+    /// by the edge as drawn: under its source node, the values its reader took, whatever gates
+    /// stand on it (their part taking a value is no arrival).
     pub fn arrived(&self) -> Vec<(String, u64)> {
         let mut all: Vec<(String, u64)> = self.producers.iter().flat_map(|p| p.arrived()).collect();
         all.extend(self.gives.iter().flat_map(|(g, _)| g.arrived()));
-        all.sort();
-        all
+        per_source(all, u64::min)
     }
 
     /// Runs one frame: every function of the schedule.
@@ -272,4 +273,19 @@ impl Program {
         }
         self.mark_extents(n, f);
     }
+}
+
+/// Counts per source node as drawn, those of one node given by several producers (a gated
+/// edge's source and its gates) joined by `join`, sorted; nodes at zero left out.
+fn per_source(all: Vec<(String, u64)>, join: impl Fn(u64, u64) -> u64) -> Vec<(String, u64)> {
+    let mut per: Vec<(String, u64)> = vec![];
+    for (n, k) in all {
+        match per.iter_mut().find(|(m, _)| *m == n) {
+            Some((_, j)) => *j = join(*j, k),
+            None => per.push((n, k)),
+        }
+    }
+    per.retain(|&(_, k)| k > 0);
+    per.sort();
+    per
 }

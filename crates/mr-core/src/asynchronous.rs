@@ -212,6 +212,12 @@ struct Queue {
     /// An observed edge's values for the frame's caller: they never hold the producer, the
     /// newest replacing the oldest where as many as may wait are waiting.
     observed: bool,
+    /// The node its values are reported under: the source of the edge as drawn (a gate's
+    /// values: its edge's source, [`Graph::gated`]).
+    shown: String,
+    /// Read by a part made only of gates: what that part took has not yet arrived at the
+    /// edge's reader, so is reported as no arrival.
+    to_gates: bool,
 }
 
 impl Queue {
@@ -259,21 +265,24 @@ impl Shared {
         }
     }
 
-    /// Per source node, the values every part reading it took so far.
+    /// Per source node as drawn, the values every part reading it took so far (a part made
+    /// only of gates is not the edge's reader: its gates hand the values on).
     fn arrived(&self) -> Vec<(String, u64)> {
-        self.per_node(|q| q.taken, u64::min)
+        self.per_node(|q| (!q.to_gates).then_some(q.taken), u64::min)
     }
 
-    /// Per source node with any queue, `of` each queue joined over the parts reading it by
-    /// `join`; nodes at zero left out.
-    fn per_node(&self, of: impl Fn(&Queue) -> u64, join: impl Fn(u64, u64) -> u64) -> Vec<(String, u64)> {
+    /// Per source node as drawn ([`Queue::shown`]) with any queue `of` counts, `of` each such
+    /// queue joined over the parts reading it by `join` (nodes at zero too: the program joins
+    /// them over its producers, [`Program::arrived`]).
+    fn per_node(&self, of: impl Fn(&Queue) -> Option<u64>, join: impl Fn(u64, u64) -> u64) -> Vec<(String, u64)> {
         let line = self.lock();
         let mut per: HashMap<&str, u64> = HashMap::new();
-        for ((node, _), queue) in &line.queues {
-            let k = per.entry(node).or_insert(of(queue));
-            *k = join(*k, of(queue));
+        for queue in line.queues.values() {
+            let Some(n) = of(queue) else { continue };
+            let k = per.entry(&queue.shown).or_insert(n);
+            *k = join(*k, n);
         }
-        per.into_iter().filter(|&(_, k)| k > 0).map(|(n, k)| (n.to_string(), k)).collect()
+        per.into_iter().map(|(n, k)| (n.to_string(), k)).collect()
     }
 }
 
@@ -337,7 +346,7 @@ impl Gives {
 
     /// Per source node, the most values any producer reading it lost, replaced untaken.
     pub(crate) fn replaced(&self) -> Vec<(String, u64)> {
-        self.shared.per_node(|q| q.replaced, u64::max)
+        self.shared.per_node(|q| Some(q.replaced), u64::max)
     }
 }
 
@@ -641,7 +650,7 @@ impl Producer {
 
     /// Per source node, the most values any part reading it lost, replaced untaken.
     pub(crate) fn replaced(&self) -> Vec<(String, u64)> {
-        self.shared.per_node(|q| q.replaced, u64::max)
+        self.shared.per_node(|q| Some(q.replaced), u64::max)
     }
 
     /// Sets a field of one of its input nodes ([`Program::set_input_field`]) from its next
@@ -1273,6 +1282,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         .map(|n| reader(root(&mut parent, n)))
         .collect();
     let in_part = |e: &End| at(e).and_then(|n| part_of[n]);
+    // A producer part made only of gates (the part of an asynchronous gated edge's gates).
+    let gates_only = |k: usize| (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k)).all(|n| gates.iter().any(|g| g.node == graph.nodes[n].id));
     let mut frame = Graph {
         kernels: graph.kernels.clone(),
         outputs: graph.outputs.clone(),
@@ -1358,6 +1369,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     in_cycle,
                     started: false,
                     observed: false,
+                    shown: graph.gated.iter().find(|(g, _)| *g == node).map_or(node.clone(), |(_, t)| t.source.node.clone()),
+                    to_gates: r.is_some_and(gates_only),
                 };
                 queues.push((shared.clone(), (node.clone(), r), queue));
                 let (into, arrivals) = match r {
@@ -1436,6 +1449,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             in_cycle: false,
             started: false,
             observed: true,
+            shown: node.clone(),
+            to_gates: false,
         };
         queues.push((parts[k].shared.clone(), (node.clone(), None), queue));
         frame.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], kernel: None, api: None, on: vec![] });
