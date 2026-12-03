@@ -58,6 +58,8 @@ fn ways(library: &Described, v: &Output) -> Vec<Look> {
 
 #[test]
 fn every_value_of_the_shipped_graphs_is_shown() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let library = Described::new(&lib);
     // Each stored type that a port carries: empty, and on a grid of 0 x 0.

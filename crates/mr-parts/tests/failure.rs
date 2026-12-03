@@ -111,6 +111,8 @@ fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
 
 #[test]
 fn a_crash_in_any_node_leaves_the_program_running() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     for name in GRAPH_NAMES {
         let g = graph(name);
@@ -579,6 +581,8 @@ fn misputting() -> Component {
 /// code, whoever reads it and whether it is read at all; called alone, the call is refused.
 #[test]
 fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let (mut put, mut built) = (0, 0);
     let names = |name: &str, node: &mr_core::graph::NodeSpec, f: &mr_core::Failure| {
@@ -641,6 +645,8 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
 /// checks asked, none is made. Each API of the library wrapped in turn, in each graph.
 #[test]
 fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     BAKES.store(true, Ordering::SeqCst);
     let mut shown = 0;

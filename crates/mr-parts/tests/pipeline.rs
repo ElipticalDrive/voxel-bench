@@ -50,6 +50,8 @@ fn checked(g: &Graph, lib: &Library, on: bool) -> Result<Checked, String> {
 
 #[test]
 fn every_graph_with_the_same_ends_is_checked() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     for n in &reference().nodes {
         let meaning = lib.component(&n.component).and_then(|c| mr_core::meta::meaning(&lib, &c));

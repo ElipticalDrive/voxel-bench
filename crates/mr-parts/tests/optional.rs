@@ -613,6 +613,8 @@ fn images(lib: &Library, g: &Graph, options: Options) -> (mr_core::Program, Vec<
 /// walk's code asks `empty` only where offered.
 #[test]
 fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let lib = library();
     let (_, reference) = images(&lib, &graph("spine-reference.graph"), Options::default());

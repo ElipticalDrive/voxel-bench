@@ -109,6 +109,8 @@ fn scattered_faces_match_reference() {
 /// (skipped where `gpu` cannot be opened).
 #[test]
 fn scattered_faces_on_the_gpu_match_reference() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     for name in ["faces-gpu.graph", "faces-hardware.graph"] {
         let g = graph(name);
         if let Err(e) = Program::compile(&g, &mr_parts::library()).map(Fed::new) {
@@ -217,6 +219,8 @@ fn gpu_placements() -> Option<(Library, Vec<(&'static str, Graph)>)> {
 }
 
 fn every_placement_matches_reference(chunk: usize) {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let Some((lib, all)) = gpu_placements() else { return };
     let (mut valid, mut lacking) = (0, 0);
     for (name, g) in all.iter().skip(chunk).step_by(PLACEMENT_CHUNKS) {
@@ -251,6 +255,8 @@ fn every_placement_matches_reference(chunk: usize) {
 /// compiles them).
 #[test]
 fn at_least_two_placements_of_each_graph_are_valid() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let Some((lib, all)) = gpu_placements() else { return };
     for name in ["spine.graph", "faces.graph"] {
         let valid = all.iter().filter(|(n, g)| *n == name && Program::compile(g, &lib).map(Fed::new).is_ok()).count();
@@ -517,6 +523,8 @@ fn across_engines(g: &Graph) -> bool {
 }
 
 fn every_placement_over_two_engines_holding_words_matches_reference(chunk: usize) {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let Some((lib, _, _, all)) = two_engines() else { return };
     let (mut valid, mut across) = (0, 0);
     for g in all.iter().skip(chunk).step_by(CHUNKS) {
@@ -549,6 +557,8 @@ fn every_placement_over_two_engines_holding_words_matches_reference(chunk: usize
 /// chunks run each placement, this only compiles them).
 #[test]
 fn some_placement_over_two_engines_has_the_store_and_the_rays_apart() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let Some((lib, _, _, all)) = two_engines() else { return };
     let across = all.iter().filter(|g| Program::compile(g, &lib).map(Fed::new).is_ok() && across_engines(g)).count();
     assert!(across >= 1);
@@ -614,6 +624,8 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
 /// its own); the images match the reference. Skipped where `gpu` cannot be opened.
 #[test]
 fn a_kernel_on_one_device_drives_itself() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         assert!(
@@ -702,6 +714,8 @@ fn knobs_change_live() {
 /// inside the shading call instead of being stored and read.
 #[test]
 fn fusion_off_and_on_agree() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut all_gpu = graph("spine.graph");
     all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));

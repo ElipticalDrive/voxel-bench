@@ -523,6 +523,8 @@ fn any_graph_is_laid_out() {
 
 #[test]
 fn reasons_land_on_the_nodes_and_edges_at_fault() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let library = Described::new(&mr_parts::library());
     let lib = mr_parts::library();
     let mut seen = 0;

@@ -17,11 +17,14 @@ use mr_core::{DynNode, Io};
 /// as when it ends.
 pub fn within(limit: Duration, free: fn(), test: fn()) {
     let (ended, end) = mpsc::channel::<()>();
-    let thread = std::thread::spawn(move || {
+    // Named as the test's thread, so what is said of it names the test.
+    let name = std::thread::current().name().unwrap_or("").to_string();
+    let thread = std::thread::Builder::new().name(name).spawn(move || {
         // Dropped once the test ended, however it did.
         let _ended = ended;
         test();
     });
+    let thread = thread.expect("a thread for the test");
     let late = end.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout);
     free();
     assert!(!late, "the test still waits after {limit:?}");

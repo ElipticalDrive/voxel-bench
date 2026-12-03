@@ -1781,6 +1781,8 @@ fn arrive_reading(text: &str, how: &str, per: u32) {
 
 #[test]
 fn open_functions_reading_a_stored_value_carry_it_across() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     // The producer's run k: `c` gives [k], `b` counts 100 k; the open functions of `a` read
     // both, so what arrives gives k + 100 k: the stored value crossed beside the nodes' words.
     let nodes = "node b = base\nnode c = count\nnode a = reads\nnode t = take\noutput t = t.out\nedge b.f -> a.b\n";
@@ -2059,6 +2061,8 @@ fn arrived_once_in_order(got: &[u32], shift: u32, what: &str) -> (u32, u32) {
 
 #[test]
 fn open_functions_crossing_call_late_and_arrived_ones_as_their_sender_held_them() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let nodes = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n";
     let five = |v: &[u32]| v.len() == 5;
     // Calling a late one: the frame's k-th value is k + 100 (k - 1), the first calling the
@@ -2151,6 +2155,8 @@ fn open_functions_crossing_call_the_empty_value_of_a_late_one_not_its_first_stat
 /// those cross or the late ones they call too.
 #[test]
 fn open_functions_crossing_call_late_ones_over_late_ones_as_their_sender_held_them() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     // Frame k: `h` (k) calls `g` late (k - 1), which calls `b` late (100 (k - 2)).
     let nodes = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
                  edge b.f -> g.b late\nedge g.f -> h.b late\n";
@@ -2291,6 +2297,8 @@ fn adding() -> Library {
 fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again() {
     let _serial = serial();
     within(Duration::from_secs(60), let_all, || {
+        // Its many programs find the devices open (a keep counts on the thread taking it).
+        let _keep = mr_core::Keep::new();
         const ADD: u32 = 2_000_000_000;
         let nodes = "node b = added\nnode t = take\noutput o = t.out\n";
         let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";

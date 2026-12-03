@@ -11,6 +11,7 @@ clippy over the workspace, every warning a failure. `test`: the workspace's test
 `test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests. `release`:
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
 `rust-toolchain.toml`). `all`: everything."""
+import collections
 import concurrent.futures
 import os
 import pathlib
@@ -47,9 +48,10 @@ def took():
     return f"{s:.0f} s"
 
 
-def cargo(args, log):
+def cargo(args, log, env=None):
     with open(log, "w") as f:
-        s = subprocess.run(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+        s = subprocess.run(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
+                           env={**os.environ, **(env or {})}).returncode
     return s, log.read_text(errors="replace")
 
 
@@ -59,6 +61,21 @@ def cargo(args, log):
 # them `spine` and 54 s `asynchronous`.
 JOBS = max(2, min(6, (os.cpu_count() or 4) // 4))
 LONGEST = ("spine", "asynchronous")
+
+
+# A test opening a device anew more often than this (none of its programs or `mr_core::Keep`s
+# holding it between its programs, each opening ~0.2 s when alone) is a problem: it should
+# hold a keep. The core writes each opening where `MR_OPENS` says, with the opening thread's
+# name (the test's) and id; counted per thread.
+OPENS = 8
+
+
+def opened(path, binary):
+    """The lines of `test result` failures for the tests of `path`'s openings over `OPENS`."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    counts = collections.Counter(tuple(l.split("\t")[:2]) for l in lines)
+    return "".join(f"devices opened anew: {binary}: {t or '(unnamed thread)'}: {n} times (hold a mr_core::Keep)\n"
+                   for (t, _), n in sorted(counts.items()) if n > OPENS)
 
 
 # `builds` empties and counts the shared cache of compiled builds (`target/verify/mr-builds`)
@@ -83,12 +100,17 @@ def run_tests(files):
     jobs.sort(key=lambda j: j[0])
     def one(job):
         name = re.sub(r"[^\w]+", "-", " ".join(job[1])).strip("-")
-        s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log")
+        opens = logs / f"opens-{name}.txt"
+        opens.unlink(missing_ok=True)
+        s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log",
+                     {"MR_OPENS": str(opens)})
         if s != 0 and not re.search(r"test result: FAILED", t):
             # The binary died (a signal, a build error; perhaps at exit, its tests passed): count it
             # as one failure. Cargo says the signal.
             sig = ", ".join(sorted(set(re.findall(r"signal: \d+(?:, SIG\w+)?", t))))
             t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({' '.join(job[1])} died{f': {sig}' if sig else ''})\n"
+        if many := opened(opens, job[1][-1]):
+            s, t = s or 1, t + many
         return s, t
 
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
@@ -111,6 +133,8 @@ def tests(name, s, t):
     print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
     for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n)", t, re.M | re.S):
         print(" FAIL", m[1]); print("  " + "\n  ".join(m[2].splitlines()[:8]))
+    for m in re.finditer(r"^devices opened anew: (.*)$", t, re.M):
+        print(" OPENS", m[1])
     for m in re.finditer(r"^test result: FAILED\. 0 passed; 1 failed; 0 ignored \((.*) died(?:: (.*))?\)$", t, re.M):
         print(" DIED", m[1], *([f"({m[2]})"] if m[2] else []))
     if s != 0 and p + f == 0:

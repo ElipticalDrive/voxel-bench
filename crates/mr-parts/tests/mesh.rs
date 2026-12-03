@@ -133,6 +133,8 @@ fn the_graphs_own_triangle_shows() {
 /// all. CPU and GPU.
 #[test]
 fn a_mesh_in_front_behind_or_inside_resolves_by_nearest_hit() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let cases = [("in front", around([3.3, 14.6, 2.8], 1.1)), ("behind", around([23.4, 9.1, 24.2], 3.1)), ("inside", around([16.2, 9.3, 15.8], 2.1))];
     for gpu in [false, true] {
         for (what, mesh) in &cases {
@@ -235,6 +237,8 @@ fn met((o, d, tmax): &([f64; 3], [f64; 3], f64), tri: &[u32; 10]) -> Option<(f64
 /// one t twice, the device is not.
 #[test]
 fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_distance() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let text = |gpu: bool, seed: u32| {
         let on = if gpu { " in gpu" } else { "" };
         let mut t = if gpu { "kernel gpu = gpu\n" } else { "" }.to_string() + "input view : View w=64 h=64\n";

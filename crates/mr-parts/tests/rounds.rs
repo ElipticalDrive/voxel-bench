@@ -751,6 +751,8 @@ fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
 
 #[test]
 fn every_edge_of_the_rounds_graphs_observed() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let texts = [
         "node s = seed\nnode t = tree\nedge s.root -> t.in\nedge s.size -> t.size\nedge t.next -> t.in iterated\noutput seen = t.seen\noutput mark = t.mark\n",
         "node s = seed\nnode x = step\nedge s.out -> x.in\nedge s.more -> x.more\nedge x.a -> x.in iterated\nedge x.b -> x.more iterated\noutput xseen = x.seen\n",
