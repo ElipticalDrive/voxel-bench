@@ -1,6 +1,6 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
 //! go and their features, options, isolation and the check, all by the commands of a script.
-use mr_testing::{camera, edge_between, graph, graph_text, rays, shown};
+use mr_testing::{unfed, edge_between, graph, graph_text, rays, shown};
 use std::{
     env, fs,
     path::PathBuf,
@@ -25,7 +25,7 @@ use mr_parts::image::Image;
 fn spine_ids() -> (String, String, String, String) {
     let g = graph("spine.graph");
     let prim = rays(&g);
-    let wire = edge_between(&g, &camera(&g).id, &prim.id);
+    let wire = edge_between(&g, &unfed(&g).id, &prim.id);
     let hits = edge_between(&g, &prim.id, &shown(&g).id);
     (prim.id.clone(), format!("{} {}", wire.from, wire.to), hits.from.to_string(), g.outputs[0].1.to_string())
 }

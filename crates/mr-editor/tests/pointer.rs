@@ -318,7 +318,7 @@ fn walk_id() -> String {
 }
 
 fn cam_id() -> String {
-    spine(mr_testing::camera).id
+    spine(mr_testing::unfed).id
 }
 
 fn store_id() -> String {

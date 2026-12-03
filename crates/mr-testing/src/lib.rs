@@ -141,8 +141,8 @@ pub fn walk(g: &Graph) -> &mr_core::graph::NodeSpec {
         .expect("a walk feeding the rays")
 }
 
-/// The camera of a spine-shaped graph: the rays' feeder that nothing feeds.
-pub fn camera(g: &Graph) -> &mr_core::graph::NodeSpec {
+/// The unfed feeder (the camera) of a spine-shaped graph: the rays' feeder that nothing feeds.
+pub fn unfed(g: &Graph) -> &mr_core::graph::NodeSpec {
     feeders(g, &rays(g).id)
         .into_iter()
         .find(|n| feeders(g, &n.id).is_empty())

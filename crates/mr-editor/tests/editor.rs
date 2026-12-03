@@ -4,7 +4,7 @@
 //! canvas's layout, where reasons land, knobs typed on a node; graphs built from nothing by the
 //! gestures' commands, pickers, components changed, copying, wires dragged by the pointer;
 //! panes moved, by commands and by the pointer; what is kept, drafts, the table of keys.
-use mr_testing::{camera, edge_between, graph, rays, shown};
+use mr_testing::{unfed, edge_between, graph, rays, shown};
 use std::{
     fs,
     path::PathBuf,
@@ -591,7 +591,7 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
 fn spine_ids() -> (String, String, String, String) {
     let g = graph("spine.graph");
     let prim = rays(&g);
-    let wire = edge_between(&g, &camera(&g).id, &prim.id);
+    let wire = edge_between(&g, &unfed(&g).id, &prim.id);
     let hits = edge_between(&g, &prim.id, &shown(&g).id);
     (prim.id.clone(), prim.component.clone(), format!("{} {}", wire.from, wire.to), hits.from.to_string())
 }
