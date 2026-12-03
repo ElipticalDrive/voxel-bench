@@ -1236,6 +1236,10 @@ impl Io<'_> {
     pub fn put<T: Any + Send + Sync>(&mut self, i: usize, value: T) {
         self.outputs[i] = Some(Box::new(value));
     }
+    /// The value output `i` holds so far in this call, if one was stored.
+    pub fn output(&self, i: usize) -> Option<&Value> {
+        self.outputs[i].as_ref()
+    }
     /// Stores output `i` from a value as the system holds it (of the output's carried type).
     pub fn put_value(&mut self, i: usize, value: Value) {
         self.outputs[i] = Some(value);
