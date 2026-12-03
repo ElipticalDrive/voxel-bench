@@ -731,6 +731,10 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
         println!("flagged: {}: no reference of its type decides {}", mr_core::guard::key(s), u.join(", "));
     }
     if record {
+        let refused = mr_core::guard::unrecordable(&judged);
+        if !refused.is_empty() {
+            return Err(format!("nothing recorded: {} scores worse than recorded or failed:\n{}", refused.len(), refused.join("\n")));
+        }
         records.take(&judged);
         for j in judged.iter().filter(|j| j.verdict == mr_core::guard::Verdict::Gone) {
             println!("dropped (recorded anew): {}", j.key);

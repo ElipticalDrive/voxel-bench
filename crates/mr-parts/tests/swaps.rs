@@ -94,22 +94,47 @@ type Frame = Vec<(String, Vec<u32>, mr_core::Stored)>;
 
 /// Where node `node` of `g` ran (`API on DEVICE`, as a score's key shows it) and [`FRAMES`]
 /// frames of every output of `g`, or why it did not compile or run.
-fn frames(g: &Graph, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), Vec<String>> {
-    let p = Program::compile_with(g, lib, Options { fuse: false, ..Options::default() }).map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+fn frames(g: &Graph, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), Vec<Why>> {
+    let p = Program::compile_with(g, lib, Options { fuse: false, ..Options::default() }).map_err(|e| e.iter().map(|e| Why { unreachable: e.unreachable, text: e.to_string() }).collect::<Vec<_>>())?;
     let place = p.placement().into_iter().find(|(id, _)| id == node).map_or("nowhere".into(), |(_, on)| on.join(", "));
     let mut p = Fed::new(p);
-    mr_parts::set_size(&mut p, SIZE).map_err(|e| vec![e])?;
-    Ok((place, (0..FRAMES).map(|_| p.frame_stored().map_err(|f| vec![f.to_string()])).collect::<Result<_, _>>()?))
+    mr_parts::set_size(&mut p, SIZE).map_err(|e| vec![Why::failed(e)])?;
+    Ok((place, (0..FRAMES).map(|_| p.frame_stored().map_err(|f| vec![Why::failed(f.to_string())])).collect::<Result<_, _>>()?))
+}
+
+/// Why a swap did not compile or run: the text, and whether it is only what cannot be reached
+/// here ([`mr_core::Invalid::unreachable`]).
+#[derive(Debug)]
+struct Why {
+    unreachable: bool,
+    text: String,
+}
+
+impl Why {
+    fn failed(text: impl Into<String>) -> Why {
+        Why { unreachable: false, text: text.into() }
+    }
+}
+
+/// The texts of `e`, joined.
+fn said(e: &[Why]) -> String {
+    e.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join("; ")
 }
 
 /// Why a swap may not compile in its place: it lacks code for its back end, carries a type with
-/// no stored form across back ends, or asks for what a back end does not run yet; or the
-/// device cannot be opened here.
-fn lacking(e: &str) -> bool {
-    (e.contains("and has no `") && e.ends_with("` code"))
-        || e.contains("has no stored form to cross")
-        || e.contains("no code to rebuild that state here")
-        || e.contains("cannot be opened")
+/// no stored form across back ends, or asks for what a back end does not run yet; or what it
+/// needs cannot be reached here (by the refusal's flag, not its words).
+fn lacking(e: &Why) -> bool {
+    let t = &e.text;
+    e.unreachable || (t.contains("and has no `") && t.ends_with("` code")) || t.contains("has no stored form to cross") || t.contains("no code to rebuild that state here")
+}
+
+/// A refusal is classed unreachable by its flag alone: one so flagged in any words is lacking,
+/// one saying "cannot be opened" without the flag is not.
+#[test]
+fn a_refusal_is_unreachable_by_its_flag_not_its_words() {
+    assert!(lacking(&Why { unreachable: true, text: "planted: anything at all".into() }));
+    assert!(!lacking(&Why::failed("planted: the device cannot be opened")));
 }
 
 /// Whether every node score recorded of `name` against `reference` at placement `place`
@@ -178,11 +203,11 @@ fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str,
     let id = &g.nodes[at].id;
     let (place, ours) = match frames(&swapped(g, at, was, (q.name, &q.component), None), lib, id) {
         Ok(f) => f,
-        Err(e) if e.iter().all(|e| lacking(e)) => {
+        Err(e) if e.iter().all(lacking) => {
             t.lacking += 1;
             return;
         }
-        Err(e) => return t.failed.push(format!("{file}: node `{id}` as `{}` placed {:?} {:?}: {}", q.name, g.nodes[at].kernel, g.nodes[at].api, e.join("; "))),
+        Err(e) => return t.failed.push(format!("{file}: node `{id}` as `{}` placed {:?} {:?}: {}", q.name, g.nodes[at].kernel, g.nodes[at].api, said(&e))),
     };
     if seen.contains(&place) {
         return;
@@ -200,16 +225,16 @@ fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str,
     let knobs: Vec<(String, f64)> = own.chain(policy.setting.iter().map(|(k, v)| (k.to_string(), *v))).collect();
     // The reference where the technique ran, else where the compiler puts it.
     let theirs = match frames(&swapped(g, at, was, (policy.reference, r), Some(knobs.clone())), lib, id) {
-        Err(e) if e.iter().all(|e| lacking(e)) => frames(&swapped(&unplaced(g, at), at, was, (policy.reference, r), Some(knobs)), lib, id),
+        Err(e) if e.iter().all(lacking) => frames(&swapped(&unplaced(g, at), at, was, (policy.reference, r), Some(knobs)), lib, id),
         f => f,
     };
     let theirs = match theirs {
         Ok((_, f)) => f,
-        Err(e) if e.iter().all(|e| lacking(e)) => {
+        Err(e) if e.iter().all(lacking) => {
             t.lacking += 1;
             return;
         }
-        Err(e) => return t.failed.push(format!("{what}: its reference `{}` in its place: {}", policy.reference, e.join("; "))),
+        Err(e) => return t.failed.push(format!("{what}: its reference `{}` in its place: {}", policy.reference, said(&e))),
     };
     let must = policy.free.is_empty() && policy.rank.is_none() && exact(records, q.name, policy.reference, &place);
     let mut shown = vec![];

@@ -532,6 +532,13 @@ impl Records {
     }
 }
 
+/// What among scores judged forbids recording them: each worse or failed one, shown (a record
+/// written then would keep a failure unseen, or drop the keys a failed check hides; a gone key
+/// is what recording anew is for).
+pub fn unrecordable(judged: &[Judged]) -> Vec<String> {
+    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_))).map(ToString::to_string).collect()
+}
+
 /// The failures among scores judged: each worse, failed or gone one, shown.
 pub fn failures(judged: &[Judged]) -> Vec<String> {
     judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone)).map(ToString::to_string).collect()

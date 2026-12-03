@@ -302,3 +302,27 @@ fn a_recorded_component_giving_no_score_fails() {
         assert!(failed[0].starts_with(&silent) && failed[0].contains("gone: a_planted_component"), "{}", failed[0]);
     }
 }
+
+/// Scores are not recorded while one is worse than recorded or failed: those are named
+/// ([`mr_core::guard::unrecordable`]); new, equal, better, gone and unchecked ones forbid
+/// nothing.
+#[test]
+fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
+    let lib = mr_parts::library();
+    let (name, function) = plantable(&lib);
+    let good = check(&lib, name, &sampling());
+    let mut records = Records::default();
+    let judged = records.judge(&good);
+    assert!(mr_core::guard::unrecordable(&judged).is_empty());
+    records.take(&judged);
+    let mut unreached = good.clone();
+    unreached[0].outcome = Err(mr_core::check::Unscored { why: "planted: its device not reached".into(), unreachable: true });
+    assert!(mr_core::guard::unrecordable(&records.judge(&unreached)).is_empty());
+    let mut failed = good.clone();
+    failed[0].outcome = Err(mr_core::check::Unscored::failed("planted: a refusal"));
+    let refused = mr_core::guard::unrecordable(&records.judge(&failed));
+    assert!(refused.len() == 1 && refused[0].starts_with(&key(&failed[0])) && refused[0].contains("planted: a refusal"), "{refused:?}");
+    let worse = records.judge(&check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
+    let refused = mr_core::guard::unrecordable(&worse);
+    assert!(!refused.is_empty() && refused.len() == worse.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).count(), "{refused:?}");
+}
