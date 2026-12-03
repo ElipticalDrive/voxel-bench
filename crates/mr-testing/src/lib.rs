@@ -188,12 +188,17 @@ pub fn hits8(words: &[u32], count: usize) -> Vec<[u32; 8]> {
 /// is not native and placements in a native one too, that code made not to build (its native
 /// form sound): its name, that API, the library planted and the library with it mended.
 pub fn unbuildable(lib: &Library) -> (&'static str, &'static str, Library, Library) {
+    unbuildable_where(lib, |_| true)
+}
+
+/// [`unbuildable`] of the first such technique `fits` takes.
+pub fn unbuildable_where(lib: &Library, fits: impl Fn(&mr_core::Component) -> bool) -> (&'static str, &'static str, Library, Library) {
     let made = lib.made();
     let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
     let (name, c, api) = made
         .parts
         .iter()
-        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared))
+        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && fits(&p.component))
         .find_map(|p| {
             let api = p.component.code.iter().map(|(a, _)| *a).find(|a| !native(a))?;
             let places = mr_core::check::placements(lib, &p.component);
@@ -223,4 +228,18 @@ pub fn unplaceable(lib: &Library) -> (&'static str, Library) {
     let mut l = lib.clone();
     l.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
     (name, l)
+}
+
+/// Planted: an API `unopenable` with the facts and device slots of the library's first native
+/// API, whose device cannot be opened (`planted: no such device`): a node running in it alone,
+/// left to the compiler, is refused for what cannot be reached here.
+pub fn unopenable(lib: &Library) -> (&'static str, mr_core::ApiDecl) {
+    let native = &lib.apis.iter().find(|(_, d)| d.facts.native).expect("a native API").1;
+    let decl = mr_core::ApiDecl {
+        facts: mr_core::ApiFacts { fuses: false, ..native.facts },
+        reaches: native.reaches,
+        open: mr_core::opener(|_| Err("planted: no such device".into())),
+        cache: mr_core::Cache::None("it opens nothing"),
+    };
+    ("unopenable", decl)
 }

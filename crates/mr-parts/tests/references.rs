@@ -1756,6 +1756,57 @@ fn a_component_naming_an_api_wrongly_is_refused() {
     }
 }
 
+/// Planted: a technique whose code for an API not native does not build
+/// ([`mr_testing::unbuildable_where`]: one with a first input of a type it does not give), its
+/// first input fed besides by a planted provider running only in an API whose device cannot be
+/// opened ([`mr_testing::unopenable`]; a copy of a provider of that type). At the unbuilt API
+/// the check fails with the compiler's words, the unreachable way set aside, not hiding the
+/// fault; mended, it scores; mended and fed only by the planted provider, it is not checked.
+#[test]
+fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
+    let lib = mr_parts::library();
+    let fits = |c: &Component| c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.ty == i.ty));
+    let (name, api, broken, mended) = mr_testing::unbuildable_where(&lib, fits);
+    let ty = lib.component(name).unwrap().inputs[0].ty;
+    let made = lib.made();
+    let gives = |c: &Component| c.outputs.iter().any(|o| o.ty == ty);
+    let provider = [Meaning::Generator, Meaning::Reference, Meaning::Compared]
+        .iter()
+        .find_map(|m| made.parts.iter().find(|p| p.meaning == Some(*m) && gives(&p.component)))
+        .expect("a provider of its first input");
+    let mut planted = provider.component.clone();
+    for f in &mut planted.functions {
+        f.apis = vec!["unopenable"];
+    }
+    planted.code.clear();
+    let plant = |mut l: Library, only: bool| {
+        l.apis.push(mr_testing::unopenable(&lib));
+        if only {
+            l.components.retain(|(_, m)| !gives(&m()));
+        }
+        let c = planted.clone();
+        l.components.insert(0, ("planted_unreachable", mr_core::component_maker(move || c.clone())));
+        l
+    };
+    let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
+    let there = |s: &&Score| s.placement.starts_with(&format!("{api} on "));
+    let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let unreachable = |s: &Score| s.outcome.as_ref().is_err_and(|e| e.unreachable && e.why.contains("planted: no such device"));
+    let scores = check(&plant(mended.clone(), false), name, &sampling);
+    if scores.iter().filter(there).all(|s| s.outcome.as_ref().is_err_and(|e| e.unreachable)) {
+        return eprintln!("SKIPPED: {api} cannot be reached here");
+    }
+    assert!(scores.iter().all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
+    let scores = check(&plant(broken, false), name, &sampling);
+    println!("{:#?}", shown(&scores));
+    let fault = |s: &&Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("this is not") && !e.why.contains("planted: no such device"));
+    assert!(scores.iter().any(|s| there(&s)) && scores.iter().filter(there).all(|s| fault(&s)), "{:#?}", shown(&scores));
+    assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
+    let scores = check(&plant(mended, true), name, &sampling);
+    println!("{:#?}", shown(&scores));
+    assert!(!scores.is_empty() && scores.iter().all(unreachable), "{:#?}", shown(&scores));
+}
+
 /// Planted: an API whose one device cannot be opened, and a technique running natively given it
 /// besides its own: its scores there are not checked (not reachable here, the opener's words
 /// said), never failed; a recorded key there is not judged gone; its other scores are judged.

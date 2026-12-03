@@ -824,7 +824,7 @@ type Way = (Graph, String, &'static str);
 /// which call theirs). Ways of different providers alternate, so a cap keeps every provider.
 #[allow(clippy::too_many_arguments)]
 fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize) -> Vec<Way> {
-    ways_of(&lib.made().parts, ty, inside, made, place, depth, seed, cap, &mut HashMap::new())
+    ways_of(lib, &lib.made().parts, ty, inside, made, place, depth, seed, cap, &mut HashMap::new())
 }
 
 /// The regions among `made` of values `c` itself neither takes nor gives: of what its inputs are
@@ -859,7 +859,7 @@ pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(Stri
 /// `known` (a provider's own inputs sampled inside the regions of their type among `made`, else
 /// anywhere).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn ways_of(parts: &[crate::meta::Part], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<(&'static str, Option<u64>)>, usize), Vec<Way>>) -> Vec<Way> {
+fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<(&'static str, Option<u64>)>, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
@@ -877,7 +877,9 @@ fn ways_of(parts: &[crate::meta::Part], ty: TypeId, inside: &[Region], made: &[R
             }
             let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
             let Some(stay) = staying(&c.outputs[p], inside) else { continue };
-            for (k, api) in [(None, None), (kernel, Some(place.api))] {
+            // At `place` only where it has code there: else no way, refused whatever the device.
+            let at_place = lib.has_code(c, place.api).then_some((kernel, Some(place.api)));
+            for (k, api) in [(None, None)].into_iter().chain(at_place) {
                 let mut base = Graph::default();
                 base.nodes.push(node("p", name, c, k, api, seed));
                 base.nodes[0].knobs.extend(stay.iter().cloned());
@@ -885,7 +887,7 @@ fn ways_of(parts: &[crate::meta::Part], ty: TypeId, inside: &[Region], made: &[R
                 let mut fed = true;
                 for (i, input) in c.inputs.iter().enumerate() {
                     let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.ty).copied().collect();
-                    let ways = ways_of(parts, input.ty, &within, made, place, depth - 1, seed, cap, known);
+                    let ways = ways_of(lib, parts, input.ty, &within, made, place, depth - 1, seed, cap, known);
                     if ways.is_empty() {
                         if input.need == Need::Always {
                             fed = false;
@@ -1373,11 +1375,12 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                 Err(e) => refusals.push((crate::compile::unreachable(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
             }
         }
-        // Not reachable here where some graph was refused for that alone (it may be the way
-        // that runs where it is reached), said by those; else a failure, said by every
-        // refusal (each once: which way was meant to run is not known).
+        // Ways refused only for what cannot be reached here are set aside and the rest judged:
+        // not reachable here where every graph was refused for that alone, said by those; else
+        // a failure, said by every other refusal (each once: which way was meant to run is not
+        // known), whatever the ways set aside.
         let Some(mut p) = program else {
-            let unreachable = refusals.iter().any(|(u, _)| *u);
+            let unreachable = !refusals.is_empty() && refusals.iter().all(|(u, _)| *u);
             let mut said: Vec<&str> = vec![];
             for (_, why) in refusals.iter().filter(|(u, _)| *u == unreachable) {
                 if !said.contains(&why.as_str()) {
