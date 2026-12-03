@@ -6,7 +6,7 @@
 //! a key recorded that a component checked no longer gives fails until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
-use mr_core::check::{Sampling, check, reference_of};
+use mr_core::check::{Sampling, check, has_reference};
 use mr_core::guard::{Records, Verdict, failures, key};
 use mr_core::{Component, Domain, Library};
 use mr_parts::planted::Dropping;
@@ -20,7 +20,7 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
         .find_map(|(name, make)| {
             let c = make();
             let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
-            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || reference_of(lib, &c).is_none() || !c.functions.iter().all(native) {
+            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !has_reference(lib, &c) || !c.functions.iter().all(native) {
                 return None;
             }
             let f = c.functions.iter().position(|f| matches!(f.domain, Domain::Once) && f.writes_state() && f.writes.len() == 1)?;

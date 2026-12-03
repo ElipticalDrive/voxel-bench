@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use mr_core::check::{Sampling, Score, Stated, adopt, check, policy, reference_of};
+use mr_core::check::{Sampling, Score, Stated, adopt, check, policy};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
     Access, ApiType, Case, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
@@ -648,9 +648,9 @@ fn a_reference_giving_no_rank_or_answers_without_end_is_refused() {
 fn a_type_with_two_references_checks_each_technique_against_the_one_deciding_its_cases() {
     let lib = library();
     let c = |n: &str| lib.component(n).unwrap();
-    assert_eq!(reference_of(&lib, &c("pick_first")), Some("pick_ref"));
-    assert_eq!(reference_of(&lib, &c("pick_nothing")), Some("pick_ref_empty"));
-    assert_eq!(reference_of(&lib, &c("pick_unstated_first")), Some("pick_ref"), "the first of the library's order when nothing decides");
+    assert_eq!(policy(&lib, &c("pick_first"), None).map(|q| q.reference), Some("pick_ref"));
+    assert_eq!(policy(&lib, &c("pick_nothing"), None).map(|q| q.reference), Some("pick_ref_empty"));
+    assert_eq!(policy(&lib, &c("pick_unstated_first"), None).map(|q| q.reference), Some("pick_ref"), "the first of the library's order when nothing decides");
     let s = scores(&lib, "pick_nothing");
     assert!(!s.is_empty() && s.iter().all(|s| s.reference == "pick_ref_empty" && s.cases == vec![("empty", "nothing")] && fraction(s) == 1.0));
 }
@@ -908,6 +908,38 @@ fn a_source_is_checked_by_every_type_its_type_declares_each_judging() {
             assert!(kept(&b) && broken(&f), "{order}: a zero, caught by form alone: {b:?} {f:?}");
         }
     }
+}
+
+/// Planted: generators of the planted source type, checked by planted contract bounds as the
+/// type declares: the node checks check them (check::checked, so check_all and the fuzz), one
+/// breaching the contract scores below 100 % in every score, a sound one 100 %; a generator of
+/// a type declaring no checks is not checked, as before.
+#[test]
+fn a_generator_is_checked_by_the_contract_its_type_declares() {
+    let mut lib = library();
+    lib.types.iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = values_checked_by::<Vec<u32>, Breaches<0>>;
+    lib.types.push(("planted_bounds", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<0>>()])));
+    lib.components.extend([
+        ("bounds", mr_core::component_maker(contract_of::<0>)),
+        ("generator_right", mr_core::component_maker(|| Component { meta: GENERATOR, ..lists::<1>() })),
+        ("generator_large", mr_core::component_maker(|| Component { meta: GENERATOR, ..lists::<200>() })),
+    ]);
+    assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
+    let checked = mr_core::check::checked(&lib);
+    assert!(checked.contains(&"generator_right") && checked.contains(&"generator_large"), "{checked:?}");
+    let judged = |name: &str| -> Vec<f64> {
+        let s = scores(&lib, name);
+        assert!(!s.is_empty() && s.iter().all(|s| s.reference == "bounds" && s.outcome.as_ref().is_ok_and(|i| i.total > 0)), "{name}: {s:?}");
+        s.iter().map(fraction).collect()
+    };
+    let right = judged("generator_right");
+    assert!(right.iter().all(|f| *f == 1.0), "the sound generator: {right:?}");
+    let large = judged("generator_large");
+    assert!(large.iter().all(|f| *f < 1.0), "the breaching generator: {large:?}");
+    // A type declaring no checks: its generator is not checked.
+    lib.types.iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]);
+    let checked = mr_core::check::checked(&lib);
+    assert!(!checked.contains(&"generator_right") && !checked.contains(&"generator_large"), "{checked:?}");
 }
 
 /// A kind added to one type: a new value of its form, and a node stating it; nothing else

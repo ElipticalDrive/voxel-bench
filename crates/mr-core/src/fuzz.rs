@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::Library;
-use crate::check::{Sampling, check, reference_of};
+use crate::check::{Sampling, check};
 use crate::guard::{Checked, Output, Records, Recorded, component_of, fed, key, line, recorded};
 use scores::{Distributions, EQUAL, kind, ranges, summary};
 
@@ -60,13 +60,12 @@ pub fn first_seed() -> u32 {
     Sampling::default().seeds.into_iter().max().unwrap_or(0) + 1
 }
 
-/// The components fuzzed when none is named: every technique with a reference of its type.
+/// The components fuzzed when none is named: those the node checks check
+/// ([`crate::check::checked`]: every technique with a reference of its type, every source whose
+/// type declares what checks it).
 pub fn checked(lib: &Library) -> Vec<&'static str> {
-    crate::meta::meanings(lib)
-        .into_iter()
-        .filter(|(_, c, m)| *m == Some(crate::Meaning::Compared) && reference_of(lib, c).is_some())
-        .map(|(n, _, _)| n)
-        .collect()
+    let made = lib.made();
+    crate::check::checked(lib).into_iter().filter(|n| made.part(n).is_some_and(|p| crate::check::has_reference(lib, &p.component))).collect()
 }
 
 /// Scores of one key found worse, with what replays them.

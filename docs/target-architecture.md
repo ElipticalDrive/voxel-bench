@@ -642,6 +642,8 @@ is checked at compile time.
     declared node type that takes something else, or of which the library has no reference,
     is refused with a plain message naming the source's type and the edge types. One
     declaring none has no reference, as any other node type without one.
+  - A generator of such a type is checked by them like any other source, since what it gives
+    feeds every other check.
 - A casting algorithm determines its own corner-case policy (a ray starting on a face shared
   by two cells, a graze, a tie), and that policy dictates how it handles such situations. The
   reference emulates the policy of the technique it checks, so future techniques with other

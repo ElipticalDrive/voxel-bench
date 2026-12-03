@@ -17,7 +17,7 @@ fn the_checker_makes_each_component_once() {
         assert_eq!(meta::type_of(&lib, c).map(|t| t.0), made.type_name(p), "{}", p.name);
         assert_eq!(meta::meaning(&lib, c), p.meaning, "{}", p.name);
         let _ = check::references_of(&lib, c);
-        let _ = check::reference_of(&lib, c);
+        let _ = check::has_reference(&lib, c);
         let _ = meta::refusal(&lib, p.name, c);
     }
     assert!(meta::refused(&lib).is_empty());
@@ -64,7 +64,7 @@ fn a_library_of_copies_is_checked_like_the_library() {
         .components
         .iter()
         .map(|(name, make)| (*name, make()))
-        .find(|(_, c)| meta::meaning(&small, c) == Some(mr_core::Meaning::Compared) && check::reference_of(&small, c).is_some())
+        .find(|(_, c)| meta::meaning(&small, c) == Some(mr_core::Meaning::Compared) && check::has_reference(&small, c))
         .expect("a technique with a reference")
         .0;
     let sampling = check::Sampling { seeds: vec![1], frames: 2, ways: check::Sampling::WAYS };

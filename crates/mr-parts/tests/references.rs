@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use mr_core::check::{Sampling, Score, check, check_all, reference_of};
+use mr_core::check::{Sampling, Score, check, check_all, has_reference, policies, policy};
 use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
 use mr_core::backend::{Backend, Bind, Buf, Built, Calls, Plan};
@@ -24,7 +24,7 @@ fn references(lib: &Library) -> Vec<&'static str> {
     lib.components.iter().filter(|(_, c)| meaning(lib, &c()) == Some(Meaning::Reference)).map(|(n, _)| *n).collect()
 }
 
-/// The library's contracts: the references of source types (`reference_of` a source of the
+/// The library's contracts: the references of source types (`references_of` a source of the
 /// library).
 fn contracts(lib: &Library) -> Vec<&'static str> {
     let sources: Vec<Component> = lib.components.iter().map(|(_, c)| c()).filter(|c| c.inputs.is_empty()).collect();
@@ -119,7 +119,7 @@ fn an_untrusted_reference_scores_nothing() {
         let techniques: Vec<&str> = lib
             .components
             .iter()
-            .filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Compared) && reference_of(&lib, &c()) == Some(name))
+            .filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Compared) && policies(&lib, &c(), None).iter().any(|p| p.reference == name))
             .map(|(n, _)| *n)
             .collect();
         for rotate in [true, false] {
@@ -279,7 +279,7 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
     let made = lib.made();
     let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty()).unwrap();
     let ty = made.type_name(p).unwrap();
-    let reference = reference_of(&lib, &p.component).expect("referenced");
+    let reference = policy(&lib, &p.component, None).map(|q| q.reference).expect("referenced");
     let r = lib.component(reference).unwrap();
     for first in [true, false] {
         let mut planted = lib.clone();
@@ -289,9 +289,9 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
         planted.components.push(("technique_b", of_kind(&p.component, "b")));
         assert_eq!(mr_core::meta::refused(&planted), Vec::<String>::new());
         let tb = planted.component("technique_b").unwrap();
-        println!("{ty}, reference_b first {first}: {} -> {:?}, technique_b -> {:?}", p.name, reference_of(&planted, &p.component), reference_of(&planted, &tb));
-        assert_eq!(reference_of(&planted, &p.component), Some(reference));
-        assert_eq!(reference_of(&planted, &tb), Some("reference_b"));
+        println!("{ty}, reference_b first {first}: {} -> {:?}, technique_b -> {:?}", p.name, policy(&planted, &p.component, None).map(|q| q.reference), policy(&planted, &tb, None).map(|q| q.reference));
+        assert_eq!(policy(&planted, &p.component, None).map(|q| q.reference), Some(reference));
+        assert_eq!(policy(&planted, &tb, None).map(|q| q.reference), Some("reference_b"));
         assert_eq!(mr_core::check::references_of(&planted, &tb), vec!["reference_b"]);
         planted.components.push(("technique_c", of_kind(&p.component, "c")));
         let tc = planted.component("technique_c").unwrap();
@@ -299,11 +299,11 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
         println!("{why}");
         assert!(why.contains("no reference of its type states its subtype (`kind` `c`)"), "{why}");
         assert!(mr_core::meta::refused(&planted).contains(&why));
-        assert_eq!(reference_of(&planted, &tc), None);
+        assert_eq!(policy(&planted, &tc, None).map(|q| q.reference), None);
     }
     let mut unchanged = lib.clone();
     unchanged.components.insert(0, ("reference_copy", mr_core::component_maker(move || r.clone())));
-    assert_eq!(reference_of(&unchanged, &p.component), Some("reference_copy"));
+    assert_eq!(policy(&unchanged, &p.component, None).map(|q| q.reference), Some("reference_copy"));
     assert_eq!(mr_core::meta::refusal(&unchanged, p.name, &p.component), None);
 }
 
@@ -717,7 +717,7 @@ fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
         .iter()
         .filter_map(|(name, make)| {
             let c = make();
-            if meaning(lib, &c) != Some(Meaning::Compared) || reference_of(lib, &c).is_none() {
+            if meaning(lib, &c) != Some(Meaning::Compared) || !has_reference(lib, &c) {
                 return None;
             }
             let f = c.functions.iter().position(|f| {
@@ -1439,7 +1439,7 @@ fn a_planted_region_is_respected() {
         .iter()
         .find_map(|(name, make)| {
             let c = make();
-            if meaning(&lib, &c) != Some(Meaning::Compared) || reference_of(&lib, &c).is_none() || !c.functions.iter().all(|f| f.apis.iter().any(|a| native(a))) {
+            if meaning(&lib, &c) != Some(Meaning::Compared) || !has_reference(&lib, &c) || !c.functions.iter().all(|f| f.apis.iter().any(|a| native(a))) {
                 return None;
             }
             c.inputs.iter().enumerate().find_map(|(i, p)| regions.iter().find(|r| (r.ty)() == p.ty && p.within.is_empty()).map(|r| (*name, i, *r)))

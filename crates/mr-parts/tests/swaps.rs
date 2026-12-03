@@ -307,7 +307,7 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
                 p.meaning == Some(Meaning::Compared)
                     && !p.component.inputs.is_empty()
                     && p.component.functions.iter().all(|f| f.apis.iter().all(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native)))
-                    && mr_core::check::reference_of(&lib, &p.component).is_some_and(|r| mr_core::check::placements(&lib, &p.component).iter().any(|pl| exact(&records, n, r, &pl.shown)))
+                    && mr_core::check::policy(&lib, &p.component, None).map(|q| q.reference).is_some_and(|r| mr_core::check::placements(&lib, &p.component).iter().any(|pl| exact(&records, n, r, &pl.shown)))
             })
         })
         .expect("a native technique of a shipped graph, exact by its records");
@@ -334,7 +334,7 @@ fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, Graph,
         .flat_map(|(f, g)| (0..g.nodes.len()).map(move |at| (f.clone(), g.clone(), at)))
         .find_map(|(f, g, at)| {
             let p = made.part(&g.nodes[at].component).filter(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty())?;
-            let r = mr_core::check::reference_of(lib, &p.component)?;
+            let r = mr_core::check::policy(lib, &p.component, None)?.reference;
             let (exact_at, not): (Vec<Place>, Vec<Place>) = mr_core::check::placements(lib, &p.component).into_iter().partition(|pl| exact(records, p.name, r, &pl.shown));
             let t = (!exact_at.is_empty() && !not.is_empty()).then(|| swaps_of_node(lib, records, (&f, &g, at)))?;
             (t.exact > 0 && t.failed.is_empty()).then(|| (f, g, at, p.name.to_string(), exact_at.into_iter().map(|pl| pl.shown).collect()))

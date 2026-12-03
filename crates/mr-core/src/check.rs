@@ -367,7 +367,7 @@ fn kind(c: &Component) -> (Vec<TypeId>, Vec<TypeId>) {
 }
 
 /// Whether reference `r` of `c` probes the contract of a source's outputs: `c` has no inputs
-/// and `r` takes its outputs (see [`reference_of`]).
+/// and `r` takes its outputs (see [`policies`]).
 fn probes_contract(c: &Component, r: &Component) -> bool {
     c.inputs.is_empty() && kind(r) != kind(c)
 }
@@ -437,11 +437,10 @@ fn judges(made: &crate::meta::Made, c: &Component) -> Vec<Vec<&'static str>> {
     if all.is_empty() { vec![] } else { vec![all] }
 }
 
-/// The reference `c` is checked against wherever it runs on every API alike: the one
-/// [`policy`] picks for what it states itself (a source checked by several: the first of
-/// [`policies`]).
-pub fn reference_of(lib: &Library, c: &Component) -> Option<&'static str> {
-    policy(lib, c, None).map(|p| p.reference)
+/// Whether some reference judges `c` ([`policies`]); which ones, and how each is set, is
+/// [`policies`]' answer, every one judging.
+pub fn has_reference(lib: &Library, c: &Component) -> bool {
+    !judges(&lib.made(), c).is_empty()
 }
 
 /// The corner cases `c` keeps when it runs on `api` (case, mode): those it states for every API
@@ -640,17 +639,29 @@ pub fn adopt(lib: &Library, stated: &[Stated], reference: &Graph) -> (Graph, Ado
     (out, did)
 }
 
-/// Checks every technique of the library whose type has a reference, at every placement its
-/// code offers; and lists the techniques no reference covers.
+/// Whether [`check_all`] checks `p`: a technique (compared with a reference of its type), or a
+/// source of any meaning to the checks (a generator among them) whose type declares node types
+/// checking it ([`crate::NodeType::checked_by`]) with a reference.
+fn checked_by_all(made: &crate::meta::Made, p: &crate::meta::Part) -> bool {
+    p.meaning == Some(Meaning::Compared) || (p.meaning.is_some() && p.component.inputs.is_empty() && !references_in(made, &p.component).is_empty())
+}
+
+/// The components [`check_all`] checks, in the library's order (a technique no reference
+/// covers among them).
+pub fn checked(lib: &Library) -> Vec<&'static str> {
+    let made = lib.made();
+    made.parts.iter().filter(|p| checked_by_all(&made, p)).map(|p| p.name).collect()
+}
+
+/// Checks every technique of the library whose type has a reference, and every source whose
+/// type declares what checks it (generators too: by each of [`policies`]), at every placement
+/// its code offers; and lists the techniques no reference covers.
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
     let _keep = crate::Keep::new();
     let mut scores = vec![];
     let mut uncovered = vec![];
     let made = lib.made();
-    for p in &made.parts {
-        if p.meaning != Some(Meaning::Compared) {
-            continue;
-        }
+    for p in made.parts.iter().filter(|p| checked_by_all(&made, p)) {
         if !references_in(&made, &p.component).is_empty() {
             scores.extend(check(lib, p.name, sampling));
         } else {
@@ -939,7 +950,7 @@ fn ref_output(port: &str, k: usize) -> String {
 #[allow(clippy::too_many_arguments)]
 fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
-        return Ok(Candidates { sets: contract_graphs(name, c, reference, r, place, whole, modes).into_iter().map(|g| (g, vec![])).collect() });
+        return Ok(Candidates { sets: contract_graphs(name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect() });
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut base = Graph::default();
@@ -1106,8 +1117,10 @@ impl Candidates {
 /// The graphs probing the contract of source `name` (node `c`, with `modes`) by reference
 /// `reference` (node `r`) reading its outputs, at `place`, in the order to try; outputs are
 /// `r`'s. With `whole` the source is placed there, `r` with it (as a probe) or where the
-/// compiler puts it; without, only `r` is placed there (so open functions run there).
-fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, place: &Place, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Graph> {
+/// compiler puts it; without, only `r` is placed there (so open functions run there). A source
+/// declaring a knob `seed` (a generator) is set to `seed`, as where it feeds another's check.
+#[allow(clippy::too_many_arguments)]
+fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Graph> {
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let at = (kernel, Some(place.api));
     let ways = if whole { vec![(at, at), (at, (None, None))] } else { vec![((None, None), at)] };
@@ -1117,7 +1130,7 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
             if let Some((k, d)) = &place.kernel {
                 g.kernels.push((k.clone(), vec![d.clone()]));
             }
-            g.nodes.push(node("c", name, c, ck, ca, 0));
+            g.nodes.push(node("c", name, c, ck, ca, seed));
             g.nodes[0].knobs.extend(knob_modes(c, modes));
             g.nodes.push(node("r", reference, r, rk, ra, 0));
             for (o, port) in c.outputs.iter().enumerate() {

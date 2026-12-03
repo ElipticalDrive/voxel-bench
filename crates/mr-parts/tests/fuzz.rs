@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use mr_core::check::{Sampling, check, reference_of};
+use mr_core::check::{Sampling, check, has_reference};
 use mr_core::fuzz::scores::{Distributions, histogram, quantile, ranges, seeds};
 use mr_core::fuzz::{self, Fuzz, Fuzzed, LEVEL, Limit, Replayed, Set, first_seed};
 use mr_core::guard::{Checked, Kind, Output, Records, failures};
@@ -34,7 +34,7 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
         .find_map(|(name, make)| {
             let c = make();
             let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
-            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || reference_of(lib, &c).is_none() || !c.functions.iter().all(native) {
+            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !has_reference(lib, &c) || !c.functions.iter().all(native) {
                 return None;
             }
             let f = c.functions.iter().position(|f| matches!(f.domain, Domain::Once) && f.writes_state() && f.writes.len() == 1)?;
