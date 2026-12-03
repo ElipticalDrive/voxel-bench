@@ -4,6 +4,8 @@
 //! `Hit::MISS`. Work that creates work: its children reach its own tiles by an iterated edge.
 //! What the camera sees of the volume's bounds is its state, made once a frame (`sight`) and
 //! read per tile.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -229,7 +231,7 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("discover, sight", "hits", "query")),
         ],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
+        known: mr_core::known_maker(known::answers),
         cases: Default::default(),
     }
 }

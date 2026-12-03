@@ -61,6 +61,27 @@ fn every_reference_passes_its_known_answers() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// Every other component giving known answers passes them too (they also give the check of
+/// state reads its inputs).
+#[test]
+fn every_component_passes_the_known_answers_it_gives() {
+    let lib = mr_parts::library();
+    let mut failed = vec![];
+    let mut ran = 0;
+    for (name, make) in &lib.components {
+        let c = make();
+        if (c.known)().is_empty() {
+            continue;
+        }
+        ran += 1;
+        if let Err(e) = trust(&c) {
+            failed.push(format!("{name}: {e}"));
+        }
+    }
+    assert!(ran > 0, "no component gives known answers");
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// The known answers of reference `name` planted wrong: with `rotate`, its own with each case's expected
 /// outputs moved to the next case (its inputs kept, frames paired in order as far as both
 /// go), so every case expects what another world gives; without, none.
