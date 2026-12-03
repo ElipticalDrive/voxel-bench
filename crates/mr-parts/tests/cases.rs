@@ -910,6 +910,8 @@ fn otherwise() -> Component {
 /// as it states it.
 #[test]
 fn every_decided_case_the_library_states_is_exercised() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     // Finds the APIs.
     let _ = library();
     let lib = mr_parts::library();

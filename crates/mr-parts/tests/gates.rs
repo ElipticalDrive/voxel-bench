@@ -129,6 +129,8 @@ fn unsendable(e: &[mr_core::Invalid]) -> bool {
 
 #[test]
 fn every_edge_gated_without_latency_gives_the_plain_frames() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let lib = mr_parts::library();
     for name in ["spine.graph", "spine-all-gpu.graph", "faces.graph"] {
@@ -390,6 +392,8 @@ fn stored_frames(p: &mut Fed) -> Vec<Vec<(String, Vec<u32>)>> {
 
 #[test]
 fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let mut lib = mr_parts::library();
     let g = graph("discover.graph");
@@ -708,6 +712,8 @@ fn open(lib: &Library, g: &Graph, e: &End) -> bool {
 
 #[test]
 fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let lib = mr_parts::library();
     let mut crossed = 0;
@@ -784,6 +790,8 @@ fn called_edges(lib: &Library, g: &Graph, k: usize) -> Vec<usize> {
 
 #[test]
 fn open_functions_crossing_a_gate_call_late_ones_as_ungated() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let lib = mr_parts::library();
     let mut crossed = 0;

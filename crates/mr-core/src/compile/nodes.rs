@@ -65,7 +65,9 @@ impl Making<'_> {
             return Ok(e);
         }
         let backend = (api.open)(device).map_err(|err| invalid(device, format!("cannot be opened for `{name}`: {err}")))?;
-        self.engines.push(Engine { device, api: name, facts: api.facts, backend: Arc::from(backend) });
+        let backend: Arc<dyn crate::Backend> = Arc::from(backend);
+        super::keep::opened(device, name, &backend);
+        self.engines.push(Engine { device, api: name, facts: api.facts, backend });
         Ok(self.engines.len() - 1)
     }
 }

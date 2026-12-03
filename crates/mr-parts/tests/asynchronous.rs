@@ -231,6 +231,8 @@ fn fed_image(p: &mut mr_parts::Fed) -> Image {
 /// as have arrived, an empty world before the first, none replaced.
 #[test]
 fn an_asynchronous_edge_streams_from_its_producer() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let lib = mr_parts::library();
     for name in NAMES {
@@ -595,6 +597,8 @@ fn relayed(g: &Graph, lib: &mut Library) -> (Graph, usize, [usize; 2]) {
 
 #[test]
 fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     for name in NAMES {
         let g = graph(name);
@@ -2421,6 +2425,8 @@ fn two() -> Component {
 
 #[test]
 fn open_functions_arrive_at_the_output_they_left() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let mut lib = opened(true);
     lib.components.push(("two", two));
@@ -2456,6 +2462,8 @@ fn open_functions_arrive_at_the_output_they_left() {
 
 #[test]
 fn open_functions_arriving_call_the_output_they_called_past_any_gates() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _serial = serial();
     let mut lib = opened(true);
     lib.components.push(("two", two));

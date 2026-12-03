@@ -265,6 +265,8 @@ fn at_least_two_placements_of_each_graph_are_valid() {
 /// opened.
 #[test]
 fn nodes_split_across_devices_match_reference() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         assert!(

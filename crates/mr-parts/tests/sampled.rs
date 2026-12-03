@@ -335,6 +335,8 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
 
 #[test]
 fn sampled_valid_graphs_run_and_fused_is_measured() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
     let seeds: Vec<u64> = match std::env::var("MR_SAMPLED_SEED") {
         Ok(s) => vec![s.parse().expect("MR_SAMPLED_SEED is a number")],

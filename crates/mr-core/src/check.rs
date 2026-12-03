@@ -572,6 +572,7 @@ pub fn adopt(lib: &Library, stated: &[Stated], reference: &Graph) -> (Graph, Ado
 /// Checks every technique of the library whose type has a reference, at every placement its
 /// code offers; and lists the techniques no reference covers.
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
+    let _keep = crate::Keep::new();
     let mut scores = vec![];
     let mut uncovered = vec![];
     for (name, c, meaning) in crate::meta::meanings(lib) {
@@ -1008,6 +1009,8 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 /// it ([`crate::Case::made`]).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
+    // Its many programs find their devices open.
+    let _keep = crate::Keep::new();
     let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], outcome: Err(e) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];

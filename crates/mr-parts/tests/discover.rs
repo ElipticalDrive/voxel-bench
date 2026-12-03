@@ -60,6 +60,8 @@ fn assert_equal(knobs: &[(&str, &str, f64)], count: usize) {
 
 #[test]
 fn discovery_matches_the_reference() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let views: [&[(&str, &str, f64)]; 3] = [
         &[],
         &[("view", "x", 40.0), ("view", "y", 6.0), ("view", "z", 45.0)],

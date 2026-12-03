@@ -371,6 +371,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
     if f.components.is_empty() {
         return Err("no component to fuzz".into());
     }
+    let _keep = crate::Keep::new();
     if limit.rounds.is_none() && limit.seconds.is_none() {
         return Err("no limit: a run's scores are judged and recorded when it ends".into());
     }
@@ -459,6 +460,7 @@ pub enum Replayed {
 /// Checks each finding again: its component at its seeds and frames, the scores of its key
 /// judged as a set at `level`.
 pub fn replay(lib: &Library, record: &Distributions, fixed: &Records, found: &[Finding], level: f64) -> Vec<Replayed> {
+    let _keep = crate::Keep::new();
     found
         .iter()
         .map(|x| {

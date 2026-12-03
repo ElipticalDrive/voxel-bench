@@ -1181,6 +1181,8 @@ fn items_of_the_rounds() -> (Vec<u32>, Vec<u32>) {
 
 #[test]
 fn the_demand_crosses_an_iterated_edge() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _s = serial();
     let (seen, next) = items_of_the_rounds();
     let sorted = |mut v: Vec<u32>| {
@@ -1309,6 +1311,8 @@ fn open_functions_carry_the_demand_into_their_callers() {
 /// the element without).
 #[test]
 fn an_input_node_gives_the_parts_its_readers_read() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _s = serial();
     let head = "input i : Vec<One<()>>\nnode z = size\nnode s = READER\nedge z.size -> s.size\n";
     let passed = "node p = pass\nedge z.size -> p.size\nedge i -> p.x\nedge p.out -> s.x MARK\noutput s = s.out\n";
@@ -1366,6 +1370,8 @@ fn named<'a>(frame: &'a [(String, Vec<u32>)], name: &str) -> &'a Vec<u32> {
 /// carries its value alike.
 #[test]
 fn a_generator_s_edge_observed_while_running_holds_all_parts() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _s = serial();
     let direct = "node z = size\nnode g = give\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
         edge g.out -> r.x MARK\noutput r = r.out\n";
@@ -1515,6 +1521,8 @@ fn seen_through_the_handle(p: &Program, r: &[u32], at: &str) {
 /// of the parts now held were there the frame before.
 #[test]
 fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
     let _s = serial();
     let body = "node z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x TIMING\noutput s = s.out\n";
     for how in [How::CpuApart, How::GpuApart] {

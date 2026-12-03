@@ -29,7 +29,7 @@ pub use backend::{
     ApiDecl, ApiFacts, Backend, Tie, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
     kept_limit, nearest_key, remove_kept, trim_kept,
 };
-pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Options, Program, REPLACES, SwapCheck, refuse};
+pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Options, Program, REPLACES, SwapCheck, refuse};
 pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
