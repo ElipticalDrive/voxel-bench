@@ -120,7 +120,8 @@ fn an_untrusted_reference_scores_nothing() {
 /// Every technique with a reference of its type is scored at one placement at least (others
 /// refused only where a device cannot be opened); scores are printed, not graded, and guarded:
 /// none may be worse than the last recorded for its key (`records/node-scores/`, written
-/// only by `multirenderer scores record`); keys without a record are listed.
+/// only by `multirenderer scores record`); keys without a record are listed. A technique no
+/// reference covers fails; what states itself unchecked is listed.
 #[test]
 fn every_technique_scores_against_its_reference() {
     let lib = mr_parts::library();
@@ -138,11 +139,11 @@ fn every_technique_scores_against_its_reference() {
     }
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded:\n{}", worse.join("\n"));
-    println!("no reference of their type yet: {uncovered:?}");
     assert!(!scores.is_empty());
     let lib = mr_parts::library();
-    let sources: Vec<&str> = uncovered.iter().copied().filter(|n| lib.component(n).unwrap().inputs.is_empty()).collect();
-    assert!(sources.is_empty(), "sources not covered by a contract reference: {sources:?}");
+    assert_eq!(uncovered, mr_core::check::unreferenced(&lib));
+    println!("stated unchecked (their metadata carries no meaning to the checks): {:?}", mr_core::check::unchecked(&lib));
+    assert!(uncovered.is_empty(), "techniques no reference of their type covers (to be compared, or stated unchecked): {uncovered:?}");
     let mut names: Vec<&str> = scores.iter().map(|s| s.component.as_str()).collect();
     names.dedup();
     for name in names {
@@ -169,6 +170,46 @@ fn every_technique_scores_against_its_reference() {
         }
     }
     assert!(modes > 0, "no knob of a checked technique declares modes");
+}
+
+/// The type of the library's first technique with inputs, its form allowing one more value in
+/// every field, carrying no meaning to the checks.
+fn allowing_unchecked() -> mr_core::NodeType {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty()).expect("a technique with inputs");
+    let mut t = made.types[p.ty.expect("typed")].1.clone();
+    let none = mr_core::MetaValue { name: "unchecked", meaning: None };
+    let form: Vec<mr_core::MetaField> =
+        t.form.iter().map(|f| mr_core::MetaField { values: Box::leak([f.values, &[none]].concat().into_boxed_slice()), ..*f }).collect();
+    t.form = Box::leak(form.into_boxed_slice());
+    t
+}
+
+/// Planted: a technique's type without its references, and a copy of the technique stating a
+/// value of its type's form that carries no meaning. The techniques are found unreferenced
+/// (what [`every_technique_scores_against_its_reference`] fails on), the copy stated unchecked.
+#[test]
+fn a_technique_no_reference_covers_is_found_unless_stated_unchecked() {
+    let lib = mr_parts::library();
+    assert!(mr_core::check::unreferenced(&lib).is_empty());
+    let made = lib.made();
+    let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty()).unwrap();
+    let ty = made.type_name(p).unwrap();
+    let of = |m| made.of_type(ty).filter(move |q| q.meaning == Some(m)).map(|q| q.name).collect::<Vec<_>>();
+    let (references, techniques) = (of(Meaning::Reference), of(Meaning::Compared));
+    let mut planted = lib.clone();
+    planted.components.retain(|(n, _)| !references.contains(n));
+    planted.types.iter_mut().find(|(n, _)| *n == ty).unwrap().1 = allowing_unchecked;
+    let c = p.component.clone();
+    let meta: &'static [(&'static str, &'static str)] = Box::leak(c.meta.iter().map(|(f, _)| (*f, "unchecked")).collect::<Vec<_>>().into_boxed_slice());
+    planted.components.push(("stated_unchecked", mr_core::component_maker(move || Component { meta, ..c.clone() })));
+    let unreferenced = mr_core::check::unreferenced(&planted);
+    println!("{ty} without its references {references:?}: unreferenced {unreferenced:?}");
+    assert_eq!(unreferenced, techniques);
+    assert_eq!(mr_core::meta::refusal(&planted, "stated_unchecked", &planted.component("stated_unchecked").unwrap()), None);
+    assert!(mr_core::check::unchecked(&planted).contains(&"stated_unchecked"));
+    assert!(!mr_core::check::unchecked(&lib).contains(&"stated_unchecked"));
 }
 
 /// Technique `name`, the default of its knob `knob` the value.
@@ -313,6 +354,106 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
         }
     }
     assert!(found > 0, "no generator of open functions");
+}
+
+/// Every generator's stored output written by a function with code on a native API and on
+/// others: the generator, the port and those other APIs.
+fn stored_on_both(lib: &Library) -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let mut out = vec![];
+    for p in lib.made().parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)) {
+        for (at, port) in p.component.outputs.iter().enumerate().filter(|(_, o)| o.stored.is_some()) {
+            let writes = |f: &&FnDecl| f.writes.iter().any(|w| matches!(w, Write::Output { port, .. } if *port == at));
+            for f in p.component.functions.iter().filter(writes) {
+                let others: Vec<&'static str> = f.apis.iter().copied().filter(|a| !native(a)).collect();
+                if f.apis.iter().any(|a| native(a)) && !others.is_empty() {
+                    out.push((p.name, port.name, others));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Three frames of `generator`'s output `port`, natively (`api` none) or on the `gpu` device
+/// in `api`; `None` where that cannot be opened.
+fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) -> Option<Vec<Shown>> {
+    let text = match api {
+        None => format!("node g = {generator}\noutput out = g.{port}\n"),
+        Some(api) => format!("kernel k = gpu\nnode g = {generator} in k api {api}\noutput out = g.{port}\n"),
+    };
+    let mut p = match mr_core::Program::compile(&Graph::parse(&text).unwrap(), lib) {
+        Ok(p) => p,
+        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+        Err(e) => panic!("{text}{e:?}"),
+    };
+    let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
+    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words, stored)).collect())
+}
+
+/// Where each of [`stored_on_both`]'s outputs differs on a GPU API from natively, frame by
+/// frame, in its type's measure (skipped, saying so, where the GPU cannot be opened).
+fn stored_differing(lib: &Library) -> Vec<String> {
+    let mut out = vec![];
+    for (generator, port, apis) in stored_on_both(lib) {
+        let native = stored_frames(lib, generator, port, None).expect("natively");
+        for api in apis {
+            let Some(gpu) = stored_frames(lib, generator, port, Some(api)) else {
+                eprintln!("SKIPPED: {generator} on the GPU");
+                continue;
+            };
+            for (f, ((x, stored), (y, _))) in native.iter().zip(&gpu).enumerate() {
+                let mut compared = mr_core::check::Compared::new(port, stored);
+                compared.add(x, y);
+                let differing: usize = compared.kinds.iter().map(|k| k.count).sum();
+                if x.len() != y.len() || differing > 0 {
+                    out.push(format!("{generator}.{port} in {api}, frame {f}: {differing} elements differ from natively ({} against {} words)", y.len(), x.len()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A generator's stored output gives on every GPU API it has code for what it gives natively.
+#[test]
+fn a_generators_stored_output_is_the_same_on_the_gpu() {
+    let lib = mr_parts::library();
+    println!("stored generator outputs with code natively and on the GPU: {:?}", stored_on_both(&lib));
+    let differing = stored_differing(&lib);
+    assert!(differing.is_empty(), "{differing:#?}");
+}
+
+/// Planted: the library's first generator writing one stored output once, its function given
+/// WGSL code too that gives the default of its type's words each frame. Found where the GPU
+/// can be opened.
+#[test]
+fn a_generator_giving_otherwise_on_the_gpu_is_found() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let (name, mut c) = made
+        .parts
+        .iter()
+        .filter(|p| p.meaning == Some(Meaning::Generator) && p.component.functions.len() == 1 && p.component.outputs.len() == 1)
+        .find(|p| p.component.functions[0].domain == Domain::Once && p.component.outputs[0].stored.is_some())
+        .map(|p| (p.name, p.component.clone()))
+        .expect("a generator writing one stored output once");
+    let ty = c.outputs[0].stored.and_then(|s| s.element("wgsl")).expect("a WGSL type of its output").name;
+    let code: &'static str = Box::leak(format!("fn $self.{}() -> {ty} {{ var v: {ty}; return v; }}\n", c.functions[0].name).into_boxed_str());
+    c.functions[0].apis.push("wgsl");
+    c.functions[0].reads.clear();
+    c.functions[0].writes = vec![Write::Output { port: 0, how: Out::One }];
+    c.code.push(("wgsl", code));
+    let mut planted = lib.clone();
+    planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+    assert_eq!(stored_on_both(&planted).len(), stored_on_both(&lib).len() + 1);
+    if stored_frames(&planted, name, planted.component(name).unwrap().outputs[0].name, Some("wgsl")).is_none() {
+        eprintln!("SKIPPED: the GPU cannot be opened");
+        return;
+    }
+    let differing = stored_differing(&planted);
+    println!("{differing:#?}");
+    assert!(differing.iter().any(|d| d.starts_with(&format!("{name}."))), "{name} planted otherwise on the GPU was not found");
 }
 
 /// Three frames of the output of `probe` on `kernel`, each input fed by the generator and the

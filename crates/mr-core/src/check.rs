@@ -598,6 +598,21 @@ pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'stati
     (scores, uncovered)
 }
 
+/// The techniques (compared with a reference of their type) no reference of the library covers:
+/// nothing would compare them.
+pub fn unreferenced(lib: &Library) -> Vec<&'static str> {
+    let made = lib.made();
+    made.parts.iter().filter(|p| p.meaning == Some(Meaning::Compared) && references_in(&made, &p.component).is_empty()).map(|p| p.name).collect()
+}
+
+/// The components whose metadata fits their type's form and carries no meaning to the checks:
+/// stated to be unchecked, none of the checks of components compares them.
+pub fn unchecked(lib: &Library) -> Vec<&'static str> {
+    let made = lib.made();
+    let fits = |p: &crate::meta::Part| p.ty.is_some_and(|t| crate::meta::fit(&made.types[t].1, p.component.meta).is_ok());
+    made.parts.iter().filter(|p| p.meaning.is_none() && fits(p)).map(|p| p.name).collect()
+}
+
 /// Every component of the library that writes its state and reads it without declaring it
 /// ([`crate::known::undeclared_state_reads`]): its name and why.
 pub fn undeclared_state_reads(lib: &Library) -> Vec<(&'static str, String)> {
