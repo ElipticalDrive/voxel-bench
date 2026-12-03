@@ -2,5 +2,5 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 query_join vs nearest_of (scalar on cpu; case join first; fed by brute_walk, cell_map, random_changes, brute_walk, cell_map, random_changes)	query.hits	12288/12288
 query_join vs nearest_of (scalar on cpu; first crowded; second crowded; case join first; fed by triangle_walk, random_triangles, triangle_walk, random_triangles)	query.hits	12288/12288
-query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	6523/12288	orientation=4983 largest 153 by 0,3571,1277,82,0,0,45,6,2	t=3593 largest 553 by 0,2084,1116,236,87,35,15,7,8,4,1
-query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; first crowded; second crowded; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	12087/12288	t=201 largest 2 by 0,162,39
+query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	6502/12288	orientation=4835 largest 153 by 0,3442,1249,91,3,0,26,15,9	t=3874 largest 2931 by 0,2092,1277,308,112,44,25,4,6,3,2,0,1
+query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; first crowded; second crowded; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	12147/12288	t=141 largest 2 by 0,124,17

@@ -7,6 +7,8 @@
 /// One draw in this many is special.
 pub const SPECIAL: u32 = 4;
 
+use mr_core::Ray;
+
 /// A well mixed word of `x`.
 pub fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -35,4 +37,63 @@ pub fn number(w: u32, lo: f32, hi: f32, specials: &[f32]) -> f32 {
         n if n > 0 && special(w) => specials[(w / SPECIAL) as usize % n],
         _ => uniform(w, lo, hi),
     }
+}
+
+/// A number in `[-range, range)` from random word `w`, made without rounding: a whole number of
+/// as many bits as fit in an `f32` (24) times a power of two, the finest whose multiples reach
+/// `range`. So code of every API makes the same number, also where it fuses a product into a
+/// sum (which only rounding could tell apart), and its exact value is known.
+pub fn exact(w: u32, range: u32) -> f32 {
+    let (whole, step) = exact_grid(range);
+    ((hash(w) % (2 * whole)) as i32 - whole as i32) as f32 * step
+}
+
+/// [`exact`]'s grid for `range` (at most 2^23): how many steps reach `range`, and the step, `2^-m` with `m` the
+/// largest that keeps twice the steps within 24 bits (as WGSL computes it: `m = 23 -
+/// (firstLeadingBit(range - 1) + 1)`, 23 for a range of 1).
+pub fn exact_grid(range: u32) -> (u32, f32) {
+    let range = range.max(1);
+    let m = 23 - (32 - (range - 1).leading_zeros());
+    (range << m, f32::from_bits((127 - m) << 23))
+}
+
+/// Ray `i` of seed `seed` and its `tmax`, as a probe of ray queries asks it: from and towards
+/// points of the box of `range` cells each side of the origin, each coordinate [`exact`], or, a
+/// special ray, on a grid of 1/64 of a cell; one in eight with a direction component zero, one in
+/// four with a short `tmax` (else 1000); `aim`: made to meet cells where they touch (starting on a
+/// face, through an edge or a corner, or along a face, a quarter each; coordinates floored).
+pub fn ray(i: u32, seed: u32, range: u32, aim: bool) -> (Ray, f32) {
+    let s = hash(seed);
+    let r = |k: u32| hash(s ^ (16 * i + k));
+    let grid = special(r(8));
+    let number = |w: u32| if grid { (w % (128 * range)) as f32 * (1.0 / 64.0) - range as f32 } else { exact(w, range) };
+    let point = |k: u32| [0, 1, 2].map(|a| number(r(k + a)));
+    let (mut origin, mut target) = (point(0), point(3));
+    if aim {
+        let c = hash(r(6) ^ 0x51ed_270b);
+        let (a, b) = ((c / 4 % 3) as usize, ((c / 4 + 1) % 3) as usize);
+        match c % 4 {
+            0 => origin[a] = origin[a].floor(),
+            1 => (target[a], target[b]) = (target[a].floor(), target[b].floor()),
+            2 => (origin[a], target[a]) = (origin[a].floor(), origin[a].floor()),
+            _ => target = target.map(f32::floor),
+        }
+    }
+    let mut dir = [0, 1, 2].map(|a| target[a] - origin[a]);
+    let pick = r(6);
+    if pick.is_multiple_of(8) {
+        dir[(pick / 8 % 3) as usize] = 0.0;
+    }
+    if dir == [0.0; 3] {
+        dir[1] = 1.0;
+    }
+    let p = r(7);
+    let tmax = if !p.is_multiple_of(4) {
+        1000.0
+    } else if grid {
+        (p / 4 % (64 * range)) as f32 * (1.0 / 64.0)
+    } else {
+        exact(r(9), range).abs()
+    };
+    (Ray { origin, dir }, tmax)
 }

@@ -2,5 +2,5 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 dda vs brute_walk (scalar on cpu; case contact step; case crossing xyz; fed by cell_map, random_changes)	query.hits	12288/12288
 dda vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; fed by cell_map, random_changes)	query.hits	12288/12288
-dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; fed by brick_map, random_changes)	query.hits	9832/12288	t=2456 largest 2 by 0,2449,7
-dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; fed by brick_map, random_changes)	query.hits	10281/12288	t=2007 largest 2 by 0,1995,12
+dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; fed by brick_map, random_changes)	query.hits	9787/12288	t=2501 largest 2 by 0,2497,4
+dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; fed by brick_map, random_changes)	query.hits	10193/12288	t=2095 largest 2 by 0,2091,4

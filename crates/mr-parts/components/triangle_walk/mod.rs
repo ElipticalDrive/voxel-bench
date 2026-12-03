@@ -1,6 +1,7 @@
 //! The reference query over triangles: each triangle in turn, in `f64`, its plane met where the
-//! ray's distance to it along the plane's normal runs out, the point kept if it lies on the
-//! inner side of all three edges; the nearest kept. Slow by design and simple enough to trust.
+//! ray's distance to it along the plane's normal runs out, the point kept if the ray passes on
+//! the inner side of all three edges (decided exactly, [`triangles::sides`]); the nearest
+//! kept. Slow by design and simple enough to trust.
 //! Corner cases: `edge`, whether a point on an edge or corner is the triangle's (`closed`, the
 //! default, or `open`; free `any`: the answers of either); `overlap`, which of equally near triangles is hit (the `first`
 //! listed, the default, or the `last`; free `any`: each of them); `plane`, a ray in a triangle's plane: it meets
@@ -48,8 +49,11 @@ pub struct Rules {
     rank: usize,
 }
 
-/// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to.
-fn meet(tri: &Triangle, o: V, d: V, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
+/// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to:
+/// inside decided exactly ([`triangles::sides`]), the distance in `f64`.
+fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
+    let sign = triangles::within(triangles::sides(ray.origin, ray.dir, tri.corners), closed)?;
+    let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
     let [a, b, c] = tri.corners.map(|p| p.map(f64::from));
     let n = cross(sub(b, a), sub(c, a));
     let towards = dot(n, d);
@@ -57,15 +61,7 @@ fn meet(tri: &Triangle, o: V, d: V, tmax: f64, closed: bool) -> Option<(f64, V, 
         return None;
     }
     let t = dot(n, sub(a, o)) / towards;
-    if !(0.0..=tmax).contains(&t) {
-        return None;
-    }
-    let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
-    let inside = [(a, b), (b, c), (c, a)].iter().all(|&(from, to)| {
-        let side = dot(cross(sub(to, from), sub(p, from)), n);
-        side > 0.0 || (closed && side == 0.0)
-    });
-    inside.then_some((t, n, towards < 0.0))
+    (0.0..=tmax).contains(&t).then_some((t, n, sign > 0))
 }
 
 pub struct Mesh(triangles::Value, Rules);
@@ -78,7 +74,7 @@ impl<O: Orient> RayQuery<O> for Mesh {
             // The nearest, in the order listed.
             let mut near: Vec<(f64, V, bool, u16)> = vec![];
             for tri in self.0.iter() {
-                if let Some((t, n, facing)) = meet(tri, o, d, f64::from(tmax), closed)
+                if let Some((t, n, facing)) = meet(tri, ray, f64::from(tmax), closed)
                     && near.first().is_none_or(|&(b, ..)| t <= b)
                 {
                     near.retain(|&(b, ..)| t == b);

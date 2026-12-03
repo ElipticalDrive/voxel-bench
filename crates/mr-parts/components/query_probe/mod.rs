@@ -1,55 +1,19 @@
-//! A probe of ray queries for the checks of components: one ray per pixel, its hit stored.
-//! Origins and targets are random points of the box `range` cells each side of the origin, on a
-//! grid of 1/64 of a cell (so they are exact in every API, and some lie on cell faces); one ray
-//! in eight has one direction component zero, one in four a short `tmax` (else 1000). `seed`
+//! A probe of ray queries for the checks of components: one ray per pixel, its hit stored. Its
+//! rays are drawn as [`crate::random`] says ([`ray`]): from and towards random points of the box
+//! `range` cells each side of the origin, each coordinate made without rounding so the ray is the
+//! same in every API, a special ray's on a grid of 1/64 of a cell (some on cell faces). `seed`
 //! chooses the rays. With `aim` 1 each ray is made to meet cells where they touch
-//! ([`ray_query::CONTACTS`]): it starts on a face, passes through an edge or a corner between
-//! cells, or runs along a face, a quarter each (coordinates floored, exact in every API).
+//! ([`ray_query::CONTACTS`]).
 use std::sync::Arc;
+
+use crate::random::ray;
 
 use crate::edges::{
     camera_data,
     field::{self, Field},
     ray_query::{self, Hit, Orient, Orientation, RayQuery},
 };
-use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
-
-/// Ray `i` and its `tmax`.
-fn ray(i: u32, seed: u32, range: u32, aim: bool) -> (Ray, f32) {
-    let s = hash(seed);
-    let r = |k: u32| hash(s ^ (8 * i + k));
-    let point = |k: u32| [0, 1, 2].map(|a| (r(k + a) % (128 * range)) as f32 * (1.0 / 64.0) - range as f32);
-    let (mut origin, mut target) = (point(0), point(3));
-    if aim {
-        let c = hash(r(6) ^ 0x51ed_270b);
-        let (a, b) = ((c / 4 % 3) as usize, ((c / 4 + 1) % 3) as usize);
-        match c % 4 {
-            0 => origin[a] = origin[a].floor(),
-            1 => (target[a], target[b]) = (target[a].floor(), target[b].floor()),
-            2 => (origin[a], target[a]) = (origin[a].floor(), origin[a].floor()),
-            _ => target = target.map(f32::floor),
-        }
-    }
-    let mut dir = [0, 1, 2].map(|a| target[a] - origin[a]);
-    let pick = r(6);
-    if pick.is_multiple_of(8) {
-        dir[(pick / 8 % 3) as usize] = 0.0;
-    }
-    if dir == [0.0; 3] {
-        dir[1] = 1.0;
-    }
-    let p = r(7);
-    let tmax = if p.is_multiple_of(4) { (p / 4 % (64 * range)) as f32 * (1.0 / 64.0) } else { 1000.0 };
-    (Ray { origin, dir }, tmax)
-}
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 const WGSL: &str = "
 fn $self.hash(x0: u32) -> u32 {
@@ -61,18 +25,29 @@ fn $self.hash(x0: u32) -> u32 {
     return x ^ (x >> 16u);
 }
 fn $self.r(s: u32, i: u32, k: u32) -> u32 {
-    return $self.hash(s ^ (8u * i + k));
+    return $self.hash(s ^ (16u * i + k));
 }
-fn $self.point(s: u32, i: u32, k: u32, range: u32) -> vec3<f32> {
-    let u = vec3<u32>($self.r(s, i, k), $self.r(s, i, k + 1u), $self.r(s, i, k + 2u)) % (128u * range);
-    return vec3<f32>(u) * (1.0 / 64.0) - vec3<f32>(f32(range));
+// random::exact: a whole number of up to 24 bits times 2^-m, no rounding.
+fn $self.exact(w: u32, range: u32) -> f32 {
+    let m = 23u - (firstLeadingBit(max(range, 1u) - 1u) + 1u);
+    let whole = max(range, 1u) << m;
+    return f32(i32($self.hash(w) % (2u * whole)) - i32(whole)) * bitcast<f32>((127u - m) << 23u);
+}
+fn $self.number(w: u32, range: u32, grid: bool) -> f32 {
+    if (grid) { return f32(w % (128u * range)) * (1.0 / 64.0) - f32(range); }
+    return $self.exact(w, range);
+}
+fn $self.point(s: u32, i: u32, k: u32, range: u32, grid: bool) -> vec3<f32> {
+    return vec3<f32>($self.number($self.r(s, i, k), range, grid), $self.number($self.r(s, i, k + 1u), range, grid), $self.number($self.r(s, i, k + 2u), range, grid));
 }
 fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> $type.hits {
     let i = px.y * screen.x + px.x;
     let range = u32($knob.range);
     let s = $self.hash(u32($knob.seed));
-    var origin = $self.point(s, i, 0u, range);
-    var aimed = $self.point(s, i, 3u, range);
+    // Special one draw in random::SPECIAL.
+    let grid = $self.r(s, i, 8u) % 4u == 0u;
+    var origin = $self.point(s, i, 0u, range, grid);
+    var aimed = $self.point(s, i, 3u, range, grid);
     if ($knob.aim == 1.0) {
         let c = $self.hash($self.r(s, i, 6u) ^ 0x51ed270bu);
         let a = c / 4u % 3u;
@@ -94,8 +69,10 @@ fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> $type.hits {
     }
     let p = $self.r(s, i, 7u);
     var tmax = 1000.0;
-    if (p % 4u == 0u) {
+    if (p % 4u == 0u && grid) {
         tmax = f32(p / 4u % (64u * range)) * (1.0 / 64.0);
+    } else if (p % 4u == 0u) {
+        tmax = abs($self.exact($self.r(s, i, 9u), range));
     }
     let h = $query.cast(Ray(origin, dir), tmax);
 $holds hits.orientation

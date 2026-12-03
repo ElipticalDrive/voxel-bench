@@ -2,6 +2,9 @@
 //! material, never 0. Seen from both sides; a ray in a triangle's plane meets it nowhere (it has
 //! no thickness). Where two triangles are met at the same distance, the one listed first counts, unless
 //! a technique states otherwise (the corner case `overlap` of its reference).
+#[cfg(test)]
+mod exact;
+
 use std::sync::Arc;
 
 use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, math::rounding_steps, measure_of};
@@ -31,8 +34,181 @@ pub fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
     n.map(|c| c / s)
 }
 
-/// What WGSL code sees of a triangle.
-const WGSL: &str = "struct Triangle { ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, cx: f32, cy: f32, cz: f32, material: u32 }\n";
+/// Where a ray passes a triangle's edges, exactly, for any finite `f32` corners and ray: the
+/// signs (-1, 0, 1) of `det[d, x - o, y - o]` for the edges (x, y) = (a, c), (b, a), (c, b),
+/// the ray's origin `o` and direction `d`. Its point in the triangle's plane lies on the edge
+/// where one is 0, inside where all three have one sign. In Möller and Trumbore's terms they are
+/// the signs of `u`, `v` and `det - u - v`. Computed in whole numbers (each `f32` a 24-bit whole
+/// number times a power of two, each product of three added exactly into numbers of 16-bit
+/// digits), so no rounding and no fused operation can change them; the same in WGSL
+/// (`triangle_sides`, declared with the type).
+pub fn sides(o: [f32; 3], d: [f32; 3], [a, b, c]: [[f32; 3]; 3]) -> [i32; 3] {
+    [(a, c), (b, a), (c, b)].map(|(x, y)| side(o, d, x, y))
+}
+
+/// Whether [`sides`] put the ray's point in the triangle (its edges its own if `closed`), and
+/// then the sign they share (the sign of Möller and Trumbore's determinant). All three 0: the
+/// ray runs in the triangle's plane and meets it nowhere.
+pub fn within(s: [i32; 3], closed: bool) -> Option<i32> {
+    let of = |sign: i32| s.iter().all(|&x| x == sign || (closed && x == 0)) && s.contains(&sign);
+    [1, -1].into_iter().find(|&sign| of(sign))
+}
+
+/// Digits of 16 bits, enough for any sum of the 18 products of three `f32` [`side`] adds.
+const DIGITS: usize = 56;
+
+/// `x` as a sign, a whole number below 2^24 and a power of two: `x = m * 2^e`.
+fn parts(x: f32) -> (bool, u32, i32) {
+    let b = x.to_bits();
+    let (exp, frac) = ((b >> 23 & 255) as i32, b & 0x7f_ffff);
+    if exp == 0 { (b >> 31 == 1, frac, -149) } else { (b >> 31 == 1, frac | 1 << 23, exp - 150) }
+}
+
+/// `x * y * z` added into `acc`, in digits of 16 bits from 2^-447 (the least such product).
+fn add_product(acc: &mut [u32; DIGITS], x: (u32, i32), y: (u32, i32), z: (u32, i32)) {
+    let at = (x.1 + y.1 + z.1 + 447) as u32;
+    let (q, r) = ((at / 16) as usize, at % 16);
+    // x * y in three digits.
+    let (a0, a1, b0, b1) = (x.0 & 0xffff, x.0 >> 16, y.0 & 0xffff, y.0 >> 16);
+    let (p00, p01, p10, p11) = (a0 * b0, a0 * b1, a1 * b0, a1 * b1);
+    let t1 = (p00 >> 16) + (p01 & 0xffff) + (p10 & 0xffff);
+    let t2 = (t1 >> 16) + (p01 >> 16) + (p10 >> 16) + p11;
+    let xy = [p00 & 0xffff, t1 & 0xffff, t2];
+    // z shifted by r, in three digits.
+    let (lo, hi) = ((z.0 & 0xffff) << r, (z.0 >> 16) << r);
+    let t = (lo >> 16) + (hi & 0xffff);
+    let zr = [lo & 0xffff, t & 0xffff, (hi >> 16) + (t >> 16)];
+    for (i, a) in xy.iter().enumerate() {
+        for (j, b) in zr.iter().enumerate() {
+            let p = a * b;
+            acc[q + i + j] += p & 0xffff;
+            acc[q + i + j + 1] += p >> 16;
+        }
+    }
+    let mut k = q;
+    while k + 1 < DIGITS && (k < q + 6 || acc[k] > 0xffff) {
+        acc[k + 1] += acc[k] >> 16;
+        acc[k] &= 0xffff;
+        k += 1;
+    }
+}
+
+/// The sign of `det[d, x - o, y - o]`, exactly: `det[d, x, y] - det[d, x, o] - det[d, o, y]`,
+/// each the six products `d_i x_j y_k` signed by the permutation.
+fn side(o: [f32; 3], d: [f32; 3], x: [f32; 3], y: [f32; 3]) -> i32 {
+    let (mut plus, mut minus) = ([0u32; DIGITS], [0u32; DIGITS]);
+    // The permutations of the axes, odd ones negated.
+    const PERMS: [([usize; 3], bool); 6] = [
+        ([0, 1, 2], false),
+        ([1, 2, 0], false),
+        ([2, 0, 1], false),
+        ([0, 2, 1], true),
+        ([2, 1, 0], true),
+        ([1, 0, 2], true),
+    ];
+    for (u, v, negated) in [(x, y, false), (x, o, true), (o, y, true)] {
+        for ([i, j, k], odd) in PERMS {
+            let (f, g, h) = (parts(d[i]), parts(u[j]), parts(v[k]));
+            if f.1 == 0 || g.1 == 0 || h.1 == 0 {
+                continue;
+            }
+            let acc = if f.0 ^ g.0 ^ h.0 ^ odd ^ negated { &mut minus } else { &mut plus };
+            add_product(acc, (f.1, f.2), (g.1, g.2), (h.1, h.2));
+        }
+    }
+    (0..DIGITS).rev().map(|k| plus[k].cmp(&minus[k])).find(|o| o.is_ne()).map_or(0, |o| o as i32)
+}
+
+/// What WGSL code sees of a triangle, and [`sides`] in WGSL (`triangle_sides(o, d, a, b, c) ->
+/// vec3<i32>`, the same digits).
+const WGSL: &str = "struct Triangle {
+    ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, cx: f32, cy: f32, cz: f32, material: u32
+}
+
+fn triangle_parts(x: f32) -> vec3<i32> {
+    let b = bitcast<u32>(x);
+    let e = i32((b >> 23u) & 255u);
+    let f = b & 0x7fffffu;
+    if (e == 0) { return vec3<i32>(i32(b >> 31u), i32(f), -149); }
+    return vec3<i32>(i32(b >> 31u), i32(f | 0x800000u), e - 150);
+}
+
+fn triangle_add_product(
+    acc: ptr<function, array<u32, 56>>, x: vec3<i32>, y: vec3<i32>, z: vec3<i32>
+) {
+    let at = u32(x.z + y.z + z.z + 447);
+    let q = at / 16u;
+    let r = at % 16u;
+    let a0 = u32(x.y) & 0xffffu;
+    let a1 = u32(x.y) >> 16u;
+    let b0 = u32(y.y) & 0xffffu;
+    let b1 = u32(y.y) >> 16u;
+    let p00 = a0 * b0;
+    let p01 = a0 * b1;
+    let p10 = a1 * b0;
+    let p11 = a1 * b1;
+    let t1 = (p00 >> 16u) + (p01 & 0xffffu) + (p10 & 0xffffu);
+    let t2 = (t1 >> 16u) + (p01 >> 16u) + (p10 >> 16u) + p11;
+    let xy = array<u32, 3>(p00 & 0xffffu, t1 & 0xffffu, t2);
+    let lo = (u32(z.y) & 0xffffu) << r;
+    let hi = (u32(z.y) >> 16u) << r;
+    let t = (lo >> 16u) + (hi & 0xffffu);
+    let zr = array<u32, 3>(lo & 0xffffu, t & 0xffffu, (hi >> 16u) + (t >> 16u));
+    for (var i = 0u; i < 3u; i++) {
+        for (var j = 0u; j < 3u; j++) {
+            let p = xy[i] * zr[j];
+            (*acc)[q + i + j] += p & 0xffffu;
+            (*acc)[q + i + j + 1u] += p >> 16u;
+        }
+    }
+    var k = q;
+    loop {
+        if (k + 1u >= 56u || (k >= q + 6u && (*acc)[k] <= 0xffffu)) { break; }
+        (*acc)[k + 1u] += (*acc)[k] >> 16u;
+        (*acc)[k] &= 0xffffu;
+        k++;
+    }
+}
+
+fn triangle_side(o: vec3<f32>, d: vec3<f32>, x: vec3<f32>, y: vec3<f32>) -> i32 {
+    var plus: array<u32, 56>;
+    var minus: array<u32, 56>;
+    let perms = array<vec4<u32>, 6>(
+        vec4<u32>(0u, 1u, 2u, 0u), vec4<u32>(1u, 2u, 0u, 0u), vec4<u32>(2u, 0u, 1u, 0u),
+        vec4<u32>(0u, 2u, 1u, 1u), vec4<u32>(2u, 1u, 0u, 1u), vec4<u32>(1u, 0u, 2u, 1u)
+    );
+    for (var w = 0u; w < 3u; w++) {
+        var u = x;
+        var v = y;
+        var negated = 0;
+        if (w == 1u) { v = o; negated = 1; }
+        if (w == 2u) { u = o; negated = 1; }
+        for (var n = 0u; n < 6u; n++) {
+            let pm = perms[n];
+            let f = triangle_parts(d[pm.x]);
+            let g = triangle_parts(u[pm.y]);
+            let h = triangle_parts(v[pm.z]);
+            if (f.y == 0 || g.y == 0 || h.y == 0) { continue; }
+            if ((f.x ^ g.x ^ h.x ^ i32(pm.w) ^ negated) == 1) {
+                triangle_add_product(&minus, f, g, h);
+            } else {
+                triangle_add_product(&plus, f, g, h);
+            }
+        }
+    }
+    for (var k = 55; k >= 0; k--) {
+        if (plus[k] != minus[k]) { return select(-1, 1, plus[k] > minus[k]); }
+    }
+    return 0;
+}
+
+fn triangle_sides(o: vec3<f32>, d: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>)
+    -> vec3<i32> {
+    let ac = triangle_side(o, d, a, c);
+    return vec3<i32>(ac, triangle_side(o, d, b, a), triangle_side(o, d, c, b));
+}
+";
+
 
 impl Element for Triangle {
     const WORDS: usize = 10;
