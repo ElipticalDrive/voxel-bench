@@ -47,10 +47,10 @@ fn counter(declares: bool, reads_it: bool) -> Component {
             pure: true,
             apis: native,
         }],
-        new: if reads_it { new_reading } else { new_setting },
+        new: mr_core::node_maker(if reads_it { new_reading } else { new_setting }),
         code: vec![],
         meta: &[],
-        known: known::none,
+        known: mr_core::known_maker(known::none),
         cases: Default::default(),
     }
 }

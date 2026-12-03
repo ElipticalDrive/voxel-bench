@@ -163,7 +163,7 @@ fn under(machine: &str) -> Under {
 fn frame_times(planting: &Planting, cost: u64, r: Rest) -> (Vec<f64>, u64) {
     let Planting { lib, ticks } = planting;
     let g = Graph::parse(&text()).unwrap();
-    let mut fed = Program::compile_with(&g, lib, Options { fuse: false, ..Options::default() }).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut fed = Program::compile_with(&g, lib, Options { fuse: false, skip_unchanged: false, ..Options::default() }).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
     ticks.cost.store(cost, SeqCst);
     let circumstance = Circumstance { graph: GRAPH.into(), size: "own".into(), name: "planted".into() };
     let mut pacer = Pacer::new(None, None, circumstance).unwrap();

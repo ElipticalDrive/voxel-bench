@@ -98,6 +98,7 @@ fn crashing(make: &MakeComponent) -> MakeComponent {
 fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
     let options = Options {
         fuse: false,
+        skip_unchanged: false,
         ..Options::default()
     };
     match Program::compile_with(g, lib, options).map(Fed::new) {

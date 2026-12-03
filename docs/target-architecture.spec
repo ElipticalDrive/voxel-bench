@@ -351,6 +351,7 @@ fn need : Input -> Need
 fn group : Input -> {Input}
 fn backends : Function -> {BackEnd}
 fn combine : Function -> Combine
+rel state_from_declared_reads(Function)  -- the state it writes is set from its declared reads alone
 fn grid_size : (Function, Frame) -> Nat   -- the grid a scatter writes into, from a value it reads
 fn cycle : Edge -> {Function}            -- functions on a path from the input's readers to the value's writer
 fn round_value : (Input, Nat) -> Value
@@ -376,7 +377,7 @@ N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it r
                 and (writes(f, Scatter) => declares(f, combine(f)))
               -- Access: at its own index, at any index, by calling. Write: its own state, one value at its
               -- own index, a scatter with a combine (unique, nearest wins), items emitted
-N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_after(f) = g(declared_reads(f))
+N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_from_declared_reads(f)
               -- a function states what it reads, its own state included; the checker runs it twice on equal
               -- reads from different starting states and shows a differing one
 N6a o  may    "the list of facts grows when a technique needs more"

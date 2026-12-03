@@ -180,7 +180,7 @@ pub fn undeclared_state_reads(c: &Component) -> Result<(), String> {
     if silent.is_empty() {
         return Ok(());
     }
-    let known = if c.inputs.is_empty() { vec![] } else { catch_unwind(c.known).unwrap_or_default() };
+    let known = if c.inputs.is_empty() { vec![] } else { catch_unwind(AssertUnwindSafe(|| (c.known)())).unwrap_or_default() };
     let mut reads: Vec<Vec<Option<Value>>> = known.into_iter().flat_map(|k| k.frames.into_iter().map(|f| f.inputs)).collect();
     if c.inputs.is_empty() {
         reads.push(vec![]);
