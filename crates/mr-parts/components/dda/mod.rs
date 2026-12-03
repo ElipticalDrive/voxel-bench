@@ -49,13 +49,21 @@ const CHOICES: [&str; 2] = ["empty", "cursor"];
 const EMPTY: u32 = 0;
 const CURSOR: u32 = 1;
 
-/// The walk over volume `V`, its code chosen by `C` (when its node is made).
-pub struct Walk<V, C>(V, PhantomData<C>);
+/// The walk over volume `V`, its code chosen by `C` (when its node is made), with the volume's
+/// bounds asked once when it is made (once a frame), not per ray.
+pub struct Walk<V, C>(V, ([i32; 3], [i32; 3]), PhantomData<C>);
+
+impl<V: VoxelVolume, C> Walk<V, C> {
+    fn over(volume: V) -> Walk<V, C> {
+        let bounds = volume.bounds();
+        Walk(volume, bounds, PhantomData)
+    }
+}
 
 impl<V: VoxelVolume, C: Choices, O: Orient> RayQuery<O> for Walk<V, C> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
-        let (lo, hi) = self.0.bounds();
+        let (lo, hi) = self.1;
         if (0..3).any(|a| hi[a] <= lo[a]) {
             return None;
         }
@@ -300,7 +308,7 @@ pub struct Node<C>(bool, PhantomData<C>);
 /// node's own `call` alike: the walk over the volume.
 #[inline]
 pub fn cast<C: Choices, V: VoxelVolume>(_: C, _: &Node<C>, volume: V) -> Walk<V, C> {
-    Walk(volume, PhantomData)
+    Walk::over(volume)
 }
 
 /// Its scalar code: its element function.
@@ -367,9 +375,9 @@ mod tests {
         let ray = Ray { origin, dir };
         let want = nearest_cell_in::<Orientation>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells });
-        let plain = Walk::<_, Off<Off<No>>>(volume.clone(), PhantomData);
+        let plain = Walk::<_, Off<Off<No>>>::over(volume.clone());
         let got: Option<Hit<Orientation>> = plain.cast(&ray, 1000.0);
-        let skipping = Walk::<_, mr_core::On<Off<No>>>(volume, PhantomData);
+        let skipping = Walk::<_, mr_core::On<Off<No>>>::over(volume);
         let skipping: Option<Hit<Orientation>> = skipping.cast(&ray, 1000.0);
         let bits = |h: Option<Hit<Orientation>>| h.map(|h| (h.t.to_bits(), h.cell, h.orientation.0.map(f32::to_bits)));
         assert_eq!(bits(got), bits(want), "{ray:?}");

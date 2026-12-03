@@ -12,11 +12,13 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Wr
 /// The plane's axes in a ray's coordinates.
 const AXES: [usize; 2] = [0, 2];
 
-pub struct March<H>(H);
+/// The march over heightfield `H`, with its bounds asked once when it is made (once a frame),
+/// not per ray.
+pub struct March<H>(H, ([i32; 2], [i32; 2]));
 
 impl<H: Heightfield, O: Orient> RayQuery<O> for March<H> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        let (lo, hi) = self.0.bounds();
+        let (lo, hi) = self.1;
         if (0..2).any(|i| hi[i] <= lo[i]) {
             return None;
         }
@@ -268,7 +270,8 @@ pub struct Node(bool);
 /// it as its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn cast<H: Heightfield>(_: &Node, heightfield: H) -> March<H> {
-    March(heightfield)
+    let bounds = heightfield.bounds();
+    March(heightfield, bounds)
 }
 
 impl DynNode for Node {
