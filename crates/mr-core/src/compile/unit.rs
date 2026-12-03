@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::{Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}};
-use super::{Held, Program, Slot, bind::written, failure::refuse, rounds::Keys};
+use super::{Crossing, Held, Program, Slot, bind::written, failure::refuse, rounds::Keys};
 
 /// A count of items a unit's call wrote on the device, for the unit's later calls: the counter
 /// (one word), the room it may not exceed, and which of the unit's emissions it is.
@@ -396,7 +396,7 @@ impl Program {
                 Some(c) => Some(c.counter.clone()),
                 None => {
                     let len = self.put_on(e, slot);
-                    Some(self.upload(e, &[len as u32]))
+                    Some(self.cross(e, Crossing::Length(slot), vec![len as u32]))
                 }
             },
             Bind::Keys(slot) if self.keyed(slot) => {
@@ -406,7 +406,10 @@ impl Program {
                 Some(buf)
             }
             Bind::Keys(_) => None,
-            Bind::Empty(slot) => Some(self.upload(e, &[self.empty_now.contains(&slot) as u32])),
+            Bind::Empty(slot) => {
+                let empty = self.empty_now.contains(&slot) as u32;
+                Some(self.cross(e, Crossing::Empty(slot), vec![empty]))
+            }
             Bind::Count(slot) => {
                 let buf = self.engines[e].backend.alloc(1);
                 let (_, items, room) = outs.emitted.iter().find(|x| x.0 == slot).expect("emit first").clone();

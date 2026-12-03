@@ -127,7 +127,8 @@ impl Program {
     }
 
     /// How many bytes the last frame wrote from the host to devices (values and states put
-    /// there; a state's copy following words that changed is given only the words that did).
+    /// there): only the words differing from those last sent into a buffer kept across frames,
+    /// so a frame in which no value changed writes none.
     pub fn uploaded(&self) -> usize {
         self.uploaded
     }

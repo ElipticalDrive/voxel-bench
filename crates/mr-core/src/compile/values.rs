@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{DynNode, Value, backend::Buf};
-use super::{Program, Slot};
+use super::{Crossing, Program, Slot};
 
 impl Program {
     /// Node `n`'s state as words: its owner's copy, or its node object's words when it takes
@@ -169,13 +169,10 @@ impl Program {
             (None, None) => panic!("a value was not produced"),
         };
         let count = words.len() / stored.words;
-        // No elements: one of zeros uploaded all the same (the count says none), since code
+        // No elements: one of zeros put there all the same (the count says none), since code
         // holding words may bind no less than one element.
-        let buf = if count == 0 {
-            self.upload(e, &vec![0; stored.words.max(1)])
-        } else {
-            self.upload(e, &words)
-        };
+        let words = if count == 0 { vec![0; stored.words.max(1)] } else { words };
+        let buf = self.cross(e, Crossing::Value(slot), words);
         self.slots[slot].held.push((e, buf, count));
         count
     }
@@ -221,39 +218,60 @@ impl Program {
     }
 
     /// Makes engine `e`'s copy of node `m`'s state (one following words written elsewhere)
-    /// hold `words`, of version `version`. A binding keeping its length, whose buffer nothing
-    /// else holds, is given only the runs of words differing from those last sent into it,
-    /// where its back end writes in place; any other is uploaded whole (one changing size, the
-    /// copy's first words).
+    /// hold `words`, of version `version`, each binding sent as [`Program::send`] does over
+    /// the words last sent into it.
     fn send_state(&mut self, e: usize, m: usize, words: Vec<Vec<u32>>, version: u64) {
-        let backend = self.engines[e].backend.clone();
         let copy = self.states[m].copies.entry(e).or_default();
-        let mut buffers = std::mem::take(&mut copy.buffers);
+        let buffers = std::mem::take(&mut copy.buffers);
         let sent = std::mem::take(&mut copy.sent);
-        let same = buffers.len() == words.len() && sent.len() == words.len();
-        buffers.truncate(words.len());
-        let mut bytes = 0;
-        for (k, w) in words.iter().enumerate() {
-            if same && buffers[k].1 == w.len() && sent[k].len() == w.len() && Arc::strong_count(&buffers[k].0) == 1 {
-                let runs = differing(&sent[k], w);
-                // A back end that cannot write in place writes nothing at the first.
-                if runs.iter().all(|&(a, b)| backend.write(&buffers[k].0, a, &w[a..b])) {
-                    bytes += runs.iter().map(|(a, b)| 4 * (b - a)).sum::<usize>();
-                    continue;
-                }
-            }
-            let buf = (backend.upload(w), w.len());
-            bytes += 4 * w.len();
-            match buffers.get_mut(k) {
-                Some(b) => *b = buf,
-                None => buffers.push(buf),
-            }
-        }
-        self.uploaded += bytes;
+        let mut kept: Vec<Option<(Buf, Vec<u32>)>> = match buffers.len() == sent.len() {
+            true => buffers.into_iter().map(|b| b.0).zip(sent).map(Some).collect(),
+            false => vec![],
+        };
+        kept.resize_with(words.len(), || None);
+        let (buffers, sent) = words.into_iter().zip(kept).map(|(w, k)| {
+            let len = w.len();
+            let (buf, w) = self.send(e, k, w);
+            ((buf, len), w)
+        }).unzip();
         let copy = self.states[m].copies.get_mut(&e).expect("made above");
         copy.buffers = buffers;
-        copy.sent = words;
+        copy.sent = sent;
         copy.version = Some(version);
+    }
+
+    /// Puts `words` on engine `e` as `what` (see [`Program::send`]), over the buffer and words
+    /// it last sent there; returns the buffer.
+    pub(super) fn cross(&mut self, e: usize, what: Crossing, words: Vec<u32>) -> Buf {
+        let kept = self.crossed.remove(&(what, e));
+        if let (Some((buf, _)), Crossing::Value(slot)) = (&kept, what) {
+            // Last frame's value no longer holds it: nothing reads that value.
+            self.last[slot].held.retain(|h| !Arc::ptr_eq(&h.1, buf));
+        }
+        let (buf, words) = self.send(e, kept, words);
+        self.crossed.insert((what, e), (buf.clone(), words));
+        buf
+    }
+
+    /// The one way words go from the host to engine `e`: a buffer holding `words`, with the
+    /// words it holds kept for the next send. Into `kept` (a buffer and the words last sent
+    /// into it) when it is as long and nothing else holds it, only the runs of words differing
+    /// from those sent are written, where its back end writes in place (nothing when they are
+    /// equal); else a buffer is uploaded whole.
+    fn send(&mut self, e: usize, kept: Option<(Buf, Vec<u32>)>, words: Vec<u32>) -> (Buf, Vec<u32>) {
+        let backend = self.engines[e].backend.clone();
+        if let Some((buf, sent)) = kept
+            && sent.len() == words.len()
+            && Arc::strong_count(&buf) == 1
+        {
+            let runs = differing(&sent, &words);
+            // A back end that cannot write in place writes nothing at the first.
+            if runs.iter().all(|&(a, b)| backend.write(&buf, a, &words[a..b])) {
+                self.uploaded += runs.iter().map(|(a, b)| 4 * (b - a)).sum::<usize>();
+                return (buf, words);
+            }
+        }
+        (self.upload(e, &words), words)
     }
 
     /// A buffer on engine `e` holding `words`, counted as written from the host.

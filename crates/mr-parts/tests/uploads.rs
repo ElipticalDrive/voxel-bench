@@ -1,9 +1,10 @@
-//! A state held on a device and following words written elsewhere is given only the words that
-//! changed: spine-gpu.graph keeps its storage on the CPU, its open functions compiled into the
-//! walk on the GPU with its state, so a patch of the world changes a few of the words the GPU
-//! holds. Counted by `Program::uploaded` (bytes written from the host in a frame), the state's
-//! share being what a frame uploads beyond one that changes nothing; each frame's image equals
-//! that of a program made anew from the patched world.
+//! Words crossing from the host to a device are given only where they changed since last sent:
+//! spine-gpu.graph keeps its storage on the CPU, its open functions compiled into the walk on
+//! the GPU with its state, so a patch of the world changes a few of the words the GPU holds;
+//! its inputs (view, colours, lighting) and the camera made from the view on the CPU cross to
+//! the GPU each frame. Counted by `Program::uploaded` (bytes written from the host in a frame):
+//! a frame in which no value changed uploads nothing; each frame's image equals that of a
+//! program made anew from the same world and inputs.
 use std::{collections::BTreeMap, fs};
 
 use mr_core::{Builds, Graph, InputElement, Options, Program};
@@ -25,10 +26,17 @@ fn words(changes: &World) -> Vec<u32> {
 struct Run {
     p: Program,
     element: InputElement,
+    /// The other inputs: name, element and the words given.
+    inputs: Vec<(String, InputElement, Vec<u32>)>,
 }
 
 impl Run {
     fn new(world: &World) -> Option<Run> {
+        Run::with(world, &[])
+    }
+
+    /// A program as [`Run::new`] makes it, the inputs named in `given` given those words.
+    fn with(world: &World, given: &[(&str, Vec<u32>)]) -> Option<Run> {
         let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
         // Built code in place from the first frame: no build swapped in between frames.
         let wait = Options { builds: Builds::Wait, ..Options::default() };
@@ -41,15 +49,18 @@ impl Run {
             Err(e) => panic!("{e:?}"),
         };
         let mut element = None;
+        let mut inputs = vec![];
         for (name, el, w) in Feeder::of(&p).values() {
             if name == "world" {
                 element = Some(el);
             } else {
-                p.set_input(&name, &el, w).unwrap();
+                let w = given.iter().find(|g| g.0 == name).map_or(w, |g| g.1.clone());
+                p.set_input(&name, &el, w.clone()).unwrap();
+                inputs.push((name, el, w));
             }
         }
         mr_parts::set_size(&mut p, SCREEN).unwrap();
-        let mut run = Run { p, element: element.expect("a world input") };
+        let mut run = Run { p, element: element.expect("a world input"), inputs };
         run.set(world);
         Some(run)
     }
@@ -57,6 +68,18 @@ impl Run {
     /// Gives `changes` as the next frame's world changes.
     fn set(&mut self, changes: &World) {
         self.p.set_input("world", &self.element, words(changes)).unwrap();
+    }
+
+    /// The words input `name` was last given.
+    fn input(&self, name: &str) -> Vec<u32> {
+        self.inputs.iter().find(|i| i.0 == name).unwrap().2.clone()
+    }
+
+    /// Gives input `name` the words `w` for the next frame.
+    fn give(&mut self, name: &str, w: Vec<u32>) {
+        let k = self.inputs.iter().position(|i| i.0 == name).unwrap();
+        self.p.set_input(name, &self.inputs[k].1, w.clone()).unwrap();
+        self.inputs[k].2 = w;
     }
 
     /// One frame with `changes`: its image and the bytes it uploaded.
@@ -132,11 +155,10 @@ fn a_patched_state_uploads_only_the_words_that_changed() {
     let Some(mut run) = Run::new(&world) else { return };
     let (_, first) = run.frame(&world);
     let (_, second) = run.frame(&World::new());
-    let state = first - second;
-    // The inputs' values are put on the GPU again in the second frame, no more after.
     let (_, idle) = run.frame(&World::new());
-    eprintln!("first frame {first} bytes, the second {second}, then {idle}: the state {state}");
-    assert!(state > 1000, "the state's full upload is counted: {state} bytes");
+    eprintln!("first frame {first} bytes, the second {second}, then {idle}");
+    assert!(first > 1000, "the state's full upload is counted: {first} bytes");
+    assert_eq!((second, idle), (0, 0), "frames in which no value changed upload nothing");
     for (what, patch, want) in patches(&world) {
         let (image, bytes) = run.frame(&patch);
         let sent = bytes - idle;
@@ -145,7 +167,7 @@ fn a_patched_state_uploads_only_the_words_that_changed() {
         let (expected, whole) = fresh.frame(&world);
         let (_, fresh_second) = fresh.frame(&World::new());
         let full = whole - fresh_second;
-        eprintln!("{what}: {sent} bytes of the state's {full}");
+        eprintln!("{what}: {sent} bytes of the first frame's {full}");
         assert_eq!(image.matching(&expected), 1.0, "{what}: the image differs from a program made anew");
         match want {
             Want::AtMost(most) => assert!(sent <= most.min(full), "{what}: {sent} bytes uploaded, at most {} wanted", most.min(full)),
@@ -156,5 +178,46 @@ fn a_patched_state_uploads_only_the_words_that_changed() {
         }
         let (_, again) = run.frame(&World::new());
         assert_eq!(again, idle, "{what}: a frame changing nothing uploads no state");
+    }
+}
+
+/// An input changed in some words uploads those words; one changing size is uploaded whole;
+/// each frame's image is the one a program made anew with those inputs gives in its first frame.
+#[test]
+fn inputs_crossing_to_a_device_upload_only_the_words_that_changed() {
+    let _keep = mr_core::Keep::new();
+    let world = first_world();
+    let Some(mut run) = Run::new(&world) else { return };
+    run.frame(&world);
+    let colours = run.input("colours");
+    let lighting = run.input("lighting");
+    assert!(colours.len() >= 6 && lighting.len() >= 3, "materials and a sky to change");
+    let brighter = |w: u32| (f32::from_bits(w) * 0.5 + 0.1).to_bits();
+    let mut one_colour = colours.clone();
+    one_colour[4] = brighter(one_colour[4]);
+    let mut sky = lighting.clone();
+    sky[0] = brighter(sky[0]);
+    let mut more = one_colour.clone();
+    more.extend_from_slice(&one_colour[3..6]);
+    // Name, words given, bytes the frame uploads (each case leaving its words in place); one
+    // changing size uploads its words whole and its count of elements.
+    let cases: Vec<(&str, Vec<u32>, usize)> = vec![
+        ("colours", colours.clone(), 0),
+        ("colours", one_colour.clone(), 4),
+        ("lighting", sky.clone(), 4),
+        ("colours", more.clone(), 4 * more.len() + 4),
+        ("colours", one_colour.clone(), 4 * one_colour.len() + 4),
+    ];
+    for (name, words, want) in cases {
+        run.give(name, words.clone());
+        let (image, bytes) = run.frame(&World::new());
+        let given = [("colours", run.input("colours")), ("lighting", run.input("lighting"))];
+        let Some(mut fresh) = Run::with(&world, &given) else { return };
+        let (expected, _) = fresh.frame(&world);
+        eprintln!("{name} of {} words: {bytes} bytes", words.len());
+        assert_eq!(image.matching(&expected), 1.0, "{name}: the image differs from a program made anew");
+        assert_eq!(bytes, want, "{name} of {} words: {bytes} bytes uploaded, {want} wanted", words.len());
+        let (_, again) = run.frame(&World::new());
+        assert_eq!(again, 0, "{name}: a frame changing nothing uploads nothing");
     }
 }

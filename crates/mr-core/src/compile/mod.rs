@@ -149,6 +149,15 @@ const ALL: [u32; 2] = [0, u32::MAX];
 /// A slot's stored form on an engine: (engine, buffer, number of elements).
 type Held = (usize, Buf, usize);
 
+/// Words the host puts on a device for a slot: its value's stored form, its number of elements,
+/// or whether it holds the empty value.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Crossing {
+    Value(usize),
+    Length(usize),
+    Empty(usize),
+}
+
 /// What a slot holds this frame: the Rust value, its stored form on back ends holding words
 /// (with its number of elements), or both.
 #[derive(Default)]
@@ -268,6 +277,9 @@ pub struct Program {
     waits: usize,
     /// How many bytes this frame wrote from the host to devices.
     uploaded: usize,
+    /// Per crossing and engine, the buffer last written from the host and the words sent into
+    /// it, kept across frames: the next crossing writes only the words differing from them.
+    crossed: HashMap<(Crossing, usize), (Buf, Vec<u32>)>,
     /// Every edge of the graph, in its order, and how it came out.
     edges: Vec<EdgeShown>,
     /// Per shown edge, the index of the edge of the graph given it comes from (a node made once
