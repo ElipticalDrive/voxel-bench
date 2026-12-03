@@ -20,7 +20,9 @@ const USAGE: &str = "usage:
   multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
                                                edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a
                                                script of its commands, MR_EDITOR_SECONDS=N closes it)
-  multirenderer parts                          list the library's components and edge types
+  multirenderer parts                          list the library's components and edge types;
+                                               fails on a refused part or a component reading its
+                                               state unsaid, names what that check cannot cover
   multirenderer run GRAPH... [WxH] [OUT_DIR] [OUTPUT=SINK...]
                                                make one frame and hand each output node to its
                                                sink: OUTPUT=window (shown live in a window, flying
@@ -665,10 +667,28 @@ fn refused() -> Result<(), String> {
     if refused.is_empty() { Ok(()) } else { Err(format!("the library refuses {} parts", refused.len())) }
 }
 
+/// The check of undeclared state reads over the library ([`mr_core::check::undeclared_state_reads`]):
+/// what it cannot cover is named; fails where a component reads its state without declaring it.
+fn state_reads() -> Result<(), String> {
+    let mut found = 0;
+    for (name, r) in mr_core::check::undeclared_state_reads(&mr_parts::library()) {
+        match r {
+            Err(why) => {
+                found += 1;
+                eprintln!("reads its state unsaid: {name}: {why}");
+            }
+            Ok(mr_core::known::StateReads::NotCovered(why)) => println!("flagged: {name}: state reads not covered: {why}"),
+            Ok(_) => {}
+        }
+    }
+    if found == 0 { Ok(()) } else { Err(format!("{found} components read their state without declaring it")) }
+}
+
 /// Every node check's score judged against the record ([`mr_core::guard`]); `record`: the new
 /// and better ones written into it. Fails when one is worse.
 fn scores(record: bool) -> Result<(), String> {
     refused()?;
+    state_reads()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(mr_core::guard::NODE_SCORES);
     let mut records = mr_core::guard::Records::load(&path)?;
     let ways = match option::<usize>("ways")? {
@@ -794,6 +814,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("{:?} {}", p.kind, p.name);
             }
             refused()?;
+            state_reads()?;
         }
         Some("scores") if args.iter().skip(1).all(|a| a.starts_with("--")) => scores(false)?,
         Some("scores") if args.get(1).is_some_and(|a| a == "record") && args.iter().skip(2).all(|a| a.starts_with("--")) => scores(true)?,

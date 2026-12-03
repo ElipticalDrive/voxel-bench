@@ -425,7 +425,8 @@ fn a_generators_stored_output_is_the_same_on_the_gpu() {
 }
 
 /// Planted: the library's first generator writing one stored output once, its function given
-/// WGSL code too that gives the default of its type's words each frame. Found where the GPU
+/// code (WGSL) on the GPU API its output's type has a form in too, giving the default of its
+/// type's words each frame. Found where the GPU
 /// can be opened.
 #[test]
 fn a_generator_giving_otherwise_on_the_gpu_is_found() {
@@ -438,16 +439,17 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
         .find(|p| p.component.functions[0].domain == Domain::Once && p.component.outputs[0].stored.is_some())
         .map(|p| (p.name, p.component.clone()))
         .expect("a generator writing one stored output once");
-    let ty = c.outputs[0].stored.and_then(|s| s.element("wgsl")).expect("a WGSL type of its output").name;
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let (api, ty) = c.outputs[0].stored.and_then(|s| s.types.iter().find(|t| !native(t.api))).map(|t| (t.api, t.name)).expect("a GPU type of its output");
     let code: &'static str = Box::leak(format!("fn $self.{}() -> {ty} {{ var v: {ty}; return v; }}\n", c.functions[0].name).into_boxed_str());
-    c.functions[0].apis.push("wgsl");
+    c.functions[0].apis.push(api);
     c.functions[0].reads.clear();
     c.functions[0].writes = vec![Write::Output { port: 0, how: Out::One }];
-    c.code.push(("wgsl", code));
+    c.code.push((api, code));
     let mut planted = lib.clone();
     planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
     assert_eq!(stored_on_both(&planted).len(), stored_on_both(&lib).len() + 1);
-    if stored_frames(&planted, name, planted.component(name).unwrap().outputs[0].name, Some("wgsl")).is_none() {
+    if stored_frames(&planted, name, planted.component(name).unwrap().outputs[0].name, Some(api)).is_none() {
         eprintln!("SKIPPED: the GPU cannot be opened");
         return;
     }

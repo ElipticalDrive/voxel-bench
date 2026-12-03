@@ -613,11 +613,43 @@ pub fn unchecked(lib: &Library) -> Vec<&'static str> {
     made.parts.iter().filter(|p| p.meaning.is_none() && fits(p)).map(|p| p.name).collect()
 }
 
-/// Every component of the library that writes its state and reads it without declaring it
-/// ([`crate::known::undeclared_state_reads`]): its name and why.
-pub fn undeclared_state_reads(lib: &Library) -> Vec<(&'static str, String)> {
+/// [`crate::known::undeclared_state_reads`] of `c` on its known answers' inputs
+/// ([`crate::known::known_reads`]); for a component with inputs and no known answers, on one
+/// value of each input made by a generator of the library giving its type (an input no
+/// generator gives left unconnected where it need not be; not covered where it must be).
+pub fn state_reads(lib: &Library, c: &Component) -> Result<crate::known::StateReads, String> {
+    let known = crate::known::known_reads(c);
+    if !known.is_empty() {
+        return crate::known::undeclared_state_reads(c, &known);
+    }
     let made = lib.made();
-    made.parts.iter().filter_map(|p| crate::known::undeclared_state_reads(&p.component).err().map(|e| (p.name, e))).collect()
+    let mut inputs = vec![];
+    for port in &c.inputs {
+        let given = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).find_map(|p| {
+            let at = p.component.outputs.iter().position(|o| o.ty == port.ty)?;
+            crate::known::call(&p.component, &[]).ok()?.swap_remove(at)
+        });
+        match (given, port.need) {
+            (Some(v), _) => inputs.push(Some(v)),
+            (None, crate::Need::Always) => {
+                let silent = c.functions.iter().any(|f| f.writes_state() && !f.reads.contains(&crate::Read::State));
+                return Ok(if silent {
+                    crate::known::StateReads::NotCovered(format!("no known answers, and no generator of the library gives its input `{}` ({})", port.name, port.ty_name))
+                } else {
+                    crate::known::StateReads::Declared
+                });
+            }
+            (None, _) => inputs.push(None),
+        }
+    }
+    crate::known::undeclared_state_reads(c, &[inputs])
+}
+
+/// Every component of the library with what the check of undeclared state reads made of it
+/// ([`state_reads`]): `Err` where it writes its state and reads it without declaring it.
+pub fn undeclared_state_reads(lib: &Library) -> Vec<(&'static str, Result<crate::known::StateReads, String>)> {
+    let made = lib.made();
+    made.parts.iter().map(|p| (p.name, state_reads(lib, &p.component))).collect()
 }
 
 /// A node with the knobs it gets: `seed` where declared.
@@ -1048,7 +1080,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
-    if let Err(why) = crate::known::undeclared_state_reads(&c) {
+    if let Err(why) = state_reads(lib, &c) {
         return vec![unscored("-", format!("component `{name}`: {why}"))];
     }
     if references_of(lib, &c).is_empty() {
