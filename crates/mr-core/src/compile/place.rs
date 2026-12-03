@@ -142,7 +142,7 @@ impl Placing<'_> {
             }
         } else if !native {
             if let Err(reason) = engine.backend.offers(plan, n, f) {
-                self.errors.push(invalid(plan.name(n, f), reason));
+                self.errors.push(Invalid::unfit(plan.name(n, f), reason));
                 return false;
             }
             for w in &decl.writes {

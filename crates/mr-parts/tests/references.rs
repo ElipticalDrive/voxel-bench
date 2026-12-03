@@ -1897,6 +1897,34 @@ fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
     assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
 }
 
+/// Planted: a technique whose code for an API chooses by `$if INPUT.NAME`, the chosen branch made
+/// not to build, fed by a part offering NAME and one not, in both orders (which way compiles
+/// first, said by what fed it, differs): the check fails with the compiler's words wherever the
+/// API is reached, though a way compiles; mended it scores.
+#[test]
+fn a_fault_in_code_one_provider_chooses_fails_in_either_order() {
+    let lib = mr_parts::library();
+    let b = mr_testing::unbuildable_branch(&lib);
+    let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
+    let there = |s: &&Score| s.placement.starts_with(&format!("{} on ", b.api));
+    let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
+    for offering_first in [true, false] {
+        let scores = check(&b.library(&lib, false, offering_first), b.name, &sampling);
+        if scores.iter().filter(there).all(|s| s.outcome.as_ref().is_err_and(|e| e.unreachable)) {
+            return eprintln!("SKIPPED: {} cannot be reached here", b.api);
+        }
+        assert!(scores.iter().all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
+        let (first, second) = if offering_first { (b.offering, b.plain) } else { (b.plain, b.offering) };
+        let fed = |s: &&Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().any(|f| f.starts_with(first)) && !i.fed.iter().any(|f| f.starts_with(second)));
+        assert!(scores.iter().filter(there).all(|s| fed(&s)), "fed first by {first}: {:#?}", shown(&scores));
+        let scores = check(&b.library(&lib, true, offering_first), b.name, &sampling);
+        println!("{:#?}", shown(&scores));
+        let fault = |s: &&Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("this is not"));
+        assert!(scores.iter().any(|s| there(&s)) && scores.iter().filter(there).all(|s| fault(&s)), "{:#?}", shown(&scores));
+        assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
+    }
+}
+
 /// Planted: an API whose one device cannot be opened, and a technique running natively given it
 /// besides its own: its scores there are not checked (not reachable here, the opener's words
 /// said), never failed; a recorded key there is not judged gone; its other scores are judged.

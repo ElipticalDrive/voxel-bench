@@ -217,6 +217,102 @@ pub fn unbuildable_where(lib: &Library, fits: impl Fn(&mr_core::Component) -> bo
     (name, api, with(broken), with(c))
 }
 
+/// Planted: the library's first technique (compared with a reference) whose code for an API that
+/// is not native chooses by a line `$if INPUT.NAME` outside any other choice, where one part of
+/// the library with code there gives INPUT's type offering `NAME` and another gives it without:
+/// the line after it made not to build ([`Branch`]).
+pub fn unbuildable_branch(lib: &Library) -> Branch {
+    let made = lib.made();
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    // The `$if` lines of `code` outside any other choice: (line, input, name).
+    let choices = |code: &'static str| {
+        let mut depth = 0usize;
+        let mut found = vec![];
+        for (i, line) in code.lines().enumerate() {
+            let t = line.trim();
+            if depth == 0
+                && let Some((input, name)) = t.strip_prefix("$if ").and_then(|c| c.trim().split_once('.'))
+            {
+                found.push((i, input, name));
+            }
+            if ["$if ", "$with ", "$holds "].iter().any(|m| t.starts_with(m)) {
+                depth += 1;
+            } else if t == "$end" {
+                depth = depth.saturating_sub(1);
+            }
+        }
+        found
+    };
+    made.parts
+        .iter()
+        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared))
+        .find_map(|p| {
+            let c = &p.component;
+            let (api, code) = c.code.iter().copied().find(|(a, _)| !native(a))?;
+            choices(code).into_iter().find_map(|(line, input, name)| {
+                let ty = c.inputs.iter().find(|i| i.name == input)?.ty;
+                let gives = |q: &mr_core::meta::Part, offering: bool| {
+                    q.name != p.name
+                        && lib.has_code(&q.component, api)
+                        && q.component.outputs.iter().any(|o| o.ty == ty)
+                        && q.component.outputs.iter().filter(|o| o.ty == ty).any(|o| o.offers.contains(&name)) == offering
+                };
+                let offering = made.parts.iter().find(|q| gives(q, true))?.name;
+                let plain = made.parts.iter().find(|q| gives(q, false))?.name;
+                let mut broken = c.clone();
+                for (a, code) in broken.code.iter_mut().filter(|(a, _)| *a == api) {
+                    let mut lines: Vec<String> = code.lines().map(String::from).collect();
+                    lines.insert(line + 1, format!("this is not {a} code;"));
+                    *code = Box::leak(lines.join("\n").into_boxed_str());
+                }
+                Some(Branch { name: p.name, api, ty, offering, plain, broken, mended: c.clone() })
+            })
+        })
+        .expect("a technique choosing its code by what a provider offers, and providers both ways")
+}
+
+/// What [`unbuildable_branch`] planted.
+pub struct Branch {
+    /// The technique's name.
+    pub name: &'static str,
+    /// The API whose code chooses.
+    pub api: &'static str,
+    /// The type of the input it chooses by.
+    pub ty: std::any::TypeId,
+    /// A part giving that type offering the name the line asks.
+    pub offering: &'static str,
+    /// A part giving that type without offering it.
+    pub plain: &'static str,
+    /// The technique with the chosen branch made not to build.
+    pub broken: mr_core::Component,
+    /// The technique as it is.
+    pub mended: mr_core::Component,
+}
+
+impl Branch {
+    /// `lib` with the technique broken or mended, and of the parts giving the type only the
+    /// two, first in the library, the one offering first or second.
+    pub fn library(&self, lib: &Library, broken: bool, offering_first: bool) -> Library {
+        let mut l = lib.clone();
+        let c = if broken { self.broken.clone() } else { self.mended.clone() };
+        l.components.iter_mut().find(|(n, _)| *n == self.name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+        let ty = self.ty;
+        let mut kept = vec![];
+        l.components.retain(|(n, m)| {
+            let keep = *n == self.offering || *n == self.plain;
+            if keep {
+                kept.push((*n, m.clone()));
+            }
+            keep || *n == self.name || !m().outputs.iter().any(|o| o.ty == ty)
+        });
+        kept.sort_by_key(|(n, _)| (*n == self.offering) != offering_first);
+        for (k, part) in kept.into_iter().enumerate() {
+            l.components.insert(k, part);
+        }
+        l
+    }
+}
+
 /// Planted: the library's first technique (compared with a reference) given one open function
 /// more, listing no API to run in, so its code offers no placement (an open function runs
 /// where its callers do: no API has code for all of them): its name and the library planted.

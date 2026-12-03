@@ -115,12 +115,13 @@ pub struct Score {
 pub struct Unscored {
     /// The error's text.
     pub why: String,
-    /// Whether every graph tried was refused only for what cannot be reached on this machine (a
-    /// device that cannot be opened, or lacks a capability the code declares;
-    /// [`crate::Invalid::unreachable`]) or as a way that does not fit
-    /// ([`crate::Invalid::unfit`]), one at least for the first: not checked, never a failure.
-    /// Every graph refused as not fitting, any other refusal, of the component, its reference
-    /// or a graph of it, and any failed run, is a failure.
+    /// Whether every graph tried (every way of feeding its inputs, compiled once per check) was
+    /// refused only for what cannot be reached on this machine (a device that cannot be opened,
+    /// or lacks a capability the code declares; [`crate::Invalid::unreachable`]) or as a way
+    /// that does not fit ([`crate::Invalid::unfit`]), one at least for the first: not checked,
+    /// never a failure. Every graph refused as not fitting, any other refusal, of the
+    /// component, its reference or any graph of it, whether or not another way compiled (code
+    /// a provider chooses is seen only in its way), and any failed run, is a failure.
     pub unreachable: bool,
 }
 
@@ -1058,7 +1059,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             }
         }
     }
-    // Inputs: each fed once, read by both; every way of feeding them tried in turn.
+    // Inputs: each fed once, read by both; every way of feeding them tried.
     let mut feeds = vec![];
     let deep = deep(c, setup.made);
     for (i, input) in c.inputs.iter().enumerate() {
@@ -1356,7 +1357,7 @@ impl Refused {
 fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Ideal, Unscored> {
     let options = Options { fuse: false, ..Options::default() };
     let mut kept = Ideal::default();
-    // The way of feeding found for the first seed is kept for the others.
+    // The way of feeding run for the first seed is kept for the others.
     let mut way = None;
     // As many ranks as were needed so far: the last gives no answer that is new.
     let mut ranks = setup.rank.map_or(1, |r| (r.most + 1).min(2));
@@ -1375,6 +1376,8 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         }
         let mut refusals = vec![];
         let mut program = None;
+        // For the first seed every way is compiled (a fault in one, such as code its provider
+        // chooses, is a failure whichever compiles); the first compiling runs, and is kept.
         let ks = match way {
             Some(w) => w..w + 1,
             None => 0..candidates.len(),
@@ -1382,7 +1385,7 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         for k in ks {
             let g = &left_out(lib, c, modes, candidates.graph(k));
             match Program::compile_with(g, lib, options) {
-                Ok(p) => {
+                Ok(p) if program.is_none() => {
                     way = Some(k);
                     // Providers' ids start with their input's prefix, `i`.
                     ideal.fed = g
@@ -1397,19 +1400,19 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                     ideal.open_only = k >= whole;
                     ideal.devices = p.device_names();
                     program = Some(p);
-                    break;
                 }
+                Ok(_) => {}
                 Err(e) => refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
             }
         }
         // Ways refused only for what cannot be reached here, or as not fitting, are set aside
-        // and the rest judged: not reachable here where every graph was refused for those
-        // alone and one at least as unreachable, said by those; else a failure, said by every
-        // refusal for a fault (each once: which way was meant to run is not known), or where
-        // there is none (every way unfit), by every refusal.
-        let Some(mut p) = program else {
-            let unreachable = refusals.iter().any(|(r, _)| *r == Refused::Unreachable) && refusals.iter().all(|(r, _)| *r != Refused::Fault);
-            let fault = refusals.iter().any(|(r, _)| *r == Refused::Fault);
+        // and the rest judged: any refusal for a fault is a failure, said by every such refusal
+        // (each once), whether or not another way compiled; with none, where no way compiled,
+        // not reachable here where one at least was refused as unreachable, said by those; else
+        // (every way unfit) a failure said by every refusal.
+        let fault = refusals.iter().any(|(r, _)| *r == Refused::Fault);
+        let Some(mut p) = program.filter(|_| !fault) else {
+            let unreachable = !fault && refusals.iter().any(|(r, _)| *r == Refused::Unreachable);
             let saying = |r: Refused| if unreachable { r == Refused::Unreachable } else { !fault || r == Refused::Fault };
             let mut said: Vec<&str> = vec![];
             for (_, why) in refusals.iter().filter(|(r, _)| saying(*r)) {
