@@ -7,7 +7,7 @@
 //! within 2^-23 (a step of 1) of the exact orientation here, yet thousands of the small
 //! component's own steps apart.
 use mr_core::math::rounding_steps;
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, Graph, Options};
 use mr_parts::Fed;
 
 const TRI: [[f32; 3]; 3] = [
@@ -37,14 +37,10 @@ fn graph(gpu: bool) -> String {
 /// The hit's orientation; `None` where the device does not open here.
 fn orientation(gpu: bool) -> Option<[f32; 3]> {
     let g = Graph::parse(&graph(gpu)).unwrap();
-    let p = match Program::compile_with(&g, &mr_parts::library(), Options { builds: Builds::Wait, ..Options::default() }) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
-        Err(e) => panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
-        Ok(p) => p,
-    };
-    let mut p = Fed::new(p);
-    mr_parts::set_size(&mut p.program, [1, 1]).unwrap();
-    let out = p.frame().unwrap_or_else(|e| panic!("{e}"));
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    let p = mr_testing::compiled(&g, &mr_parts::library(), options)?;
+    let mut p = Fed::new(p.unwrap_or_else(|e| panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))));
+    let out = mr_testing::outputs_at(&mut p, [1, 1]).unwrap_or_else(|e| panic!("{e}"));
     let w = &out.iter().find(|o| o.name == "hits").unwrap().words;
     assert_eq!(w[7], 6, "gpu {gpu}: the triangle is met");
     Some([w[4], w[5], w[6]].map(f32::from_bits))
