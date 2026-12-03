@@ -752,6 +752,11 @@ is checked at compile time.
   latency is added to the frame; an asynchronous edge does not wait. Where possible, something
   that would normally be in frame can be forced asynchronous, as an option (owner,
   2026-11-30).
+- A gate's waits cannot be known in advance, so a gate needs an asynchronous input itself: a
+  gate and the node it gives values to are together simply an asynchronous node with an
+  asynchronous input (owner, 2026-12-02). So values a caller sets on an input led through a
+  gate to an asynchronous edge wait their turn as they would ungated: each arrives once, in
+  order, as many waiting as the edge's knob lets.
 - A renderer is isolated by a worker process or by a thread. Both remain choices: a process
   survives any crash and costs a copy of the world and frame transfers; a thread shares memory,
   and a hard crash takes everything.

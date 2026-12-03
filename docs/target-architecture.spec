@@ -741,6 +741,7 @@ I4a o:11-30 must all e: Edge, f: Frame | gated(e) and timing(e) = InFrame => wai
               -- the gate's latency is added to the frame
 I4b o:11-30 never some e: Edge, f: Frame | gated(e) and timing(e) = Async and waits_for(f, e)
 I4c o:11-30 may  all e: Edge | timing(e) = InFrame and "possible" => forced_async(e)   -- an option
+I4d o:12-02 must "a gate and the node it gives values to are together an asynchronous node with an asynchronous input: values a caller sets on an input led through a gate to an asynchronous edge each arrive once, in order, as many waiting as the edge's knob lets"
 I5  o  must   all r: Renderer | isolation(r) in Isolation and decides(User, isolation(r))   -- both remain choices
 I5a o  accept survives(WorkerProcess, "any crash") and cost(WorkerProcess, "a copy of the world and frame transfers")
 I5b o  accept "a thread shares memory" and not survives(Thread, "a hard crash")

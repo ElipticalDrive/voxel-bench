@@ -1381,13 +1381,16 @@ fn an_input_read_by_a_producer_reaches_its_later_runs() {
 }
 
 /// A producer whose input the caller sets at every frame, more often than it runs, still runs:
-/// the values set arrive, in order.
+/// the values set arrive, in order. Through a gate each value set waits its turn (as many as
+/// the edge lets, the newest replacing the oldest): each arrives at most once.
 #[test]
 fn a_producer_set_faster_than_it_runs_delivers() {
     let _serial = serial();
-    for text in [
-        "input k : Vec<u32>\nnode q = note log=0 delay=20\nnode f = note log=1\nedge k -> q.in\nedge q.out -> f.in async waiting=inf\noutput f = f.out\n",
-        "input k : Vec<u32>\nnode f = note log=1\nedge k -> f.in async waiting=inf gate latency=20\noutput f = f.out\n",
+    // Whether each value arrives at most once: an input node held by a producer's node holds
+    // its value from run to run, one led through a gate is a value of an asynchronous edge.
+    for (text, once) in [
+        ("input k : Vec<u32>\nnode q = note log=0 delay=20\nnode f = note log=1\nedge k -> q.in\nedge q.out -> f.in async waiting=inf\noutput f = f.out\n", false),
+        ("input k : Vec<u32>\nnode f = note log=1\nedge k -> f.in async waiting=2 gate latency=20\noutput f = f.out\n", true),
     ] {
         let mut p = planted(text, 2);
         let start = Instant::now();
@@ -1403,6 +1406,7 @@ fn a_producer_set_faster_than_it_runs_delivers() {
         frames_until(&mut p, |_| arrived().contains(&set), "the last value never arrived");
         let got = arrived();
         assert!(got.windows(2).all(|w| w[0] <= w[1]) && got.iter().all(|&v| v >= 1 && v <= set), "{text}: {got:?}");
+        assert!(!once || got.windows(2).all(|w| w[0] < w[1]), "{text}: {got:?}");
     }
 }
 

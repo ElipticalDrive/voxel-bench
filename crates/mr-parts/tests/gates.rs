@@ -7,8 +7,7 @@
 //! asynchronous edge of spine-async.graph gated: the first frame runs before any value arrives,
 //! which takes at least the latency, and each frame shows the plain graph's world after some
 //! number of its values, never fewer than before and never more than arrived, each value set
-//! once the one before is shown (one set again before the producer's next run starts is none of
-//! its values). With the option to make gated edges asynchronous, every in-frame
+//! once the one before is shown. With the option to make gated edges asynchronous, every in-frame
 //! edge gated is either made so (and streams) or reported with why not, the world's edge made
 //! so. The iterated edge of discover.graph (on the CPU) and discover-gpu.graph gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
@@ -27,8 +26,11 @@
 //! they read where they read one (the triangles of spine-mesh-reference), and the frames are
 //! the plain ones; late, the
 //! late graph's (or the same mismatch); at loss 1 the frame runs or fails contained. A problem
-//! of a gated edge names the edge, quoting names as given. Graphs are configured only by node
-//! ids; no component is named.
+//! of a gated edge names the edge, quoting names as given. Values set on an input led through a
+//! gate to a planted node taking an asynchronous edge each arrive once, in order, however many
+//! are set between frames, none again once frames run on; as many as the edge lets wait at the
+//! gate (before any frame: the newest replacing the oldest, counted). Graphs are configured
+//! only by node ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -269,14 +271,18 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
     assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
     assert_eq!(report.gates.len(), 1, "{report}");
-    // The producer runs from the first frame on, which takes what waited before: a value in it
-    // was waited for.
-    assert!(same(&[shot(&mut p)], std::slice::from_ref(&empty)) && arrived(&p) == 0, "{edge}: the frame waited for the gate");
-    // The world's values a frame shows: never fewer than before, never more than arrived (one
-    // more than once where the gate is passed again before the next is set). An input holds the
-    // value set last, and each run of the producer passes the gate with what it holds when the
-    // run starts: a value set again before that is none of its values. So the next is set once
-    // the last is shown, and the frames between are run without setting any.
+    // The gates run from the first frame on, which takes what waited before: a value in it was
+    // waited for. Only the gates may have taken a value (from the edge's source), none the frame.
+    let source = &g.edges[k].from.node;
+    let first = shot(&mut p);
+    assert!(
+        same(&[first], std::slice::from_ref(&empty)) && p.arrived().iter().all(|(n, _)| n == source),
+        "{edge}: the frame waited for the gate: {:?}",
+        p.arrived()
+    );
+    // The world's values a frame shows: never fewer than before, never more than arrived at the
+    // frame (from the gates). Each value set crosses once; the next is set once the last is
+    // shown, and the frames between are run without setting any.
     let (mut shows, mut set, mut first) = (0, 1, None);
     while shows < VALUES {
         assert!(start.elapsed() < Duration::from_secs(60), "{edge}: values stopped arriving");
@@ -288,7 +294,8 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
             Ok(o) => mr_parts::images(&o, Some(SCREEN)).into_iter().map(|(_, i)| i).collect(),
             Err(f) => panic!("{f}"),
         };
-        let most = (arrived(&p) as usize).min(set);
+        let at_frame: u64 = p.arrived().iter().filter(|(n, _)| n != source).map(|a| a.1).sum();
+        let most = (at_frame as usize).min(set);
         shows = (shows..=most)
             .find(|&m| same(std::slice::from_ref(&shown), std::slice::from_ref(if m == 0 { &empty } else { &plain[m - 1] })))
             .unwrap_or_else(|| panic!("{edge}: the frame shows none of {shows}..={most} values"));
@@ -840,4 +847,127 @@ fn a_problem_of_a_gated_edge_is_said_of_the_edge_and_quotes_names_as_given() {
     let e = compile(&g, &lib).expect("a CPU").err().expect("refused");
     assert_eq!(e.len(), 1, "{e:?}");
     assert_eq!((e[0].at.as_str(), e[0].reason.clone()), (edge.as_str(), format!("observed as `{name}`, a name another output has")));
+}
+
+/// Numbers, one word each.
+fn numbers(name: &'static str) -> Port {
+    Port::of::<Vec<u32>>(name).stored(mr_core::Stored {
+        words: 1,
+        types: &[],
+        shared: None,
+        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+        download: |w, _| Box::new(w.to_vec()),
+        measure: None,
+        fields: &[],
+    })
+}
+
+/// A planted node giving on what it read: in a frame where no value arrived, no numbers.
+struct Shown;
+
+impl DynNode for Shown {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let value = io.input::<Vec<u32>>(0).clone();
+        io.put_value(0, Box::new(value));
+    }
+}
+
+/// Input `in` taking an asynchronous edge, output `out` giving on what it read.
+fn shown_node() -> Component {
+    Component {
+        doc: "Gives on what it read.",
+        inputs: vec![numbers("in").asynchronous()],
+        outputs: vec![numbers("out")],
+        knobs: vec![],
+        functions: vec![FnDecl {
+            name: "run",
+            domain: Domain::Once,
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
+            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+        }],
+        new: |_| Box::new(Shown),
+        code: vec![],
+        meta: &[],
+        known: mr_core::known::none,
+        cases: Default::default(),
+    }
+}
+
+/// Input `k` led to the planted `f` over an asynchronous edge on which `waiting` may wait,
+/// through a gate of 5 ms; `f`'s value the output.
+fn set_through_a_gate(waiting: &str) -> Program {
+    let mut lib = mr_parts::library();
+    lib.components.push(("shown", shown_node));
+    let text = format!(
+        "input k : Vec<u32>\nnode f = shown\nedge k -> f.in async waiting={waiting} gate latency=5\noutput f = f.out\n"
+    );
+    Program::compile_with(&Graph::parse(&text).unwrap(), &lib, options()).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+fn set(p: &mut Program, value: u32) {
+    p.set_input("k", &mr_core::InputElement::of("Vec<u32>", &[]), vec![value]).unwrap();
+}
+
+/// Runs frames of `p` until `done` holds of the numbers that arrived so far, adding those of
+/// each frame to `got`.
+fn arrive(p: &mut Program, got: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool) {
+    let start = Instant::now();
+    while !done(got) {
+        assert!(start.elapsed() < Duration::from_secs(30), "arrived {got:?}");
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+    }
+}
+
+/// Values the caller sets on an input led through a gate to a node taking an asynchronous edge
+/// wait as they would ungated: set before any frame, between frames, several between two, each
+/// arrives once, in order, none lost; frames run on after the last, the gate is never passed
+/// again with one.
+#[test]
+fn every_value_set_through_a_gate_arrives_once_in_order() {
+    let _serial = serial();
+    let mut p = set_through_a_gate("inf");
+    let mut got = vec![];
+    (1..=5).for_each(|v| set(&mut p, v));
+    for v in 6..=20 {
+        set(&mut p, v);
+        if v % 3 == 0 {
+            got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+        }
+    }
+    arrive(&mut p, &mut got, |got| got.len() >= 20);
+    for _ in 0..20 {
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+    }
+    assert_eq!(got, (1..=20).collect::<Vec<u32>>());
+    assert_eq!(p.replaced(), []);
+}
+
+/// As many values as `waiting` lets wait for the gate: set before any frame, the newest replace
+/// the oldest, counted, and the rest arrive in order. Set while frames run, every value either
+/// arrives or is counted replaced, those arriving in order: at most the values waiting at each
+/// side of the gate.
+#[test]
+fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
+    let _serial = serial();
+    let mut p = set_through_a_gate("2");
+    let mut got = vec![];
+    (1..=10).for_each(|v| set(&mut p, v));
+    assert_eq!(p.replaced(), [("k".to_string(), 8)]);
+    arrive(&mut p, &mut got, |got| got.len() >= 2);
+    for _ in 0..20 {
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+    }
+    assert_eq!(got, [9, 10]);
+    (11..=30).for_each(|v| set(&mut p, v));
+    let replaced = |p: &Program| p.replaced().iter().map(|r| r.1).sum::<u64>() as usize;
+    let start = Instant::now();
+    while got.len() + replaced(&p) < 30 {
+        assert!(start.elapsed() < Duration::from_secs(30), "arrived {got:?}, replaced {}", replaced(&p));
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+    }
+    let late = &got[2..];
+    assert!(late.windows(2).all(|w| w[0] < w[1]) && late.last() == Some(&30), "{got:?}");
+    assert!((2..=4).contains(&late.len()), "{got:?}");
 }

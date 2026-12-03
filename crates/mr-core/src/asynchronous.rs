@@ -33,7 +33,9 @@
 //! many were replaced is counted ([`Program::replaced`]). With `waiting=inf` none is. A part
 //! made only of input nodes runs nothing: the caller is its producer, each value it sets
 //! joining the values waiting for each part reading it in the same way, the caller never
-//! waiting.
+//! waiting. A part made only of gates is an asynchronous node with an asynchronous input (the
+//! gates of an asynchronous edge from an input node, [`crate::gate`]): it runs only when a value
+//! waits for it, each value crossing once, in order; a value joining what it reads wakes it.
 //!
 //! The input taking an asynchronous edge must declare it ([`crate::Port::asynchronous`]);
 //! binding one to any other is a type mismatch. A producer that fails gives its failure to the
@@ -65,7 +67,7 @@ use std::{
     any::TypeId,
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Condvar, Mutex, MutexGuard, mpsc},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Weak, mpsc},
     thread::JoinHandle,
 };
 
@@ -227,11 +229,33 @@ impl Queue {
 struct Shared {
     line: Mutex<Line>,
     wake: Condvar,
+    /// The lines of the producers reading it that run only on a value arriving: woken when a
+    /// value joins its queues.
+    readers: Mutex<Vec<Weak<Shared>>>,
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Line> {
         self.line.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `reader` is woken when a value joins this line's queues.
+    fn read_by(&self, reader: &Arc<Shared>) {
+        let mut readers = self.readers.lock().unwrap_or_else(|e| e.into_inner());
+        readers.retain(|r| r.strong_count() > 0);
+        if !readers.iter().any(|r| std::ptr::eq(r.as_ptr(), Arc::as_ptr(reader))) {
+            readers.push(Arc::downgrade(reader));
+        }
+    }
+
+    /// A value joined its queues: wakes the producers reading it that wait for one. Called
+    /// with its own line unlocked (a reader's thread locks its line, then this one).
+    fn joined(&self) {
+        let readers: Vec<Arc<Shared>> = self.readers.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(Weak::upgrade).collect();
+        for r in readers {
+            let _line = r.lock();
+            r.wake.notify_all();
+        }
     }
 
     /// Per source node, the values every part reading it took so far.
@@ -301,6 +325,8 @@ impl Gives {
             }
         }
         self.shared.wake.notify_all();
+        drop(line);
+        self.shared.joined();
     }
 
     /// Per source node, the values every producer reading it took so far.
@@ -335,6 +361,12 @@ impl Feed {
         }
         self.0.wake.notify_all();
         line.failed.clone()
+    }
+
+    /// Whether a value waits in any of its reader's queues.
+    pub(crate) fn waiting(&self) -> bool {
+        let line = self.0.lock();
+        self.1.iter().any(|key| !line.queues[key].values.is_empty())
     }
 }
 
@@ -590,6 +622,8 @@ impl Producer {
             }
         }
         self.shared.wake.notify_all();
+        drop(line);
+        self.shared.joined();
     }
 
     /// Per source node, the most values any part reading it lost, replaced untaken.
@@ -1532,6 +1566,12 @@ fn start(
         false => HashMap::new(),
     };
     let runs = fed.is_empty();
+    // Made only of gates (and the nodes standing for what they read): an asynchronous node,
+    // run only on a value arriving, woken when one joins what it reads.
+    let on_arrival = !arrivals.is_empty() && graph.nodes.iter().all(|n| arriving.contains(&n.id) || gates.iter().any(|g| g.node == n.id));
+    if on_arrival {
+        arrivals.iter().for_each(|a| a.shared.read_by(&shared));
+    }
     let given_names: HashSet<String> = inputs.iter().filter(|i| i.given().is_some()).map(|i| i.node.clone()).collect();
     let given_sources = sources.clone();
     let seen = compiled(&graph);
@@ -1579,7 +1619,7 @@ fn start(
                 }));
                 made.unwrap_or_else(|panic| Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))]))
             };
-            let run = catch_unwind(AssertUnwindSafe(|| produce(&mut program, &line, sources, &remake)));
+            let run = catch_unwind(AssertUnwindSafe(|| produce(&mut program, &line, sources, &remake, on_arrival)));
             if let Err(panic) = run {
                 let mut line = line.lock();
                 line.failed = Some(Failure {
@@ -1629,13 +1669,13 @@ type Remake<'a> = dyn Fn(&mut Program, &Remade) -> Result<(Program, Mapping), Ve
 
 /// The producer's loop: changes asked between runs; a run once its readers' size is known,
 /// while fewer values than may wait do wait for each part reading it that is not on a cycle
-/// with it, and nothing it finished waits to be given; what it finished given once every
-/// part reading it has room; until told to stop or failed.
+/// with it, and nothing it finished waits to be given (`on_arrival`: and a value waits for it);
+/// what it finished given once every part reading it has room; until told to stop or failed.
 /// Its program reads the producers it takes values from as the frame does.
 /// Compiled anew ([`Change::Remake`]), its program takes over what runs where told
 /// ([`Change::TakeOver`]) and its sources are the new ones; what it finished and has not given
 /// yet is given to the sources still there whose values are made of the same.
-fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, remake: &Remake) {
+fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, remake: &Remake, on_arrival: bool) {
     // What the last run finished, per source node, until given.
     let mut finished: Option<Vec<(String, Vec<Words>)>> = None;
     // Compiled anew, beside the program running.
@@ -1690,13 +1730,16 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
                 }
                 finished = None;
                 shared.wake.notify_all();
+                drop(line);
+                shared.joined();
+                line = shared.lock();
             } else {
                 line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
             }
             continue;
         }
         let room = line.queues.values().all(|q| q.in_cycle || q.takes());
-        if line.failed.is_some() || !line.started || !room {
+        if line.failed.is_some() || !line.started || !room || (on_arrival && !program.value_waits()) {
             line = shared.wake.wait(line).unwrap_or_else(|e| e.into_inner());
             continue;
         }

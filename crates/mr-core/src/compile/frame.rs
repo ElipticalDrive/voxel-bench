@@ -90,6 +90,11 @@ impl Program {
         self.failed = self.feeds.iter().find_map(|f| f.frame());
     }
 
+    /// Whether a value waits for this program in a queue of any producer it reads.
+    pub(crate) fn value_waits(&self) -> bool {
+        self.feeds.iter().any(asynchronous::Feed::waiting)
+    }
+
     /// Per source node of an asynchronous edge, how many of its values have arrived in frames
     /// so far (each in one frame; a frame in which none arrived holds the empty value).
     pub fn arrived(&self) -> Vec<(String, u64)> {
