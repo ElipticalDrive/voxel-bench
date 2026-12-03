@@ -296,10 +296,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar", "wgsl"],
             },
         ],
-        new: |_| Box::new(Node(Arc::default(), 0)),
+        new: mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

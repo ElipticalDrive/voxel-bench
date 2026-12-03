@@ -95,10 +95,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, k.output_holds(0, ray_query::ORIENTATION))),
+        new: mr_core::node_maker(|k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
             decides: vec![mr_core::Case { knob: "tie", any: ray_query::any(3.0), made: &[camera::BETWEEN, camera_data::ODD] }],
             rank: Some(ray_query::RANK),

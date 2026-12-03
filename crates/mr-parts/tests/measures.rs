@@ -131,7 +131,7 @@ fn stored_types() -> Vec<(String, Stored)> {
         let c = make();
         for p in c.inputs.iter().chain(&c.outputs) {
             let mut ports = vec![p.clone()];
-            if let Some(parts) = p.parts {
+            if let Some(parts) = &p.parts {
                 ports.extend((1..1u32 << parts.parts.len()).map(|held| (parts.variant)(held)));
             }
             for p in ports {

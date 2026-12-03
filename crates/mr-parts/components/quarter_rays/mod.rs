@@ -112,10 +112,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node(k.output_holds(1, ray_query::ORIENTATION))),
+        new: mr_core::node_maker(|k| Box::new(Node(k.output_holds(1, ray_query::ORIENTATION)))),
         code: vec![("scalar", ray_query::holdings_code!("quarter", "hits", "query"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: Default::default(),
     }
 }

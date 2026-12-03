@@ -8,7 +8,7 @@ use std::{
     sync::OnceLock,
 };
 
-use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, InputElement, InputValue, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Worker, Write, input, worker};
+use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, InputElement, InputValue, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Stored, Worker, Write, input, worker};
 
 const SCREEN: [u32; 2] = [4, 3];
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -26,20 +26,21 @@ fn types() -> &'static [(String, Port)] {
 }
 
 /// A planted node reading its input whole and writing it again through the stored form.
-struct Pass(usize);
+struct Pass(Stored);
 
 impl DynNode for Pass {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let stored = types()[self.0].1.stored.unwrap();
+        let stored = &self.0;
         let words = (stored.upload)(io.value(0).expect("connected"));
         io.put_value(0, (stored.download)(&words, None));
     }
 }
 
-/// The planted pass-through of the `K`-th stored type: input `in`, output `out`, the type as
+/// The planted pass-through of the `k`-th stored type: input `in`, output `out`, the type as
 /// declared (stating no parts given on demand: it passes the declared element's words).
-fn pass<const K: usize>() -> Component {
-    let port = |name| Port { name, parts: None, ..types()[K].1.clone() };
+fn pass(k: usize) -> Component {
+    let port = |name| Port { name, parts: None, ..types()[k].1.clone() };
+    let stored = types()[k].1.stored.unwrap();
     Component {
         doc: "Passes its input on.",
         inputs: vec![port("in")],
@@ -53,25 +54,19 @@ fn pass<const K: usize>() -> Component {
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
         }],
-        new: |_| Box::new(Pass(K)),
+        new: mr_core::node_maker(move |_| Box::new(Pass(stored))),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
 
-const PASSES: [fn() -> Component; 16] = [
-    pass::<0>, pass::<1>, pass::<2>, pass::<3>, pass::<4>, pass::<5>, pass::<6>, pass::<7>,
-    pass::<8>, pass::<9>, pass::<10>, pass::<11>, pass::<12>, pass::<13>, pass::<14>, pass::<15>,
-];
-
 /// The library with a planted pass-through `pass_K` for each stored type.
 fn planted() -> Library {
-    assert!(types().len() <= PASSES.len(), "more stored types than planted passes");
     let mut lib = mr_parts::library();
-    for (k, make) in PASSES.iter().enumerate().take(types().len()) {
-        lib.components.push((Box::leak(format!("pass_{k}").into_boxed_str()), *make));
+    for k in 0..types().len() {
+        lib.components.push((Box::leak(format!("pass_{k}").into_boxed_str()), mr_core::component_maker(move || pass(k))));
     }
     lib
 }

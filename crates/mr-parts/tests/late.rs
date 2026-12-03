@@ -316,10 +316,10 @@ fn linked() -> mr_core::Library {
                 pure: false,
                 apis: native,
             }],
-            new,
+            new: mr_core::node_maker(new),
             code: vec![],
             meta: &[],
-            known: mr_core::known::none,
+            known: mr_core::known_maker(mr_core::known::none),
             cases: Default::default(),
         }
     }
@@ -328,9 +328,9 @@ fn linked() -> mr_core::Library {
     }
     let mut lib = mr_parts::library();
     lib.components.extend([
-        ("link", (|| part(vec![open("b")], vec![open("f")], Domain::Open, Out::Callable, true, |_| Box::new(Link(true)))) as fn() -> Component),
-        ("base", (|| part(vec![], vec![open("f")], Domain::Open, Out::Callable, false, |_| Box::new(Link(false)))) as fn() -> Component),
-        ("take", (|| part(vec![open("f")], vec![numbers("out")], Domain::Once, Out::One, true, |_| Box::new(Ask))) as fn() -> Component),
+        ("link", mr_core::component_maker(|| part(vec![open("b")], vec![open("f")], Domain::Open, Out::Callable, true, |_| Box::new(Link(true))))),
+        ("base", mr_core::component_maker(|| part(vec![], vec![open("f")], Domain::Open, Out::Callable, false, |_| Box::new(Link(false))))),
+        ("take", mr_core::component_maker(|| part(vec![open("f")], vec![numbers("out")], Domain::Once, Out::One, true, |_| Box::new(Ask)))),
     ]);
     lib
 }
@@ -400,15 +400,12 @@ impl mr_core::DynNode for Words {
     }
 }
 
-/// The type of the input whose words planted `input_words` hands on.
-static WORDS_OF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
 /// [`linked`] with planted `count` (a set of one item, the frame's number), `answer` (open
 /// functions answering the item it reads), `item_words` (hands on the items it reads) and
 /// `input_words` (hands on the words of a value of type `ty`), native only.
 fn counted(ty: &str) -> mr_core::Library {
     use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Write, Out};
-    fn part(inputs: Vec<Port>, output: Port, domain: Domain, how: Access, writes: Vec<Write>, new: fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode>) -> Component {
+    fn part(inputs: Vec<Port>, output: Port, domain: Domain, how: Access, writes: Vec<Write>, new: impl Fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode> + Send + Sync + 'static) -> Component {
         let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         let reads = if inputs.is_empty() { vec![Read::State] } else { vec![Read::Input { input: 0, how }] };
         Component {
@@ -417,15 +414,14 @@ fn counted(ty: &str) -> mr_core::Library {
             outputs: vec![output],
             knobs: vec![],
             functions: vec![FnDecl { name: "f", domain, reads, writes, pure: false, apis: native }],
-            new,
+            new: mr_core::node_maker(new),
             code: vec![],
             meta: &[],
-            known: mr_core::known::none,
+            known: mr_core::known_maker(mr_core::known::none),
             cases: Default::default(),
         }
     }
-    fn input() -> Port {
-        let ty = WORDS_OF.get().expect("the input's type");
+    fn input(ty: &str) -> Port {
         Port { name: "in", ..mr_core::input::stored_type(&mr_parts::library(), ty).unwrap() }
     }
     fn open() -> Port {
@@ -434,14 +430,16 @@ fn counted(ty: &str) -> mr_core::Library {
     fn one() -> Vec<Write> {
         vec![Write::Output { port: 0, how: Out::One }]
     }
-    let _ = WORDS_OF.set(ty.into());
-    assert_eq!(WORDS_OF.get().map(String::as_str), Some(ty), "one input type per test binary");
+    let ty = ty.to_string();
     let mut lib = linked();
     lib.components.extend([
-        ("count", (|| part(vec![], numbers("out"), Domain::Once, Access::AtAny, vec![Write::State, Write::Output { port: 0, how: Out::Emit }], |_| Box::new(Count(0)))) as fn() -> Component),
-        ("answer", || part(vec![numbers("in")], open(), Domain::Open, Access::AtAny, vec![Write::Output { port: 0, how: Out::Callable }], |_| Box::new(Answer))),
-        ("item_words", || part(vec![numbers("in")], numbers("out"), Domain::Once, Access::AtAny, one(), |_| Box::new(Words(|v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone())))),
-        ("input_words", || part(vec![input()], numbers("out"), Domain::Once, Access::AtAny, one(), |_| Box::new(Words(input().stored.expect("a stored form").upload)))),
+        ("count", mr_core::component_maker(|| part(vec![], numbers("out"), Domain::Once, Access::AtAny, vec![Write::State, Write::Output { port: 0, how: Out::Emit }], |_| Box::new(Count(0))))),
+        ("answer", mr_core::component_maker(|| part(vec![numbers("in")], open(), Domain::Open, Access::AtAny, vec![Write::Output { port: 0, how: Out::Callable }], |_| Box::new(Answer)))),
+        ("item_words", mr_core::component_maker(|| part(vec![numbers("in")], numbers("out"), Domain::Once, Access::AtAny, one(), |_| Box::new(Words(|v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone()))))),
+        ("input_words", mr_core::component_maker(move || {
+            let upload = input(&ty).stored.expect("a stored form").upload;
+            part(vec![input(&ty)], numbers("out"), Domain::Once, Access::AtAny, one(), move |_| Box::new(Words(upload)))
+        })),
     ]);
     lib
 }

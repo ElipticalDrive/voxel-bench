@@ -106,9 +106,6 @@ fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The type of the planted stream's output: the graphs' world input's.
-static STREAM: Mutex<Option<(String, Port)>> = Mutex::new(None);
-
 /// A planted source standing in for a loader of the world: each run the next value of the
 /// world this program feeds an input of its type with ([`mr_parts::Feeder`]), the whole world
 /// first, then `edits` cells a value. (An input node streamed gives the value its caller set
@@ -126,12 +123,12 @@ impl DynNode for Stream {
     }
 }
 
-fn stream() -> Component {
-    let (_, port) = STREAM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().expect("the stream's type");
+/// The planted stream of type `ty`, stored as `port` says.
+fn stream(ty: String, port: Port) -> Component {
     Component {
         doc: "The test world's values, one a run.",
         inputs: vec![],
-        outputs: vec![Port { name: "changes", ..port }],
+        outputs: vec![Port { name: "changes", ..port.clone() }],
         knobs: vec![KnobDecl { name: "edits", default: 0.0, doc: "cells changed each value after the first", modes: &[] }],
         functions: vec![FnDecl {
             name: "changes",
@@ -141,15 +138,14 @@ fn stream() -> Component {
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
         }],
-        new: |k: &Knobs| {
-            let (ty, port) = STREAM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().expect("the stream's type");
-            let mut feeder = mr_parts::Feeder::new(&[("world".into(), ty)]);
+        new: mr_core::node_maker(move |k: &Knobs| {
+            let mut feeder = mr_parts::Feeder::new(&[("world".into(), ty.clone())]);
             feeder.set("world", "edits", k.get("edits")).unwrap();
             Box::new(Stream { feeder, stored: port.stored.expect("a stored form") })
-        },
+        }),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -158,9 +154,9 @@ fn stream() -> Component {
 fn library() -> Library {
     let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap()).unwrap();
     let ty = g.inputs.iter().find(|i| i.name == "world").unwrap().ty.clone();
-    *STREAM.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((ty.clone(), mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap()));
+    let port = mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap();
     let mut lib = mr_parts::library();
-    lib.components.push(("stream", stream));
+    lib.components.push(("stream", mr_core::component_maker(move || stream(ty.clone(), port.clone()))));
     lib
 }
 
@@ -339,9 +335,6 @@ fn frames_until(p: &mut Program, is: impl Fn(&Program) -> bool, what: &str) {
 static SOURCE_RUNS: AtomicU64 = AtomicU64::new(0);
 static RELAY_RUNS: AtomicU64 = AtomicU64::new(0);
 
-/// The wrapped node's component.
-static WRAPPED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
-
 struct Slowed(Box<dyn DynNode>);
 
 impl DynNode for Slowed {
@@ -357,15 +350,13 @@ impl DynNode for Slowed {
     }
 }
 
-fn wrapped() -> Component {
-    WRAPPED.lock().unwrap().expect("a component to wrap")()
-}
-
-fn slowed() -> Component {
-    Component {
-        new: |k| Box::new(Slowed((wrapped().new)(k))),
-        ..wrapped()
-    }
+/// Component `make`, its nodes slowed.
+fn slowed(make: mr_core::MakeComponent) -> mr_core::MakeComponent {
+    mr_core::component_maker(move || {
+        let c = make();
+        let new = c.new.clone();
+        Component { new: mr_core::node_maker(move |k| Box::new(Slowed(new(k)))), ..c }
+    })
 }
 
 /// spine.graph with its world source wrapped and its edge made asynchronous.
@@ -378,9 +369,9 @@ fn wrapped_spine() -> (Graph, Library) {
         .iter()
         .find(|(n, _)| *n == g.nodes[w].component)
         .unwrap()
-        .1;
-    *WRAPPED.lock().unwrap() = Some(make);
-    lib.components.push(("slowed", slowed));
+        .1
+        .clone();
+    lib.components.push(("slowed", slowed(make)));
     g.nodes[w].component = "slowed".into();
     for e in &mut g.edges {
         e.asynchronous = e.from.node == "world";
@@ -474,7 +465,7 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
         )
     };
     let mut lib = library();
-    lib.components.extend([("number", number as fn() -> Component), ("note", note)]);
+    lib.components.extend([("number", mr_core::component_maker(number)), ("note", mr_core::component_maker(note))]);
     let other = [40, 30];
     let sizes = [SCREEN, SCREEN, SCREEN, other, other, SCREEN];
     let mut logs = vec![];
@@ -497,7 +488,6 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
 /// The planted relay's ports: what it takes, what it gives and how it writes it; the native
 /// APIs running it.
 type RelayPorts = (Port, Port, Out, Vec<&'static str>);
-static RELAY: Mutex<Option<RelayPorts>> = Mutex::new(None);
 
 /// Hands on what it takes, through the value's stored form.
 struct Relay(Stored);
@@ -510,8 +500,9 @@ impl DynNode for Relay {
     }
 }
 
-fn relay() -> Component {
-    let (input, output, how, apis) = RELAY.lock().unwrap().clone().expect("the relay's ports");
+/// The planted relay of these ports.
+fn relay((input, output, how, apis): RelayPorts) -> Component {
+    let stored = output.stored.expect("a stored form");
     Component {
         doc: "Hands on what it takes.",
         inputs: vec![input],
@@ -528,13 +519,10 @@ fn relay() -> Component {
             pure: true,
             apis,
         }],
-        new: |_| {
-            let (_, output, ..) = RELAY.lock().unwrap().clone().expect("the relay's ports");
-            Box::new(Relay(output.stored.expect("a stored form")))
-        },
+        new: mr_core::node_maker(move |_| Box::new(Relay(stored))),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -568,10 +556,9 @@ fn relayed(g: &Graph, lib: &mut Library) -> (Graph, usize, [usize; 2]) {
         .filter(|(_, a)| a.facts.native)
         .map(|(n, _)| *n)
         .collect();
-    *RELAY.lock().unwrap() = Some((input, source.outputs[out].clone(), how, native));
-    if !lib.components.iter().any(|(n, _)| *n == "relay") {
-        lib.components.push(("relay", relay));
-    }
+    let ports: RelayPorts = (input, source.outputs[out].clone(), how, native);
+    lib.components.retain(|(n, _)| *n != "relay");
+    lib.components.push(("relay", mr_core::component_maker(move || relay(ports.clone()))));
     let mut r = g.clone();
     r.nodes.push(NodeSpec {
         id: "relay".into(),
@@ -957,10 +944,10 @@ fn once(
             pure: false,
             apis: native,
         }],
-        new,
+        new: mr_core::node_maker(new),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -1004,7 +991,7 @@ fn fanned(waiting: [Option<f64>; 4], held: bool) -> Program {
         text += &format!("edge {e} async{w}\n");
     }
     let mut lib = library();
-    lib.components.extend([("number", number as fn() -> Component), ("note", note)]);
+    lib.components.extend([("number", mr_core::component_maker(number)), ("note", mr_core::component_maker(note))]);
     *LOGS.lock().unwrap() = vec![vec![]; 4];
     SOURCE_RUNS.store(0, Ordering::SeqCst);
     compile(&Graph::parse(&text).unwrap(), &lib).unwrap().unwrap()
@@ -1273,7 +1260,7 @@ fn tick() -> Component {
 /// `text` compiled with the planted nodes, `logs` logs made.
 fn planted(text: &str, logs: usize) -> Program {
     let mut lib = library();
-    lib.components.extend([("number", number as fn() -> Component), ("note", note), ("tick", tick)]);
+    lib.components.extend([("number", mr_core::component_maker(number)), ("note", mr_core::component_maker(note)), ("tick", mr_core::component_maker(tick))]);
     *LOGS.lock().unwrap() = vec![vec![]; logs];
     compile(&Graph::parse(text).unwrap(), &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"))
 }
@@ -1613,10 +1600,10 @@ fn opened_parts(empty: bool) -> [Component; 3] {
                     apis: both.clone(),
                 },
             ],
-            new,
+            new: mr_core::node_maker(new),
             code: vec![(words_api(), if calls { CALLING_CODE } else { COUNTER_CODE })],
             meta: &[],
-            known: mr_core::known::none,
+            known: mr_core::known_maker(mr_core::known::none),
             cases: Default::default(),
         }
     };
@@ -1636,7 +1623,7 @@ fn opened(empty: bool) -> Library {
     } else {
         [|| opened_parts(false)[0].clone(), || opened_parts(false)[1].clone(), || opened_parts(false)[2].clone()]
     };
-    lib.components.extend([("base", parts[0]), ("give", parts[1]), ("take", parts[2])]);
+    lib.components.extend([("base", mr_core::component_maker(parts[0])), ("give", mr_core::component_maker(parts[1])), ("take", mr_core::component_maker(parts[2]))]);
     lib
 }
 
@@ -1723,7 +1710,7 @@ const READS_CODE: &str = "fn $self.f.f(x: u32) -> u32 { return x + $any.n(0u) + 
 fn reading() -> Library {
     let mut lib = opened(true);
     let count = || once(vec![], words_numbers("out"), vec![], |_| Box::new(Count(0)));
-    lib.components.push(("count", count));
+    lib.components.push(("count", mr_core::component_maker(count)));
     let reads = || {
         let port = opened_parts(true)[0].outputs[0].clone();
         let both: Vec<&'static str> =
@@ -1741,20 +1728,20 @@ fn reading() -> Library {
                 pure: true,
                 apis: both,
             }],
-            new: |_| Box::new(Reads),
+            new: mr_core::node_maker(|_| Box::new(Reads)),
             code: vec![(words_api(), READS_CODE)],
             meta: &[],
-            known: mr_core::known::none,
+            known: mr_core::known_maker(mr_core::known::none),
             cases: Default::default(),
         }
     };
-    lib.components.push(("reads", reads));
+    lib.components.push(("reads", mr_core::component_maker(reads)));
     // `take`, asking for 7.
-    lib.components.push(("take7", || Component {
-        new: |_| Box::new(Asks(7)),
+    lib.components.push(("take7", mr_core::component_maker(|| Component {
+        new: mr_core::node_maker(|_| Box::new(Asks(7))),
         code: vec![(words_api(), "fn $self.run() -> u32 { return $f.f(7u); }\n")],
         ..opened_parts(true)[2].clone()
-    }));
+    })));
     lib
 }
 
@@ -1937,22 +1924,22 @@ const TICKING_FED_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_wr
 /// `ticking_fed` (so too, after what it reads) and `ticking_nw` (both the first).
 fn wordless() -> Library {
     let mut lib = opened(true);
-    lib.components.push(("base_nw", || Component { new: |_| Box::new(NoWords(Counter { count: 0, step: 100 })), ..opened_parts(true)[0].clone() }));
+    lib.components.push(("base_nw", mr_core::component_maker(|| Component { new: mr_core::node_maker(|_| Box::new(NoWords(Counter { count: 0, step: 100 }))), ..opened_parts(true)[0].clone() })));
     fn ticking(new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
         let mut c = opened_parts(true)[0].clone();
         c.functions[0].apis = c.functions[1].apis.clone();
         c.code = vec![(words_api(), TICKING_CODE)];
-        Component { new, ..c }
+        Component { new: mr_core::node_maker(new), ..c }
     }
-    lib.components.push(("ticking", || ticking(|_| Box::new(Counter { count: 0, step: 100 }))));
-    lib.components.push(("ticking_fed", || {
+    lib.components.push(("ticking", mr_core::component_maker(|| ticking(|_| Box::new(Counter { count: 0, step: 100 })))));
+    lib.components.push(("ticking_fed", mr_core::component_maker(|| {
         let mut c = ticking(|_| Box::new(Counter { count: 0, step: 100 }));
         c.inputs = vec![words_numbers("n")];
         c.functions[0].reads.push(Read::Input { input: 0, how: Access::AtAny });
         c.code = vec![(words_api(), TICKING_FED_CODE)];
         c
-    }));
-    lib.components.push(("ticking_nw", || ticking(|_| Box::new(NoWords(Counter { count: 0, step: 100 })))));
+    })));
+    lib.components.push(("ticking_nw", mr_core::component_maker(|| ticking(|_| Box::new(NoWords(Counter { count: 0, step: 100 }))))));
     lib
 }
 
@@ -2127,7 +2114,7 @@ fn sevens() -> Library {
     }
     let mut lib = mr_parts::library();
     let parts: [fn() -> Component; 3] = [|| part(0), || part(1), || part(2)];
-    lib.components.extend([("base", parts[0]), ("give", parts[1]), ("take", parts[2])]);
+    lib.components.extend([("base", mr_core::component_maker(parts[0])), ("give", mr_core::component_maker(parts[1])), ("take", mr_core::component_maker(parts[2]))]);
     lib
 }
 
@@ -2283,15 +2270,15 @@ impl DynNode for Added {
 /// The planted counting parts ([`opened`], with an empty value), `note` and `added` ([`Added`]).
 fn adding() -> Library {
     let mut lib = opened(true);
-    lib.components.push(("note", note));
-    lib.components.push(("added", || Component {
+    lib.components.push(("note", mr_core::component_maker(note)));
+    lib.components.push(("added", mr_core::component_maker(|| Component {
         knobs: vec![KnobDecl { name: "add", default: 0.0, doc: "", modes: &[] }],
-        new: |k| Box::new(Added { counter: Counter { count: 0, step: STEP }, add: k.get("add") as u32 }),
+        new: mr_core::node_maker(|k| Box::new(Added { counter: Counter { count: 0, step: STEP }, add: k.get("add") as u32 })),
         code: vec![(words_api(), "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
             fn $self.f.f(x: u32) -> u32 { return x + $self.count[0] + u32($knob.add); }\n\
             const_assert u32($knob.add) < 2500000000u;\n")],
         ..opened_parts(true)[0].clone()
-    }));
+    })));
     lib
 }
 
@@ -2427,7 +2414,7 @@ fn two() -> Component {
     Component {
         outputs: vec![base.outputs[0].clone(), Port { name: "g", ..base.outputs[0].clone() }],
         functions: vec![open("f", 0), open("g", 1)],
-        new: |_| Box::new(Two),
+        new: mr_core::node_maker(|_| Box::new(Two)),
         code: vec![(words_api(), "fn $self.f.f(x: u32) -> u32 { return x + 1u; }\nfn $self.g.f(x: u32) -> u32 { return x + 2u; }\n")],
         ..base
     }
@@ -2439,7 +2426,7 @@ fn open_functions_arrive_at_the_output_they_left() {
     let _keep = mr_core::Keep::new();
     let _serial = serial();
     let mut lib = opened(true);
-    lib.components.push(("two", two));
+    lib.components.push(("two", mr_core::component_maker(two)));
     for timing in ["async", "async gate", "async gate gate"] {
         for outputs in [&["g"][..], &["f"], &["g", "f"], &["f", "g"]] {
             for gpu in [false, true] {
@@ -2476,7 +2463,7 @@ fn open_functions_arriving_call_the_output_they_called_past_any_gates() {
     let _keep = mr_core::Keep::new();
     let _serial = serial();
     let mut lib = opened(true);
-    lib.components.push(("two", two));
+    lib.components.push(("two", mr_core::component_maker(two)));
     for gates in ["", "gate", "gate gate"] {
         for (output, want) in [("f", 1), ("g", 2)] {
             for gpu in [false, true] {

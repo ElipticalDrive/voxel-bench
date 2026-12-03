@@ -202,7 +202,7 @@ fn devices(lib: &Library) -> Vec<Device> {
 fn values(lib: &Library) -> HashMap<String, Stored> {
     let types = input::stored_types(lib);
     let variants = types.iter().flat_map(|(_, p)| {
-        let parts = p.parts;
+        let parts = p.parts.clone();
         parts.into_iter().flat_map(|parts| (1..1u32 << parts.parts.len()).map(move |held| (parts.variant)(held)))
     });
     let variants = variants.map(|p| (input::type_name(lib, &p), p));
@@ -254,7 +254,7 @@ fn edge_types(lib: &Library, names: &HashMap<TypeId, String>) -> Vec<EdgeTypeAbo
                 words: p.stored.map(|s| s.words),
                 fields: p.stored.map_or(vec![], |s| s.fields.iter().map(|f| f.name).collect()),
                 functions: p.type_fns.iter().map(function).collect(),
-                parts: p.parts.map_or(vec![], |p| p.parts.iter().map(|p| (p.name, p.doc)).collect()),
+                parts: p.parts.as_ref().map_or(vec![], |p| p.parts.iter().map(|p| (p.name, p.doc)).collect()),
                 given: vec![],
                 taken: vec![],
             });

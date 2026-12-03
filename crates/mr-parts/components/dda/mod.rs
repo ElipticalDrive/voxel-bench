@@ -352,7 +352,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| {
+        new: mr_core::node_maker(|k| {
             let o = k.output_holds(0, ray_query::ORIENTATION);
             match (k.offered(0, "empty"), k.offered(0, "cursor")) {
                 (false, false) => Box::new(Node::<false, false>(o)),
@@ -360,10 +360,10 @@ pub fn component() -> Component {
                 (true, false) => Box::new(Node::<true, false>(o)),
                 (true, true) => Box::new(Node::<true, true>(o)),
             }
-        },
+        }),
         code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         // It visits exactly the cells of a walk stepping face by face, from outside the bounds
         // too; in wgsl, of faces met at once, the one the device's division rounds nearer.
         cases: Rules::stepping(&["scalar"], &["wgsl"]),

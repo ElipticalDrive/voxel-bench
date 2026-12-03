@@ -123,14 +123,14 @@ pub fn component() -> Component {
                 apis: vec!["scalar", "wgsl"],
             },
         ],
-        new: |k| {
+        new: mr_core::node_maker(|k| {
             let mut n = Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, level: k.get("level") >= 0.5, in_plane: k.get("in_plane") as f32, between: k.get("between") >= 0.5, frame: 0, camera: Arc::new(Pinhole::looking([1.0; 3], [0.0; 3], 60.0, 0.0)) };
             n.camera = Arc::new(n.pose());
             Box::new(n)
-        },
+        }),
         code: vec![("wgsl", PINHOLE_WGSL), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "generator")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

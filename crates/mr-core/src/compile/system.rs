@@ -54,10 +54,10 @@ fn system_component(doc: &'static str, out: Port, function: FnDecl, code: Vec<(&
         outputs: vec![Port { need: Need::Always, asynchronous: false, within: vec![], ..out }],
         knobs: vec![],
         functions: vec![function],
-        new: made_by_the_system,
+        new: crate::node_maker(made_by_the_system),
         code,
         meta: &[],
-        known: crate::known::none,
+        known: crate::known_maker(crate::known::none),
         cases: Default::default(),
     }
 }

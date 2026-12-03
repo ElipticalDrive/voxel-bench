@@ -4,23 +4,11 @@
 //! passes; a component lossy by design scores lower without failing while no record exists,
 //! then fails only once it gets worse. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
-use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, reference_of};
 use mr_core::guard::{Records, Verdict, failures};
-use mr_core::{Component, Domain, Knobs, DynNode, Library};
+use mr_core::{Component, Domain, Library};
 use mr_parts::planted::Dropping;
-
-/// Tests share the planted technique.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-type MakeNode = fn(&Knobs) -> Box<dyn DynNode>;
-
-/// The technique planted: its name, its own `new`, the function whose calls are dropped, and
-/// which calls (counted from 1 per node) are dropped.
-static PLANTED: Mutex<Option<Planting>> = Mutex::new(None);
-
-type Planting = (&'static str, MakeNode, usize, fn(usize) -> bool);
 
 /// A technique with a reference of its type, code in a native API for every function (so it
 /// is checked on the host), and a once-a-frame function writing only state (a frame's
@@ -43,16 +31,15 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
 /// The library with technique `name` replaced, under its own name, by one whose nodes drop the
 /// calls of `function` that `dropped` picks.
 fn planted(name: &'static str, function: usize, dropped: fn(usize) -> bool) -> Library {
-    let original = mr_parts::library().component(name).unwrap();
-    *PLANTED.lock().unwrap() = Some((name, original.new, function, dropped));
     let mut lib = mr_parts::library();
     for (n, make) in lib.components.iter_mut() {
         if *n == name {
-            *make = || {
-                let (name, ..) = PLANTED.lock().unwrap().expect("planted");
+            let original = make.clone();
+            *make = mr_core::component_maker(move || {
+                let c = original();
+                let new = c.new.clone();
                 Component {
-                    new: |k| {
-                        let (_, new, function, dropped) = PLANTED.lock().unwrap().expect("planted");
+                    new: mr_core::node_maker(move |k| {
                         let mut calls = 0;
                         Box::new(Dropping {
                             inner: new(k),
@@ -61,10 +48,10 @@ fn planted(name: &'static str, function: usize, dropped: fn(usize) -> bool) -> L
                                 f == function && dropped(calls)
                             }),
                         })
-                    },
-                    ..mr_parts::library().component(name).unwrap()
+                    }),
+                    ..c
                 }
-            };
+            });
         }
     }
     lib
@@ -78,7 +65,6 @@ fn sampling() -> Sampling {
 /// caught against the technique's record; the technique itself passes against it.
 #[test]
 fn a_planted_wrong_component_is_caught() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let (name, function) = plantable(&lib);
     let good = check(&lib, name, &sampling());
@@ -116,7 +102,6 @@ fn a_planted_wrong_component_is_caught() {
 /// second frame's changes it is worse and fails; missing none it is better and passes.
 #[test]
 fn a_lossy_component_fails_only_when_worse_than_recorded() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let (name, function) = plantable(&lib);
     let exact = check(&lib, name, &sampling());

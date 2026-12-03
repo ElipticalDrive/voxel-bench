@@ -70,10 +70,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
+        new: mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: mr_core::Cases { decides: vec![], rank: None, keeps: vec![mr_core::Keeps { case: "join", mode: "first", apis: &[] }] },
     }
 }

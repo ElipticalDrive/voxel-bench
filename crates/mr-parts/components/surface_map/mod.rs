@@ -119,10 +119,10 @@ pub fn component() -> Component {
             open("heightfield", 0),
             open("filled", 1),
         ],
-        new: |_| Box::new(Node(Arc::default())),
+        new: mr_core::node_maker(|_| Box::new(Node(Arc::default()))),
         code: vec![("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: Default::default(),
     }
 }

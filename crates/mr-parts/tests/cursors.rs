@@ -94,10 +94,10 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core:
         outputs,
         knobs: vec![],
         functions: vec![f],
-        new,
+        new: mr_core::node_maker(new),
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -429,13 +429,13 @@ fn library() -> Library {
     INNER.get_or_init(|| d.open);
     lib.apis[text].1 = ApiDecl { open: recording_open, ..d };
     lib.components.extend([
-        ("size", size as fn() -> Component),
-        ("plain_table", plain_table),
-        ("restart_table", restart_table),
-        ("small_table", small_table),
-        ("large_table", large_table),
-        ("seeker", seeker),
-        ("plain_seeker", plain_seeker),
+        ("size", mr_core::component_maker(size)),
+        ("plain_table", mr_core::component_maker(plain_table)),
+        ("restart_table", mr_core::component_maker(restart_table)),
+        ("small_table", mr_core::component_maker(small_table)),
+        ("large_table", mr_core::component_maker(large_table)),
+        ("seeker", mr_core::component_maker(seeker)),
+        ("plain_seeker", mr_core::component_maker(plain_seeker)),
     ]);
     lib
 }

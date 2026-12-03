@@ -12,10 +12,10 @@ use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
 use mr_core::backend::{Backend, Bind, Buf, Built, Calls, Plan};
 use mr_core::{
-    Access, Cases, Component, Domain, DynNode, FnDecl, Graph, Io, Keeps, Knobs, Library, Mode, Need, Out, Port, Read, Region, Takes,
+    Access, Cases, Component, Domain, DynNode, FnDecl, Graph, Io, Keeps, Library, Mode, Need, Out, Port, Read, Region, Takes,
     Write,
 };
-use mr_core::Meaning;
+use mr_core::{Meaning, MakeComponent};
 use mr_core::meta::meaning;
 
 /// The library's references (sources' contracts among them), found by their meaning.
@@ -60,14 +60,10 @@ fn every_reference_passes_its_known_answers() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// The reference whose known answers are planted wrong, and how.
-static WRONG: Mutex<Option<(&'static str, bool)>> = Mutex::new(None);
-
-/// The planted reference's known answers: with `rotate`, its own with each case's expected
+/// The known answers of reference `name` planted wrong: with `rotate`, its own with each case's expected
 /// outputs moved to the next case (its inputs kept, frames paired in order as far as both
 /// go), so every case expects what another world gives; without, none.
-fn wrong_answers() -> Vec<Known> {
-    let (name, rotate) = WRONG.lock().unwrap().expect("a reference to plant answers in");
+fn wrong_answers(name: &'static str, rotate: bool) -> Vec<Known> {
     if !rotate {
         return vec![];
     }
@@ -84,9 +80,9 @@ fn wrong_answers() -> Vec<Known> {
     cases
 }
 
-fn wrong() -> Component {
-    let (name, _) = WRONG.lock().unwrap().expect("a reference to plant answers in");
-    Component { known: wrong_answers, ..mr_parts::library().component(name).unwrap() }
+/// Reference `name` with its known answers planted wrong ([`wrong_answers`]).
+fn wrong(name: &'static str, rotate: bool) -> Component {
+    Component { known: mr_core::known_maker(move || wrong_answers(name, rotate)), ..mr_parts::library().component(name).unwrap() }
 }
 
 /// The order is enforced: each reference with its expected outputs planted wrong (another
@@ -105,9 +101,8 @@ fn an_untrusted_reference_scores_nothing() {
             .map(|(n, _)| *n)
             .collect();
         for rotate in [true, false] {
-            *WRONG.lock().unwrap() = Some((name, rotate));
             let mut planted = lib.clone();
-            planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = wrong;
+            planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || wrong(name, rotate));
             let e = trust(&planted.component(name).unwrap()).expect_err(&format!("{name}'s planted answers (rotated: {rotate}) passed"));
             println!("{name} (rotated: {rotate}): {e}");
             for c in std::iter::once(name).chain(techniques.iter().copied()) {
@@ -176,12 +171,8 @@ fn every_technique_scores_against_its_reference() {
     assert!(modes > 0, "no knob of a checked technique declares modes");
 }
 
-/// The technique whose knob is set otherwise: its name, the knob and the value.
-static OTHERWISE: Mutex<Option<(&'static str, &'static str, f64)>> = Mutex::new(None);
-
-/// That technique, the knob's default the value.
-fn set_otherwise() -> Component {
-    let (name, knob, value) = OTHERWISE.lock().unwrap().expect("a technique to set");
+/// Technique `name`, the default of its knob `knob` the value.
+fn set_otherwise(name: &'static str, knob: &'static str, value: f64) -> Component {
     let mut c = mr_parts::library().component(name).unwrap();
     c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = value;
     c
@@ -193,7 +184,7 @@ fn set_otherwise() -> Component {
 #[test]
 fn a_tolerance_of_another_value_scores_otherwise() {
     const KNOB: &str = "behind";
-    let mut lib = mr_parts::library();
+    let lib = mr_parts::library();
     let found: Vec<(&'static str, f64)> = lib
         .components
         .iter()
@@ -205,10 +196,10 @@ fn a_tolerance_of_another_value_scores_otherwise() {
         .collect();
     assert!(!found.is_empty(), "no technique declares the knob `{KNOB}`");
     let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
-    lib.components.push(("set_otherwise", set_otherwise));
     for (name, default) in found {
         let at = |value| {
-            *OTHERWISE.lock().unwrap() = Some((name, KNOB, value));
+            let mut lib = lib.clone();
+            lib.components.push(("set_otherwise", mr_core::component_maker(move || set_otherwise(name, KNOB, value))));
             check(&lib, "set_otherwise", &sampling)
         };
         let (same, other) = (at(default), at(0.5));
@@ -407,16 +398,6 @@ fn cameras_made_inside_a_region_give_the_same_rays_on_the_gpu() {
     assert!(compared > 0, "no probe of cameras inside regions run on the GPU");
 }
 
-/// The technique a bug is planted in: its name, its own `new`, and the function whose second
-/// call the planted node drops.
-static PLANTED: Mutex<Option<(&'static str, MakeNode, usize)>> = Mutex::new(None);
-
-type MakeNode = fn(&Knobs) -> Box<dyn DynNode>;
-
-fn planted_now() -> (&'static str, MakeNode, usize) {
-    PLANTED.lock().unwrap().expect("a technique to plant a bug in")
-}
-
 /// A component's node with something planted in each call: `call` is given the node inside, the
 /// function and what the call sees.
 struct Planted {
@@ -469,22 +450,25 @@ impl DynNode for Planted {
     }
 }
 
-/// The planted technique as a component: the original but for its nodes, which drop one
-/// update of their state: the second call of one function writing only state (a frame's
-/// changes lost).
-fn planted() -> Component {
-    let (name, _, _) = planted_now();
+/// Technique `make` with a bug planted: the original but for its nodes, which drop one update
+/// of their state: the second call of `function`, writing only state (a frame's changes lost).
+fn planted(make: &MakeComponent, function: usize) -> MakeComponent {
+    let make = make.clone();
+    mr_core::component_maker(move || planted_in(make(), function))
+}
+
+fn planted_in(c: Component, function: usize) -> Component {
+    let new = c.new.clone();
     Component {
-        new: |k| {
-            let (_, new, function) = planted_now();
+        new: mr_core::node_maker(move |k| {
             let mut calls = 0;
             let drop = move |f: usize, _: &Io| {
                 calls += (f == function) as usize;
                 f == function && calls == 2
             };
             Box::new(Planted::dropping(new(k), drop))
-        },
-        ..mr_parts::library().component(name).unwrap()
+        }),
+        ..c
     }
 }
 
@@ -517,11 +501,12 @@ fn a_planted_bug_is_caught() {
     let mut lib = mr_parts::library();
     let candidates = plantable(&lib);
     assert!(!candidates.is_empty(), "no technique with a state update to plant a bug in");
-    lib.components.push(("planted", planted));
     let sampling = Sampling::default();
     let mut checked = 0;
     for (name, f) in candidates {
-        *PLANTED.lock().unwrap() = Some((name, lib.component(name).unwrap().new, f));
+        let make = lib.components.iter().find(|(n, _)| *n == name).unwrap().1.clone();
+        lib.components.retain(|(n, _)| *n != "planted");
+        lib.components.push(("planted", planted(&make, f)));
         let (good, bad) = (check(&lib, name, &sampling), check(&lib, "planted", &sampling));
         for s in good.iter().chain(&bad) {
             println!("{s}");
@@ -540,10 +525,6 @@ fn a_planted_bug_is_caught() {
     assert!(checked > 0, "no planted technique could be checked");
 }
 
-/// The component whose nodes are watched: its own declaration, and how they are watched.
-static WATCHED: Mutex<Option<Watched>> = Mutex::new(None);
-type Watched = (mr_core::model::MakeComponent, Watch);
-
 /// How the calls of functions that declare no write of state are watched.
 #[derive(Clone, Copy, PartialEq)]
 enum Watch {
@@ -554,10 +535,6 @@ enum Watch {
     /// node is: one object until the last frame, in it another, never called before.
     Apart,
 }
-
-/// What the watched nodes did: the functions called natively, and those that changed their
-/// node's state without declaring it.
-static SEEN: Mutex<Seen<&'static str>> = Mutex::new((BTreeSet::new(), BTreeSet::new()));
 
 /// Functions run, and what was changed undeclared (said).
 type Seen<F> = (BTreeSet<F>, BTreeSet<String>);
@@ -570,13 +547,18 @@ thread_local! {
     static LAST: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The watched component.
-fn watched() -> Component {
-    let (own, _) = WATCHED.lock().unwrap().expect("a component to watch");
+/// Component `own`, its nodes watched as `watch` says, what they did put in `seen`: the
+/// functions called natively, and those that changed their node's state without declaring it.
+fn watched(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>) -> MakeComponent {
+    mr_core::component_maker(move || watched_of(own.clone(), watch, seen.clone()))
+}
+
+fn watched_of(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>) -> Component {
+    let declared = own();
     Component {
-        new: |k| {
-            let (own, watch) = WATCHED.lock().unwrap().expect("a component to watch");
+        new: mr_core::node_maker(move |k| {
             let c = own();
+            let seen = seen.clone();
             let inner = (c.new)(k);
             let mut apart: Vec<[Box<dyn DynNode>; 2]> = match watch {
                 Watch::Twice => vec![],
@@ -584,7 +566,7 @@ fn watched() -> Component {
             };
             let call = move |inner: &mut dyn DynNode, f: usize, io: &mut Io| {
                 let function = &c.functions[f];
-                SEEN.lock().unwrap().0.insert(function.name);
+                seen.lock().unwrap().0.insert(function.name);
                 if function.writes_state() {
                     for n in apart.iter_mut().flatten() {
                         n.call(f, io);
@@ -599,12 +581,12 @@ fn watched() -> Component {
                 inner.call(f, io);
                 inner.call(f, io);
                 if state(inner) != before {
-                    SEEN.lock().unwrap().1.insert(format!("`{}` changed the node's words", function.name));
+                    seen.lock().unwrap().1.insert(format!("`{}` changed the node's words", function.name));
                 }
             };
             Box::new(Planted { inner, call: Box::new(call) })
-        },
-        ..own()
+        }),
+        ..declared
     }
 }
 
@@ -937,10 +919,9 @@ fn a_function_changes_no_state_it_does_not_declare() {
     let native = |f: &FnDecl| f.apis.iter().any(|a| places(&lib, true).iter().any(|p| p.api == *a));
     let (mut failed, mut graphs) = (vec![], 0);
     for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(native)) {
-        let own = lib.components.iter().find(|(n, _)| n == name).expect("listed").1;
+        let own = lib.components.iter().find(|(n, _)| n == name).expect("listed").1.clone();
         let mut with = lib.clone();
-        with.components.iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched;
-        *SEEN.lock().unwrap() = Default::default();
+        let seen = Arc::new(Mutex::new(Seen::default()));
         let (made, not) = settings(&lib, &parts, (name, c), &at, false);
         failed.extend(not);
         let mut skipped = false;
@@ -956,14 +937,14 @@ fn a_function_changes_no_state_it_does_not_declare() {
                 (Watch::Apart, "calling its functions that declare no write of state on nodes of their own"),
             ];
             for (watch, how) in how {
-                *WATCHED.lock().unwrap() = Some((own, watch));
+                with.components.iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched(own.clone(), watch, seen.clone());
                 let (_, frames) = run(&said, &graph, &with, UNFUSED).expect("it ran before");
                 if frames != once {
                     failed.push(format!("{said}: {how} changed its outputs"));
                 }
             }
         }
-        let (called, undeclared) = std::mem::take(&mut *SEEN.lock().unwrap());
+        let (called, undeclared) = std::mem::take(&mut *seen.lock().unwrap());
         failed.extend(undeclared.into_iter().map(|u| format!("{name}: {u} and does not declare that it writes its state")));
         for f in c.functions.iter().filter(|f| !skipped && native(f) && !called.contains(f.name)) {
             failed.push(format!("{name}: `{}` was not called", f.name));
@@ -1188,22 +1169,15 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// The technique a region is planted in: its name, its own `new`, the input narrowed, the
-/// region, and whether the narrowed component states it.
-static NARROWED: Mutex<Option<Narrowing>> = Mutex::new(None);
-
-type Narrowing = (&'static str, MakeNode, usize, Region, bool);
-
-/// The narrowed technique: its nodes accept less than the original, failing on a value of the
-/// input outside the region; with the region stated on that input when asked.
-fn narrowed() -> Component {
-    let (name, _, input, region, stated) = NARROWED.lock().unwrap().expect("a technique to narrow");
+/// Technique `name` narrowed: its nodes accept less than the original, failing on a value of
+/// input `input` outside `region`; with the region stated on that input when `stated`.
+fn narrowed(name: &'static str, input: usize, region: Region, stated: bool) -> Component {
     let mut c = mr_parts::library().component(name).unwrap();
+    let new = c.new.clone();
     if stated {
         c.inputs[input] = c.inputs[input].clone().within(region, &[]);
     }
-    c.new = |k| {
-        let (_, new, input, region, _) = NARROWED.lock().unwrap().expect("a technique to narrow");
+    c.new = mr_core::node_maker(move |k| {
         let drop = move |_: usize, io: &Io| {
             if let Some(v) = io.value(input) {
                 assert!(region.contains(v), "planted: a value of input {input} outside the region `{}`", region.name);
@@ -1211,7 +1185,7 @@ fn narrowed() -> Component {
             false
         };
         Box::new(Planted::dropping(new(k), drop))
-    };
+    });
     c
 }
 
@@ -1241,11 +1215,10 @@ fn a_planted_region_is_respected() {
             c.inputs.iter().enumerate().find_map(|(i, p)| regions.iter().find(|r| (r.ty)() == p.ty && p.within.is_empty()).map(|r| (*name, i, *r)))
         })
         .expect("a technique with an input some generator's region is of");
-    let new = lib.component(name).unwrap().new;
-    lib.components.push(("narrowed", narrowed));
     let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
     for stated in [true, false] {
-        *NARROWED.lock().unwrap() = Some((name, new, input, region, stated));
+        lib.components.retain(|(n, _)| *n != "narrowed");
+        lib.components.push(("narrowed", mr_core::component_maker(move || narrowed(name, input, region, stated))));
         let scores: Vec<_> = check(&lib, "narrowed", &sampling).into_iter().filter(|s| native(s.placement.split(' ').next().unwrap())).collect();
         assert!(!scores.is_empty(), "{name} has no native placement");
         for s in &scores {
@@ -1259,48 +1232,42 @@ fn a_planted_region_is_respected() {
     }
 }
 
-/// A technique whose region takes a knob's value: its name, its own `new`, the input, the region
-/// as it states it, the knob's default, and the number the region is stated with in place of the
-/// knob, if any.
-static NUMBERED: Mutex<Option<Numbered>> = Mutex::new(None);
+/// A technique whose region takes a knob's value: its name, the input, the region as it states
+/// it, the knob's value, and the number the region is stated with in place of the knob, if any.
+type Numbered = (&'static str, usize, Region, f64, Option<f64>);
 
-type Numbered = (&'static str, MakeNode, usize, Region, f64, Option<f64>);
-
-/// Of the values the planted technique was fed in native code: how many there were, and how many
-/// of those lay outside the region at the number of [`NUMBERED`]'s library default.
-static FED: Mutex<(usize, usize)> = Mutex::new((0, 0));
-
-/// The knob's default in the library, whose region the values fed are held against.
-static OWN: Mutex<f64> = Mutex::new(0.0);
+/// Of the values a planted technique was fed in native code: how many there were, and how many
+/// of those lay outside the region at the knob's library default.
+type Fed = Arc<Mutex<(usize, usize)>>;
 
 /// That technique, the knob's default and the region's number as set; native code holds every
-/// value it is fed against the region at the knob's value.
-fn numbered() -> Component {
-    let (name, _, input, region, value, stated) = NUMBERED.lock().unwrap().expect("a technique");
+/// value it is fed against the region at the knob's value, counting in `fed` those outside it
+/// at `own` (the knob's default in the library).
+fn numbered((name, input, region, value, stated): Numbered, own: f64, fed: Fed) -> Component {
     let Takes::Knob(knob) = region.takes else { panic!("takes no knob's value") };
     let mut c = mr_parts::library().component(name).unwrap();
+    let (new, within) = (c.new.clone(), c.inputs[input].within.clone());
     c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = value;
     if let Some(n) = stated {
         for w in c.inputs[input].within.iter_mut().filter(|w| w.region == region) {
             w.region.takes = Takes::Number(n);
         }
     }
-    c.new = |k| {
-        let (name, new, input, region, value, stated) = NUMBERED.lock().unwrap().expect("a technique");
-        let own = *OWN.lock().unwrap();
+    c.new = mr_core::node_maker(move |k| {
         // In a mode the region does not hold in, it is fed anything.
-        let holds = mr_parts::library().component(name).unwrap().inputs[input].within.iter().any(|w| w.region == region && w.holds(&k.values, |_| f64::NAN));
+        let holds = within.iter().any(|w| w.region == region && w.holds(&k.values, |_| f64::NAN));
+        let fed = fed.clone();
         let drop = move |_: usize, io: &Io| {
             if let Some(v) = io.value(input).filter(|_| holds) {
                 let at = |n: f64| region.at(|_| n).contains(v);
                 assert!(at(stated.unwrap_or(value)), "planted: a value outside the region `{}` it was asked inside", region.name);
-                let mut fed = FED.lock().unwrap();
+                let mut fed = fed.lock().unwrap();
                 *fed = (fed.0 + 1, fed.1 + usize::from(!at(own)));
             }
             false
         };
         Box::new(Planted::dropping(new(k), drop))
-    };
+    });
     c
 }
 
@@ -1311,7 +1278,7 @@ fn numbered() -> Component {
 /// default the technique refuses them on every API.
 #[test]
 fn a_region_takes_its_number_from_a_knob() {
-    let mut lib = mr_parts::library();
+    let lib = mr_parts::library();
     let found: Vec<Numbered> = lib
         .components
         .iter()
@@ -1322,22 +1289,23 @@ fn a_region_takes_its_number_from_a_knob() {
                 let r = p.within.iter().map(|w| w.region).find(|r| matches!(r.takes, Takes::Knob(_)))?;
                 let Takes::Knob(knob) = r.takes else { unreachable!() };
                 let default = c.knobs.iter().find(|k| k.name == knob).expect("declared").default;
-                Some((*name, c.new, i, r, default, None))
+                Some((*name, i, r, default, None))
             })
         })
         .collect();
     assert!(!found.is_empty(), "no technique states a region taking a knob's value");
-    lib.components.push(("numbered", numbered));
     let sampling = Sampling { seeds: vec![1, 2], frames: 2, ways: Sampling::WAYS };
-    for (name, new, input, region, default, _) in found {
+    for (name, input, region, default, _) in found {
         let inside = |s: &Score| s.regions.iter().any(|(_, r)| *r == region.name);
         let wide = 1000.0 * default;
-        *OWN.lock().unwrap() = default;
         let at = |value, stated| {
-            *NUMBERED.lock().unwrap() = Some((name, new, input, region, value, stated));
-            *FED.lock().unwrap() = (0, 0);
+            let fed: Fed = Arc::default();
+            let mut lib = lib.clone();
+            let counted = fed.clone();
+            lib.components.push(("numbered", mr_core::component_maker(move || numbered((name, input, region, value, stated), default, counted.clone()))));
             let scores: Vec<Score> = check(&lib, "numbered", &sampling).into_iter().filter(inside).collect();
-            (scores, *FED.lock().unwrap())
+            let fed = *fed.lock().unwrap();
+            (scores, fed)
         };
         let own: Vec<Score> = check(&mr_parts::library(), name, &sampling).into_iter().filter(inside).collect();
         let apis: Vec<&str> = own.iter().map(|s| s.placement.split(' ').next().unwrap()).collect();
@@ -1379,20 +1347,18 @@ fn a_region_of_an_undeclared_knob_is_refused() {
         c
     }
     let mut lib = mr_parts::library();
-    lib.components.push(("planted", undeclared));
+    lib.components.push(("planted", mr_core::component_maker(undeclared)));
     let said = mr_core::meta::refused(&lib);
     assert!(said.len() == 1 && said[0].contains("`planted`") && said[0].contains("knob `undeclared`"), "{said:?}");
 }
 
-/// The contract whose breaching known answer a planted source gives: its name and the case.
-static BREACHING: Mutex<Option<(&'static str, usize)>> = Mutex::new(None);
-
-/// A planted source: each frame its outputs are the inputs of the planted contract's case.
-struct Source;
+/// A planted source: each frame its outputs are the inputs of a contract's case (its name and
+/// the case).
+struct Source(&'static str, usize);
 
 impl DynNode for Source {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (name, case) = BREACHING.lock().unwrap().expect("a contract");
+        let (name, case) = (self.0, self.1);
         let mut cases = (mr_parts::library().component(name).unwrap().known)();
         for (i, v) in std::mem::take(&mut cases[case].frames[0].inputs).into_iter().enumerate() {
             io.put_value(i, v.expect("a value per input"));
@@ -1400,10 +1366,9 @@ impl DynNode for Source {
     }
 }
 
-/// A source (code in the library's first native API only) of the planted contract's input
-/// types, giving its case's inputs.
-fn breaking() -> Component {
-    let (name, _) = BREACHING.lock().unwrap().expect("a contract");
+/// A source (code in the library's first native API only) of contract `name`'s input types,
+/// giving the inputs of its case `case`.
+fn breaking(name: &'static str, case: usize) -> Component {
     let lib = mr_parts::library();
     let native = lib.apis.iter().find(|(_, d)| d.facts.native).expect("a native API").0;
     let contract = lib.component(name).unwrap();
@@ -1423,10 +1388,10 @@ fn breaking() -> Component {
         outputs: contract.inputs.iter().map(|p| Port { within: vec![], ..p.clone() }).collect(),
         knobs: vec![],
         functions,
-        new: |_| Box::new(Source),
+        new: mr_core::node_maker(move |_| Box::new(Source(name, case))),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     };
     planted.meta = compared(&lib, &planted);
@@ -1482,9 +1447,8 @@ fn a_planted_contract_breach_is_caught() {
             })
         };
         let case = cases.iter().position(breaching).unwrap_or_else(|| panic!("{name}: no known answer expects a breach"));
-        *BREACHING.lock().unwrap() = Some((name, case));
         let mut planted = lib.clone();
-        planted.components.push(("breaking", breaking));
+        planted.components.push(("breaking", mr_core::component_maker(move || breaking(name, case))));
         let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
         let scores = check(&planted, "breaking", &sampling);
         assert!(scores.iter().any(|s| s.outcome.is_ok()), "{name}: {:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
@@ -1497,13 +1461,9 @@ fn a_planted_contract_breach_is_caught() {
     }
 }
 
-/// The reference a technique is planted of, its case, and the modes planted and stated.
-static SET: Mutex<Option<(&'static str, &'static str, Mode, &'static str)>> = Mutex::new(None);
-
-/// The planted reference as a technique: its case decided in the planted mode (a knob set so,
-/// none of its knobs swept), stated to be kept in the other.
-fn set() -> Component {
-    let (name, case, mode, stated) = SET.lock().unwrap().expect("set");
+/// Reference `name` planted as a technique: its case `case` decided in mode `mode` (a knob set
+/// so, none of its knobs swept), stated to be kept in mode `stated`.
+fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str) -> Component {
     let lib = mr_parts::library();
     let mut c = lib.component(name).expect("listed");
     c.meta = compared(&lib, &c);
@@ -1538,9 +1498,9 @@ fn values_made_for_a_case_meet_it() {
             for planted in &modes {
                 let mut differs = false;
                 for stated in modes.iter().filter(|m| m.name != planted.name) {
-                    *SET.lock().unwrap() = Some((name, case.knob, *planted, stated.name));
+                    let (knob, mode, said) = (case.knob, *planted, stated.name);
                     let mut with = lib.clone();
-                    with.components.push(("set", set));
+                    with.components.push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
                     let scores = check(&with, "set", &sampling);
                     let both = scores.iter().any(on_made) && !scores.iter().all(on_made);
                     assert!(both, "{name}: {} not sampled both ways", case.knob);

@@ -32,3 +32,50 @@ fn the_checker_makes_each_component_once() {
     assert_eq!(copy.made().parts.len(), n - 1);
     assert_eq!(components_made() - before, n - 1);
 }
+
+/// A library of more components than a fixed table could hold, each copied twice under its own
+/// name (a copy: a closure giving the original's declaration), is made and checked as the small
+/// one: each declaration made once, every copy of the type and meaning of its original, nothing
+/// refused, and a copied technique scored as its original is in the library itself.
+#[test]
+fn a_library_of_copies_is_checked_like_the_library() {
+    let small = mr_parts::library();
+    let mut lib = mr_parts::library();
+    for copy in 1..=2 {
+        for (name, make) in small.components.iter() {
+            let make = make.clone();
+            let name: &'static str = format!("{name}_copy{copy}").leak();
+            lib.components.push((name, mr_core::component_maker(move || make())));
+        }
+    }
+    let n = lib.components.len();
+    assert!(n > 64 && n == 3 * small.components.len(), "{n} components");
+    let before = components_made();
+    let made = lib.made();
+    assert_eq!(components_made() - before, n, "made once each");
+    let original = |name: &str| name.split_once("_copy").map_or(name.to_string(), |(o, _)| o.to_string());
+    for p in &made.parts {
+        let o = made.parts.iter().find(|q| q.name == original(p.name)).unwrap();
+        assert_eq!((made.type_name(p), p.meaning), (made.type_name(o), o.meaning), "{}", p.name);
+    }
+    assert_eq!(meta::refused(&lib), Vec::<String>::new());
+    assert_eq!(meta::meanings(&lib).len(), n);
+    let technique = small
+        .components
+        .iter()
+        .map(|(name, make)| (*name, make()))
+        .find(|(_, c)| meta::meaning(&small, c) == Some(mr_core::Meaning::Compared) && check::reference_of(&small, c).is_some())
+        .expect("a technique with a reference")
+        .0;
+    let sampling = check::Sampling { seeds: vec![1], frames: 2, ways: check::Sampling::WAYS };
+    // Per placement the elements equal and their total, or why it was not scored.
+    type Scored = Vec<(String, Result<(usize, usize), String>)>;
+    let scored = |lib: &mr_core::Library, name: &str| -> Scored {
+        let scores = check::check(lib, name, &sampling);
+        scores.into_iter().map(|s| (s.placement, s.outcome.map(|i| (i.equal, i.total)))).collect()
+    };
+    let own = scored(&small, technique);
+    println!("{n} components; {technique}: {own:?}");
+    assert!(own.iter().any(|(_, o)| o.is_ok()), "{technique} was scored nowhere");
+    assert_eq!(scored(&lib, &format!("{technique}_copy2")), own);
+}

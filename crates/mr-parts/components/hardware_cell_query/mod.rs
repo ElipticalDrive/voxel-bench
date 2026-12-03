@@ -154,10 +154,10 @@ pub fn component() -> Component {
                 apis: vec!["wgsl"],
             },
         ],
-        new: |_| Box::new(Node::default()),
+        new: mr_core::node_maker(|_| Box::new(Node::default())),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         // It meets cells as closed boxes by distances the device's division rounds, so a cell
         // only touched is hit or not, and of faces met at once any is crossed first.
         cases: mr_core::Cases {

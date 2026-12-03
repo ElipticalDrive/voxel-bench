@@ -39,10 +39,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node { seed: k.get("seed") as u32, frame: 0 }),
+        new: mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, frame: 0 })),
         code: vec![],
         meta: &[("is", "generator")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

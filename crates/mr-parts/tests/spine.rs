@@ -5,10 +5,10 @@
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
 use std::fs;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use mr_parts::{Fed, image::Image};
-use mr_core::{ApiType, Builds, Component, Graph, Library, Options, Port, Program};
+use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
@@ -390,88 +390,52 @@ fn nodes_split_across_devices_match_reference() {
     assert!(valid >= 4);
 }
 
-/// The API given twice, and the components of the library given twice (see [`twice`]).
-type MakeComponent = fn() -> Component;
-
-static TWICE: OnceLock<(&'static str, &'static str, Vec<MakeComponent>)> = OnceLock::new();
-
-/// Component `I` of the library, with the code it has for the API given twice as its code for
-/// the other name too.
-fn alias<const I: usize>() -> Component {
-    let (from, to, made) = TWICE.get().expect("set by twice");
-    let mut c = made[I]();
-    if let Some(&(_, x)) = c.code.iter().find(|(a, _)| a == from) {
-        c.code.push((to, x));
-    }
-    for f in &mut c.functions {
-        if f.apis.contains(from) {
-            f.apis.push(to);
+/// Component `make` with the code it has for API `from` as its code for `to` too.
+fn alias(make: MakeComponent, from: &'static str, to: &'static str) -> MakeComponent {
+    mr_core::component_maker(move || {
+        let mut c = make();
+        if let Some(&(_, x)) = c.code.iter().find(|(a, _)| *a == from) {
+            c.code.push((to, x));
         }
-    }
-    for p in c.inputs.iter_mut().chain(&mut c.outputs) {
-        alias_port(p);
-    }
-    c
+        for f in &mut c.functions {
+            if f.apis.contains(&from) {
+                f.apis.push(to);
+            }
+        }
+        for p in c.inputs.iter_mut().chain(&mut c.outputs) {
+            alias_port(p, from, to);
+        }
+        c
+    })
 }
 
-/// Port `p` with its code and stored form for the API given twice given for the other name too;
-/// the variants of a type stating parts ([`mr_core::Parts`]) alike.
-fn alias_port(p: &mut Port) {
-    let (from, to, _) = TWICE.get().expect("set by twice");
-    if let Some(&(_, x)) = p.code.iter().find(|(a, _)| a == from) {
+/// Port `p` with its code and stored form for API `from` given for `to` too; the variants of a
+/// type stating parts ([`mr_core::Parts`]) alike.
+fn alias_port(p: &mut Port, from: &'static str, to: &'static str) {
+    if let Some(&(_, x)) = p.code.iter().find(|(a, _)| *a == from) {
         p.code.push((to, x));
     }
     if let Some(stored) = &mut p.stored
-        && let Some(t) = stored.types.iter().find(|t| t.api == *from)
+        && let Some(t) = stored.types.iter().find(|t| t.api == from)
     {
         let mut types = stored.types.to_vec();
         types.push(ApiType { api: to, ..*t });
         stored.types = Box::leak(types.into_boxed_slice());
     }
-    // Only a type's own variants come here (an aliased variant aliases what its type gives):
-    // each type's variant replaced by its alias, the type known by its declared form.
     if let Some(parts) = &mut p.parts {
-        let ty = (parts.variant)(0).ty;
-        let mut known = VARIANTS.lock().unwrap();
-        let k = known.iter().position(|(t, _)| *t == ty).unwrap_or_else(|| {
-            known.push((ty, parts.variant));
-            known.len() - 1
+        let variant = parts.variant.clone();
+        parts.variant = mr_core::variant(move |held| {
+            let mut p = variant(held);
+            alias_port(&mut p, from, to);
+            p
         });
-        assert!(k < VARIANT_ALIASES.len(), "more types with parts than variant aliases");
-        parts.variant = VARIANT_ALIASES[k];
     }
 }
 
-type Variant = fn(u32) -> Port;
-
-/// The variants (`Parts::variant`) of the library's types stating parts, by their declared
-/// type, as met.
-static VARIANTS: Mutex<Vec<(std::any::TypeId, Variant)>> = Mutex::new(vec![]);
-
-/// Variant `K` of [`VARIANTS`], aliased.
-fn variant_alias<const K: usize>(held: u32) -> Port {
-    let variant = VARIANTS.lock().unwrap()[K].1;
-    let mut p = variant(held);
-    alias_port(&mut p);
-    p
-}
-
-const VARIANT_ALIASES: [Variant; 8] =
-    [variant_alias::<0>, variant_alias::<1>, variant_alias::<2>, variant_alias::<3>, variant_alias::<4>, variant_alias::<5>, variant_alias::<6>, variant_alias::<7>];
-
-macro_rules! aliases {
-    ($($i:literal)*) => { [$(alias::<$i> as MakeComponent),*] };
-}
-const ALIASES: [MakeComponent; 64] = aliases!(
-    0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
-    32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61
-    62 63
-);
-
 /// The library with its first API holding words given a second time under another name, every
 /// part's code for the one being its code for the other: a device it reaches then has two
-/// engines holding words. With that name.
-fn twice() -> (Library, &'static str) {
+/// engines holding words. With the API's own name and that of the copy.
+fn twice() -> (Library, &'static str, &'static str) {
     let mut lib = mr_parts::library();
     let (from, decl) = lib
         .apis
@@ -480,13 +444,11 @@ fn twice() -> (Library, &'static str) {
         .map(|(n, d)| (*n, d.clone()))
         .expect("an API holding words");
     let to: &'static str = Box::leak(format!("{from}-again").into_boxed_str());
-    let (_, _, made) = TWICE.get_or_init(|| (from, to, lib.components.iter().map(|c| c.1).collect()));
-    assert!(made.len() <= ALIASES.len(), "more components than aliases");
-    for (i, c) in lib.components.iter_mut().enumerate() {
-        c.1 = ALIASES[i];
+    for c in lib.components.iter_mut() {
+        c.1 = alias(c.1.clone(), from, to);
     }
-    lib.apis.push((TWICE.get().unwrap().1, decl));
-    (lib, TWICE.get().unwrap().1)
+    lib.apis.push((to, decl));
+    (lib, from, to)
 }
 
 /// The spine in a kernel on `gpu` with its API holding words given twice (two engines on that
@@ -534,8 +496,7 @@ fn two_engines() -> Option<(Library, &'static str, &'static str, Vec<Graph>)> {
         eprintln!("SKIPPED: {e:?}");
         return None;
     }
-    let (lib, again) = twice();
-    let from = TWICE.get().unwrap().0;
+    let (lib, from, again) = twice();
     let mut spine = graph("spine.graph");
     spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
     let mut all = vec![];
@@ -627,9 +588,8 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
         eprintln!("SKIPPED: `gpu` cannot be opened");
         return;
     }
-    let (lib, again) = twice();
+    let (lib, from, again) = twice();
     let mut g = graph("spine-all-gpu.graph");
-    let from = TWICE.get().unwrap().0;
     for n in &mut g.nodes {
         n.api = Some(if n.id == "prim" { again } else { from }.into());
     }

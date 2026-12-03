@@ -45,10 +45,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node { white: k.get("white") }),
+        new: mr_core::node_maker(|k| Box::new(Node { white: k.get("white") })),
         code: vec![],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: Default::default(),
     }
 }

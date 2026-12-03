@@ -23,7 +23,7 @@
 //! kind added to that type alone touches no other type or node. A source is checked by the
 //! references of the node types its own type declares, by their edge types.
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use mr_core::check::{Sampling, Score, Stated, adopt, check, policy, reference_of};
 use mr_core::known::{Expect, Frame, Known, given};
@@ -153,10 +153,10 @@ impl DynNode for Sum {
 
 fn total(meta: &'static [(&'static str, &'static str)], new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
     let mut c = component("Planted: a list's sum.", vec![list("v")], vec![total_port("sum")], vec![once("sum", 1, vec![ONE])], new, meta);
-    c.known = || {
+    c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, s: u32| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Total(vec![s])))] };
         vec![Known { name: "three", frames: vec![frame(vec![1, 2, 3], 6)] }, Known { name: "one", frames: vec![frame(vec![7], 7)] }]
-    };
+    });
     c
 }
 
@@ -169,7 +169,7 @@ fn has_ties(v: &Value, _: f64) -> bool {
 const TIES: Region = Region { name: "ties", ty: std::any::TypeId::of::<Vec<u32>>, takes: mr_core::Takes::Nothing, test: has_ties };
 
 fn component(doc: &'static str, inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, meta: &'static [(&'static str, &'static str)]) -> Component {
-    Component { doc, inputs, outputs, knobs: vec![], functions, new, code: vec![], meta, known: mr_core::known::none, cases: Cases::default() }
+    Component { doc, inputs, outputs, knobs: vec![], functions, new: mr_core::node_maker(new), code: vec![], meta, known: mr_core::known_maker(mr_core::known::none), cases: Cases::default() }
 }
 
 fn once(name: &'static str, inputs: usize, writes: Vec<Write>) -> FnDecl {
@@ -390,7 +390,7 @@ fn pick_ref() -> Component {
         REFERENCE,
     );
     tie(&mut c);
-    c.known = pick_answers;
+    c.known = mr_core::known_maker(pick_answers);
     c
 }
 
@@ -406,7 +406,7 @@ fn pick_ref_empty() -> Component {
     );
     c.knobs.push(KnobDecl { name: "empty", default: 0.0, doc: "an empty list gives 0 index 0, 1 nothing", modes: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }] });
     c.cases.decides.push(Case { knob: "empty", any: None, made: &[] });
-    c.known = pick_answers;
+    c.known = mr_core::known_maker(pick_answers);
     c
 }
 
@@ -482,13 +482,13 @@ fn land_ref() -> Component {
         REFERENCE,
     );
     tie(&mut c);
-    c.known = || {
+    c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, at: Vec<u32>| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Near(at)))] };
         vec![
             Known { name: "two indices", frames: vec![frame(vec![1, 10, 2], vec![0, 1, 3, 0, 0, 0, 0, 0])] },
             Known { name: "tie: the first", frames: vec![frame(vec![3, 3, 11], vec![0, 0, 0, 1, 0, 0, 0, 0])] },
         ]
-    };
+    });
     c
 }
 
@@ -503,26 +503,26 @@ fn library() -> mr_core::Library {
         ("planted_total", total_type),
     ]);
     lib.components.extend([
-        ("values", values as fn() -> Component),
-        ("pick_ref", pick_ref),
-        ("pick_ref_empty", pick_ref_empty),
-        ("pick_first", pick_first),
-        ("pick_last", pick_last),
-        ("pick_wrong", pick_wrong),
-        ("pick_unstated_first", pick_unstated_first),
-        ("pick_unstated_last", pick_unstated_last),
-        ("pick_free_first", pick_free_first),
-        ("pick_free_last", pick_free_last),
-        ("pick_free_middle", pick_free_middle),
-        ("pick_free_off", pick_free_off),
-        ("pick_middle", pick_middle),
-        ("pick_nothing", pick_nothing),
-        ("land", land),
-        ("land_ref", land_ref),
-        ("total_exact", || total(&[("role", "exact"), ("carry", "wide")], |_| Box::new(Sum(0)))),
-        ("total_sketch", || total(&[("role", "sketch"), ("carry", "dropped")], |_| Box::new(Sum(1)))),
-        ("total_right", || total(&[("carry", "dropped"), ("role", "candidate")], |_| Box::new(Sum(0)))),
-        ("total_off", || total(&[("role", "candidate"), ("carry", "wide")], |_| Box::new(Sum(1)))),
+        ("values", mr_core::component_maker(values)),
+        ("pick_ref", mr_core::component_maker(pick_ref)),
+        ("pick_ref_empty", mr_core::component_maker(pick_ref_empty)),
+        ("pick_first", mr_core::component_maker(pick_first)),
+        ("pick_last", mr_core::component_maker(pick_last)),
+        ("pick_wrong", mr_core::component_maker(pick_wrong)),
+        ("pick_unstated_first", mr_core::component_maker(pick_unstated_first)),
+        ("pick_unstated_last", mr_core::component_maker(pick_unstated_last)),
+        ("pick_free_first", mr_core::component_maker(pick_free_first)),
+        ("pick_free_last", mr_core::component_maker(pick_free_last)),
+        ("pick_free_middle", mr_core::component_maker(pick_free_middle)),
+        ("pick_free_off", mr_core::component_maker(pick_free_off)),
+        ("pick_middle", mr_core::component_maker(pick_middle)),
+        ("pick_nothing", mr_core::component_maker(pick_nothing)),
+        ("land", mr_core::component_maker(land)),
+        ("land_ref", mr_core::component_maker(land_ref)),
+        ("total_exact", mr_core::component_maker(|| total(&[("role", "exact"), ("carry", "wide")], |_| Box::new(Sum(0))))),
+        ("total_sketch", mr_core::component_maker(|| total(&[("role", "sketch"), ("carry", "dropped")], |_| Box::new(Sum(1))))),
+        ("total_right", mr_core::component_maker(|| total(&[("carry", "dropped"), ("role", "candidate")], |_| Box::new(Sum(0))))),
+        ("total_off", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "wide")], |_| Box::new(Sum(1))))),
     ]);
     lib
 }
@@ -628,14 +628,14 @@ impl DynNode for Endless {
 }
 
 fn pick_ref_endless() -> Component {
-    Component { new: |k| Box::new(Endless(Tied::of(k))), ..pick_ref() }
+    Component { new: mr_core::node_maker(|k| Box::new(Endless(Tied::of(k)))), ..pick_ref() }
 }
 
 #[test]
 fn a_reference_giving_no_rank_or_answers_without_end_is_refused() {
     let with = |of: fn() -> Component| {
         let mut lib = library();
-        lib.components.iter_mut().find(|(n, _)| *n == "pick_ref").unwrap().1 = of;
+        lib.components.iter_mut().find(|(n, _)| *n == "pick_ref").unwrap().1 = mr_core::component_maker(of);
         lib
     };
     let said = "component `pick_ref` of node type `planted_pick`: ";
@@ -730,11 +730,11 @@ fn the_check_picks_references_by_the_metadata_of_their_type() {
 #[test]
 fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
     let mut lib = library();
-    lib.components.push(("total_sideways", || total(&[("role", "candidate"), ("carry", "sideways")], |_| Box::new(Sum(0)))));
-    lib.components.push(("total_unstated", || total(&[("role", "candidate")], |_| Box::new(Sum(0)))));
-    lib.components.push(("total_foreign", || total(&[("role", "candidate"), ("carry", "wide"), ("tie", "first")], |_| Box::new(Sum(0)))));
-    lib.components.push(("total_twice", || total(&[("role", "exact"), ("carry", "wide"), ("role", "candidate")], |_| Box::new(Sum(0)))));
-    lib.components.push(("no_type", || component("Planted: of no declared type.", vec![total_port("t")], vec![list("v")], vec![once("x", 1, vec![ONE])], |_| Box::new(Sum(0)), TECHNIQUE)));
+    lib.components.push(("total_sideways", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "sideways")], |_| Box::new(Sum(0))))));
+    lib.components.push(("total_unstated", mr_core::component_maker(|| total(&[("role", "candidate")], |_| Box::new(Sum(0))))));
+    lib.components.push(("total_foreign", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "wide"), ("tie", "first")], |_| Box::new(Sum(0))))));
+    lib.components.push(("total_twice", mr_core::component_maker(|| total(&[("role", "exact"), ("carry", "wide"), ("role", "candidate")], |_| Box::new(Sum(0))))));
+    lib.components.push(("no_type", mr_core::component_maker(|| component("Planted: of no declared type.", vec![total_port("t")], vec![list("v")], vec![once("x", 1, vec![ONE])], |_| Box::new(Sum(0)), TECHNIQUE))));
     lib.types.push(("planted_total_again", total_type));
     let refused = mr_core::meta::refused(&lib);
     for r in &refused {
@@ -772,7 +772,7 @@ fn a_source_is_checked_by_what_its_type_declares() {
     let with = |name: &str, of: fn() -> NodeType| {
         let mut lib = library();
         lib.types.iter_mut().find(|(n, _)| *n == name).unwrap().1 = of;
-        lib.components.push(("source", || Component { meta: TECHNIQUE, ..values() }));
+        lib.components.push(("source", mr_core::component_maker(|| Component { meta: TECHNIQUE, ..values() })));
         lib
     };
     let found = |lib: &mr_core::Library| mr_core::check::references_of(lib, &lib.component("source").unwrap());
@@ -833,7 +833,7 @@ fn a_kind_added_to_one_type_touches_that_type_and_its_nodes_only() {
     let before = library();
     let mut after = library();
     after.types.iter_mut().find(|(n, _)| *n == "planted_total").unwrap().1 = total_draft_type;
-    after.components.push(("total_draft", || total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0)))));
+    after.components.push(("total_draft", mr_core::component_maker(|| total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0))))));
     assert!(mr_core::meta::refused(&after).is_empty(), "{:?}", mr_core::meta::refused(&after));
     assert_eq!(meanings(&before, &[]), meanings(&after, &["total_draft"]), "every other node is what it was");
     let c = after.component("total_draft").unwrap();
@@ -842,7 +842,7 @@ fn a_kind_added_to_one_type_touches_that_type_and_its_nodes_only() {
     assert!(scores(&after, "total_draft").iter().all(|s| fraction(s) == 1.0));
     // Without the type's new value, the same node is refused.
     let mut unchanged = library();
-    unchanged.components.push(("total_draft", || total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0)))));
+    unchanged.components.push(("total_draft", mr_core::component_maker(|| total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0))))));
     assert_eq!(mr_core::meta::refused(&unchanged).len(), 1);
 }
 
@@ -894,12 +894,8 @@ fn a_reference_graph_is_set_to_what_the_pipelines_nodes_agree_on() {
     assert_eq!(said, ["tie = first (set on r)"]);
 }
 
-/// A technique of the library made to state another mode of a case: its name, the case, the
-/// mode.
-static OTHERWISE: Mutex<Option<(&'static str, &'static str, &'static str)>> = Mutex::new(None);
-
-fn otherwise() -> Component {
-    let (name, case, mode) = OTHERWISE.lock().unwrap().expect("set");
+/// Technique `name` of the library made to state mode `mode` of case `case`.
+fn otherwise(name: &'static str, case: &'static str, mode: &'static str) -> Component {
     let mut c = mr_parts::library().component(name).expect("listed");
     c.cases.keeps.iter_mut().filter(|k| k.case == case).for_each(|k| k.mode = mode);
     c
@@ -934,9 +930,9 @@ fn every_decided_case_the_library_states_is_exercised() {
                 let r = lib.component(policy(&lib, &c, Some(api)).expect("a reference").reference).expect("listed");
                 let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any.is_some_and(|a| a.name == k.mode));
                 for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
-                    *OTHERWISE.lock().unwrap() = Some((name, k.case, m.name));
+                    let (case, mode) = (k.case, m.name);
                     let mut planted = lib.clone();
-                    planted.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = otherwise;
+                    planted.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || otherwise(name, case, mode));
                     let (as_stated, other) = (equal(&lib, name), equal(&planted, name));
                     for (placement, &stated) in as_stated.iter().filter(|(p, _)| p.starts_with(api)) {
                         let other = other[placement];

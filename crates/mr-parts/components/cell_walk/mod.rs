@@ -81,10 +81,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
         ],
-        new: |k| Box::new(Node(BTreeMap::new(), Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION))),
+        new: mr_core::node_maker(|k| Box::new(Node(BTreeMap::new(), Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: Rules::cases(),
     }
 }

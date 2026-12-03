@@ -103,10 +103,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
         ],
-        new,
+        new: mr_core::node_maker(new),
         code: vec![("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: Default::default(),
     }
 }

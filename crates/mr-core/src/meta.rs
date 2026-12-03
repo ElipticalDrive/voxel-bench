@@ -67,7 +67,7 @@ impl Made {
 }
 
 fn key(lib: &Library) -> Key {
-    let components = lib.components.iter().map(|(n, f)| (*n, *f as usize)).collect();
+    let components = lib.components.iter().map(|(n, f)| (*n, std::sync::Arc::as_ptr(f) as *const () as usize)).collect();
     (components, lib.types.iter().map(|(n, f)| (*n, *f as usize)).collect())
 }
 
@@ -87,7 +87,7 @@ impl Library {
             .components
             .iter()
             .map(|(name, f)| {
-                let component = crate::model::make(*f);
+                let component = crate::model::make(f);
                 let ty = made.type_at(&component);
                 let meaning = ty.and_then(|t| fit(&made.types[t].1, component.meta).ok().flatten());
                 Part { name, component, ty, meaning }

@@ -13,11 +13,10 @@ use std::{
     env, fs,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::OnceLock,
 };
 
 use mr_core::{
-    Builds, Component, DynNode, Graph, InputElement, Invalid, Io, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status,
+    Builds, Component, DynNode, MakeComponent, Graph, InputElement, Invalid, Io, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status,
     Unmade, Worker, worker,
 };
 
@@ -39,16 +38,14 @@ fn compile(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program,
     }
 }
 
-/// How the node a crash is injected into crashes, and its component.
-static CRASH: OnceLock<(String, fn() -> Component)> = OnceLock::new();
-
-/// A node crashing (as `CRASH` says) whenever one of its functions is called.
-struct Crashing;
+/// A node crashing (as its crash says: `abort`, `segfault`, `exit`, `killed`, else a panic)
+/// whenever one of its functions is called.
+struct Crashing(String);
 
 impl DynNode for Crashing {
     fn call(&mut self, _: usize, _: &mut Io) {
         undumpable();
-        match CRASH.get().unwrap().0.as_str() {
+        match self.0.as_str() {
             "abort" => std::process::abort(),
             // SAFETY: none; a segfault is what is wanted (an aligned, non-null address no
             // process maps, so no check catches it first).
@@ -82,11 +79,12 @@ fn undumpable() {
 #[cfg(not(target_os = "linux"))]
 fn undumpable() {}
 
-fn crashing() -> Component {
-    Component {
-        new: |_| Box::new(Crashing),
-        ..CRASH.get().unwrap().1()
-    }
+/// Component `make`, its nodes crashing as `crash` says.
+fn crashing(make: MakeComponent, crash: String) -> MakeComponent {
+    mr_core::component_maker(move || {
+        let crash = crash.clone();
+        Component { new: mr_core::node_maker(move |_| Box::new(Crashing(crash.clone()))), ..make() }
+    })
 }
 
 /// The program a worker serves: graph `name`, its first node crashing as `crash` says if given.
@@ -105,9 +103,8 @@ fn make(name: &str, crash: Option<&str>) -> Result<Program, Vec<Invalid>> {
     if crash == "invalid" {
         g.nodes[0].component = "no_such_component".into();
     } else {
-        let make = lib.components.iter().find(|(n, _)| *n == g.nodes[0].component).unwrap().1;
-        CRASH.set((crash.to_string(), make)).unwrap();
-        lib.components.push(("crashing", crashing));
+        let make = lib.components.iter().find(|(n, _)| *n == g.nodes[0].component).unwrap().1.clone();
+        lib.components.push(("crashing", crashing(make, crash.to_string())));
         g.nodes[0].component = "crashing".into();
     }
     let unfused = Options {
@@ -251,9 +248,6 @@ fn trigger(name: &str) -> bool {
     env::var_os(TRIGGERS).is_some_and(|dir| PathBuf::from(dir).join(name).exists())
 }
 
-/// The component of the triggered node.
-static INNER: OnceLock<fn() -> Component> = OnceLock::new();
-
 /// A node passing every call through to its component's own, crashing when triggered.
 struct Triggered(Box<dyn DynNode>);
 
@@ -295,20 +289,21 @@ impl DynNode for Triggered {
     }
 }
 
-fn triggered_component() -> Component {
-    Component {
-        new: |k| Box::new(Triggered((INNER.get().unwrap()().new)(k))),
-        ..INNER.get().unwrap()()
-    }
+/// Component `make`, its nodes triggered.
+fn triggered_component(make: MakeComponent) -> MakeComponent {
+    mr_core::component_maker(move || {
+        let c = make();
+        let new = c.new.clone();
+        Component { new: mr_core::node_maker(move |k| Box::new(Triggered(new(k)))), ..c }
+    })
 }
 
 /// The graph `source` says, its node `prim` triggered, compiled unfused.
 fn triggered(source: &str) -> Result<Program, Unmade> {
     let (mut g, mut lib) = (Graph::parse(source)?, mr_parts::library());
     let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
-    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1;
-    INNER.get_or_init(|| make);
-    lib.components.push(("triggered", triggered_component));
+    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1.clone();
+    lib.components.push(("triggered", triggered_component(make)));
     g.nodes[at].component = if trigger("invalid") { "no_such_component" } else { "triggered" }.into();
     let unfused = Options {
         fuse: false,

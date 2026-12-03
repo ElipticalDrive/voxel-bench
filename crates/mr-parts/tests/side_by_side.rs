@@ -10,11 +10,10 @@
 use mr_parts::{Feeder, image::Image};
 use std::collections::HashSet;
 use std::fs;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 
-use mr_core::{Component, DynNode, Graph, InputElement, Io, Isolated, Knob, Library, Options, Program, Renderer};
+use mr_core::{Component, DynNode, MakeComponent, Graph, InputElement, Io, Isolated, Knob, Library, Options, Program, Renderer};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
@@ -77,9 +76,6 @@ fn renderers_run_side_by_side() {
     println!("side by side, each frame as alone: {:?}", alone.iter().map(|a| a.0).collect::<Vec<_>>());
 }
 
-/// The component of the node a crash is injected into.
-static WRAPPED: OnceLock<fn() -> Component> = OnceLock::new();
-
 /// A node crashing whenever one of its functions is called.
 struct Crashing;
 
@@ -89,11 +85,9 @@ impl DynNode for Crashing {
     }
 }
 
-fn crashing() -> Component {
-    Component {
-        new: |_| Box::new(Crashing),
-        ..WRAPPED.get().unwrap()()
-    }
+/// Component `make`, its nodes crashing.
+fn crashing(make: MakeComponent) -> MakeComponent {
+    mr_core::component_maker(move || Component { new: mr_core::node_maker(|_| Box::new(Crashing)), ..make() })
 }
 
 #[test]
@@ -104,9 +98,8 @@ fn one_failing_leaves_the_others_going_on() {
     // A crash in a node: the first node of the first graph.
     let mut g = graph(NAMES[0]);
     let mut lib = mr_parts::library();
-    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[0].component).unwrap().1;
-    WRAPPED.set(make).unwrap();
-    lib.components.push(("crashing", crashing));
+    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[0].component).unwrap().1.clone();
+    lib.components.push(("crashing", crashing(make)));
     g.nodes[0].component = "crashing".into();
     let node = g.nodes[0].id.clone();
     let unfused = Options {
@@ -162,9 +155,6 @@ const PANICS: u8 = 2;
 /// The graph with its node `cam` renamed, so a knob of that node is refused.
 const RENAMED: u8 = 3;
 
-/// The component of the failing node.
-static INNER: OnceLock<fn() -> Component> = OnceLock::new();
-
 /// A node passing every call through to its component's own, panicking when told to.
 struct Failing(Box<dyn DynNode>);
 
@@ -199,17 +189,22 @@ impl DynNode for Failing {
     }
 }
 
-fn failing() -> Component {
-    Component {
-        new: |k| {
-            assert!(
-                !(KNOB_PANICS.load(Ordering::SeqCst) && k.get("tmax") < 100.0),
-                "injected crash in a knob change"
-            );
-            Failing((INNER.get().unwrap()().new)(k)).boxed()
-        },
-        ..INNER.get().unwrap()()
-    }
+/// Component `make`, its nodes failing when told to.
+fn failing(make: MakeComponent) -> MakeComponent {
+    mr_core::component_maker(move || {
+        let c = make();
+        let new = c.new.clone();
+        Component {
+            new: mr_core::node_maker(move |k| {
+                assert!(
+                    !(KNOB_PANICS.load(Ordering::SeqCst) && k.get("tmax") < 100.0),
+                    "injected crash in a knob change"
+                );
+                Failing(new(k)).boxed()
+            }),
+            ..c
+        }
+    })
 }
 
 impl Failing {
@@ -224,9 +219,8 @@ impl Failing {
 fn failing_spine() -> Result<Program, String> {
     let (mut g, mut lib) = (graph("spine-post.graph"), mr_parts::library());
     let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
-    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1;
-    INNER.get_or_init(|| make);
-    lib.components.push(("failing", failing));
+    let make = lib.components.iter().find(|(n, _)| *n == g.nodes[at].component).unwrap().1.clone();
+    lib.components.push(("failing", failing(make)));
     g.nodes[at].component = "failing".into();
     match MAKING.load(Ordering::SeqCst) {
         INVALID => g.nodes[at].component = "no_such_component".into(),

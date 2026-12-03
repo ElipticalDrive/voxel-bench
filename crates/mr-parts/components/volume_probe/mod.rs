@@ -90,10 +90,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1) }),
+        new: mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1) })),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{samples}"))],
         meta: &[("is", "probe")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

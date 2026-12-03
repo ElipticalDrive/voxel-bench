@@ -78,7 +78,7 @@ fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
 /// default knobs saying so: known answers state whole values, as a graph's output shows them.
 fn whole_made(c: &Component) -> (Component, Knobs) {
     let all = |ports: &[crate::Port]| -> Vec<(&'static str, u32)> {
-        ports.iter().filter_map(|p| p.parts.map(|parts| (p.name, (1u32 << parts.parts.len()) - 1))).collect()
+        ports.iter().filter_map(|p| p.parts.as_ref().map(|parts| (p.name, (1u32 << parts.parts.len()) - 1))).collect()
     };
     let held = crate::parts::Held { inputs: all(&c.inputs), outputs: all(&c.outputs) };
     let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
@@ -170,7 +170,7 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
 /// Runs every known answer of `c`: how many passed, or why it is not trusted (it has none, or
 /// one failed).
 pub fn trust(c: &Component) -> Result<usize, String> {
-    let all = catch_unwind(c.known).map_err(|p| format!("giving its known answers panicked: {}", said(&p)))?;
+    let all = catch_unwind(AssertUnwindSafe(|| (c.known)())).map_err(|p| format!("giving its known answers panicked: {}", said(&p)))?;
     if all.is_empty() {
         return Err("no known answers".into());
     }

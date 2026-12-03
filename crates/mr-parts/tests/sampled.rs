@@ -270,10 +270,10 @@ fn hands(inputs: Vec<Port>, output: Port, new: fn(&mr_core::Knobs) -> Box<dyn Dy
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
         }],
-        new,
+        new: mr_core::node_maker(new),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -281,7 +281,7 @@ fn hands(inputs: Vec<Port>, output: Port, new: fn(&mr_core::Knobs) -> Box<dyn Dy
 /// A generator of [`parted`]'s type, its value holding what its output is asked.
 fn generator() -> Component {
     let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> {
-        let parts = parted().1.parts.unwrap();
+        let parts = parted().1.parts.clone().unwrap();
         Box::new(Hands { held: parts.bits(parts.parts.iter().map(|p| p.name).filter(|p| k.output_holds(0, p))), reads: false })
     };
     Component { meta: &[("is", "generator")], ..hands(vec![], Port { name: "out", ..parted().1.clone() }, new) }
@@ -302,7 +302,7 @@ fn source() -> NodeType {
 /// A node reading the parts `HELD` and handing on the element holding them, a type of its own.
 fn reader<const HELD: u32>() -> Component {
     let port = Port { name: "in", ..parted().1.clone() };
-    let parts = port.parts.unwrap().names(HELD);
+    let parts = port.parts.as_ref().unwrap().names(HELD);
     let input = parts.into_iter().fold(port.clone(), |p, part| p.reads(part));
     hands(vec![input], Port { name: "out", parts: None, ..port.holding(HELD) }, |_| Box::new(Hands { held: HELD, reads: true }))
 }
@@ -313,11 +313,11 @@ fn reader<const HELD: u32>() -> Component {
 fn an_input_is_fed_exactly_the_parts_it_holds() {
     const ALL: u32 = u32::MAX;
     let (name, port) = parted();
-    let parts = port.parts.unwrap();
+    let parts = port.parts.clone().unwrap();
     let all = (1 << parts.parts.len()) - 1;
     for held in [0, all] {
         let mut lib = mr_parts::library();
-        lib.components.extend([("gives", generator as fn() -> Component), ("none", reader::<0>), ("every", reader::<ALL>)]);
+        lib.components.extend([("gives", mr_core::component_maker(generator)), ("none", mr_core::component_maker(reader::<0>)), ("every", mr_core::component_maker(reader::<ALL>))]);
         lib.types.push(("planted_source", source));
         let node = if held == 0 { "none" } else { "every" };
         let g = Graph::parse(&format!("input i : {name}\nnode r = {node}\nedge i -> r.in\noutput o = r.out\n")).unwrap();

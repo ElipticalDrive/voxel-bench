@@ -63,13 +63,13 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| {
+        new: mr_core::node_maker(|k| {
             let w = k.get("white") as f32;
             Box::new(Node { w2: w * w })
-        },
+        }),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

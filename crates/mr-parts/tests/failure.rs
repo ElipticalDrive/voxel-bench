@@ -13,7 +13,7 @@ use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
+use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
@@ -30,8 +30,6 @@ fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
 }
 
-/// The component of the node a crash is injected into.
-static WRAPPED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
 /// Set: the wrapped node crashes the next time the system calls into it.
 static ARMED: AtomicBool = AtomicBool::new(false);
 /// Set: armed, the wrapped node refuses (`mr_core::refuse`) instead of panicking.
@@ -81,15 +79,18 @@ impl DynNode for Crashing {
     }
 }
 
-fn wrapped() -> Component {
-    WRAPPED.lock().unwrap().expect("a component to wrap")()
+/// Component `make`, each of its nodes `wrap`ped.
+fn wrapped(make: &MakeComponent, wrap: fn(Box<dyn DynNode>) -> Box<dyn DynNode>) -> MakeComponent {
+    let make = make.clone();
+    mr_core::component_maker(move || {
+        let c = make();
+        let new = c.new.clone();
+        Component { new: mr_core::node_maker(move |k| wrap(new(k))), ..c }
+    })
 }
 
-fn crashing() -> Component {
-    Component {
-        new: |k| Box::new(Crashing((wrapped().new)(k))),
-        ..wrapped()
-    }
+fn crashing(make: &MakeComponent) -> MakeComponent {
+    wrapped(make, |n| Box::new(Crashing(n)))
 }
 
 /// `g` compiled unfused (so every native call goes through the nodes), or `None` where its
@@ -119,9 +120,8 @@ fn a_crash_in_any_node_leaves_the_program_running() {
         let mut crashed = 0;
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            let make = lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1;
-            *WRAPPED.lock().unwrap() = Some(make);
-            lib.components.push(("crashing", crashing));
+            let make = &lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1;
+            lib.components.push(("crashing", crashing(make)));
             let mut with = g.clone();
             with.nodes[i].component = "crashing".into();
             // A crash, then the same node refusing natively.
@@ -169,14 +169,14 @@ fn a_crash_in_any_node_leaves_the_program_running() {
     }
 }
 
-/// The component whose code is broken, which of its code texts, and the broken text.
-static BROKEN: Mutex<Option<(mr_core::model::MakeComponent, usize, &'static str)>> = Mutex::new(None);
-
-fn broken() -> Component {
-    let (make, i, text) = BROKEN.lock().unwrap().expect("a component to break");
-    let mut c = make();
-    c.code[i].1 = text;
-    c
+/// Component `make` with its code text `i` replaced by `text`.
+fn broken(make: &MakeComponent, i: usize, text: &'static str) -> MakeComponent {
+    let make = make.clone();
+    mr_core::component_maker(move || {
+        let mut c = make();
+        c.code[i].1 = text;
+        c
+    })
 }
 
 /// `code` broken: its first line of code (not a line choosing code: `$if`, `$with`, `$holds`,
@@ -214,12 +214,11 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
         let expected: Vec<_> = (0..3).map(|_| frame(&mut clean, SCREEN).unwrap()).collect();
         for (n, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            let make = lib.components.iter().find(|(c, _)| *c == node.component).unwrap().1;
+            let make = lib.components.iter().find(|(c, _)| *c == node.component).unwrap().1.clone();
             for i in 0..make().code.len() {
                 let text: &'static str = break_code(make().code[i].1).leak();
-                *BROKEN.lock().unwrap() = Some((make, i, text));
                 lib.components.retain(|(c, _)| *c != "broken");
-                lib.components.push(("broken", broken));
+                lib.components.push(("broken", broken(&make, i, text)));
                 let mut with = g.clone();
                 with.nodes[n].component = "broken".into();
                 let api = make().code[i].0;
@@ -546,14 +545,14 @@ static MISPUTTING: AtomicU8 = AtomicU8::new(0);
 
 /// A node passing every call through to its component's own, then putting [`Another`] on every
 /// output the function writes, each time it is called while [`MISPUTTING`].
-struct Misputting(Box<dyn DynNode>);
+/// With per function the outputs it writes.
+struct Misputting(Box<dyn DynNode>, Vec<Vec<usize>>);
 
 impl DynNode for Misputting {
     fn call(&mut self, function: usize, io: &mut Io) {
         self.0.call(function, io);
         let how = MISPUTTING.load(Ordering::SeqCst);
-        let c = wrapped();
-        for p in (0..c.outputs.len()).filter(|&p| how > 0 && c.functions[function].writes_output(p)) {
+        for &p in self.1[function].iter().filter(|_| how > 0) {
             MISPUT.fetch_add(1, Ordering::SeqCst);
             if how == 1 { io.put(p, Another) } else { io.put_value(p, Box::new(Another)) }
         }
@@ -572,8 +571,14 @@ impl DynNode for Misputting {
     }
 }
 
-fn misputting() -> Component {
-    Component { new: |k| Box::new(Misputting((wrapped().new)(k))), ..wrapped() }
+fn misputting(make: &MakeComponent) -> MakeComponent {
+    let make = make.clone();
+    mr_core::component_maker(move || {
+        let c = make();
+        let writes: Vec<Vec<usize>> = c.functions.iter().map(|f| (0..c.outputs.len()).filter(|&p| f.writes_output(p)).collect()).collect();
+        let new = c.new.clone();
+        Component { new: mr_core::node_maker(move |k| Box::new(Misputting(new(k), writes.clone()))), ..c }
+    })
 }
 
 /// A node's native code putting a value of another type than its output declares fails the
@@ -595,8 +600,8 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
         let g = graph(name);
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            *WRAPPED.lock().unwrap() = Some(lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1);
-            lib.components.push(("misputting", misputting));
+            let make = &lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1;
+            lib.components.push(("misputting", misputting(make)));
             let mut with = g.clone();
             with.nodes[i].component = "misputting".into();
             for how in [1, 2] {
@@ -630,9 +635,8 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
     // Called alone, outside any program.
     let lib = mr_parts::library();
     let (name, make) = lib.components.iter().find(|(_, make)| make().inputs.is_empty() && make().outputs.len() == 1).expect("a component of no inputs");
-    *WRAPPED.lock().unwrap() = Some(*make);
     MISPUTTING.store(1, Ordering::SeqCst);
-    let alone = mr_core::known::call(&misputting(), &[]);
+    let alone = mr_core::known::call(&misputting(make)(), &[]);
     MISPUTTING.store(0, Ordering::SeqCst);
     let e = alone.err().unwrap_or_else(|| panic!("{name}: a value of another type was given"));
     assert!(e.contains("another type") && e.contains(&format!("output `{}`", make().outputs[0].name)), "{e}");
@@ -756,12 +760,12 @@ fn marks<const BESIDE: bool>() -> Component {
             pure: false,
             apis: vec![api],
         }],
-        new: |_| Box::new(Marks::<BESIDE>),
+        new: mr_core::node_maker(|_| Box::new(Marks::<BESIDE>)),
         code: vec![(api, "@group(0) @binding($bind.0) var<storage, read_write> $self.a: array<u32>;\n\
              @group(0) @binding($bind.1) var<storage, read_write> $self.b: array<u32>;\n\
              fn $self.run() -> u32 { return 5u + $self.a[0] + $self.b[0]; }\n")],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -779,7 +783,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
         // A graph output asks every part its type states.
         let g = Graph::parse(&format!("input i : {name}\noutput o = i\n")).unwrap();
         let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
-        let parts = port.parts.map_or(vec![], |p| p.names(u32::MAX));
+        let parts = port.parts.as_ref().map_or(vec![], |p| p.names(u32::MAX));
         let held = InputElement::of(name, &parts);
         assert_eq!(p.input_element("i"), Ok(&held));
         // Whole elements of the type held, and of every other.
@@ -839,7 +843,7 @@ fn a_value_the_reference_refuses_ends_the_check_saying_why() {
 fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
     let _serial = serial();
     let mut lib = mr_parts::library();
-    lib.components.extend([("named", marks::<false> as fn() -> Component), ("beside", marks::<true>)]);
+    lib.components.extend([("named", mr_core::component_maker(marks::<false>)), ("beside", mr_core::component_maker(marks::<true>))]);
     let mut waits = vec![];
     for node in ["named", "beside"] {
         let g = Graph::parse(&format!("kernel gpu = gpu\nnode m = {node} in gpu\noutput out = m.out\n")).unwrap();

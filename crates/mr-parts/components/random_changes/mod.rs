@@ -104,12 +104,12 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k: &Knobs| {
+        new: mr_core::node_maker(|k: &Knobs| {
             Box::new(Node { seed: k.get("seed") as u32, size: (k.get("size") as i32).max(1), edits: k.get("edits").max(0.0) as u32, frame: 0, world: BTreeMap::new() })
-        },
+        }),
         code: vec![],
         meta: &[("is", "generator")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

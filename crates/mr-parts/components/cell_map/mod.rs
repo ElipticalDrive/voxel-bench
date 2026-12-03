@@ -82,10 +82,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
             },
         ],
-        new: |_| Box::new(Node(Arc::default())),
+        new: mr_core::node_maker(|_| Box::new(Node(Arc::default()))),
         code: vec![("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: Default::default(),
     }
 }

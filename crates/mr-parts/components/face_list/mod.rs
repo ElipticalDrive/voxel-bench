@@ -53,10 +53,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Node::default()),
+        new: mr_core::node_maker(|_| Box::new(Node::default())),
         code: vec![],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: Default::default(),
     }
 }

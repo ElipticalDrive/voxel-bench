@@ -7,9 +7,9 @@
 //! `CHILD` says what to serve), one planted broken, each checked on its own; and as `fly` makes
 //! it, a renderer's first frame checked, then again after a restart. The reference is set to
 //! the corner-case modes the pipeline's nodes state, where they agree.
-use std::{env, process::Command, process::Stdio, sync::{Mutex, OnceLock}};
+use std::{env, process::Command, process::Stdio};
 
-use mr_core::{Component, DynNode, Graph, InputValue, Isolated, Keeps, Knobs, Library, Options, Program, Renderer, Worker, worker};
+use mr_core::{Component, Graph, InputValue, Isolated, Keeps, Library, Options, Program, Renderer, Worker, worker};
 use mr_parts::{
     Fed, Feeder,
     pipeline::{Check, Checked, side_by_side, side_by_side_each},
@@ -107,11 +107,6 @@ fn every_graph_with_the_same_ends_is_checked() {
     assert!(checked_n >= 2 && unchecked_n >= 1, "{checked_n} checked, {unchecked_n} said unchecked");
 }
 
-/// The technique planted: its name, its own `new`, and the function whose calls are dropped.
-static PLANTED: Mutex<Option<Planting>> = Mutex::new(None);
-
-type Planting = (&'static str, fn(&Knobs) -> Box<dyn DynNode>, usize);
-
 /// The first technique of `g` reading an input node fed a world with a function writing only
 /// state (the world's changes taken in), replaced in the library under its own name by one
 /// dropping every call of that function.
@@ -131,19 +126,17 @@ fn planted(g: &Graph) -> Library {
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared)).then_some((*name, f))
         })
         .expect("a technique taking in a fed world in the pipeline");
-    *PLANTED.lock().unwrap() = Some((name, lib.component(name).unwrap().new, function));
     for (n, make) in lib.components.iter_mut() {
         if *n == name {
-            *make = || {
-                let (name, ..) = PLANTED.lock().unwrap().expect("planted");
+            let original = make.clone();
+            *make = mr_core::component_maker(move || {
+                let c = original();
+                let new = c.new.clone();
                 Component {
-                    new: |k| {
-                        let (_, new, function) = PLANTED.lock().unwrap().expect("planted");
-                        Box::new(Dropping { inner: new(k), drop: Box::new(move |f| f == function) })
-                    },
-                    ..mr_parts::library().component(name).unwrap()
+                    new: mr_core::node_maker(move |k| Box::new(Dropping { inner: new(k), drop: Box::new(move |f| f == function) })),
+                    ..c
                 }
-            };
+            });
         }
     }
     lib
@@ -449,9 +442,6 @@ fn a_mesh_pipelines_cases_are_decided_by_the_reference_named_for_it() {
     }
 }
 
-/// The component made to state a mode, and that mode of a case.
-static STATING: OnceLock<(&'static str, Keeps)> = OnceLock::new();
-
 #[test]
 fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
     let g = graph("spine.graph");
@@ -479,18 +469,19 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
             Some((decl.knob, modes.iter().find(|m| m.name != one.mode)?.name))
         })
         .expect("the reference decides it");
-    STATING.set((name, Keeps { case, mode, apis: &[] })).expect("set once");
-    let planted = |make: fn() -> Component| {
+    // The library with that node's component stating `keeps`.
+    let planted = |keeps: Keeps| {
         let mut lib = mr_parts::library();
-        lib.components.iter_mut().find(|(n, _)| *n == name).expect("found").1 = make;
+        let make = &mut lib.components.iter_mut().find(|(n, _)| *n == name).expect("found").1;
+        let original = make.clone();
+        *make = mr_core::component_maker(move || {
+            let mut c = original();
+            c.cases.keeps = vec![keeps];
+            c
+        });
         lib
     };
-    let two = planted(|| {
-        let (name, keeps) = *STATING.get().expect("set");
-        let mut c = mr_parts::library().component(name).expect("found");
-        c.cases.keeps = vec![keeps];
-        c
-    });
+    let two = planted(Keeps { case, mode, apis: &[] });
     let c = odd(&g, &two);
     let check = c.check().unwrap();
     println!("two: {}", check.said());
@@ -498,11 +489,7 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
     assert_eq!((named.as_str(), who.len(), check.cases.set.len()), (case, 2, plain.len() - 1));
     assert!(check.said().contains(&format!("{} by {}", one.mode, one.node)) && check.said().contains(&format!("{mode} by ")), "{}", check.said());
     assert!(!clean(check), "the default is not what the walk keeps: {}", check.said());
-    let unknown = planted(|| {
-        let mut c = mr_parts::library().component(STATING.get().expect("set").0).expect("found");
-        c.cases.keeps = vec![Keeps { case: "nobody's", mode: "either", apis: &[] }];
-        c
-    });
+    let unknown = planted(Keeps { case: "nobody's", mode: "either", apis: &[] });
     let c = odd(&g, &unknown);
     let check = c.check().unwrap();
     assert!(clean(check) && check.said().contains("nobody's = either: no reference node declares it"), "{}", check.said());

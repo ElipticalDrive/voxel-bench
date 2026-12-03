@@ -73,12 +73,12 @@ pub fn knobs(mut knobs: Knobs, decl: &Component, held: &Held) -> Knobs {
 
 /// The parts of `port`'s type whose bits are set in `bits`, by name.
 pub fn names(port: &Port, bits: u32) -> Vec<&'static str> {
-    port.parts.map_or(vec![], |p| p.names(bits))
+    port.parts.as_ref().map_or(vec![], |p| p.names(bits))
 }
 
 /// The bits `bits` of `from`'s parts as those of `to`'s of the same names.
 fn by_name(from: &Port, to: &Port, bits: u32) -> u32 {
-    match (from.parts, to.parts) {
+    match (&from.parts, &to.parts) {
         (Some(f), Some(t)) => t.bits(f.names(bits)),
         _ => 0,
     }
@@ -124,19 +124,19 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         let Some((inputs, _)) = p else { continue };
         let without = graph.without(ids[n]);
         for (i, p) in inputs.iter().enumerate() {
-            let Some(parts) = p.parts else { continue };
+            let Some(parts) = &p.parts else { continue };
             let on = p.reads.iter().filter(|(_, f)| f.is_none_or(|f| !without.contains(&f.name))).map(|(part, _)| *part);
             reads.insert((n, i), parts.bits(on));
         }
     }
     let mut asked_in = reads.clone();
     let mut asked_out: HashMap<(usize, usize), u32> = HashMap::new();
-    let all = |p: &Port| p.parts.map_or(0, |parts| (1u32 << parts.parts.len()) - 1);
+    let all = |p: &Port| p.parts.as_ref().map_or(0, |parts| (1u32 << parts.parts.len()) - 1);
     for (name, end) in &graph.outputs {
         if let Some(o) = output_at(end) {
             let port = out_port(o);
             let some = graph.asked.iter().find(|(n, _)| n == name);
-            let bits = some.map(|(_, parts)| port.parts.map_or(0, |p| p.bits(parts.iter().map(String::as_str))));
+            let bits = some.map(|(_, parts)| port.parts.as_ref().map_or(0, |p| p.bits(parts.iter().map(String::as_str))));
             *asked_out.entry(o).or_default() |= bits.unwrap_or_else(|| all(port));
         }
     }

@@ -98,10 +98,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar", "wgsl"],
             },
         ],
-        new,
+        new: mr_core::node_maker(new),
         code: vec![("wgsl", CODE.as_str()), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

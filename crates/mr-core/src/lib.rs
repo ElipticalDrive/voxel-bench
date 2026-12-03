@@ -34,8 +34,8 @@ pub use graph::Graph;
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, CheckedBy, Combine, Component, Container, Cursor, CursorValue, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Group, Io, NodeRef,
-    Field, Keeps, KnobDecl, Knobs, Library, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, Parts, Port, Rank, Read, Region, Stored, Takes, TypeFn, TypePart, Use, Value, Within, Write,
-    chosen, chosen_code, components_made, measure_of,
+    Field, Keeps, KnobDecl, Knobs, Library, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, Parts, Port, Rank, Read, Region, Stored, Takes, TypeFn, TypePart, Use, Value, Within, Write,
+    Variant, chosen, chosen_code, component_maker, components_made, known_maker, measure_of, node_maker, variant,
 };
 pub use asynchronous::asked_in_runs;
 pub use input::InputElement;

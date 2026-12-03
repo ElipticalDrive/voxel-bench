@@ -85,7 +85,7 @@ fn one_variant(held: u32) -> Port {
         0 => grid::<One<()>>(&T0, "One0", ONE0, p::one0::CODE),
         _ => grid::<One<W>>(&T1, "One1", ONE1, p::one1::CODE),
     };
-    port.parts(Parts { parts: ONE_PARTS, variant: one_variant })
+    port.parts(Parts { parts: ONE_PARTS, variant: mr_core::variant(one_variant) })
 }
 
 /// A port of `One` (as declared: holding no part).
@@ -101,7 +101,7 @@ fn two_variant(held: u32) -> Port {
         2 => grid::<Two<(), W>>(&T[2], "Two2", "struct Two2 { v: u32, b: u32 }", p::two2::CODE),
         _ => grid::<Two<W, W>>(&T[3], "Two3", "struct Two3 { v: u32, a: u32, b: u32 }", p::two3::CODE),
     };
-    port.parts(Parts { parts: TWO_PARTS, variant: two_variant })
+    port.parts(Parts { parts: TWO_PARTS, variant: mr_core::variant(two_variant) })
 }
 
 fn two(name: &'static str) -> Port {
@@ -123,7 +123,7 @@ fn look_variant(held: u32) -> Port {
             offers: &[],
         }),
     };
-    port.parts(Parts { parts: ONE_PARTS, variant: look_variant })
+    port.parts(Parts { parts: ONE_PARTS, variant: mr_core::variant(look_variant) })
 }
 
 fn look(name: &'static str) -> Port {
@@ -179,10 +179,10 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core:
         outputs,
         knobs: vec![],
         functions: vec![f],
-        new,
+        new: mr_core::node_maker(new),
         code,
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -833,30 +833,30 @@ fn library() -> Library {
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
     lib.components.extend([
-        ("size", size as fn() -> Component),
-        ("give", give),
-        ("pass", pass),
-        ("plain", plain),
-        ("sum", sum),
-        ("lit", lit),
-        ("any", any),
-        ("any_plain", any_plain),
-        ("kept", kept::<true>),
-        ("stuck", kept::<false>),
-        ("counting", counting),
-        ("hand", hand),
-        ("relay1", relay::<1>),
-        ("relay2", relay::<2>),
-        ("give_two", give_two),
-        ("read_a", read_a),
-        ("looks", looks),
-        ("sample_plain", sample_plain),
-        ("sample_sum", sample_sum),
-        ("roots", roots),
-        ("halve", halve),
-        ("again", again),
-        ("item_plain", item_plain),
-        ("item_sum", item_sum),
+        ("size", mr_core::component_maker(size)),
+        ("give", mr_core::component_maker(give)),
+        ("pass", mr_core::component_maker(pass)),
+        ("plain", mr_core::component_maker(plain)),
+        ("sum", mr_core::component_maker(sum)),
+        ("lit", mr_core::component_maker(lit)),
+        ("any", mr_core::component_maker(any)),
+        ("any_plain", mr_core::component_maker(any_plain)),
+        ("kept", mr_core::component_maker(kept::<true>)),
+        ("stuck", mr_core::component_maker(kept::<false>)),
+        ("counting", mr_core::component_maker(counting)),
+        ("hand", mr_core::component_maker(hand)),
+        ("relay1", mr_core::component_maker(relay::<1>)),
+        ("relay2", mr_core::component_maker(relay::<2>)),
+        ("give_two", mr_core::component_maker(give_two)),
+        ("read_a", mr_core::component_maker(read_a)),
+        ("looks", mr_core::component_maker(looks)),
+        ("sample_plain", mr_core::component_maker(sample_plain)),
+        ("sample_sum", mr_core::component_maker(sample_sum)),
+        ("roots", mr_core::component_maker(roots)),
+        ("halve", mr_core::component_maker(halve)),
+        ("again", mr_core::component_maker(again)),
+        ("item_plain", mr_core::component_maker(item_plain)),
+        ("item_sum", mr_core::component_maker(item_sum)),
     ]);
     lib
 }
@@ -1823,7 +1823,7 @@ fn a_part_read_with_a_feature_of_no_port_is_refused() {
     }
     let said = |make: fn() -> Component| {
         let mut lib = mr_parts::library();
-        lib.components.push(("planted", make));
+        lib.components.push(("planted", mr_core::component_maker(make)));
         mr_core::meta::refused(&lib)
     };
     assert_eq!(said(|| reading_with(|_| ())), Vec::<String>::new(), "a feature of a port of its own");

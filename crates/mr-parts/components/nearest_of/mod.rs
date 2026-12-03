@@ -64,10 +64,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node(k.get("join") == 1.0, k.output_holds(0, ray_query::ORIENTATION))),
+        new: mr_core::node_maker(|k| Box::new(Node(k.get("join") == 1.0, k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", any: None, made: &[triangles::CROWDED] }], rank: None, keeps: vec![] },
     }
 }

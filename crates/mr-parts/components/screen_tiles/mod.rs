@@ -55,10 +55,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node { size: (k.get("size") as u32).max(1) }),
+        new: mr_core::node_maker(|k| Box::new(Node { size: (k.get("size") as u32).max(1) })),
         code: vec![],
         meta: &[("is", "reference")],
-        known: answers,
+        known: mr_core::known_maker(answers),
         cases: Default::default(),
     }
 }

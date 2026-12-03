@@ -70,10 +70,10 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new:
         outputs,
         knobs: vec![],
         functions,
-        new,
+        new: mr_core::node_maker(new),
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -382,7 +382,7 @@ fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.components.extend([("seed", seed as fn() -> Component), ("tree", tree), ("tree_near", tree_near), ("step", step), ("lift", lift), ("spot", spot), ("pass", pass), ("tally", tally), ("ask", ask), ("step_bare_a", step_bare::<0>), ("step_bare_seen", step_bare::<2>)]);
+    lib.components.extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
     lib
 }
 

@@ -362,7 +362,7 @@ fn query_variant(held: u32) -> Port {
             offers: &[],
         }),
     };
-    port.parts(Parts { parts: PARTS, variant: query_variant })
+    port.parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant) })
 }
 
 /// A port carrying a ray query (as declared: its hits holding no part). Its empty value: every

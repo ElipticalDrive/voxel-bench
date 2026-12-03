@@ -260,10 +260,10 @@ impl Gate {
                         apis,
                     },
                 ],
-                new: made_by_the_system,
+                new: crate::node_maker(made_by_the_system),
                 code: vec![],
                 meta: &[],
-                known: crate::known::none,
+                known: crate::known_maker(crate::known::none),
                 cases: Default::default(),
             };
         }
@@ -286,10 +286,10 @@ impl Gate {
                 pure: false,
                 apis,
             }],
-            new: made_by_the_system,
+            new: crate::node_maker(made_by_the_system),
             code: vec![],
             meta: &[],
-            known: crate::known::none,
+            known: crate::known_maker(crate::known::none),
             cases: Default::default(),
         }
     }

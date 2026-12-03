@@ -72,7 +72,7 @@ fn main() {
                 )
                 .unwrap();
                 if dir == "components" {
-                    writeln!(components, "            ({name:?}, components::{name}::component as fn() -> mr_core::Component),").unwrap();
+                    writeln!(components, "            ({name:?}, mr_core::component_maker(components::{name}::component)),").unwrap();
                 } else if dir == "nodes" {
                     writeln!(types, "            ({name:?}, nodes::{name}::node_type as fn() -> mr_core::NodeType),").unwrap();
                 } else if dir == "apis" {

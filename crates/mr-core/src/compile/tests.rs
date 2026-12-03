@@ -95,10 +95,10 @@ fn component(input: bool, out: Port) -> Component {
             pure: true,
             apis: vec!["native"],
         }],
-        new: |_| Box::new(Num(0)),
+        new: crate::node_maker(|_| Box::new(Num(0))),
         code: vec![],
         meta: &[],
-        known: crate::known::none,
+        known: crate::known_maker(crate::known::none),
         cases: Default::default(),
     }
 }
@@ -137,10 +137,10 @@ fn sum() -> Component {
             pure: true,
             apis: vec!["native"],
         }],
-        new: |_| Box::new(Sum),
+        new: crate::node_maker(|_| Box::new(Sum)),
         code: vec![],
         meta: &[],
-        known: crate::known::none,
+        known: crate::known_maker(crate::known::none),
         cases: Default::default(),
     }
 }
@@ -209,10 +209,10 @@ fn halve() -> Component {
             pure: true,
             apis: vec!["native"],
         }],
-        new: |_| Box::new(Halve),
+        new: crate::node_maker(|_| Box::new(Halve)),
         code: vec![],
         meta: &[],
-        known: crate::known::none,
+        known: crate::known_maker(crate::known::none),
         cases: Default::default(),
     }
 }
@@ -259,10 +259,10 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
             pure: true,
             apis: vec!["native"],
         }],
-        new,
+        new: crate::node_maker(new),
         code: vec![],
         meta: &[],
-        known: crate::known::none,
+        known: crate::known_maker(crate::known::none),
         cases: Default::default(),
     }
 }
@@ -270,19 +270,19 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
 fn lib() -> Library {
     Library {
         components: vec![
-            ("halve", halve),
-            ("seeds", || set_node(false, |_| Box::new(Seeds))),
-            ("count", || set_node(true, |_| Box::new(Count))),
-            ("sum", sum),
-            ("source", || component(false, Port::of::<u32>("out"))),
-            ("text_source", || {
+            ("halve", crate::component_maker(halve)),
+            ("seeds", crate::component_maker(|| set_node(false, |_| Box::new(Seeds)))),
+            ("count", crate::component_maker(|| set_node(true, |_| Box::new(Count)))),
+            ("sum", crate::component_maker(sum)),
+            ("source", crate::component_maker(|| component(false, Port::of::<u32>("out")))),
+            ("text_source", crate::component_maker(|| {
                 let mut c = component(false, Port::of::<u32>("out"));
                 c.functions[0].apis = vec!["text"];
                 c.code = vec![("text", "")];
                 c
-            }),
-            ("double", || component(true, Port::of::<u32>("out"))),
-            ("other", || component(false, Port::of::<f32>("out"))),
+            })),
+            ("double", crate::component_maker(|| component(true, Port::of::<u32>("out")))),
+            ("other", crate::component_maker(|| component(false, Port::of::<f32>("out")))),
         ],
         types: vec![],
         apis: apis(),

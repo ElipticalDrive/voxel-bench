@@ -32,7 +32,7 @@ pub fn resolved<O: Orient>(resolve: Resolve, ray: &Ray, modes: impl Fn(usize) ->
 /// `case`.
 pub fn like(reference: Component, new: fn(&Knobs) -> Box<dyn DynNode>, case: &'static str, mode: &'static str) -> Component {
     let cases = Cases { keeps: vec![Keeps { case, mode, apis: &[] }], ..Cases::default() };
-    Component { doc: "Planted technique.", new, meta: &[("is", "technique")], knobs: vec![], known: mr_core::known::none, cases, ..reference }
+    Component { doc: "Planted technique.", new: mr_core::node_maker(new), meta: &[("is", "technique")], knobs: vec![], known: mr_core::known_maker(mr_core::known::none), cases, ..reference }
 }
 
 /// The scores of planted technique `name`.
@@ -56,7 +56,7 @@ fn made(scores: &[Score]) -> (usize, usize) {
 /// modes differ only.
 pub fn free_of_each_ray(mixed: fn() -> Component, decided: [fn() -> Component; 2], off: fn() -> Component) {
     let mut lib = crate::library();
-    lib.components.extend([("planted_mixed", mixed), ("planted_first", decided[0]), ("planted_second", decided[1]), ("planted_off", off)]);
+    lib.components.extend([("planted_mixed", mr_core::component_maker(mixed)), ("planted_first", mr_core::component_maker(decided[0])), ("planted_second", mr_core::component_maker(decided[1])), ("planted_off", mr_core::component_maker(off))]);
     let s = scores(&lib, "planted_mixed");
     for s in &s {
         assert!(s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")).fraction() == 1.0, "{s}");

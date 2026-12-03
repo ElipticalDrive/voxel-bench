@@ -82,10 +82,10 @@ fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: f
         outputs,
         knobs: vec![],
         functions,
-        new,
+        new: mr_core::node_maker(new),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -180,13 +180,13 @@ fn extra() -> Component {
 fn library() -> Library {
     let mut lib = recording();
     lib.components.extend([
-        ("base", base as fn() -> Component),
-        ("shiny", shiny),
-        ("pass", pass),
-        ("block", block),
-        ("extra", extra),
-        ("both", both),
-        ("kept", kept),
+        ("base", mr_core::component_maker(base)),
+        ("shiny", mr_core::component_maker(shiny)),
+        ("pass", mr_core::component_maker(pass)),
+        ("block", mr_core::component_maker(block)),
+        ("extra", mr_core::component_maker(extra)),
+        ("both", mr_core::component_maker(both)),
+        ("kept", mr_core::component_maker(kept)),
     ]);
     lib
 }
@@ -479,7 +479,7 @@ fn joins() -> Component {
 fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
     let _s = serial();
     let mut lib = library();
-    lib.components.extend([("glimmers", glimmers as fn() -> Component), ("joins", joins)]);
+    lib.components.extend([("glimmers", mr_core::component_maker(glimmers)), ("joins", mr_core::component_maker(joins))]);
     let nodes = "input g : Words\ninput h : Words\ninput k : Words\nnode base = base\n";
     let edges = "edge base.out -> e.x\nedge g -> e.glow\nedge h -> e.gleam\nedge k -> e.glimmer\n";
     for (made, device) in [("node e = glimmers\n", "native"), ("kernel words = gpu\nnode e = glimmers in words\n", "gpu")] {
@@ -536,7 +536,7 @@ impl DynNode for Gained {
 fn gained() -> Component {
     let mut c = shiny();
     c.knobs = vec![mr_core::KnobDecl { name: "by", default: 0.0, doc: "", modes: &[] }];
-    c.new = |k| Box::new(Gained(k.with(SHINE.name), k.get("by") as u32));
+    c.new = mr_core::node_maker(|k| Box::new(Gained(k.with(SHINE.name), k.get("by") as u32)));
     c
 }
 
@@ -544,7 +544,7 @@ fn gained() -> Component {
 fn a_knob_set_on_a_copy_stays_set_when_an_edge_is_observed() {
     let _s = serial();
     let mut lib = library();
-    lib.components.push(("gained", gained));
+    lib.components.push(("gained", mr_core::component_maker(gained)));
     let text = "input g : Words\nnode base = base\nnode s = gained\nnode p = pass\nnode b = block\n\
         edge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\nedge s.out -> b.x\noutput a = p.out\noutput b = b.out\n";
     let mut p = compiled(&parse(text), &lib).unwrap();
@@ -664,7 +664,7 @@ fn asks() -> Component {
 fn open_functions_of_a_node_made_without_a_feature_cross_as_themselves() {
     let _s = serial();
     let mut lib = library();
-    lib.components.extend([("opens", opens as fn() -> Component), ("asks", asks)]);
+    lib.components.extend([("opens", mr_core::component_maker(opens)), ("asks", mr_core::component_maker(asks))]);
     for timing in ["", "late", "gate", "gate gate", "late gate", "async", "async gate"] {
         let text = format!("node o = opens\nnode t = asks\nedge o.f -> t.f {timing}\noutput out = t.out\n");
         let mut p = compiled(&parse(&text), &lib).unwrap_or_else(|e| panic!("{timing}: {e}"));
@@ -700,7 +700,7 @@ fn tints() -> Component {
     let mut c = opens();
     c.inputs = vec![opened("glow").only_with(SHINE)];
     c.functions[1].reads = vec![Read::Input { input: 0, how: Access::Calls }];
-    c.new = |k| Box::new(Tints(k.with(SHINE.name)));
+    c.new = mr_core::node_maker(|k| Box::new(Tints(k.with(SHINE.name))));
     c
 }
 
@@ -715,7 +715,7 @@ fn asks_carrying() -> Component {
 fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made_with() {
     let _s = serial();
     let mut lib = library();
-    lib.components.extend([("opens", opens as fn() -> Component), ("tints", tints), ("asks", asks_carrying)]);
+    lib.components.extend([("opens", mr_core::component_maker(opens)), ("tints", mr_core::component_maker(tints)), ("asks", mr_core::component_maker(asks_carrying))]);
     for (shine, want) in [("", 7 + 1 + 100 * 8), (" shine=0", 7 + 1)] {
         for timing in ["", "late", "gate", "gate gate", "late gate", "async", "async gate"] {
             let text = format!("node o = opens\nnode t = tints\nnode a = asks\nedge o.f -> t.glow\nedge t.f -> a.f {timing}\noutput out = a.out{shine}\n");

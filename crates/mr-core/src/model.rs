@@ -76,14 +76,28 @@ pub struct TypePart {
 /// carry them ([`crate::parts`]); nothing else holds or computes them. Each set of parts held is
 /// a type of its own: its Rust type, its stored form and its declarations per API, so an edge
 /// whose readers read none holds the narrow element and no code of a part is built.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Parts {
     /// The parts the type states, in the order of their bits.
     pub parts: &'static [TypePart],
     /// The port of the type holding the parts whose bits are set in `held` (bit k:
     /// `parts[k]`); 0: none, the type as declared. Its name and the facts of the node's port
     /// are taken from the port it replaces.
-    pub variant: fn(held: u32) -> Port,
+    pub variant: Variant,
+}
+
+/// Gives a type's port holding the parts whose bits are set ([`Parts::variant`]).
+pub type Variant = std::sync::Arc<dyn Fn(u32) -> Port + Send + Sync>;
+
+/// `f` held as a [`Variant`].
+pub fn variant(f: impl Fn(u32) -> Port + Send + Sync + 'static) -> Variant {
+    std::sync::Arc::new(f)
+}
+
+impl std::fmt::Debug for Parts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parts").field("parts", &self.parts).finish_non_exhaustive()
+    }
 }
 
 impl Parts {
@@ -395,7 +409,7 @@ impl Port {
         self.reads_part(part, Some(feature))
     }
     fn reads_part(mut self, part: &'static str, feature: Option<Feature>) -> Port {
-        let parts = self.parts.unwrap_or_else(|| panic!("{} states no parts", self.ty_name));
+        let parts = self.parts.as_ref().unwrap_or_else(|| panic!("{} states no parts", self.ty_name));
         assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.ty_name);
         self.reads.push((part, feature));
         self
@@ -408,7 +422,7 @@ impl Port {
     /// This port as the variant of its type holding `held` ([`Parts::variant`]): its type's
     /// Rust type, stored form, declarations and functions, the node's facts kept.
     pub fn holding(&self, held: u32) -> Port {
-        let Some(parts) = self.parts else { return self.clone() };
+        let Some(parts) = &self.parts else { return self.clone() };
         let v = (parts.variant)(held);
         Port {
             name: self.name,
@@ -924,7 +938,7 @@ pub struct Component {
     /// Its functions, in order (a function is named by its index here).
     pub functions: Vec<FnDecl>,
     /// Makes a node in the dynamic form: its state, and its code for a native API.
-    pub new: fn(&Knobs) -> Box<dyn DynNode>,
+    pub new: MakeNode,
     /// Per API whose code is text, the code of the functions whose `apis` name it, in the form
     /// that API's part describes.
     pub code: Vec<(&'static str, &'static str)>,
@@ -934,7 +948,7 @@ pub struct Component {
     pub meta: &'static [(&'static str, &'static str)],
     /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
     /// through them; others give [`crate::known::none`].
-    pub known: fn() -> Vec<crate::known::Known>,
+    pub known: MakeKnown,
     /// Its corner cases ([`Cases`]): on a reference, the ones it decides; on a technique, the
     /// mode it keeps of each.
     pub cases: Cases,
@@ -1353,7 +1367,28 @@ impl<'a> Group<'a> {
 }
 
 /// Gives a component's declaration.
-pub type MakeComponent = fn() -> Component;
+pub type MakeComponent = std::sync::Arc<dyn Fn() -> Component + Send + Sync>;
+
+/// `f` held as a [`MakeComponent`].
+pub fn component_maker(f: impl Fn() -> Component + Send + Sync + 'static) -> MakeComponent {
+    std::sync::Arc::new(f)
+}
+
+/// Gives a component's hand-checked cases ([`Component::known`]).
+pub type MakeKnown = std::sync::Arc<dyn Fn() -> Vec<crate::known::Known> + Send + Sync>;
+
+/// `f` held as a [`MakeKnown`].
+pub fn known_maker(f: impl Fn() -> Vec<crate::known::Known> + Send + Sync + 'static) -> MakeKnown {
+    std::sync::Arc::new(f)
+}
+
+/// Makes a node in the dynamic form from its knobs ([`Component::new`]).
+pub type MakeNode = std::sync::Arc<dyn Fn(&Knobs) -> Box<dyn DynNode> + Send + Sync>;
+
+/// `f` held as a [`MakeNode`].
+pub fn node_maker(f: impl Fn(&Knobs) -> Box<dyn DynNode> + Send + Sync + 'static) -> MakeNode {
+    std::sync::Arc::new(f)
+}
 
 /// The parts the system may use: components, node types and APIs by name.
 pub struct Library {
@@ -1381,7 +1416,7 @@ thread_local! {
 }
 
 /// Makes a component's declaration, counted ([`components_made`]).
-pub(crate) fn make(f: MakeComponent) -> Component {
+pub(crate) fn make(f: &MakeComponent) -> Component {
     MADE.with(|m| m.set(m.get() + 1));
     f()
 }
@@ -1402,7 +1437,7 @@ impl Library {
         self.components
             .iter()
             .find(|(n, _)| *n == name)
-            .map(|(_, f)| make(*f))
+            .map(|(_, f)| make(f))
     }
 
     /// Whether `decl` has code in API `api` for every function it runs itself.

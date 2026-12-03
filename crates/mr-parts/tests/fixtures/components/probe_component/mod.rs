@@ -24,10 +24,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |_| Box::new(Probe),
+        new: mr_core::node_maker(|_| Box::new(Probe)),
         code: vec![],
         meta: &[("is", "fixture"), ("made", "constant")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

@@ -124,10 +124,10 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn(&mr_core:
         outputs,
         knobs: vec![],
         functions: vec![f],
-        new,
+        new: mr_core::node_maker(new),
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -404,12 +404,12 @@ fn library() -> Library {
     INNER.get_or_init(|| d.open);
     lib.apis[text].1 = ApiDecl { open: recording_open, ..d };
     lib.components.extend([
-        ("size", size as fn() -> Component),
-        ("plain_table", plain_table),
-        ("fast_table", fast_table),
-        ("seeker", seeker),
-        ("zeros", zeros),
-        ("topper", topper),
+        ("size", mr_core::component_maker(size)),
+        ("plain_table", mr_core::component_maker(plain_table)),
+        ("fast_table", mr_core::component_maker(fast_table)),
+        ("seeker", mr_core::component_maker(seeker)),
+        ("zeros", mr_core::component_maker(zeros)),
+        ("topper", mr_core::component_maker(topper)),
     ]);
     lib
 }
@@ -554,10 +554,10 @@ fn an_empty_value_offers_what_its_type_says() {
     let _serial = serial();
     let mut lib = library();
     lib.components.extend([
-        ("late_fast", (|| late::<false>(fast_table())) as fn() -> Component),
-        ("late_zeros", || late::<false>(zeros())),
-        ("zero_fast", || late::<true>(fast_table())),
-        ("zero_zeros", || late::<true>(zeros())),
+        ("late_fast", mr_core::component_maker(|| late::<false>(fast_table()))),
+        ("late_zeros", mr_core::component_maker(|| late::<false>(zeros()))),
+        ("zero_fast", mr_core::component_maker(|| late::<true>(fast_table()))),
+        ("zero_zeros", mr_core::component_maker(|| late::<true>(zeros()))),
     ]);
     if !gpu_opens(&lib) {
         return;

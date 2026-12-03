@@ -6,13 +6,13 @@
 //! than the spread between runs are the same; fewer runs than the least are unsettled; an entry of an unknown measure survives a read and a
 //! write; another machine's or circumstance's entries are not compared. Records are made in the
 //! test, never written to disk. Names no component: the technique is found by its meaning to the checks (its type's metadata).
-use std::sync::Mutex;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 use mr_core::compile::{BuildCost, BuildWhen};
 use mr_core::requested::{Circumstance, Clock, Pacer};
 use mr_core::speed::{self, Entry, Record, Under, Verdict, What};
-use mr_core::{Component, DynNode, Graph, Io, Knobs, Library, Options, Program};
+use mr_core::{Component, DynNode, Graph, Io, Library, Options, Program};
 use mr_parts::Fed;
 
 const GRAPH: &str = "spine.graph";
@@ -20,40 +20,40 @@ const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 /// The fewest runs a pool needs here.
 const LEAST: usize = 3;
 
-/// Tests share the planted clock and technique.
-static SERIAL: Mutex<()> = Mutex::new(());
+/// The planted clock, nanoseconds (advanced only by the planted technique's calls, the rest
+/// of each frame and waits), what each call of the planted technique costs on it, and its
+/// calls so far.
+#[derive(Default)]
+struct Ticks {
+    now: AtomicU64,
+    cost: AtomicU64,
+    calls: AtomicU64,
+}
 
-/// The planted clock, nanoseconds: advanced only by the planted technique's calls, the rest
-/// of each frame and waits.
-static NOW: AtomicU64 = AtomicU64::new(0);
-/// What each call of the planted technique costs on the clock, nanoseconds.
-static COST: AtomicU64 = AtomicU64::new(0);
-/// The planted technique's calls so far.
-static CALLS: AtomicU64 = AtomicU64::new(0);
+/// The library with the technique planted, and the clock its nodes advance.
+struct Planting {
+    lib: Library,
+    ticks: Arc<Ticks>,
+}
 
-type MakeNode = fn(&Knobs) -> Box<dyn DynNode>;
-
-/// The technique planted: its name and its own `new`.
-static PLANTED: Mutex<Option<(&'static str, MakeNode)>> = Mutex::new(None);
-
-struct Planted;
+struct Planted(Arc<Ticks>);
 
 impl Clock for Planted {
     fn now(&mut self) -> f64 {
-        NOW.load(SeqCst) as f64 * 1e-9
+        self.0.now.load(SeqCst) as f64 * 1e-9
     }
     fn wait_until(&mut self, t: f64) {
-        NOW.fetch_max((t * 1e9).ceil() as u64, SeqCst);
+        self.0.now.fetch_max((t * 1e9).ceil() as u64, SeqCst);
     }
 }
 
-/// A node whose every call costs [`COST`] on the planted clock.
-struct Ticking(Box<dyn DynNode>);
+/// A node whose every call costs [`Ticks::cost`] on the planted clock.
+struct Ticking(Box<dyn DynNode>, Arc<Ticks>);
 
 impl DynNode for Ticking {
     fn call(&mut self, function: usize, io: &mut Io) {
-        NOW.fetch_add(COST.load(SeqCst), SeqCst);
-        CALLS.fetch_add(1, SeqCst);
+        self.1.now.fetch_add(self.1.cost.load(SeqCst), SeqCst);
+        self.1.calls.fetch_add(1, SeqCst);
         self.0.call(function, io);
     }
     fn extents(&self) -> Vec<Option<[u32; 2]>> {
@@ -91,8 +91,8 @@ fn text() -> String {
 
 /// The graph's first node of a technique with code in a native API for every function (its
 /// calls go through the node object), and the library with it replaced under its own name by
-/// one whose calls cost [`COST`] each.
-fn planted() -> (&'static str, Library) {
+/// one whose calls cost [`Ticks::cost`] each.
+fn planted() -> (&'static str, Planting) {
     let lib = mr_parts::library();
     let graph = Graph::parse(&text()).unwrap();
     let name = graph
@@ -105,23 +105,19 @@ fn planted() -> (&'static str, Library) {
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared) && c.functions.iter().all(native)).then_some(*name)
         })
         .expect("a technique in the graph");
-    *PLANTED.lock().unwrap() = Some((name, lib.component(name).unwrap().new));
+    let ticks = Arc::new(Ticks::default());
     let mut lib = mr_parts::library();
     for (n, make) in lib.components.iter_mut() {
         if *n == name {
-            *make = || {
-                let (name, _) = PLANTED.lock().unwrap().expect("planted");
-                Component {
-                    new: |k| {
-                        let (_, new) = PLANTED.lock().unwrap().expect("planted");
-                        Box::new(Ticking(new(k)))
-                    },
-                    ..mr_parts::library().component(name).unwrap()
-                }
-            };
+            let (original, ticks) = (make.clone(), ticks.clone());
+            *make = mr_core::component_maker(move || {
+                let c = original();
+                let (new, ticks) = (c.new.clone(), ticks.clone());
+                Component { new: mr_core::node_maker(move |k| Box::new(Ticking(new(k), ticks.clone()))), ..c }
+            });
         }
     }
-    (name, lib)
+    (name, Planting { lib, ticks })
 }
 
 /// How the rest of each frame's time on the clock goes: a base `offset` above 2 ms, and a
@@ -164,22 +160,23 @@ fn under(machine: &str) -> Under {
 /// Frame times of 40 frames of the pipeline with the planted technique costing `cost` ns per
 /// call, the rest of each frame's time [`rest`] as `r` says; and the technique's calls per
 /// frame.
-fn frame_times(lib: &Library, cost: u64, r: Rest) -> (Vec<f64>, u64) {
+fn frame_times(planting: &Planting, cost: u64, r: Rest) -> (Vec<f64>, u64) {
+    let Planting { lib, ticks } = planting;
     let g = Graph::parse(&text()).unwrap();
     let mut fed = Program::compile_with(&g, lib, Options { fuse: false, ..Options::default() }).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
-    COST.store(cost, SeqCst);
+    ticks.cost.store(cost, SeqCst);
     let circumstance = Circumstance { graph: GRAPH.into(), size: "own".into(), name: "planted".into() };
     let mut pacer = Pacer::new(None, None, circumstance).unwrap();
     let (frames, warm) = (40, 3);
     let mut i = 0;
-    CALLS.store(0, SeqCst);
-    let times = speed::timed(&mut pacer, &mut Planted, warm, frames, || {
-        NOW.fetch_add(rest(i, r), SeqCst);
+    ticks.calls.store(0, SeqCst);
+    let times = speed::timed(&mut pacer, &mut Planted(ticks.clone()), warm, frames, || {
+        ticks.now.fetch_add(rest(i, r), SeqCst);
         i += 1;
         fed.frame().map(|_| ()).map_err(|f| f.to_string())
     })
     .unwrap();
-    (times, CALLS.load(SeqCst) / (frames + warm) as u64)
+    (times, ticks.calls.load(SeqCst) / (frames + warm) as u64)
 }
 
 fn frame_entry(times: Vec<f64>, circumstance: &str, machine: &str) -> Entry {
@@ -188,7 +185,7 @@ fn frame_entry(times: Vec<f64>, circumstance: &str, machine: &str) -> Entry {
 
 /// Judges a run of `cost` ns per technique call and rest `r` against `record`, as measured
 /// under `circumstance` on `machine`.
-fn run(record: &Record, lib: &Library, cost: u64, r: Rest, circumstance: &str, machine: &str) -> speed::Judged {
+fn run(record: &Record, lib: &Planting, cost: u64, r: Rest, circumstance: &str, machine: &str) -> speed::Judged {
     record.judge(frame_entry(frame_times(lib, cost, r).0, circumstance, machine), LEAST)
 }
 
@@ -198,7 +195,6 @@ fn run(record: &Record, lib: &Library, cost: u64, r: Rest, circumstance: &str, m
 /// entries are not compared.
 #[test]
 fn a_planted_slowed_technique_is_caught() {
-    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let (technique, lib) = planted();
     let ms = 1_000_000;
     let mut record = Record::default();
@@ -264,7 +260,6 @@ fn a_planted_slowed_technique_is_caught() {
 /// same; the noise said covers the runs' medians.
 #[test]
 fn the_noise_covers_the_spread_between_runs() {
-    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let (_, lib) = planted();
     let ms = 1_000_000;
     let mut record = Record::default();

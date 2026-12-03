@@ -155,10 +155,10 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar"],
         }],
-        new: |k| Box::new(Node(rules(k), k.output_holds(0, ray_query::ORIENTATION))),
+        new: mr_core::node_maker(|k| Box::new(Node(rules(k), k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
-        known: known::answers,
+        known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
             decides: vec![
                 mr_core::Case { knob: "edge", any: ray_query::any(2.0), made: &[triangles::TOUCHING, ray_query::CONTACTS] },

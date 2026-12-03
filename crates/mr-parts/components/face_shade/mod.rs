@@ -145,7 +145,7 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| if k.with(lights::LIGHTING.name) { Box::new(Node::<true>) } else { Box::new(Node::<false>) },
+        new: mr_core::node_maker(|k| if k.with(lights::LIGHTING.name) { Box::new(Node::<true>) } else { Box::new(Node::<false>) }),
         code: vec![
             ("wgsl", WGSL),
             (
@@ -154,7 +154,7 @@ pub fn component() -> Component {
             ),
         ],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }

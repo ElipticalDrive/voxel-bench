@@ -40,14 +40,14 @@
 //! ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mr_parts::{Fed, image::Image};
 use mr_core::graph::GateSpec;
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{
-    Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, Library, Options, Out, Port, Program, Read,
+    Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, Library, MakeComponent, Options, Out, Port, Program, Read,
     Write, gate,
 };
 
@@ -373,29 +373,23 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
     assert!(made > 0 && not > 0, "made {made}, not {not}");
 }
 
-/// How many calls the counted node's functions had: one a round.
-static ROUNDS: AtomicU64 = AtomicU64::new(0);
-/// The counted node's component.
-static COUNTED: Mutex<Option<fn() -> Component>> = Mutex::new(None);
-
-struct Counted(Box<dyn DynNode>);
+/// A node counting the calls of its functions (one a round) in its counter.
+struct Counted(Box<dyn DynNode>, Arc<AtomicU64>);
 
 impl DynNode for Counted {
     fn call(&mut self, function: usize, io: &mut Io) {
-        ROUNDS.fetch_add(1, Ordering::SeqCst);
+        self.1.fetch_add(1, Ordering::SeqCst);
         self.0.call(function, io);
     }
 }
 
-fn wrapped() -> Component {
-    COUNTED.lock().unwrap().expect("a component to wrap")()
-}
-
-fn counted() -> Component {
-    Component {
-        new: |k| Box::new(Counted((wrapped().new)(k))),
-        ..wrapped()
-    }
+/// Component `make`, its nodes counting their calls in `rounds`.
+fn counted(make: MakeComponent, rounds: Arc<AtomicU64>) -> MakeComponent {
+    mr_core::component_maker(move || {
+        let c = make();
+        let (new, rounds) = (c.new.clone(), rounds.clone());
+        Component { new: mr_core::node_maker(move |k| Box::new(Counted(new(k), rounds.clone()))), ..c }
+    })
 }
 
 /// Every output of each frame, in its stored form.
@@ -423,17 +417,17 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     with_items.outputs.push(("fed".into(), g.edges[k].from.clone()));
     let mut count = with_items.clone();
     let n = count.nodes.iter().position(|n| n.id == node).unwrap();
-    let make = lib.components.iter().find(|(c, _)| *c == count.nodes[n].component).unwrap().1;
-    *COUNTED.lock().unwrap() = Some(make);
-    lib.components.push(("counted", counted));
+    let make = lib.components.iter().find(|(c, _)| *c == count.nodes[n].component).unwrap().1.clone();
+    let calls = Arc::new(AtomicU64::new(0));
+    lib.components.push(("counted", counted(make, calls.clone())));
     count.nodes[n].component = "counted".into();
     let mut plain = compile(&count, &lib).unwrap().unwrap();
     let mut rounds = vec![];
     let want: Vec<_> = (0..FRAMES)
         .map(|_| {
-            ROUNDS.store(0, Ordering::SeqCst);
+            calls.store(0, Ordering::SeqCst);
             let out = frame_stored(&mut plain, SCREEN).unwrap();
-            rounds.push(ROUNDS.load(Ordering::SeqCst) as u32);
+            rounds.push(calls.load(Ordering::SeqCst) as u32);
             out.into_iter().map(|(n, w, _)| (n, w)).collect::<Vec<_>>()
         })
         .collect();
@@ -522,24 +516,21 @@ fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_co
     p.frame_stored()
 }
 
-/// The type the planted pass-through carries.
-static PASSED: Mutex<Option<Port>> = Mutex::new(None);
-
 /// A planted node reading its input whole and writing it again through the stored form of the
-/// element its port holds (the bits of the parts held, [`mr_core::Parts`]).
-struct Pass(u32);
+/// element its port (of the type it passes) holds (the bits of the parts held,
+/// [`mr_core::Parts`]).
+struct Pass(u32, Port);
 
 impl DynNode for Pass {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let stored = PASSED.lock().unwrap().clone().unwrap().holding(self.0).stored.unwrap();
+        let stored = self.1.holding(self.0).stored.unwrap();
         let words = (stored.upload)(io.value(0).expect("connected"));
         io.put_value(0, (stored.download)(&words, None));
     }
 }
 
-/// The planted pass-through of the type in [`PASSED`]: input `in`, output `out` carrying it.
-fn pass() -> Component {
-    let ty = PASSED.lock().unwrap().clone().expect("a type to pass");
+/// The planted pass-through of type `ty`: input `in`, output `out` carrying it.
+fn pass(ty: Port) -> Component {
     let port = |name| Port { name, within: vec![], carries: vec![], ..ty.clone() };
     Component {
         doc: "Passes its input on.",
@@ -554,13 +545,13 @@ fn pass() -> Component {
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
         }],
-        new: |k| {
-            let parts = PASSED.lock().unwrap().clone().and_then(|p| p.parts).map_or(&[][..], |p| p.parts);
-            Box::new(Pass((0..parts.len()).filter(|&b| k.output_holds(0, parts[b].name)).fold(0, |m, b| m | 1 << b)))
-        },
+        new: mr_core::node_maker(move |k| {
+            let parts = ty.parts.as_ref().map_or(&[][..], |p| p.parts);
+            Box::new(Pass((0..parts.len()).filter(|&b| k.output_holds(0, parts[b].name)).fold(0, |m, b| m | 1 << b), ty.clone()))
+        }),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -575,8 +566,7 @@ fn through_pass(gates: Vec<GateSpec>) -> (Graph, Library) {
     let from = g.edges[k].from.clone();
     let spec = g.nodes.iter().find(|n| n.id == from.node).unwrap();
     let ty = lib.component(&spec.component).unwrap().outputs.into_iter().find(|p| p.name == from.port).unwrap();
-    *PASSED.lock().unwrap() = Some(ty);
-    lib.components.push(("planted_pass", pass));
+    lib.components.push(("planted_pass", mr_core::component_maker(move || pass(ty.clone()))));
     g.nodes.push(NodeSpec {
         id: "pass".into(),
         component: "planted_pass".into(),
@@ -898,10 +888,10 @@ fn shown_node() -> Component {
             pure: false,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
         }],
-        new: |_| Box::new(Shown),
+        new: mr_core::node_maker(|_| Box::new(Shown)),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -910,7 +900,7 @@ fn shown_node() -> Component {
 /// through a gate of 5 ms; `f`'s value the output.
 fn set_through_a_gate(waiting: &str) -> Program {
     let mut lib = mr_parts::library();
-    lib.components.push(("shown", shown_node));
+    lib.components.push(("shown", mr_core::component_maker(shown_node)));
     let text = format!(
         "input k : Vec<u32>\nnode f = shown\nedge k -> f.in async waiting={waiting} gate latency=5\noutput f = f.out\n"
     );
@@ -1015,10 +1005,10 @@ fn count_node() -> Component {
             pure: false,
             apis: native(),
         }],
-        new: |_| Box::new(Count),
+        new: mr_core::node_maker(|_| Box::new(Count)),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -1078,10 +1068,10 @@ fn opens_node() -> Component {
                 apis: native(),
             },
         ],
-        new: |_| Box::new(Opens(0)),
+        new: mr_core::node_maker(|_| Box::new(Opens(0))),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -1111,10 +1101,10 @@ fn asks_node() -> Component {
             pure: false,
             apis: native(),
         }],
-        new: |_| Box::new(Asks),
+        new: mr_core::node_maker(|_| Box::new(Asks)),
         code: vec![],
         meta: &[],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
@@ -1137,10 +1127,10 @@ const SOURCES: [(&str, bool, &str); 4] = [
 fn gated_source(text: &str, waiting: &str, latency: u32) -> Program {
     let mut lib = mr_parts::library();
     lib.components.extend([
-        ("shown", shown_node as fn() -> Component),
-        ("count", count_node),
-        ("opens", opens_node),
-        ("asks", asks_node),
+        ("shown", mr_core::component_maker(shown_node)),
+        ("count", mr_core::component_maker(count_node)),
+        ("opens", mr_core::component_maker(opens_node)),
+        ("asks", mr_core::component_maker(asks_node)),
     ]);
     let edge = format!("edge src.out -> f.in async waiting={waiting} gate latency={latency}");
     COUNTS.store(0, Ordering::SeqCst);
@@ -1245,7 +1235,7 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
 fn an_observation_in_a_producer_is_no_arrival() {
     let _serial = serial();
     let mut lib = mr_parts::library();
-    lib.components.extend([("shown", shown_node as fn() -> Component), ("count", count_node)]);
+    lib.components.extend([("shown", mr_core::component_maker(shown_node)), ("count", mr_core::component_maker(count_node))]);
     for (timing, sources) in [("", ["m"].as_slice()), (" async", ["m", "src"].as_slice())] {
         let text = format!(
             "node src = count\nnode m = shown\nnode f = shown\nedge src.out -> m.in{timing} observe seen\n\

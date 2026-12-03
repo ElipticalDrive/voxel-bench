@@ -9,27 +9,17 @@
 //! and functions.
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use mr_core::check::{Sampling, check, reference_of};
 use mr_core::fuzz::scores::{Distributions, histogram, quantile, ranges, seeds};
 use mr_core::fuzz::{self, Fuzz, Fuzzed, LEVEL, Limit, Replayed, Set, first_seed};
 use mr_core::guard::{Kind, Output, Records, failures};
-use mr_core::{Component, Domain, DynNode, KnobDecl, Knobs, Library};
+use mr_core::{Component, Domain, KnobDecl, Library};
 use mr_parts::planted::Dropping;
-
-/// Tests share the planted technique.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-type MakeNode = fn(&Knobs) -> Box<dyn DynNode>;
 
 /// Whether the call of the state update is dropped: the check's seed, and how many calls came
 /// before it.
 type Drops = fn(u32, usize) -> bool;
-
-/// The technique planted: its name, its own `new`, its once-a-frame state update, and which of
-/// its calls are dropped.
-static PLANTED: Mutex<Option<(&'static str, MakeNode, usize, Drops)>> = Mutex::new(None);
 
 /// The seed the planted technique is wrong at: the second a fuzz run reaches.
 fn wrong() -> u32 {
@@ -56,22 +46,20 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
 /// The library with technique `name` replaced, under its own name, by one taking the check's
 /// seed (a knob `seed`, which every check sets) and dropping the state updates `drops` says.
 fn planted(name: &'static str, function: usize, drops: Drops) -> Library {
-    let original = mr_parts::library().component(name).unwrap();
-    *PLANTED.lock().unwrap() = Some((name, original.new, function, drops));
     let mut lib = mr_parts::library();
     for (n, make) in lib.components.iter_mut() {
         if *n == name {
-            *make = || {
-                let (name, ..) = PLANTED.lock().unwrap().expect("planted");
-                let c = mr_parts::library().component(name).unwrap();
+            let original = make.clone();
+            *make = mr_core::component_maker(move || {
+                let c = original();
+                let new = c.new.clone();
                 let mut knobs = c.knobs.clone();
                 if !knobs.iter().any(|k| k.name == "seed") {
                     knobs.push(KnobDecl { name: "seed", default: 0.0, doc: "the check's seed", modes: &[] });
                 }
                 Component {
                     knobs,
-                    new: |k| {
-                        let (_, new, function, drops) = PLANTED.lock().unwrap().expect("planted");
+                    new: mr_core::node_maker(move |k| {
                         let seed = k.get("seed") as u32;
                         let mut calls = 0;
                         Box::new(Dropping {
@@ -81,10 +69,10 @@ fn planted(name: &'static str, function: usize, drops: Drops) -> Library {
                                 f == function && drops(seed, calls - 1)
                             }),
                         })
-                    },
+                    }),
                     ..c
                 }
-            };
+            });
         }
     }
     lib
@@ -133,7 +121,6 @@ fn rounds(n: u64) -> Limit {
 /// unbroken technique fuzzed over the same seeds yields no finding and is counted.
 #[test]
 fn an_exact_technique_wrong_beyond_the_fixed_seeds_is_found_and_replays() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let (name, function) = plantable(&lib);
     let records = records(&lib, name);
@@ -172,7 +159,6 @@ fn an_exact_technique_wrong_beyond_the_fixed_seeds_is_found_and_replays() {
 /// the finding replaying (not worse once mended); the seeds fuzzed again count once.
 #[test]
 fn a_lossy_technique_is_judged_by_its_distribution() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let (name, function) = plantable(&lib);
     // Lossy at some seeds more than at others (a fixed mix of the seed's bits).
@@ -215,7 +201,6 @@ fn a_lossy_technique_is_judged_by_its_distribution() {
 /// a finding, where against the record as it was they are none.
 #[test]
 fn a_better_technique_replaces_the_recorded_distribution() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let (name, function) = plantable(&lib);
     let lossy: Drops = |seed, before| before > (seed.wrapping_mul(0x9e37_79b1) >> 30) as usize;
@@ -357,7 +342,6 @@ fn the_record_round_trips_and_counts_a_seed_once() {
 /// a seed given starts there.
 #[test]
 fn a_run_started_again_continues() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let (name, _) = plantable(&lib);
     let records = records(&lib, name);
@@ -384,7 +368,6 @@ fn a_run_started_again_continues() {
 /// at a placement the open function has none for.
 #[test]
 fn a_component_is_tried_only_where_its_open_functions_have_code() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let lib = mr_parts::library();
     let mixed: Vec<&'static str> = fuzz::checked(&lib)
         .into_iter()

@@ -159,13 +159,13 @@ pub fn component() -> Component {
             pure: true,
             apis: vec!["scalar", "wgsl"],
         }],
-        new: |k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(1, ray_query::ORIENTATION) }),
+        new: mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(1, ray_query::ORIENTATION) })),
         code: vec![
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("discover", "hits", "query")),
         ],
         meta: &[("is", "technique")],
-        known: mr_core::known::none,
+        known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
     }
 }
