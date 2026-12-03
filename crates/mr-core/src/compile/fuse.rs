@@ -32,6 +32,7 @@ pub(super) fn fusions(
     marks: &HashMap<(usize, usize), bool>,
     on: bool,
     (full, outputs): (&[Call], &[(String, usize)]),
+    apart: &HashSet<usize>,
 ) -> (HashSet<(usize, usize, usize)>, Refusals) {
     let mut out = HashSet::new();
     let mut why = Refusals::new();
@@ -42,6 +43,13 @@ pub(super) fn fusions(
                 let Some(slot) = node.bound[input] else {
                     continue;
                 };
+                let writer_apart = plan.writer.get(&slot).is_some_and(|w| apart.contains(&w.0));
+                if apart.contains(&n) || writer_apart {
+                    if how == Access::AtOwn {
+                        why.entry((n, input)).or_insert(unfit_why(plan, n, slot, apart));
+                    }
+                    continue;
+                }
                 if how == Access::Calls {
                     if open_compiled_in(plan, engines, exec, marks, on, (n, f, input), slot)
                         && full.contains(&plan.writer[&slot])
@@ -67,6 +75,12 @@ pub(super) fn fusions(
     }
     open_kept(plan, &mut out, full, outputs);
     (out, why)
+}
+
+/// Why a read of `slot` by node `n` is not fused when it or the writer is kept apart.
+fn unfit_why(plan: &Plan, n: usize, slot: usize, apart: &HashSet<usize>) -> String {
+    let m = if apart.contains(&n) { n } else { plan.writer[&slot].0 };
+    format!("the object of `{}` is not of the type its component's code takes", plan.nodes[m].id)
 }
 
 /// Whether the calls function `f` of node `n` makes through `input` of the open functions in

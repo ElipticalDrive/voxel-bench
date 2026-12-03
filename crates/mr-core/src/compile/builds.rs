@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::{backend::{Backend, Bind, Built, Plan}, model::Domain};
+use crate::{DynNode, Group, backend::{Backend, Bind, Built, Plan}, model::{Bound, Domain}};
 use super::{Program, each_once, checks::{Checking, Shown}, engines::Engine, failure::{Invalid, invalid, panic_text}};
 
 /// A program dropped while its fused form is being built waits for the build: a build left
@@ -126,6 +126,40 @@ pub(super) fn build_now(plan: &Plan, engines: &[Engine], keys: Vec<(usize, usize
     if errors.is_empty() { Ok((built, costs)) } else { Err(errors) }
 }
 
+/// The nodes whose objects are not of the types the native builds in `built` take (a node made
+/// by other than its component's own code: wrapped, substituted), each build asked with its
+/// nodes bound alone ([`Group::probing`]).
+pub(super) fn unfit<'a>(
+    engines: &[Engine],
+    dynamic: &mut [Box<dyn DynNode>],
+    built: impl IntoIterator<Item = (&'a (usize, usize, usize), &'a (Built, Vec<Bind>))>,
+) -> HashSet<usize> {
+    let mut unfit = HashSet::new();
+    for (&(_, _, e), (b, binds)) in built {
+        if !engines[e].facts.native {
+            continue;
+        }
+        let mut objects: Vec<Option<&mut Box<dyn DynNode>>> =
+            dynamic.iter_mut().map(Some).collect();
+        let bound = binds.iter().map(|b| match *b {
+            Bind::State(m, _) => match objects[m].take() {
+                Some(o) => Bound::Node(crate::AsAny::as_any_mut(&mut **o)),
+                None => Bound::Other,
+            },
+            _ => Bound::Other,
+        });
+        let binds_now = bound.collect();
+        let (extent, extents, rows) = ([0; 2], vec![], [0; 2]);
+        let mut group = Group { binds: binds_now, extent, extents, rows, probe: true, unfit: vec![] };
+        engines[e].backend.call_built(b, &mut group);
+        unfit.extend(group.unfit.iter().filter_map(|&k| match binds[k] {
+            Bind::State(m, _) => Some(m),
+            _ => None,
+        }));
+    }
+    unfit
+}
+
 /// Builds made, by the (node, function, engine) they are of.
 pub(super) type Made = Vec<((usize, usize, usize), (Built, Vec<Bind>))>;
 
@@ -189,6 +223,12 @@ impl Program {
                 self.build_later(p.form, p.keys);
                 continue;
             }
+            // A node whose object is not of the type its build takes keeps the dynamic form.
+            let made = made.and_then(|made| {
+                let unfit = unfit(&self.engines, &mut self.dynamic, made.iter().map(|(k, b)| (k, b)));
+                let why = |&m: &usize| invalid(&self.plan.nodes[m].id, unfit_why());
+                if unfit.is_empty() { Ok(made) } else { Err(unfit.iter().map(why).collect()) }
+            });
             match made {
                 Ok(made) if self.swap_checks > 0 => {
                     self.checks.clear();
@@ -242,4 +282,9 @@ impl Program {
     pub fn builds(&self) -> &[BuildCost] {
         &self.build_costs
     }
+}
+
+/// Why a node's built code is not run: its object is not of the type the code takes.
+fn unfit_why() -> String {
+    "its object is not of the type its component's code takes (wrapped or substituted)".into()
 }

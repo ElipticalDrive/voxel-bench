@@ -62,6 +62,8 @@ impl Program {
             extent,
             extents,
             rows,
+            probe: false,
+            unfit: vec![],
         };
         self.engines[e]
             .backend

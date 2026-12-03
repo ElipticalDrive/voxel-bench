@@ -220,7 +220,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 None => {
                     self.binds.push(b);
                     let k = self.binds.len() - 1;
-                    writeln!(self.pre, "    let b{k} = g.{get}({k});").unwrap();
+                    let mutable = if get == "node_mut" { "mut " } else { "" };
+                    writeln!(self.pre, "    let {mutable}b{k} = g.{get}({k});").unwrap();
                     k
                 }
             };
@@ -410,11 +411,19 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     };
     writeln!(body, "        let value = {call}({args});\n        {keep}").unwrap();
     let looped = looped(&body);
+    // Its nodes taken first: asked only whether their objects are of the types its code takes
+    // (`Group::probing`), it returns then.
+    let (nodes, rest): (Vec<&str>, Vec<&str>) =
+        w.pre.lines().partition(|l| l.contains(" = g.node(") || l.contains(" = g.node_mut("));
+    let pre = format!(
+        "{}    if g.probing() {{\n        return;\n    }}\n{}",
+        nodes.iter().map(|l| format!("{l}\n")).collect::<String>(),
+        rest.iter().map(|l| format!("{l}\n")).collect::<String>()
+    );
     let text = format!(
         "// Built for `{}`.\n{TYPED}#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
-         let (extent, rows) = (g.extent, g.rows);\n{}{lists}{looped}{after}}}\n",
+         let (extent, rows) = (g.extent, g.rows);\n{pre}{lists}{looped}{after}}}\n",
         plan.name(n, f),
-        w.pre
     );
     Ok((text, w.binds))
 }

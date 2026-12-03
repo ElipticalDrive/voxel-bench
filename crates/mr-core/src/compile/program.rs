@@ -13,7 +13,7 @@ use super::{
     Call, Node, NodeState, Program, Slot, each_once,
     arrived::{Arriving, arrived_shadows},
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
-    builds::{BuildWhen, Form, build_now, to_build},
+    builds::{BuildWhen, Form, build_now, to_build, unfit},
     crossed::{Crossings, crossed_shadows, given_after},
     edges::{EdgeShown, check_marks, edge_report},
     engines::Engine,
@@ -189,7 +189,7 @@ impl Program {
             return Err(errors);
         }
         let Edges { iterated, ends, .. } = bound;
-        let Making { nodes, dynamic, exec, engines, slot_count, empty, feature_own, .. } = m;
+        let Making { nodes, mut dynamic, exec, engines, slot_count, empty, feature_own, .. } = m;
         let is_gate = |n: &Node| gates.iter().any(|g| g.node == n.id) && !arrivals.iter().any(|a| a.node == n.id);
         let hands_on = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
         let mut plan = Plan {
@@ -233,28 +233,38 @@ impl Program {
             .filter_map(|(e, end)| Some(((*end)?, e.fuse?)))
             .collect();
         let on = options.fuse;
-        let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &watched));
-        let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
-        check_marks(graph, &edges, options.fuse)?;
         let shadow_copy = shadow_copies(&plan, &full, &rounds, &states, &shadow_engines);
-        // The dynamic form runs every function, every output stored.
-        let fused = |full: &[Call]| fused_schedule(&plan, &inline, full, &watched);
-        let schedule = if on { fused(&full) } else { full.clone() };
-        let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds, options.join_on_device);
-        let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&full), schedule: full };
-        let fused_form = Form { inline, host_reads: reads(&schedule), schedule };
-        let fused_keys: Vec<(usize, usize, usize)> = to_build(&plan, &exec, &engines, &fused_form)
-            .into_iter()
-            .filter(|&(n, f, _)| fused_form.inline.iter().any(|&(m, g, _)| (m, g) == (n, f)))
-            .collect();
-        // Run at once in the dynamic form, the fused one built apart; or in the fused one.
-        let (form, pending) = if options.builds == Builds::Background && !fused_keys.is_empty() {
-            (dynamic_form, Some((fused_form, fused_keys.clone())))
-        } else {
-            (fused_form, None)
+        // Nodes kept apart: their objects are not of the types their built code takes (a node
+        // made by other than its component's code: wrapped, substituted).
+        let mut apart = HashSet::new();
+        let (edges, form, pending, built, build_costs, fused_keys) = loop {
+            let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &watched), &apart);
+            let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
+            check_marks(graph, &edges, options.fuse)?;
+            // The dynamic form runs every function, every output stored.
+            let fused = |full: &[Call]| fused_schedule(&plan, &inline, full, &watched);
+            let schedule = if on { fused(&full) } else { full.clone() };
+            let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds, options.join_on_device);
+            let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&full), schedule: full.clone() };
+            let fused_form = Form { inline, host_reads: reads(&schedule), schedule };
+            let fused_keys: Vec<(usize, usize, usize)> = to_build(&plan, &exec, &engines, &fused_form)
+                .into_iter()
+                .filter(|&(n, f, _)| fused_form.inline.iter().any(|&(m, g, _)| (m, g) == (n, f)))
+                .collect();
+            // Run at once in the dynamic form, the fused one built apart; or in the fused one.
+            let (form, pending) = if options.builds == Builds::Background && !fused_keys.is_empty() {
+                (dynamic_form, Some((fused_form, fused_keys.clone())))
+            } else {
+                (fused_form, None)
+            };
+            plan.inline = form.inline.clone();
+            let (built, build_costs) = build_now(&plan, &engines, to_build(&plan, &exec, &engines, &form))?;
+            let unfit = unfit(&engines, &mut dynamic, &built);
+            if unfit.is_subset(&apart) {
+                break (edges, form, pending, built, build_costs, fused_keys);
+            }
+            apart.extend(unfit);
         };
-        plan.inline = form.inline.clone();
-        let (built, build_costs) = build_now(&plan, &engines, to_build(&plan, &exec, &engines, &form))?;
         let mut program = Program {
             plan,
             dynamic,

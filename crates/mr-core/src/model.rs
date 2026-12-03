@@ -1254,6 +1254,30 @@ pub struct Group<'a> {
     pub extents: Vec<[u32; 2]>,
     /// As [`Io::rows`].
     pub rows: [u32; 2],
+    /// Whether the build is only asked whether its nodes' objects are of the types its code
+    /// takes ([`Group::probing`]).
+    pub(crate) probe: bool,
+    /// While probing: the bindings whose node object is not of the type the code takes.
+    pub(crate) unfit: Vec<usize>,
+}
+
+/// A node's Rust object as built code takes it ([`Group::node`]): the object itself, absent
+/// only while probing, when the code returns before using it.
+pub struct NodeRef<'a, T>(Option<&'a mut T>);
+
+impl<T> std::ops::Deref for NodeRef<'_, T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T {
+        self.0.as_deref().expect("a node object, not used while probing")
+    }
+}
+
+impl<T> std::ops::DerefMut for NodeRef<'_, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        self.0.as_deref_mut().expect("a node object, not used while probing")
+    }
 }
 
 pub(crate) enum Bound<'a> {
@@ -1266,18 +1290,29 @@ pub(crate) enum Bound<'a> {
 }
 
 impl<'a> Group<'a> {
-    /// The Rust object of the node bound at `k` ([`crate::Bind::State`]), taken once.
-    pub fn node<T: Any>(&mut self, k: usize) -> &'a T {
+    /// The Rust object of the node bound at `k` ([`crate::Bind::State`]), taken once. Built
+    /// code takes its nodes first, then returns if [`Group::probing`].
+    pub fn node<T: Any>(&mut self, k: usize) -> NodeRef<'a, T> {
         self.node_mut(k)
     }
     /// The Rust object of the node bound at `k`, to write its state; taken once.
-    pub fn node_mut<T: Any>(&mut self, k: usize) -> &'a mut T {
+    pub fn node_mut<T: Any>(&mut self, k: usize) -> NodeRef<'a, T> {
         match std::mem::replace(&mut self.binds[k], Bound::Other) {
-            Bound::Node(n) => n
-                .downcast_mut()
-                .unwrap_or_else(|| panic!("binding {k} is not a {}", std::any::type_name::<T>())),
+            Bound::Node(n) => match n.downcast_mut() {
+                Some(n) => NodeRef(Some(n)),
+                None if self.probe => {
+                    self.unfit.push(k);
+                    NodeRef(None)
+                }
+                None => panic!("binding {k} is not a {}", std::any::type_name::<T>()),
+            },
             _ => panic!("binding {k} is not a node, or was taken"),
         }
+    }
+    /// Whether the code is only asked whether its nodes' objects are of the types it takes: it
+    /// takes them ([`Group::node`]) and returns, using nothing else.
+    pub fn probing(&self) -> bool {
+        self.probe
     }
     /// The value bound at `k` ([`crate::Bind::Input`]).
     pub fn input<T: Any>(&self, k: usize) -> &'a T {

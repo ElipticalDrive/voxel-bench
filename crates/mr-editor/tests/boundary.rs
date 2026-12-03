@@ -343,9 +343,12 @@ fn outputs_go_where_they_are_told() {
     assert!(says(&lines(&e, "picture"), &format!("to {typed}")));
 }
 
-/// What both isolations report alike (what a build took, and from where, is as it happened).
+/// What both isolations report alike (what a build took, and from where, is as it happened;
+/// so is what the last frame ran, of a status told after some frame: the one after a swap runs
+/// everything).
 fn alike(s: &Status) -> Status {
-    Status { builds: vec![], swap_checks: vec![], waits: 0, relayed: 0, dropped: 0, ..s.clone() }
+    let (ran, units) = (vec![], 0);
+    Status { builds: vec![], swap_checks: vec![], waits: 0, relayed: 0, dropped: 0, ran, units, ..s.clone() }
 }
 
 #[test]
