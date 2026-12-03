@@ -64,8 +64,10 @@ the docks are hidden); F11 or Esc in a tile leaves it.
 **The toolbar,** left to right:
 
 - 📂 Open: a picker of an empty graph (`New`), the file typed if there is one, the recent files
-  and the graphs under `graphs/`. 💾 Save writes the shown graph into its file; Save as asks
-  for a path and says when it replaces a file. ⟲ ⟳ undo and redo.
+  and the graphs shipped (`graphs/` beside the executable, else in the source tree it was built
+  from). 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
+  where the editor was started) and says when it replaces a file; Esc or a click beside the
+  question leaves it. ⟲ ⟳ undo and redo.
 - The open graphs as tabs: a dot with the graph's state (below), its name, `*` when it has
   unsaved edits, ✖ to close it (it asks first when there are unsaved edits). `+` opens a graph
   beside, even one that is open. Hovering a tab gives its path.
