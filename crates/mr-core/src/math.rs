@@ -65,6 +65,24 @@ pub fn rounding_steps(a: f32, b: f32) -> u64 {
     ordered(a).abs_diff(ordered(b)) as u64
 }
 
+/// The step a unit vector is measured in: 2^-24, the rounding step of its largest component. A
+/// component near 0 has finer steps of its own, but it is a sum of products rounded in steps of
+/// the largest, so its own steps say nothing of the vector's error.
+pub const UNIT_STEP: f64 = 1.0 / 16_777_216.0;
+
+/// How far apart two unit vectors are, in whole steps of [`UNIT_STEP`]: the most of the three
+/// components' differences (each exact in f64), rounded up (so never 0 for different values),
+/// saturating.
+pub fn unit_steps(a: &Vec3, b: &Vec3) -> u64 {
+    (0..3)
+        .map(|k| {
+            let d = (f64::from(a[k]) - f64::from(b[k])).abs() / UNIT_STEP;
+            if d.is_nan() { u64::MAX } else { d.ceil() as u64 }
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// A value the core shares with every API: each API part holding words declares `Vec3` (three
 /// floats, no padding) itself.
 impl crate::Element for Vec3 {

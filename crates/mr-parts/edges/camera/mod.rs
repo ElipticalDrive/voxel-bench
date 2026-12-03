@@ -169,14 +169,18 @@ impl Element for Sample {
         let f = |i: usize| f32::from_bits(w[i]);
         Sample(Ray { origin: [f(0), f(1), f(2)], dir: [f(3), f(4), f(5)] })
     }
-    /// The origin and the direction, each in rounding steps (its furthest coordinate).
+    /// The origin in rounding steps (its furthest coordinate); the direction, a unit vector, in
+    /// steps of [`math::UNIT_STEP`].
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
         let far = |x: Vec3, y: Vec3| (0..3).map(|i| math::rounding_steps(x[i], y[i])).max().unwrap_or(0);
         let mut out = vec![];
-        for (kind, x, y) in [("origin", a.0.origin, b.0.origin), ("direction", a.0.dir, b.0.dir)] {
-            if x.iter().zip(&y).any(|(p, q)| p.to_bits() != q.to_bits()) {
-                out.push(Difference { kind, steps: Some(far(x, y)) });
-            }
+        let (x, y) = (a.0.origin, b.0.origin);
+        if x.iter().zip(&y).any(|(p, q)| p.to_bits() != q.to_bits()) {
+            out.push(Difference { kind: "origin", steps: Some(far(x, y)) });
+        }
+        let (x, y) = (a.0.dir, b.0.dir);
+        if x.iter().zip(&y).any(|(p, q)| p.to_bits() != q.to_bits()) {
+            out.push(Difference { kind: "direction", steps: Some(math::unit_steps(&x, &y).max(1)) });
         }
         out
     });
@@ -300,5 +304,28 @@ pub struct Rays(pub Vec<Ray>);
 impl Camera for Rays {
     fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
         self.0[(px[1] * screen[0] + px[0]) as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_s_direction_is_measured_in_absolute_steps_of_two_to_the_minus_24() {
+        let sample = |dir: Vec3| Sample(Ray { origin: [0.0; 3], dir });
+        let steps = |a: Vec3, b: Vec3| {
+            let d = (Sample::MEASURE.expect("measured"))(&sample(a), &sample(b));
+            assert!(d.iter().all(|d| d.kind == "direction"));
+            d.first().map(|d| d.steps.expect("steps"))
+        };
+        let step = math::UNIT_STEP as f32;
+        // One step apart near 1 and near 0, however many rounding steps of its own the small
+        // component has: one step.
+        assert_eq!(steps([1.0 - step, 0.0, 0.0], [1.0, 0.0, 0.0]), Some(1));
+        assert_eq!(steps([0.5, 0.0, 0.5], [0.5, step, 0.5]), Some(1));
+        assert_eq!(steps([0.5, 1e-9, 0.5], [0.5, 2e-9, 0.5]), Some(1));
+        assert_eq!(steps([0.5, 0.0, 0.5], [0.5, 3.0 * step, 0.5]), Some(3));
+        assert_eq!(steps([0.5, 0.25, 0.5], [0.5, 0.25, 0.5]), None);
     }
 }

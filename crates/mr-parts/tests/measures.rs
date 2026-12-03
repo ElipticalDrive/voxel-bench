@@ -59,7 +59,9 @@ fn planted_differences_read_by_kind() {
         let mut stepped = vec![];
         for k in 0..s.words {
             let one = planted(name, s, k, 1);
-            let far = planted(name, s, k, 100);
+            // Far by any measure: as a float just over 0.5 (100 alone is subnormal, under one
+            // step of a measure in absolute steps), and its low bits seen by a word read as 16.
+            let far = planted(name, s, k, 0.5f32.to_bits() + 100);
             println!("{name}, word {k}: {one} | {far}");
             assert_eq!((one.equal, one.total), (0, 1));
             let kinds: Vec<&str> = one.kinds.iter().map(|d| d.name).collect();

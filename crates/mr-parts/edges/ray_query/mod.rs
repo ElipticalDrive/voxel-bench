@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Container, Difference, Element, Family, Field, Number, Io, Parts, Port, Ray, TypePart, math::rounding_steps};
+use mr_core::{ApiType, Container, Difference, Element, Family, Field, Number, Io, Parts, Port, Ray, TypePart, math::{self, rounding_steps}};
 
 /// The part of a hit given on demand: the surface's orientation where the ray met it.
 pub const ORIENTATION: &str = "orientation";
@@ -49,26 +49,6 @@ pub trait Orient: Copy + Default + std::fmt::Debug + PartialEq + Send + Sync + '
 /// The orientation held: a unit vector (all zero where the ray starts inside a cell).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Orientation(pub [f32; 3]);
-
-impl Orientation {
-    /// The step orientations are measured in: 2^-24, the rounding step of a unit vector's largest
-    /// component. A component near 0 has finer steps of its own, but it is a sum of products
-    /// rounded in steps of the largest, so its own steps say nothing of the vector's error.
-    pub const STEP: f64 = 1.0 / 16_777_216.0;
-
-    /// How far apart two orientations are, in whole steps of [`Orientation::STEP`]: the most of
-    /// the three components' differences (each exact in f64), rounded up (so never 0 for
-    /// different values), saturating.
-    pub fn steps(a: &Orientation, b: &Orientation) -> u64 {
-        (0..3)
-            .map(|k| {
-                let d = (f64::from(a.0[k]) - f64::from(b.0[k])).abs() / Self::STEP;
-                if d.is_nan() { u64::MAX } else { d.ceil() as u64 }
-            })
-            .max()
-            .unwrap_or(0)
-    }
-}
 
 const WGSL0: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, material: u32 }
 // A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> Hit (material 0: nothing hit)
@@ -218,7 +198,7 @@ impl<O: Orient> Element for Hit<O> {
         }
     }
     /// A wrong cell (another cell or material, or a hit for a miss); else the orientation (where
-    /// held) in steps of [`Orientation::STEP`] (2^-24, absolute: the most of its three components'
+    /// held) in steps of [`math::UNIT_STEP`] (2^-24, absolute: the most of its three components'
     /// differences, rounded up to whole steps), and t in rounding steps.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
         if a.cell != b.cell || a.material != b.material {
@@ -227,7 +207,7 @@ impl<O: Orient> Element for Hit<O> {
         let mut out = vec![];
         let (x, y) = (a.orientation.get(), b.orientation.get());
         if x.map(f32::to_bits) != y.map(f32::to_bits) {
-            let steps = Orientation::steps(&Orientation(x), &Orientation(y)).max(1);
+            let steps = math::unit_steps(&x, &y).max(1);
             out.push(Difference { kind: "orientation", steps: Some(steps) });
         }
         if a.t.to_bits() != b.t.to_bits() {
@@ -999,16 +979,16 @@ mod tests {
 
     #[test]
     fn the_orientation_measure_is_absolute_steps_of_two_to_the_minus_24() {
-        let o = |x: f32, y: f32| Orientation([x, y, 0.0]);
-        let step = Orientation::STEP as f32;
+        let o = |x: f32, y: f32| [x, y, 0.0];
+        let step = math::UNIT_STEP as f32;
         // One step apart near 1 and near 0: one step each.
-        assert_eq!(Orientation::steps(&o(1.0 - step, 0.5), &o(1.0, 0.5)), 1);
-        assert_eq!(Orientation::steps(&o(0.5, 0.0), &o(0.5, step)), 1);
+        assert_eq!(math::unit_steps(&o(1.0 - step, 0.5), &o(1.0, 0.5)), 1);
+        assert_eq!(math::unit_steps(&o(0.5, 0.0), &o(0.5, step)), 1);
         // Many of the small component's own rounding steps, still one.
-        assert_eq!(Orientation::steps(&o(0.5, 1e-9), &o(0.5, 2e-9)), 1);
-        assert_eq!(Orientation::steps(&o(0.5, 0.0), &o(0.5, 3.0 * step)), 3);
-        assert_eq!(Orientation::steps(&o(0.5, 0.25), &o(0.5, 0.25)), 0);
-        assert_eq!(Orientation::steps(&o(0.0, 0.0), &o(f32::NAN, 0.0)), u64::MAX);
+        assert_eq!(math::unit_steps(&o(0.5, 1e-9), &o(0.5, 2e-9)), 1);
+        assert_eq!(math::unit_steps(&o(0.5, 0.0), &o(0.5, 3.0 * step)), 3);
+        assert_eq!(math::unit_steps(&o(0.5, 0.25), &o(0.5, 0.25)), 0);
+        assert_eq!(math::unit_steps(&o(0.0, 0.0), &o(f32::NAN, 0.0)), u64::MAX);
     }
 
     /// The reduced case of a fused product (one triangle, corners off any grid): the normal's x
@@ -1025,7 +1005,7 @@ mod tests {
         let fused = e1[1].mul_add(e2[2], -(e1[2] * e2[1]));
         let moved = Orientation([-fused / l, rounded.0[1], rounded.0[2]]);
         assert!(rounding_steps(moved.0[0], rounded.0[0]) > 1000);
-        let s = Orientation::steps(&moved, &rounded);
+        let s = math::unit_steps(&moved.0, &rounded.0);
         assert!((1..=4).contains(&s), "{s} steps");
     }
 }
