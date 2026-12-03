@@ -2,11 +2,12 @@
 //! of a technique under its own name, is caught as worse than the technique's recorded score,
 //! the message naming the key, both scores and the kind of difference; the unbroken technique
 //! passes; a component lossy by design scores lower without failing while no record exists,
-//! then fails only once it gets worse. Records here are made in the test, never written to the
+//! then fails only once it gets worse; a library gaining a provider does not re-key a check, and
+//! a key recorded that a component checked no longer gives fails until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
 use mr_core::check::{Sampling, check, reference_of};
-use mr_core::guard::{Records, Verdict, failures};
+use mr_core::guard::{Records, Verdict, failures, key};
 use mr_core::{Component, Domain, Library};
 use mr_parts::planted::Dropping;
 
@@ -132,10 +133,75 @@ fn a_lossy_component_fails_only_when_worse_than_recorded() {
 fn a_record_reads_back() {
     let text = "# comment\na vs b (scalar on cpu; tilt exact)\thits\t3/4\twrong cell=1\tt=2 largest 7 by 0,1,0,0,1\na vs b (scalar on cpu; tilt exact)\tcolour\t4/4\n";
     let r = Records::parse(text).unwrap();
-    assert_eq!(r.0.len(), 1);
-    assert_eq!(r.0.values().next().unwrap().len(), 2);
+    assert_eq!(r.scores.len(), 1);
+    assert_eq!(r.scores.values().next().unwrap().len(), 2);
     assert_eq!(Records::parse(&r.text()).unwrap(), r);
     assert!(Records::parse("k\thits\tx/4\n").is_err());
+    // What fed a check is kept with its key, not in it.
+    let fed = "a vs b (x; m on; fed by g (wgsl), h)\thits\t3/4\na vs b (x; m on; fed by g (wgsl), h)\tcolour\t4/4\n";
+    let r = Records::parse(fed).unwrap();
+    assert_eq!(r.scores.keys().collect::<Vec<_>>(), ["a vs b (x; m on)"]);
+    assert_eq!(r.fed["a vs b (x; m on)"], "g (wgsl), h");
+    assert!(r.text().ends_with(fed), "{}", r.text());
+    assert!(Records::parse("a vs b (x; fed by g)\thits\t1/4\na vs b (x; fed by h)\tcolour\t1/4\n").is_err());
+}
+
+/// A library gaining a provider (a copy of the first that fed the technique's check, first in
+/// the library) feeds the check another way without re-keying it: judged against the record,
+/// the change of providers said. A recorded key the technique, checked, no longer gives fails
+/// as gone (naming component and key) until recorded anew; it is not judged when the
+/// technique did not run, nor when its score at the key's placement was not checked.
+#[test]
+fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
+    let lib = mr_parts::library();
+    let (name, _) = plantable(&lib);
+    let good = check(&lib, name, &sampling());
+    let mut records = Records::default();
+    let judged = records.judge(&good);
+    records.take(&judged);
+    let records = Records::parse(&records.text()).unwrap();
+
+    let first = good.iter().find_map(|s| s.outcome.as_ref().ok()?.fed.first().cloned()).expect("a check fed by a provider");
+    let provider = first.split(" (").next().unwrap().to_string();
+    let mut gained = mr_parts::library();
+    let make = gained.components.iter().find(|(n, _)| *n == provider).expect("the provider is a component").1.clone();
+    gained.components.insert(0, ("a_planted_provider", make));
+    let judged = records.judge(&check(&gained, name, &sampling()));
+    for j in &judged {
+        println!("gained a provider: {j}");
+    }
+    assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
+    assert!(judged.iter().all(|j| j.verdict != Verdict::New), "a new provider re-keyed a check");
+    assert!(judged.iter().any(|j| j.to_string().contains("(fed by a_planted_provider") && j.to_string().contains("recorded fed by")), "the change of providers is not said");
+
+    let k = records.scores.keys().next().unwrap().clone();
+    let gone = format!("{}; knob planted)", k.strip_suffix(')').unwrap());
+    let mut old = records.clone();
+    let score = old.scores.remove(&k).unwrap();
+    old.scores.insert(gone.clone(), score);
+    if let Some(f) = old.fed.remove(&k) {
+        old.fed.insert(gone.clone(), f);
+    }
+    let old = Records::parse(&old.text()).unwrap();
+    let judged = old.judge(&good);
+    let failed = failures(&judged);
+    println!("{failed:?}");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].starts_with(&gone) && failed[0].contains(&format!("gone: {name} ran")) && failed[0].contains("record anew"), "{}", failed[0]);
+    assert!(judged.iter().any(|j| j.key == k && j.verdict == Verdict::New));
+
+    assert!(old.judge(&[]).is_empty(), "a component not run was judged");
+    let mut unreached = good.clone();
+    for s in unreached.iter_mut().filter(|s| key(s) == k) {
+        s.outcome = Err("planted: its device not reached".into());
+    }
+    assert!(failures(&old.judge(&unreached)).is_empty(), "a key hidden by a score not checked was judged gone");
+
+    let mut anew = old.clone();
+    let judged = anew.judge(&good);
+    anew.take(&judged);
+    assert!(!anew.scores.contains_key(&gone) && anew.scores.contains_key(&k));
+    assert!(failures(&anew.judge(&good)).is_empty());
 }
 
 /// The record is a file per component: the repository's reads back file by file as written,
@@ -152,12 +218,12 @@ fn a_record_is_a_file_per_component() {
         assert_eq!(std::fs::read_to_string(&f).unwrap(), all.of(component).text(), "{}", f.display());
         files += 1;
     }
-    assert!(files > 1 && all.0.len() >= files);
+    assert!(files > 1 && all.scores.len() >= files);
     let text = "a vs b (x)\thits\t3/4\na vs c (x)\thits\t4/4\nb vs c (y)\thits\t1/4\n";
     let r = Records::parse(text).unwrap();
     let out = std::env::temp_dir().join(format!("mr-records-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
-    r.write(&out).unwrap();
+    r.write(&out, None).unwrap();
     let names = |d: &std::path::Path| {
         let mut n: Vec<String> = std::fs::read_dir(d).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
         n.sort();
@@ -170,7 +236,9 @@ fn a_record_is_a_file_per_component() {
     let a_was = std::fs::metadata(&a).unwrap().modified().unwrap();
     std::fs::write(&b, "# stale\n").unwrap();
     let only_a = r.of("a");
-    only_a.write(&out).unwrap();
+    only_a.write(&out, Some(&["a"])).unwrap();
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "# stale\n", "b not asked, not written");
+    only_a.write(&out, None).unwrap();
     assert_eq!(names(&out), ["a.txt"], "b has no key left");
     assert_eq!(std::fs::metadata(&a).unwrap().modified().unwrap(), a_was, "a unchanged, not rewritten");
     std::fs::write(&b, "a vs b (z)\thits\t1/4\n").unwrap();

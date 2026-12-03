@@ -116,7 +116,7 @@ fn lacking(e: &str) -> bool {
 /// (`API on DEVICE`) is exact.
 fn exact(records: &Records, name: &str, reference: &str, place: &str) -> bool {
     let key = format!("{name} vs {reference} ({place}");
-    let mut of = records.0.iter().filter(|(k, _)| k.strip_prefix(&key).is_some_and(|r| r.starts_with([';', ')']))).peekable();
+    let mut of = records.scores.iter().filter(|(k, _)| k.strip_prefix(&key).is_some_and(|r| r.starts_with([';', ')']))).peekable();
     of.peek().is_some() && of.all(|(_, outputs)| outputs.iter().all(|o| o.equal == o.total))
 }
 

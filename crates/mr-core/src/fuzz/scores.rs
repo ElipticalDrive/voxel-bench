@@ -1,19 +1,21 @@
 //! The distributions of the scores fuzzed: per key of the guard ([`crate::guard::key`]), output
 //! and measure, the seeds counted and how often each score occurred, as plain text in
-//! [`FUZZ_SCORES`]. Two measures are taken now: `equal` (the share of elements equal, as the
+//! [`FUZZ_SCORES`], a file per component (`COMPONENT.txt`, its `next` line and its keys alone,
+//! written only for the components a run asked). Two measures are taken now: `equal` (the share of elements equal, as the
 //! guard records it) and, per kind of difference, `kind NAME` (the seeds at which it occurred).
 //! A measure this code does not know is kept as it stands.
 //!
 //! The text: `next`, a component and the next seed to fuzz it at, tab-separated; a line of a
-//! key; under it, one tab in, `OUTPUT  MEASURE  SEEDS` (`4-9,12`); under that, two tabs in,
+//! key (written with what fed it last, [`crate::guard::with_fed`]); under it, one tab in, `OUTPUT  MEASURE  SEEDS` (`4-9,12`); under that, two tabs in,
 //! `EQUAL/TOTAL  HOW OFTEN` per score, worst first; `#` starting a comment.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::Set;
 
-/// Where the distributions live, from the repository's root.
-pub const FUZZ_SCORES: &str = "records/fuzz-scores.txt";
+/// Where the distributions live, from the repository's root: a directory holding a file per
+/// component.
+pub const FUZZ_SCORES: &str = "records/fuzz-scores";
 
 /// The measure of a score: the share of elements equal.
 pub const EQUAL: &str = "equal";
@@ -158,6 +160,8 @@ pub struct Distributions {
     pub next: BTreeMap<String, u32>,
     /// Per key, its measures (by output and measure's name).
     pub keys: BTreeMap<String, Measures>,
+    /// Per key, what fed its check when last counted.
+    pub fed: BTreeMap<String, String>,
 }
 
 impl Distributions {
@@ -174,6 +178,9 @@ impl Distributions {
     /// Counts the scores of `set`, each key's at each seed once (nothing compared is no score).
     pub fn take(&mut self, set: &Set) {
         for (key, fuzzed) in set {
+            if let Some(f) = &fuzzed.fed {
+                self.fed.insert(key.clone(), f.clone());
+            }
             let measures = self.keys.entry(key.clone()).or_default();
             for (seed, outputs) in &fuzzed.scores {
                 for o in outputs {
@@ -225,7 +232,13 @@ impl Distributions {
                     d.keys.entry(k.clone()).or_default().insert(m.clone(), Measure { seeds, scores: BTreeMap::new() });
                     measure = Some(m);
                 }
-                [k] => (key, measure) = (Some(k.to_string()), None),
+                [written] => {
+                    let (k, fed) = crate::guard::split_fed(written);
+                    if let Some(fed) = fed {
+                        d.fed.insert(k.clone(), fed);
+                    }
+                    (key, measure) = (Some(k), None);
+                }
                 _ => return Err(bad("no line of this record")),
             }
         }
@@ -239,12 +252,46 @@ impl Distributions {
         Ok(d)
     }
 
-    /// Reads the record at `path`; none there is an empty record.
+    /// Reads the record at `path`: a file, or a directory whose `.txt` files are merged (each
+    /// holding one component's); none there is an empty record.
     pub fn load(path: &Path) -> Result<Distributions, String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Distributions::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Distributions::default()),
-            Err(e) => Err(format!("{}: {e}", path.display())),
+        let at = |e: std::io::Error| format!("{}: {e}", path.display());
+        if !path.is_dir() {
+            return match std::fs::read_to_string(path) {
+                Ok(text) => Distributions::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Distributions::default()),
+                Err(e) => Err(at(e)),
+            };
+        }
+        let mut d = Distributions::default();
+        for file in crate::guard::files(path)? {
+            let text = std::fs::read_to_string(&file).map_err(at)?;
+            let own = Distributions::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            let other = own.components().into_iter().find(|c| c != stem);
+            if let Some(c) = other {
+                return Err(format!("{}: a line of another component: {c}", file.display()));
+            }
+            d.next.extend(own.next);
+            d.keys.extend(own.keys);
+            d.fed.extend(own.fed);
+        }
+        Ok(d)
+    }
+
+    /// The components it holds anything of.
+    pub fn components(&self) -> BTreeSet<String> {
+        let keys = self.keys.keys().map(|k| crate::guard::component_of(k).to_string());
+        self.next.keys().cloned().chain(keys).collect()
+    }
+
+    /// What it holds of `component` alone.
+    pub fn of(&self, component: &str) -> Distributions {
+        let mine = |k: &String| crate::guard::component_of(k) == component;
+        Distributions {
+            next: self.next.iter().filter(|(c, _)| *c == component).map(|(c, n)| (c.clone(), *n)).collect(),
+            keys: self.keys.iter().filter(|(k, _)| mine(k)).map(|(k, m)| (k.clone(), m.clone())).collect(),
+            fed: self.fed.iter().filter(|(k, _)| mine(k)).map(|(k, f)| (k.clone(), f.clone())).collect(),
         }
     }
 
@@ -258,7 +305,7 @@ impl Distributions {
             s += &format!("next\t{c}\t{n}\n");
         }
         for (key, measures) in &self.keys {
-            s += &format!("{key}\n");
+            s += &format!("{}\n", crate::guard::with_fed(key, self.fed.get(key).map(String::as_str)));
             for ((output, name), m) in measures {
                 s += &format!("\t{output}\t{name}\t{}\n", ranges(&m.seeds));
                 for (share, n) in &m.scores {
@@ -269,14 +316,10 @@ impl Distributions {
         s
     }
 
-    /// Writes it to `path` whole (through a file beside it, so a stop never leaves half).
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        let err = |e: std::io::Error| format!("{}: {e}", path.display());
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(err)?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, self.text()).map_err(err)?;
-        std::fs::rename(&tmp, path).map_err(err)
+    /// Writes it into directory `dir`, a file per component, of the components in `only`
+    /// (all when none; [`crate::guard::write_per_component`]).
+    pub fn save(&self, dir: &Path, only: Option<&[&str]>) -> Result<(), String> {
+        let texts = self.components().into_iter().map(|c| (c.clone(), self.of(&c).text())).collect();
+        crate::guard::write_per_component(dir, &texts, only)
     }
 }

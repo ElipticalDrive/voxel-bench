@@ -51,7 +51,7 @@ impl Scores {
     pub fn of(&self, component: &str) -> Result<Vec<(&str, Vec<String>)>, &str> {
         let start = format!("{component} vs ");
         let records = self.0.as_ref().map_err(String::as_str)?;
-        let mine = records.0.iter().filter(|(key, _)| key.starts_with(&start));
+        let mine = records.scores.iter().filter(|(key, _)| key.starts_with(&start));
         Ok(mine.map(|(key, outputs)| (key.as_str(), outputs.iter().map(|o| mr_core::guard::line(o).replace('\t', "  ")).collect())).collect())
     }
 }

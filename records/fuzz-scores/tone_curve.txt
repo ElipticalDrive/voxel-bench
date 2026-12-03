@@ -1,0 +1,86 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	tone_curve	370
+tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)
+	toned	equal	4-369
+		4096/4096	366
+tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)
+	toned	equal	4-369
+		1776/4096	1
+		1800/4096	1
+		1804/4096	1
+		1808/4096	1
+		1816/4096	1
+		1820/4096	2
+		1824/4096	1
+		1832/4096	2
+		1836/4096	1
+		1840/4096	5
+		1844/4096	3
+		1848/4096	1
+		1852/4096	2
+		1856/4096	1
+		1860/4096	1
+		1864/4096	4
+		1868/4096	4
+		1872/4096	3
+		1876/4096	2
+		1880/4096	3
+		1884/4096	5
+		1888/4096	12
+		1892/4096	10
+		1896/4096	4
+		1900/4096	6
+		1904/4096	5
+		1908/4096	7
+		1912/4096	7
+		1916/4096	9
+		1920/4096	10
+		1924/4096	5
+		1928/4096	6
+		1932/4096	6
+		1936/4096	9
+		1940/4096	11
+		1944/4096	12
+		1948/4096	9
+		1952/4096	12
+		1956/4096	9
+		1960/4096	11
+		1964/4096	6
+		1968/4096	3
+		1972/4096	12
+		1976/4096	12
+		1980/4096	4
+		1984/4096	6
+		1988/4096	11
+		1992/4096	11
+		1996/4096	6
+		2000/4096	6
+		2004/4096	4
+		2008/4096	11
+		2012/4096	5
+		2016/4096	3
+		2020/4096	8
+		2024/4096	6
+		2028/4096	2
+		2032/4096	5
+		2036/4096	3
+		2040/4096	5
+		2044/4096	5
+		2048/4096	2
+		2052/4096	3
+		2056/4096	3
+		2064/4096	3
+		2068/4096	2
+		2072/4096	2
+		2076/4096	3
+		2084/4096	2
+		2088/4096	2
+		2092/4096	1
+		2100/4096	1
+		2112/4096	1
+		2116/4096	1
+		2120/4096	1
+	toned	kind x	4-369
+	toned	kind y	4-369
+	toned	kind z	4-369

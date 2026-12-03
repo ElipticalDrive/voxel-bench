@@ -21,10 +21,13 @@
 //!   scores for the test to find anything is reported so; the same test the other way finds the
 //!   output better ([`Improved`]), which is no finding; each output's equal share is two tests of
 //!   the level's division (worse, better), each kind one;
-//! - an output recorded and compared no more is a finding.
+//! - an output recorded and compared no more is a finding;
+//! - a key recorded that a component which ran no longer gives is a finding (gone: record
+//!   anew), unless a score of it at the key's placement was not checked
+//!   ([`crate::guard::Checked`]); a component not run is not judged.
 //!
-//! A finding is said, and appended to the findings file with what replays it (the component,
-//! the seeds, the frames, the key) and the two scores. It stays there until removed by hand;
+//! A finding is said, and appended to the findings (a file per component in a directory) with
+//! what replays it (the component, the seeds, the frames, the key) and the two scores. It stays there until removed by hand;
 //! [`replay`] checks each again.
 //!
 //! Between rounds a run holds while the file named by `MR_PAUSE_FILE` exists, writing
@@ -39,14 +42,15 @@ use std::time::Instant;
 
 use crate::Library;
 use crate::check::{Sampling, check, reference_of};
-use crate::guard::{Output, Records, Recorded, key, line, recorded};
+use crate::guard::{Checked, Output, Records, Recorded, component_of, fed, key, line, recorded};
 use scores::{Distributions, EQUAL, kind, ranges, summary};
 
 /// The level a run is judged at when none is asked: the chance of a false finding in it.
 pub const LEVEL: f64 = 0.01;
 
-/// Where the findings live, from the repository's root.
-pub const FINDINGS: &str = "records/fuzz-findings.txt";
+/// Where the findings live, from the repository's root: a directory holding a file per
+/// component.
+pub const FINDINGS: &str = "records/fuzz-findings";
 
 /// The first seed a fuzz run checks: the one after the fixed seeds of the ordinary checks.
 pub fn first_seed() -> u32 {
@@ -110,8 +114,16 @@ impl std::fmt::Display for Finding {
     }
 }
 
-/// The findings in the file at `path` (none there: none).
+/// The findings at `path`: a file, or a directory whose `.txt` files are read in turn (none
+/// there: none).
 pub fn findings(path: &Path) -> Result<Vec<Finding>, String> {
+    if path.is_dir() {
+        let mut all = vec![];
+        for file in crate::guard::files(path)? {
+            all.extend(findings(&file)?);
+        }
+        return Ok(all);
+    }
     match std::fs::read_to_string(path) {
         Ok(text) => text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(|l| Finding::parse(l).map_err(|e| format!("{}: {e}", path.display()))).collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
@@ -119,14 +131,14 @@ pub fn findings(path: &Path) -> Result<Vec<Finding>, String> {
     }
 }
 
-/// Appends `f` to the findings file at `path` (made, with its header, if missing).
-fn append(path: &Path, f: &Finding) -> Result<(), String> {
+/// Appends `f` to its component's file in the findings directory `dir` (made, with its header,
+/// if missing).
+fn append(dir: &Path, f: &Finding) -> Result<(), String> {
     use std::io::Write;
+    let path = &dir.join(format!("{}.txt", f.component));
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     let new = !path.exists();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(err)?;
-    }
+    std::fs::create_dir_all(dir).map_err(err)?;
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(err)?;
     if new {
         writeln!(file, "# Fuzz findings: node check scores worse than recorded for their key. COMPONENT, SEEDS, FRAMES, KEY, WHY, recorded R, now N, tab-separated.\n# Appended by `multirenderer fuzz`, replayed by `multirenderer fuzz --replay`; removed by hand only.").map_err(err)?;
@@ -141,6 +153,8 @@ pub struct Fuzzed {
     pub component: String,
     /// The scores, each at the seed that gave it.
     pub scores: Vec<(u32, Recorded)>,
+    /// What fed its check last ([`crate::guard::fed`]).
+    pub fed: Option<String>,
 }
 
 /// A set of scores to judge, per key.
@@ -198,12 +212,20 @@ struct Lossy<'a> {
 }
 
 /// Judges `set` (see the module) against the distributions `record` and the scores `fixed`
-/// recorded at the fixed seeds, at `level`; `frames` is what each finding says it was found with.
-pub fn judge(record: &Distributions, fixed: &Records, set: &Set, level: f64, frames: usize) -> Judgement {
+/// recorded at the fixed seeds, at `level`, and the keys recorded that no score of what ran
+/// (`checked`) gives; `frames` is what each finding says it was found with.
+pub fn judge(record: &Distributions, fixed: &Records, set: &Set, checked: &Checked, level: f64, frames: usize) -> Judgement {
     let mut j = Judgement::default();
+    for (key, measures) in record.keys.iter().filter(|(k, _)| !set.contains_key(*k) && checked.judges(k)) {
+        let component = component_of(key);
+        let seeds = set.values().filter(|f| f.component == component).flat_map(|f| f.scores.iter().map(|s| s.0)).collect();
+        let was = measures.iter().filter(|((_, m), _)| m == EQUAL).map(|((o, _), m)| format!("{o}: {}", summary(&m.values()))).collect::<Vec<_>>().join("; ");
+        let why = format!("gone: {component} ran and no longer gives this key: record anew (remove its lines from {component}.txt)");
+        j.findings.push(Finding { component: component.into(), seeds, frames, key: key.clone(), why, recorded: was, now: "-".into() });
+    }
     let mut lossy: Vec<Lossy> = vec![];
     for (key, fuzzed) in set {
-        let fixed_outputs = fixed.0.get(key).map_or(&[][..], |o| o.as_slice());
+        let fixed_outputs = fixed.scores.get(key).map_or(&[][..], |o| o.as_slice());
         let mut names: BTreeSet<&str> = fuzzed.scores.iter().flat_map(|s| &s.1).map(|o| o.name.as_str()).collect();
         names.extend(fixed_outputs.iter().map(|o| o.name.as_str()));
         names.extend(record.outputs(key).iter().map(|o| o.0));
@@ -319,9 +341,9 @@ pub struct Fuzz<'a> {
     pub fixed: &'a Records,
     /// The components fuzzed, in the order ties go.
     pub components: Vec<&'static str>,
-    /// The file findings are appended to.
+    /// The directory findings are appended to, a file per component.
     pub findings: PathBuf,
-    /// Where the distributions live.
+    /// Where the distributions live: a directory, a file per component.
     pub scores: PathBuf,
     /// The seed to start every component at instead of where the record left it.
     pub seed: Option<u32>,
@@ -383,16 +405,19 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
     let mut next: Vec<u32> = f.components.iter().map(|c| f.seed.unwrap_or_else(|| record.next.get(*c).copied().unwrap_or(first_seed()))).collect();
     let mut ran = Ran::default();
     let mut set = Set::new();
+    let mut checked = Checked::default();
     while limit.rounds.is_none_or(|r| (ran.rounds.len() as u64) < r) && limit.seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s) {
         hold(say);
         let i = (0..next.len()).min_by_key(|&i| (next[i], i)).expect("components");
         let (component, seed) = (f.components[i], next[i]);
         let scores = check(f.lib, component, &Sampling { seeds: vec![seed], frames: f.frames, ways: Sampling::WAYS });
+        checked.add(&scores);
         for s in &scores {
             match &s.outcome {
                 Ok(i) => {
-                    let of = set.entry(key(s)).or_insert_with(|| Fuzzed { component: component.into(), scores: vec![] });
+                    let of = set.entry(key(s)).or_insert_with(|| Fuzzed { component: component.into(), ..Fuzzed::default() });
                     of.scores.push((seed, recorded(i)));
+                    of.fed = fed(s);
                 }
                 Err(why) => {
                     let line = format!("not checked: {} seed {seed}: {why}", key(s));
@@ -405,7 +430,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
         next[i] = seed.saturating_add(1);
         say(&format!("round {}: {component} seed {seed}: {} scores", ran.rounds.len(), scores.len()));
     }
-    let Judgement { findings: found, reported, better } = judge(&record, f.fixed, &set, f.level, f.frames);
+    let Judgement { findings: found, reported, better } = judge(&record, f.fixed, &set, &checked, f.level, f.frames);
     let mut known: Vec<String> = findings(&f.findings)?.into_iter().map(|x| x.key).collect();
     for r in &reported {
         say(&format!("reported: {r}"));
@@ -434,7 +459,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
         *p = (*p).max(*n);
     }
     if !ran.rounds.is_empty() {
-        record.save(&f.scores)?;
+        record.save(&f.scores, Some(&f.components))?;
     }
     for k in &fuzzed {
         for (output, m) in record.outputs(k) {
@@ -467,7 +492,7 @@ pub fn replay(lib: &Library, record: &Distributions, fixed: &Records, found: &[F
             if lib.component(&x.component).is_none() {
                 return Replayed::Gone;
             }
-            let mut of = Fuzzed { component: x.component.clone(), scores: vec![] };
+            let mut of = Fuzzed { component: x.component.clone(), ..Fuzzed::default() };
             for &seed in &x.seeds {
                 let scores = check(lib, &x.component, &Sampling { seeds: vec![seed], frames: x.frames, ways: Sampling::WAYS });
                 of.scores.extend(scores.iter().filter(|s| key(s) == x.key).filter_map(|s| Some((seed, recorded(s.outcome.as_ref().ok()?)))));
@@ -475,7 +500,7 @@ pub fn replay(lib: &Library, record: &Distributions, fixed: &Records, found: &[F
             if of.scores.is_empty() {
                 return Replayed::Gone;
             }
-            let j = judge(record, fixed, &Set::from([(x.key.clone(), of)]), level, x.frames);
+            let j = judge(record, fixed, &Set::from([(x.key.clone(), of)]), &Checked::default(), level, x.frames);
             match j.findings.is_empty() {
                 true => Replayed::NotWorse(j.reported.join("; ")),
                 false => Replayed::Worse(j.findings.iter().map(|f| f.why.clone()).collect::<Vec<_>>().join(", ")),

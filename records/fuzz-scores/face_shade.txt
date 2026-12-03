@@ -1,0 +1,15 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	face_shade	371
+face_shade vs material_shade (scalar on cpu; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-370
+		4096/4096	367
+face_shade vs material_shade (scalar on cpu; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-370
+		4096/4096	367
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-370
+		4096/4096	367
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-370
+		4096/4096	367

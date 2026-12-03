@@ -1,0 +1,9 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	exposed_faces	371
+exposed_faces vs face_list (scalar on cpu; update patch; fed by random_changes)
+	faces.samples	equal	4-370
+		4096/4096	367
+exposed_faces vs face_list (scalar on cpu; update rebuild; fed by random_changes)
+	faces.samples	equal	4-370
+		4096/4096	367

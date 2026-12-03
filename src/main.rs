@@ -67,21 +67,25 @@ const USAGE: &str = "usage:
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
-  multirenderer scores [record] [--ways=N]     every node check's score judged against the last one
-                                               recorded for its key (records/node-scores/): worse
-                                               ones fail; record: writes the new and better ones and
-                                               drops keys no check gives any more; N: the ways of
-                                               providing a type each check tries (default 64)
+  multirenderer scores [record] [COMPONENT...] [--ways=N]
+                                               every node check's score (of the components named,
+                                               else of all) judged against the last one recorded
+                                               for its key (records/node-scores/): worse ones and
+                                               keys a component checked no longer gives fail;
+                                               record: writes the new and better ones and drops
+                                               the gone keys, in the named components' files only;
+                                               N: the ways of providing a type each check tries
+                                               (default 64)
   multirenderer fuzz [COMPONENT...] --seconds=N | --rounds=N [--seed=N] [--level=P]
                                                the node checks (every technique with a
                                                reference, or those named) fed with seeds beyond
                                                the fixed ones, one component at one seed a round,
                                                until the limit; then each key's new scores are
                                                judged against its recorded distribution
-                                               (records/fuzz-scores.txt): an exact key below
+                                               (records/fuzz-scores/): an exact key below
                                                100 % at any seed, or a set worse by the rank test
                                                (Mann-Whitney), is a finding, said and appended to
-                                               records/fuzz-findings.txt (one per key), and fails;
+                                               records/fuzz-findings/ (one per key), and fails;
                                                every other set is counted into the distribution,
                                                each seed once; a set better by the same test
                                                replaces the recorded scores of its output, said. P: the chance of a false finding in
@@ -684,9 +688,11 @@ fn state_reads() -> Result<(), String> {
     if found == 0 { Ok(()) } else { Err(format!("{found} components read their state without declaring it")) }
 }
 
-/// Every node check's score judged against the record ([`mr_core::guard`]); `record`: the new
-/// and better ones written into it. Fails when one is worse.
-fn scores(record: bool) -> Result<(), String> {
+/// Every node check's score judged against the record ([`mr_core::guard`]), of the components
+/// `names` (none: every technique); `record`: the new and better ones written into it, the
+/// gone keys dropped, only the files of the components checked written. Fails when one is
+/// worse, or gone and not recorded anew.
+fn scores(record: bool, names: &[String]) -> Result<(), String> {
     refused()?;
     state_reads()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(mr_core::guard::NODE_SCORES);
@@ -699,7 +705,16 @@ fn scores(record: bool) -> Result<(), String> {
         ways,
         ..mr_core::check::Sampling::default()
     };
-    let (scores, _) = mr_core::check::check_all(&mr_parts::library(), &sampling);
+    let lib = mr_parts::library();
+    let scores = match names {
+        [] => mr_core::check::check_all(&lib, &sampling).0,
+        _ => {
+            if let Some(n) = names.iter().find(|n| lib.component(n).is_none()) {
+                return Err(format!("`{n}` is no component"));
+            }
+            names.iter().flat_map(|n| mr_core::check::check(&lib, n, &sampling)).collect()
+        }
+    };
     let judged = records.judge(&scores);
     for j in &judged {
         println!("{j}");
@@ -712,15 +727,18 @@ fn scores(record: bool) -> Result<(), String> {
     }
     if record {
         records.take(&judged);
-        for key in records.drop_unjudged(&judged) {
-            println!("dropped (no check gives it any more): {key}");
+        for j in judged.iter().filter(|j| j.verdict == mr_core::guard::Verdict::Gone) {
+            println!("dropped (recorded anew): {}", j.key);
         }
-        records.write(&path)?;
+        let only: Vec<&str> = names.iter().map(String::as_str).collect();
+        records.write(&path, (!only.is_empty()).then_some(&only[..]))?;
         println!("recorded in {}", path.display());
     }
+    let failed = |j: &&mr_core::guard::Judged| !(record && j.verdict == mr_core::guard::Verdict::Gone);
+    let judged: Vec<mr_core::guard::Judged> = judged.iter().filter(failed).cloned().collect();
     match mr_core::guard::failures(&judged) {
         f if f.is_empty() => Ok(()),
-        f => Err(format!("{} scores worse than recorded", f.len())),
+        f => Err(format!("{} scores worse than recorded or gone", f.len())),
     }
 }
 
@@ -816,8 +834,11 @@ fn run(args: &[String]) -> Result<(), String> {
             refused()?;
             state_reads()?;
         }
-        Some("scores") if args.iter().skip(1).all(|a| a.starts_with("--")) => scores(false)?,
-        Some("scores") if args.get(1).is_some_and(|a| a == "record") && args.iter().skip(2).all(|a| a.starts_with("--")) => scores(true)?,
+        Some("scores") => {
+            let record = args.get(1).is_some_and(|a| a == "record");
+            let names: Vec<String> = args.iter().skip(1 + record as usize).filter(|a| !a.starts_with("--")).cloned().collect();
+            scores(record, &names)?
+        }
         Some("fuzz") => fuzz(&args[1..])?,
         Some("builds") if args.len() == 1 => kept_builds(false)?,
         Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,
