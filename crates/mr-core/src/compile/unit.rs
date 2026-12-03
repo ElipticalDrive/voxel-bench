@@ -85,6 +85,7 @@ impl Program {
             got.extend(reads.hosts.iter().map(|&s| std::mem::take(&mut self.scratch[s])));
             if !reads.buffers.is_empty() {
                 self.waits += 1;
+                self.downloaded += reads.buffers.iter().map(|(_, w)| 4 * w).sum::<usize>();
                 let refs: Vec<(&Buf, usize)> = reads.buffers.iter().map(|(b, w)| (b, *w)).collect();
                 self.engines[e].backend.read(&refs, &mut got);
             }
@@ -93,7 +94,7 @@ impl Program {
             let mut emitted = vec![0; done.emissions.len()];
             for (j, (slot, _)) in done.emissions.iter().enumerate() {
                 let n = got[j][0] as usize;
-                let room = self.emit_room.get_mut(slot).expect("given room");
+                let room = self.emit_room.get_mut(&(*slot, self.round)).expect("given room");
                 outgrown |= n > (*room).max(1);
                 *room = n;
                 emitted[j] = n;
@@ -208,18 +209,21 @@ impl Program {
     fn refusals(&mut self, e: usize, refusers: &[usize], read: &HashMap<(usize, usize), Vec<u32>>) {
         for &n in refusers {
             let mut waited = 0;
+            let mut bytes = 0;
             let backend = &self.engines[e].backend;
             let copy = &self.states[n].copies[&e];
             let mut words = |k: usize| {
                 read.get(&(n, k)).cloned().unwrap_or_else(|| {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
+                    bytes += 4 * words;
                     backend.download(buf, *words)
                 })
             };
             self.inside = Some(n);
             let refused = self.dynamic[n].refused(&mut words);
             self.waits += waited;
+            self.downloaded += bytes;
             if let Some(reason) = refused {
                 refuse(reason);
             }
@@ -235,12 +239,14 @@ impl Program {
             self.states[n].stale = true;
             self.states[n].changes += 1;
             let mut waited = 0;
+            let mut bytes = 0;
             let backend = &self.engines[e].backend;
             let copy = &self.states[n].copies[&e];
             let mut words = |k: usize| {
                 read.remove(&(n, k)).unwrap_or_else(|| {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
+                    bytes += 4 * words;
                     backend.download(buf, *words)
                 })
             };
@@ -248,6 +254,7 @@ impl Program {
             let more = self.dynamic[n].grow(&mut words);
             self.inside = None;
             self.waits += waited;
+            self.downloaded += bytes;
             if let Some(more) = more {
                 let buffers = self.upload_all(e, &more);
                 self.states[n].copies.get_mut(&e).expect("made current").buffers = buffers;
@@ -387,7 +394,7 @@ impl Program {
             }
             Bind::Emit(slot) => {
                 let words = self.plan.ports[slot].stored.expect("checked").words;
-                let room = (*self.emit_room.entry(slot).or_insert(64)).max(1);
+                let room = (*self.emit_room.entry((slot, self.round)).or_insert(64)).max(1);
                 let buf = self.engines[e].backend.alloc(room * words);
                 outs.emitted.push((slot, buf.clone(), room));
                 Some(buf)

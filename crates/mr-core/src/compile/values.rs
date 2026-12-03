@@ -64,6 +64,7 @@ impl Program {
     /// The first `words` words of `buf` on engine `e` (a wait for its device).
     pub(super) fn download(&mut self, e: usize, buf: &Buf, words: usize) -> Vec<u32> {
         self.waits += 1;
+        self.downloaded += 4 * words;
         self.engines[e].backend.download(buf, words)
     }
 
@@ -123,6 +124,7 @@ impl Program {
             .expect("a value was not produced");
         let mut words = std::mem::take(&mut self.scratch[slot]);
         self.waits += 1;
+        self.downloaded += 4 * count * stored.words;
         self.engines[e].backend.read(
             &[(&buf, count * stored.words)],
             std::slice::from_mut(&mut words),
@@ -197,6 +199,7 @@ impl Program {
             let from = self.states[m].copies[&o].buffers.clone();
             let mut words: Vec<Vec<u32>> = from.iter().map(|_| vec![]).collect();
             self.waits += 1;
+            self.downloaded += from.iter().map(|(_, w)| 4 * w).sum::<usize>();
             let refs: Vec<(&Buf, usize)> = from.iter().map(|(b, w)| (b, *w)).collect();
             self.engines[o].backend.read(&refs, &mut words);
             self.send_state(e, m, words, version);

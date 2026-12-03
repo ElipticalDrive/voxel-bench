@@ -132,4 +132,15 @@ impl Program {
     pub fn uploaded(&self) -> usize {
         self.uploaded
     }
+
+    /// How many bytes the last frame read back from devices to the host (values, counts,
+    /// checks and states).
+    pub fn downloaded(&self) -> usize {
+        self.downloaded
+    }
+
+    /// How many rounds the last frame ran, over every block of iterated edges.
+    pub fn rounds(&self) -> usize {
+        self.rounds_run
+    }
 }

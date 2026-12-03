@@ -178,7 +178,7 @@ impl Program {
             self.scratch[s] = std::mem::take(&mut old.scratch[o]);
         }
         let slot = |o: &usize| slot_back.get(o).copied();
-        self.emit_room = old.emit_room.iter().filter_map(|(o, &r)| Some((slot(o)?, r))).collect();
+        self.emit_room = old.emit_room.iter().filter_map(|((o, k), &r)| Some(((slot(o)?, *k), r))).collect();
         self.empty_now = old.empty_now.iter().filter_map(slot).collect();
         // Open functions holding other parts than before: called late, the empty value.
         let outputs = map.anew.iter().flat_map(|&n| &self.plan.nodes[n].slots);

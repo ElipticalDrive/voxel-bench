@@ -100,7 +100,7 @@ use std::sync::Arc;
 
 use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Out,
+    Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Join, Out,
     Plan, Port, Reach, Read, Tie, Use, Write, chosen,
 };
 
@@ -372,6 +372,18 @@ impl Backend for Wgsl {
         self.0.copy(buffer(buf), buffer(&to), words);
         held(&to).set_words(words);
         to
+    }
+    fn joins(&self) -> bool {
+        true
+    }
+    fn join(&self, join: Join<'_>, words: usize) {
+        match join {
+            Join::Append { from, into, at, count } => self.0.copy_at(buffer(from), buffer(into), at * words, count * words),
+            Join::Unique { from, into, count } => self.0.join(buffer(from), buffer(into), None, count, words),
+            Join::Nearest { from, keys, into, best, count } => {
+                self.0.join(buffer(from), buffer(into), Some([buffer(keys), buffer(best)]), count, words)
+            }
+        }
     }
     fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
         let bufs: Vec<(&Held, usize)> = bufs.iter().map(|(b, w)| (held(b), *w)).collect();

@@ -284,8 +284,16 @@ pub(super) fn host_reads(
     rounds: &[Rounds],
 ) -> HashSet<usize> {
     let mut reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
-    // Joined after each round through the stored form.
-    reads.extend(rounds.iter().flat_map(|r| r.collect.iter().map(|c| c.0)));
+    // Joined after each round: through the stored form on the host, unless written on one
+    // engine whose back end joins rounds on its device, where the joined value is read only
+    // after the rounds, if at all.
+    let mut on_device = HashSet::new();
+    for &(slot, _) in rounds.iter().flat_map(|r| &r.collect) {
+        match exec[plan.writer[&slot].0][..] {
+            [e] if !engines[e].facts.native && engines[e].backend.joins() => on_device.insert(slot),
+            _ => reads.insert(slot),
+        };
+    }
     for &(n, f) in schedule.iter().chain(native_open.keys()) {
         if exec[n].len() > 1 || exec[n].iter().any(|&e| engines[e].facts.native) {
             let decl = &plan.nodes[n].decl.functions[f];
@@ -301,5 +309,6 @@ pub(super) fn host_reads(
             reads.extend(decl.extents().filter_map(|e| plan.nodes[n].bound[e.input]));
         }
     }
+    reads.retain(|s| !on_device.contains(s));
     reads
 }

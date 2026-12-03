@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Library, backend::{Buf, Plan}, model::{Combine, Out, Write}};
+use crate::{Library, backend::{Buf, Join, Plan}, model::{Combine, Out, Write}};
 use super::{Program, failure::{Invalid, invalid}, order::Block};
 
 /// An edge marked `iterated`, while compiling: the input it binds (node, input) and the slot
@@ -30,6 +30,16 @@ pub(super) struct Rounds {
 pub(super) enum Keys {
     Handed(Vec<u32>),
     Held(usize, Buf, usize),
+}
+
+/// A value read after the rounds, joined over them on the device of engine `e`: its buffer, its
+/// number of elements and the room for them, and a nearest-wins scatter's keys.
+struct OnDevice {
+    e: usize,
+    buf: Buf,
+    len: usize,
+    room: usize,
+    best: Option<Buf>,
 }
 
 /// An input an iterated edge feeds: (node, input), its first value's slot and the slot fed.
@@ -140,9 +150,12 @@ impl Program {
     /// iterated edge carries items; each output read after the rounds joins every round's
     /// value (emitted items one after the other, unique scatters each index from the round
     /// writing it, nearest-wins scatters the nearest by their keys, among equally near ones
-    /// the earlier round's), through its stored form; any other holds the last round's.
+    /// the earlier round's), through its stored form; any other holds the last round's. A value
+    /// the host does not read at a round's end is joined on the device that wrote it, where its
+    /// back end joins rounds (`Backend::join`), and stays there.
     pub(super) fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>) {
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
+        let mut on_device: HashMap<usize, OnDevice> = HashMap::new();
         // Per nearest-wins scatter: the values joined and the key each index holds.
         let mut nearest: HashMap<usize, (Vec<u32>, Vec<u32>)> = HashMap::new();
         for f in self.rounds[k].fed.clone() {
@@ -150,15 +163,21 @@ impl Program {
                 self.copy_slot(source, f.first);
             }
         }
+        self.round = 0;
         loop {
             self.run_span(span.clone());
+            self.rounds_run += 1;
+            self.round += 1;
             for c in 0..self.rounds[k].collect.len() {
                 let (slot, how) = self.rounds[k].collect[c];
+                if self.join_on_device(slot, how, &mut on_device) {
+                    continue;
+                }
                 // Read back at the round's end check where held as words (a host read).
                 let words = self.host_words(slot);
                 let size = self.plan.ports[slot].stored.expect("checked: a stored form").words;
                 if let Out::Scatter(Combine::Nearest, _) = how {
-                    let mut keys = self.take_keys(slot);
+                    let mut keys = self.host_keys(slot);
                     keys.resize(words.len() / size, 0);
                     let (acc, best) = nearest.entry(slot).or_insert_with(|| (vec![0; words.len()], vec![0; keys.len()]));
                     assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
@@ -195,8 +214,14 @@ impl Program {
                 self.plan.nodes[f.input.0].bound[f.input.1] = Some(f.slot);
             }
         }
+        self.round = 0;
         for f in self.rounds[k].fed.clone() {
             self.plan.nodes[f.input.0].bound[f.input.1] = Some(f.first);
+        }
+        for (slot, d) in on_device {
+            // The joined value replaces every form of the last round's.
+            let extent = self.slots[slot].extent;
+            self.slots[slot] = super::Slot { native: None, held: vec![(d.e, d.buf, d.len)], extent };
         }
         joined.extend(nearest.into_iter().map(|(slot, (words, _))| (slot, words)));
         for (slot, words) in joined {
@@ -206,18 +231,87 @@ impl Program {
         }
     }
 
+    /// Joins this round's value of `slot` into `on_device` on the device that holds it, where
+    /// the host does not read it at the round's end and its back end joins rounds; whether it
+    /// did.
+    fn join_on_device(&mut self, slot: usize, how: Out, on_device: &mut HashMap<usize, OnDevice>) -> bool {
+        let s = &self.slots[slot];
+        let Some((e, from, count)) = s.held.first().cloned() else { return false };
+        let backend = self.engines[e].backend.clone();
+        if self.host_reads.contains(&slot) || s.native.is_some() || !backend.joins() {
+            return false;
+        }
+        let words = self.plan.ports[slot].stored.expect("checked: a stored form").words;
+        let keys = match how {
+            Out::Scatter(Combine::Nearest, _) => match self.take_keys(slot) {
+                Keys::Held(_, buf, _) => Some(buf),
+                Keys::Handed(_) => unreachable!("a value held as words has its keys held there"),
+            },
+            _ => None,
+        };
+        let Some(d) = on_device.get_mut(&slot) else {
+            let d = match how {
+                // Room for the items of rounds to come, beside this round's.
+                Out::Emit => {
+                    let buf = backend.alloc(count.max(1) * words);
+                    if count > 0 {
+                        backend.join(Join::Append { from: &from, into: &buf, at: 0, count }, words);
+                    }
+                    OnDevice { e, buf, len: count, room: count.max(1), best: None }
+                }
+                // The first round's grid is the join so far.
+                _ => OnDevice { e, buf: from, len: count, room: count, best: keys },
+            };
+            on_device.insert(slot, d);
+            return true;
+        };
+        assert_eq!(d.e, e, "a value joined over rounds moved between engines");
+        match how {
+            Out::Emit if count == 0 => {}
+            Out::Emit => {
+                if d.len + count > d.room {
+                    d.room = (d.len + count).max(2 * d.room);
+                    let buf = backend.alloc(d.room * words);
+                    backend.join(Join::Append { from: &d.buf, into: &buf, at: 0, count: d.len }, words);
+                    d.buf = buf;
+                }
+                backend.join(Join::Append { from: &from, into: &d.buf, at: d.len, count }, words);
+                d.len += count;
+            }
+            Out::Scatter(combine, _) => {
+                assert_eq!(d.len, count, "a scatter's grid changed size between rounds");
+                let join = match (combine, &keys, &d.best) {
+                    (Combine::Nearest, Some(keys), Some(best)) => {
+                        Join::Nearest { from: &from, keys, into: &d.buf, best, count }
+                    }
+                    _ => Join::Unique { from: &from, into: &d.buf, count },
+                };
+                backend.join(join, words);
+            }
+            Out::One | Out::Callable => unreachable!("not joined"),
+        }
+        true
+    }
+
     /// Whether the rounds ask for the keys of the nearest-wins scatter into `slot`.
     pub(super) fn keyed(&self, slot: usize) -> bool {
         self.rounds.iter().any(|r| r.collect.iter().any(|&(s, how)| s == slot && matches!(how, Out::Scatter(Combine::Nearest, _))))
     }
 
-    /// The keys the last run of `slot`'s writer handed, one per index of its grid.
-    fn take_keys(&mut self, slot: usize) -> Vec<u32> {
+    /// The keys the last run of `slot`'s writer handed or holds, one per index of its grid.
+    fn take_keys(&mut self, slot: usize) -> Keys {
         let (n, f) = self.plan.writer[&slot];
         match self.keys.remove(&slot) {
-            Some(Keys::Handed(keys)) => keys,
-            Some(Keys::Held(e, buf, words)) => self.download(e, &buf, words),
+            Some(keys) => keys,
             None => panic!("{} handed no keys of its nearest-wins scatter, which rounds join", self.plan.name(n, f)),
+        }
+    }
+
+    /// The keys the last run of `slot`'s writer handed, as words on the host.
+    fn host_keys(&mut self, slot: usize) -> Vec<u32> {
+        match self.take_keys(slot) {
+            Keys::Handed(keys) => keys,
+            Keys::Held(e, buf, words) => self.download(e, &buf, words),
         }
     }
 

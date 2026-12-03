@@ -271,6 +271,47 @@ pub fn nearest_key(distance: f32) -> u32 {
     u32::MAX - distance.max(0.0).to_bits()
 }
 
+/// A round's value joined into the value of the rounds before it ([`Backend::join`]), as an
+/// output read after the rounds joins by its write's combine.
+pub enum Join<'a> {
+    /// Emitted items: the first `count` elements of `from` written after the first `at`
+    /// elements of `into`.
+    Append {
+        /// The round's items.
+        from: &'a Buf,
+        /// The items of the rounds before.
+        into: &'a Buf,
+        /// How many items `into` holds.
+        at: usize,
+        /// How many items the round emitted.
+        count: usize,
+    },
+    /// A unique scatter: each of the first `count` elements of `into` all of whose words are
+    /// zero (written by no round before) takes `from`'s.
+    Unique {
+        /// The round's grid.
+        from: &'a Buf,
+        /// The grid joined so far.
+        into: &'a Buf,
+        /// The grid's number of indices.
+        count: usize,
+    },
+    /// A nearest-wins scatter: each of the first `count` elements of `into` whose key in `best`
+    /// is below its key in `keys` takes `from`'s element and key.
+    Nearest {
+        /// The round's grid.
+        from: &'a Buf,
+        /// The round's keys, one word per index, higher nearer ([`nearest_key`]).
+        keys: &'a Buf,
+        /// The grid joined so far.
+        into: &'a Buf,
+        /// The keys of the grid joined so far.
+        best: &'a Buf,
+        /// The grid's number of indices.
+        count: usize,
+    },
+}
+
 /// A back end: one API opened on one device. Methods on words are used only for an API that
 /// is not native, [`Backend::call`] only for one that is.
 pub trait Backend: Send + Sync {
@@ -378,6 +419,17 @@ pub trait Backend: Send + Sync {
     fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
         let _ = (bufs, into);
         unreachable!("only a back end of an API that is not native holds words")
+    }
+    /// Whether it joins a value's rounds on its device ([`Backend::join`]); otherwise they are
+    /// joined through the host, as by default.
+    fn joins(&self) -> bool {
+        false
+    }
+    /// Joins a round's value into the value of the rounds before it, on the device, after the
+    /// work writing either, before the work after; each element `words` words.
+    fn join(&self, join: Join<'_>, words: usize) {
+        let _ = (join, words);
+        unreachable!("only a back end that joins rounds joins them")
     }
     /// The first `words` words of `buf`, as [`Backend::read`] gives them, in new memory.
     fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {

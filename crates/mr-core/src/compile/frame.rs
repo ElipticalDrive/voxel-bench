@@ -131,6 +131,8 @@ impl Program {
         }
         self.waits = 0;
         self.uploaded = 0;
+        self.downloaded = 0;
+        self.rounds_run = 0;
         self.carry_late();
         self.carry_open();
         self.carry_arrived();

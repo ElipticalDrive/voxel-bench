@@ -269,14 +269,20 @@ pub struct Program {
     source: Option<(Graph, Options)>,
     built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
     states: Vec<NodeState>,
-    /// Per slot written by emission in an API that cannot allocate while it runs, the room its
-    /// buffer is given (in items): what the last call emitted, grown by readback when a call
-    /// emits more.
-    emit_room: HashMap<usize, usize>,
+    /// Per slot written by emission in an API that cannot allocate while it runs, and round of
+    /// its block (0 outside rounds), the room its buffer is given (in items): what the last
+    /// call in that round emitted, grown by readback when a call emits more.
+    emit_room: HashMap<(usize, usize), usize>,
+    /// The round of the block running in rounds now (from 0; 0 outside rounds).
+    round: usize,
     /// How many times this frame waited for a device.
     waits: usize,
     /// How many bytes this frame wrote from the host to devices.
     uploaded: usize,
+    /// How many bytes this frame read back from devices to the host.
+    downloaded: usize,
+    /// How many rounds this frame ran, over every block run in rounds.
+    rounds_run: usize,
     /// Per crossing and engine, the buffer last written from the host and the words sent into
     /// it, kept across frames: the next crossing writes only the words differing from them.
     crossed: HashMap<(Crossing, usize), (Buf, Vec<u32>)>,

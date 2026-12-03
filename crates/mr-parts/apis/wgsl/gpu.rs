@@ -11,6 +11,8 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// Turns a count on the device into the system words and workgroups of an items run.
     counts: OnceLock<Pipeline>,
+    /// The joins of rounds by a shader ([`JOINS`]): unique, nearest wins.
+    joins: OnceLock<[Pipeline; 2]>,
     /// The colour target of draws, which write none of it: the frame size it has.
     target: Mutex<Option<([u32; 2], wgpu::TextureView)>>,
     /// Whether the device answers ray queries in hardware (acceleration structures).
@@ -28,6 +30,42 @@ pub enum Binding {
     /// lowest and highest corner), one primitive per box, built before every run.
     Boxes,
 }
+
+/// The joins of rounds ([`Gpu::join`]): binding 0 the round's grid, 1 the grid joined so far,
+/// 2 the number of elements, the words of each and the calls per row of workgroups.
+const JOINS: &str = "
+@group(0) @binding(0) var<storage, read> fresh: array<u32>;
+@group(0) @binding(1) var<storage, read_write> joined: array<u32>;
+@group(0) @binding(2) var<storage, read> sys: array<u32>;
+fn take(i: u32) {
+    for (var k = 0u; k < sys[1]; k++) { joined[i * sys[1] + k] = fresh[i * sys[1] + k]; }
+}
+";
+
+/// Each element no round before wrote (all zeros) takes the round's.
+const UNIQUE: &str = "
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+    let i = g.x + g.y * sys[2];
+    if i >= sys[0] { return; }
+    for (var k = 0u; k < sys[1]; k++) { if joined[i * sys[1] + k] != 0u { return; } }
+    take(i);
+}
+";
+
+/// Each element whose key (binding 4) is below the round's (binding 3) takes the round's
+/// element and key.
+const NEAREST: &str = "
+@group(0) @binding(3) var<storage, read> keys: array<u32>;
+@group(0) @binding(4) var<storage, read_write> best: array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+    let i = g.x + g.y * sys[2];
+    if i >= sys[0] || keys[i] <= best[i] { return; }
+    best[i] = keys[i];
+    take(i);
+}
+";
 
 /// The run of an items function over a count the device holds (first word of binding 0, at
 /// most binding 3's first word): its system words (binding 1: the number of items, calls per
@@ -117,7 +155,7 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu { device, queue, counts: OnceLock::new(), target: Mutex::new(None), ray_query, name })
+        Ok(Gpu { device, queue, counts: OnceLock::new(), joins: OnceLock::new(), target: Mutex::new(None), ray_query, name })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
@@ -170,6 +208,39 @@ impl Gpu {
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(from, 4 * from_word, to, 4 * to_word, 4);
         self.queue.submit([enc.finish()]);
+    }
+
+    /// Copies `words` words of `from` into `to` from word `at` on (after the work writing it).
+    pub fn copy_at(&self, from: &wgpu::Buffer, to: &wgpu::Buffer, at: usize, words: usize) {
+        if words > 0 {
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            enc.copy_buffer_to_buffer(from, 0, to, 4 * at as u64, 4 * words as u64);
+            self.queue.submit([enc.finish()]);
+        }
+    }
+
+    /// Joins a round's grid `from` into `into` (`count` elements of `words` words): where
+    /// `keys` is `None`, each element of `into` that is all zeros takes `from`'s; else (the
+    /// keys of `from` and those `into` holds) each whose key is below `from`'s takes `from`'s
+    /// element and key.
+    pub fn join(&self, from: &wgpu::Buffer, into: &wgpu::Buffer, keys: Option<[&wgpu::Buffer; 2]>, count: usize, words: usize) {
+        use Binding::{Read, Write};
+        let [unique, nearest] = self.joins.get_or_init(|| {
+            [
+                self.pipeline(&format!("{JOINS}{UNIQUE}"), &[Read, Write, Read]).expect("the unique join builds"),
+                self.pipeline(&format!("{JOINS}{NEAREST}"), &[Read, Write, Read, Read, Write]).expect("the nearest join builds"),
+            ]
+        });
+        let gx = count.div_ceil(64).clamp(1, 65535) as u32;
+        let gy = count.div_ceil(64 * gx as usize) as u32;
+        if gy == 0 {
+            return;
+        }
+        let sys = self.upload(&[count as u32, words as u32, gx * 64]);
+        match keys {
+            None => self.dispatch(unique, &[from, into, &sys], &[], Groups::Fixed([gx, gy])),
+            Some([keys, best]) => self.dispatch(nearest, &[from, into, &sys, keys, best], &[], Groups::Fixed([gx, gy])),
+        }
     }
 
     /// Replaces each `into[i]` by the first words of `bufs[i]` (keeping its memory), waiting

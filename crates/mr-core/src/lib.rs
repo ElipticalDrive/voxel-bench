@@ -26,7 +26,7 @@ pub mod wire;
 pub mod worker;
 
 pub use backend::{
-    ApiDecl, ApiFacts, Backend, Tie, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
+    ApiDecl, ApiFacts, Backend, Join, Tie, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
     kept_limit, nearest_key, remove_kept, trim_kept,
 };
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Options, Program, REPLACES, SwapCheck, refuse};
