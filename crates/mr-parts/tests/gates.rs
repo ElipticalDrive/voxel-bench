@@ -40,7 +40,7 @@
 //! ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mr_parts::{Fed, image::Image};
@@ -48,7 +48,7 @@ use mr_core::graph::GateSpec;
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, Io, Library, MakeComponent, Options, Out, Port, Program, Read,
-    Write, gate,
+    Write,
 };
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -56,18 +56,6 @@ const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 3;
 /// The world's values the asynchronous edge is seen to show.
 const VALUES: usize = 4;
-
-/// What this lock guards is process-wide: the gates' counters of bytes taken in, passed on
-/// and pieces dropped (`gate::taken`, `gate::relayed`, `gate::dropped`, statics of the core's
-/// gate module that every relay of the process adds to) and wall-clock timings, which a test
-/// running beside another would disturb. Every test running a gate holds it: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
@@ -143,7 +131,6 @@ fn unsendable(e: &[mr_core::Invalid]) -> bool {
 fn every_edge_gated_without_latency_gives_the_plain_frames() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let lib = mr_parts::library();
     for name in ["spine.graph", "spine-all-gpu.graph", "faces.graph"] {
         let g = graph(name);
@@ -204,16 +191,15 @@ fn timed(p: &mut Fed) -> (Vec<Vec<Image>>, Vec<(Duration, u64)>) {
     let mut out = vec![];
     let mut times = vec![];
     for _ in 0..FRAMES {
-        let (start, bytes) = (Instant::now(), gate::relayed());
+        let (start, bytes) = (Instant::now(), p.traffic().relayed());
         out.push(shot(p));
-        times.push((start.elapsed(), gate::relayed() - bytes));
+        times.push((start.elapsed(), p.traffic().relayed() - bytes));
     }
     (out, times)
 }
 
 #[test]
 fn latency_is_added_to_every_frame_and_gates_add_up() {
-    let _serial = serial();
     let lib = mr_parts::library();
     let (g, k, want) = spine();
     let edge = shown(&g.edges[k]);
@@ -235,7 +221,6 @@ fn latency_is_added_to_every_frame_and_gates_add_up() {
 
 #[test]
 fn bandwidth_paces_the_bytes() {
-    let _serial = serial();
     let lib = mr_parts::library();
     let (g, k, want) = spine();
     let edge = shown(&g.edges[k]);
@@ -263,7 +248,6 @@ fn arrived(p: &Program, e: &mr_core::graph::EdgeSpec) -> u64 {
 
 #[test]
 fn a_gated_asynchronous_edge_never_holds_the_frame() {
-    let _serial = serial();
     let lib = mr_parts::library();
     let g = graph("spine-async.graph");
     let k = g.edges.iter().position(|e| e.asynchronous).expect("an asynchronous edge");
@@ -324,7 +308,6 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
 
 #[test]
 fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
-    let _serial = serial();
     let lib = mr_parts::library();
     let g = graph("spine.graph");
     let forcing = Options {
@@ -409,7 +392,6 @@ fn stored_frames(p: &mut Fed) -> Vec<Vec<(String, Vec<u32>)>> {
 fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let mut lib = mr_parts::library();
     let g = graph("discover.graph");
     let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
@@ -601,14 +583,22 @@ fn crossed(p: &mut Fed) -> Vec<(Vec<u32>, Vec<u32>, Duration)> {
         .collect()
 }
 
-fn run_through(gates: Vec<GateSpec>) -> Vec<(Vec<u32>, Vec<u32>, Duration)> {
+/// Per frame, what [`crossed`] gives.
+type Crossed = Vec<(Vec<u32>, Vec<u32>, Duration)>;
+
+fn run_through(gates: Vec<GateSpec>) -> Crossed {
+    run_dropping(gates).0
+}
+
+/// [`run_through`], and how many pieces its gates dropped.
+fn run_dropping(gates: Vec<GateSpec>) -> (Crossed, u64) {
     let (g, lib) = through_pass(gates);
-    crossed(&mut compile(&g, &lib).unwrap().unwrap())
+    let mut p = compile(&g, &lib).unwrap().unwrap();
+    (crossed(&mut p), p.traffic().dropped())
 }
 
 #[test]
 fn a_lossy_gate_leaves_zeros_where_pieces_were_lost() {
-    let _serial = serial();
     let plain = run_through(vec![]);
     assert!(plain.iter().all(|(w, ..)| w.iter().any(|&x| x != 0)), "plain values hold something");
     let same_as_plain = |got: &[(Vec<u32>, Vec<u32>, Duration)]| {
@@ -617,9 +607,8 @@ fn a_lossy_gate_leaves_zeros_where_pieces_were_lost() {
     // No loss: today's frames.
     assert!(same_as_plain(&run_through(vec![gate(&[("loss", 0.0)])])), "loss 0");
     // All lost: zeros of the value's length, and the frame runs on them.
-    let dropped = gate::dropped();
-    let all = run_through(vec![gate(&[("loss", 1.0)])]);
-    assert!(gate::dropped() > dropped, "nothing dropped");
+    let (all, dropped) = run_dropping(vec![gate(&[("loss", 1.0)])]);
+    assert!(dropped > 0, "nothing dropped");
     for ((w, image, _), (pw, pimage, _)) in all.iter().zip(&plain) {
         assert_eq!(w.len(), pw.len(), "the length travels");
         assert!(w.iter().all(|&x| x == 0), "loss 1: not all zeros");
@@ -647,9 +636,8 @@ fn a_lossy_gate_leaves_zeros_where_pieces_were_lost() {
     // Resending: complete, late.
     let latency = 20.0;
     let base = run_through(vec![gate(&[("latency", latency)])]);
-    let dropped = gate::dropped();
-    let resent = run_through(vec![gate(&[("latency", latency), ("loss", 0.5), ("resend", 1.0)])]);
-    assert!(gate::dropped() > dropped, "resending: nothing dropped");
+    let (resent, dropped) = run_dropping(vec![gate(&[("latency", latency), ("loss", 0.5), ("resend", 1.0)])]);
+    assert!(dropped > 0, "resending: nothing dropped");
     assert!(same_as_plain(&resent), "resending: frames differ");
     for (r, b) in resent.iter().zip(&base) {
         assert!(r.2 >= Duration::from_secs_f64(3.0 * latency / 1e3), "resent in {:?}", r.2);
@@ -661,7 +649,6 @@ fn a_lossy_gate_leaves_zeros_where_pieces_were_lost() {
 
 #[test]
 fn every_edge_at_loss_runs_or_fails_contained() {
-    let _serial = serial();
     let lib = mr_parts::library();
     let lossy = || vec![gate(&[("loss", 0.3), ("seed", 3.0), ("piece", 64.0)])];
     let g = graph("spine.graph");
@@ -725,7 +712,6 @@ fn open(lib: &Library, g: &Graph, e: &End) -> bool {
 fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let lib = mr_parts::library();
     let mut crossed = 0;
     for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh-reference.graph"] {
@@ -745,9 +731,8 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
                 let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
                 assert_eq!(report.gates.len(), 1, "{name}, {edge}: {report}");
                 assert!(matches!(report.how, EdgeHow::Called | EdgeHow::CompiledIn), "{name}, {edge}: {report}");
-                let bytes = gate::relayed();
                 assert!(same(&frames(&mut p), &want), "{name}, {edge} gated at {latency} ms: frames differ");
-                assert!(gate::relayed() > bytes, "{name}, {edge}: the relay passed nothing");
+                assert!(p.traffic().relayed() > 0, "{name}, {edge}: the relay passed nothing");
                 // From the frame before, through the gate: as the late edge ungated, or refused
                 // as it is (a type stating no empty value).
                 let mut late = g.clone();
@@ -803,7 +788,6 @@ fn called_edges(lib: &Library, g: &Graph, k: usize) -> Vec<usize> {
 fn open_functions_crossing_a_gate_call_late_ones_as_ungated() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let lib = mr_parts::library();
     let mut crossed = 0;
     for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh-reference.graph"] {
@@ -930,7 +914,6 @@ fn arrive(p: &mut Program, got: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool) {
 /// again with one.
 #[test]
 fn every_value_set_through_a_gate_arrives_once_in_order() {
-    let _serial = serial();
     let mut p = set_through_a_gate("inf");
     let mut got = vec![];
     (1..=5).for_each(|v| set(&mut p, v));
@@ -954,7 +937,6 @@ fn every_value_set_through_a_gate_arrives_once_in_order() {
 /// side of the gate.
 #[test]
 fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
-    let _serial = serial();
     let mut p = set_through_a_gate("2");
     let mut got = vec![];
     (1..=10).for_each(|v| set(&mut p, v));
@@ -1153,7 +1135,6 @@ fn at_f(p: &mut Program) -> Vec<u32> {
 /// it). The latency only holds the value: no deadline is raced (30 s bound a hang).
 #[test]
 fn the_source_of_a_gated_asynchronous_edge_never_waits_for_the_gate() {
-    let _serial = serial();
     let counts = Counts::default();
     for (kind, framed, text) in SOURCES {
         let mut p = gated_source(&counts, text, "1", 2000);
@@ -1174,7 +1155,6 @@ fn the_source_of_a_gated_asynchronous_edge_never_waits_for_the_gate() {
 /// nothing replaced (a producer waits for room; the frame with `inf`), every value arrives.
 #[test]
 fn every_value_through_a_gated_asynchronous_edge_arrives_once_in_order() {
-    let _serial = serial();
     let counts = Counts::default();
     for (kind, framed, text) in SOURCES {
         for waiting in ["1", "2", "inf"] {
@@ -1209,7 +1189,6 @@ fn every_value_through_a_gated_asynchronous_edge_arrives_once_in_order() {
 /// node's and the other kinds of source).
 #[test]
 fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
-    let _serial = serial();
     let counts = Counts::default();
     let mut p = set_through_a_gate("2");
     (1..=10).for_each(|v| set(&mut p, v));
@@ -1239,7 +1218,6 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
 /// asynchronous, read by another producer; `m`'s edge to the frame's `f`).
 #[test]
 fn an_observation_in_a_producer_is_no_arrival() {
-    let _serial = serial();
     let counts = Counts::default();
     let mut lib = mr_parts::library();
     lib.components.extend([("shown", mr_core::component_maker(shown_node)), ("count", { let counts = counts.clone(); mr_core::component_maker(move || count_node(counts.clone())) })]);
@@ -1266,17 +1244,16 @@ fn an_observation_in_a_producer_is_no_arrival() {
 
 /// Dropping a program while a value crosses a gate ends at once, whatever its latency: the
 /// relay's waits wake and end, the crossing under way is owed to no one, and the producer
-/// running it ends. Decided by events: the value entered the relay ([`gate::taken`]), then
+/// running it ends. Decided by events: the value entered the relay (`Traffic::taken`), then
 /// the drop returns, while the latency (49 days) would hold it past any run (30 s bound the
 /// drop failing, not a hang).
 #[test]
 fn a_drop_never_waits_for_what_a_gate_holds() {
-    let _serial = serial();
     let counts = Counts::default();
     for (kind, _, text) in SOURCES {
         let mut p = gated_source(&counts, text, "1", u32::MAX);
-        let (before, start) = (gate::taken(), Instant::now());
-        while gate::taken() == before {
+        let (traffic, start) = (p.traffic(), Instant::now());
+        while traffic.taken() == 0 {
             assert!(start.elapsed() < Duration::from_secs(30), "{kind}: no value entered the gate");
             assert!(at_f(&mut p).is_empty(), "{kind}: a value crossed");
         }

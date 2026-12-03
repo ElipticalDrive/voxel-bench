@@ -24,7 +24,8 @@
 //!
 //! A once function stating it reads an input at its own index has no index to read at: refused
 //! as a mismatch of facts, alike on the CPU and the GPU.
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
 use mr_parts::planted;
@@ -78,7 +79,7 @@ fn decl(name: &'static str, domain: Domain, reads: Vec<Read>, writes: Vec<Write>
     FnDecl { name, domain, reads, writes, pure: true, apis: vec![apis().0, apis().1] }
 }
 
-fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {
+fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, wgsl: &'static str) -> Component {
     Component {
         doc: "A planted shape.",
         inputs,
@@ -307,7 +308,7 @@ fn paint() -> Component {
 }
 
 /// A planted component in the native API only, with scalar code `code`.
-fn native(inputs: Vec<Port>, outputs: Vec<Port>, mut functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, code: &'static str) -> Component {
+fn native(inputs: Vec<Port>, outputs: Vec<Port>, mut functions: Vec<FnDecl>, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, code: &'static str) -> Component {
     for f in &mut functions {
         f.apis = vec![apis().0];
     }
@@ -355,10 +356,12 @@ fn split_with(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
     )
 }
 
-/// Refuses one of the values `v` it reads at its own index (`planted::Picky`).
-fn picky() -> Component {
+/// Refuses one of the values `v` it reads at its own index (`planted::Picky`), its nodes'
+/// calls counted in `calls`.
+fn picky(calls: Arc<AtomicUsize>) -> Component {
     let f = decl("picky", Domain::Grid(frame_of(1)), vec![at(0, Access::AtOwn)], vec![out(0, Out::One)]);
-    native(vec![frame("v"), list("size")], vec![frame("out")], vec![f], |_| Box::new(planted::Picky), planted::PICKY)
+    let new = move |_: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(planted::Picky(calls.clone())) };
+    native(vec![frame("v"), list("size")], vec![frame("out")], vec![f], new, planted::PICKY)
 }
 
 fn split() -> Component {
@@ -623,7 +626,7 @@ fn library() -> mr_core::Library {
         ("ramp", mr_core::component_maker(ramp)),
         ("ramp_grid", mr_core::component_maker(ramp_grid)),
         ("split", mr_core::component_maker(split)),
-        ("picky", mr_core::component_maker(picky)),
+        ("picky", mr_core::component_maker(|| picky(Arc::default()))),
         ("skewed", mr_core::component_maker(skewed)),
         ("tally", mr_core::component_maker(tally)),
         ("spread", mr_core::component_maker(spread)),
@@ -801,8 +804,11 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
 /// every later frame.
 #[test]
 fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
-    use std::sync::atomic::Ordering;
-    let lib = library();
+    let calls = Arc::<AtomicUsize>::default();
+    let mut lib = library();
+    let counted = calls.clone();
+    lib.components.retain(|(n, _)| *n != "picky");
+    lib.components.push(("picky", mr_core::component_maker(move || picky(counted.clone()))));
     let text = |mark: &str| {
         let text = format!(
             "node s = seed\nnode r = ramp\nnode k = picky\nedge r.v -> k.v {mark}\n\
@@ -816,10 +822,10 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
         let mut p = Program::compile_with(&text(mark), &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
         let built: Vec<&str> = p.builds().iter().map(|b| b.function.as_str()).collect();
         assert_eq!(built, if mark == "fuse" { vec!["k.picky"] } else { vec![] }, "{mark}");
-        let calls = planted::PICKY_CALLS.load(Ordering::SeqCst);
+        let before = calls.load(Ordering::SeqCst);
         let failure = p.frame_stored().map(|_| ()).expect_err("the refused value gave a frame");
         // Fused, the node's own object never ran: the refusal came from the build.
-        let ran = planted::PICKY_CALLS.load(Ordering::SeqCst) > calls;
+        let ran = calls.load(Ordering::SeqCst) > before;
         assert_eq!(ran, mark == "apart", "{mark}: the node's own object ran: {ran}");
         assert_eq!(failure.reason, format!("refused: {} is not taken", planted::PICKY_REFUSES), "{mark}");
         let again = p.frame_stored().map(|_| ()).expect_err("a later frame of a failed program");

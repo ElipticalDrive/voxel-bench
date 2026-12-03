@@ -70,7 +70,6 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, Weak,
-        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread::JoinHandle,
@@ -141,14 +140,20 @@ pub(crate) struct Remade {
 /// A change and where its answer goes.
 type Asked = (Change, mpsc::Sender<Result<(), String>>);
 
-/// Changes asked of producers in this process while a run of theirs was under way.
-static ASKED_IN_RUNS: AtomicU64 = AtomicU64::new(0);
+/// The producers of a program ([`Program::asked_in_runs`]).
+pub struct AskedInRuns(Vec<Arc<Shared>>);
 
-/// How many changes (a knob, an input, a compiling anew) were asked of producers in this
-/// process so far while a run of theirs was under way: each counted once it waits for that
-/// run to end.
-pub fn asked_in_runs() -> u64 {
-    ASKED_IN_RUNS.load(Ordering::SeqCst)
+impl AskedInRuns {
+    /// How many changes (a knob, an input, a compiling anew) were asked of them so far while a
+    /// run of theirs was under way: each counted once it waits for that run to end.
+    pub fn count(&self) -> u64 {
+        self.0.iter().map(|s| s.lock().asked_in_runs).sum()
+    }
+}
+
+/// [`AskedInRuns`] of `producers`.
+pub(crate) fn asked_in_runs(producers: &[Producer]) -> AskedInRuns {
+    AskedInRuns(producers.iter().map(|p| p.shared.clone()).collect())
 }
 
 /// A part reading an asynchronous edge: the frame, or the producer of that index.
@@ -171,13 +176,15 @@ struct Line {
     asleep: bool,
     /// A run of the producer is under way.
     running: bool,
+    /// Changes asked of the producer while a run of its was under way.
+    asked_in_runs: u64,
 }
 
 impl Line {
     /// A change was just asked of the producer: counted where it waits for a run to end.
-    fn asked(&self) {
+    fn asked(&mut self) {
         if self.running {
-            ASKED_IN_RUNS.fetch_add(1, Ordering::SeqCst);
+            self.asked_in_runs += 1;
         }
     }
 }

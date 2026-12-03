@@ -17,7 +17,7 @@
 //! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
 //! producer, nothing changes anywhere.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use mr_core::{
     Access, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, Feature,
@@ -39,18 +39,15 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-/// What this lock guards is process-wide: the counters of the parts computed
-/// (`planted::parts::TWICE`, `A`, `B`: statics of the library crate that every planted node of
-/// the process adds to). A test running planted nodes holds it: one at a time.
-fn serial() -> MutexGuard<'static, ()> {
-    static SERIAL: Mutex<()> = Mutex::new(());
-    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
-}
+/// The parts computed by the nodes of one library ([`Seen::counts`]).
+type Counts = Arc<p::Counts>;
 
 /// What a library's back ends record and its planted nodes are told to do: one per library,
 /// so tests run side by side.
 #[derive(Default)]
 struct Seen {
+    /// The parts its planted nodes computed.
+    counts: Counts,
     /// The sources its back ends built since the last [`Seen::recorded`].
     sources: Mutex<Vec<String>>,
     /// How a call of the node object named crashes next: 0 none, else 10 times the node's
@@ -282,8 +279,9 @@ $end
 }
 ";
 
-fn give() -> Component {
-    component(vec![list("size")], vec![one("out")], over_frame("give", None, Out::One), p::new_give, p::GIVE, GIVE)
+fn give(c: Counts) -> Component {
+    let new = move |k: &mr_core::Knobs| p::new_give(k, &c);
+    component(vec![list("size")], vec![one("out")], over_frame("give", None, Out::One), new, p::GIVE, GIVE)
 }
 
 const PASS: &str = "
@@ -424,6 +422,7 @@ fn hand() -> Component {
 /// A count of its runs as state; its open functions over it (output `look`), and on `out` the
 /// count itself: the part of both on demand.
 struct Counting {
+    counts: Counts,
     count: u32,
     out: bool,
     look: bool,
@@ -434,7 +433,7 @@ impl DynNode for Counting {
         match (f, self.look) {
             (0, _) => {
                 self.count += 1;
-                put_elements(io, 0, self.out, &[One { v: self.count, twice: () }], counted);
+                put_elements(io, 0, self.out, &[One { v: self.count, twice: () }], |x| counted(&self.counts, x));
             }
             (_, true) => io.put(1, std::sync::Arc::new(Shifted(Some(self.count))) as p::Looks<W>),
             (_, false) => io.put(1, std::sync::Arc::new(Shifted(Some(self.count))) as p::Looks<()>),
@@ -479,7 +478,7 @@ $end
 }
 ";
 
-fn counting() -> Component {
+fn counting(c: Counts) -> Component {
     let count = FnDecl {
         name: "count",
         domain: Domain::Once,
@@ -488,8 +487,8 @@ fn counting() -> Component {
         pure: false,
         apis: vec![apis().0, apis().1],
     };
-    let mut c = component(vec![], vec![one("out"), look("look")], count, |k| {
-        Box::new(Counting { count: 0, out: k.output_holds(0, "twice"), look: k.output_holds(1, "twice") })
+    let mut c = component(vec![], vec![one("out"), look("look")], count, move |k| {
+        Box::new(Counting { counts: c.clone(), count: 0, out: k.output_holds(0, "twice"), look: k.output_holds(1, "twice") })
     }, "", COUNTING);
     c.functions.push(FnDecl {
         name: "looks",
@@ -555,13 +554,13 @@ fn relay<const N: u32>(seen: Arc<Seen>) -> Component {
 }
 
 /// How often the node `kept` gave its value, and its output with the part or without: kept
-/// in its state, copied as words where `WORDS`.
-struct Kept<const WORDS: bool>(u32, bool);
+/// in its state, copied as words where `WORDS`; the parts it computed.
+struct Kept<const WORDS: bool>(u32, bool, Counts);
 
 impl<const WORDS: bool> DynNode for Kept<WORDS> {
     fn call(&mut self, _: usize, io: &mut Io) {
         self.0 += 1;
-        put_elements(io, 0, self.1, &[One { v: self.0, twice: () }], counted);
+        put_elements(io, 0, self.1, &[One { v: self.0, twice: () }], |x| counted(&self.2, x));
     }
     fn words(&self) -> Vec<Vec<u32>> {
         vec![vec![self.0]]
@@ -575,7 +574,7 @@ impl<const WORDS: bool> DynNode for Kept<WORDS> {
 }
 
 /// A source counting its frames, the part on demand.
-fn kept<const WORDS: bool>() -> Component {
+fn kept<const WORDS: bool>(c: Counts) -> Component {
     let f = FnDecl {
         name: "count",
         domain: Domain::Once,
@@ -584,7 +583,7 @@ fn kept<const WORDS: bool>() -> Component {
         pure: true,
         apis: vec![apis().0],
     };
-    component(vec![], vec![one("out")], f, |k| Box::new(Kept::<WORDS>(0, k.output_holds(0, "twice"))), "", "")
+    component(vec![], vec![one("out")], f, move |k| Box::new(Kept::<WORDS>(0, k.output_holds(0, "twice"), c.clone())), "", "")
 }
 
 const GIVE_TWO: &str = "
@@ -606,8 +605,9 @@ $end
 }
 ";
 
-fn give_two() -> Component {
-    component(vec![list("size")], vec![two("out")], over_frame("give_two", None, Out::One), p::new_give_two, p::GIVE_TWO, GIVE_TWO)
+fn give_two(c: Counts) -> Component {
+    let new = move |k: &mr_core::Knobs| p::new_give_two(k, &c);
+    component(vec![list("size")], vec![two("out")], over_frame("give_two", None, Out::One), new, p::GIVE_TWO, GIVE_TWO)
 }
 
 const READ_A: &str = "
@@ -642,7 +642,7 @@ $end
 }
 ";
 
-fn looks() -> Component {
+fn looks(c: Counts) -> Component {
     let f = FnDecl {
         name: "looks",
         domain: Domain::Open,
@@ -651,7 +651,7 @@ fn looks() -> Component {
         pure: true,
         apis: vec![apis().0, apis().1],
     };
-    component(vec![], vec![look("out")], f, p::new_looks, "", LOOKS)
+    component(vec![], vec![look("out")], f, move |k| p::new_looks(k, &c), "", LOOKS)
 }
 
 const SAMPLE_PLAIN: &str = "
@@ -700,8 +700,9 @@ fn put_elements<T>(io: &mut Io, o: usize, held: bool, all: &[One<T>], twice: imp
     }
 }
 
-fn counted<T>(x: &One<T>) -> u32 {
-    p::TWICE.fetch_add(1, Ordering::Relaxed);
+/// The part of `x`, counted in `counts`.
+fn counted<T>(counts: &p::Counts, x: &One<T>) -> u32 {
+    counts.twice.fetch_add(1, Ordering::Relaxed);
     2 * x.v + 1
 }
 
@@ -709,16 +710,16 @@ fn carried(x: &One<Option<u32>>) -> u32 {
     x.twice.expect("the input holds what the output carrying it holds")
 }
 
-/// [`ROOTS`], the part on demand.
-struct Roots(bool);
+/// [`ROOTS`], the part on demand, counted.
+struct Roots(bool, Counts);
 
 impl DynNode for Roots {
     fn call(&mut self, _: usize, io: &mut Io) {
-        put_elements(io, 0, self.0, &ROOTS.map(|v| One { v, twice: () }), counted);
+        put_elements(io, 0, self.0, &ROOTS.map(|v| One { v, twice: () }), |x| counted(&self.1, x));
     }
 }
 
-fn roots() -> Component {
+fn roots(c: Counts) -> Component {
     let f = FnDecl {
         name: "roots",
         domain: Domain::Once,
@@ -727,7 +728,7 @@ fn roots() -> Component {
         pure: true,
         apis: vec![apis().0],
     };
-    component(vec![], vec![one("out")], f, |k| Box::new(Roots(k.output_holds(0, "twice"))), "", "")
+    component(vec![], vec![one("out")], f, move |k| Box::new(Roots(k.output_holds(0, "twice"), c.clone())), "", "")
 }
 
 /// A function over the items of input 0.
@@ -744,6 +745,7 @@ fn over_items(name: &'static str, writes: Vec<Write>) -> FnDecl {
 
 /// Over its items v: `next` v / 2 for v >= 2, the part computed; `seen` the item, carried.
 struct Halve {
+    counts: Counts,
     read: bool,
     next: bool,
     seen: bool,
@@ -753,7 +755,7 @@ impl DynNode for Halve {
     fn call(&mut self, _: usize, io: &mut Io) {
         let items = elements(io, 0, self.read);
         let next: Vec<One<()>> = items.iter().filter(|x| x.v >= 2).map(|x| One { v: x.v / 2, twice: () }).collect();
-        put_elements(io, 0, self.next, &next, counted);
+        put_elements(io, 0, self.next, &next, |x| counted(&self.counts, x));
         put_elements(io, 1, self.seen, &items, carried);
     }
 }
@@ -775,10 +777,10 @@ $end
 }
 ";
 
-fn halve() -> Component {
+fn halve(c: Counts) -> Component {
     let emit = |port| Write::Output { port, how: Out::Emit };
-    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> {
-        Box::new(Halve { read: k.input_holds(0, "twice"), next: k.output_holds(0, "twice"), seen: k.output_holds(1, "twice") })
+    let new = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
+        Box::new(Halve { counts: c.clone(), read: k.input_holds(0, "twice"), next: k.output_holds(0, "twice"), seen: k.output_holds(1, "twice") })
     };
     component(vec![one("in")], vec![one("next"), one("seen").carries("in")], over_items("halve", vec![emit(0), emit(1)]), new, "", HALVE)
 }
@@ -849,28 +851,33 @@ fn library(seen: &Arc<Seen>) -> Library {
     let (r1, r2) = (seen.clone(), seen.clone());
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
+    // A component counting the parts its nodes compute in this library's counts.
+    let counting_in = |make: fn(Counts) -> Component| {
+        let c = seen.counts.clone();
+        mr_core::component_maker(move || make(c.clone()))
+    };
     lib.components.extend([
         ("size", mr_core::component_maker(size)),
-        ("give", mr_core::component_maker(give)),
+        ("give", counting_in(give)),
         ("pass", mr_core::component_maker(pass)),
         ("plain", mr_core::component_maker(plain)),
         ("sum", mr_core::component_maker(sum)),
         ("lit", mr_core::component_maker(lit)),
         ("any", mr_core::component_maker(any)),
         ("any_plain", mr_core::component_maker(any_plain)),
-        ("kept", mr_core::component_maker(kept::<true>)),
-        ("stuck", mr_core::component_maker(kept::<false>)),
-        ("counting", mr_core::component_maker(counting)),
+        ("kept", counting_in(kept::<true>)),
+        ("stuck", counting_in(kept::<false>)),
+        ("counting", counting_in(counting)),
         ("hand", mr_core::component_maker(hand)),
         ("relay1", mr_core::component_maker(move || relay::<1>(r1.clone()))),
         ("relay2", mr_core::component_maker(move || relay::<2>(r2.clone()))),
-        ("give_two", mr_core::component_maker(give_two)),
+        ("give_two", counting_in(give_two)),
         ("read_a", mr_core::component_maker(read_a)),
-        ("looks", mr_core::component_maker(looks)),
+        ("looks", counting_in(looks)),
         ("sample_plain", mr_core::component_maker(sample_plain)),
         ("sample_sum", mr_core::component_maker(sample_sum)),
-        ("roots", mr_core::component_maker(roots)),
-        ("halve", mr_core::component_maker(halve)),
+        ("roots", counting_in(roots)),
+        ("halve", counting_in(halve)),
         ("again", mr_core::component_maker(again)),
         ("item_plain", mr_core::component_maker(item_plain)),
         ("item_sum", mr_core::component_maker(item_sum)),
@@ -1022,7 +1029,6 @@ const NOBODY: &str = "node z = size\nnode g = give\nnode r = plain\nnode q = pas
 
 #[test]
 fn nobody_reading_the_part_holds_or_computes_none_of_it() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let mut gpu_seen = false;
     for how in HOWS {
@@ -1030,11 +1036,11 @@ fn nobody_reading_the_part_holds_or_computes_none_of_it() {
             eprintln!("{how:?}: no GPU, skipped");
             continue;
         };
-        p::TWICE.store(0, Ordering::Relaxed);
+        seen.counts.twice.store(0, Ordering::Relaxed);
         for _ in 0..2 {
             assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| v))], "{how:?}");
         }
-        assert_eq!(p::TWICE.load(Ordering::Relaxed), 0, "{how:?}: the part computed");
+        assert_eq!(seen.counts.twice.load(Ordering::Relaxed), 0, "{how:?}: the part computed");
         assert!(held(&prog).iter().all(|(_, parts)| parts.is_empty()), "{how:?}: {:?}", held(&prog));
         assert!(prog.edges().iter().all(|e| !e.to_string().contains("holds")), "{how:?}");
         // The built code names only the narrow element.
@@ -1067,7 +1073,6 @@ const ONE_READER: &str = "node z = size\nnode g = give\nnode p = pass\nnode s = 
 
 #[test]
 fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let want = vec![
         ("r".to_string(), expect(|v| v)),
@@ -1077,7 +1082,7 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
     ];
     for how in HOWS {
         let Some((mut prog, sources)) = compiled(&seen, &text(ONE_READER, how)) else { continue };
-        p::TWICE.store(0, Ordering::Relaxed);
+        seen.counts.twice.store(0, Ordering::Relaxed);
         let mut runs = 0u64;
         for _ in 0..2 {
             assert_eq!(frame(&mut prog), want, "{how:?}");
@@ -1091,7 +1096,7 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
         if matches!(how, How::CpuApart) {
             // Computed by `g` alone, once per pixel in a frame it runs; nothing of it on `h`'s
             // side.
-            assert_eq!(p::TWICE.load(Ordering::Relaxed), runs * PIXELS, "{how:?}");
+            assert_eq!(seen.counts.twice.load(Ordering::Relaxed), runs * PIXELS, "{how:?}");
             assert!(runs > 0, "{how:?}: `g` never ran");
         } else if matches!(how, How::GpuApart | How::GpuFused) {
             let all = sources.join("\n");
@@ -1106,43 +1111,41 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
 
 #[test]
 fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give\nnode s = sum\nnode r = plain\n\
         edge z.size -> g.size\nedge z.size -> s.size\nedge z.size -> r.size\n\
         edge g.out -> s.x MARK\nedge g.out -> r.x MARK\noutput s = s.out\noutput r = r.out\n";
     for how in HOWS {
         let Some((mut prog, _)) = compiled(&seen, &text(body, how)) else { continue };
-        p::TWICE.store(0, Ordering::Relaxed);
+        seen.counts.twice.store(0, Ordering::Relaxed);
         assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
         assert_eq!((holds(&prog, "g.out -> s.x"), holds(&prog, "g.out -> r.x")), (vec!["twice"], vec!["twice"]), "{how:?}");
         assert!(prog.calls().iter().all(|c| !c.contains(" with")), "{how:?}: a copy made: {:?}", prog.calls());
         if matches!(how, How::CpuApart) {
             assert_eq!(calls_of(&prog, "g"), 1, "{:?}", prog.calls());
-            assert_eq!(p::TWICE.load(Ordering::Relaxed), PIXELS);
+            assert_eq!(seen.counts.twice.load(Ordering::Relaxed), PIXELS);
         }
     }
 }
 
 #[test]
 fn of_two_parts_only_the_one_read_is_computed_and_held() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give_two\nnode r = read_a\n\
         edge z.size -> g.size\nedge z.size -> r.size\nedge g.out -> r.x MARK\noutput r = r.out\n";
     for how in HOWS {
         let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { continue };
-        p::A.store(0, Ordering::Relaxed);
-        p::B.store(0, Ordering::Relaxed);
+        seen.counts.a.store(0, Ordering::Relaxed);
+        seen.counts.b.store(0, Ordering::Relaxed);
         assert_eq!(frame(&mut prog), [("r".into(), expect(|v| 4 * v))], "{how:?}");
         assert_eq!(holds(&prog, "g.out -> r.x"), ["a"], "{how:?}");
         let all = sources.join("\n");
         assert!(!all.contains("Two3") && !all.contains("Two2") && !all.contains("two3") && !all.contains("two2"), "{how:?}:\n{all}");
         match how {
-            How::CpuApart => assert_eq!((p::A.load(Ordering::Relaxed), p::B.load(Ordering::Relaxed)), (PIXELS, 0)),
+            How::CpuApart => assert_eq!((seen.counts.a.load(Ordering::Relaxed), seen.counts.b.load(Ordering::Relaxed)), (PIXELS, 0)),
             How::CpuFused => {
                 // Computed in place where fused (as fusion computes a writer), `b` nowhere.
-                assert!(p::A.load(Ordering::Relaxed) >= PIXELS && p::B.load(Ordering::Relaxed) == 0);
+                assert!(seen.counts.a.load(Ordering::Relaxed) >= PIXELS && seen.counts.b.load(Ordering::Relaxed) == 0);
                 assert!(all.contains("two1::"), "{all}");
             }
             _ => assert!(all.contains("Two1"), "{how:?}:\n{all}"),
@@ -1150,28 +1153,27 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
     }
     // Shown whole, the value holds both.
     let Some((mut prog, _)) = compiled(&seen, &text(&format!("{body}output g = g.out\n"), How::CpuApart)) else { unreachable!() };
-    p::B.store(0, Ordering::Relaxed);
+    seen.counts.b.store(0, Ordering::Relaxed);
     let f = frame(&mut prog);
     assert_eq!(f[0].1.len() as u64, 3 * PIXELS, "the shown value holds v, a and b");
     assert_eq!(holds(&prog, "g.out -> r.x"), ["a", "b"]);
-    assert_eq!(p::B.load(Ordering::Relaxed), PIXELS);
+    assert_eq!(seen.counts.b.load(Ordering::Relaxed), PIXELS);
 }
 
 #[test]
 fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\nedge g.out -> l.x MARK\n";
     for how in HOWS {
         for (knob, parts, want) in [("", vec!["twice"], expect(|v| 3 * v + 1)), (" shine=0", vec![], expect(|v| v))] {
             let Some((mut prog, sources)) = compiled(&seen, &text(&format!("{body}output l = l.out{knob}\n"), how)) else { continue };
-            p::TWICE.store(0, Ordering::Relaxed);
+            seen.counts.twice.store(0, Ordering::Relaxed);
             assert_eq!(frame(&mut prog), [("l".into(), want)], "{how:?}{knob}");
             assert_eq!(holds(&prog, "g.out -> l.x"), parts, "{how:?}{knob}");
             let all = sources.join("\n");
             if parts.is_empty() {
                 assert!(!all.contains("One1") && !all.contains("one1"), "{how:?}{knob}:\n{all}");
-                assert_eq!(p::TWICE.load(Ordering::Relaxed), 0);
+                assert_eq!(seen.counts.twice.load(Ordering::Relaxed), 0);
             }
         }
     }
@@ -1179,7 +1181,6 @@ fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
 
 #[test]
 fn the_demand_crosses_a_late_edge() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode g = give\nnode s = sum\nedge z.size -> g.size\nedge z.size -> s.size\nedge g.out -> s.x late\noutput s = s.out\n";
     for how in [How::CpuApart, How::GpuApart] {
@@ -1201,7 +1202,6 @@ fn items_of_the_rounds() -> (Vec<u32>, Vec<u32>) {
 fn the_demand_crosses_an_iterated_edge() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let state = Arc::<Seen>::default();
     let (seen, next) = items_of_the_rounds();
     let sorted = |mut v: Vec<u32>| {
@@ -1224,7 +1224,7 @@ fn the_demand_crosses_an_iterated_edge() {
                     let (mut prog, sources) = compiled(&state, &text(&body, how))?;
                     let after: Vec<String> = readers.iter().map(|c| format!("t.{port} -> {c}.x")).collect();
                     for _ in 0..2 {
-                        p::TWICE.store(0, Ordering::Relaxed);
+                        state.counts.twice.store(0, Ordering::Relaxed);
                         for (name, words) in frame(&mut prog) {
                             let of = |v: &u32| if name == "item_sum" { 3 * v + 1 } else { *v };
                             assert_eq!(sorted(words), sorted(items.iter().map(of).collect()), "{how:?} {cycle}{name}");
@@ -1233,7 +1233,7 @@ fn the_demand_crosses_an_iterated_edge() {
                     let what = format!("{how:?} {readers:?} of {port}, {cycle}{:?}", held(&prog));
                     let all: Vec<&str> = edges.iter().copied().chain(after.iter().map(String::as_str)).collect();
                     let held: Vec<bool> = all.iter().map(|e| holds(&prog, e) == ["twice"]).collect();
-                    Some((held, p::TWICE.load(Ordering::Relaxed), sources.join("\n"), what))
+                    Some((held, state.counts.twice.load(Ordering::Relaxed), sources.join("\n"), what))
                 };
                 let Some((held, computed, all, what)) = ran(&["item_plain"]) else {
                     eprintln!("{how:?}: no GPU, skipped");
@@ -1264,7 +1264,6 @@ fn the_demand_crosses_an_iterated_edge() {
 
 #[test]
 fn the_demand_crosses_an_asynchronous_edge() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let body = "node y = size\nnode z = size\nnode g = give\nnode a = any\n\
         edge y.size -> g.size\nedge z.size -> a.size\nedge g.out -> a.x async\noutput a = a.out\n";
@@ -1279,7 +1278,6 @@ fn the_demand_crosses_an_asynchronous_edge() {
 
 #[test]
 fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let bytes = |reader: &str| {
         let body = format!(
@@ -1288,12 +1286,12 @@ fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
         );
         let (mut prog, _) = compiled(&seen, &body).unwrap();
         let shown = prog.edges().iter().find(|e| e.edge == "g.out -> r.x").map(|e| (e.parts.clone(), e.to_string())).unwrap();
-        let before = mr_core::gate::relayed();
+        let before = prog.traffic().relayed();
         let mut out = vec![];
         for _ in 0..3 {
             out = frame(&mut prog);
         }
-        (mr_core::gate::relayed() - before, shown, out)
+        (prog.traffic().relayed() - before, shown, out)
     };
     let (narrow, (none, _), plain) = bytes("plain");
     let (wide, (parts, text), sum) = bytes("sum");
@@ -1305,7 +1303,6 @@ fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
 
 #[test]
 fn open_functions_carry_the_demand_into_their_callers() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode l = looks\nnode s = sample_sum\nnode r = sample_plain\nnode m = looks\nnode n = sample_plain\n\
         edge z.size -> s.size\nedge z.size -> r.size\nedge z.size -> n.size\n\
@@ -1335,7 +1332,6 @@ fn open_functions_carry_the_demand_into_their_callers() {
 fn an_input_node_gives_the_parts_its_readers_read() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let head = "input i : Vec<One<()>>\nnode z = size\nnode s = READER\nedge z.size -> s.size\n";
     let passed = "node p = pass\nedge z.size -> p.size\nedge i -> p.x\nedge p.out -> s.x MARK\noutput s = s.out\n";
@@ -1395,7 +1391,6 @@ fn named<'a>(frame: &'a [(String, Vec<u32>)], name: &str) -> &'a Vec<u32> {
 fn a_generator_s_edge_observed_while_running_holds_all_parts() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let direct = "node z = size\nnode g = give\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
         edge g.out -> r.x MARK\noutput r = r.out\n";
@@ -1429,7 +1424,6 @@ fn a_generator_s_edge_observed_while_running_holds_all_parts() {
 /// The value a late edge held before is none of the parts now held: the empty value for a frame.
 #[test]
 fn a_node_made_anew_by_an_observation_keeps_its_state() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let text = |node: &str, mark: &str| format!(
         "node z = size\nnode k = {node}\nnode r = any_plain\nedge z.size -> r.size\nedge k.out -> r.x {mark}\noutput r = r.out\n"
@@ -1462,7 +1456,6 @@ fn a_node_made_anew_by_an_observation_keeps_its_state() {
 /// producer), where what waited is dropped.
 #[test]
 fn an_input_s_edge_observed_while_running_holds_all_parts() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let free = seen.clone();
     within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
@@ -1499,7 +1492,6 @@ fn an_input_s_edge_observed_while_running_holds_all_parts() {
 /// its thread, gives every part from then on, what it gave before read as nothing.
 #[test]
 fn a_producer_s_edge_observed_while_running_holds_all_parts() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 2 * base(i) + 1]).collect();
     let body = "node y = size\nnode z = size\nnode g = give\nnode p = pass\nnode a = any_plain\n\
@@ -1551,7 +1543,6 @@ fn seen_through_the_handle(p: &Program, r: &[u32], at: &str) {
 fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let body = "node z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x TIMING\noutput s = s.out\n";
     for how in [How::CpuApart, How::GpuApart] {
@@ -1602,7 +1593,6 @@ fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had(
 /// is called.
 #[test]
 fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let crossing = "node y = size\nnode z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x async\noutput s = s.out\n";
     let within = "node z = size\nnode k = counting\nnode r = sample_plain\nnode h = hand\nedge z.size -> r.size\nedge k.look -> r.x\nedge r.out -> h.x async\noutput s = h.out\n";
@@ -1651,7 +1641,6 @@ fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
 /// state, read as a value (in the frame and late) and by open functions called natively.
 #[test]
 fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     for (late, timing) in [(0, ""), (1, "late")] {
         let text = format!(
@@ -1690,7 +1679,6 @@ fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
 /// object running before is dropped, all have taken over: the next frame gives the crash.
 #[test]
 fn an_observation_changes_every_producer_or_none() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let free = seen.clone();
     within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
@@ -1750,7 +1738,6 @@ fn an_observation_changes_every_producer_or_none() {
 /// refused saying why, the program as it was, and failed by that crash.
 #[test]
 fn an_observation_is_refused_where_a_run_under_way_fails() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let free = seen.clone();
     within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
@@ -1767,12 +1754,13 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
                 frame(&mut p);
             }
             let before = held(&p);
-            let asked = mr_core::asked_in_runs();
+            let asked = p.asked_in_runs();
+            let asked_before = asked.count();
             let go_on = seen.clone();
             std::thread::spawn(move || {
                 // Once the observation waits for the run to end (30 s bound a hang).
                 let start = std::time::Instant::now();
-                while mr_core::asked_in_runs() == asked && start.elapsed().as_secs() < 30 {
+                while asked.count() == asked_before && start.elapsed().as_secs() < 30 {
                     std::thread::yield_now();
                 }
                 go_on.go_on.store(true, Ordering::SeqCst);
@@ -1798,7 +1786,6 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
 /// not: refused for the type.
 #[test]
 fn an_input_of_another_type_is_refused_for_the_type() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     for (ty, why) in [("Vec<u32>", "mismatched types"), ("NoSuchType", "no stored type `NoSuchType`")] {
         let e = refused(&seen, &format!("input i : {ty}\nnode z = size\nnode s = sum\nedge z.size -> s.size\nedge i -> s.x\noutput s = s.out\n"));
@@ -1808,7 +1795,6 @@ fn an_input_of_another_type_is_refused_for_the_type() {
 
 #[test]
 fn a_provider_split_over_two_devices_joins_the_element_held() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     for reader in ["sum", "plain"] {
         let body = format!(
@@ -1830,7 +1816,6 @@ fn a_provider_split_over_two_devices_joins_the_element_held() {
 /// for a part nobody gives.
 #[test]
 fn an_unknown_giver_is_refused_for_itself_not_for_the_part() {
-    let _serial = serial();
     let seen = Arc::<Seen>::default();
     let why = refused(&seen, "node z = size\nnode g = no_such_component\nnode s = sum\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n");
     assert!(why.contains("no_such_component") && !why.contains("on demand"), "{why}");

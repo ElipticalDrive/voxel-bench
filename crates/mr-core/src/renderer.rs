@@ -29,7 +29,6 @@ use crate::{
         BuildCost, EdgeShown, Failure, Invalid, Output, Program, SwapCheck, panic_text,
     },
     features::Supported,
-    gate,
     input::{InputElement, InputSet},
 };
 
@@ -145,10 +144,9 @@ pub struct Status {
     pub handles: Vec<(String, Result<(), String>)>,
     /// What is observed: the name, and the edge of the graph it is of ([`Program::observed`]).
     pub observed: Vec<(String, String)>,
-    /// Bytes the relays of gates in the process the program runs in have passed on
-    /// ([`gate::relayed`]).
+    /// Bytes the relays of the program's gates have passed on ([`crate::gate::Traffic::relayed`]).
     pub relayed: u64,
-    /// Pieces they have dropped ([`gate::dropped`]).
+    /// Pieces they have dropped ([`crate::gate::Traffic::dropped`]).
     pub dropped: u64,
 }
 
@@ -178,6 +176,8 @@ impl Status {
             outputs: program.outputs(),
             handles: program.handles(),
             observed: program.observed(),
+            relayed: program.traffic().relayed(),
+            dropped: program.traffic().dropped(),
             ..Status::unmade(None, vec![])
         }
     }
@@ -215,8 +215,8 @@ impl Status {
             outputs: vec![],
             handles: vec![],
             observed: vec![],
-            relayed: gate::relayed(),
-            dropped: gate::dropped(),
+            relayed: 0,
+            dropped: 0,
         }
     }
 }

@@ -1128,11 +1128,12 @@ fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
         );
         frames_until(&mut p, |_| slow.begun.load(Ordering::SeqCst) == 1, "the run never began");
         slow.bomb.store(true, Ordering::SeqCst);
-        let asked = mr_core::asked_in_runs();
+        let asked = p.asked_in_runs();
+        let before = asked.count();
         std::thread::spawn(move || {
             // Once the change waits for the run to end (30 s bound a hang).
             let start = Instant::now();
-            while mr_core::asked_in_runs() == asked && start.elapsed() < Duration::from_secs(30) {
+            while asked.count() == before && start.elapsed() < Duration::from_secs(30) {
                 std::thread::yield_now();
             }
             slow.let_.store(u64::MAX, Ordering::SeqCst);

@@ -256,18 +256,16 @@ fn read_on_one_branch_it_is_held_on_the_edges_leading_there_only() {
     }
 }
 
-// The only test of this binary with a gate: the process-wide count of bytes relayed
-// (`mr_core::gate::relayed`) is its alone, so it needs no lock.
 #[test]
 fn a_gate_on_the_hits_carries_the_orientation_only_where_read() {
     let relayed = |lit: bool| {
         let body = chain(lit).replace("MARK", "gate piece=100000000");
         let (mut prog, _) = compiled(&text(&body, How::CpuApart)).unwrap();
-        let before = mr_core::gate::relayed();
+        let before = prog.traffic().relayed();
         for _ in 0..3 {
             frame(&mut prog);
         }
-        mr_core::gate::relayed() - before
+        prog.traffic().relayed() - before
     };
     let (narrow, wide) = (relayed(false), relayed(true));
     assert_eq!(wide - narrow, 3 * 3 * PIXELS * 4, "three words a hit more read: {narrow} against {wide}");

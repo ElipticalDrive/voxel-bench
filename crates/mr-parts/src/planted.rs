@@ -269,16 +269,13 @@ impl DynNode for Lift {
 
 /// Over the frame, `v` read at its own index: `out` = v + 1, refusing (`mr_core::refuse`) a `v`
 /// equal to [`PICKY_REFUSES`], in its element function as in its own object, with the same reason.
-/// [`PICKY_CALLS`] counts the calls of its own object.
-pub struct Picky;
+/// It counts the calls of its own object (not of its element function).
+pub struct Picky(pub std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
 pub const PICKY: &str = concat!(module_path!(), "::{picky}");
 
 /// The value `picky` refuses.
 pub const PICKY_REFUSES: u32 = 3;
-
-/// The calls of `Picky`'s own object (not of its element function).
-pub static PICKY_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The reason `picky` refuses `v` with.
 fn picky_refuses(v: u32) -> String {
@@ -295,7 +292,7 @@ pub fn picky(_: &Picky, _: [u32; 2], _: [u32; 2], v: &u32) -> u32 {
 
 impl DynNode for Picky {
     fn call(&mut self, _: usize, io: &mut Io) {
-        PICKY_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (w, rows) = (io.extent[0] as usize, io.rows);
         let v: &Vec<u32> = io.input(0);
         let mut out = Vec::new();
@@ -390,18 +387,22 @@ impl DynNode for Dropping {
 /// Planted types stating parts given on demand, and the node objects and scalar code of the
 /// components using them (`tests/parts.rs`). `One<T>`: a word `v` and the part `twice` (2 v + 1)
 /// held where `T` is [`W`]; `Two<A, B>`: `v` and the parts `a` (3 v) and `b` (v + 100). The
-/// extra work of each part is counted ([`TWICE`], [`A`], [`B`]); `()` holds nothing and
-/// computes nothing: its closure is never called, so not in code built with it.
+/// extra work of each part is counted in the [`Counts`] its providers are made with; `()`
+/// holds nothing and computes nothing: its closure is never called, so not in code built with
+/// it.
 pub mod parts {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use mr_core::{DynNode, Io, Knobs};
 
-    /// Values of part `twice`, `a` and `b` computed so far by every provider of this process.
-    pub static TWICE: AtomicU64 = AtomicU64::new(0);
-    pub static A: AtomicU64 = AtomicU64::new(0);
-    pub static B: AtomicU64 = AtomicU64::new(0);
+    /// Values of part `twice`, `a` and `b` computed so far by the providers made with them.
+    #[derive(Debug, Default)]
+    pub struct Counts {
+        pub twice: AtomicU64,
+        pub a: AtomicU64,
+        pub b: AtomicU64,
+    }
 
     /// A part held (one word, [`W`]) or not (`()`).
     pub trait Opt: Copy + Default + std::fmt::Debug + PartialEq + Send + Sync + 'static {
@@ -536,13 +537,19 @@ pub mod parts {
         (rows[0]..rows[1]).flat_map(move |y| (0..w).map(move |x| [x, y]))
     }
 
-    /// A node object running `run` (chosen by what its ports hold when made).
-    pub struct Run(pub fn(&mut Io));
+    /// A node object running `run` (chosen by what its ports hold when made), counting the
+    /// parts it computes in its [`Counts`].
+    pub struct Run(pub fn(&Run, &mut Io), pub Arc<Counts>);
 
     impl DynNode for Run {
         fn call(&mut self, _: usize, io: &mut Io) {
-            (self.0)(io)
+            (self.0)(self, io)
         }
+    }
+
+    /// A node object running `run`, computing no part.
+    fn uncounted(run: fn(&Run, &mut Io)) -> Box<dyn DynNode> {
+        Box::new(Run(run, Arc::default()))
     }
 
     // ---- Providers.
@@ -551,62 +558,63 @@ pub mod parts {
 
     /// Over the frame: `v` = [`base`], `twice` on demand.
     #[inline]
-    pub fn give<T: Opt>(_: &Run, px: [u32; 2], extent: [u32; 2]) -> One<T> {
+    pub fn give<T: Opt>(r: &Run, px: [u32; 2], extent: [u32; 2]) -> One<T> {
         let v = base(px, extent);
         One {
             v,
             twice: T::make(|| {
-                TWICE.fetch_add(1, Ordering::Relaxed);
+                r.1.twice.fetch_add(1, Ordering::Relaxed);
                 2 * v + 1
             }),
         }
     }
 
-    fn give_run<T: Opt>(io: &mut Io) {
+    fn give_run<T: Opt>(r: &Run, io: &mut Io) {
         let (extent, rows) = (io.extent, io.rows);
-        let r = Run(|_| {});
-        let v: Vec<One<T>> = pixels(extent[0], rows).map(|px| give::<T>(&r, px, extent)).collect();
+        let v: Vec<One<T>> = pixels(extent[0], rows).map(|px| give::<T>(r, px, extent)).collect();
         io.put(0, v);
     }
 
-    /// The provider of `One` over the frame, its output 0 holding what its knobs say.
-    pub fn new_give(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(if k.output_holds(0, "twice") { give_run::<W> } else { give_run::<()> }))
+    /// The provider of `One` over the frame, its output 0 holding what its knobs say, counting
+    /// in `counts`.
+    pub fn new_give(k: &Knobs, counts: &Arc<Counts>) -> Box<dyn DynNode> {
+        Box::new(Run(if k.output_holds(0, "twice") { give_run::<W> } else { give_run::<()> }, counts.clone()))
     }
 
     pub const GIVE_TWO: &str = concat!(module_path!(), "::{give_two}");
 
     /// Over the frame: `v` = [`base`], `a` and `b` on demand.
     #[inline]
-    pub fn give_two<P: Opt, Q: Opt>(_: &Run, px: [u32; 2], extent: [u32; 2]) -> Two<P, Q> {
+    pub fn give_two<P: Opt, Q: Opt>(r: &Run, px: [u32; 2], extent: [u32; 2]) -> Two<P, Q> {
         let v = base(px, extent);
         Two {
             v,
             a: P::make(|| {
-                A.fetch_add(1, Ordering::Relaxed);
+                r.1.a.fetch_add(1, Ordering::Relaxed);
                 3 * v
             }),
             b: Q::make(|| {
-                B.fetch_add(1, Ordering::Relaxed);
+                r.1.b.fetch_add(1, Ordering::Relaxed);
                 v + 100
             }),
         }
     }
 
-    fn give_two_run<P: Opt, Q: Opt>(io: &mut Io) {
+    fn give_two_run<P: Opt, Q: Opt>(r: &Run, io: &mut Io) {
         let (extent, rows) = (io.extent, io.rows);
-        let r = Run(|_| {});
-        let v: Vec<Two<P, Q>> = pixels(extent[0], rows).map(|px| give_two::<P, Q>(&r, px, extent)).collect();
+        let v: Vec<Two<P, Q>> = pixels(extent[0], rows).map(|px| give_two::<P, Q>(r, px, extent)).collect();
         io.put(0, v);
     }
 
-    pub fn new_give_two(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(match (k.output_holds(0, "a"), k.output_holds(0, "b")) {
+    /// The provider of `Two`, counting in `counts`.
+    pub fn new_give_two(k: &Knobs, counts: &Arc<Counts>) -> Box<dyn DynNode> {
+        let run = match (k.output_holds(0, "a"), k.output_holds(0, "b")) {
             (false, false) => give_two_run::<(), ()>,
             (true, false) => give_two_run::<W, ()>,
             (false, true) => give_two_run::<(), W>,
             (true, true) => give_two_run::<W, W>,
-        }))
+        };
+        Box::new(Run(run, counts.clone()))
     }
 
     // ---- A passer: input 1 (`x`, after `size`) at its own index, as its output holds it.
@@ -618,17 +626,17 @@ pub mod parts {
         One { v: x.v, twice: x.twice.to() }
     }
 
-    fn pass_run<I: Opt, O: Opt>(io: &mut Io) {
+    fn pass_run<I: Opt, O: Opt>(_: &Run, io: &mut Io) {
         let v: Vec<One<O>> = io.input::<Vec<One<I>>>(1).iter().map(|x| One { v: x.v, twice: x.twice.to() }).collect();
         io.put(0, v);
     }
 
     pub fn new_pass(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(match (k.input_holds(1, "twice"), k.output_holds(0, "twice")) {
+        uncounted(match (k.input_holds(1, "twice"), k.output_holds(0, "twice")) {
             (true, true) => pass_run::<W, W>,
             (true, false) => pass_run::<W, ()>,
             _ => pass_run::<(), ()>,
-        }))
+        })
     }
 
     // ---- Readers of input 1 (`x`) at its own index, writing a word over the frame.
@@ -675,20 +683,20 @@ pub mod parts {
     }
 
     pub fn new_plain(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(if k.input_holds(1, "twice") { |io| read_run::<W>(io, |x| x.v) } else { |io| read_run::<()>(io, |x| x.v) }))
+        uncounted(if k.input_holds(1, "twice") { |_, io| read_run::<W>(io, |x| x.v) } else { |_, io| read_run::<()>(io, |x| x.v) })
     }
 
     pub fn new_sum(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(if k.input_holds(1, "twice") {
-            |io| read_run::<W>(io, |x| x.v + x.twice.word())
+        uncounted(if k.input_holds(1, "twice") {
+            |_, io| read_run::<W>(io, |x| x.v + x.twice.word())
         } else {
-            |io| read_run::<()>(io, |x| x.v)
-        }))
+            |_, io| read_run::<()>(io, |x| x.v)
+        })
     }
 
     /// `sum` reading input 1 at any index (its index's element, zero past the end): for an
     /// asynchronous edge, whose value may be empty.
-    fn any_run<T: Opt>(io: &mut Io) {
+    fn any_run<T: Opt>(_: &Run, io: &mut Io) {
         let (extent, rows) = (io.extent, io.rows);
         let x = io.input::<Vec<One<T>>>(1);
         let v: Vec<u32> = pixels(extent[0], rows)
@@ -698,7 +706,7 @@ pub mod parts {
     }
 
     pub fn new_any(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(if k.input_holds(1, "twice") { any_run::<W> } else { any_run::<()> }))
+        uncounted(if k.input_holds(1, "twice") { any_run::<W> } else { any_run::<()> })
     }
 
     pub const READ_A: &str = concat!(module_path!(), "::{read_a}");
@@ -709,18 +717,18 @@ pub mod parts {
         x.v + x.a.word()
     }
 
-    fn read_two_run<P: Opt, Q: Opt>(io: &mut Io) {
+    fn read_two_run<P: Opt, Q: Opt>(_: &Run, io: &mut Io) {
         let v: Vec<u32> = io.input::<Vec<Two<P, Q>>>(1).iter().map(|x| x.v + x.a.word()).collect();
         io.put(0, v);
     }
 
     pub fn new_read_a(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(match (k.input_holds(1, "a"), k.input_holds(1, "b")) {
+        uncounted(match (k.input_holds(1, "a"), k.input_holds(1, "b")) {
             (false, false) => read_two_run::<(), ()>,
             (true, false) => read_two_run::<W, ()>,
             (false, true) => read_two_run::<(), W>,
             (true, true) => read_two_run::<W, W>,
-        }))
+        })
     }
 
     // ---- Open functions: `look(i)`, the element `give` gives at index i of a grid.
@@ -730,24 +738,25 @@ pub mod parts {
         fn look(&self, i: u32, extent: [u32; 2]) -> One<T>;
     }
 
-    struct Looker;
+    /// Gives as [`give`] does, counting in its node's [`Counts`].
+    struct Looker(Arc<Counts>);
 
     impl<T: Opt> Look<T> for Looker {
         fn look(&self, i: u32, extent: [u32; 2]) -> One<T> {
-            give(&Run(|_| {}), [i % extent[0].max(1), i / extent[0].max(1)], extent)
+            give(&Run(|_, _| {}, self.0.clone()), [i % extent[0].max(1), i / extent[0].max(1)], extent)
         }
     }
 
     /// What an edge of `Look` holding `T` carries.
     pub type Looks<T> = Arc<dyn Look<T>>;
 
-    fn looks_run<T: Opt>(io: &mut Io) {
-        io.put(0, Arc::new(Looker) as Looks<T>);
+    fn looks_run<T: Opt>(r: &Run, io: &mut Io) {
+        io.put(0, Arc::new(Looker(r.1.clone())) as Looks<T>);
     }
 
-    /// The provider of `Look` (its function 0 writes the open output 0).
-    pub fn new_looks(k: &Knobs) -> Box<dyn DynNode> {
-        Box::new(Run(if k.output_holds(0, "twice") { looks_run::<W> } else { looks_run::<()> }))
+    /// The provider of `Look` (its function 0 writes the open output 0), counting in `counts`.
+    pub fn new_looks(k: &Knobs, counts: &Arc<Counts>) -> Box<dyn DynNode> {
+        Box::new(Run(if k.output_holds(0, "twice") { looks_run::<W> } else { looks_run::<()> }, counts.clone()))
     }
 
     fn sample_run<T: Opt>(io: &mut Io, f: fn(One<T>) -> u32) {
@@ -759,10 +768,10 @@ pub mod parts {
 
     /// A reader of `Look` over the frame, calling `look` at its own index: `v` (`sum`: + `twice`).
     pub fn new_sample(k: &Knobs, sum: bool) -> Box<dyn DynNode> {
-        Box::new(Run(match (k.input_holds(1, "twice"), sum) {
-            (true, false) => |io| sample_run::<W>(io, |x| x.v),
-            (true, true) => |io| sample_run::<W>(io, |x| x.v + x.twice.word()),
-            (false, _) => |io| sample_run::<()>(io, |x| x.v),
-        }))
+        uncounted(match (k.input_holds(1, "twice"), sum) {
+            (true, false) => |_, io| sample_run::<W>(io, |x| x.v),
+            (true, true) => |_, io| sample_run::<W>(io, |x| x.v + x.twice.word()),
+            (false, _) => |_, io| sample_run::<()>(io, |x| x.v),
+        })
     }
 }

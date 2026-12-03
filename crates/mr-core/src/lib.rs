@@ -37,7 +37,7 @@ pub use model::{
     Field, Keeps, KnobDecl, Knobs, Library, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, Parts, Port, Rank, Read, Region, Stored, Takes, TypeFn, TypePart, Use, Value, Within, Write,
     Variant, chosen, chosen_code, component_maker, components_made, known_maker, measure_of, node_maker, variant,
 };
-pub use asynchronous::asked_in_runs;
+pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot, Status, Unmade};
 pub use worker::Worker;

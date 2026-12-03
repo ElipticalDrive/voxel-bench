@@ -98,13 +98,17 @@ impl Program {
             }
             let featured = crate::parts::apply(&featured, lib)?;
             let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
-            let gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
+            let mut gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
+            // Its gates count in what the running one's counted in.
+            let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
+            gated.counting_in(&traffic);
             // Compiled anew, the program goes on with the running one's producers' lines.
             let lines = old.as_ref().map_or_else(Default::default, |o| asynchronous::lines(&o.producers, o.gives.as_ref().map(|g| &g.0)));
             let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines)?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
             let mut program =
                 Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)?;
+            program.traffic = traffic;
             let gives = split.gives.take();
             let in_frame = std::mem::take(&mut split.edges);
             let old_gives = match old {
@@ -323,6 +327,7 @@ impl Program {
             gives: None,
             knobs_set: vec![],
             inputs_set: vec![],
+            traffic: Default::default(),
             lib: lib.clone(),
             unchanged: Default::default(),
         };

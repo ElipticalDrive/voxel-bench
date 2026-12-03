@@ -110,29 +110,30 @@ pub const KNOBS: &[KnobDecl] = &[
     },
 ];
 
-/// Bytes every relay of this process has passed on, headers of the pieces included.
-static RELAYED: AtomicU64 = AtomicU64::new(0);
-
-/// Pieces every relay of this process has dropped.
-static DROPPED: AtomicU64 = AtomicU64::new(0);
-
-/// Bytes every relay of this process has taken in from its sender.
-static TAKEN: AtomicU64 = AtomicU64::new(0);
-
-/// How many bytes the relays of all gates in this process have taken in so far: what entered
-/// them, whether passed on yet or not.
-pub fn taken() -> u64 {
-    TAKEN.load(Ordering::SeqCst)
+/// What the relays of a program's gates have done so far, its producers' and its programs
+/// compiled anew included ([`Program::traffic`](crate::Program::traffic)).
+#[derive(Debug, Default)]
+pub struct Traffic {
+    taken: AtomicU64,
+    relayed: AtomicU64,
+    dropped: AtomicU64,
 }
 
-/// How many bytes the relays of all gates in this process have passed on so far.
-pub fn relayed() -> u64 {
-    RELAYED.load(Ordering::SeqCst)
-}
+impl Traffic {
+    /// Bytes taken in from the senders: what entered the relays, whether passed on yet or not.
+    pub fn taken(&self) -> u64 {
+        self.taken.load(Ordering::SeqCst)
+    }
 
-/// How many pieces the relays of all gates in this process have dropped so far.
-pub fn dropped() -> u64 {
-    DROPPED.load(Ordering::SeqCst)
+    /// Bytes passed on, headers of the pieces included.
+    pub fn relayed(&self) -> u64 {
+        self.relayed.load(Ordering::SeqCst)
+    }
+
+    /// Pieces dropped.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::SeqCst)
+    }
 }
 
 /// A gate's knobs, as what it acts on.
@@ -212,6 +213,8 @@ pub(crate) struct Gate {
     setting: Setting,
     /// It carries open functions: their state's words cross, made again on the far side.
     pub(crate) open: bool,
+    /// Where its relay counts what it does: the program's ([`Expanded::counting_in`]).
+    traffic: Arc<Traffic>,
 }
 
 /// The id of node `id` made again on the far side of gate `gate`, over the state words that
@@ -296,7 +299,7 @@ impl Gate {
 
     /// Its node: the connections opened, the relay running.
     pub(crate) fn crossing(&self) -> Result<Box<dyn DynNode>, String> {
-        let link = Link::open(self.setting)
+        let link = Link::open(self.setting, &self.traffic)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
         if self.open {
             return Ok(Box::new(Closure { link, layout: vec![], words: vec![] }));
@@ -441,6 +444,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 },
                 setting: *setting,
                 open: how == Some(Out::Callable),
+                traffic: Arc::default(),
             });
             let through = Through { edge: shown.clone(), source: e.from.clone(), gate: i + 1 };
             out.graph.gated.push((node.clone(), through));
@@ -479,6 +483,11 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
 }
 
 impl Expanded {
+    /// Its gates' relays count what they do in `traffic`.
+    pub(crate) fn counting_in(&mut self, traffic: &Arc<Traffic>) {
+        self.gates.iter_mut().for_each(|g| g.traffic = traffic.clone());
+    }
+
     /// The report of the edges of the graph given, from that of the edges they became (`shown`,
     /// by index): a gated edge as one, how its last part came out (its own timing), with its
     /// gates.
@@ -650,7 +659,7 @@ fn thread(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<JoinHandl
 }
 
 impl Link {
-    fn open(setting: Setting) -> io::Result<Link> {
+    fn open(setting: Setting, traffic: &Arc<Traffic>) -> io::Result<Link> {
         let relay_side = TcpListener::bind(("127.0.0.1", 0))?;
         let receiver_side = TcpListener::bind(("127.0.0.1", 0))?;
         let (send, inbound) = connect(&relay_side)?;
@@ -665,9 +674,10 @@ impl Link {
         });
         OPENED_INTO.with(|o| o.borrow().iter().for_each(|l| l.join(&closing)));
         let (out, back) = (closing.clone(), closing.clone());
+        let (into, onto) = (traffic.clone(), traffic.clone());
         let relay = vec![
-            thread("gate relay (in)", move || take_in(inbound, tell, setting))?,
-            thread("gate relay (out)", move || pass_on(outbound, held, setting, &out))?,
+            thread("gate relay (in)", move || take_in(inbound, tell, setting, &into))?,
+            thread("gate relay (out)", move || pass_on(outbound, held, setting, &out, &onto))?,
             thread("gate relay (back)", move || pass_back(back_in, back_out, setting, &back))?,
         ];
         Ok(Link {
@@ -824,7 +834,7 @@ type Held = (Instant, bool, Vec<u8>);
 /// The relay's receiving side: each message as it comes in, with when it came, whole (its
 /// length and bytes as sent), a piece decided lost or not, until the sender's connection
 /// closes.
-fn take_in(inbound: TcpStream, tell: mpsc::Sender<Held>, setting: Setting) {
+fn take_in(inbound: TcpStream, tell: mpsc::Sender<Held>, setting: Setting, traffic: &Traffic) {
     let mut inbound = BufReader::new(inbound);
     loop {
         let Some(piece) = whole(&mut inbound) else {
@@ -838,7 +848,7 @@ fn take_in(inbound: TcpStream, tell: mpsc::Sender<Held>, setting: Setting) {
             }
             _ => false,
         };
-        TAKEN.fetch_add(piece.len() as u64, Ordering::SeqCst);
+        traffic.taken.fetch_add(piece.len() as u64, Ordering::SeqCst);
         if tell.send((Instant::now(), lost, piece)).is_err() {
             return;
         }
@@ -848,7 +858,13 @@ fn take_in(inbound: TcpStream, tell: mpsc::Sender<Held>, setting: Setting) {
 /// The relay's sending side: each message leaves once the link is free and it has gone through
 /// it at the bandwidth, and arrives after the latency more, the order kept; a lost piece takes
 /// its time on the link and is not passed on; until the link closes.
-fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting, closing: &Closing) {
+fn pass_on(
+    outbound: TcpStream,
+    held: mpsc::Receiver<Held>,
+    setting: Setting,
+    closing: &Closing,
+    traffic: &Traffic,
+) {
     let mut outbound = BufWriter::new(outbound);
     let mut free = Instant::now();
     let mut next = held.recv().ok();
@@ -859,7 +875,7 @@ fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting, cl
             None => start,
         };
         if lost {
-            DROPPED.fetch_add(1, Ordering::SeqCst);
+            traffic.dropped.fetch_add(1, Ordering::SeqCst);
         } else {
             let due = free + setting.latency;
             if due > Instant::now() && (outbound.flush().is_err() || closing.wait_until(due)) {
@@ -868,7 +884,7 @@ fn pass_on(outbound: TcpStream, held: mpsc::Receiver<Held>, setting: Setting, cl
             if outbound.write_all(&piece).is_err() {
                 return;
             }
-            RELAYED.fetch_add(piece.len() as u64, Ordering::SeqCst);
+            traffic.relayed.fetch_add(piece.len() as u64, Ordering::SeqCst);
         }
         next = match held.try_recv() {
             Ok(p) => Some(p),

@@ -329,6 +329,9 @@ pub struct Program {
     knobs_set: Vec<Knob>,
     /// The inputs set since compilation ([`Program::inputs_set`]).
     inputs_set: Vec<InputSet>,
+    /// What its gates' relays did ([`Program::traffic`]): a program compiled from it goes on
+    /// counting there.
+    traffic: std::sync::Arc<crate::gate::Traffic>,
     /// The library it was compiled with, for naming types.
     lib: Library,
     /// What need not run again ([`unchanged`]).

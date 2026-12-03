@@ -114,6 +114,18 @@ impl Program {
         per_source(all, u64::min)
     }
 
+    /// What the relays of its gates did so far, its producers' and those of the programs it
+    /// was compiled from included: shared, so read while it runs.
+    pub fn traffic(&self) -> std::sync::Arc<crate::gate::Traffic> {
+        self.traffic.clone()
+    }
+
+    /// Its producers as they are now, to count the changes asked of them while they ran:
+    /// shared, so read while it runs.
+    pub fn asked_in_runs(&self) -> crate::AskedInRuns {
+        asynchronous::asked_in_runs(&self.producers)
+    }
+
     /// Whether every producer it owns runs nothing until something changes for it (the frame
     /// runs, the caller sets something): each waits and nothing woke it since it began to, or
     /// its thread ended. What the producers did so far is then all they do.
