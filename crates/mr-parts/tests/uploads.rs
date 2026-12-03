@@ -221,3 +221,37 @@ fn inputs_crossing_to_a_device_upload_only_the_words_that_changed() {
         assert_eq!(again, 0, "{name}: a frame changing nothing uploads nothing");
     }
 }
+
+/// Every API of the library holding words writes into a buffer in place, ordered with the
+/// work around it: a copy made before the write keeps the old words, the buffer read after it
+/// holds the new ones. A back end answering `false` (the default) would upload every changed
+/// value whole.
+#[test]
+fn every_api_holding_words_writes_in_place() {
+    let library = mr_parts::library();
+    let apis = library.apis.iter().filter(|(_, d)| !d.facts.native);
+    let mut written = 0;
+    for (name, decl) in apis {
+        for reach in (decl.reaches)() {
+            let backend = match (decl.open)(reach.device) {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("SKIPPED {name} on {}: {e}", reach.device);
+                    continue;
+                }
+            };
+            let old: Vec<u32> = (0..64).collect();
+            let buf = backend.upload(&old);
+            let before = backend.copy(&buf, old.len(), None);
+            let mut new = old.clone();
+            new[3..5].copy_from_slice(&[100, 101]);
+            new[63] = 102;
+            let wrote = backend.write(&buf, 3, &new[3..5]) && backend.write(&buf, 63, &new[63..]);
+            assert!(wrote, "{name} on {}: cannot write in place", reach.device);
+            assert_eq!(backend.download(&before, old.len()), old, "{name}: a copy made before the write changed");
+            assert_eq!(backend.download(&buf, new.len()), new, "{name}: the words written are not there");
+            written += 1;
+        }
+    }
+    eprintln!("{written} back ends written in place");
+}

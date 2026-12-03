@@ -351,7 +351,11 @@ pub trait Backend: Send + Sync {
     }
     /// Writes `words` into `buf` from word `at` on (inside its length), before the work
     /// submitted after it and after the work before; `false` where it cannot write in place
-    /// (nothing written: the caller uploads a new buffer), as by default.
+    /// (nothing written: the caller uploads a new buffer), as by default. Owed by every back
+    /// end holding words whose API can write into a buffer: values crossing from the host are
+    /// written only where they changed through it, and by default every changed value is
+    /// uploaded whole (correct, nothing saved). The library's tests write through every API
+    /// that is not native and fail on one answering `false`.
     fn write(&self, buf: &Buf, at: usize, words: &[u32]) -> bool {
         let _ = (buf, at, words);
         false
