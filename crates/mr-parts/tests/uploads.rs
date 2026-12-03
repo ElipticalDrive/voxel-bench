@@ -1,0 +1,160 @@
+//! A state held on a device and following words written elsewhere is given only the words that
+//! changed: spine-gpu.graph keeps its storage on the CPU, its open functions compiled into the
+//! walk on the GPU with its state, so a patch of the world changes a few of the words the GPU
+//! holds. Counted by `Program::uploaded` (bytes written from the host in a frame), the state's
+//! share being what a frame uploads beyond one that changes nothing; each frame's image equals
+//! that of a program made anew from the patched world.
+use std::{collections::BTreeMap, fs};
+
+use mr_core::{Builds, Graph, InputElement, Options, Program};
+use mr_parts::{Feeder, image::Image};
+
+const GRAPH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs/spine-gpu.graph");
+const SCREEN: [u32; 2] = [160, 100];
+
+/// A world as cells and their materials (no entry: empty).
+type World = BTreeMap<[i32; 3], u32>;
+
+/// `changes` in the stored form of world changes.
+fn words(changes: &World) -> Vec<u32> {
+    changes.iter().flat_map(|(c, &m)| [c[0] as u32, c[1] as u32, c[2] as u32, m]).collect()
+}
+
+/// A program of the graph, its inputs given their first values but `world`, given as set
+/// here; `None` where the GPU cannot be opened.
+struct Run {
+    p: Program,
+    element: InputElement,
+}
+
+impl Run {
+    fn new(world: &World) -> Option<Run> {
+        let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
+        // Built code in place from the first frame: no build swapped in between frames.
+        let wait = Options { builds: Builds::Wait, ..Options::default() };
+        let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
+            Ok(p) => p,
+            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+                eprintln!("SKIPPED: {e:?}");
+                return None;
+            }
+            Err(e) => panic!("{e:?}"),
+        };
+        let mut element = None;
+        for (name, el, w) in Feeder::of(&p).values() {
+            if name == "world" {
+                element = Some(el);
+            } else {
+                p.set_input(&name, &el, w).unwrap();
+            }
+        }
+        mr_parts::set_size(&mut p, SCREEN).unwrap();
+        let mut run = Run { p, element: element.expect("a world input") };
+        run.set(world);
+        Some(run)
+    }
+
+    /// Gives `changes` as the next frame's world changes.
+    fn set(&mut self, changes: &World) {
+        self.p.set_input("world", &self.element, words(changes)).unwrap();
+    }
+
+    /// One frame with `changes`: its image and the bytes it uploaded.
+    fn frame(&mut self, changes: &World) -> (Image, usize) {
+        self.set(changes);
+        let out = self.p.frame().unwrap();
+        let image = mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1;
+        (image, self.p.uploaded())
+    }
+}
+
+/// The first world the graph's world source gives (all of it, as changes).
+fn first_world() -> World {
+    let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
+    let inputs = mr_parts::inputs_of(&g);
+    let (_, _, w) = Feeder::new(&inputs).values().into_iter().find(|v| v.0 == "world").unwrap();
+    w.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect()
+}
+
+/// The box of the solid cells: lowest and highest cell.
+fn bounds(w: &World) -> ([i32; 3], [i32; 3]) {
+    let solid = || w.iter().filter(|(_, m)| **m != 0).map(|(c, _)| *c);
+    let lo = solid().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i]))).unwrap();
+    let hi = solid().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i]))).unwrap();
+    (lo, hi)
+}
+
+/// What a patch's frame may upload of the state.
+enum Want {
+    /// At most these bytes.
+    AtMost(usize),
+    /// Its bindings changing size whole, the cells' of these bytes among them; no more than a
+    /// program made anew uploads.
+    Whole(usize),
+}
+
+/// The patches, in order (each of the world as the ones before left it), each with what its
+/// frame may upload of the state.
+fn patches(world: &World) -> Vec<(&'static str, World, Want)> {
+    let (lo, hi) = bounds(world);
+    let other = |m: u32| if m == 1 { 2 } else { 1 };
+    let at = |c: [i32; 3], w: &World| (c, other(*w.get(&c).unwrap_or(&0)));
+    let solid: Vec<[i32; 3]> = world.iter().filter(|(_, m)| **m != 0).map(|(c, _)| *c).collect();
+    let few: World = [solid[0], solid[solid.len() / 2], solid[solid.len() - 1]].into_iter().map(|c| at(c, world)).collect();
+    let nothing: World = world.clone();
+    let mut everything = World::new();
+    for z in lo[2]..=hi[2] {
+        for y in lo[1]..=hi[1] {
+            for x in lo[0]..=hi[0] {
+                everything.insert([x, y, z], 3);
+            }
+        }
+    }
+    // The last cell of the box: the last word of the cells.
+    let end: World = [at(hi, &everything)].into_iter().collect();
+    let beyond: World = [([hi[0] + 1, hi[1], hi[2]], 1)].into_iter().collect();
+    vec![
+        ("cells set as they are", nothing, Want::AtMost(0)),
+        // Three cells, a word each (and the count of a brick where one empties or fills).
+        ("a few cells", few, Want::AtMost(4 * 6)),
+        ("every cell of the box", everything, Want::AtMost(usize::MAX)),
+        ("the box's last cell", end, Want::AtMost(4 * 2)),
+        ("a cell past the box", beyond, Want::Whole(4 * ((hi[0] + 2 - lo[0]) * (hi[1] + 1 - lo[1]) * (hi[2] + 1 - lo[2])) as usize)),
+    ]
+}
+
+/// Each patch's frame uploads no more of the state than the words it changed, and its image is
+/// the one a program made anew from the patched world gives in its first frame.
+#[test]
+fn a_patched_state_uploads_only_the_words_that_changed() {
+    let _keep = mr_core::Keep::new();
+    let mut world = first_world();
+    let Some(mut run) = Run::new(&world) else { return };
+    let (_, first) = run.frame(&world);
+    let (_, second) = run.frame(&World::new());
+    let state = first - second;
+    // The inputs' values are put on the GPU again in the second frame, no more after.
+    let (_, idle) = run.frame(&World::new());
+    eprintln!("first frame {first} bytes, the second {second}, then {idle}: the state {state}");
+    assert!(state > 1000, "the state's full upload is counted: {state} bytes");
+    for (what, patch, want) in patches(&world) {
+        let (image, bytes) = run.frame(&patch);
+        let sent = bytes - idle;
+        world.extend(patch.iter().map(|(c, m)| (*c, *m)));
+        let Some(mut fresh) = Run::new(&world) else { return };
+        let (expected, whole) = fresh.frame(&world);
+        let (_, fresh_second) = fresh.frame(&World::new());
+        let full = whole - fresh_second;
+        eprintln!("{what}: {sent} bytes of the state's {full}");
+        assert_eq!(image.matching(&expected), 1.0, "{what}: the image differs from a program made anew");
+        match want {
+            Want::AtMost(most) => assert!(sent <= most.min(full), "{what}: {sent} bytes uploaded, at most {} wanted", most.min(full)),
+            Want::Whole(cells) => assert!(
+                (cells..=full).contains(&sent),
+                "{what}: {sent} bytes uploaded, the cells ({cells} bytes) changing size wanted whole, no more than {full}"
+            ),
+        }
+        let (_, again) = run.frame(&World::new());
+        assert_eq!(again, idle, "{what}: a frame changing nothing uploads no state");
+    }
+}

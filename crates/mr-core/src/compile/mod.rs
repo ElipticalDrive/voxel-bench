@@ -167,6 +167,10 @@ struct StateCopy {
     buffers: Vec<(Buf, usize)>,
     /// Buffers kept for a unit's next start copies (see [`Program::unit`]), with their length.
     spare: Vec<(Buf, usize)>,
+    /// Per binding, the words last sent from the host into its buffer, where they still are
+    /// what it holds (a copy following its node's words or another back end's copy): only
+    /// those differing from them are written when the state changes.
+    sent: Vec<Vec<u32>>,
 }
 
 /// Where a node's state lives. With an owner (a back end holding words where its
@@ -262,6 +266,8 @@ pub struct Program {
     emit_room: HashMap<usize, usize>,
     /// How many times this frame waited for a device.
     waits: usize,
+    /// How many bytes this frame wrote from the host to devices.
+    uploaded: usize,
     /// Every edge of the graph, in its order, and how it came out.
     edges: Vec<EdgeShown>,
     /// Per shown edge, the index of the edge of the graph given it comes from (a node made once

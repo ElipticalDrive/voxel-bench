@@ -134,7 +134,8 @@ impl Program {
             if !self.states[o].copies.contains_key(&e) {
                 // Made again for what crosses or arrives, and given nothing yet: its node's own.
                 let words = self.with_node(o, |d| d.words());
-                self.states[o].copies.entry(e).or_default().buffers = self.engines[e].upload_all(&words);
+                let buffers = self.upload_all(e, &words);
+                self.states[o].copies.entry(e).or_default().buffers = buffers;
             }
             let words = self.states[o].copies[&e].buffers.clone();
             let words = if self.shadow_copy.contains(&(s, e)) {
@@ -202,8 +203,9 @@ impl Program {
             }
             let engines: Vec<usize> = self.shadow_engines.get(&s).map_or(vec![], |e| e.iter().copied().collect());
             for e in engines {
+                let buffers = self.upload_all(e, &words);
                 let copy = self.states[s].copies.entry(e).or_default();
-                copy.buffers = self.engines[e].upload_all(&words);
+                copy.buffers = buffers;
                 copy.version = Some(self.frames_run);
             }
             if states.is_some() {

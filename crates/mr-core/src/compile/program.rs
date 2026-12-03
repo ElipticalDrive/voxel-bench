@@ -281,6 +281,7 @@ impl Program {
             states,
             emit_room: HashMap::new(),
             waits: 0,
+            uploaded: 0,
             edges,
             pending: None,
             build_failures: vec![],

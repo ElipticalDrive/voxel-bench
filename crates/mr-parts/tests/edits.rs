@@ -80,11 +80,13 @@ fn edits_change_the_image() {
     );
 }
 
-/// The spine on the CPU and (the world emitted there too) all on the GPU.
+/// The spine on the CPU, its storage on the CPU walked on the GPU (the GPU's copy of the
+/// storage given only the words the edits change), and (the world emitted there too) all on
+/// the GPU.
 #[test]
 fn spines_follow_edits() {
     let reference = set(&graph("spine-reference.graph"), &[]);
-    for name in ["spine.graph", "spine-all-gpu.graph"] {
+    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph"] {
         assert_matches(&set(&graph(name), &[]), &reference, name);
     }
 }

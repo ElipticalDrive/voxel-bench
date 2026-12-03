@@ -26,8 +26,10 @@ impl Program {
     pub(super) fn set_state(&mut self, n: usize, words: Vec<Vec<u32>>) {
         match self.states[n].owner {
             Some(o) => {
-                let buffers = self.engines[o].upload_all(&words);
-                self.states[n].copies.entry(o).or_default().buffers = buffers;
+                let buffers = self.upload_all(o, &words);
+                let copy = self.states[n].copies.entry(o).or_default();
+                copy.buffers = buffers;
+                copy.sent.clear();
                 self.states[n].stale = true;
                 self.states[n].changes += 1;
             }
@@ -170,9 +172,9 @@ impl Program {
         // No elements: one of zeros uploaded all the same (the count says none), since code
         // holding words may bind no less than one element.
         let buf = if count == 0 {
-            self.engines[e].backend.upload(&vec![0; stored.words.max(1)])
+            self.upload(e, &vec![0; stored.words.max(1)])
         } else {
-            self.engines[e].backend.upload(&words)
+            self.upload(e, &words)
         };
         self.slots[slot].held.push((e, buf, count));
         count
@@ -200,18 +202,86 @@ impl Program {
             self.waits += 1;
             let refs: Vec<(&Buf, usize)> = from.iter().map(|(b, w)| (b, *w)).collect();
             self.engines[o].backend.read(&refs, &mut words);
-            let copy = self.states[m].copies.entry(e).or_default();
-            copy.buffers = self.engines[e].upload_all(&words);
-            copy.version = Some(version);
+            self.send_state(e, m, words, version);
             return;
         }
         let owned = self.states[m].owner == Some(e);
         let version = if owned { 0 } else { self.with_node(m, |d| d.words_version()) };
         if self.states[m].copies.get(&e).and_then(|c| c.version) != Some(version) {
             let words = self.with_node(m, |d| d.words());
-            let copy = self.states[m].copies.entry(e).or_default();
-            copy.buffers = self.engines[e].upload_all(&words);
-            copy.version = Some(version);
+            if owned {
+                let buffers = self.upload_all(e, &words);
+                let copy = self.states[m].copies.entry(e).or_default();
+                copy.buffers = buffers;
+                copy.version = Some(version);
+            } else {
+                self.send_state(e, m, words, version);
+            }
         }
     }
+
+    /// Makes engine `e`'s copy of node `m`'s state (one following words written elsewhere)
+    /// hold `words`, of version `version`. A binding keeping its length, whose buffer nothing
+    /// else holds, is given only the runs of words differing from those last sent into it,
+    /// where its back end writes in place; any other is uploaded whole (one changing size, the
+    /// copy's first words).
+    fn send_state(&mut self, e: usize, m: usize, words: Vec<Vec<u32>>, version: u64) {
+        let backend = self.engines[e].backend.clone();
+        let copy = self.states[m].copies.entry(e).or_default();
+        let mut buffers = std::mem::take(&mut copy.buffers);
+        let sent = std::mem::take(&mut copy.sent);
+        let same = buffers.len() == words.len() && sent.len() == words.len();
+        buffers.truncate(words.len());
+        let mut bytes = 0;
+        for (k, w) in words.iter().enumerate() {
+            if same && buffers[k].1 == w.len() && sent[k].len() == w.len() && Arc::strong_count(&buffers[k].0) == 1 {
+                let runs = differing(&sent[k], w);
+                // A back end that cannot write in place writes nothing at the first.
+                if runs.iter().all(|&(a, b)| backend.write(&buffers[k].0, a, &w[a..b])) {
+                    bytes += runs.iter().map(|(a, b)| 4 * (b - a)).sum::<usize>();
+                    continue;
+                }
+            }
+            let buf = (backend.upload(w), w.len());
+            bytes += 4 * w.len();
+            match buffers.get_mut(k) {
+                Some(b) => *b = buf,
+                None => buffers.push(buf),
+            }
+        }
+        self.uploaded += bytes;
+        let copy = self.states[m].copies.get_mut(&e).expect("made above");
+        copy.buffers = buffers;
+        copy.sent = words;
+        copy.version = Some(version);
+    }
+
+    /// A buffer on engine `e` holding `words`, counted as written from the host.
+    pub(super) fn upload(&mut self, e: usize, words: &[u32]) -> Buf {
+        self.uploaded += 4 * words.len();
+        self.engines[e].backend.upload(words)
+    }
+
+    /// Each of `words` uploaded to engine `e`, with its length: a state's bindings as a copy
+    /// holds them.
+    pub(super) fn upload_all(&mut self, e: usize, words: &[Vec<u32>]) -> Vec<(Buf, usize)> {
+        words.iter().map(|w| (self.upload(e, w), w.len())).collect()
+    }
+}
+
+/// Words closer than this between two that differ are written with them: one write of a few
+/// more words costs less than two.
+const GAP: usize = 16;
+
+/// The runs `[a, b)` of words in which `new` differs from `old` (of its length), runs fewer
+/// than [`GAP`] words apart joined.
+fn differing(old: &[u32], new: &[u32]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = vec![];
+    for i in (0..new.len()).filter(|&i| old[i] != new[i]) {
+        match runs.last_mut() {
+            Some(r) if i - r.1 < GAP => r.1 = i + 1,
+            _ => runs.push((i, i + 1)),
+        }
+    }
+    runs
 }

@@ -130,6 +130,14 @@ impl Gpu {
         buf
     }
 
+    /// Writes `words` into `buf` from word `at` on (queued: before the next submission's work).
+    pub fn write(&self, buf: &wgpu::Buffer, at: usize, words: &[u32]) {
+        if !words.is_empty() {
+            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            self.queue.write_buffer(buf, 4 * at as u64, &bytes);
+        }
+    }
+
     /// A storage buffer of `words` words for a function to write.
     pub fn output(&self, words: usize) -> wgpu::Buffer {
         self.device.create_buffer(&wgpu::BufferDescriptor {

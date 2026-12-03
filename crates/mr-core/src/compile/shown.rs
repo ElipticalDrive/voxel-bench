@@ -125,4 +125,10 @@ impl Program {
     pub fn waits(&self) -> usize {
         self.waits
     }
+
+    /// How many bytes the last frame wrote from the host to devices (values and states put
+    /// there; a state's copy following words that changed is given only the words that did).
+    pub fn uploaded(&self) -> usize {
+        self.uploaded
+    }
 }

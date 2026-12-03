@@ -249,7 +249,8 @@ impl Program {
             self.inside = None;
             self.waits += waited;
             if let Some(more) = more {
-                self.states[n].copies.get_mut(&e).expect("made current").buffers = self.engines[e].upload_all(&more);
+                let buffers = self.upload_all(e, &more);
+                self.states[n].copies.get_mut(&e).expect("made current").buffers = buffers;
                 grown.push(n);
             }
         }
@@ -395,7 +396,7 @@ impl Program {
                 Some(c) => Some(c.counter.clone()),
                 None => {
                     let len = self.put_on(e, slot);
-                    Some(self.engines[e].backend.upload(&[len as u32]))
+                    Some(self.upload(e, &[len as u32]))
                 }
             },
             Bind::Keys(slot) if self.keyed(slot) => {
@@ -405,7 +406,7 @@ impl Program {
                 Some(buf)
             }
             Bind::Keys(_) => None,
-            Bind::Empty(slot) => Some(self.engines[e].backend.upload(&[self.empty_now.contains(&slot) as u32])),
+            Bind::Empty(slot) => Some(self.upload(e, &[self.empty_now.contains(&slot) as u32])),
             Bind::Count(slot) => {
                 let buf = self.engines[e].backend.alloc(1);
                 let (_, items, room) = outs.emitted.iter().find(|x| x.0 == slot).expect("emit first").clone();

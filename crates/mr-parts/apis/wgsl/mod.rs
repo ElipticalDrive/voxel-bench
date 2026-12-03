@@ -360,6 +360,10 @@ impl Backend for Wgsl {
     fn upload(&self, words: &[u32]) -> Buf {
         Arc::new(Held::new(&self.0, self.0.upload(words), words.len()))
     }
+    fn write(&self, buf: &Buf, at: usize, words: &[u32]) -> bool {
+        self.0.write(buffer(buf), at, words);
+        true
+    }
     fn alloc(&self, words: usize) -> Buf {
         Arc::new(Held::new(&self.0, self.0.output(words), words))
     }

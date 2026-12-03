@@ -349,6 +349,13 @@ pub trait Backend: Send + Sync {
         let _ = words;
         unreachable!("only a back end of an API that is not native holds words")
     }
+    /// Writes `words` into `buf` from word `at` on (inside its length), before the work
+    /// submitted after it and after the work before; `false` where it cannot write in place
+    /// (nothing written: the caller uploads a new buffer), as by default.
+    fn write(&self, buf: &Buf, at: usize, words: &[u32]) -> bool {
+        let _ = (buf, at, words);
+        false
+    }
     /// A buffer of `words` words for a function to write.
     fn alloc(&self, words: usize) -> Buf {
         let _ = words;
