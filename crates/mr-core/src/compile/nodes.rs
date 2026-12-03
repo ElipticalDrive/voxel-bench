@@ -135,7 +135,7 @@ pub(super) fn make_nodes<'a>(
         let (decl, own, chosen) = match checked {
             Ok(c) => c,
             Err(e) => {
-                errors.push(invalid(&spec.id, e));
+                errors.push(e);
                 continue;
             }
         };
@@ -168,7 +168,8 @@ fn checked(
     kernels: &HashMap<Option<&str>, Vec<usize>>,
     devices: &Devices,
     spec: &NodeSpec,
-) -> Result<Checked, String> {
+) -> Result<Checked, Invalid> {
+    let wrong = |e: String| invalid(&spec.id, e);
     let id = &spec.id;
     let decl = given
         .arrivals
@@ -178,15 +179,15 @@ fn checked(
         .or_else(|| given.gates.iter().find(|g| g.node == *id).map(|g| g.component(lib)))
         .or_else(|| given.inputs.iter().find(|i| i.node == *id).map(|i| i.component(lib)))
         .or_else(|| crate::parts::component(lib, graph, spec))
-        .ok_or_else(|| format!("no component `{}` in the library", spec.component))?;
-    check_declaration(&decl, lib).map_err(|e| format!("component `{}` declares itself wrongly: {e}", spec.component))?;
+        .ok_or_else(|| wrong(format!("no component `{}` in the library", spec.component)))?;
+    check_declaration(&decl, lib).map_err(|e| wrong(format!("component `{}` declares itself wrongly: {e}", spec.component)))?;
     let (decl, own) = crate::features::strip(decl, &graph.without(id));
     let kernel = kernels
         .get(&spec.kernel.as_deref())
-        .ok_or_else(|| format!("no kernel `{}`", spec.kernel.as_deref().unwrap_or_default()))?;
+        .ok_or_else(|| wrong(format!("no kernel `{}`", spec.kernel.as_deref().unwrap_or_default())))?;
     let chosen = choose(lib, devices, kernel, spec, &decl)?;
     if chosen.len() > 1 {
-        splits(&decl)?;
+        splits(&decl).map_err(|e| Invalid::unfit(id, e))?;
     }
     Ok((decl, own, chosen))
 }

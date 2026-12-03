@@ -117,8 +117,10 @@ pub struct Unscored {
     pub why: String,
     /// Whether every graph tried was refused only for what cannot be reached on this machine (a
     /// device that cannot be opened, or lacks a capability the code declares;
-    /// [`crate::Invalid::unreachable`]): not checked, never a failure. Any other refusal, of the
-    /// component, its reference or every graph of it, and any failed run, is a failure.
+    /// [`crate::Invalid::unreachable`]) or as a way that does not fit
+    /// ([`crate::Invalid::unfit`]), one at least for the first: not checked, never a failure.
+    /// Every graph refused as not fitting, any other refusal, of the component, its reference
+    /// or a graph of it, and any failed run, is a failure.
     pub unreachable: bool,
 }
 
@@ -1328,6 +1330,28 @@ fn new_answer(answers: &[&[u32]], k: usize, words: usize) -> bool {
     of_k.chunks(words).enumerate().any(|(i, x)| answers[..k].iter().all(|a| a.chunks(words).nth(i) != Some(x)))
 }
 
+/// Why one way of a check was refused, by the kinds its errors carry ([`crate::Invalid`]): for a
+/// fault where any error is neither unreachable nor unfit; else for what cannot be reached here
+/// where any is unreachable; else as not fitting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Fault,
+    Unreachable,
+    Unfit,
+}
+
+impl Refused {
+    fn of(errors: &[crate::Invalid]) -> Refused {
+        if errors.is_empty() || errors.iter().any(|e| !e.unreachable && !e.unfit) {
+            Refused::Fault
+        } else if errors.iter().any(|e| e.unreachable) {
+            Refused::Unreachable
+        } else {
+            Refused::Unfit
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Ideal, Unscored> {
     let options = Options { fuse: false, ..Options::default() };
@@ -1375,17 +1399,20 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                     program = Some(p);
                     break;
                 }
-                Err(e) => refusals.push((crate::compile::unreachable(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
+                Err(e) => refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
             }
         }
-        // Ways refused only for what cannot be reached here are set aside and the rest judged:
-        // not reachable here where every graph was refused for that alone, said by those; else
-        // a failure, said by every other refusal (each once: which way was meant to run is not
-        // known), whatever the ways set aside.
+        // Ways refused only for what cannot be reached here, or as not fitting, are set aside
+        // and the rest judged: not reachable here where every graph was refused for those
+        // alone and one at least as unreachable, said by those; else a failure, said by every
+        // refusal for a fault (each once: which way was meant to run is not known), or where
+        // there is none (every way unfit), by every refusal.
         let Some(mut p) = program else {
-            let unreachable = !refusals.is_empty() && refusals.iter().all(|(u, _)| *u);
+            let unreachable = refusals.iter().any(|(r, _)| *r == Refused::Unreachable) && refusals.iter().all(|(r, _)| *r != Refused::Fault);
+            let fault = refusals.iter().any(|(r, _)| *r == Refused::Fault);
+            let saying = |r: Refused| if unreachable { r == Refused::Unreachable } else { !fault || r == Refused::Fault };
             let mut said: Vec<&str> = vec![];
-            for (_, why) in refusals.iter().filter(|(u, _)| *u == unreachable) {
+            for (_, why) in refusals.iter().filter(|(r, _)| saying(*r)) {
                 if !said.contains(&why.as_str()) {
                     said.push(why);
                 }

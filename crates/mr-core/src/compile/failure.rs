@@ -13,17 +13,27 @@ pub struct Invalid {
     /// lacks a capability the code declares (such as hardware ray queries). Any other refusal
     /// says the graph or a node's code is wrong.
     pub unreachable: bool,
+    /// Whether the way the graph places or wires a node does not fit what the node's component
+    /// offers: no code for the API it is placed in, a value with no stored form to cross or be
+    /// written there, a state its component has no code to rebuild where it is asked, a split
+    /// it cannot run as. Neither a fault of the code nor of this device: another way may fit.
+    pub unfit: bool,
 }
 
 impl Invalid {
     /// A refusal saying the graph or a node's code is wrong.
     pub fn new(at: impl ToString, reason: impl ToString) -> Invalid {
-        Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false }
+        Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false, unfit: false }
     }
 
     /// A refusal saying only that what is at `at` cannot be reached here ([`Invalid::unreachable`]).
     pub fn unreachable(at: impl ToString, reason: impl ToString) -> Invalid {
         Invalid { unreachable: true, ..Invalid::new(at, reason) }
+    }
+
+    /// A refusal saying only that the way at `at` does not fit ([`Invalid::unfit`]).
+    pub fn unfit(at: impl ToString, reason: impl ToString) -> Invalid {
+        Invalid { unfit: true, ..Invalid::new(at, reason) }
     }
 }
 

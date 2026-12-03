@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Library, backend::{ApiFacts, Backend}, model::{Domain, Out, Write}};
+use crate::{Invalid, Library, backend::{ApiFacts, Backend}, model::{Domain, Out, Write}};
 
 /// A slot of the run's device configuration and the APIs (indices into the library's) that
 /// can run on it.
@@ -71,9 +71,10 @@ pub(super) fn choose(
     kernel: &[usize],
     spec: &crate::graph::NodeSpec,
     decl: &crate::Component,
-) -> Result<Vec<(usize, usize)>, String> {
+) -> Result<Vec<(usize, usize)>, Invalid> {
+    let wrong = |e: String| Invalid::new(&spec.id, e);
     if kernel.is_empty() {
-        return Err("its kernel has no device (no API of the library reaches the host)".into());
+        return Err(wrong("its kernel has no device (no API of the library reaches the host)".into()));
     }
     if spec.on.is_empty() {
         return choose_among(lib, devices, kernel.to_vec(), spec, decl).map(|c| vec![c]);
@@ -81,10 +82,10 @@ pub(super) fn choose(
     let mut chosen = vec![];
     for d in &spec.on {
         let Some(&i) = kernel.iter().find(|&&i| devices.slots[i].name == d) else {
-            return Err(format!("device `{d}` is not one of its kernel's"));
+            return Err(wrong(format!("device `{d}` is not one of its kernel's")));
         };
         if chosen.iter().any(|&(c, _)| c == i) {
-            return Err(format!("device `{d}` given twice"));
+            return Err(wrong(format!("device `{d}` given twice")));
         }
         chosen.push(choose_among(lib, devices, vec![i], spec, decl)?);
     }
@@ -98,7 +99,8 @@ fn choose_among(
     ds: Vec<usize>,
     spec: &crate::graph::NodeSpec,
     decl: &crate::Component,
-) -> Result<(usize, usize), String> {
+) -> Result<(usize, usize), Invalid> {
+    let wrong = |e: String| Invalid::new(&spec.id, e);
     let described = |ds: &[usize]| {
         ds.iter()
             .map(|&d| {
@@ -126,7 +128,7 @@ fn choose_among(
         } else {
             "no device of its kernel"
         };
-        return Err(format!("{which} supports API `{api}` ({})", described(&ds)));
+        return Err(wrong(format!("{which} supports API `{api}` ({})", described(&ds))));
     }
     let fitting: Vec<_> = pairs
         .iter()
@@ -135,18 +137,17 @@ fn choose_among(
         .collect();
     match (fitting.as_slice(), pairs.as_slice()) {
         ([one], _) | ([], [one]) => Ok(*one),
-        ([], _) => Err(format!(
-            "`{}` has code in none of the APIs of its kernel's devices ({})",
-            spec.component,
-            described(&ds)
+        ([], _) => Err(Invalid::unfit(
+            &spec.id,
+            format!("`{}` has code in none of the APIs of its kernel's devices ({})", spec.component, described(&ds)),
         )),
-        (many, _) => Err(format!(
+        (many, _) => Err(wrong(format!(
             "several back ends fit; say which with `api` or `on` ({})",
             many.iter()
                 .map(|&(d, a)| format!("`{}` on `{}`", lib.apis[a].0, devices.slots[d].name))
                 .collect::<Vec<_>>()
                 .join(", ")
-        )),
+        ))),
     }
 }
 

@@ -95,7 +95,7 @@ type Frame = Vec<(String, Vec<u32>, mr_core::Stored)>;
 /// Where node `node` of `g` ran (`API on DEVICE`, as a score's key shows it) and [`FRAMES`]
 /// frames of every output of `g`, or why it did not compile or run.
 fn frames(g: &Graph, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), Vec<Why>> {
-    let p = Program::compile_with(g, lib, Options { fuse: false, ..Options::default() }).map_err(|e| e.iter().map(|e| Why { unreachable: e.unreachable, text: e.to_string() }).collect::<Vec<_>>())?;
+    let p = Program::compile_with(g, lib, Options { fuse: false, ..Options::default() }).map_err(|e| e.iter().map(|e| Why { unreachable: e.unreachable, unfit: e.unfit, text: e.to_string() }).collect::<Vec<_>>())?;
     let place = p.placement().into_iter().find(|(id, _)| id == node).map_or("nowhere".into(), |(_, on)| on.join(", "));
     let mut p = Fed::new(p);
     mr_parts::set_size(&mut p, SIZE).map_err(|e| vec![Why::failed(e)])?;
@@ -103,16 +103,18 @@ fn frames(g: &Graph, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), 
 }
 
 /// Why a swap did not compile or run: the text, and whether it is only what cannot be reached
-/// here ([`mr_core::Invalid::unreachable`]).
+/// here ([`mr_core::Invalid::unreachable`]) or a way that does not fit
+/// ([`mr_core::Invalid::unfit`]).
 #[derive(Debug)]
 struct Why {
     unreachable: bool,
+    unfit: bool,
     text: String,
 }
 
 impl Why {
     fn failed(text: impl Into<String>) -> Why {
-        Why { unreachable: false, text: text.into() }
+        Why { unreachable: false, unfit: false, text: text.into() }
     }
 }
 
@@ -121,20 +123,22 @@ fn said(e: &[Why]) -> String {
     e.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join("; ")
 }
 
-/// Why a swap may not compile in its place: it lacks code for its back end, carries a type with
-/// no stored form across back ends, or asks for what a back end does not run yet; or what it
-/// needs cannot be reached here (by the refusal's flag, not its words).
+/// Why a swap may not compile in its place: the way does not fit (it lacks code for its back
+/// end, carries a type with no stored form across back ends, a state its component cannot
+/// rebuild there), or what it needs cannot be reached here; by the refusal's flags, not its
+/// words.
 fn lacking(e: &Why) -> bool {
-    let t = &e.text;
-    e.unreachable || (t.contains("and has no `") && t.ends_with("` code")) || t.contains("has no stored form to cross") || t.contains("no code to rebuild that state here")
+    e.unreachable || e.unfit
 }
 
-/// A refusal is classed unreachable by its flag alone: one so flagged in any words is lacking,
-/// one saying "cannot be opened" without the flag is not.
+/// A refusal is classed unreachable or unfit by its flags alone: one so flagged in any words is
+/// lacking, one saying "cannot be opened" or "has no `wgsl` code" without a flag is not.
 #[test]
-fn a_refusal_is_unreachable_by_its_flag_not_its_words() {
-    assert!(lacking(&Why { unreachable: true, text: "planted: anything at all".into() }));
+fn a_refusal_is_unreachable_or_unfit_by_its_flag_not_its_words() {
+    assert!(lacking(&Why { unreachable: true, unfit: false, text: "planted: anything at all".into() }));
+    assert!(lacking(&Why { unreachable: false, unfit: true, text: "planted: anything at all".into() }));
     assert!(!lacking(&Why::failed("planted: the device cannot be opened")));
+    assert!(!lacking(&Why::failed("n.f: runs on `gpu` and has no `wgsl` code")));
 }
 
 /// Whether every node score recorded of `name` against `reference` at placement `place`

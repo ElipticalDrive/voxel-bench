@@ -422,12 +422,12 @@ fn results<T, E>(
 }
 
 fn invalid_out(m: Out, i: &Invalid) -> Out {
-    m.str(&i.at).str(&i.reason).u32(i.unreachable as u32)
+    m.str(&i.at).str(&i.reason).u32(i.unreachable as u32).u32(i.unfit as u32)
 }
 
 fn invalid_in(m: &mut In) -> io::Result<Invalid> {
     let (at, reason) = (m.str()?, m.str()?);
-    Ok(Invalid { at, reason, unreachable: m.u32()? != 0 })
+    Ok(Invalid { at, reason, unreachable: m.u32()? != 0, unfit: m.u32()? != 0 })
 }
 
 fn strings_out(m: Out, v: &[String]) -> Out {

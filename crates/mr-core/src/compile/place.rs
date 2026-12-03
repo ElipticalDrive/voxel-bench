@@ -93,7 +93,7 @@ impl Placing<'_> {
         // over its state in a form its component gives: natively, from those words.
         if native && reads_state && !self.dynamic[n].takes_words() {
             let api = self.engines[e].api;
-            self.errors.push(invalid(
+            self.errors.push(Invalid::unfit(
                 plan.name(n, f),
                 format!("invalid in {api}: this node's functions are asked to run here, called natively by the node using them, but they arrive from another program together with the node's state, which its component keeps in a layout only the component knows, and the component has no code to rebuild that state here; so this connection is invalid"),
             ));
@@ -115,7 +115,7 @@ impl Placing<'_> {
         let decl = &node.decl.functions[f];
         let (api, native) = (engine.api, engine.facts.native);
         if !decl.apis.contains(&api) || (!native && node.decl.code(api).is_none()) {
-            self.errors.push(invalid(plan.name(n, f), format!("runs on `{}` and has no `{api}` code", engine.device)));
+            self.errors.push(Invalid::unfit(plan.name(n, f), format!("runs on `{}` and has no `{api}` code", engine.device)));
             return false;
         }
         if decl.domain == Domain::Open {
@@ -130,7 +130,7 @@ impl Placing<'_> {
                 && native
                 && !self.dynamic[n].takes_words()
             {
-                self.errors.push(invalid(
+                self.errors.push(Invalid::unfit(
                     plan.name(n, f),
                     format!(
                         "invalid in {api}: this node's functions are asked to run in {}, called natively by the node using them, but its state lives in {}, kept in a layout only its component knows, and the component has no code to rebuild that state here; so this connection is invalid",
@@ -149,7 +149,7 @@ impl Placing<'_> {
                 if let Write::Output { port, .. } = *w {
                     let p = &node.decl.outputs[port];
                     if p.stored.and_then(|s| s.element(api)).is_none() {
-                        self.errors.push(invalid(
+                        self.errors.push(Invalid::unfit(
                             plan.name(n, f),
                             format!("its output {} has no stored form in `{api}`", p.ty_name),
                         ));
@@ -186,7 +186,7 @@ impl Placing<'_> {
                     stored.and_then(|s| s.element(engine.api)).is_some()
                 };
                 if !ok {
-                    self.errors.push(invalid(
+                    self.errors.push(Invalid::unfit(
                         at,
                         format!(
                             "{} is written in {}, read in {}, and has no stored form to cross",
