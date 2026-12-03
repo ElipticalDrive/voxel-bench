@@ -85,19 +85,31 @@ impl Hand {
         out.drop_without_applying_deltas();
     }
 
+    /// `n` frames, then more until every program is made and nothing is built: a node's box
+    /// changes size when a program lands, so a place read before it is not where the pointer
+    /// finds the box after.
     fn frames(&mut self, n: usize) {
         (0..n).for_each(|_| self.frame(vec![]));
+        let mut waited = false;
+        while !self.at_rest() {
+            waited = true;
+            self.frame(vec![]);
+        }
+        if waited {
+            (0..3).for_each(|_| self.frame(vec![]));
+        }
+    }
+
+    /// Every program is made and nothing is built.
+    fn at_rest(&self) -> bool {
+        let states = self.app.editor.graphs.iter().map(|o| o.session.state());
+        self.app.editor.compiled() && !states.into_iter().any(|s| matches!(s, State::Building | State::Compiling { .. }))
     }
 
     /// Until every program is made and nothing is built.
     fn settle(&mut self) {
-        loop {
-            self.frames(3);
-            let states: Vec<State> = self.app.editor.graphs.iter().map(|o| o.session.state()).collect();
-            if self.app.editor.compiled() && !states.iter().any(|s| matches!(s, State::Building | State::Compiling { .. })) {
-                return self.frames(8);
-            }
-        }
+        self.frames(3);
+        self.frames(8);
     }
 
     /// Where a text is painted first.
@@ -1086,4 +1098,19 @@ fn a_value_of_modes_opens_its_list() {
     h.menu(p);
     h.press("back to default");
     assert!(!process(&h));
+}
+
+/// A node's box changes size when a program lands: the harness's frames wait for it, so a place
+/// read after an edit is where the box stays.
+#[test]
+fn a_place_read_after_an_edit_is_where_the_box_stays() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let p = h.find("walk").center();
+    h.click(p);
+    h.ctrl(Key::D);
+    h.ctrl(Key::Z);
+    let read = h.find("walk");
+    h.settle();
+    assert_eq!(h.find("walk"), read);
 }
