@@ -115,13 +115,16 @@ pub struct Score {
 pub struct Unscored {
     /// The error's text.
     pub why: String,
-    /// Whether every graph tried (every way of feeding its inputs, compiled once per check) was
+    /// Whether every graph tried (the graphs in order up to the first that compiles, then each
+    /// other way of feeding each input with the other inputs fed as in it; once per check) was
     /// refused only for what cannot be reached on this machine (a device that cannot be opened,
     /// or lacks a capability the code declares; [`crate::Invalid::unreachable`]) or as a way
     /// that does not fit ([`crate::Invalid::unfit`]), one at least for the first: not checked,
     /// never a failure. Every graph refused as not fitting, any other refusal, of the
-    /// component, its reference or any graph of it, whether or not another way compiled (code
-    /// a provider chooses is seen only in its way), and any failed run, is a failure.
+    /// component, its reference or any graph tried, whether or not another way compiled (code
+    /// a provider chooses is seen only in its way), and any failed run, is a failure. A fault
+    /// arising only from particular providers of two different inputs together is seen only
+    /// where that combination is among those tried.
     pub unreachable: bool,
 }
 
@@ -1118,9 +1121,9 @@ impl Candidates {
         self.sets.extend(other.sets);
     }
 
-    /// The `k`-th graph.
-    fn graph(&self, mut k: usize) -> Graph {
-        for (base, feeds) in &self.sets {
+    /// Where the `k`-th graph is: its base graph and the way of each of its feeds.
+    fn locate(&self, mut k: usize) -> (usize, Vec<usize>) {
+        for (s, (_, feeds)) in self.sets.iter().enumerate() {
             let n: usize = feeds.iter().map(|f| f.ways.len()).product();
             if k >= n {
                 k -= n;
@@ -1131,18 +1134,47 @@ impl Candidates {
                 picks[f] = k % feed.ways.len();
                 k /= feed.ways.len();
             }
-            let mut g = base.clone();
-            for (feed, &w) in feeds.iter().zip(&picks) {
-                let (way, id, port) = &feed.ways[w];
-                let from = splice(&mut g, way, &format!("i{}w{w}_", feed.input), id);
-                g.edges.push(edge((&from, port), ("c", feed.c)));
-                for id in &feed.refs {
-                    g.edges.push(edge((&from, port), (id, feed.r)));
-                }
-            }
-            return g;
+            return (s, picks);
         }
         panic!("no graph {k}")
+    }
+
+    /// The index of the graph of base graph `s` with the ways `picks` ([`Candidates::locate`]
+    /// undone).
+    fn index(&self, s: usize, picks: &[usize]) -> usize {
+        let before: usize = self.sets[..s].iter().map(|(_, feeds)| feeds.iter().map(|f| f.ways.len()).product::<usize>()).sum();
+        before + self.sets[s].1.iter().zip(picks).fold(0, |k, (feed, &w)| k * feed.ways.len() + w)
+    }
+
+    /// The indices of the graphs of the base graph of graph `k` differing from it in the way of
+    /// one feed alone: each other way of each feed once, the other feeds as in `k`.
+    fn each_way(&self, k: usize) -> Vec<usize> {
+        let (s, picks) = self.locate(k);
+        let mut found = vec![];
+        for (f, feed) in self.sets[s].1.iter().enumerate() {
+            for w in (0..feed.ways.len()).filter(|&w| w != picks[f]) {
+                let mut other = picks.clone();
+                other[f] = w;
+                found.push(self.index(s, &other));
+            }
+        }
+        found
+    }
+
+    /// The `k`-th graph.
+    fn graph(&self, k: usize) -> Graph {
+        let (s, picks) = self.locate(k);
+        let (base, feeds) = &self.sets[s];
+        let mut g = base.clone();
+        for (feed, &w) in feeds.iter().zip(&picks) {
+            let (way, id, port) = &feed.ways[w];
+            let from = splice(&mut g, way, &format!("i{}w{w}_", feed.input), id);
+            g.edges.push(edge((&from, port), ("c", feed.c)));
+            for id in &feed.refs {
+                g.edges.push(edge((&from, port), (id, feed.r)));
+            }
+        }
+        g
     }
 }
 
@@ -1376,13 +1408,19 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         }
         let mut refusals = vec![];
         let mut program = None;
-        // For the first seed every way is compiled (a fault in one, such as code its provider
-        // chooses, is a failure whichever compiles); the first compiling runs, and is kept.
-        let ks = match way {
-            Some(w) => w..w + 1,
-            None => 0..candidates.len(),
-        };
-        for k in ks {
+        // For the first seed the graphs are compiled in order up to the first that compiles,
+        // which runs and is kept for the other seeds; then each other way of feeding each input
+        // once, the other inputs fed as in it (a sum of the inputs' ways, not their product;
+        // none compiled twice). A refusal for a fault in any of them, such as in code one
+        // provider chooses, is a failure whichever compiled. A fault arising only from a
+        // combination of particular providers of two different inputs is seen only where that
+        // combination is among those tried.
+        let first = way.is_none();
+        let mut to_try = Some(way.unwrap_or(0)).filter(|&k| k < candidates.len());
+        let mut tried = std::collections::BTreeSet::new();
+        let mut each_way = vec![];
+        while let Some(k) = to_try {
+            tried.insert(k);
             let g = &left_out(lib, c, modes, candidates.graph(k));
             match Program::compile_with(g, lib, options) {
                 Ok(p) if program.is_none() => {
@@ -1400,10 +1438,21 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                     ideal.open_only = k >= whole;
                     ideal.devices = p.device_names();
                     program = Some(p);
+                    if first {
+                        each_way = candidates.each_way(k);
+                        each_way.reverse();
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
             }
+            to_try = if !first {
+                None
+            } else if program.is_none() {
+                Some(k + 1).filter(|&k| k < candidates.len())
+            } else {
+                std::iter::from_fn(|| each_way.pop()).find(|j| !tried.contains(j))
+            };
         }
         // Ways refused only for what cannot be reached here, or as not fitting, are set aside
         // and the rest judged: any refusal for a fault is a failure, said by every such refusal
