@@ -243,3 +243,37 @@ pub fn unopenable(lib: &Library) -> (&'static str, mr_core::ApiDecl) {
     };
     ("unopenable", decl)
 }
+
+/// The edge type the node type planted by [`formless`] gives.
+pub struct Formless;
+
+/// Planted: a node type `planted_formless` giving [`Formless`], its form left as `Default` gives
+/// it (empty), and a component `planted_unformed` of it stating no metadata, beside `lib`'s: the
+/// type's name, the component's, the library planted, and the library with the type's form
+/// stated (a field `is` offering `technique` and `unchecked`, the latter carrying no meaning)
+/// and the component stating `unchecked`.
+pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library) {
+    const IS: mr_core::MetaField = mr_core::MetaField {
+        name: "is",
+        values: &[mr_core::MetaValue::TECHNIQUE, mr_core::MetaValue { name: "unchecked", meaning: None }],
+        ..mr_core::MetaField::NONE
+    };
+    fn ty() -> mr_core::NodeType {
+        mr_core::NodeType { doc: "planted", outputs: vec![mr_core::EdgeOf::of::<Formless>()], ..Default::default() }
+    }
+    fn stated() -> mr_core::NodeType {
+        mr_core::NodeType { form: &[IS], ..ty() }
+    }
+    let component = |meta: &'static [(&'static str, &'static str)]| {
+        let new = mr_core::node_maker(|_| -> Box<dyn mr_core::DynNode> { panic!("planted: never made") });
+        let c = mr_core::Component { outputs: vec![mr_core::Port::of::<Formless>("out")], meta, ..mr_core::Component::new("planted", new) };
+        mr_core::component_maker(move || c.clone())
+    };
+    let with = |t: mr_core::MakeNodeType, c: mr_core::MakeComponent| {
+        let mut l = lib.clone();
+        l.types.push(("planted_formless", t));
+        l.components.push(("planted_unformed", c));
+        l
+    };
+    ("planted_formless", "planted_unformed", with(ty, component(&[])), with(stated, component(&[("is", "unchecked")])))
+}

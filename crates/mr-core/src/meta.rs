@@ -159,6 +159,12 @@ pub fn fit(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Result<Option
     Ok(meaning)
 }
 
+/// Whether `t`'s form offers a value carrying a meaning to the checks: else no node of the type
+/// could state whether it is checked, and every component of it is refused ([`refused`]).
+pub fn offers_meaning(t: &NodeType) -> bool {
+    t.form.iter().any(|f| f.values.iter().any(|v| v.meaning.is_some()))
+}
+
 /// The values `meta` gives the subtype fields of `t`'s form ([`MetaField::subtype`]), in the
 /// form's order: each stated value, or the field's default where not stated.
 pub fn subtype(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Vec<(&'static str, Option<&'static str>)> {
@@ -215,7 +221,8 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 }
 
 /// What the library refuses, each in plain words: a component whose ports match no declared
-/// node type, one whose metadata does not fit its type's form, one reading a part only with a
+/// node type, one whose metadata does not fit its type's form, one of a type whose form offers
+/// no value carrying a meaning ([`offers_meaning`]), one reading a part only with a
 /// feature that is none of its own, a technique whose subtype no reference of its type states
 /// ([`subtype`]), two node types declaring the
 /// same edge types (a type is declared in one place), a declared check of a source's type that
@@ -238,8 +245,9 @@ pub fn refused(lib: &Library) -> Vec<String> {
 }
 
 /// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
-/// type, its metadata does not fit its type's form, it reads a part only with a feature none of
-/// its ports exists only with, no reference of its type states its subtype ([`subtype`]), it
+/// type, its metadata does not fit its type's form, its type's form offers no value carrying a
+/// meaning ([`offers_meaning`]), it reads a part only with a feature none of its ports exists
+/// only with, no reference of its type states its subtype ([`subtype`]), it
 /// names an API wrongly ([`api_misfit`]), or its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
@@ -250,7 +258,8 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     })
 }
 
-/// Why component `name` (`c`) does not fit the library's node types, or a region it states names
+/// Why component `name` (`c`) does not fit the library's node types (its type found, its
+/// metadata not fitting the form, or the form offering no value carrying a meaning), or a region it states names
 /// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), or
 /// it reads a part only with a feature none of its ports exists only with, or it names an API
 /// wrongly ([`api_misfit`]), if so.
@@ -294,6 +303,10 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             names(c.outputs.iter().map(|p| p.ty_name))
         )),
         Some((t, ty)) => fit(ty, c.meta).err().map(|why| format!("component `{name}`: its metadata does not fit the form of its node type `{t}`: {why}")).or_else(|| {
+            (!offers_meaning(ty)).then(|| {
+                format!("component `{name}` of node type `{t}`: the form of its type offers no value carrying a meaning to the checks, so no node of it is compared, nor stated unchecked by a value of the form")
+            })
+        }).or_else(|| {
             let stated = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.within.iter().map(|w| w.region));
             stated.chain(c.cases.decides.iter().flat_map(|d| d.made.iter().copied())).find_map(|r| match r.takes {
                 Takes::Knob(k) if !c.knobs.iter().any(|d| d.name == k) => {

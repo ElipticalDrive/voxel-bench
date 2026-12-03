@@ -140,7 +140,10 @@ impl EdgeOf {
 /// types, port names and order aside) and the form of the metadata every node of it states
 /// ([`Component::meta`]). A component's type is found from its ports ([`crate::meta`]). Its
 /// `Default` states nothing (no edge types, checks or form): a declaration states what differs
-/// (`..Default::default()`), its form usually one of the fields `is` ([`MetaField::IS_COMPARED`]).
+/// (`..Default::default()`), its form always: it offers a value carrying a meaning to the checks
+/// (one of the fields `is`, such as [`MetaField::IS_COMPARED`]), else every component of the
+/// type is refused ([`crate::meta::offers_meaning`]), so being unchecked is always stated, by a
+/// value of the form carrying none.
 #[derive(Clone, Debug, Default)]
 pub struct NodeType {
     /// What the node type is.
@@ -152,7 +155,8 @@ pub struct NodeType {
     /// On a source's type (no inputs): the node types whose references check that its outputs
     /// keep their contract; empty where none does, and on every other type.
     pub checked_by: Vec<CheckedBy>,
-    /// The form of the metadata every node of the type states.
+    /// The form of the metadata every node of the type states; it offers a value carrying a
+    /// meaning to the checks ([`crate::meta::offers_meaning`]).
     pub form: &'static [MetaField],
 }
 

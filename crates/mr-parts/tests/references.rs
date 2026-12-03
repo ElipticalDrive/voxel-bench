@@ -238,6 +238,24 @@ fn a_technique_no_reference_covers_is_found_unless_stated_unchecked() {
     assert!(!mr_core::check::unchecked(&lib).contains(&"stated_unchecked"));
 }
 
+/// Planted ([`mr_testing::formless`]): a node type left with its empty form and a component of it
+/// are refused, in words naming both, and the component is not listed unchecked; with the form
+/// stated (a value carrying a meaning, one carrying none), the component stating the latter is
+/// not refused, and is listed unchecked.
+#[test]
+fn a_type_whose_form_offers_no_meaning_is_refused() {
+    let lib = mr_parts::library();
+    assert!(mr_core::meta::refused(&lib).is_empty(), "{:?}", mr_core::meta::refused(&lib));
+    let (ty, name, planted, stated) = mr_testing::formless(&lib);
+    let why = mr_core::meta::refusal(&planted, name, &planted.component(name).unwrap()).expect("refused");
+    println!("{why}");
+    assert!(why.contains(&format!("`{ty}`")) && why.contains(&format!("`{name}`")), "{why}");
+    assert_eq!(mr_core::meta::refused(&planted), vec![why]);
+    assert!(!mr_core::check::unchecked(&planted).contains(&name));
+    assert!(mr_core::meta::refused(&stated).is_empty(), "{:?}", mr_core::meta::refused(&stated));
+    assert!(mr_core::check::unchecked(&stated).contains(&name));
+}
+
 /// The type of the library's first technique with inputs, its form given one more field: the
 /// planted subtype `kind` (values `a`, `b`, `c`; default `a`, so every node of the library is
 /// of `a`).
