@@ -4,7 +4,7 @@
 //! canvas's layout, where reasons land, knobs typed on a node; graphs built from nothing by the
 //! gestures' commands, pickers, components changed, copying, wires dragged by the pointer;
 //! panes moved, by commands and by the pointer; what is kept, drafts, the table of keys.
-use mr_testing::graph;
+use mr_testing::{camera, edge_between, graph, rays, shown};
 use std::{
     fs,
     path::PathBuf,
@@ -214,6 +214,7 @@ fn edited(g: &Graph, e: &str) -> Graph {
 fn a_session_follows_its_graph() {
     let drive = Drive::default();
     let g = graph("spine.graph");
+    let (prim, _, camera_edge, hits) = spine_ids();
     let mut s = Session::start("spine", &g, &Around::default(), &drive, Leaving::default());
     s.shown_at([64, 40]);
     assert_eq!(s.state(), State::Compiling { runs: false });
@@ -224,7 +225,7 @@ fn a_session_follows_its_graph() {
 
     // A knob set live: no new program, another frame.
     let before = s.outputs()[0].words.clone();
-    let near = edited(&g, "knob prim tmax 1");
+    let near = edited(&g, &format!("knob {prim} tmax 1"));
     s.follow(&near, &drive);
     until(&mut s, &drive, "the knob's frame", |s| s.outputs()[0].words != before);
     assert_eq!(s.counts().0, 1);
@@ -234,21 +235,21 @@ fn a_session_follows_its_graph() {
     assert_eq!(s.counts().0, 1);
 
     // An edit that does not compile: the old program goes on, the reasons are kept.
-    let broken = edited(&g, "unbind cam.camera prim.camera");
+    let broken = edited(&g, &format!("unbind {camera_edge}"));
     s.follow(&broken, &drive);
     assert_eq!(s.state(), State::Compiling { runs: true });
     until(&mut s, &drive, "the reasons", |s| !s.reasons().is_empty());
     assert_eq!(s.state(), State::NotAsShown(s.reasons().len()));
-    assert!(s.reasons().iter().any(|r| r.at.contains("prim")), "{:?}", s.reasons());
+    assert!(s.reasons().iter().any(|r| r.at.contains(&prim)), "{:?}", s.reasons());
     another(&mut s, &drive);
     assert_eq!((s.counts().0, &s.outputs()[0].words), (2, &before));
     // A knob then compiles anew, what runs being another graph's program.
-    let broken = edited(&broken, "knob prim tmax 5");
+    let broken = edited(&broken, &format!("knob {prim} tmax 5"));
     s.follow(&broken, &drive);
     assert_eq!((s.counts().0, s.state()), (3, State::Compiling { runs: true }));
 
     // One that compiles.
-    let more = edited(&g, "add-output hits prim.hits");
+    let more = edited(&g, &format!("add-output hits {hits}"));
     s.follow(&more, &drive);
     until(&mut s, &drive, "the second output", |s| s.outputs().len() == 2);
     assert!(s.reasons().is_empty());
@@ -584,6 +585,17 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
     assert_eq!(colours.len(), types.len());
 }
 
+/// The spine's rays and camera and its edges between them, found by the graph's shape: the rays'
+/// id and component, the camera's edge into them (as `unbind` and `pick-also` give it) and the
+/// rays' hits.
+fn spine_ids() -> (String, String, String, String) {
+    let g = graph("spine.graph");
+    let prim = rays(&g);
+    let wire = edge_between(&g, &camera(&g).id, &prim.id);
+    let hits = edge_between(&g, &prim.id, &shown(&g).id);
+    (prim.id.clone(), prim.component.clone(), format!("{} {}", wire.from, wire.to), hits.from.to_string())
+}
+
 /// Clicks, typed text and keys as a window gives them.
 fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
@@ -592,7 +604,8 @@ fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
 #[test]
 fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
-    let steps = script::parse("zoom 1.5 node prim\nwait compiled").unwrap();
+    let (prim, component, ..) = spine_ids();
+    let steps = script::parse(&format!("zoom 1.5 node {prim}\nwait compiled")).unwrap();
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
     let t = Instant::now();
     let mut time = 0.0;
@@ -638,7 +651,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     assert_eq!(text(&app), was);
     // Set: in the graph's text, in the running frame, by the same program.
     typed(&mut app, "1", egui::Key::Enter);
-    assert!(text(&app).contains("node prim = primary tmax=1\n"), "{}", text(&app));
+    assert!(text(&app).contains(&format!("node {prim} = {component} tmax=1\n")), "{}", text(&app));
     while words(&app) == before {
         app.logic(&ctx);
         std::thread::sleep(Duration::from_millis(1));
@@ -646,7 +659,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     }
     assert_eq!(app.editor.shown().unwrap().session.counts().0, 1);
     // One the program refuses: red on its node, the reason under its row, the graph as typed.
-    app.editor.push(Command::parse("knob prim some_knob 3").unwrap());
+    app.editor.push(Command::parse(&format!("knob {prim} some_knob 3")).unwrap());
     let texts = loop {
         app.logic(&ctx);
         if app.editor.compiled() && !app.editor.shown().unwrap().session.reasons().is_empty() {
@@ -662,32 +675,35 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
 #[test]
 fn the_canvas_selects_moves_and_removes() {
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
-    let run = |app: &mut App, lines: &[&str]| -> Vec<String> {
+    let run = |app: &mut App, lines: &[String]| -> Vec<String> {
         lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
         app.editor.frame()
     };
-    assert!(run(&mut app, &["pick node prim", "pick-also edge cam.camera prim.camera", "pick-also node walk", "pick-also node walk"]).is_empty());
-    let prim = Item::Node("prim".into());
+    let lines = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+    let (id, _, wire, _) = spine_ids();
+    let walk = mr_testing::walk(&graph("spine.graph")).id.clone();
+    assert!(run(&mut app, &lines(&[&format!("pick node {id}"), &format!("pick-also edge {wire}"), &format!("pick-also node {walk}"), &format!("pick-also node {walk}")])).is_empty());
+    let prim = Item::Node(id.clone());
     let open = |app: &App| app.editor.shown().unwrap().selected.clone();
     assert_eq!(open(&app).len(), 2);
     // Moved and folded, renamed with its arrangement, tidied.
-    assert!(run(&mut app, &["move node prim 10 -20", "fold node prim on", "rename-node prim first"]).is_empty());
+    assert!(run(&mut app, &lines(&[&format!("move node {id} 10 -20"), &format!("fold node {id} on"), &format!("rename-node {id} first")])).is_empty());
     let first = Item::Node("first".into());
     assert!(open(&app).contains(&first));
     let layout = |app: &App| app.editor.shown().unwrap().doc.layout.clone();
     assert!(layout(&app).moved.contains(&(first.clone(), [10.0, -20.0])) && layout(&app).is_folded(&first));
-    assert!(run(&mut app, &["tidy", "undo"]).is_empty());
+    assert!(run(&mut app, &lines(&["tidy", "undo"])).is_empty());
     assert!(layout(&app).moved.is_empty() && layout(&app).is_folded(&prim));
     // Removed as one edit.
     let text = app.editor.shown().unwrap().doc.text();
-    assert!(run(&mut app, &["pick node prim", "pick-also edge cam.camera prim.camera", "delete"]).is_empty());
+    assert!(run(&mut app, &lines(&[&format!("pick node {id}"), &format!("pick-also edge {wire}"), "delete"])).is_empty());
     let g = app.editor.shown().unwrap().doc.graph().clone();
-    assert!(!g.nodes.iter().any(|n| n.id == "prim") && !g.edges.iter().any(|e| e.to.node == "prim"));
+    assert!(!g.nodes.iter().any(|n| n.id == id) && !g.edges.iter().any(|e| e.to.node == id));
     assert!(open(&app).is_empty());
-    assert!(run(&mut app, &["undo"]).is_empty());
+    assert!(run(&mut app, &lines(&["undo"])).is_empty());
     assert_eq!(app.editor.shown().unwrap().doc.text(), text);
     // Refused: what the graph has not.
-    assert_eq!(run(&mut app, &["pick node nothing", "move node nothing 1 1", "delete"]).len(), 3);
+    assert_eq!(run(&mut app, &lines(&["pick node nothing", "move node nothing 1 1", "delete"])).len(), 3);
 }
 
 /// Makes the commands of `line`; every change it makes is undone by one step and made again.
@@ -1143,7 +1159,8 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     let spine = format!("{ROOT}/graphs/spine.graph");
     let mut app = App::kept(std::slice::from_ref(&spine), None, dir.clone());
     run(&mut app, &ctx, &["scale 1.5", "text-scale 1.2", "dock view centre", "dock keys window", "dock-size left 0.4", "collapse left on"]);
-    run(&mut app, &ctx, &["move node prim 10.5 -20", "fold node prim on", "cap 60", "want 30", "speed 7", "fly 1 2 3 0.5 0.1"]);
+    let prim = spine_ids().0;
+    run(&mut app, &ctx, &[format!("move node {prim} 10.5 -20").as_str(), format!("fold node {prim} on").as_str(), "cap 60", "want 30", "speed 7", "fly 1 2 3 0.5 0.1"]);
     app.editor.push(Command::Open { path: format!("{ROOT}/graphs/reference.graph"), beside: false });
     run(&mut app, &ctx, &["select spine"]);
     let (docks, pose, layout) = (app.editor.docks.clone(), app.editor.pose, app.editor.shown().unwrap().doc.layout.clone());
@@ -1224,7 +1241,8 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     let drafts = || fs::read_dir(dir.join("drafts")).map_or(0, |d| d.count());
     let mut app = start(&[file.to_string_lossy().into_owned()]);
     assert_eq!(drafts(), 0);
-    run(&mut app, &ctx, &["knob prim tmax 3", "new", "add-node only some_component", "move node only 5 6"]);
+    let prim = spine_ids().0;
+    run(&mut app, &ctx, &[format!("knob {prim} tmax 3").as_str(), "new", "add-node only some_component", "move node only 5 6"]);
     let texts = |app: &App| app.editor.graphs.iter().map(|o| o.doc.text()).collect::<Vec<_>>();
     let edited = texts(&app);
     // While it runs, its drafts are nobody else's.

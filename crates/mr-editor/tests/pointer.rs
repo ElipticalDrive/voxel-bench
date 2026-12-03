@@ -303,6 +303,28 @@ fn node(name: &str) -> Item {
     Item::Node(name.into())
 }
 
+/// A node of the spine, found by the graph's shape.
+fn spine(find: for<'a> fn(&'a mr_core::Graph) -> &'a mr_core::graph::NodeSpec) -> mr_core::graph::NodeSpec {
+    find(&mr_testing::graph("spine.graph")).clone()
+}
+
+/// The spine's rays, walk, camera and storage.
+fn prim_id() -> String {
+    spine(mr_testing::rays).id
+}
+
+fn walk_id() -> String {
+    spine(mr_testing::walk).id
+}
+
+fn cam_id() -> String {
+    spine(mr_testing::camera).id
+}
+
+fn store_id() -> String {
+    spine(mr_testing::storage).id
+}
+
 #[test]
 fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
     // The rays: found by the graph's shape.
@@ -343,35 +365,35 @@ fn nodes_are_selected_and_dragged() {
     h.click(p);
     assert_eq!(h.selected(), [node(&prim)]);
     h.mods = Modifiers::SHIFT;
-    let w = h.find("walk").center();
+    let w = h.find(&walk_id()).center();
     h.click(w);
-    assert_eq!(h.selected(), [node(&prim), node("walk")]);
+    assert_eq!(h.selected(), [node(&prim), node(&walk_id())]);
     h.click(w);
     assert_eq!(h.selected(), [node(&prim)]);
     h.mods = Modifiers::NONE;
     h.click(EMPTY);
     assert!(h.selected().is_empty());
     // Dragged alone.
-    let cam = h.find("cam").center();
+    let cam = h.find(&cam_id()).center();
     h.drag(p, p + vec2(40.0, -60.0), LEFT);
     assert!((h.find(&prim).center() - p - vec2(40.0, -60.0)).length() < 2.0);
-    assert!((h.find("cam").center() - cam).length() < 2.0);
+    assert!((h.find(&cam_id()).center() - cam).length() < 2.0);
     let layout = |h: &Hand| h.app.editor.shown().unwrap().doc.layout.clone();
     assert_eq!(layout(&h).moved.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), [node(&prim)]);
     // A rectangle with Shift, what it holds goes along with one of it.
     h.run("tidy");
     h.click(EMPTY);
-    let (cam, store) = (h.find("cam"), h.find("store"));
+    let (cam, store) = (h.find(&cam_id()), h.find(&store_id()));
     h.mods = Modifiers::SHIFT;
     let from = pos2(cam.min.x - 20.0, cam.min.y - 25.0);
     h.drag(from, pos2(store.max.x + 6.0, store.max.y + 4.0), LEFT);
     h.mods = Modifiers::NONE;
     let picked = h.selected();
-    assert!(picked.contains(&node("cam")) && picked.contains(&node("store")) && !picked.contains(&node("walk")), "{picked:?}");
-    let (cam, store) = (h.find("cam").center(), h.find("store").center());
+    assert!(picked.contains(&node(&cam_id())) && picked.contains(&node(&store_id())) && !picked.contains(&node(&walk_id())), "{picked:?}");
+    let (cam, store) = (h.find(&cam_id()).center(), h.find(&store_id()).center());
     h.drag(cam, cam + vec2(10.0, -50.0), LEFT);
-    assert!((h.find("cam").center() - cam - vec2(10.0, -50.0)).length() < 2.0);
-    assert!((h.find("store").center() - store - vec2(10.0, -50.0)).length() < 2.0);
+    assert!((h.find(&cam_id()).center() - cam - vec2(10.0, -50.0)).length() < 2.0);
+    assert!((h.find(&store_id()).center() - store - vec2(10.0, -50.0)).length() < 2.0);
     // A fold is opened by a click.
     let fold = h.texts.iter().find(|t| t.0.starts_with("⏵ flown")).unwrap().1.center();
     h.click(fold);
@@ -383,22 +405,22 @@ fn a_double_click_renames() {
     let mut h = Hand::new("spine.graph", CANVAS);
     h.settle();
     let has = |h: &Hand, n: &str| h.graph().nodes.iter().any(|m| m.id == n);
-    let p = h.find("walk").center();
+    let p = h.find(&walk_id()).center();
     h.double(p);
     h.write("er");
     h.key(Key::Enter);
-    assert!(has(&h, "walker") && !has(&h, "walk"), "{}", h.text());
+    assert!(has(&h, &format!("{}er", walk_id())) && !has(&h, &walk_id()), "{}", h.text());
     h.settle();
-    let p = h.find("walker").center();
+    let p = h.find(&format!("{}er", walk_id())).center();
     h.double(p);
     h.write("s");
     h.key(Key::Escape);
-    assert!(has(&h, "walker"), "{}", h.text());
+    assert!(has(&h, &format!("{}er", walk_id())), "{}", h.text());
     // Left for something else, what was typed is taken.
     h.double(p);
     h.write("s");
     h.click(EMPTY);
-    assert!(has(&h, "walkers"), "{}", h.text());
+    assert!(has(&h, &format!("{}ers", walk_id())), "{}", h.text());
     h.settle();
     let p = h.find("world").center();
     h.double(p);
@@ -434,7 +456,7 @@ fn the_menus_of_background_and_node_do_what_they_say() {
         assert_ne!(h.text(), was, "{entry}");
         undo(&mut h);
     }
-    h.run("pick node walk");
+    h.run(&format!("pick node {}", walk_id()));
     h.frame(vec![Event::Copy]);
     h.frames(3);
     h.menu(EMPTY);
@@ -447,29 +469,29 @@ fn the_menus_of_background_and_node_do_what_they_say() {
         h.menu(p);
         assert_eq!(h.asked(), Some(&Asked::Menu(Of::Item(node(n)))));
     };
-    for (entry, filter) in [("component: dda ⏵", "ray"), ("kernel: the default one ⏵", ""), ("API: not stated ⏵", "")] {
-        menu(&mut h, "walk");
-        h.press(entry);
+    for (entry, filter) in [(format!("component: {} ⏵", spine(mr_testing::walk).component), "ray"), ("kernel: the default one ⏵".into(), ""), ("API: not stated ⏵".into(), "")] {
+        menu(&mut h, &walk_id());
+        h.press(&entry);
         assert!(matches!(h.asked(), Some(Asked::Pick(_))), "{entry}");
         h.write(filter);
         h.key(Key::Escape);
         assert!(h.asked().is_none() && h.text() == was, "{entry}");
     }
-    menu(&mut h, "walk");
+    menu(&mut h, &walk_id());
     h.press("rename");
     h.write("er");
     h.key(Key::Enter);
-    assert!(h.graph().nodes.iter().any(|n| n.id == "walker"), "{}", h.text());
+    assert!(h.graph().nodes.iter().any(|n| n.id == format!("{}er", walk_id())), "{}", h.text());
     undo(&mut h);
-    menu(&mut h, "walk");
+    menu(&mut h, &walk_id());
     h.press("copy");
-    menu(&mut h, "walk");
+    menu(&mut h, &walk_id());
     h.press("duplicate");
     assert_eq!(h.graph().nodes.len(), 6);
     undo(&mut h);
-    menu(&mut h, "walk");
+    menu(&mut h, &walk_id());
     h.press("remove");
-    assert!(!h.graph().nodes.iter().any(|n| n.id == "walk"));
+    assert!(!h.graph().nodes.iter().any(|n| n.id == walk_id()));
     undo(&mut h);
     // An input's, an output's.
     let p = h.find("view").center();
@@ -488,7 +510,7 @@ fn the_menus_of_background_and_node_do_what_they_say() {
     assert!(h.graph().outputs.is_empty());
     undo(&mut h);
     // A menu clicked past closes, doing nothing.
-    menu(&mut h, "walk");
+    menu(&mut h, &walk_id());
     h.click(EMPTY);
     assert!(h.asked().is_none() && h.text() == was);
 }
@@ -501,7 +523,7 @@ fn the_menus_of_edge_and_port_do_what_they_say() {
     let edge = |h: &Hand| h.graph().edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").unwrap().clone();
     let menu = |h: &mut Hand| {
         // The wire is under its badge.
-        let a = h.output("prim", "hits");
+        let a = h.output(&prim_id(), "hits");
         let b = h.input("shade", "hits");
         h.menu(a.lerp(b, 0.5));
         assert!(matches!(h.asked(), Some(Asked::Menu(Of::Item(Item::Edge(e)))) if e.to.node == "shade" && e.to.port == "hits"), "{:?}", h.asked());
@@ -551,15 +573,15 @@ fn the_menus_of_edge_and_port_do_what_they_say() {
     assert!(!h.graph().edges.iter().any(|e| e.to.node == "shade" && e.to.port == "hits"));
     undo(&mut h);
     // A wire's click picks it; Delete removes it.
-    let (a, b) = (h.output("prim", "hits"), h.input("shade", "hits"));
+    let (a, b) = (h.output(&prim_id(), "hits"), h.input("shade", "hits"));
     h.click(a.lerp(b, 0.5));
     assert!(matches!(h.selected().as_slice(), [Item::Edge(_)]));
     h.key(Key::Delete);
     assert!(!h.graph().edges.iter().any(|e| e.to.port == "hits"));
     undo(&mut h);
     // Ports: by their dot, by their name.
-    let dot = h.output("prim", "hits");
-    let name = h.near("prim", "hits").center();
+    let dot = h.output(&prim_id(), "hits");
+    let name = h.near(&prim_id(), "hits").center();
     for p in [dot, name] {
         h.menu(p);
         assert!(matches!(h.asked(), Some(Asked::Menu(Of::Port { output: true, .. }))), "{:?}", h.asked());
@@ -579,7 +601,7 @@ fn the_menus_of_edge_and_port_do_what_they_say() {
     let dot = h.input("shade", "hits");
     h.menu(dot);
     assert!(matches!(h.asked(), Some(Asked::Menu(Of::Port { output: false, .. }))), "{:?}", h.asked());
-    h.press("unbind prim.hits");
+    h.press(&format!("unbind {}.hits", prim_id()));
     assert!(!h.graph().edges.iter().any(|e| e.to.port == "hits"));
     undo(&mut h);
 }
@@ -598,16 +620,16 @@ fn wires_are_dragged_and_the_picker_goes_by_keys() {
         let boxed = h.texts.iter().find(|t| t.0.starts_with("⏵ flown")).unwrap().1;
         pos2(boxed.max.x + 10.0, v.max.y + 1.0)
     };
-    let to = h.input("cam", "view");
+    let to = h.input(&cam_id(), "view");
     h.drag(from, to, LEFT);
-    assert!(h.graph().edges.iter().any(|e| e.from.node == "view" && e.to.node == "cam"), "{}", h.text());
+    assert!(h.graph().edges.iter().any(|e| e.from.node == "view" && e.to.node == cam_id()), "{}", h.text());
     h.run("undo");
     h.run("undo");
     h.settle();
     assert_eq!(h.text(), was);
     // Dropped on a port that does not fit: nothing, said why beside the pointer.
-    let (carried, taken) = (h.edge_from("cam"), h.edge_from("lighting"));
-    let (a, b) = (h.output("cam", &carried.from.port), h.input(&taken.to.node, &taken.to.port));
+    let (carried, taken) = (h.edge_from(&cam_id()), h.edge_from("lighting"));
+    let (a, b) = (h.output(&cam_id(), &carried.from.port), h.input(&taken.to.node, &taken.to.port));
     h.drag(a, b, LEFT);
     assert_eq!(h.text(), was);
     // Dropped on empty canvas: the picker of what takes it.
@@ -626,21 +648,21 @@ fn wires_are_dragged_and_the_picker_goes_by_keys() {
     assert!(h.asked().is_none());
     let made = h.graph().nodes.last().unwrap().clone();
     assert_eq!(h.graph().nodes.len(), 6);
-    assert!(h.graph().edges.iter().any(|e| e.from.node == "cam" && e.to.node == made.id), "{}", h.text());
+    assert!(h.graph().edges.iter().any(|e| e.from.node == cam_id() && e.to.node == made.id), "{}", h.text());
     h.run("undo");
     h.settle();
     assert_eq!(h.text(), was);
     // Filtered; a click picks.
     h.menu(EMPTY);
     h.press("add a node ⏵");
-    let stored = h.component("store");
+    let stored = h.component(&store_id());
     h.write(&stored);
     h.press(&stored);
     assert_eq!(h.graph().nodes.last().unwrap().component, stored);
     // Escape while a wire is dragged lets it go.
     h.run("undo");
     h.settle();
-    let a = h.output("cam", &carried.from.port);
+    let a = h.output(&cam_id(), &carried.from.port);
     h.time += 1.0;
     h.at(a);
     h.button(a, LEFT, true);
@@ -660,17 +682,17 @@ fn copied_pasted_duplicated_and_deleted_by_keys() {
     let mut h = Hand::new("spine.graph", CANVAS);
     h.settle();
     let was = h.text();
-    let p = h.find("walk").center();
+    let p = h.find(&walk_id()).center();
     h.click(p);
     h.frame(vec![Event::Copy]);
     h.frames(2);
-    let text = "node walk = dda\n";
-    h.frame(vec![Event::Paste(text.into())]);
+    let text = format!("node {} = {}\n", walk_id(), spine(mr_testing::walk).component);
+    h.frame(vec![Event::Paste(text)]);
     h.frames(6);
     assert_eq!(h.graph().nodes.len(), 6, "{}", h.text());
     h.ctrl(Key::Z);
     assert_eq!(h.text(), was);
-    let p = h.find("walk").center();
+    let p = h.find(&walk_id()).center();
     h.click(p);
     h.ctrl(Key::D);
     assert_eq!(h.graph().nodes.len(), 6, "{}", h.text());
@@ -679,7 +701,7 @@ fn copied_pasted_duplicated_and_deleted_by_keys() {
     assert_eq!(h.graph().nodes.len(), 6);
     h.ctrl(Key::Z);
     assert_eq!(h.text(), was);
-    let p = h.find("walk").center();
+    let p = h.find(&walk_id()).center();
     h.click(p);
     h.key(Key::Delete);
     assert_eq!(h.graph().nodes.len(), 4);
@@ -689,14 +711,14 @@ fn copied_pasted_duplicated_and_deleted_by_keys() {
 
 #[test]
 fn a_value_is_typed_taken_and_put_back() {
-    let mut h = Hand::new("spine.graph", &format!("zoom 1.2 node prim\n{CANVAS}"));
+    let mut h = Hand::new("spine.graph", &format!("zoom 1.2 node {}\n{CANVAS}", prim_id()));
     h.settle();
     let value = |h: &Hand| {
         // The value left of its name.
         let name = h.find("tmax");
         pos2(name.min.x - 40.0, name.center().y)
     };
-    let knobs = |h: &Hand| h.graph().nodes.iter().find(|n| n.id == "prim").unwrap().knobs.clone();
+    let knobs = |h: &Hand| h.graph().nodes.iter().find(|n| n.id == prim_id()).unwrap().knobs.clone();
     let typed = |h: &mut Hand, text: &str| {
         let p = value(h);
         h.click(p);
@@ -813,10 +835,10 @@ fn saving_is_by_ctrl_s_unless_a_tile_has_the_keyboard() {
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
     let was = disk();
-    h.run("knob prim tmax 5");
+    h.run(&format!("knob {} tmax 5", prim_id()));
     h.ctrl(Key::S);
     assert!(disk().contains("tmax=5") && !h.app.editor.shown().unwrap().doc.dirty());
-    h.run("knob prim tmax 6");
+    h.run(&format!("knob {} tmax 6", prim_id()));
     let eye = h.app.editor.pose.unwrap().eye;
     h.click(pos2(1000.0, 300.0));
     h.mods = CTRL;
@@ -836,7 +858,7 @@ fn unsaved_edits_are_asked_about() {
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
     let was = disk();
-    h.run("knob prim tmax 5");
+    h.run(&format!("knob {} tmax 5", prim_id()));
     // Cancelled, and by Escape: still open, unsaved.
     let close = |h: &mut Hand| {
         let p = h.find("✖").center();
@@ -856,14 +878,14 @@ fn unsaved_edits_are_asked_about() {
     h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
     h.frames(3);
     h.settle();
-    h.run("knob prim tmax 6");
+    h.run(&format!("knob {} tmax 6", prim_id()));
     close(&mut h);
     h.press("Discard");
     assert!(h.app.editor.graphs.is_empty() && disk().contains("tmax=5"));
     // Quitting asks the same.
     h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
     h.frames(3);
-    h.run("knob prim tmax 6");
+    h.run(&format!("knob {} tmax 6", prim_id()));
     h.app.editor.push(Command::Quit);
     h.frames(5);
     assert!(h.seen("Unsaved edits").is_some() && !h.app.editor.leave);
@@ -1106,11 +1128,11 @@ fn a_value_of_modes_opens_its_list() {
 fn a_place_read_after_an_edit_is_where_the_box_stays() {
     let mut h = Hand::new("spine.graph", CANVAS);
     h.settle();
-    let p = h.find("walk").center();
+    let p = h.find(&walk_id()).center();
     h.click(p);
     h.ctrl(Key::D);
     h.ctrl(Key::Z);
-    let read = h.find("walk");
+    let read = h.find(&walk_id());
     h.settle();
-    assert_eq!(h.find("walk"), read);
+    assert_eq!(h.find(&walk_id()), read);
 }

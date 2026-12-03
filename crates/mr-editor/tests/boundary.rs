@@ -1,6 +1,6 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
 //! go and their features, options, isolation and the check, all by the commands of a script.
-use mr_testing::graph_text;
+use mr_testing::{camera, edge_between, graph, graph_text, rays, shown};
 use std::{
     env, fs,
     path::PathBuf,
@@ -19,6 +19,16 @@ use mr_editor::{
     session::{Launch, State},
 };
 use mr_parts::image::Image;
+
+/// The spine's rays and its edges, found by the graph's shape: the rays' id, the camera's edge
+/// into them (as `unbind` gives it), the rays' hits and the graph's output (the shading's).
+fn spine_ids() -> (String, String, String, String) {
+    let g = graph("spine.graph");
+    let prim = rays(&g);
+    let wire = edge_between(&g, &camera(&g).id, &prim.id);
+    let hits = edge_between(&g, &prim.id, &shown(&g).id);
+    (prim.id.clone(), format!("{} {}", wire.from, wire.to), hits.from.to_string(), g.outputs[0].1.to_string())
+}
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// Set for a worker process this test binary is.
@@ -258,7 +268,7 @@ fn features_are_rows_of_outputs() {
     assert_eq!((r.value, r.default), (1.0, Some(1.0)));
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
-    assert!(open(&e).doc.text().contains(&format!("output image = shade.colour {on}=0\n")));
+    assert!(open(&e).doc.text().contains(&format!("output image = {} {on}=0\n", spine_ids().3)));
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
     until(&mut e, SIZE, "built", |e| open(e).session.state() != State::Building);
@@ -269,7 +279,7 @@ fn features_are_rows_of_outputs() {
     // Those nothing on the path gives are listed; asked for all the same, the reason is on the
     // row.
     let g = open(&e).doc.graph().clone();
-    make(&mut e, &["add-output seen prim.hits", "output-knob seen some_feature 1"]);
+    make(&mut e, &[&format!("add-output seen {}", spine_ids().2), "output-knob seen some_feature 1"]);
     until(&mut e, SIZE, "the reason", |e| !open(e).session.reasons().is_empty());
     let mut l = lines(&e, "seen");
     let reasons = open(&e).session.reasons().iter().map(|r| r.reason.clone()).collect();
@@ -287,7 +297,7 @@ fn outputs_go_where_they_are_told() {
     let _ = fs::remove_dir_all(&dir);
     let (ppm, words) = (dir.join("image.ppm"), dir.join("hits"));
     fs::create_dir_all(&dir).unwrap();
-    let mut e = editor(&(graph_text("spine.graph") + "output hits = prim.hits\n"));
+    let mut e = editor(&(graph_text("spine.graph") + &format!("output hits = {}\n", spine_ids().2)));
     settled(&mut e, SIZE);
     assert!(says(&lines(&e, "image"), "to view") && says(&lines(&e, "hits"), "to view"));
     assert!(refused(&mut e, "goes seen view").contains("no output node or observed edge"));
@@ -386,13 +396,14 @@ fn options_and_isolation_compile_anew() {
     assert_eq!(alike(open(&e).session.status().unwrap()), thread);
     // Knobs go to it; the reasons come with their places.
     let compiled = open(&e).session.counts().0;
-    make(&mut e, &["knob prim tmax 1"]);
+    let (prim, wire, ..) = spine_ids();
+    make(&mut e, &[&format!("knob {prim} tmax 1")]);
     until(&mut e, SIZE, "the knob", |e| open(e).session.outputs()[0].words != by_thread);
     assert_eq!(open(&e).session.counts().0, compiled);
-    make(&mut e, &["unbind cam.camera prim.camera"]);
+    make(&mut e, &[&format!("unbind {wire}")]);
     until(&mut e, SIZE, "the reasons", |e| !open(e).session.reasons().is_empty());
     let reasons = open(&e).session.reasons().to_vec();
-    assert!(matches!(open(&e).session.state(), State::NotAsShown(_)) && reasons.iter().any(|r| r.at.contains("prim")));
+    assert!(matches!(open(&e).session.state(), State::NotAsShown(_)) && reasons.iter().any(|r| r.at.contains(&prim)));
     make(&mut e, &["isolate thread"]);
     until(&mut e, SIZE, "the reasons", |e| e.compiled());
     assert_eq!(open(&e).session.reasons(), reasons);
@@ -420,13 +431,13 @@ fn a_frame_is_checked_against_the_reference() {
     let (_, page) = boundary::page(&e.outside(open(&e)));
     assert!(says(&page, "as the reference: image 100 %"), "{page:?}");
     // Broken by a knob.
-    make(&mut e, &["knob prim tmax 3"]);
+    make(&mut e, &[&format!("knob {} tmax 3", spine_ids().0)]);
     settled(&mut e, SIZE);
     make(&mut e, &["check now"]);
     let broken = done(&mut e);
     assert!(broken[0].1 < broken[0].2, "{broken:?}");
     // On, the first frame after each compile is checked; what was said of the last is gone.
-    make(&mut e, &["knob prim tmax -", "check on", "restart"]);
+    make(&mut e, &[&format!("knob {} tmax -", spine_ids().0), "check on", "restart"]);
     until(&mut e, SIZE, "compiled", |e| e.compiled());
     assert_eq!(done(&mut e), [("image".into(), all, all)]);
     // A world edited all along: the reference is given every value.

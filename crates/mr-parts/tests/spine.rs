@@ -4,7 +4,7 @@
 //! devices, APIs chosen, one-unit kernels, live knobs, fusion), each variant matching the
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
-use mr_testing::{edge_between, feeders, frame, graph, shown, unopened};
+use mr_testing::{camera, edge_between, frame, graph, rays, shown, storage, unopened, walk};
 use std::sync::OnceLock;
 
 use mr_parts::{Fed, image::Image};
@@ -33,12 +33,7 @@ struct Spine {
 
 impl Spine {
     fn of(g: &Graph) -> Spine {
-        let shade = shown(g);
-        let prim = feeders(g, &shade.id).into_iter().next().expect("rays feed the shading");
-        let of_prim = feeders(g, &prim.id);
-        let walk = of_prim.iter().find(|n| !feeders(g, &n.id).is_empty()).expect("a walk");
-        let cam = of_prim.iter().find(|n| feeders(g, &n.id).is_empty()).expect("a camera");
-        let store = feeders(g, &walk.id).into_iter().next().expect("a storage");
+        let (shade, prim, walk, cam, store) = (shown(g), rays(g), walk(g), camera(g), storage(g));
         let hits = edge_between(g, &prim.id, &shade.id);
         Spine {
             cam: cam.id.clone(),

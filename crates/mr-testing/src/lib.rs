@@ -133,13 +133,25 @@ pub fn rays(g: &Graph) -> &mr_core::graph::NodeSpec {
     }
 }
 
-/// The storage of a spine-shaped graph: the feeder of the rays' fed feeder (the walk).
-pub fn storage(g: &Graph) -> &mr_core::graph::NodeSpec {
-    let walk = feeders(g, &rays(g).id)
+/// The walk of a spine-shaped graph: the rays' feeder that is itself fed by a node.
+pub fn walk(g: &Graph) -> &mr_core::graph::NodeSpec {
+    feeders(g, &rays(g).id)
         .into_iter()
         .find(|n| !feeders(g, &n.id).is_empty())
-        .expect("a walk feeding the rays");
-    feeders(g, &walk.id).into_iter().next().expect("a storage feeding the walk")
+        .expect("a walk feeding the rays")
+}
+
+/// The camera of a spine-shaped graph: the rays' feeder that nothing feeds.
+pub fn camera(g: &Graph) -> &mr_core::graph::NodeSpec {
+    feeders(g, &rays(g).id)
+        .into_iter()
+        .find(|n| feeders(g, &n.id).is_empty())
+        .expect("a camera feeding the rays")
+}
+
+/// The storage of a spine-shaped graph: the feeder of the walk.
+pub fn storage(g: &Graph) -> &mr_core::graph::NodeSpec {
+    feeders(g, &walk(g).id).into_iter().next().expect("a storage feeding the walk")
 }
 
 /// The input of the type `ty` (the only one): found by its type where the type says it.
