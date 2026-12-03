@@ -187,15 +187,7 @@ impl Program {
                 self.running = calls.clone();
                 self.unit(e, &calls, ALL);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
-                // Holding its type's empty value (or made for what arrived, none having
-                // arrived), it is not called.
-                let empty = self.arrived_root.get(&n).is_some_and(|r| self.empty_now.contains(r))
-                    || self.plan.nodes[n].slots.iter().any(|s| self.empty_now.contains(s));
-                if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty) {
-                    self.running = vec![(n, f)];
-                    self.take_back(n);
-                    self.native_call(n, f, caller, ALL);
-                }
+                self.open_call(n, f);
             } else if let [e] = self.exec[n][..] {
                 self.fit_late(n, f);
                 self.keep_starts(&[(n, f)]);
@@ -228,6 +220,19 @@ impl Program {
         match self.exec[n][..] {
             [e] if !self.engines[e].facts.native => Some(e),
             _ => None,
+        }
+    }
+
+    /// Makes the value of open function `f` of node `n` for its native callers, if one reads it
+    /// at run time: holding its type's empty value (or made for what arrived, none having
+    /// arrived), it is not called.
+    pub(super) fn open_call(&mut self, n: usize, f: usize) {
+        let empty = self.arrived_root.get(&n).is_some_and(|r| self.empty_now.contains(r))
+            || self.plan.nodes[n].slots.iter().any(|s| self.empty_now.contains(s));
+        if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty) {
+            self.running = vec![(n, f)];
+            self.take_back(n);
+            self.native_call(n, f, caller, ALL);
         }
     }
 

@@ -75,8 +75,8 @@ impl DynNode for Node {
                     }
                 }
             }
-            1 => io.put::<heightfield::Value>(0, self.0.clone()),
-            _ => io.put::<voxel_volume::Value>(1, self.0.clone()),
+            1 => io.put::<heightfield::Value>(0, crate::indirect::shared(self.0.clone())),
+            _ => io.put::<voxel_volume::Value>(1, crate::indirect::shared(self.0.clone())),
         }
     }
 }

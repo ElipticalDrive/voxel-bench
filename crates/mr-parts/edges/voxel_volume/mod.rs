@@ -2,6 +2,8 @@
 //! outside the bounds is empty.
 use std::sync::Arc;
 
+use crate::indirect::{Indirect, tick};
+
 use mr_core::{ApiType, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
 pub trait VoxelVolume {
@@ -82,10 +84,89 @@ pub fn empty_given(offered: bool) -> fn(&(dyn VoxelVolume + Send + Sync), [i32; 
 /// What a voxel-volume edge carries.
 pub type Value = Arc<dyn VoxelVolume + Send + Sync>;
 
+/// A reference to one calls it (code built together holds its providers' values so).
+impl<T: VoxelVolume + ?Sized> VoxelVolume for &T {
+    #[inline]
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        (**self).bounds()
+    }
+    #[inline]
+    fn material(&self, cell: [i32; 3]) -> u16 {
+        (**self).material(cell)
+    }
+    #[inline]
+    fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        (**self).empty(lo, hi)
+    }
+    #[inline]
+    fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
+        (**self).material_at(cell, at)
+    }
+    #[inline]
+    fn empty_at(&self, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
+        (**self).empty_at(lo, hi, at)
+    }
+}
+
+/// A shared one calls it.
+impl<T: VoxelVolume + ?Sized> VoxelVolume for Arc<T> {
+    #[inline]
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        (**self).bounds()
+    }
+    #[inline]
+    fn material(&self, cell: [i32; 3]) -> u16 {
+        (**self).material(cell)
+    }
+    #[inline]
+    fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        (**self).empty(lo, hi)
+    }
+    #[inline]
+    fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
+        (**self).material_at(cell, at)
+    }
+    #[inline]
+    fn empty_at(&self, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
+        (**self).empty_at(lo, hi, at)
+    }
+}
+
+/// Its dynamic form: each call counted.
+impl<T: VoxelVolume> VoxelVolume for Indirect<T> {
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        tick();
+        self.0.bounds()
+    }
+    fn material(&self, cell: [i32; 3]) -> u16 {
+        tick();
+        self.0.material(cell)
+    }
+    fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        tick();
+        self.0.empty(lo, hi)
+    }
+    fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
+        tick();
+        self.0.material_at(cell, at)
+    }
+    fn empty_at(&self, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
+        tick();
+        self.0.empty_at(lo, hi, at)
+    }
+}
+
+/// The volume carried, as its dynamic form (scalar code calling it at run time).
+#[inline]
+pub fn open(v: &Value) -> &(dyn VoxelVolume + Send + Sync) {
+    &**v
+}
+
 /// A port carrying a voxel volume. Its empty value: no cell (empty bounds, material 0
 /// everywhere).
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).type_fn(EMPTY).type_fn(CURSOR).code("wgsl", 
+    let port = Port::of::<Value>(name).type_fn(EMPTY).type_fn(CURSOR);
+    port.code("scalar", concat!(module_path!(), "::{open}")).code("wgsl", 
         "// A voxel volume provides: fn $self.PORT.bounds_min() -> vec3<i32>, fn $self.PORT.bounds_max() -> vec3<i32>\n\
          // (max exclusive; empty when any max <= min), fn $self.PORT.material(cell: vec3<i32>) -> u32\n\
          // and, if it offers `empty`, fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool;\n\

@@ -47,7 +47,7 @@ impl DynNode for Node {
                 }
             }
         } else {
-            io.put::<voxel_volume::Value>(0, self.0.clone());
+            io.put::<voxel_volume::Value>(0, crate::indirect::shared(self.0.clone()));
         }
     }
 }

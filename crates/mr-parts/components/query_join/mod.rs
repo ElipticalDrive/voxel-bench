@@ -1,7 +1,6 @@
 //! Two ray queries as one: each ray asked of both, the nearer hit kept, of equally near ones the
 //! first query's (so a world of voxels and a mesh, or any two, are asked as one world by every
 //! place that casts rays).
-use std::sync::Arc;
 
 use crate::edges::ray_query::{self, Hit, Orient, Orientation, RayQuery};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -40,7 +39,8 @@ $end
 struct Node(bool);
 
 fn run<O: Orient>(io: &mut Io) {
-    let q: ray_query::Value<O> = Arc::new(Join(ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1)));
+    let (first, second) = (ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1));
+    let q: ray_query::Value<O> = crate::indirect::shared(Join(first, second));
     io.put(0, q);
 }
 

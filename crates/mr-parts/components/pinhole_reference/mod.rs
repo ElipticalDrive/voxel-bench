@@ -64,7 +64,7 @@ impl DynNode for Node {
         if f == 0 {
             self.camera = Arc::new(Node::aimed(io.input::<View>(0)));
         } else {
-            io.put::<camera::Value>(0, self.camera.clone());
+            io.put::<camera::Value>(0, crate::indirect::shared(self.camera.clone()));
         }
     }
 }

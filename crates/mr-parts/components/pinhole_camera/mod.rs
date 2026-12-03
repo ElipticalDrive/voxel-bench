@@ -8,9 +8,16 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-struct Node {
+pub struct Node {
     camera: Arc<Pinhole>,
     version: u64,
+}
+
+/// Its camera, for scalar code built together: the pinhole itself, its calls compiled into its
+/// callers'.
+#[inline]
+pub fn camera(node: &Node) -> &Pinhole {
+    &node.camera
 }
 
 impl DynNode for Node {
@@ -23,7 +30,7 @@ impl DynNode for Node {
                 self.version += 1;
             }
         } else {
-            io.put::<camera::Value>(0, self.camera.clone());
+            io.put::<camera::Value>(0, crate::indirect::shared(self.camera.clone()));
         }
     }
     fn words_version(&self) -> u64 {
@@ -93,7 +100,7 @@ pub fn component() -> Component {
             },
         ],
         new,
-        code: vec![("wgsl", CODE.as_str())],
+        code: vec![("wgsl", CODE.as_str()), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),

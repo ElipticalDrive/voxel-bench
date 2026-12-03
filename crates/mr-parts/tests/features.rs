@@ -882,9 +882,9 @@ fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
         assert!(out[0].words == lit && out[1].words == unlit && lit != unlit, "{name}");
         if name == "spine.graph" {
             let calls = fed.program.calls();
-            for shared in ["store.update", "walk.cast"] {
-                assert_eq!(calls.iter().filter(|c| *c == shared).count(), 1, "{calls:?}");
-            }
+            assert_eq!(calls.iter().filter(|c| *c == "store.update").count(), 1, "{calls:?}");
+            // The walk's open function, compiled into the rays, runs on its own nowhere.
+            assert_eq!(calls.iter().filter(|c| *c == "walk.cast").count(), 0, "{calls:?}");
             assert_eq!(calls.iter().filter(|c| c.starts_with("shade with lighting.") || c.starts_with("shade without lighting.")).count(), 2, "{calls:?}");
         }
     }

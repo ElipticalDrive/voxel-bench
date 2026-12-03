@@ -1,5 +1,6 @@
 //! Scalar Rust on the host's processor: the component's own Rust object is its code, values
-//! are Rust values, open functions are trait objects called at run time.
+//! are Rust values, open functions are trait objects called at run time, except in code built
+//! together, where they are compiled in.
 //!
 //! Code compiled together. A function whose reads are fused is built: Rust source calling the
 //! components' own element functions, written for the group and compiled by `rustc` (the one
@@ -41,7 +42,15 @@
 //!   `collect([w, h], [first, end], impl FnMut([u32; 2]) -> E) -> V`, a value written over those
 //!   rows of a grid `w` wide (items emitted: `[n, 1]`, `[0, 1]`), `f` called once per index in
 //!   order, row by row; `scattered([w, h], impl FnMut(u32) -> Option<E>) -> V`, a scatter's
-//!   value, `f` giving what landed on each index of its grid (none: the type's empty value).
+//!   value, `f` giving what landed on each index of its grid (none: the type's empty value);
+//! - a component giving open functions: per such function, `fn NAME(node, ARGS) -> V`, `V`
+//!   its own value of them (implementing its edge type's trait), ARGS as above (each a
+//!   reference, never at its own index); a build calling them makes it once before its loop,
+//!   from what it calls made the same way, so the caller's generic element function is
+//!   compiled with the provider's own type and its calls inlined;
+//! - an open edge type: `open(&V) -> &dyn Trait`, the carried value as its dynamic form, for an
+//!   open read the build does not make in place (its trait implemented for `&T`, so a value
+//!   made in place is passed by reference).
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -78,7 +87,12 @@ fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
         Some(i) => node.knobs.input_holds(i, part),
         None => node.decl.outputs.iter().position(|p| p.name == port).is_some_and(|o| node.knobs.output_holds(o, part)),
     };
-    let code = node.decl.code("scalar").map(|c| mr_core::chosen(c, |_, _| true, |x| node.knobs.with(x), holds)).transpose()?;
+    let offered = |input: &str, name: &str| {
+        let i = node.decl.inputs.iter().position(|p| p.name == input);
+        i.is_some_and(|i| node.knobs.offered(i, name))
+    };
+    let chosen = |c| mr_core::chosen(c, offered, |x| node.knobs.with(x), holds);
+    let code = node.decl.code("scalar").map(chosen).transpose()?;
     let code = code.as_deref().map(str::trim);
     item(code, name).ok_or(format!("`{}` states no scalar element function", plan.name(n, f)))
 }
@@ -90,6 +104,12 @@ fn port_fn(plan: &Plan, slot: usize, name: &str) -> Result<String, String> {
     item(code, name).ok_or(format!("type `{}` states no scalar `{name}`", port.ty_name))
 }
 
+/// Whether `slot` holds a value of open functions.
+fn open(plan: &Plan, slot: usize) -> bool {
+    let port = plan.writer_port(slot);
+    plan.writer.get(&slot).is_some_and(|&(p, g)| plan.out_kind(p, g, port) == Out::Callable)
+}
+
 /// Why function `f` of node `n` cannot be built together, if it cannot: what the build needs
 /// that its parts do not state. `reader`: the function built, whose writes the build makes
 /// (a writer computed in place writes only its one returned value); `fused`: the slot of a read
@@ -98,16 +118,24 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
     element(plan, n, f)?;
-    if !matches!(decl.domain, Domain::Grid(_)) {
+    let opened = decl.domain == Domain::Open && !reader;
+    if !matches!(decl.domain, Domain::Grid(_)) && !opened {
         return Err(format!("`{}` is not a function over a grid", plan.name(n, f)));
     }
     for r in &decl.reads {
-        if let Read::Input { input, how: Access::AtOwn } = *r
-            && let Some(slot) = node.bound[input]
-            && !plan.inline.contains(&(n, f, input))
-            && fused != Some(slot)
-        {
+        let Read::Input { input, how } = *r else { continue };
+        let Some(slot) = node.bound[input] else { continue };
+        if opened && how == Access::AtOwn {
+            let name = plan.name(n, f);
+            return Err(format!("`{name}` gives open functions and reads at its own index"));
+        }
+        if plan.inline.contains(&(n, f, input)) || fused == Some(slot) {
+            continue;
+        }
+        if how == Access::AtOwn {
             port_fn(plan, slot, "at")?;
+        } else if how == Access::Calls && open(plan, slot) {
+            port_fn(plan, slot, "open")?;
         }
     }
     if !reader {
@@ -213,6 +241,14 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     let v = self.var(Bind::Input(slot), get);
                     let i = "i";
                     if optional { format!("{v}.map(|v| {at}(v, {i}))") } else { format!("{at}({v}, {i})") }
+                } else if open(plan, slot) {
+                    // Called through its value: the open type's dynamic form (`open`).
+                    let dynamic = port_fn(plan, slot, "open")?;
+                    let v = self.var(Bind::Input(slot), get);
+                    match optional {
+                        true => format!("{v}.map({dynamic})"),
+                        false => format!("{dynamic}({v})"),
+                    }
                 } else {
                     self.var(Bind::Input(slot), get)
                 });
@@ -224,6 +260,19 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         fn value(&mut self, n: usize, f: usize, body: &mut String) -> Result<String, String> {
             buildable(self.plan, n, f, false, None)?;
             let node = self.var(Bind::State(n, 0), "node");
+            if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
+                // Open functions, made once before the loop as the writer's own value: what it
+                // calls made the same way, its calls compiled into the caller's.
+                let mut made = String::new();
+                let args = self.args(n, f, &mut made)?;
+                self.pre.push_str(&made);
+                let k = self.locals;
+                self.locals += 1;
+                let call = element(self.plan, n, f)?;
+                let args: String = args.iter().map(|a| format!(", {a}")).collect();
+                writeln!(self.pre, "    let a{k} = {call}(&*{node}{args});").unwrap();
+                return Ok(format!("a{k}"));
+            }
             let args = self.args(n, f, body)?;
             let k = self.locals;
             self.locals += 1;
@@ -724,7 +773,9 @@ impl Backend for Scalar {
             Write::Output { port, .. } => Some(plan.nodes[p].slots[port]),
             Write::State => None,
         });
-        buildable(plan, n, f, true, shared)?;
+        // A reader giving open functions is itself computed in place, inside its callers.
+        let reader = plan.nodes[n].decl.functions[f].domain != Domain::Open;
+        buildable(plan, n, f, reader, shared)?;
         buildable(plan, p, g, false, None)
     }
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {

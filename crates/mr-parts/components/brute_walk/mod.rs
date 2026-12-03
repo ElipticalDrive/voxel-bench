@@ -6,12 +6,12 @@ mod mixed;
 
 use crate::edges::{
     ray_query::{self, Allowed, Hit, Orient, RayQuery, Rules},
-    voxel_volume,
+    voxel_volume::{self, VoxelVolume},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
-struct Cells(Vec<([i32; 3], u16)>, Allowed);
+pub struct Cells(Vec<([i32; 3], u16)>, Allowed);
 
 impl<O: Orient> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -20,10 +20,10 @@ impl<O: Orient> RayQuery<O> for Cells {
 }
 
 /// How corner cases are decided, and whether its query's hits hold the orientation.
-struct Node(Allowed, bool);
+pub struct Node(Allowed, bool);
 
 /// Every non-empty cell of `volume` in its bounds.
-fn filled(volume: &voxel_volume::Value) -> Vec<([i32; 3], u16)> {
+fn filled<V: VoxelVolume + ?Sized>(volume: &V) -> Vec<([i32; 3], u16)> {
     let (lo, hi) = volume.bounds();
     let mut cells = vec![];
     for z in lo[2]..hi[2] {
@@ -37,6 +37,13 @@ fn filled(volume: &voxel_volume::Value) -> Vec<([i32; 3], u16)> {
         }
     }
     cells
+}
+
+/// Its query, for scalar code built together: made once from the volume, which is compiled in
+/// where the build gives it as its provider's own value.
+#[inline]
+pub fn cast<V: VoxelVolume + ?Sized>(node: &Node, volume: &V) -> Cells {
+    Cells(filled(volume), node.0.clone())
 }
 
 impl DynNode for Node {
@@ -61,7 +68,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k| Box::new(Node(Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![],
+        code: vec![("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: Rules::cases(),

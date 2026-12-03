@@ -12,7 +12,8 @@ pub enum EdgeHow {
     Fused,
     /// Its value is stored and read; `.0` says why it is not fused.
     Stored(String),
-    /// An open function, compiled into its caller (the caller's API compiles code together).
+    /// An open function, compiled into its caller (the caller's API compiles code together; a
+    /// native one where the fusion rule's conditions for open functions hold).
     CompiledIn,
     /// An open function, called through its value at run time (a native caller).
     Called,
@@ -189,10 +190,11 @@ pub(super) fn edge_report(
                 EdgeHow::Asynchronous { waiting }
             } else if let Some(reason) = why.get(&(n, input)) {
                 EdgeHow::Stored(reason.clone())
-            } else if inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {
+            } else if !calls && inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {
                 EdgeHow::Fused
             } else if calls {
-                if exec[n].iter().all(|&x| engines[x].facts.native) {
+                let compiled_in = inline.iter().any(|&(m, _, i)| (m, i) == (n, input));
+                if !compiled_in && exec[n].iter().all(|&x| engines[x].facts.native) {
                     EdgeHow::Called
                 } else {
                     EdgeHow::CompiledIn

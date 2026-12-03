@@ -212,8 +212,8 @@ impl DynNode for Node {
                     self.version += 1;
                 }
             }
-            1 => io.put::<heightfield::Value>(0, self.surface.clone()),
-            _ => io.put::<voxel_volume::Value>(1, self.surface.clone()),
+            1 => io.put::<heightfield::Value>(0, crate::indirect::shared(self.surface.clone())),
+            _ => io.put::<voxel_volume::Value>(1, crate::indirect::shared(self.surface.clone())),
         }
     }
     fn words_version(&self) -> u64 {

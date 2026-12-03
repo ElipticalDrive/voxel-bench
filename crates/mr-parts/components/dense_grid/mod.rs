@@ -13,7 +13,7 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 const BRICK: i32 = 4;
 
 #[derive(Clone, Default)]
-struct Grid {
+pub struct Grid {
     min: [i32; 3],
     size: [i32; 3],
     cells: Vec<u16>,
@@ -204,7 +204,14 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 
 /// The grid and a count of the updates that changed it.
-struct Node(Arc<Grid>, u64);
+pub struct Node(Arc<Grid>, u64);
+
+/// Its volume, for scalar code built together: the grid itself, its calls compiled into its
+/// callers'.
+#[inline]
+pub fn volume(node: &Node) -> &Grid {
+    &node.0
+}
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -227,7 +234,7 @@ impl DynNode for Node {
                     }
                 }
             }
-            _ => io.put::<voxel_volume::Value>(0, self.0.clone()),
+            _ => io.put::<voxel_volume::Value>(0, crate::indirect::shared(self.0.clone())),
         }
     }
     fn words_version(&self) -> u64 {
@@ -291,7 +298,7 @@ pub fn component() -> Component {
             },
         ],
         new: |_| Box::new(Node(Arc::default(), 0)),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),

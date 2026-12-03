@@ -1,6 +1,8 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
+use crate::indirect::{Indirect, tick};
+
 use mr_core::{ApiType, Difference, Element, Field, Number, Port, Ray, Region, Takes, Vec3, math};
 
 pub trait Camera {
@@ -18,6 +20,48 @@ pub trait Camera {
 /// What a camera edge carries.
 pub type Value = Arc<dyn Camera + Send + Sync>;
 
+/// A reference to one calls it (code built together holds its providers' values so).
+impl<T: Camera + ?Sized> Camera for &T {
+    #[inline]
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+        (**self).ray(px, screen)
+    }
+    #[inline]
+    fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
+        (**self).bounds(points, screen)
+    }
+}
+
+/// A shared one calls it.
+impl<T: Camera + ?Sized> Camera for Arc<T> {
+    #[inline]
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+        (**self).ray(px, screen)
+    }
+    #[inline]
+    fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
+        (**self).bounds(points, screen)
+    }
+}
+
+/// Its dynamic form: each call counted.
+impl<T: Camera> Camera for Indirect<T> {
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+        tick();
+        self.0.ray(px, screen)
+    }
+    fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
+        tick();
+        self.0.bounds(points, screen)
+    }
+}
+
+/// The camera carried, as its dynamic form (scalar code calling it at run time).
+#[inline]
+pub fn open(v: &Value) -> &(dyn Camera + Send + Sync) {
+    &**v
+}
+
 /// A port carrying a camera. In WGSL a camera provides
 /// `fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray` and
 /// `fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>`: pixels
@@ -27,7 +71,7 @@ pub type Value = Arc<dyn Camera + Send + Sync>;
 /// It states no empty value: its contract gives a ray through every pixel, and no ray is the
 /// ray of no camera, so a camera is never carried late or asynchronously.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).code(
+    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{open}")).code(
         "wgsl",
         "// A camera provides: fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n\
          // and fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>\n",

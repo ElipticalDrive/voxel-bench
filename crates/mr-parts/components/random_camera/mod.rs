@@ -66,7 +66,7 @@ impl DynNode for Node {
             self.camera = Arc::new(self.pose());
             self.frame += 1;
         } else {
-            io.put::<camera::Value>(0, self.camera.clone());
+            io.put::<camera::Value>(0, crate::indirect::shared(self.camera.clone()));
         }
     }
     fn words_version(&self) -> u64 {

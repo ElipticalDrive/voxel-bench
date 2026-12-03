@@ -228,7 +228,11 @@ impl Program {
             // A fused function runs on one back end (the fusion rule), as its writers do.
             let e = self.exec[m][0];
             self.running = vec![(m, g)];
-            self.run_on(m, g, e, ALL);
+            if self.plan.nodes[m].decl.functions[g].domain == crate::model::Domain::Open {
+                self.open_call(m, g);
+            } else {
+                self.run_on(m, g, e, ALL);
+            }
         }
         self.running.clear();
         for (k, old) in keys.iter().zip(old) {

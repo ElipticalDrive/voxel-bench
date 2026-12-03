@@ -2,8 +2,6 @@
 //! equal t (the corner case `join`) the first query's, the default, or the `second`'s; a miss of one gives the other's answer.
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     ray_query::{self, Hit, Orient, Orientation, RayQuery},
     triangles,
@@ -30,7 +28,8 @@ impl<O: Orient> RayQuery<O> for Both<O> {
 struct Node(bool, bool);
 
 fn run<O: Orient>(io: &mut Io, second: bool) {
-    let q: ray_query::Value<O> = Arc::new(Both(ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1), second));
+    let (a, b) = (ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1));
+    let q: ray_query::Value<O> = crate::indirect::shared(Both(a, b, second));
     io.put(0, q);
 }
 

@@ -9,6 +9,8 @@
 //! the providers of those ([`Hit`]`<`[`Orientation`]`>`; `Hit<()>` holds none).
 use std::sync::Arc;
 
+use crate::indirect::{Indirect, tick};
+
 use mr_core::{ApiType, Container, Difference, Element, Family, Field, Number, Io, Parts, Port, Ray, TypePart, math::rounding_steps};
 
 /// The part of a hit given on demand: the surface's orientation where the ray met it.
@@ -234,6 +236,51 @@ pub trait RayQuery<O: Orient = ()> {
 /// What a ray-query edge carries, its hits holding `O`.
 pub type Value<O = ()> = Arc<dyn RayQuery<O> + Send + Sync>;
 
+/// A reference to one calls it (code built together holds its providers' values so).
+impl<O: Orient, T: RayQuery<O> + ?Sized> RayQuery<O> for &T {
+    #[inline]
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+        (**self).cast(ray, tmax)
+    }
+}
+
+/// A shared one calls it.
+impl<O: Orient, T: RayQuery<O> + ?Sized> RayQuery<O> for Arc<T> {
+    #[inline]
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+        (**self).cast(ray, tmax)
+    }
+}
+
+/// Its dynamic form: each call counted.
+impl<O: Orient, T: RayQuery<O>> RayQuery<O> for Indirect<T> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+        tick();
+        self.0.cast(ray, tmax)
+    }
+}
+
+/// The query carried, as its dynamic form (scalar code calling it at run time), its hits
+/// holding nothing.
+pub mod plain {
+    use super::*;
+
+    #[inline]
+    pub fn open(v: &Value) -> &(dyn RayQuery + Send + Sync) {
+        &**v
+    }
+}
+
+/// The query carried, as its dynamic form, its hits holding the orientation.
+pub mod oriented {
+    use super::*;
+
+    #[inline]
+    pub fn open(v: &Value<Orientation>) -> &(dyn RayQuery<Orientation> + Send + Sync) {
+        &**v
+    }
+}
+
 /// The empty ray query: nothing to hit.
 struct Misses;
 
@@ -245,12 +292,16 @@ impl<O: Orient> RayQuery<O> for Misses {
 
 fn query_variant(held: u32) -> Port {
     let port = match held {
-        0 => Port::of::<Value<()>>("").code("wgsl", WGSL0).empty(mr_core::Empty {
+        0 => Port::of::<Value<()>>("")
+            .code("scalar", concat!(module_path!(), "::plain::{open}"))
+            .code("wgsl", WGSL0).empty(mr_core::Empty {
             native: || Box::new(Arc::new(Misses) as Value<()>),
             code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> Hit {\n    var miss: Hit;\n    return miss;\n}\n")],
             offers: &[],
         }),
-        _ => Port::of::<Value<Orientation>>("").code("wgsl", WGSL1).empty(mr_core::Empty {
+        _ => Port::of::<Value<Orientation>>("")
+            .code("scalar", concat!(module_path!(), "::oriented::{open}"))
+            .code("wgsl", WGSL1).empty(mr_core::Empty {
             native: || Box::new(Arc::new(Misses) as Value<Orientation>),
             code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> HitN {\n    var miss: HitN;\n    return miss;\n}\n")],
             offers: &[],
@@ -274,9 +325,9 @@ impl<Q: RayQuery<()> + RayQuery<Orientation> + Send + Sync + 'static> Provided f
 /// node's knobs say the port holds, [`mr_core::Knobs::output_holds`]).
 pub fn put<Q: Provided>(io: &mut Io, port: usize, oriented: bool, q: Q) {
     if oriented {
-        io.put::<Value<Orientation>>(port, Arc::new(q));
+        io.put::<Value<Orientation>>(port, Arc::new(Indirect(q)));
     } else {
-        io.put::<Value<()>>(port, Arc::new(q));
+        io.put::<Value<()>>(port, Arc::new(Indirect(q)));
     }
 }
 

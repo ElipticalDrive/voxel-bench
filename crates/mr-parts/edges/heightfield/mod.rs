@@ -2,6 +2,8 @@
 //! per column.
 use std::sync::Arc;
 
+use crate::indirect::{Indirect, tick};
+
 use mr_core::{ApiType, Difference, Element, Field, Number, Port};
 
 /// One column: the cells `bottom..=top` at its (x, z) are solid, all of `material` (never 0).
@@ -38,12 +40,54 @@ pub fn cells(h: &dyn Heightfield) -> Vec<([i32; 3], u16)> {
 /// What a heightfield edge carries.
 pub type Value = Arc<dyn Heightfield + Send + Sync>;
 
+/// A reference to one calls it (code built together holds its providers' values so).
+impl<T: Heightfield + ?Sized> Heightfield for &T {
+    #[inline]
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        (**self).bounds()
+    }
+    #[inline]
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        (**self).column(x, z)
+    }
+}
+
+/// A shared one calls it.
+impl<T: Heightfield + ?Sized> Heightfield for Arc<T> {
+    #[inline]
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        (**self).bounds()
+    }
+    #[inline]
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        (**self).column(x, z)
+    }
+}
+
+/// Its dynamic form: each call counted.
+impl<T: Heightfield> Heightfield for Indirect<T> {
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        tick();
+        self.0.bounds()
+    }
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        tick();
+        self.0.column(x, z)
+    }
+}
+
+/// The heightfield carried, as its dynamic form (scalar code calling it at run time).
+#[inline]
+pub fn open(v: &Value) -> &(dyn Heightfield + Send + Sync) {
+    &**v
+}
+
 /// A port carrying a heightfield. In WGSL a heightfield provides
 /// `fn $self.PORT.bounds_min() -> vec2<i32>`, `fn $self.PORT.bounds_max() -> vec2<i32>` (x, z; max
 /// exclusive) and `fn $self.PORT.column(x: i32, z: i32) -> Column` (material 0: no column there).
 /// Its empty value: no column (empty bounds).
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).code(
+    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{open}")).code(
         "wgsl",
         "struct Column { bottom: i32, top: i32, material: u32 }\n\
          // A heightfield provides: fn $self.PORT.bounds_min() -> vec2<i32>, fn $self.PORT.bounds_max() -> vec2<i32>\n\

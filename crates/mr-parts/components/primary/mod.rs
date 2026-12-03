@@ -33,10 +33,18 @@ pub struct Node {
 }
 
 /// `hits` per pixel, for scalar code built together (one function per holding of its query
-/// and its hits, so the build names the types: [`oriented::hits`], [`narrowed::hits`]).
+/// and its hits, so the build names the types: [`oriented::hits`], [`narrowed::hits`]); generic
+/// over the camera and the query, so either is compiled in where the build gives it as its
+/// provider's own value.
 #[inline]
-pub fn hits(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &camera::Value, query: &ray_query::Value) -> Hit {
-    hit(&**cam, &**query, px, extent, node.tmax)
+pub fn hits<C: Camera + ?Sized, Q: RayQuery + ?Sized>(
+    node: &Node,
+    px: [u32; 2],
+    extent: [u32; 2],
+    cam: &C,
+    query: &Q,
+) -> Hit {
+    hit(cam, query, px, extent, node.tmax)
 }
 
 /// Its query and its hits holding the orientation.
@@ -44,8 +52,14 @@ pub mod oriented {
     use super::*;
 
     #[inline]
-    pub fn hits(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &camera::Value, query: &ray_query::Value<Orientation>) -> Hit<Orientation> {
-        hit(&**cam, &**query, px, extent, node.tmax)
+    pub fn hits<C: Camera + ?Sized, Q: RayQuery<Orientation> + ?Sized>(
+        node: &Node,
+        px: [u32; 2],
+        extent: [u32; 2],
+        cam: &C,
+        query: &Q,
+    ) -> Hit<Orientation> {
+        hit(cam, query, px, extent, node.tmax)
     }
 }
 
@@ -54,8 +68,14 @@ pub mod narrowed {
     use super::*;
 
     #[inline]
-    pub fn hits(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &camera::Value, query: &ray_query::Value<Orientation>) -> Hit {
-        hit(&**cam, &**query, px, extent, node.tmax)
+    pub fn hits<C: Camera + ?Sized, Q: RayQuery<Orientation> + ?Sized>(
+        node: &Node,
+        px: [u32; 2],
+        extent: [u32; 2],
+        cam: &C,
+        query: &Q,
+    ) -> Hit {
+        hit::<_, Orientation, (), _>(cam, query, px, extent, node.tmax)
     }
 }
 

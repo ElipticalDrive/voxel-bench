@@ -723,12 +723,15 @@ fn fusion_off_and_on_agree() {
         .nodes
         .iter_mut()
         .for_each(|n| n.kernel = Some("gpu".into()));
+    // Per graph: whether prim.hits fuses, and how many functions the fused form does not run
+    // (on the CPU the camera's, the store's and the walk's open functions are compiled into the
+    // rays too).
     let cases = [
-        ("spine.graph", graph("spine.graph"), true),
-        ("spine-gpu.graph", graph("spine-gpu.graph"), true),
-        ("all on the GPU", all_gpu, true),
+        ("spine.graph", graph("spine.graph"), true, 4),
+        ("spine-gpu.graph", graph("spine-gpu.graph"), true, 1),
+        ("all on the GPU", all_gpu, true, 1),
     ];
-    for (what, g, fuses) in cases {
+    for (what, g, fuses, not_run) in cases {
         let off = Options {
             fuse: false,
             ..Options::default()
@@ -755,7 +758,8 @@ fn fusion_off_and_on_agree() {
             fuses,
             "{what}: {fused:?}"
         );
-        assert_eq!(fused.len() + fuses as usize, unfused.len(), "{what}");
+        assert_eq!(fused.len() + not_run, unfused.len(), "{what}");
+        assert!(fused.iter().all(|c| unfused.contains(c)), "{what}");
         // Built in the background (the default): the dynamic form runs until the fused one is
         // built, compared with it on one frame (shown), and swapped in; a knob changed
         // meanwhile builds it again with the new value. With no check it swaps at once.
@@ -888,12 +892,16 @@ fn the_graph_marks_fusion_per_edge() {
         refused.iter().any(|e| e.reason.contains("open function")),
         "{refused:?}"
     );
+    // On the CPU an open function is compiled into its caller where the build can hold both;
+    // with fusion off it is called through its value.
     let p = Program::compile(&graph("spine.graph"), &lib).map(Fed::new).unwrap();
-    assert_eq!(how(&p, "prim.camera"), EdgeHow::Called);
+    assert_eq!(how(&p, "prim.camera"), EdgeHow::CompiledIn);
     let off = Options {
         fuse: false,
         ..Options::default()
     };
+    let p = Program::compile_with(&graph("spine.graph"), &lib, off).map(Fed::new).unwrap();
+    assert_eq!(how(&p, "prim.camera"), EdgeHow::Called);
     let p = Program::compile_with(&marked("spine.graph", "shade.hits", true), &lib, off).map(Fed::new).unwrap();
     assert_eq!(
         how(&p, "shade.hits"),

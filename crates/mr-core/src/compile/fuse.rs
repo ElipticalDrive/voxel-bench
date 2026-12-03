@@ -1,4 +1,4 @@
-//! The fusion rule.
+//! The fusion rule, and open functions compiled into native callers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,29 +23,36 @@ pub(super) type Refusals = HashMap<(usize, usize), String>;
 
 /// The general fusion rule (module doc): every read (node, function, input) computed in place,
 /// and why each other read at its own index of a bound input is not. `marks` are the graph's
-/// `fuse` (true) and `apart` (false) per input bound; with `on` false nothing is fused.
+/// `fuse` (true) and `apart` (false) per input bound; with `on` false nothing is fused. `full`:
+/// every function a frame runs, in order; `outputs`: the system's outputs.
 pub(super) fn fusions(
     plan: &Plan,
     engines: &[Engine],
     exec: &[Vec<usize>],
     marks: &HashMap<(usize, usize), bool>,
     on: bool,
+    (full, outputs): (&[Call], &[(String, usize)]),
 ) -> (HashSet<(usize, usize, usize)>, Refusals) {
     let mut out = HashSet::new();
     let mut why = Refusals::new();
     for (n, node) in plan.nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             for r in &decl.reads {
-                let Read::Input {
-                    input,
-                    how: Access::AtOwn,
-                } = *r
-                else {
-                    continue;
-                };
+                let Read::Input { input, how } = *r else { continue };
                 let Some(slot) = node.bound[input] else {
                     continue;
                 };
+                if how == Access::Calls {
+                    if open_compiled_in(plan, engines, exec, marks, on, (n, f, input), slot)
+                        && full.contains(&plan.writer[&slot])
+                    {
+                        out.insert((n, f, input));
+                    }
+                    continue;
+                }
+                if how != Access::AtOwn {
+                    continue;
+                }
                 let refused = refused(plan, engines, exec, marks, on, (n, f, input), slot);
                 match refused {
                     None => {
@@ -58,7 +65,62 @@ pub(super) fn fusions(
             }
         }
     }
+    open_kept(plan, &mut out, full, outputs);
     (out, why)
+}
+
+/// Whether the calls function `f` of node `n` makes through `input` of the open functions in
+/// `slot` are compiled into it (the open read computed in place, as a fused read is): the
+/// caller runs on one native back end whose API compiles code together, the writer on the same
+/// one, writing only that value of open functions by a pure function, and the API can build
+/// the two together. A value the system gives (one that may hold its type's empty value, or
+/// one of a node standing for another's state or for what arrived) is called at run time. On
+/// an API that is not native an open function is compiled into its caller by the API's own
+/// code.
+fn open_compiled_in(
+    plan: &Plan,
+    engines: &[Engine],
+    exec: &[Vec<usize>],
+    marks: &HashMap<(usize, usize), bool>,
+    on: bool,
+    (n, f, input): (usize, usize, usize),
+    slot: usize,
+) -> bool {
+    let Some(&(p, g)) = plan.writer.get(&slot) else { return false };
+    let w = &plan.nodes[p].decl.functions[g];
+    let engine = &engines[exec[n][0]];
+    on && !plan.late.contains_key(&slot)
+        && !plan.copies.contains_key(&slot)
+        && !plan.empty.contains_key(&slot)
+        && !plan.shadow.contains_key(&p)
+        && marks.get(&(n, input)) != Some(&false)
+        && exec[n].len() == 1
+        && exec[p] == exec[n]
+        && engine.facts.native
+        && engine.facts.fuses
+        && w.pure
+        && w.writes == [Write::Output { port: plan.writer_port(slot), how: Out::Callable }]
+        && engine.backend.can_fuse(plan, (n, f), (p, g)).is_ok()
+}
+
+/// Drops from `inline` the open reads of open functions that still run with it (some reader
+/// calls them at run time, or the system reads their value): an open function runs in place
+/// only inside its callers, so one made at run time is made from what it reads, stored.
+fn open_kept(
+    plan: &Plan,
+    inline: &mut HashSet<(usize, usize, usize)>,
+    full: &[Call],
+    outputs: &[(String, usize)],
+) {
+    loop {
+        let runs = fused_schedule(plan, inline, full, outputs);
+        let open = |n: usize, f: usize| plan.nodes[n].decl.functions[f].domain == Domain::Open;
+        let before = inline.len();
+        inline.retain(|&(n, f, _)| !(open(n, f) && runs.contains(&(n, f))));
+        if inline.len() == before {
+            return;
+        }
+    }
 }
 
 /// Why the fusion rule refuses read (node, function, input) of `slot` at its own index.
@@ -103,17 +165,24 @@ fn refused(
     }
 }
 
-/// The slots some reader reads stored (not fused) or that are the system's outputs.
-fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
+/// The slots some reader reads stored (not fused: not in `inline`) or that are the system's
+/// outputs.
+fn needed(
+    plan: &Plan,
+    inline: &HashSet<(usize, usize, usize)>,
+    outputs: impl Iterator<Item = usize>,
+) -> HashSet<usize> {
     let mut needed: HashSet<usize> = outputs.collect();
     for (n, node) in plan.nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             for (i, slot) in node.bound.iter().enumerate() {
                 if let Some(slot) = slot
                     && decl.reads_input(i)
-                    && !plan.inline.contains(&(n, f, i))
+                    && !inline.contains(&(n, f, i))
                 {
+                    // A late read needs its source written the frame before.
                     needed.insert(*slot);
+                    needed.insert(plan.late_source(*slot));
                 }
             }
         }
@@ -124,14 +193,12 @@ fn needed(plan: &Plan, outputs: impl Iterator<Item = usize>) -> HashSet<usize> {
 /// The functions of `full` that run with the reads `inline` fused: a writer whose every read was
 /// fused is not run (the rule made it pure, writing that one output).
 pub(super) fn fused_schedule(
-    plan: &mut Plan,
+    plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
     full: &[Call],
     outputs: &[(String, usize)],
 ) -> Vec<Call> {
-    plan.inline = inline.clone();
-    let needed = needed(plan, outputs.iter().map(|o| o.1));
-    plan.inline = HashSet::new();
+    let needed = needed(plan, inline, outputs.iter().map(|o| o.1));
     let fused: HashSet<usize> = inline
         .iter()
         .map(|&(n, _, i)| plan.nodes[n].bound[i].expect("a fused read is bound"))

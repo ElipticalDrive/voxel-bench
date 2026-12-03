@@ -7,7 +7,7 @@
 //! ray (each lookup resuming where the last left off); else its code holds none.
 use crate::edges::{
     ray_query::{self, Hit, Orient, RayQuery, Rules},
-    voxel_volume,
+    voxel_volume::{self, VoxelVolume},
 };
 use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
@@ -39,11 +39,13 @@ fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, 
 const SHIFT: u32 = 2;
 const CUBE: i32 = 1 << SHIFT;
 
-/// The walk; `SKIP`: the code asking `empty`, `CURSOR`: the code keeping a cursor (each
-/// chosen when its node is made).
-struct Walk<const SKIP: bool, const CURSOR: bool>(voxel_volume::Value);
+/// The walk over volume `V`; `SKIP`: the code asking `empty`, `CURSOR`: the code keeping a
+/// cursor (each chosen when its node is made).
+pub struct Walk<V, const SKIP: bool, const CURSOR: bool>(V);
 
-impl<const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O> for Walk<SKIP, CURSOR> {
+impl<V: VoxelVolume, const SKIP: bool, const CURSOR: bool, O: Orient> RayQuery<O>
+    for Walk<V, SKIP, CURSOR>
+{
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (lo, hi) = self.0.bounds();
         if (0..3).any(|a| hi[a] <= lo[a]) {
@@ -283,12 +285,48 @@ $end
 ";
 
 /// The node; its field: whether its query's hits hold the orientation.
-struct Node<const SKIP: bool, const CURSOR: bool>(bool);
+pub struct Node<const SKIP: bool, const CURSOR: bool>(bool);
+
+/// Its query, for scalar code built together, one function per choice of its code (the build
+/// names the node's type): the walk over the volume given, which is compiled in where the
+/// build gives it as its provider's own value.
+macro_rules! cast {
+    ($module:ident, $skip:literal, $cursor:literal) => {
+        pub mod $module {
+            use super::*;
+
+            #[inline]
+            pub fn cast<'a, V: VoxelVolume + ?Sized>(
+                _: &Node<$skip, $cursor>,
+                volume: &'a V,
+            ) -> Walk<&'a V, $skip, $cursor> {
+                Walk(volume)
+            }
+        }
+    };
+}
+cast!(plain, false, false);
+cast!(cursor, false, true);
+cast!(skipping, true, false);
+cast!(skipping_cursor, true, true);
+
+/// Its scalar code: the element function of the choice its volume's offers make.
+const SCALAR: &str = concat!(
+    "$if volume.empty\n$if volume.cursor\n",
+    module_path!(),
+    "::skipping_cursor::{cast}\n$else\n",
+    module_path!(),
+    "::skipping::{cast}\n$end\n$else\n$if volume.cursor\n",
+    module_path!(),
+    "::cursor::{cast}\n$else\n",
+    module_path!(),
+    "::plain::{cast}\n$end\n$end\n"
+);
 
 impl<const SKIP: bool, const CURSOR: bool> DynNode for Node<SKIP, CURSOR> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.0, Walk::<SKIP, CURSOR>(volume.clone()));
+        ray_query::put(io, 0, self.0, Walk::<_, SKIP, CURSOR>(volume.clone()));
     }
 }
 
@@ -315,7 +353,7 @@ pub fn component() -> Component {
                 (true, true) => Box::new(Node::<true, true>(o)),
             }
         },
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         // It visits exactly the cells of a walk stepping face by face, from outside the bounds
@@ -340,8 +378,9 @@ mod tests {
         let ray = Ray { origin, dir };
         let want = nearest_cell_in::<Orientation>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells });
-        let got: Option<Hit<Orientation>> = Walk::<false, false>(volume.clone()).cast(&ray, 1000.0);
-        let skipping: Option<Hit<Orientation>> = Walk::<true, false>(volume).cast(&ray, 1000.0);
+        let plain = Walk::<_, false, false>(volume.clone());
+        let got: Option<Hit<Orientation>> = plain.cast(&ray, 1000.0);
+        let skipping: Option<Hit<Orientation>> = Walk::<_, true, false>(volume).cast(&ray, 1000.0);
         let bits = |h: Option<Hit<Orientation>>| h.map(|h| (h.t.to_bits(), h.cell, h.orientation.0.map(f32::to_bits)));
         assert_eq!(bits(got), bits(want), "{ray:?}");
         assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");

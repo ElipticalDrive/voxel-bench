@@ -114,6 +114,7 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
 pub mod feed;
 pub mod flown;
 pub mod image;
+pub mod indirect;
 pub mod paced;
 pub mod pipeline;
 pub mod sink;

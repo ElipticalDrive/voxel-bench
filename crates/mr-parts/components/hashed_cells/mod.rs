@@ -161,7 +161,7 @@ impl DynNode for Node {
                     cells.map.insert(ch.cell, ch.material);
                 }
             }
-            _ => io.put::<voxel_volume::Value>(0, self.0.clone()),
+            _ => io.put::<voxel_volume::Value>(0, crate::indirect::shared(self.0.clone())),
         }
     }
     fn words_version(&self) -> u64 {

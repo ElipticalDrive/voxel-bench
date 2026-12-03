@@ -217,6 +217,12 @@ impl Program {
             })
             .collect();
         let (mut native_open, shadow_engines) = place(&plan, &engines, &exec, &states, &dynamic)?;
+        // What observes open functions reads their value, as the system's outputs are read.
+        let watched: Vec<(String, usize)> = outputs
+            .iter()
+            .cloned()
+            .chain(observed.iter().map(|o| (o.0.clone(), plan.nodes[o.1.0].slots[o.1.1])))
+            .collect();
         let handles = handles(&plan, &engines, &exec, &states, &dynamic, &mut native_open, observed);
         let (full, blocks) = order(&plan, &iterated, &given_after(&plan, &crossings))?;
         let rounds = rounds_of(lib, &plan, &iterated, blocks, &outputs)?;
@@ -226,12 +232,14 @@ impl Program {
             .zip(&ends)
             .filter_map(|(e, end)| Some(((*end)?, e.fuse?)))
             .collect();
-        let (inline, why) = fusions(&plan, &engines, &exec, &marks, options.fuse);
+        let on = options.fuse;
+        let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &watched));
         let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
         check_marks(graph, &edges, options.fuse)?;
         let shadow_copy = shadow_copies(&plan, &full, &rounds, &states, &shadow_engines);
         // The dynamic form runs every function, every output stored.
-        let schedule = if options.fuse { fused_schedule(&mut plan, &inline, &full, &outputs) } else { full.clone() };
+        let fused = |full: &[Call]| fused_schedule(&plan, &inline, full, &watched);
+        let schedule = if on { fused(&full) } else { full.clone() };
         let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds);
         let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&full), schedule: full };
         let fused_form = Form { inline, host_reads: reads(&schedule), schedule };
