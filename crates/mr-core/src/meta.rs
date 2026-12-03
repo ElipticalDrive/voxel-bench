@@ -21,7 +21,8 @@ fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
 
 /// The library's declarations, each made once ([`Library::made`]).
 pub struct Made {
-    /// What they were made from: each component's and node type's name and function.
+    /// What they were made from: each component's and node type's name and function (the
+    /// functions held, so no other can come to share an address).
     key: Key,
     /// The node types by name.
     pub types: Vec<(&'static str, NodeType)>,
@@ -29,7 +30,7 @@ pub struct Made {
     pub parts: Vec<Part>,
 }
 
-type Key = (Vec<(&'static str, usize)>, Vec<(&'static str, usize)>);
+type Key = (Vec<(&'static str, crate::MakeComponent)>, Vec<(&'static str, usize)>);
 
 /// A component of the library: its name, declaration, node type (an index into
 /// [`Made::types`]) and meaning ([`meaning`]).
@@ -67,8 +68,15 @@ impl Made {
 }
 
 fn key(lib: &Library) -> Key {
-    let components = lib.components.iter().map(|(n, f)| (*n, std::sync::Arc::as_ptr(f) as *const () as usize)).collect();
-    (components, lib.types.iter().map(|(n, f)| (*n, *f as usize)).collect())
+    (lib.components.clone(), lib.types.iter().map(|(n, f)| (*n, *f as usize)).collect())
+}
+
+/// Whether `lib` lists what `key` was made from.
+fn lists(lib: &Library, key: &Key) -> bool {
+    let same = |(n, f): &(&str, crate::MakeComponent), (m, g): &(&str, crate::MakeComponent)| n == m && Arc::ptr_eq(f, g);
+    lib.components.len() == key.0.len()
+        && lib.components.iter().zip(&key.0).all(|(a, b)| same(a, b))
+        && lib.types.iter().map(|(n, f)| (*n, *f as usize)).eq(key.1.iter().copied())
 }
 
 impl Library {
@@ -77,17 +85,17 @@ impl Library {
     /// change. A component's function gives the same declaration each time while it is listed
     /// under the same name.
     pub fn made(&self) -> Arc<Made> {
-        let key = key(self);
-        if let Some(m) = self.made.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|m| m.key == key) {
+        if let Some(m) = self.made.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|m| lists(self, &m.key)) {
             return m.clone();
         }
+        let key = key(self);
         let types: Vec<(&'static str, NodeType)> = self.types.iter().map(|(n, f)| (*n, f())).collect();
         let mut made = Made { key, types, parts: vec![] };
         made.parts = self
             .components
             .iter()
             .map(|(name, f)| {
-                let component = crate::model::make(f);
+                let component = self.declaration(name, f);
                 let ty = made.type_at(&component);
                 let meaning = ty.and_then(|t| fit(&made.types[t].1, component.meta).ok().flatten());
                 Part { name, component, ty, meaning }

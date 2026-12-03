@@ -167,7 +167,14 @@ fn a_crash_in_any_node_leaves_the_program_running() {
                 let hooked = std::sync::Arc::new(AtomicBool::new(false));
                 let flag = hooked.clone();
                 let previous = std::panic::take_hook();
-                std::panic::set_hook(Box::new(move |_| flag.store(true, Ordering::SeqCst)));
+                // The hook is the process's: only a panic carrying no text (the refusal's own
+                // payload) is counted, not the text panics other tests make meanwhile.
+                std::panic::set_hook(Box::new(move |info| {
+                    let p = info.payload();
+                    if !p.is::<&str>() && !p.is::<String>() {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                }));
                 inj.armed.store(true, Ordering::SeqCst);
                 let second = frame(&mut p, SCREEN);
                 inj.armed.store(false, Ordering::SeqCst);

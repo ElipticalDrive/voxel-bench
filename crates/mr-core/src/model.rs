@@ -1405,6 +1405,9 @@ pub struct Library {
     /// Every declaration made once, kept while the lists above are what they were made from
     /// ([`Library::made`]).
     pub(crate) made: std::sync::Mutex<Option<std::sync::Arc<crate::meta::Made>>>,
+    /// Each component's declaration as made, with the function it was made by: handed out
+    /// while the library lists that function under that name ([`Library::component`]).
+    pub(crate) declared: std::sync::Mutex<Vec<(&'static str, MakeComponent, Component)>>,
 }
 
 /// A copy makes its declarations anew when asked: what a component's function gives may have
@@ -1433,15 +1436,32 @@ pub fn components_made() -> usize {
 impl Library {
     /// The library of these parts.
     pub fn new(components: Vec<(&'static str, MakeComponent)>, types: Vec<(&'static str, MakeNodeType)>, apis: Vec<(&'static str, crate::ApiDecl)>) -> Library {
-        Library { components, types, apis, made: Default::default() }
+        Library { components, types, apis, made: Default::default(), declared: Default::default() }
     }
 
-    /// The declaration of component `name`, if the library has it.
+    /// The declaration of component `name`, if the library has it: made once, kept while the
+    /// library lists the same function under that name, made anew when it lists another.
     pub fn component(&self, name: &str) -> Option<Component> {
         self.components
             .iter()
             .find(|(n, _)| *n == name)
-            .map(|(_, f)| make(f))
+            .map(|(n, f)| self.declaration(n, f))
+    }
+
+    /// The declaration `f` makes, listed as `name`: made once while it is listed so. The kept
+    /// entry holds `f` itself, so no other function can come to share its address.
+    pub(crate) fn declaration(&self, name: &'static str, f: &MakeComponent) -> Component {
+        let lock = || self.declared.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = lock().iter().find(|(n, g, _)| *n == name && std::sync::Arc::ptr_eq(g, f)).map(|e| e.2.clone());
+        if let Some(c) = kept {
+            return c;
+        }
+        // Made outside the lock: a maker may ask the library itself.
+        let c = make(f);
+        let mut declared = lock();
+        declared.retain(|(n, _, _)| *n != name);
+        declared.push((name, f.clone(), c.clone()));
+        c
     }
 
     /// Whether `decl` has code in API `api` for every function it runs itself.

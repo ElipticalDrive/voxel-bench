@@ -287,6 +287,7 @@ fn lib() -> Library {
         types: vec![],
         apis: apis(),
         made: Default::default(),
+        declared: Default::default(),
     }
 }
 

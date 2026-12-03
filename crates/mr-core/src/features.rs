@@ -54,12 +54,10 @@ pub struct Supported {
 
 /// Every feature some part of `lib` declares a port exists only with, by name.
 pub fn declared(lib: &Library) -> BTreeMap<&'static str, Feature> {
-    lib.components
+    lib.made()
+        .parts
         .iter()
-        .flat_map(|(_, c)| {
-            let c = c();
-            c.inputs.into_iter().chain(c.outputs).flat_map(|p| p.only_with).collect::<Vec<_>>()
-        })
+        .flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs).flat_map(|p| p.only_with.clone()).collect::<Vec<_>>())
         .map(|f| (f.name, f))
         .collect()
 }

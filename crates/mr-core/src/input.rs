@@ -22,8 +22,7 @@ pub fn type_name(lib: &Library, port: &Port) -> String {
         return name.clone();
     }
     let mut open: Vec<(TypeId, &'static str)> = vec![];
-    for (_, make) in &lib.components {
-        let c = make();
+    for c in lib.made().parts.iter().map(|p| &p.component) {
         for p in c.inputs.iter().chain(&c.outputs).filter(|p| p.stored.is_none()) {
             if !open.iter().any(|o| o.0 == p.ty) {
                 open.push((p.ty, p.ty_name));
@@ -90,8 +89,7 @@ fn unique(all: &[&'static str], taken: &[String]) -> Vec<String> {
 pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
     let mut seen: Vec<TypeId> = vec![];
     let mut out: Vec<(String, Port)> = vec![];
-    for (_, make) in &lib.components {
-        let c = make();
+    for c in lib.made().parts.iter().map(|p| &p.component) {
         for p in c.inputs.iter().chain(&c.outputs) {
             if p.stored.is_some() && !seen.contains(&p.ty) {
                 seen.push(p.ty);
