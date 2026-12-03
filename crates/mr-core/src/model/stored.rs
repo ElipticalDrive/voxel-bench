@@ -1,0 +1,139 @@
+//! Stored forms: values as words, their elements, how code of an API names them and how two
+//! differ.
+use super::*;
+
+/// How code of one API sees an element of a stored form: its type's name there and the
+/// declarations it needs (empty for a built-in type).
+#[derive(Clone, Copy, Debug)]
+pub struct ApiType {
+    /// The API the declarations are for.
+    pub api: &'static str,
+    /// The type's name in code of that API.
+    pub name: &'static str,
+    /// The declarations that code of it needs of the type (empty: built in).
+    pub decls: &'static str,
+}
+
+/// A value type with a fixed layout of `WORDS` 32-bit words, and how code of each API that
+/// holds words names it.
+pub trait Element: Sized + Send + Sync + 'static {
+    /// The words of one element.
+    const WORDS: usize;
+    /// How code of each API that holds words names the type.
+    const TYPES: &'static [ApiType];
+    /// For a value type of the core (shared by everything): the name under which every API
+    /// part holding words declares it itself.
+    const SHARED: Option<&'static str> = None;
+    /// Called once per element: mark it `#[inline]` in an impl of another crate than its
+    /// callers', or every element costs a call (Rust inlines across crates only so).
+    fn write(&self, out: &mut Vec<u32>);
+    /// As [`Element::write`]: `#[inline]`.
+    fn read(words: &[u32]) -> Self;
+    /// The type's own measure of how two of its elements differ (see [`Difference`]), stated
+    /// with the type; `None`: compared for equality only.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = None;
+    /// The numbers the element is given by (named, each one word of its `WORDS`), declared
+    /// once with the type: the stored form of every container of it carries them.
+    const FIELDS: &'static [Field] = &[];
+}
+
+/// One way two elements of a type differ, in the type's own measure: a kind the type names
+/// (a wrong cell, a component of a vector) and, for a kind counted in steps (rounding steps of a
+/// float, see [`crate::math::rounding_steps`]), how many apart. No threshold goes with it:
+/// the check reports how many differ in each kind and how far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Difference {
+    /// The kind the type names (a wrong cell, a component of a vector).
+    pub kind: &'static str,
+    /// For a kind counted in steps, how many rounding steps apart; `None` for other kinds.
+    pub steps: Option<u64>,
+}
+
+/// A stored type's measure over two elements' words: their differences, empty when equal.
+pub type Measure = fn(&[u32], &[u32]) -> Vec<Difference>;
+
+/// The [`Measure`] of an [`Element`] type that states one, for its stored form.
+pub fn measure_of<T: Element>() -> Option<Measure> {
+    fn words<T: Element>(a: &[u32], b: &[u32]) -> Vec<Difference> {
+        T::MEASURE.map_or(vec![], |m| m(&T::read(a), &T::read(b)))
+    }
+    T::MEASURE.map(|_| words::<T> as Measure)
+}
+
+/// A stored type: values as an array of one element of `words` words per index, written once
+/// per type (a generic type writes it once for all its parameters). Values cross between
+/// devices in this form.
+#[derive(Clone, Copy, Debug)]
+pub struct Stored {
+    /// The words of one element.
+    pub words: usize,
+    /// The element's type in code of each API that holds words.
+    pub types: &'static [ApiType],
+    /// For a value type of the core: its name, declared by every API part holding words.
+    pub shared: Option<&'static str>,
+    /// The words of a value, one element per index, in the stored form.
+    pub upload: fn(&Value) -> Vec<u32>,
+    /// The value from its stored form; `reuse`, when given, is an earlier value of the same
+    /// port that nothing else holds, whose memory it may fill instead of allocating.
+    pub download: fn(words: &[u32], reuse: Option<Value>) -> Value,
+    /// The type's own measure of difference between two elements; `None`: compared for
+    /// equality only.
+    pub measure: Option<Measure>,
+    /// The numbers one element holds, each one word of it ([`Field`]; for an element type, its
+    /// [`Element::FIELDS`]): what a value of one element is given by in text, and what the
+    /// program outside names in a value; empty: none (given only whole, as words).
+    pub fields: &'static [Field],
+}
+
+/// One number of a stored type's element, named for text (an input node's value given in the
+/// graph or by its caller): the word it is, and how the number is written there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field {
+    /// The number's name in text.
+    pub name: &'static str,
+    /// Which word of the element holds it.
+    pub word: usize,
+    /// How it is written in text.
+    pub number: Number,
+}
+
+/// How a number given in text is written as one word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Number {
+    /// The bits of an `f32`.
+    F32,
+    /// A whole number from 0.
+    U32,
+    /// A whole number, two's complement.
+    I32,
+}
+
+impl Field {
+    /// `value` as this field's word, or why it cannot be one.
+    pub fn word_of(&self, value: f64) -> Result<u32, String> {
+        let whole = |lo: f64, hi: f64| {
+            if value.fract() == 0.0 && (lo..=hi).contains(&value) {
+                Ok(())
+            } else {
+                Err(format!("field `{}`: {value} is not a whole number in {lo}..={hi}", self.name))
+            }
+        };
+        match self.number {
+            Number::F32 => Ok((value as f32).to_bits()),
+            Number::U32 => whole(0.0, u32::MAX as f64).map(|_| value as u32),
+            Number::I32 => whole(i32::MIN as f64, i32::MAX as f64).map(|_| value as i32 as u32),
+        }
+    }
+}
+
+impl Stored {
+    /// How code of `api` sees an element.
+    pub fn element(&self, api: &'static str) -> Option<ApiType> {
+        let shared = self.shared.map(|name| ApiType {
+            api,
+            name,
+            decls: "",
+        });
+        self.types.iter().find(|t| t.api == api).copied().or(shared)
+    }
+}

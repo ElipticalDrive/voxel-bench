@@ -1,0 +1,94 @@
+//! A component's declaration and the corner cases it states a policy for.
+use super::*;
+
+/// A component as it declares itself: everything the system knows of it. Its name is its
+/// directory's, given by the library.
+#[derive(Clone)]
+pub struct Component {
+    /// What the component is and does.
+    pub doc: &'static str,
+    /// Its inputs, in order.
+    pub inputs: Vec<Port>,
+    /// Its outputs, in order.
+    pub outputs: Vec<Port>,
+    /// Its knobs, in order.
+    pub knobs: Vec<KnobDecl>,
+    /// Its functions, in order (a function is named by its index here).
+    pub functions: Vec<FnDecl>,
+    /// Makes a node in the dynamic form: its state, and its code for a native API.
+    pub new: MakeNode,
+    /// Per API whose code is text, the code of the functions whose `apis` name it, in the form
+    /// that API's part describes.
+    pub code: Vec<(&'static str, &'static str)>,
+    /// What it is within its node type: its value of the metadata whose form the type
+    /// declares ([`NodeType::form`]), as (field, value) pairs, one per field of the form. The
+    /// checks read what it is from here ([`crate::meta`]), never from its name.
+    pub meta: &'static [(&'static str, &'static str)],
+    /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
+    /// through them; others give [`crate::known::none`].
+    pub known: MakeKnown,
+    /// Its corner cases ([`Cases`]): on a reference, the ones it decides; on a technique, the
+    /// mode it keeps of each.
+    pub cases: Cases,
+}
+
+/// Corner cases (= edge cases): inputs on which several answers are each right by some policy
+/// (a ray starting on a face two cells share, two hits of equal distance). A technique decides
+/// its own policy and states it; a reference of its type decides every policy stated, and the
+/// checks set it to the technique's ([`crate::check`]).
+#[derive(Clone, Debug, Default)]
+pub struct Cases {
+    /// On a reference: each case it can decide, a knob of its own whose modes are the
+    /// policies; the checks do not try them as ordinary modes.
+    pub decides: Vec<Case>,
+    /// On a reference with a case that has a free mode: which of the allowed answers it gives
+    /// where cases are free.
+    pub rank: Option<Rank>,
+    /// On a technique: the mode it keeps of each case it states, by the case's name.
+    pub keeps: Vec<Keeps>,
+}
+
+/// A reference's rank: with the cases left free set to their free modes ([`Case::any`]), it
+/// gives of each element the answer of this rank among the distinct answers those cases allow
+/// (the last of them where there are fewer); with no case free the rank changes nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Rank {
+    /// The knob of the reference taking the rank: 0, 1, 2, ...
+    pub knob: &'static str,
+    /// The most distinct answers it gives of one element: at this rank none is new.
+    pub most: usize,
+}
+
+/// A corner case a reference decides: knob `knob`, its modes the policies.
+#[derive(Clone, Copy, Debug)]
+pub struct Case {
+    /// The knob of the reference deciding the case; its modes are the policies.
+    pub knob: &'static str,
+    /// Its free mode, if it has one: any of the answers the case allows. A value of the knob
+    /// beside its modes (each of which decides the case): the reference gives them by rank
+    /// ([`Cases::rank`]); an element equal to one of them is equal.
+    pub any: Option<Mode>,
+    /// Regions of values that exercise it, each of the type of a value the check makes (an
+    /// input of the node, what a probe asks of an open output, or what an input is made from):
+    /// the check also samples inside them, by providers and probes stating they can stay inside ([`Port::within`]).
+    pub made: &'static [Region],
+}
+
+/// The mode a technique keeps of a case: the reference's knob `case` set to its mode `mode`
+/// when the technique runs on one of `apis` (empty: every API).
+#[derive(Clone, Copy, Debug)]
+pub struct Keeps {
+    /// The case, by the name of the reference's knob.
+    pub case: &'static str,
+    /// The mode of that case the technique keeps.
+    pub mode: &'static str,
+    /// The APIs it keeps that mode on; empty: every API.
+    pub apis: &'static [&'static str],
+}
+
+impl Component {
+    /// The code the component gives for API `api`, if any.
+    pub fn code(&self, api: &str) -> Option<&'static str> {
+        self.code.iter().find(|(a, _)| *a == api).map(|(_, c)| *c)
+    }
+}

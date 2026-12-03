@@ -1,0 +1,246 @@
+//! Ports: what a component's inputs and outputs carry, what a node needs of them and the features
+//! they exist only with.
+use super::*;
+
+/// A value on an edge, as the system holds it. Its concrete type is the port's carried type.
+pub type Value = Box<dyn Any + Send + Sync>;
+
+/// An input or output of a component. Two ports match when they carry the same Rust type; each
+/// edge type defines the carried type of its values (an `Arc` of a trait object for a type of
+/// open functions, a stored form for a grid or a set of items). Edge types give constructors
+/// that also say what code of each API needs of the type ([`Port::code`], [`Port::stored`]).
+#[derive(Clone, Debug)]
+pub struct Port {
+    /// The port's name on its component.
+    pub name: &'static str,
+    /// The Rust type the port carries; ports match when these are equal.
+    pub ty: TypeId,
+    /// The carried type's name, for diagnostics.
+    pub ty_name: &'static str,
+    /// Per API, the declarations code using values of this type needs (and, for a type of
+    /// open functions, the signatures a provider defines, as a comment).
+    pub code: Vec<(&'static str, &'static str)>,
+    /// The type's stored form, if it has one: values as words, how they cross between
+    /// devices and how code of an API that holds words sees them.
+    pub stored: Option<Stored>,
+    /// For an input: whether the node needs it connected.
+    pub need: Need,
+    /// For an input: whether it takes an asynchronous edge (a value arriving at a time not
+    /// known in advance; see [`crate::Program`]). An input that does not declare it refuses one.
+    pub asynchronous: bool,
+    /// Regions of its type's values ([`Region`]): on an input, the node accepts only values
+    /// inside each region whose knob setting it is made with; on an output, it gives only
+    /// values inside each region whose knob setting it is made with.
+    pub within: Vec<Within>,
+    /// The optional functions its type states ([`TypeFn`]), stated by the edge type.
+    pub type_fns: Vec<TypeFn>,
+    /// For an output: the optional functions of its type its node gives itself (the others
+    /// are its type's default or adapter where a reader calls them).
+    pub offers: Vec<&'static str>,
+    /// For an input: the optional functions of its type its node's code depends on, and how
+    /// ([`Use`]).
+    pub uses: Vec<(&'static str, Use)>,
+    /// For a type of open functions: its empty value, if the type states one ([`Empty`]).
+    pub empty: Option<Empty>,
+    /// The features it exists only with ([`Feature`]), all of them together; none: always. An
+    /// input not bound, an output not written, a function writing only such outputs not built
+    /// or called, where one of them is off for the node.
+    pub only_with: Vec<Feature>,
+    /// For an output: the inputs (by name) whose features it carries: it supports every
+    /// feature the value bound to one of them supports. Of an input whose type states parts of
+    /// the same names (its own type, or another), it also passes on the demand for parts
+    /// ([`Parts`]): what its readers read, the input must hold.
+    pub carries: Vec<&'static str>,
+    /// The parts its type states that providers give on demand ([`Parts`]), stated by the
+    /// edge type.
+    pub parts: Option<Parts>,
+    /// For an input: the parts of its type (by name) the node reads, each always or only with
+    /// one of the node's own features on.
+    pub reads: Vec<(&'static str, Option<Feature>)>,
+}
+
+/// A feature of the rendered result (lighting, transparency, ...), declared by the library: a
+/// name and what it is. A port states those it exists only with ([`Port::only_with`]); which
+/// features a graph's output supports is traced from such facts ([`crate::features`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Feature {
+    /// The feature's name: what graph files' output knobs are called ([`crate::features`]).
+    pub name: &'static str,
+    /// What the feature is.
+    pub doc: &'static str,
+}
+
+/// What a node needs of one of its inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// It must be connected.
+    Always,
+    /// It may be left unconnected.
+    Optional,
+    /// One of a group of alternative interfaces: at least one input of the group named so must
+    /// be connected.
+    OneOf(&'static str),
+}
+
+impl Port {
+    /// A port named `name` carrying values of type `T`: no code, no stored form, needed always,
+    /// not asynchronous, with no regions, optional functions or parts. The edge types' constructors
+    /// build on it.
+    pub fn of<T: Any + Send + Sync>(name: &'static str) -> Port {
+        Port {
+            name,
+            ty: TypeId::of::<T>(),
+            ty_name: std::any::type_name::<T>(),
+            code: vec![],
+            stored: None,
+            need: Need::Always,
+            asynchronous: false,
+            within: vec![],
+            type_fns: vec![],
+            offers: vec![],
+            uses: vec![],
+            empty: None,
+            only_with: vec![],
+            carries: vec![],
+            parts: None,
+            reads: vec![],
+        }
+    }
+    /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
+    /// type's constructor).
+    pub fn parts(mut self, parts: Parts) -> Port {
+        self.parts = Some(parts);
+        self
+    }
+    /// An input whose node reads the part `part` of its type.
+    pub fn reads(self, part: &'static str) -> Port {
+        self.reads_part(part, None)
+    }
+    /// An input whose node reads the part `part` of its type only with its feature `feature`, one
+    /// a port of it exists only with ([`Port::only_with`](field@Port::only_with)): another is
+    /// refused ([`crate::meta::refused`]).
+    pub fn reads_with(self, part: &'static str, feature: Feature) -> Port {
+        self.reads_part(part, Some(feature))
+    }
+    fn reads_part(mut self, part: &'static str, feature: Option<Feature>) -> Port {
+        let parts = self.parts.as_ref().unwrap_or_else(|| panic!("{} states no parts", self.ty_name));
+        assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.ty_name);
+        self.reads.push((part, feature));
+        self
+    }
+    /// Why `value`, put on this output, is none: its Rust type is not the one the port carries.
+    pub(crate) fn refuses(&self, value: &Value) -> Option<String> {
+        // The value's own type, not the box's.
+        ((**value).type_id() != self.ty).then(|| format!("put a value of another type on output `{}`, which carries {}", self.name, self.ty_name))
+    }
+    /// This port as the variant of its type holding `held` ([`Parts::variant`]): its type's
+    /// Rust type, stored form, declarations and functions, the node's facts kept.
+    pub fn holding(&self, held: u32) -> Port {
+        let Some(parts) = &self.parts else { return self.clone() };
+        let v = (parts.variant)(held);
+        Port {
+            name: self.name,
+            ty: v.ty,
+            ty_name: v.ty_name,
+            code: v.code,
+            stored: v.stored,
+            type_fns: v.type_fns,
+            empty: v.empty,
+            ..self.clone()
+        }
+    }
+    /// A port that exists only with `feature`, and with every other it says so of
+    /// ([`Port::only_with`](field@Port::only_with)).
+    pub fn only_with(mut self, feature: Feature) -> Port {
+        self.only_with.push(feature);
+        self
+    }
+    /// Whether it exists where a node is made with the features `on` says (by name).
+    pub fn exists(&self, on: impl Fn(&'static str) -> bool) -> bool {
+        self.only_with.iter().all(|f| on(f.name))
+    }
+    /// An output carrying the features of the input named `input`, and the demand for the parts
+    /// of its own type that input states by name ([`crate::parts`])
+    /// ([`Port::carries`](field@Port::carries)).
+    pub fn carries(mut self, input: &'static str) -> Port {
+        self.carries.push(input);
+        self
+    }
+    /// States an optional function of the port's type (for the edge type's constructor).
+    pub fn type_fn(mut self, f: TypeFn) -> Port {
+        self.type_fns.push(f);
+        self
+    }
+    /// The optional function of its type named `name`, if it states one.
+    pub fn type_fn_named(&self, name: &str) -> Option<&TypeFn> {
+        self.type_fns.iter().find(|f| f.name == name)
+    }
+    /// An output whose node gives the optional function `name` of its type itself.
+    pub fn offers(mut self, name: &'static str) -> Port {
+        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.ty_name);
+        self.offers.push(name);
+        self
+    }
+    /// An input whose node has code with the optional function `name` and code without
+    /// ([`Use::Chooses`]).
+    pub fn chooses(mut self, name: &'static str) -> Port {
+        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.ty_name);
+        self.uses.push((name, Use::Chooses));
+        self
+    }
+    /// An input whose node needs the optional function `name` ([`Use::Requires`]).
+    pub fn requires(mut self, name: &'static str) -> Port {
+        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.ty_name);
+        self.uses.push((name, Use::Requires));
+        self
+    }
+    /// Values inside `region` only, when the node's knobs are set as `when` says (see
+    /// [`Port::within`](field@Port::within)); the region must be of the port's type.
+    pub fn within(mut self, region: Region, when: &'static [(&'static str, f64)]) -> Port {
+        assert!((region.ty)() == self.ty, "region `{}` is not of {}", region.name, self.ty_name);
+        self.within.push(Within { region, when });
+        self
+    }
+    /// An input that takes an asynchronous edge as well as an edge in the frame: each frame it
+    /// holds the next value its producer finished, or the empty value of its type.
+    pub fn asynchronous(mut self) -> Port {
+        self.asynchronous = true;
+        self
+    }
+    /// A type of open functions with an empty value ([`Empty`]).
+    pub fn empty(mut self, empty: Empty) -> Port {
+        self.empty = Some(empty);
+        self
+    }
+    /// An input the node can do without.
+    pub fn optional(mut self) -> Port {
+        self.need = Need::Optional;
+        self
+    }
+    /// An input that is one of the alternatives in `group`.
+    pub fn one_of(mut self, group: &'static str) -> Port {
+        self.need = Need::OneOf(group);
+        self
+    }
+    /// What code of `api` needs of the type.
+    pub fn code(mut self, api: &'static str, decls: &'static str) -> Port {
+        self.code.push((api, decls));
+        self
+    }
+    /// States the stored form of the type's values ([`Stored`]), for a port whose values cross
+    /// between devices or sit in buffers.
+    pub fn stored(mut self, stored: Stored) -> Port {
+        self.stored = Some(stored);
+        self
+    }
+    /// Every declaration code of `api` using this port needs.
+    pub fn decls(&self, api: &'static str) -> Vec<&'static str> {
+        let stored = self
+            .stored
+            .iter()
+            .filter_map(|s| s.element(api))
+            .map(|t| t.decls);
+        let code = self.code.iter().filter(|(a, _)| *a == api).map(|(_, d)| *d);
+        stored.chain(code).collect()
+    }
+}

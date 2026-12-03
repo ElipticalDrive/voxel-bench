@@ -1,0 +1,170 @@
+//! A component's functions and the facts each states: domain, reads, writes.
+#[cfg(doc)]
+use super::*;
+
+/// The extent of a grid, stated from a value: input `input` of the function's node, whose
+/// stored words `shape` turns into the grid's width and height (its indices run row by row,
+/// `width * height` of them). The value's edge type states the shapes it gives. Two grids
+/// stated from the same value by the same shape are the same grid. The system reads the
+/// value before the function runs, as it reads any input the function reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Extent {
+    /// The input (index among the node's inputs) whose value states the extent.
+    pub input: usize,
+    /// The width and height from the words of that input's stored value.
+    pub shape: fn(&[u32]) -> [u32; 2],
+}
+
+impl PartialEq for Extent {
+    fn eq(&self, other: &Extent) -> bool {
+        self.input == other.input && std::ptr::fn_addr_eq(self.shape, other.shape)
+    }
+}
+
+impl Eq for Extent {}
+
+/// What one call of a function covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Domain {
+    /// Once per frame.
+    Once,
+    /// Once per item of the set an input carries (its index).
+    /// Once per item of the set carried by input `input`, in that input's order.
+    Items {
+        /// The input (index among the node's inputs) carrying the set.
+        input: usize,
+    },
+    /// Once per index of a grid whose extent a value states. Calls are told their index (column
+    /// and row) and the grid's width and height.
+    Grid(Extent),
+    /// Called with any argument by whoever reads the output (a ray, a cell). In the dynamic
+    /// form the node hands over, once per frame, a value whose functions readers call.
+    Open,
+}
+
+/// How a function reads one of its inputs or the node's own state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// At the call's own index (pointwise). A once-a-frame function has no index and states
+    /// none.
+    AtOwn,
+    /// At any index (gather).
+    AtAny,
+    /// By calling the input's open functions.
+    Calls,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a function reads: one of its inputs, or the node's state.
+pub enum Read {
+    /// One of its inputs, read the way `how` says.
+    Input {
+        /// The input, by index among the node's inputs.
+        input: usize,
+        /// At which index it is read.
+        how: Access,
+    },
+    /// The node's own state.
+    State,
+}
+
+/// How a function writes an output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Out {
+    /// One value at its own index (for `Once`, the frame's one value).
+    One,
+    /// Zero or more items into a set.
+    Emit,
+    /// A value of open functions that readers call.
+    Callable,
+    /// Values written at any indices of the output, a grid of the extent stated, any number per
+    /// call, several landing on one index combined as stated. The domain need not be the
+    /// output's: a function over items may scatter into a grid.
+    Scatter(Combine, Extent),
+}
+
+/// How a scatter combines the values landing on one index. The list grows when a technique
+/// needs more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combine {
+    /// Each value comes with a distance; the nearest wins (ties: any of them). An index
+    /// nothing lands on holds what the function states as empty. Where the system asks
+    /// ([`Io::wants_keys`], [`Group::wants_keys`]: the scatter is read after rounds it joins),
+    /// the function also hands it the distance that won at each index ([`Io::put_keys`]), as
+    /// the built code of every API does ([`crate::Bind::Keys`]).
+    Nearest,
+    /// Each index is written at most once (by one call, once); an index nothing lands on holds
+    /// the empty value.
+    Unique,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a function writes: the node's state, or one of its outputs.
+pub enum Write {
+    /// The node's own state.
+    State,
+    /// The output `port` (index among the node's outputs), written the way `how` says.
+    Output {
+        /// The output, by index among the node's outputs.
+        port: usize,
+        /// What the function writes into it.
+        how: Out,
+    },
+}
+
+/// One function of a component and the facts it states. The list of facts may grow when a
+/// technique needs more.
+#[derive(Clone, Debug)]
+pub struct FnDecl {
+    /// The function's name, as the component's code and native objects know it.
+    pub name: &'static str,
+    /// What one call covers.
+    pub domain: Domain,
+    /// What it reads.
+    pub reads: Vec<Read>,
+    /// What it writes.
+    pub writes: Vec<Write>,
+    /// No effect beyond what `writes` declares.
+    pub pure: bool,
+    /// The APIs it has code for.
+    pub apis: Vec<&'static str>,
+}
+
+impl FnDecl {
+    /// Whether it writes the node's state.
+    pub fn writes_state(&self) -> bool {
+        self.writes.contains(&Write::State)
+    }
+    /// Whether it reads the node's state.
+    pub fn reads_state(&self) -> bool {
+        self.reads.contains(&Read::State)
+    }
+    /// Whether it reads input `input`: by a read it states, or as the value its grid's extent
+    /// or a scatter's grid's extent is stated from.
+    pub fn reads_input(&self, input: usize) -> bool {
+        self.reads.iter().any(|r| matches!(r, Read::Input { input: i, .. } if *i == input))
+            || self.extents().any(|e| e.input == input)
+    }
+    /// The extents it states: its own grid's, then each scatter's, in write order.
+    pub fn extents(&self) -> impl Iterator<Item = Extent> + '_ {
+        let own = match self.domain {
+            Domain::Grid(e) => Some(e),
+            _ => None,
+        };
+        own.into_iter().chain(self.writes.iter().filter_map(|w| match w {
+            Write::Output { how: Out::Scatter(_, e), .. } => Some(*e),
+            _ => None,
+        }))
+    }
+    /// The extent of the grid a call knows ([`Io::extent`]): its own grid's, else the grid of
+    /// its first scatter.
+    pub fn known_extent(&self) -> Option<Extent> {
+        self.extents().next()
+    }
+    /// Whether it writes output `port` (index).
+    pub fn writes_output(&self, port: usize) -> bool {
+        self.writes
+            .iter()
+            .any(|w| matches!(w, Write::Output { port: p, .. } if *p == port))
+    }
+}
