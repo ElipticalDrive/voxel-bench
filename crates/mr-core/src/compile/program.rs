@@ -293,6 +293,7 @@ impl Program {
             uploaded: 0,
             downloaded: 0,
             rounds_run: 0,
+            units_run: 0,
             crossed: HashMap::new(),
             edges,
             pending: None,

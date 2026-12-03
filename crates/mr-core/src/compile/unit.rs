@@ -68,6 +68,7 @@ impl Program {
         }
         let fed = self.fed_to(e, calls);
         loop {
+            self.units_run += 1;
             for (slot, held) in &fed {
                 let extent = self.slots[*slot].extent;
                 self.slots[*slot] = Slot { native: None, held: held.clone(), extent };

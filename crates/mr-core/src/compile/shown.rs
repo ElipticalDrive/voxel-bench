@@ -150,4 +150,11 @@ impl Program {
     pub fn rounds(&self) -> usize {
         self.rounds_run
     }
+
+    /// How many times the last frame ran a unit (consecutive calls on one engine holding words,
+    /// driven from its device): a unit run again, its emission having outgrown its room or a
+    /// state having grown, counted again.
+    pub fn units(&self) -> usize {
+        self.units_run
+    }
 }

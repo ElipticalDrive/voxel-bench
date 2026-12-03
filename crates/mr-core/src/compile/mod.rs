@@ -284,6 +284,8 @@ pub struct Program {
     downloaded: usize,
     /// How many rounds this frame ran, over every block run in rounds.
     rounds_run: usize,
+    /// How many times this frame ran a unit (a unit run again counted again).
+    units_run: usize,
     /// Per crossing and engine, the buffer last written from the host and the words sent into
     /// it, kept across frames: the next crossing writes only the words differing from them.
     crossed: HashMap<(Crossing, usize), (Buf, Vec<u32>)>,

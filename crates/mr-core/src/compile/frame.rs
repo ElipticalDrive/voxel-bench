@@ -134,6 +134,7 @@ impl Program {
         self.downloaded = 0;
         self.rounds_run = 0;
         self.unchanged.ran.clear();
+        self.units_run = 0;
         self.carry_late();
         self.carry_open();
         self.carry_arrived();
