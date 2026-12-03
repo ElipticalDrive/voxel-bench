@@ -229,7 +229,7 @@ impl Program {
             let e = self.exec[m][0];
             self.running = vec![(m, g)];
             if self.plan.nodes[m].decl.functions[g].domain == crate::model::Domain::Open {
-                self.open_call(m, g);
+                self.open_call(m, g, false);
             } else {
                 self.run_on(m, g, e, ALL);
             }

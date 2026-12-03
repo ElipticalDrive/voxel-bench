@@ -355,9 +355,18 @@ fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
     for (outputs, sparks) in [("output o = e.out\n", false), ("output o = e.out\noutput s = e.sparkle\n", true)] {
         SPARKS.store(0, Ordering::Relaxed);
         let mut p = compiled(&parse(&format!("{g}{outputs}")), &lib).unwrap();
-        let frames: Vec<_> = (0..3).map(|_| frame(&mut p)).collect();
+        let mut ran = 0;
+        let frames: Vec<_> = (0..3)
+            .map(|_| {
+                let f = frame(&mut p);
+                ran += p.ran().iter().filter(|c| *c == "e.spark").count() as u64;
+                f
+            })
+            .collect();
         assert_eq!(p.calls().contains(&"e.spark".to_string()), sparks, "{:?}", p.calls());
-        assert_eq!(SPARKS.load(Ordering::Relaxed), if sparks { 3 } else { 0 });
+        // Called each time it runs (once: the frames after the first read what it read).
+        assert_eq!(SPARKS.load(Ordering::Relaxed), ran);
+        assert_eq!(ran > 0, sparks);
         assert_eq!(frames[2][0], ("o".to_string(), 1));
         if sparks {
             assert_eq!(frames[2][1], ("s".to_string(), 100));

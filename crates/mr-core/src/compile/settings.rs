@@ -33,6 +33,7 @@ impl Program {
     /// ([`Program::failure`]), as a crash in a frame does; a failed program refuses changes.
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         self.change_knob(node, knob, value)?;
+        self.unchanged.epoch += 1;
         self.knobs_set.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
         self.knobs_set.push((node.into(), knob.into(), value));
         Ok(())
@@ -73,7 +74,9 @@ impl Program {
         if let Some(p) = self.producers.iter_mut().find(|p| p.has(name)) {
             return p.set_input(name, element, words);
         }
-        self.giver(name)?.set(words)
+        let changed = self.giver(name)?.set(words)?;
+        self.input_changed(name, changed);
+        Ok(())
     }
 
     /// Sets field `field` of input node `name`'s value (in its first element) to `value`, the
@@ -113,7 +116,9 @@ impl Program {
         }
         let giver = self.giver(name)?;
         let words = crate::input::with_fields(&giver.port, giver.value.as_ref().map(|v| v.to_vec()), &[(field.to_string(), value)])?;
-        giver.set(Arc::new(words.expect("fields given")))
+        let changed = giver.set(Arc::new(words.expect("fields given")))?;
+        self.input_changed(name, changed);
+        Ok(())
     }
 
     /// The node object of input node `name`.

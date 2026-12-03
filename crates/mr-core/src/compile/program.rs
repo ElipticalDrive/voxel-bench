@@ -312,6 +312,7 @@ impl Program {
             knobs_set: vec![],
             inputs_set: vec![],
             lib: lib.clone(),
+            unchanged: Default::default(),
         };
         if let Some((form, keys)) = pending {
             program.build_later(form, keys);

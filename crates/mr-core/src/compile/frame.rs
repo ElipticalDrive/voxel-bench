@@ -133,6 +133,7 @@ impl Program {
         self.uploaded = 0;
         self.downloaded = 0;
         self.rounds_run = 0;
+        self.unchanged.ran.clear();
         self.carry_late();
         self.carry_open();
         self.carry_arrived();
@@ -146,7 +147,9 @@ impl Program {
                     while i < len && in_rounds(self, i) == Some(k) {
                         i += 1;
                     }
+                    self.unchanged.all = true;
                     self.run_rounds(k, start..i);
+                    self.unchanged.all = false;
                 }
                 None => {
                     while i < len && in_rounds(self, i).is_none() {
@@ -180,6 +183,10 @@ impl Program {
                     }
                     i += 1;
                 }
+                calls.retain(|&(m, g)| self.runs_now(m, g));
+                if calls.is_empty() {
+                    continue;
+                }
                 for &(m, g) in &calls {
                     self.fit_late(m, g);
                 }
@@ -187,8 +194,11 @@ impl Program {
                 self.running = calls.clone();
                 self.unit(e, &calls, ALL);
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
-                self.open_call(n, f);
+                self.open_call(n, f, true);
             } else if let [e] = self.exec[n][..] {
+                if !self.runs_now(n, f) {
+                    continue;
+                }
                 self.fit_late(n, f);
                 self.keep_starts(&[(n, f)]);
                 self.running = vec![(n, f)];
@@ -197,6 +207,7 @@ impl Program {
                     None => self.run_on(n, f, e, ALL),
                 }
             } else {
+                self.runs_now(n, f);
                 self.fit_late(n, f);
                 self.running = vec![(n, f)];
                 self.split_call(n, f);
@@ -226,10 +237,12 @@ impl Program {
     /// Makes the value of open function `f` of node `n` for its native callers, if one reads it
     /// at run time: holding its type's empty value (or made for what arrived, none having
     /// arrived), it is not called.
-    pub(super) fn open_call(&mut self, n: usize, f: usize) {
+    pub(super) fn open_call(&mut self, n: usize, f: usize, kept: bool) {
         let empty = self.arrived_root.get(&n).is_some_and(|r| self.empty_now.contains(r))
             || self.plan.nodes[n].slots.iter().any(|s| self.empty_now.contains(s));
-        if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty) {
+        if let Some(&caller) = self.native_open.get(&(n, f)).filter(|_| !empty)
+            && (!kept || self.runs_now(n, f))
+        {
             self.running = vec![(n, f)];
             self.take_back(n);
             self.native_call(n, f, caller, ALL);

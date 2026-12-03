@@ -1069,16 +1069,21 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
     for how in HOWS {
         let Some((mut prog, sources)) = compiled(&text(ONE_READER, how)) else { continue };
         p::TWICE.store(0, Ordering::Relaxed);
+        let mut runs = 0u64;
         for _ in 0..2 {
             assert_eq!(frame(&mut prog), want, "{how:?}");
+            // A frame reading what the one before read runs nothing again.
+            runs += prog.ran().iter().any(|c| c.starts_with("g.")) as u64;
         }
         let held = held(&prog);
         let with: Vec<&str> = held.iter().filter(|(_, p)| p == &["twice"]).map(|(e, _)| e.as_str()).collect();
         assert_eq!(with, ["g.out -> p.x", "g.out -> q.x", "g.out -> r.x", "p.out -> s.x"], "{how:?}: {held:?}");
         assert!(held.iter().all(|(_, p)| p.is_empty() || p == &["twice"]));
         if matches!(how, How::CpuApart) {
-            // Computed by `g` alone, once a frame per pixel; nothing of it on `h`'s side.
-            assert_eq!(p::TWICE.load(Ordering::Relaxed), 2 * PIXELS, "{how:?}");
+            // Computed by `g` alone, once per pixel in a frame it runs; nothing of it on `h`'s
+            // side.
+            assert_eq!(p::TWICE.load(Ordering::Relaxed), runs * PIXELS, "{how:?}");
+            assert!(runs > 0, "{how:?}: `g` never ran");
         } else if matches!(how, How::GpuApart | How::GpuFused) {
             let all = sources.join("\n");
             assert!(all.contains("One1") && all.contains("One0"), "{how:?}");

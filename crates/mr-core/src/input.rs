@@ -6,7 +6,7 @@
 use std::{any::TypeId, sync::Arc};
 
 use crate::{
-    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Write,
+    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Read, Write,
     compile::Invalid,
     graph::{Graph, INPUT_PORT, NodeSpec},
 };
@@ -281,9 +281,10 @@ impl Input {
             functions: vec![FnDecl {
                 name: "give",
                 domain: Domain::Once,
-                reads: vec![],
+                // Its value, set from outside, is its state.
+                reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::One }],
-                pure: false,
+                pure: true,
                 apis: lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             }],
             new: made_by_the_system,
@@ -309,14 +310,16 @@ pub(crate) struct Giver {
 }
 
 impl Giver {
-    /// Takes `words` as its value from the next frame, or says why they are not one.
-    pub(crate) fn set(&mut self, words: Arc<Vec<u32>>) -> Result<(), String> {
+    /// Takes `words` as its value from the next frame, or says why they are not one; whether
+    /// they differ from the value it held.
+    pub(crate) fn set(&mut self, words: Arc<Vec<u32>>) -> Result<bool, String> {
         let stored = self.port.stored.expect("an input's type is stored");
         if !words.len().is_multiple_of(stored.words) {
             return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
         }
+        let changed = self.value.as_ref().is_none_or(|v| *v != words);
         self.value = Some(words);
-        Ok(())
+        Ok(changed)
     }
 }
 

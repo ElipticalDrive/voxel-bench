@@ -208,6 +208,7 @@ impl Program {
     /// Runs the fused form from now on.
     pub(super) fn swap(&mut self, form: Form, made: Made) {
         self.built.extend(made);
+        self.unchanged.epoch += 1;
         self.plan.inline = form.inline;
         self.schedule = form.schedule;
         self.host_reads = form.host_reads;

@@ -139,6 +139,13 @@ impl Program {
         self.downloaded
     }
 
+    /// The functions the last frame ran, in order, as `node.function`, each as often as it ran
+    /// (in rounds, once a round): a pure function reading the same values and state as when it
+    /// last ran is not run again, its outputs keeping their values.
+    pub fn ran(&self) -> Vec<String> {
+        self.unchanged.ran.iter().map(|&(n, f)| self.plan.name(n, f)).collect()
+    }
+
     /// How many rounds the last frame ran, over every block of iterated edges.
     pub fn rounds(&self) -> usize {
         self.rounds_run

@@ -101,6 +101,7 @@ mod settings;
 mod shown;
 mod system;
 mod take_over;
+mod unchanged;
 mod unit;
 mod values;
 #[cfg(test)]
@@ -326,6 +327,8 @@ pub struct Program {
     inputs_set: Vec<InputSet>,
     /// The library it was compiled with, for naming types.
     lib: Library,
+    /// What need not run again ([`unchanged`]).
+    unchanged: unchanged::Unchanged,
 }
 
 /// `calls` in order, each once.
