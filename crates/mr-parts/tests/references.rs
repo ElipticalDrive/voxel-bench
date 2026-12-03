@@ -1135,6 +1135,7 @@ impl Backend for Reading {
 /// as it was.
 #[test]
 fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let parts = mr_core::meta::meanings(&lib);
     let (mut failed, mut graphs) = (vec![], 0);
