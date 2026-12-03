@@ -755,7 +755,7 @@ fn knobs_change_live() {
         // A knob whose value the rays' code holds: rebuilt, and the program still runs.
         let s = Spine::of(&g);
         let prim = g.nodes.iter().find(|n| n.id == s.prim).unwrap();
-        let knob = lib.component(&prim.component).unwrap().knobs[0].clone();
+        let knob = lib.component(&prim.component).unwrap().knobs.iter().find(|k| k.name == "tmax").unwrap().clone();
         p.set_knob(&s.prim, knob.name, knob.default + 1.0).unwrap();
         frame(&mut p, SCREEN).unwrap();
         assert!(p.set_knob(&s.cam, "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
@@ -836,7 +836,7 @@ fn fusion_off_and_on_agree() {
                     p.set_input_field("view", k, *v).unwrap();
                 }
                 // A knob changed meanwhile, and back: built again with the value it ends at.
-                let knob = lib.component(&g.nodes.iter().find(|n| n.id == s.prim).unwrap().component).unwrap().knobs[0].clone();
+                let knob = lib.component(&g.nodes.iter().find(|n| n.id == s.prim).unwrap().component).unwrap().knobs.iter().find(|k| k.name == "tmax").unwrap().clone();
                 p.set_knob(&s.prim, knob.name, knob.default + 1.0).unwrap();
                 p.set_knob(&s.prim, knob.name, knob.default).unwrap();
                 if f == 1 {
