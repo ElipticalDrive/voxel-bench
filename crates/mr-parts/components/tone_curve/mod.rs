@@ -51,25 +51,24 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "A tone curve: each channel c >= 0 to c (1 + c / white²) / (1 + c); white becomes 1.",
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
-        knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", modes: &[] }],
+        knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "toned",
-            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| {
-            let w = k.get("white") as f32;
-            Box::new(Node { w2: w * w })
-        }),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "A tone curve: each channel c >= 0 to c (1 + c / white²) / (1 + c); white becomes 1.",
+            mr_core::node_maker(|k| {
+                let w = k.get("white") as f32;
+                Box::new(Node { w2: w * w })
+            }),
+        )
     }
 }

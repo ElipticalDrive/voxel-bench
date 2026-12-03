@@ -23,13 +23,11 @@ impl DynNode for Counter {
 
 fn numbers() -> Port {
     Port::of::<Vec<u32>>("out").stored(Stored {
-        words: 1,
-        types: &[],
-        shared: None,
-        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-        download: |w, _| Box::new(w.to_vec()),
-        measure: None,
-        fields: &[],
+        ..Stored::new(
+            1,
+            |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+            |w, _| Box::new(w.to_vec()),
+        )
     })
 }
 
@@ -39,23 +37,18 @@ fn counter(declares: bool, reads_it: bool) -> Component {
     let new_reading: fn(&mr_core::Knobs) -> Box<dyn DynNode> = |_| Box::new(Counter { ran: 0, reads_it: true });
     let new_setting: fn(&mr_core::Knobs) -> Box<dyn DynNode> = |_| Box::new(Counter { ran: 0, reads_it: false });
     Component {
-        doc: "A planted node counting its runs.",
-        inputs: vec![],
         outputs: vec![numbers()],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "tick",
-            domain: Domain::Once,
             reads,
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: native,
+            ..FnDecl::new("tick", Domain::Once)
         }],
-        new: mr_core::node_maker(if reads_it { new_reading } else { new_setting }),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "A planted node counting its runs.",
+            mr_core::node_maker(if reads_it { new_reading } else { new_setting }),
+        )
     }
 }
 

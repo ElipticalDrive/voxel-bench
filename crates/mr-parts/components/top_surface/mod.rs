@@ -245,15 +245,13 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let open = |name, port, apis| FnDecl {
-        name,
-        domain: Domain::Open,
         reads: vec![Read::State],
         writes: vec![Write::Output { port, how: Out::Callable }],
         pure: true,
         apis,
+        ..FnDecl::new(name, Domain::Open)
     };
     Component {
-        doc: "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
         knobs: vec![KnobDecl {
@@ -264,20 +262,20 @@ pub fn component() -> Component {
         }],
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
             },
             open("heightfield", 0, vec!["scalar", "wgsl"]),
             open("filled", 1, vec!["scalar", "wgsl"]),
         ],
-        new: mr_core::node_maker(|k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() })),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
+            mr_core::node_maker(|k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() })),
+        )
     }
 }

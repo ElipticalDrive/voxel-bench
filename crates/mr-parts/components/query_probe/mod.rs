@@ -123,24 +123,23 @@ impl Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        doc: "Samples a ray query: the hits of random rays.",
         inputs: vec![ray_query::port("query").within(ray_query::CONTACTS, &[("aim", 1.0)]), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
         knobs: vec![knob("seed", 1.0, "which rays"), knob("range", 12.0, "rays start and aim within this many cells of the origin"), knob("aim", 0.0, "1: rays meet cells where they touch (on faces, through edges and corners)")],
         functions: vec![FnDecl {
-            name: "hits",
-            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("hits", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits", "query"))],
         meta: &[("is", "probe")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Samples a ray query: the hits of random rays.",
+            mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
+        )
     }
 }

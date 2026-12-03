@@ -42,13 +42,8 @@ fn list(name: &'static str) -> Port {
     static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
     Port::of::<Vec<u32>>(name)
         .stored(Stored {
-            words: 1,
             types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
-            shared: None,
-            upload,
-            download,
-            measure: None,
-            fields: &[],
+            ..Stored::new(1, upload, download)
         })
         .code(apis().0, planted::grid::CODE)
 }
@@ -59,16 +54,11 @@ fn table_port(name: &'static str) -> Port {
 
 fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: fn() -> Box<dyn DynNode>, scalar: &'static str, wgsl: &'static str) -> Component {
     Component {
-        doc: "A planted part.",
         inputs,
         outputs,
-        knobs: vec![],
         functions: vec![f],
-        new: mr_core::node_maker(move |_| new()),
         code: vec![(apis().0, scalar), (apis().1, wgsl)],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("A planted part.", mr_core::node_maker(move |_| new()))
     }
 }
 
@@ -86,24 +76,21 @@ fn $self.ask() -> u32 {
 
 fn table() -> Component {
     let f = FnDecl {
-        name: "table",
-        domain: Domain::Open,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("table", Domain::Open)
     };
     component(vec![], vec![table_port("table")], f, || Box::new(once::Giver), once::GIVE, TABLE_WGSL)
 }
 
 fn asker() -> Component {
     let f = FnDecl {
-        name: "ask",
-        domain: Domain::Once,
         reads: vec![Read::Input { input: 0, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("ask", Domain::Once)
     };
     component(vec![table_port("table")], vec![list("out")], f, || Box::new(once::Asker), once::ASK, ASK_WGSL)
 }
@@ -123,32 +110,28 @@ const ITEMS: u32 = 13;
 
 fn count() -> Component {
     let f = FnDecl {
-        name: "count",
-        domain: Domain::Once,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0],
+        ..FnDecl::new("count", Domain::Once)
     };
     Component { code: vec![], ..component(vec![], vec![list("ks")], f, || Box::new(once::Count(ITEMS)), "", "") }
 }
 
 fn hoister() -> Component {
     let prime = FnDecl {
-        name: "prime",
-        domain: Domain::Once,
         reads: vec![Read::Input { input: 0, how: Access::Calls }],
         writes: vec![Write::State],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("prime", Domain::Once)
     };
     let each = FnDecl {
-        name: "each",
-        domain: Domain::Items { input: 1 },
         reads: vec![Read::State, Read::Input { input: 1, how: Access::AtOwn }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("each", Domain::Items { input: 1 })
     };
     let inputs = vec![table_port("table"), list("ks")];
     let mut c = component(inputs, vec![list("out")], prime, || Box::<once::Hoister>::default(), once::HOIST, HOISTER_WGSL);

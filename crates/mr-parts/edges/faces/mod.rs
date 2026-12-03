@@ -79,7 +79,7 @@ const FACE_FIELDS: &[Field] = &[
 /// [`at`] and [`len`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, measure: None, fields: FACE_FIELDS })
+    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) })
 }
 
 /// The face at index `i`.

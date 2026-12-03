@@ -93,13 +93,9 @@ fn run<O: Orient>(node: &Node, io: &mut Io) {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: tiles quartered down to pixels, every pixel cast; no culling.",
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
         outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "quarter",
-            domain: Domain::Items { input: 3 },
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },
                 Read::Input { input: 2, how: Access::Calls },
@@ -111,11 +107,14 @@ pub fn component() -> Component {
             ],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("quarter", Domain::Items { input: 3 })
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(k.output_holds(1, ray_query::ORIENTATION)))),
         code: vec![("scalar", ray_query::holdings_code!("quarter", "hits", "query"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference: tiles quartered down to pixels, every pixel cast; no culling.",
+            mr_core::node_maker(|k| Box::new(Node(k.output_holds(1, ray_query::ORIENTATION)))),
+        )
     }
 }

@@ -58,22 +58,21 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Two ray queries asked as one: the nearer hit, the first's of equally near ones.",
         inputs: vec![ray_query::port("first"), ray_query::port("second")],
         outputs: vec![ray_query::port("query").carries("first").carries("second")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "cast",
-            domain: Domain::Open,
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("cast", Domain::Open)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: mr_core::Cases { decides: vec![], rank: None, keeps: vec![mr_core::Keeps { case: "join", mode: "first", apis: &[] }] },
+        cases: mr_core::Cases { keeps: vec![mr_core::Keeps { case: "join", mode: "first", ..Default::default() }], ..Default::default() },
+        ..Component::new(
+            "Two ray queries asked as one: the nearer hit, the first's of equally near ones.",
+            mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

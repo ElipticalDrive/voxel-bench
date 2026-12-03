@@ -39,23 +39,19 @@ fn pass(k: usize) -> Component {
     let port = |name| Port { name, parts: None, ..types()[k].1.clone() };
     let stored = types()[k].1.stored.unwrap();
     Component {
-        doc: "Passes its input on.",
         inputs: vec![port("in")],
         outputs: vec![port("out")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "pass",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            ..FnDecl::new("pass", Domain::Once)
         }],
-        new: mr_core::node_maker(move |_| Box::new(Pass(stored))),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Passes its input on.",
+            mr_core::node_maker(move |_| Box::new(Pass(stored))),
+        )
     }
 }
 

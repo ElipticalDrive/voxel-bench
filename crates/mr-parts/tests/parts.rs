@@ -109,13 +109,8 @@ fn download<E: Elem>(w: &[u32], _: Option<Value>) -> Value {
 fn grid<E: Elem>(types: &'static OnceLock<[ApiType; 1]>, wgsl: &'static str, decls: &'static str, scalar: &'static str) -> Port {
     Port::of::<Vec<E>>("")
         .stored(Stored {
-            words: E::WORDS,
             types: types.get_or_init(|| [ApiType { api: apis().1, name: wgsl, decls }]),
-            shared: None,
-            upload: upload::<E>,
-            download: download::<E>,
-            measure: None,
-            fields: &[],
+            ..Stored::new(E::WORDS, upload::<E>, download::<E>)
         })
         .code(apis().0, scalar)
 }
@@ -200,13 +195,8 @@ fn list(name: &'static str) -> Port {
     static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
     Port::of::<Vec<u32>>(name)
         .stored(Stored {
-            words: 1,
             types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
-            shared: None,
-            upload: list_upload,
-            download: list_download,
-            measure: None,
-            fields: &[],
+            ..Stored::new(1, list_upload, list_download)
         })
         .code(apis().0, planted::grid::CODE)
 }
@@ -222,16 +212,11 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_
         code.push((apis().1, wgsl));
     }
     Component {
-        doc: "A planted part.",
         inputs,
         outputs,
-        knobs: vec![],
         functions: vec![f],
-        new: mr_core::node_maker(new),
         code,
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("A planted part.", mr_core::node_maker(new))
     }
 }
 
@@ -240,12 +225,11 @@ const FRAME: Extent = Extent { input: 0, shape: planted::frame };
 /// A function over the frame (stated from input 0) reading input 1 as `how` (none: no input).
 fn over_frame(name: &'static str, how: Option<Access>, out: Out) -> FnDecl {
     FnDecl {
-        name,
-        domain: Domain::Grid(FRAME),
         reads: how.map(|how| Read::Input { input: 1, how }).into_iter().collect(),
         writes: vec![Write::Output { port: 0, how: out }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new(name, Domain::Grid(FRAME))
     }
 }
 
@@ -259,12 +243,10 @@ impl DynNode for Size {
 
 fn size() -> Component {
     let f = FnDecl {
-        name: "size",
-        domain: Domain::Once,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0],
+        ..FnDecl::new("size", Domain::Once)
     };
     component(vec![], vec![list("size")], f, |_| Box::new(Size), "", "")
 }
@@ -410,12 +392,11 @@ impl DynNode for Hand {
 
 fn hand() -> Component {
     let f = FnDecl {
-        name: "hand",
-        domain: Domain::Once,
         reads: vec![Read::Input { input: 0, how: Access::AtAny }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0],
+        ..FnDecl::new("hand", Domain::Once)
     };
     component(vec![list("x").asynchronous()], vec![list("out")], f, |_| Box::new(Hand), "", "")
 }
@@ -481,23 +462,20 @@ $end
 
 fn counting(c: Counts) -> Component {
     let count = FnDecl {
-        name: "count",
-        domain: Domain::Once,
         reads: vec![Read::State],
         writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
-        pure: false,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("count", Domain::Once)
     };
     let mut c = component(vec![], vec![one("out"), look("look")], count, move |k| {
         Box::new(Counting { counts: c.clone(), count: 0, out: k.output_holds(0, "twice"), look: k.output_holds(1, "twice") })
     }, "", COUNTING);
     c.functions.push(FnDecl {
-        name: "looks",
-        domain: Domain::Open,
         reads: vec![Read::State],
         writes: vec![Write::Output { port: 1, how: Out::Callable }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("looks", Domain::Open)
     });
     c
 }
@@ -540,12 +518,11 @@ impl<const N: u32> Drop for Relay<N> {
 
 fn relay<const N: u32>(seen: Arc<Seen>) -> Component {
     let f = FnDecl {
-        name: "relay",
-        domain: Domain::Once,
         reads: vec![Read::State, Read::Input { input: 0, how: Access::AtAny }],
         writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0],
+        ..FnDecl::new("relay", Domain::Once)
     };
     let new = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
         seen.crash(N, 3);
@@ -577,12 +554,11 @@ impl<const WORDS: bool> DynNode for Kept<WORDS> {
 /// A source counting its frames, the part on demand.
 fn kept<const WORDS: bool>(c: Counts) -> Component {
     let f = FnDecl {
-        name: "count",
-        domain: Domain::Once,
         reads: vec![Read::State],
         writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0],
+        ..FnDecl::new("count", Domain::Once)
     };
     component(vec![], vec![one("out")], f, move |k| Box::new(Kept::<WORDS>(0, k.output_holds(0, "twice"), c.clone())), "", "")
 }
@@ -645,12 +621,10 @@ $end
 
 fn looks(c: Counts) -> Component {
     let f = FnDecl {
-        name: "looks",
-        domain: Domain::Open,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("looks", Domain::Open)
     };
     component(vec![], vec![look("out")], f, move |k| p::new_looks(k, &c), "", LOOKS)
 }
@@ -722,12 +696,10 @@ impl DynNode for Roots {
 
 fn roots(c: Counts) -> Component {
     let f = FnDecl {
-        name: "roots",
-        domain: Domain::Once,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0],
+        ..FnDecl::new("roots", Domain::Once)
     };
     component(vec![], vec![one("out")], f, move |k| Box::new(Roots(k.output_holds(0, "twice"), c.clone())), "", "")
 }
@@ -735,12 +707,11 @@ fn roots(c: Counts) -> Component {
 /// A function over the items of input 0.
 fn over_items(name: &'static str, writes: Vec<Write>) -> FnDecl {
     FnDecl {
-        name,
-        domain: Domain::Items { input: 0 },
         reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
         writes,
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new(name, Domain::Items { input: 0 })
     }
 }
 

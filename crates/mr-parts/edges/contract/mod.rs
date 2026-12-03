@@ -12,14 +12,11 @@ pub type Value = Arc<Vec<Breach>>;
 /// A port carrying a list of breaches; stored, one word per item.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).stored(Stored {
-        words: 1,
         types: Breach::TYPES,
         shared: Breach::SHARED,
-        upload,
-        download,
-       
         measure: mr_core::measure_of::<Breach>(),
         fields: Breach::FIELDS,
+        ..Stored::new(1, upload, download)
     })
 }
 

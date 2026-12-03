@@ -28,7 +28,7 @@ const FIELDS: &[Field] = &[
 /// A port carrying world changes; stored, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
+    Port::of::<Value>(name).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

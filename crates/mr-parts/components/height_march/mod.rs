@@ -283,24 +283,23 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Steps column by column through the heightfield to the first solid span the ray meets.",
         inputs: vec![heightfield::port("heightfield")],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "cast",
-            domain: Domain::Open,
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("cast", Domain::Open)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
         // It hits what a walk stepping face by face through the columns' cells does; in wgsl, of
         // faces met at once, by the one the device's division rounds nearer.
         cases: Rules::stepping(&["scalar"], &["wgsl"]),
+        ..Component::new(
+            "Steps column by column through the heightfield to the first solid span the ray meets.",
+            mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

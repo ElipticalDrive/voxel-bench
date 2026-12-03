@@ -60,32 +60,30 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference storage: an ordered map of the non-empty cells.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![voxel_volume::port("volume")],
-        knobs: vec![],
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
             },
             FnDecl {
-                name: "volume",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("volume", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(|_| Box::new(Node(Arc::default()))),
         code: vec![("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference storage: an ordered map of the non-empty cells.",
+            mr_core::node_maker(|_| Box::new(Node(Arc::default()))),
+        )
     }
 }

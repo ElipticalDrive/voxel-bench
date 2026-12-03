@@ -334,28 +334,27 @@ impl Pick for Make {
 
 pub fn component() -> Component {
     Component {
-        doc: "Steps cell by cell through the volume's bounds to the first non-empty cell.",
         inputs: vec![CHOICES.iter().fold(voxel_volume::port("volume"), |p, c| p.chooses(c))],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "cast",
-            domain: Domain::Open,
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("cast", Domain::Open)
         }],
-        new: mr_core::node_maker(|k| {
-            let made = Make(k.output_holds(0, ray_query::ORIENTATION));
-            mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
-        }),
         code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
         // It visits exactly the cells of a walk stepping face by face, from outside the bounds
         // too; in wgsl, of faces met at once, the one the device's division rounds nearer.
         cases: Rules::stepping(&["scalar"], &["wgsl"]),
+        ..Component::new(
+            "Steps cell by cell through the volume's bounds to the first non-empty cell.",
+            mr_core::node_maker(|k| {
+                let made = Make(k.output_holds(0, ray_query::ORIENTATION));
+                mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
+            }),
+        )
     }
 }
 

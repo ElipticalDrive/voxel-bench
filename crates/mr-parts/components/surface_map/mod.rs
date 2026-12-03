@@ -95,34 +95,32 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let open = |name, port| FnDecl {
-        name,
-        domain: Domain::Open,
         reads: vec![Read::State],
         writes: vec![Write::Output { port, how: Out::Callable }],
         pure: true,
         apis: vec!["scalar"],
+        ..FnDecl::new(name, Domain::Open)
     };
     Component {
-        doc: "Reference top surface: columns found from an ordered map of the non-empty cells.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
-        knobs: vec![],
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
             },
             open("heightfield", 0),
             open("filled", 1),
         ],
-        new: mr_core::node_maker(|_| Box::new(Node(Arc::default()))),
         code: vec![("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference top surface: columns found from an ordered map of the non-empty cells.",
+            mr_core::node_maker(|_| Box::new(Node(Arc::default()))),
+        )
     }
 }

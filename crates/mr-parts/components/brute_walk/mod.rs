@@ -55,22 +55,23 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: the nearest of every non-empty cell's box along the ray.",
         inputs: vec![voxel_volume::port("volume")],
         outputs: vec![ray_query::port("query")],
         knobs: Rules::knobs(),
         functions: vec![FnDecl {
-            name: "cast",
-            domain: Domain::Open,
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("cast", Domain::Open)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: Rules::cases(),
+        ..Component::new(
+            "Reference: the nearest of every non-empty cell's box along the ray.",
+            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

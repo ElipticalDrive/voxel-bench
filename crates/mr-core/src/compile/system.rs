@@ -49,16 +49,10 @@ impl DynNode for Carried {
 /// The system's node with one output `out` and one function writing it, `function`.
 fn system_component(doc: &'static str, out: Port, function: FnDecl, code: Vec<(&'static str, &'static str)>) -> Component {
     Component {
-        doc,
-        inputs: vec![],
         outputs: vec![Port { need: Need::Always, asynchronous: false, within: vec![], ..out }],
-        knobs: vec![],
         functions: vec![function],
-        new: crate::node_maker(made_by_the_system),
         code,
-        meta: &[],
-        known: crate::known_maker(crate::known::none),
-        cases: Default::default(),
+        ..Component::new(doc, crate::node_maker(made_by_the_system))
     }
 }
 
@@ -72,12 +66,9 @@ fn native_apis(lib: &Library) -> Vec<&'static str> {
 /// API); returns it. Its one function, once a run, writes the value whole.
 pub(super) fn carried_node(m: &mut Making, id: String, port: Port, beside: usize) -> usize {
     let give = FnDecl {
-        name: "give",
-        domain: Domain::Once,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: false,
         apis: native_apis(m.lib),
+        ..FnDecl::new("give", Domain::Once)
     };
     let decl = system_component("Gives a stored value open functions read, as it crossed or arrived.", port.clone(), give, vec![]);
     m.add(id, decl, Knobs::default(), Box::new(Carried { port, words: vec![] }), m.exec[beside].clone())
@@ -106,12 +97,10 @@ fn empty_node(port: &Port, empty: crate::Empty, lib: &Library) -> Component {
         }
     }
     let function = FnDecl {
-        name: "empty",
-        domain: Domain::Open,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
         pure: true,
         apis,
+        ..FnDecl::new("empty", Domain::Open)
     };
     let out = Port { name: "value", offers: empty.offers.to_vec(), ..port.clone() };
     system_component("The empty value of a type of open functions.", out, function, empty.code.to_vec())

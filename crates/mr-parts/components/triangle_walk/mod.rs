@@ -124,45 +124,46 @@ fn rules(k: &mr_core::Knobs) -> Rules {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: the nearest triangle along the ray, each tried exactly in f64.",
         inputs: vec![triangles::port("triangles")],
         outputs: vec![ray_query::port("query")],
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",
-                default: 0.0,
                 doc: "a point on an edge or corner: 0 closed (the triangle's), 1 open (not), 2 any",
                 modes: &[mr_core::Mode { value: 0.0, name: "closed" }, mr_core::Mode { value: 1.0, name: "open" }],
+                ..Default::default()
             },
             mr_core::KnobDecl {
                 name: "overlap",
-                default: 0.0,
                 doc: "of equally near triangles: 0 the first listed, 1 the last, 2 any",
                 modes: &[mr_core::Mode { value: 0.0, name: "first" }, mr_core::Mode { value: 1.0, name: "last" }],
+                ..Default::default()
             },
-            mr_core::KnobDecl { name: "plane", default: 0.0, doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }] },
+            mr_core::KnobDecl { name: "plane", doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {
-            name: "query",
-            domain: Domain::Open,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("query", Domain::Open)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(rules(k), k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
             decides: vec![
                 mr_core::Case { knob: "edge", any: ray_query::any(2.0), made: &[triangles::TOUCHING, ray_query::CONTACTS] },
-                mr_core::Case { knob: "overlap", any: ray_query::any(2.0), made: &[] },
-                mr_core::Case { knob: "plane", any: None, made: &[] },
+                mr_core::Case { knob: "overlap", any: ray_query::any(2.0), ..Default::default() },
+                mr_core::Case { knob: "plane", ..Default::default() },
             ],
             rank: Some(ray_query::RANK),
-            keeps: vec![],
+            ..Default::default()
         },
+        ..Component::new(
+            "Reference: the nearest triangle along the ray, each tried exactly in f64.",
+            mr_core::node_maker(|k| Box::new(Node(rules(k), k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

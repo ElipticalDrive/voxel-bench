@@ -127,6 +127,16 @@ impl Field {
 }
 
 impl Stored {
+    /// The stored form of `words` words per element, crossing by `upload` and `download`,
+    /// stating nothing else: no type in any API's code, no shared name, compared by equality
+    /// only, no fields (`..Stored::new(words, upload, download)`).
+    pub fn new(
+        words: usize,
+        upload: fn(&Value) -> Vec<u32>,
+        download: fn(&[u32], Option<Value>) -> Value,
+    ) -> Stored {
+        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[] }
+    }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {
         let shared = self.shared.map(|name| ApiType {

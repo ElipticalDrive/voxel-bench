@@ -35,22 +35,20 @@ fn $self.rays(px: vec2<u32>, screen: vec2<u32>) -> RaySample {
 
 pub fn component() -> Component {
     Component {
-        doc: "Probe of cameras: the ray through every pixel.",
         inputs: vec![camera::port("camera"), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("rays")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "rays",
-            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("rays", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|_| Box::new(Node)),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{rays}"))],
         meta: &[("is", "probe")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Probe of cameras: the ray through every pixel.",
+            mr_core::node_maker(|_| Box::new(Node)),
+        )
     }
 }

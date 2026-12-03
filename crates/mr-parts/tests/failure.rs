@@ -732,34 +732,25 @@ fn marks<const BESIDE: bool>() -> Component {
     let api = mr_parts::library().apis.iter().find(|(_, a)| !a.facts.native).expect("an API holding words").0;
     static TYPES: std::sync::OnceLock<[mr_core::ApiType; 1]> = std::sync::OnceLock::new();
     let numbers = Port::of::<Vec<u32>>("out").stored(Stored {
-        words: 1,
         types: TYPES.get_or_init(|| [mr_core::ApiType { api, name: "u32", decls: "" }]),
-        shared: None,
-        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-        download: |w, _| Box::new(w.to_vec()),
-        measure: None,
-        fields: &[],
+        ..Stored::new(
+            1,
+            |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+            |w, _| Box::new(w.to_vec()),
+        )
     });
     Component {
-        doc: "A planted node.",
-        inputs: vec![],
         outputs: vec![numbers],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "run",
-            domain: Domain::Once,
             reads: vec![Read::State],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: false,
             apis: vec![api],
+            ..FnDecl::new("run", Domain::Once)
         }],
-        new: mr_core::node_maker(|_| Box::new(Marks::<BESIDE>)),
         code: vec![(api, "@group(0) @binding($bind.0) var<storage, read_write> $self.a: array<u32>;\n\
              @group(0) @binding($bind.1) var<storage, read_write> $self.b: array<u32>;\n\
              fn $self.run() -> u32 { return 5u + $self.a[0] + $self.b[0]; }\n")],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("A planted node.", mr_core::node_maker(|_| Box::new(Marks::<BESIDE>)))
     }
 }
 

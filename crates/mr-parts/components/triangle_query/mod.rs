@@ -267,43 +267,41 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "The nearest of a mesh's triangles along the ray, every triangle tried.",
         inputs: vec![triangles::port("triangles")],
         outputs: vec![ray_query::port("query")],
         knobs: vec![KnobDecl {
             name: "behind",
             default: ray_query::BEHIND as f64,
             doc: "how far past a hit along the ray, in units of length, the point naming its cell is taken",
-            modes: &[],
+            ..Default::default()
         }],
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
             },
             FnDecl {
-                name: "query",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("query", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(|k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), behind: k.get("behind") as f32, ..Node::default() })),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
         cases: mr_core::Cases {
-            decides: vec![],
-            rank: None,
             // Of triangles met at one distance the one whose computed t rounds lower is hit (of
             // equal ones the first listed).
-            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, apis: &[] }).to_vec(),
+            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() }).to_vec(),
+            ..Default::default()
         },
+        ..Component::new(
+            "The nearest of a mesh's triangles along the ray, every triangle tried.",
+            mr_core::node_maker(|k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), behind: k.get("behind") as f32, ..Node::default() })),
+        )
     }
 }

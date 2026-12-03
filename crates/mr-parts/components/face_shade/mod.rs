@@ -124,7 +124,6 @@ impl<const LIT: bool> DynNode for Node<LIT> {
 
 pub fn component() -> Component {
     Component {
-        doc: "Colour from the material, times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
         inputs: vec![
             field::parted::<ray_query::Hits>("hits").reads_with(ray_query::ORIENTATION, lights::LIGHTING),
             camera_data::port("view"),
@@ -132,10 +131,7 @@ pub fn component() -> Component {
             lights::port("lights").only_with(lights::LIGHTING),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "colour",
-            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },
                 Read::Input { input: 2, how: Access::AtAny },
@@ -144,8 +140,8 @@ pub fn component() -> Component {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| if k.with(lights::LIGHTING.name) { Box::new(Node::<true>) } else { Box::new(Node::<false>) }),
         code: vec![
             ("wgsl", WGSL),
             (
@@ -154,7 +150,9 @@ pub fn component() -> Component {
             ),
         ],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Colour from the material, times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
+            mr_core::node_maker(|k| if k.with(lights::LIGHTING.name) { Box::new(Node::<true>) } else { Box::new(Node::<false>) }),
+        )
     }
 }

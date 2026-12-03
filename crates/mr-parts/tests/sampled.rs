@@ -255,23 +255,16 @@ impl DynNode for Hands {
 fn hands(inputs: Vec<Port>, output: Port, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
     let reads = (0..inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect();
     Component {
-        doc: "Hands on a value.",
         inputs,
         outputs: vec![output],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "hand",
-            domain: Domain::Once,
             reads,
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            ..FnDecl::new("hand", Domain::Once)
         }],
-        new: mr_core::node_maker(new),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("Hands on a value.", mr_core::node_maker(new))
     }
 }
 
@@ -289,10 +282,9 @@ fn source() -> NodeType {
     let port = &parted().1;
     NodeType {
         doc: "Gives values of the type.",
-        inputs: vec![],
         outputs: vec![EdgeOf { ty: port.ty, ty_name: port.ty_name }],
-        checked_by: vec![],
-        form: &[MetaField { name: "is", doc: "A generator.", values: &[MetaValue { name: "generator", meaning: Some(Meaning::Generator) }] }],
+        form: &[MetaField { name: "is", doc: "A generator.", values: &[MetaValue { name: "generator", meaning: Some(Meaning::Generator) }], ..MetaField::NONE }],
+        ..Default::default()
     }
 }
 

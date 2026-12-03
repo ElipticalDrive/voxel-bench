@@ -191,13 +191,10 @@ impl Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
         outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query")],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "sight",
-            domain: Domain::Once,
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },
                 Read::Input { input: 1, how: Access::Calls },
@@ -206,9 +203,8 @@ pub fn component() -> Component {
             writes: vec![Write::State],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("sight", Domain::Once)
         }, FnDecl {
-            name: "discover",
-            domain: Domain::Items { input: 3 },
             reads: vec![
                 Read::State,
                 Read::Input { input: 0, how: Access::Calls },
@@ -221,17 +217,20 @@ pub fn component() -> Component {
             ],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("discover", Domain::Items { input: 3 })
         }],
-        new: mr_core::node_maker(|k| {
-            let oriented = k.output_holds(1, ray_query::ORIENTATION);
-            Box::new(Node { tmax: k.get("tmax") as f32, oriented, seen: [0; 4], version: 0 })
-        }),
         code: vec![
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("discover, sight", "hits", "query")),
         ],
         meta: &[("is", "technique")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
+            mr_core::node_maker(|k| {
+                let oriented = k.output_holds(1, ray_query::ORIENTATION);
+                Box::new(Node { tmax: k.get("tmax") as f32, oriented, seen: [0; 4], version: 0 })
+            }),
+        )
     }
 }

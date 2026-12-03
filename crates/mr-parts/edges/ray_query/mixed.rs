@@ -31,7 +31,7 @@ pub fn resolved<O: Orient>(resolve: Resolve, ray: &Ray, modes: impl Fn(usize) ->
 /// A technique with the ports and functions of `reference`, made by `new`, stating `mode` of
 /// `case`.
 pub fn like(reference: Component, new: fn(&Knobs) -> Box<dyn DynNode>, case: &'static str, mode: &'static str) -> Component {
-    let cases = Cases { keeps: vec![Keeps { case, mode, apis: &[] }], ..Cases::default() };
+    let cases = Cases { keeps: vec![Keeps { case, mode, ..Default::default() }], ..Cases::default() };
     Component { doc: "Planted technique.", new: mr_core::node_maker(new), meta: &[("is", "technique")], knobs: vec![], known: mr_core::known_maker(mr_core::known::none), cases, ..reference }
 }
 

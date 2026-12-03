@@ -76,22 +76,20 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Every side of a solid cell facing an empty one, from the world's changes.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![faces::port("faces")],
         knobs: vec![KnobDecl { name: "update", default: 1.0, doc: "1 patches the faces around each change, 0 finds them all afresh", modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }] }],
         functions: vec![FnDecl {
-            name: "faces",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("faces", Domain::Once)
         }],
-        new: mr_core::node_maker(|k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() })),
-        code: vec![],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Every side of a solid cell facing an empty one, from the world's changes.",
+            mr_core::node_maker(|k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() })),
+        )
     }
 }

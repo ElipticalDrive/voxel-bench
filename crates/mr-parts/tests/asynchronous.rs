@@ -118,27 +118,23 @@ impl DynNode for Stream {
 /// The planted stream of type `ty`, stored as `port` says.
 fn stream(ty: String, port: Port) -> Component {
     Component {
-        doc: "The test world's values, one a run.",
-        inputs: vec![],
         outputs: vec![Port { name: "changes", ..port.clone() }],
-        knobs: vec![KnobDecl { name: "edits", default: 0.0, doc: "cells changed each value after the first", modes: &[] }],
+        knobs: vec![KnobDecl { name: "edits", doc: "cells changed each value after the first", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "changes",
-            domain: Domain::Once,
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            ..FnDecl::new("changes", Domain::Once)
         }],
-        new: mr_core::node_maker(move |k: &Knobs| {
-            let mut feeder = mr_parts::Feeder::new(&[("world".into(), ty.clone())]);
-            feeder.set("world", "edits", k.get("edits")).unwrap();
-            Box::new(Stream { feeder, stored: port.stored.expect("a stored form") })
-        }),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "The test world's values, one a run.",
+            mr_core::node_maker(move |k: &Knobs| {
+                let mut feeder = mr_parts::Feeder::new(&[("world".into(), ty.clone())]);
+                feeder.set("world", "edits", k.get("edits")).unwrap();
+                Box::new(Stream { feeder, stored: port.stored.expect("a stored form") })
+            }),
+        )
     }
 }
 
@@ -535,13 +531,9 @@ impl DynNode for Relay {
 fn relay((input, output, how, apis): RelayPorts, slow: Arc<Slow>) -> Component {
     let stored = output.stored.expect("a stored form");
     Component {
-        doc: "Hands on what it takes.",
         inputs: vec![input],
         outputs: vec![output],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "relay",
-            domain: Domain::Once,
             reads: vec![Read::Input {
                 input: 0,
                 how: Access::AtAny,
@@ -549,12 +541,12 @@ fn relay((input, output, how, apis): RelayPorts, slow: Arc<Slow>) -> Component {
             writes: vec![Write::Output { port: 0, how }],
             pure: true,
             apis,
+            ..FnDecl::new("relay", Domain::Once)
         }],
-        new: mr_core::node_maker(move |_| Box::new(Relay(stored, slow.clone()))),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Hands on what it takes.",
+            mr_core::node_maker(move |_| Box::new(Relay(stored, slow.clone()))),
+        )
     }
 }
 
@@ -894,13 +886,11 @@ fn a_producer_reading_a_producer_is_bounded_alike() {
 
 fn numbers(name: &'static str) -> Port {
     Port::of::<Vec<u32>>(name).stored(Stored {
-        words: 1,
-        types: &[],
-        shared: None,
-        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-        download: |w, _| Box::new(w.to_vec()),
-        measure: None,
-        fields: &[],
+        ..Stored::new(
+            1,
+            |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+            |w, _| Box::new(w.to_vec()),
+        )
     })
 }
 
@@ -959,23 +949,16 @@ fn once(
         .collect();
     let native = library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
     Component {
-        doc: "A planted node.",
         inputs,
         outputs: vec![output],
         knobs,
         functions: vec![FnDecl {
-            name: "run",
-            domain: Domain::Once,
             reads,
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: false,
             apis: native,
+            ..FnDecl::new("run", Domain::Once)
         }],
-        new: mr_core::node_maker(new),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("A planted node.", mr_core::node_maker(new))
     }
 }
 
@@ -984,7 +967,7 @@ fn number(slow: Arc<Slow>) -> Component {
 }
 
 fn note(slow: Arc<Slow>) -> Component {
-    let knob = |name| KnobDecl { name, default: 0.0, doc: "", modes: &[] };
+    let knob = |name| KnobDecl { name, ..Default::default() };
     once(
         vec![numbers("in").asynchronous()],
         numbers("out"),
@@ -1246,7 +1229,7 @@ impl DynNode for Tick {
 }
 
 fn tick(slow: Arc<Slow>) -> Component {
-    let knob = |name| KnobDecl { name, default: 0.0, doc: "", modes: &[] };
+    let knob = |name| KnobDecl { name, ..Default::default() };
     once(
         vec![numbers("in").asynchronous()],
         numbers("out"),
@@ -1585,26 +1568,20 @@ fn opened_parts(empty: bool) -> [Component; 3] {
             reads.push(Read::Input { input: 0, how: Access::Calls });
         }
         Component {
-            doc: "A planted node.",
             inputs: if calls { vec![Port { name: "b", ..port.clone() }.asynchronous()] } else { vec![] },
             outputs: vec![port.clone()],
-            knobs: vec![],
             functions: vec![
-                FnDecl { name: "tick", domain: Domain::Once, reads: vec![Read::State], writes: vec![Write::State], pure: false, apis: native.clone() },
+                FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: native.clone(), ..FnDecl::new("tick", Domain::Once) },
                 FnDecl {
-                    name: "f",
-                    domain: Domain::Open,
                     reads,
                     writes: vec![Write::Output { port: 0, how: Out::Callable }],
                     pure: true,
                     apis: both.clone(),
+                    ..FnDecl::new("f", Domain::Open)
                 },
             ],
-            new: mr_core::node_maker(new),
             code: vec![(words_api(), if calls { CALLING_CODE } else { COUNTER_CODE })],
-            meta: &[],
-            known: mr_core::known_maker(mr_core::known::none),
-            cases: Default::default(),
+            ..Component::new("A planted node.", mr_core::node_maker(new))
         }
     };
     let base = counter(false, |_| Box::new(Counter { count: 0, step: 100 }));
@@ -1716,23 +1693,17 @@ fn reading() -> Library {
         let both: Vec<&'static str> =
             library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).chain([words_api()]).collect();
         Component {
-            doc: "A planted node.",
             inputs: vec![Port { name: "b", ..port.clone() }, words_numbers("n")],
             outputs: vec![port],
-            knobs: vec![],
             functions: vec![FnDecl {
-                name: "f",
-                domain: Domain::Open,
                 reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: both,
+                ..FnDecl::new("f", Domain::Open)
             }],
-            new: mr_core::node_maker(|_| Box::new(Reads)),
             code: vec![(words_api(), READS_CODE)],
-            meta: &[],
-            known: mr_core::known_maker(mr_core::known::none),
-            cases: Default::default(),
+            ..Component::new("A planted node.", mr_core::node_maker(|_| Box::new(Reads)))
         }
     };
     lib.components.push(("reads", mr_core::component_maker(reads)));
@@ -2271,7 +2242,7 @@ fn adding(slow: &Arc<Slow>) -> Library {
     let mut lib = opened(true);
     lib.components.push(("note", maker(slow, note)));
     lib.components.push(("added", mr_core::component_maker(|| Component {
-        knobs: vec![KnobDecl { name: "add", default: 0.0, doc: "", modes: &[] }],
+        knobs: vec![KnobDecl { name: "add", ..Default::default() }],
         new: mr_core::node_maker(|k| Box::new(Added { counter: Counter { count: 0, step: STEP }, add: k.get("add") as u32 })),
         code: vec![(words_api(), "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
             fn $self.f.f(x: u32) -> u32 { return x + $self.count[0] + u32($knob.add); }\n\

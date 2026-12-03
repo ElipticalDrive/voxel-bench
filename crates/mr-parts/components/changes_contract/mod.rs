@@ -24,22 +24,20 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference of world-change sources: the contract of world changes probed at every item.",
         inputs: vec![world_changes::port("changes")],
         outputs: vec![contract::port("breaches")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "breaches",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("breaches", Domain::Once)
         }],
-        new: mr_core::node_maker(|_| Box::new(Node)),
-        code: vec![],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference of world-change sources: the contract of world changes probed at every item.",
+            mr_core::node_maker(|_| Box::new(Node)),
+        )
     }
 }

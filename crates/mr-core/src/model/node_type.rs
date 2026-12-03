@@ -38,7 +38,22 @@ pub struct MetaValue {
     pub meaning: Option<Meaning>,
 }
 
-/// A field of a node type's metadata form: every node of the type states one of its values.
+impl MetaValue {
+    /// `reference`: a reference of its type ([`Meaning::Reference`]).
+    pub const REFERENCE: MetaValue =
+        MetaValue { name: "reference", meaning: Some(Meaning::Reference) };
+    /// `technique`: compared with a reference of its type ([`Meaning::Compared`]).
+    pub const TECHNIQUE: MetaValue =
+        MetaValue { name: "technique", meaning: Some(Meaning::Compared) };
+    /// `generator`: makes sampled values for the checks ([`Meaning::Generator`]).
+    pub const GENERATOR: MetaValue =
+        MetaValue { name: "generator", meaning: Some(Meaning::Generator) };
+    /// `probe`: turns an open value into stored values for the checks ([`Meaning::Probe`]).
+    pub const PROBE: MetaValue = MetaValue { name: "probe", meaning: Some(Meaning::Probe) };
+}
+
+/// A field of a node type's metadata form: every node of the type states one of its values, or
+/// is given the field's default where the form states one.
 #[derive(Clone, Copy, Debug)]
 pub struct MetaField {
     /// The field's name.
@@ -47,6 +62,53 @@ pub struct MetaField {
     pub doc: &'static str,
     /// The values it allows.
     pub values: &'static [MetaValue],
+    /// The value a node not stating the field has, one of `values`; none: every node states
+    /// it ([`crate::meta::fit`]).
+    pub default: Option<&'static str>,
+}
+
+impl MetaField {
+    /// A field stating nothing: no name, doc or values, no default (a declaration states what
+    /// differs: `..MetaField::NONE`, or `..Default::default()` outside a constant).
+    pub const NONE: MetaField = MetaField { name: "", doc: "", values: &[], default: None };
+}
+
+impl Default for MetaField {
+    fn default() -> MetaField {
+        MetaField::NONE
+    }
+}
+
+impl MetaField {
+    /// The field `is` of a type whose nodes are references or techniques compared with one.
+    pub const IS_COMPARED: MetaField = MetaField {
+        name: "is",
+        doc: "A reference of the type, or a technique compared with one.",
+        values: &[MetaValue::REFERENCE, MetaValue::TECHNIQUE],
+        default: None,
+    };
+    /// The field `is` of a type whose nodes are only references.
+    pub const IS_REFERENCE: MetaField = MetaField {
+        name: "is",
+        doc: "A reference of the type.",
+        values: &[MetaValue::REFERENCE],
+        default: None,
+    };
+    /// The field `is` of a source's type: generators, or sources compared with the references
+    /// of the types it is checked by ([`NodeType::checked_by`]).
+    pub const IS_SOURCE: MetaField = MetaField {
+        name: "is",
+        doc: "A generator of sampled values for the checks, or a source compared with the references of its type (which probe its contract).",
+        values: &[MetaValue::GENERATOR, MetaValue::TECHNIQUE],
+        default: None,
+    };
+    /// The field `is` of a probe's type.
+    pub const IS_PROBE: MetaField = MetaField {
+        name: "is",
+        doc: "A probe turning an open value into stored values for the checks.",
+        values: &[MetaValue::PROBE],
+        default: None,
+    };
 }
 
 /// An edge type as a node type names it: its Rust type and that type's name.
@@ -67,8 +129,10 @@ impl EdgeOf {
 
 /// A node type, declared once as a part of the library: what its nodes take and give (edge
 /// types, port names and order aside) and the form of the metadata every node of it states
-/// ([`Component::meta`]). A component's type is found from its ports ([`crate::meta`]).
-#[derive(Clone, Debug)]
+/// ([`Component::meta`]). A component's type is found from its ports ([`crate::meta`]). Its
+/// `Default` states nothing (no edge types, checks or form): a declaration states what differs
+/// (`..Default::default()`), its form usually one of the fields `is` ([`MetaField::IS_COMPARED`]).
+#[derive(Clone, Debug, Default)]
 pub struct NodeType {
     /// What the node type is.
     pub doc: &'static str,

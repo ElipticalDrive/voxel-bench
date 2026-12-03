@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 use mr_core::check::{Sampling, Score, Stated, adopt, check, policy, reference_of};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
-    Access, ApiType, Case, Cases, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
+    Access, ApiType, Case, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
     Stored, Value, Write, CheckedBy, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
 };
 
@@ -51,16 +51,11 @@ fn download(w: &[u32], _: Option<Value>) -> Value {
 fn list(name: &'static str) -> Port {
     Port::of::<Vec<u32>>(name)
         .stored(Stored {
-            words: 1,
             types: {
                 static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
                 TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
             },
-            shared: None,
-            upload,
-            download,
-            measure: None,
-            fields: &[],
+            ..Stored::new(1, upload, download)
         })
         .code(apis().0, mr_parts::planted::grid::CODE)
 }
@@ -80,16 +75,11 @@ fn near_download(w: &[u32], _: Option<Value>) -> Value {
 
 fn near(name: &'static str) -> Port {
     Port::of::<Near>(name).stored(Stored {
-        words: 1,
         types: {
             static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
             TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
         },
-        shared: None,
-        upload: near_upload,
-        download: near_download,
-        measure: None,
-        fields: &[],
+        ..Stored::new(1, near_upload, near_download)
     })
 }
 
@@ -107,16 +97,11 @@ fn total_download(w: &[u32], _: Option<Value>) -> Value {
 
 fn total_port(name: &'static str) -> Port {
     Port::of::<Total>(name).stored(Stored {
-        words: 1,
         types: {
             static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
             TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
         },
-        shared: None,
-        upload: total_upload,
-        download: total_download,
-        measure: None,
-        fields: &[],
+        ..Stored::new(1, total_upload, total_download)
     })
 }
 
@@ -133,12 +118,13 @@ const TOTAL_FORM: &[MetaField] = &[
             MetaValue { name: "candidate", meaning: Some(Meaning::Compared) },
             MetaValue { name: "sketch", meaning: None },
         ],
+        ..MetaField::NONE
     },
-    MetaField { name: "carry", doc: "how a sum keeps its carry", values: &[MetaValue { name: "wide", meaning: None }, MetaValue { name: "dropped", meaning: None }] },
+    MetaField { name: "carry", doc: "how a sum keeps its carry", values: &[MetaValue { name: "wide", meaning: None }, MetaValue { name: "dropped", meaning: None }], ..MetaField::NONE },
 ];
 
 fn total_type() -> NodeType {
-    NodeType { doc: "planted: a list's sum", inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![EdgeOf::of::<Total>()], checked_by: vec![], form: TOTAL_FORM }
+    NodeType { doc: "planted: a list's sum", inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![EdgeOf::of::<Total>()], form: TOTAL_FORM, ..Default::default() }
 }
 
 struct Sum(u32);
@@ -169,12 +155,12 @@ fn has_ties(v: &Value, _: f64) -> bool {
 const TIES: Region = Region { name: "ties", ty: std::any::TypeId::of::<Vec<u32>>, takes: mr_core::Takes::Nothing, test: has_ties };
 
 fn component(doc: &'static str, inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, meta: &'static [(&'static str, &'static str)]) -> Component {
-    Component { doc, inputs, outputs, knobs: vec![], functions, new: mr_core::node_maker(new), code: vec![], meta, known: mr_core::known_maker(mr_core::known::none), cases: Cases::default() }
+    Component { inputs, outputs, functions, meta, ..Component::new(doc, mr_core::node_maker(new)) }
 }
 
 fn once(name: &'static str, inputs: usize, writes: Vec<Write>) -> FnDecl {
     let reads = (0..inputs).map(|input| Read::Input { input, how: Access::AtAny }).collect();
-    FnDecl { name, domain: Domain::Once, reads, writes, pure: true, apis: vec![apis().0] }
+    FnDecl { reads, writes, pure: true, apis: vec![apis().0], ..FnDecl::new(name, Domain::Once) }
 }
 
 const GENERATOR: &[(&str, &str)] = &[("is", "generator")];
@@ -190,11 +176,12 @@ const FORM: &[MetaField] = &[MetaField {
         MetaValue { name: "reference", meaning: Some(Meaning::Reference) },
         MetaValue { name: "technique", meaning: Some(Meaning::Compared) },
     ],
+    ..MetaField::NONE
 }];
 
 /// A planted node type of the form [`FORM`].
 fn planted_type(inputs: Vec<EdgeOf>, outputs: Vec<EdgeOf>) -> NodeType {
-    NodeType { doc: "planted", inputs, outputs, checked_by: vec![], form: FORM }
+    NodeType { doc: "planted", inputs, outputs, form: FORM, ..Default::default() }
 }
 
 const ONE: Write = Write::Output { port: 0, how: Out::One };
@@ -232,8 +219,8 @@ fn values() -> Component {
         GENERATOR,
     );
     c.knobs = vec![
-        KnobDecl { name: "seed", default: 1.0, doc: "which values", modes: &[] },
-        KnobDecl { name: "ties", default: 0.0, doc: "1: a value twice, the largest three times", modes: &[] },
+        KnobDecl { name: "seed", default: 1.0, doc: "which values", ..Default::default() },
+        KnobDecl { name: "ties", doc: "1: a value twice, the largest three times", ..Default::default() },
     ];
     c
 }
@@ -315,7 +302,7 @@ fn pick(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, keeps: Vec<Keeps>) -> Comp
 }
 
 const fn keeps(case: &'static str, mode: &'static str) -> Keeps {
-    Keeps { case, mode, apis: &[] }
+    Keeps { case, mode, ..Keeps::NONE }
 }
 
 fn first(_: &mr_core::Knobs) -> Box<dyn DynNode> {
@@ -366,8 +353,8 @@ const TIE_MODES: &[Mode] = &[Mode { value: 0.0, name: "first" }, Mode { value: 1
 
 /// The tie knob and its case, made by `ties`.
 fn tie(c: &mut Component) {
-    c.knobs.push(KnobDecl { name: "tie", default: 0.0, doc: "of tied values, 0 the first, 1 the last, 2 any", modes: TIE_MODES });
-    c.knobs.push(KnobDecl { name: "rank", default: 0.0, doc: "which of the tied where any", modes: &[] });
+    c.knobs.push(KnobDecl { name: "tie", doc: "of tied values, 0 the first, 1 the last, 2 any", modes: TIE_MODES, ..Default::default() });
+    c.knobs.push(KnobDecl { name: "rank", doc: "which of the tied where any", ..Default::default() });
     c.cases.decides.push(Case { knob: "tie", any: Some(Mode { value: 2.0, name: "any" }), made: &[TIES] });
     c.cases.rank = Some(Rank { knob: "rank", most: 16 });
 }
@@ -404,8 +391,8 @@ fn pick_ref_empty() -> Component {
         |k| Box::new(Pick { last: false, nothing: k.get("empty") == 1.0 }),
         REFERENCE,
     );
-    c.knobs.push(KnobDecl { name: "empty", default: 0.0, doc: "an empty list gives 0 index 0, 1 nothing", modes: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }] });
-    c.cases.decides.push(Case { knob: "empty", any: None, made: &[] });
+    c.knobs.push(KnobDecl { name: "empty", doc: "an empty list gives 0 index 0, 1 nothing", modes: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }], ..Default::default() });
+    c.cases.decides.push(Case { knob: "empty", ..Default::default() });
     c.known = mr_core::known_maker(pick_answers);
     c
 }
@@ -443,12 +430,11 @@ fn $self.land(i: u32, count: u32, area: vec2<u32>, v: u32) {
 
 fn land() -> Component {
     let f = FnDecl {
-        name: "land",
-        domain: Domain::Items { input: 0 },
         reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
         writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 0, shape: eight }) }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("land", Domain::Items { input: 0 })
     };
     let mut c = component("Planted technique: items land by value, the nearest wins.", vec![list("v")], vec![near("near")], vec![f], |_| Box::new(Land), TECHNIQUE);
     c.code = vec![(apis().1, LAND)];
@@ -822,6 +808,7 @@ fn total_draft_type() -> NodeType {
                 MetaValue { name: "sketch", meaning: None },
                 MetaValue { name: "draft", meaning: Some(Meaning::Compared) },
             ],
+            ..MetaField::NONE
         },
         TOTAL_FORM[1],
     ];

@@ -59,32 +59,32 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: the nearest box of the changed world's cells along the ray.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![ray_query::port("query")],
         knobs: Rules::knobs(),
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
             },
             FnDecl {
-                name: "query",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("query", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(|k| Box::new(Node(BTreeMap::new(), Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: Rules::cases(),
+        ..Component::new(
+            "Reference: the nearest box of the changed world's cells along the ray.",
+            mr_core::node_maker(|k| Box::new(Node(BTreeMap::new(), Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

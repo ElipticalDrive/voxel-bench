@@ -1,0 +1,130 @@
+//! Declarations state only what differs from their defaults: a component written from
+//! `Component::new` with only its required fields equals the one written out in full, as do a
+//! function, a knob, a node type and a stored form. A field of a metadata form with a default
+//! may go unstated (the component is given the default); one without stays required, refused in
+//! plain words when missing.
+use std::sync::Arc;
+
+use mr_core::{
+    Access, Cases, Component, Domain, DynNode, EdgeOf, FnDecl, KnobDecl, Library, Meaning, MetaField, MetaValue,
+    NodeType, Out, Port, Read, Stored, Value, Write, known, known_maker, meta, node_maker,
+};
+
+fn maker() -> mr_core::MakeNode {
+    node_maker(|_| -> Box<dyn DynNode> { panic!("not made in these tests") })
+}
+
+fn upload(_: &Value) -> Vec<u32> {
+    vec![]
+}
+
+fn download(_: &[u32], _: Option<Value>) -> Value {
+    Box::new(())
+}
+
+/// Every field of two components, the makers by identity, the known answers by what they give.
+fn same(a: &Component, b: &Component) -> bool {
+    let d = |c: &Component| {
+        format!(
+            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+            c.doc,
+            c.inputs,
+            c.outputs,
+            c.knobs,
+            c.functions,
+            c.code,
+            c.meta,
+            c.cases,
+            (c.known)().len()
+        )
+    };
+    d(a) == d(b) && Arc::ptr_eq(&a.new, &b.new)
+}
+
+#[test]
+fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
+    let new = maker();
+    let short = Component {
+        outputs: vec![Port::of::<u32>("out")],
+        knobs: vec![KnobDecl { name: "k", default: 1.0, ..Default::default() }],
+        functions: vec![FnDecl {
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            ..FnDecl::new("give", Domain::Once)
+        }],
+        meta: &[("is", "technique")],
+        ..Component::new("Gives a number.", new.clone())
+    };
+    let full = Component {
+        doc: "Gives a number.",
+        inputs: vec![],
+        outputs: vec![Port::of::<u32>("out")],
+        knobs: vec![KnobDecl { name: "k", default: 1.0, doc: "", modes: &[] }],
+        functions: vec![FnDecl {
+            name: "give",
+            domain: Domain::Once,
+            reads: vec![],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
+            apis: vec![],
+        }],
+        new,
+        code: vec![],
+        meta: &[("is", "technique")],
+        known: known_maker(known::none),
+        cases: Cases { decides: vec![], rank: None, keeps: vec![] },
+    };
+    assert!(same(&short, &full));
+    let read = Read::Input { input: 0, how: Access::AtOwn };
+    let f = FnDecl { reads: vec![read], pure: true, ..FnDecl::new("f", Domain::Once) };
+    let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![] };
+    assert_eq!(format!("{f:?}"), format!("{g:?}"));
+    let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
+    let u = NodeType { doc: "A type.", inputs: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
+    assert_eq!(format!("{t:?}"), format!("{u:?}"));
+    let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
+    let full = Stored { words: 2, types: &[], shared: None, upload, download, measure: None, fields: &[] };
+    assert_eq!(format!("{s:?}"), format!("{full:?}"));
+}
+
+/// A type of components giving a number, its form `is` and a field `subtype` defaulting to
+/// `plain`.
+fn typed() -> NodeType {
+    const SUBTYPE: MetaField = MetaField {
+        name: "subtype",
+        doc: "Which kind of number it gives.",
+        values: &[MetaValue { name: "plain", meaning: None }, MetaValue { name: "odd", meaning: None }],
+        default: Some("plain"),
+    };
+    NodeType { doc: "Gives a number.", outputs: vec![EdgeOf::of::<u32>()], form: &[MetaField::IS_COMPARED, SUBTYPE], ..Default::default() }
+}
+
+fn stating(meta: &'static [(&'static str, &'static str)]) -> Component {
+    Component { outputs: vec![Port::of::<u32>("out")], meta, ..Component::new("Gives a number.", maker()) }
+}
+
+#[test]
+fn a_metadata_field_with_a_default_may_go_unstated() {
+    let t = typed();
+    assert_eq!(meta::fit(&t, &[("is", "technique")]), Ok(Some(Meaning::Compared)));
+    assert_eq!(meta::fit(&t, &[("is", "technique")]), meta::fit(&t, &[("is", "technique"), ("subtype", "plain")]));
+    assert_eq!(meta::fit(&t, &[("is", "reference"), ("subtype", "odd")]), Ok(Some(Meaning::Reference)));
+    let wrong = NodeType {
+        form: &[MetaField { name: "subtype", values: &[MetaValue { name: "plain", meaning: None }], default: Some("odd"), ..MetaField::NONE }],
+        ..typed()
+    };
+    assert_eq!(meta::fit(&wrong, &[]), Err("its type's field `subtype` defaults to `odd`, a value it does not allow (it allows: plain)".into()));
+    let lib = Library::new(vec![("number", mr_core::component_maker(|| stating(&[("is", "technique")])))], vec![("number", typed)], vec![]);
+    assert!(meta::refused(&lib).is_empty(), "{:?}", meta::refused(&lib));
+    assert_eq!(meta::meaning(&lib, &lib.component("number").unwrap()), Some(Meaning::Compared));
+}
+
+#[test]
+fn a_metadata_field_without_a_default_is_still_required() {
+    let t = typed();
+    assert_eq!(meta::fit(&t, &[("subtype", "odd")]), Err("it states no value of field `is`".into()));
+    let lib = Library::new(vec![("number", mr_core::component_maker(|| stating(&[("subtype", "odd")])))], vec![("number", typed)], vec![]);
+    assert_eq!(
+        meta::refused(&lib),
+        vec!["component `number`: its metadata does not fit the form of its node type `number`: it states no value of field `is`".to_string()]
+    );
+}

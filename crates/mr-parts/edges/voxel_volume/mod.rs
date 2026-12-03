@@ -39,7 +39,7 @@ pub trait VoxelVolume {
 /// u32`, `fn $self.PORT.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function,
 /// $self.PORT.cursor>) -> bool`. A reader chooses its code with it or without; there is no
 /// adapter (without a cursor, the reader's code without it is the one that costs nothing).
-pub const CURSOR: TypeFn = TypeFn { name: "cursor", default: &[], adapter: &[] };
+pub const CURSOR: TypeFn = TypeFn { name: "cursor", ..TypeFn::NONE };
 
 /// The optional function `empty` (is this whole box empty?): a provider offers it
 /// (`.offers("empty")` on its output) when it answers better than "cannot say"; the default

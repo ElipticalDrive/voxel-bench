@@ -157,22 +157,21 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "The nearest front face hit through each pixel, faces scattered into the screen.",
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits")],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "hits",
-            domain: Domain::Items { input: 1 },
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 2, shape: camera_data::pixels }) }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("hits", Domain::Items { input: 1 })
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "The nearest front face hit through each pixel, faces scattered into the screen.",
+            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
+        )
     }
 }

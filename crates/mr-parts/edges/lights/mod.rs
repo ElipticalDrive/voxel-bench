@@ -89,5 +89,5 @@ fn measure(a: &[u32], b: &[u32]) -> Vec<Difference> {
 
 /// A port carrying lights and sky: one element of nine words; in WGSL a `Lights`.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Lights>(name).stored(Stored { words: 9, types: TYPES, shared: None, upload, download, measure: Some(measure), fields: FIELDS })
+    Port::of::<Lights>(name).stored(Stored { types: TYPES, measure: Some(measure), fields: FIELDS, ..Stored::new(9, upload, download) })
 }

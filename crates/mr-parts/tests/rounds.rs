@@ -50,37 +50,27 @@ fn download(w: &[u32], _: Option<Value>) -> Value {
 fn list(name: &'static str) -> Port {
     Port::of::<Vec<u32>>(name)
         .stored(Stored {
-            words: 1,
             types: {
                 static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
                 TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
             },
-            shared: None,
-            upload,
-            download,
-            measure: None,
-            fields: &[],
+            ..Stored::new(1, upload, download)
         })
         .code(apis().0, planted::grid::CODE)
 }
 
 fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {
     Component {
-        doc: "A planted round.",
         inputs,
         outputs,
-        knobs: vec![],
         functions,
-        new: mr_core::node_maker(new),
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("A planted round.", mr_core::node_maker(new))
     }
 }
 
 fn decl(name: &'static str, domain: Domain, reads: Vec<Read>, writes: Vec<Write>) -> FnDecl {
-    FnDecl { name, domain, reads, writes, pure: true, apis: vec![apis().0, apis().1] }
+    FnDecl { reads, writes, pure: true, apis: vec![apis().0, apis().1], ..FnDecl::new(name, domain) }
 }
 
 const fn at(input: usize, how: Access) -> Read {

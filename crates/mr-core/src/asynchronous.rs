@@ -90,7 +90,7 @@ pub(crate) const KNOBS: &[KnobDecl] = &[KnobDecl {
     name: "waiting",
     default: 1.0,
     doc: "how many finished values may wait on the edge (a whole number from 1, or inf)",
-    modes: &[],
+    ..KnobDecl::NONE
 }];
 
 /// How many finished values may wait on asynchronous edge `e` (`None`: any number), or why
@@ -487,29 +487,22 @@ impl Arrival {
                 .collect()
         };
         let mut functions = vec![FnDecl {
-            name: "arrive",
-            domain: Domain::Once,
-            reads: vec![],
             writes: writes(false),
-            pure: false,
             apis: apis.clone(),
+            ..FnDecl::new("arrive", Domain::Once)
         }];
         // Open functions arriving are those of the nodes the reading program makes again
         // ([`Arrival::opened`]); the arriving node's own stands for them and is never called.
         if self.outs.contains(&Out::Callable) {
-            functions.push(FnDecl { name: "arrived", domain: Domain::Open, reads: vec![], writes: writes(true), pure: true, apis });
+            functions.push(FnDecl { writes: writes(true), pure: true, apis, ..FnDecl::new("arrived", Domain::Open) });
         }
         Component {
-            doc: "Hands on what an asynchronous producer finished.",
-            inputs: vec![],
             outputs: self.ports.clone(),
-            knobs: vec![],
             functions,
-            new: crate::node_maker(made_by_the_system),
-            code: vec![],
-            meta: &[],
-            known: crate::known_maker(crate::known::none),
-            cases: Default::default(),
+            ..Component::new(
+                "Hands on what an asynchronous producer finished.",
+                crate::node_maker(made_by_the_system),
+            )
         }
     }
 

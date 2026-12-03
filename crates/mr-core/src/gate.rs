@@ -74,39 +74,34 @@ use crate::{
 pub const KNOBS: &[KnobDecl] = &[
     KnobDecl {
         name: "latency",
-        default: 0.0,
         doc: "how long each piece is held back, in milliseconds",
-        modes: &[],
+        ..KnobDecl::NONE
     },
     KnobDecl {
         name: "bandwidth",
-        default: 0.0,
         doc: "how fast the link carries bytes, in megabytes (10^6 bytes) per second; 0: unlimited",
-        modes: &[],
+        ..KnobDecl::NONE
     },
     KnobDecl {
         name: "piece",
         default: 1400.0,
         doc: "the most bytes of a value one piece carries (a whole number from 1)",
-        modes: &[],
+        ..KnobDecl::NONE
     },
     KnobDecl {
         name: "loss",
-        default: 0.0,
         doc: "the share of pieces the relay drops, from 0 to 1",
-        modes: &[],
+        ..KnobDecl::NONE
     },
     KnobDecl {
         name: "seed",
-        default: 0.0,
         doc: "the seed of the generator deciding which pieces are dropped (a whole number from 0)",
-        modes: &[],
+        ..KnobDecl::NONE
     },
     KnobDecl {
         name: "resend",
-        default: 0.0,
         doc: "1: a dropped piece is sent again on the receiver's notice, arriving late; 0: it leaves zeros",
-        modes: &[],
+        ..KnobDecl::NONE
     },
 ];
 
@@ -248,36 +243,28 @@ impl Gate {
             // arrived; the nodes made again over those stand for its open function, which is
             // never called.
             return Component {
-                doc: "Carries the state of open functions across a gate.",
                 inputs: vec![port.clone()],
                 outputs: vec![port],
-                knobs: vec![],
                 functions: vec![
-                    FnDecl { name: "cross", domain: Domain::Once, reads: vec![], writes: vec![Write::State], pure: false, apis: apis.clone() },
+                    FnDecl { writes: vec![Write::State], apis: apis.clone(), ..FnDecl::new("cross", Domain::Once) },
                     FnDecl {
-                        name: "crossed",
-                        domain: Domain::Open,
                         reads: vec![Read::State],
                         writes: vec![Write::Output { port: 0, how: Out::Callable }],
                         pure: true,
                         apis,
+                        ..FnDecl::new("crossed", Domain::Open)
                     },
                 ],
-                new: crate::node_maker(made_by_the_system),
-                code: vec![],
-                meta: &[],
-                known: crate::known_maker(crate::known::none),
-                cases: Default::default(),
+                ..Component::new(
+                    "Carries the state of open functions across a gate.",
+                    crate::node_maker(made_by_the_system),
+                )
             };
         }
         Component {
-            doc: "Carries a value across a gate.",
             inputs: vec![port.clone()],
             outputs: vec![port],
-            knobs: vec![],
             functions: vec![FnDecl {
-                name: "cross",
-                domain: Domain::Once,
                 reads: vec![Read::Input {
                     input: 0,
                     how: Access::AtAny,
@@ -286,14 +273,13 @@ impl Gate {
                     port: 0,
                     how: self.how,
                 }],
-                pure: false,
                 apis,
+                ..FnDecl::new("cross", Domain::Once)
             }],
-            new: crate::node_maker(made_by_the_system),
-            code: vec![],
-            meta: &[],
-            known: crate::known_maker(crate::known::none),
-            cases: Default::default(),
+            ..Component::new(
+                "Carries a value across a gate.",
+                crate::node_maker(made_by_the_system),
+            )
         }
     }
 

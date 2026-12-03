@@ -287,13 +287,10 @@ pub const CROWDED: mr_core::Region = mr_core::Region {
 /// A port carrying triangles; stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).stored(Stored {
-        words: Triangle::WORDS,
         types: Triangle::TYPES,
-        shared: None,
-        upload,
-        download,
         measure: measure_of::<Triangle>(),
         fields: Triangle::FIELDS,
+        ..Stored::new(Triangle::WORDS, upload, download)
     })
 }
 

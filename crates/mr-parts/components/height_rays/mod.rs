@@ -64,29 +64,27 @@ impl Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: the nearest column cell along each pixel's camera ray.",
         inputs: vec![camera::port("camera"), heightfield::port("heightfield"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "list",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::State],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("list", Domain::Once)
         }, FnDecl {
-            name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: camera_data::pixels }),
             reads: vec![Read::State, Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), cells: vec![] })),
         code: vec![("scalar", ray_query::holdings_code!("hits, list", "hits"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference: the nearest column cell along each pixel's camera ray.",
+            mr_core::node_maker(|k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), cells: vec![] })),
+        )
     }
 }

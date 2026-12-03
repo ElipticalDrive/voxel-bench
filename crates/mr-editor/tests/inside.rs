@@ -38,7 +38,7 @@ fn stored(words: usize, fields: &'static [Field]) -> Stored {
     fn download(_: &[u32], _: Option<Value>) -> Value {
         Box::new(())
     }
-    Stored { words, types: &[], shared: None, upload, download, measure: None, fields }
+    Stored { fields, ..Stored::new(words, upload, download) }
 }
 
 fn output(words: Vec<u32>, extent: Option<[u32; 2]>) -> Output {

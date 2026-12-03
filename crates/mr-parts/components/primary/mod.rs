@@ -96,19 +96,16 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "The first hit along the camera's ray through each pixel.",
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
         code: vec![
             ("wgsl", WGSL),
             (
@@ -117,7 +114,9 @@ pub fn component() -> Component {
             ),
         ],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "The first hit along the camera's ray through each pixel.",
+            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
+        )
     }
 }

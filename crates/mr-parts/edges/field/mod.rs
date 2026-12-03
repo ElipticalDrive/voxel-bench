@@ -42,13 +42,11 @@ pub type Value<T> = Arc<Field<T>>;
 /// [`scattered`].
 pub fn port<T: Element>(name: &'static str) -> Port {
     Port::of::<Value<T>>(name).code("scalar", concat!(module_path!(), "::{at, len, collect, scattered}")).stored(Stored {
-        words: T::WORDS,
         types: T::TYPES,
         shared: T::SHARED,
-        upload: upload::<T>,
-        download: download::<T>,
         measure: mr_core::measure_of::<T>(),
         fields: T::FIELDS,
+        ..Stored::new(T::WORDS, upload::<T>, download::<T>)
     })
 }
 

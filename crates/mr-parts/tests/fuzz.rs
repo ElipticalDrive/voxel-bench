@@ -55,7 +55,7 @@ fn planted(name: &'static str, function: usize, drops: Drops) -> Library {
                 let new = c.new.clone();
                 let mut knobs = c.knobs.clone();
                 if !knobs.iter().any(|k| k.name == "seed") {
-                    knobs.push(KnobDecl { name: "seed", default: 0.0, doc: "the check's seed", modes: &[] });
+                    knobs.push(KnobDecl { name: "seed", doc: "the check's seed", ..Default::default() });
                 }
                 Component {
                     knobs,

@@ -132,38 +132,35 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Ray queries answered by the GPU's hardware over one box per non-empty cell.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![ray_query::port("query")],
-        knobs: vec![],
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
             },
             FnDecl {
-                name: "query",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["wgsl"],
+                ..FnDecl::new("query", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(|_| Box::new(Node::default())),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
         // It meets cells as closed boxes by distances the device's division rounds, so a cell
         // only touched is hit or not, and of faces met at once any is crossed first.
         cases: mr_core::Cases {
-            decides: vec![],
-            rank: None,
-            keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", apis: &[] }).to_vec(),
+            keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", ..Default::default() }).to_vec(),
+            ..Default::default()
         },
+        ..Component::new(
+            "Ray queries answered by the GPU's hardware over one box per non-empty cell.",
+            mr_core::node_maker(|_| Box::new(Node::default())),
+        )
     }
 }

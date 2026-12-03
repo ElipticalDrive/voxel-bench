@@ -46,13 +46,10 @@ pub fn colour(list: &[Material], material: u16) -> Vec3 {
 /// A port carrying materials; stored, one `Material` per item.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).stored(Stored {
-        words: Material::WORDS,
         types: Material::TYPES,
-        shared: None,
-        upload,
-        download,
         measure: measure_of::<Material>(),
         fields: Material::FIELDS,
+        ..Stored::new(Material::WORDS, upload, download)
     })
 }
 

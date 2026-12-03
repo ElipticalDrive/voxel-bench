@@ -274,32 +274,29 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "A dense box of cells, grown to hold every non-empty change.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![voxel_volume::port("volume").offers("empty")],
-        knobs: vec![],
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Items { input: 0 },
                 reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("update", Domain::Items { input: 0 })
             },
             FnDecl {
-                name: "volume",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("volume", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "A dense box of cells, grown to hold every non-empty change.",
+            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
+        )
     }
 }

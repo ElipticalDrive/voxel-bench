@@ -48,22 +48,21 @@ fn run<O: Orient>(node: &Node, io: &mut Io) {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: the query's answer along each pixel's camera ray.",
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits", "query"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference: the query's answer along each pixel's camera ray.",
+            mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

@@ -87,7 +87,7 @@ fn type_fns() -> [TypeFn; 2] {
                 default: leak(vec![(text, ZERO_DEFAULT)]),
                 adapter: leak(vec![(native, "zero_adapted"), (text, ZERO_ADAPTED)]),
             },
-            TypeFn { name: "top", default: &[], adapter: &[] },
+            TypeFn { name: "top", ..Default::default() },
         ]
     })
 }
@@ -110,32 +110,22 @@ fn download(w: &[u32], _: Option<Value>) -> Value {
 fn list(name: &'static str) -> Port {
     Port::of::<Vec<u32>>(name)
         .stored(Stored {
-            words: 1,
             types: {
                 static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
                 TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
             },
-            shared: None,
-            upload,
-            download,
-            measure: None,
-            fields: &[],
+            ..Stored::new(1, upload, download)
         })
         .code(apis().0, planted::grid::CODE)
 }
 
 fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, wgsl: &'static str) -> Component {
     Component {
-        doc: "A planted part.",
         inputs,
         outputs,
-        knobs: vec![],
         functions: vec![f],
-        new: mr_core::node_maker(new),
         code: if wgsl.is_empty() { vec![] } else { vec![(apis().1, wgsl)] },
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("A planted part.", mr_core::node_maker(new))
     }
 }
 
@@ -150,12 +140,10 @@ impl DynNode for Size {
 
 fn size() -> Component {
     let f = FnDecl {
-        name: "size",
-        domain: Domain::Once,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0],
+        ..FnDecl::new("size", Domain::Once)
     };
     component(vec![], vec![list("size")], f, |_| Box::new(Size), "")
 }
@@ -207,12 +195,10 @@ fn $self.table.zero(lo: u32, hi: u32) -> bool {
 
 fn provider_decl() -> FnDecl {
     FnDecl {
-        name: "table",
-        domain: Domain::Open,
-        reads: vec![],
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new("table", Domain::Open)
     }
 }
 
@@ -277,12 +263,11 @@ $end
 
 fn grid_decl(name: &'static str) -> FnDecl {
     FnDecl {
-        name,
-        domain: Domain::Grid(Extent { input: 0, shape: planted::flat }),
         reads: vec![Read::Input { input: 1, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis: vec![apis().0, apis().1],
+        ..FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: planted::flat }))
     }
 }
 

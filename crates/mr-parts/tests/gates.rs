@@ -501,26 +501,22 @@ impl DynNode for Pass {
 fn pass(ty: Port) -> Component {
     let port = |name| Port { name, within: vec![], carries: vec![], ..ty.clone() };
     Component {
-        doc: "Passes its input on.",
         inputs: vec![port("in")],
         outputs: vec![port("out").carries("in")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "pass",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            ..FnDecl::new("pass", Domain::Once)
         }],
-        new: mr_core::node_maker(move |k| {
-            let parts = ty.parts.as_ref().map_or(&[][..], |p| p.parts);
-            Box::new(Pass((0..parts.len()).filter(|&b| k.output_holds(0, parts[b].name)).fold(0, |m, b| m | 1 << b), ty.clone()))
-        }),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Passes its input on.",
+            mr_core::node_maker(move |k| {
+                let parts = ty.parts.as_ref().map_or(&[][..], |p| p.parts);
+                Box::new(Pass((0..parts.len()).filter(|&b| k.output_holds(0, parts[b].name)).fold(0, |m, b| m | 1 << b), ty.clone()))
+            }),
+        )
     }
 }
 
@@ -823,13 +819,11 @@ fn a_problem_of_a_gated_edge_is_said_of_the_edge_and_quotes_names_as_given() {
 /// Numbers, one word each.
 fn numbers(name: &'static str) -> Port {
     Port::of::<Vec<u32>>(name).stored(mr_core::Stored {
-        words: 1,
-        types: &[],
-        shared: None,
-        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-        download: |w, _| Box::new(w.to_vec()),
-        measure: None,
-        fields: &[],
+        ..mr_core::Stored::new(
+            1,
+            |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+            |w, _| Box::new(w.to_vec()),
+        )
     })
 }
 
@@ -846,23 +840,15 @@ impl DynNode for Shown {
 /// Input `in` taking an asynchronous edge, output `out` giving on what it read.
 fn shown_node() -> Component {
     Component {
-        doc: "Gives on what it read.",
         inputs: vec![numbers("in").asynchronous()],
         outputs: vec![numbers("out")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "run",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: false,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            ..FnDecl::new("run", Domain::Once)
         }],
-        new: mr_core::node_maker(|_| Box::new(Shown)),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("Gives on what it read.", mr_core::node_maker(|_| Box::new(Shown)))
     }
 }
 
@@ -961,23 +947,16 @@ fn native() -> Vec<&'static str> {
 /// No input; output `out` giving the next number each run.
 fn count_node(counts: Counts) -> Component {
     Component {
-        doc: "Counts its runs.",
-        inputs: vec![],
         outputs: vec![numbers("out")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "run",
-            domain: Domain::Once,
-            reads: vec![],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: false,
             apis: native(),
+            ..FnDecl::new("run", Domain::Once)
         }],
-        new: mr_core::node_maker(move |_| Box::new(Count(counts.clone()))),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Counts its runs.",
+            mr_core::node_maker(move |_| Box::new(Count(counts.clone()))),
+        )
     }
 }
 
@@ -1021,26 +1000,21 @@ impl DynNode for Opens {
 /// No input; output `out` of open functions adding the count of its runs.
 fn opens_node(counts: Counts) -> Component {
     Component {
-        doc: "Counts its runs; its open functions add the count.",
-        inputs: vec![],
         outputs: vec![opened("out")],
-        knobs: vec![],
         functions: vec![
-            FnDecl { name: "tick", domain: Domain::Once, reads: vec![Read::State], writes: vec![Write::State], pure: false, apis: native() },
+            FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: native(), ..FnDecl::new("tick", Domain::Once) },
             FnDecl {
-                name: "f",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: native(),
+                ..FnDecl::new("f", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(move |_| Box::new(Opens(0, counts.clone()))),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Counts its runs; its open functions add the count.",
+            mr_core::node_maker(move |_| Box::new(Opens(0, counts.clone()))),
+        )
     }
 }
 
@@ -1057,23 +1031,18 @@ impl DynNode for Asks {
 /// Input `in` taking open functions asynchronously, output `out` what they give for 0.
 fn asks_node() -> Component {
     Component {
-        doc: "Asks the open functions it takes.",
         inputs: vec![opened("in").asynchronous()],
         outputs: vec![numbers("out")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "run",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: false,
             apis: native(),
+            ..FnDecl::new("run", Domain::Once)
         }],
-        new: mr_core::node_maker(|_| Box::new(Asks)),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Asks the open functions it takes.",
+            mr_core::node_maker(|_| Box::new(Asks)),
+        )
     }
 }
 

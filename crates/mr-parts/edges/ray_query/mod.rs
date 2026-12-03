@@ -499,7 +499,7 @@ pub const RANK: mr_core::Rank = mr_core::Rank { knob: "rank", most: 64 };
 
 /// The knob of [`RANK`].
 pub fn rank_knob() -> mr_core::KnobDecl {
-    mr_core::KnobDecl { name: RANK.knob, default: 0.0, doc: "where a case is left free (`any`): which of the distinct answers allowed, the last where there are fewer", modes: &[] }
+    mr_core::KnobDecl { name: RANK.knob, doc: "where a case is left free (`any`): which of the distinct answers allowed, the last where there are fewer", ..Default::default() }
 }
 
 /// What a walk reference's knobs allow: the ways to decide, and which of the answers they give.
@@ -551,7 +551,7 @@ pub const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: st
 impl Rules {
     /// The walk references' knobs, at their defaults [`Rules::default`].
     pub fn knobs() -> Vec<mr_core::KnobDecl> {
-        let knob = |name, doc, modes| mr_core::KnobDecl { name, default: 0.0, doc, modes };
+        let knob = |name, doc, modes| mr_core::KnobDecl { name, doc, modes, ..Default::default() };
         vec![
             knob("contact", "how a ray meets faces, edges and corners: 0 touch, 1 step (Contact), 2 any", Contact::MODES),
             knob("crossing", "the order faces met at once are crossed in: 0 xyz, 1 xzy, 2 yxz, 3 yzx, 4 zxy, 5 zyx, 6 any", CROSSING_MODES),
@@ -563,7 +563,7 @@ impl Rules {
     /// The walk references' cases, exercised by [`CONTACTS`].
     pub fn cases() -> mr_core::Cases {
         let case = |knob, any, made| mr_core::Case { knob, any, made };
-        mr_core::Cases { decides: vec![case("contact", any(2.0), &[CONTACTS]), case("crossing", any(6.0), &[]), case("tie", any(2.0), &[])], rank: Some(RANK), keeps: vec![] }
+        mr_core::Cases { decides: vec![case("contact", any(2.0), &[CONTACTS]), case("crossing", any(6.0), &[]), case("tie", any(2.0), &[])], rank: Some(RANK), ..Default::default() }
     }
 
     /// For a technique whose walk steps ([`Contact::Step`]): crossing in the axes' order where
@@ -572,7 +572,7 @@ impl Rules {
     /// nearer is the device's rounding).
     pub fn stepping(exact: &'static [&'static str], rounded: &'static [&'static str]) -> mr_core::Cases {
         let keeps = |case, mode, apis| mr_core::Keeps { case, mode, apis };
-        mr_core::Cases { decides: vec![], rank: None, keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", exact), keeps("crossing", "any", rounded)] }
+        mr_core::Cases { keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", exact), keeps("crossing", "any", rounded)], ..Default::default() }
     }
 }
 

@@ -95,42 +95,39 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        doc: "Random pinhole cameras around the origin, a new one each frame.",
-        inputs: vec![],
         outputs: vec![camera::port("camera").within(camera::level("in_plane"), &[("level", 1.0)]).within(camera::BETWEEN, &[("between", 1.0)])],
         knobs: vec![knob("seed", 1.0, "which cameras"), knob("distance", 30.0, "eyes within this many cells of the origin"),
-            KnobDecl { name: "level", default: 0.0, doc: "1: level cameras only (target at the eye's height)", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "level" }] },
+            KnobDecl { name: "level", doc: "1: level cameras only (target at the eye's height)", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "level" }], ..Default::default() },
             knob("in_plane", camera::IN_PLANE as f64, "with level 1: how far a ray may stray from the vertical plane of its screen column (camera::level); what it has beyond its default is tilt"),
-            KnobDecl { name: "between", default: 0.0, doc: "1: eye and target in a plane between two layers of cells along x", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "between" }] },
+            KnobDecl { name: "between", doc: "1: eye and target in a plane between two layers of cells along x", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "between" }], ..Default::default() },
         ],
         functions: vec![
             FnDecl {
-                name: "move",
-                domain: Domain::Once,
                 reads: vec![Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("move", Domain::Once)
             },
             FnDecl {
-                name: "camera",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("camera", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(|k| {
-            let mut n = Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, level: k.get("level") >= 0.5, in_plane: k.get("in_plane") as f32, between: k.get("between") >= 0.5, frame: 0, camera: Arc::new(Pinhole::looking([1.0; 3], [0.0; 3], 60.0, 0.0)) };
-            n.camera = Arc::new(n.pose());
-            Box::new(n)
-        }),
         code: vec![("wgsl", PINHOLE_WGSL), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "generator")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Random pinhole cameras around the origin, a new one each frame.",
+            mr_core::node_maker(|k| {
+                let mut n = Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, level: k.get("level") >= 0.5, in_plane: k.get("in_plane") as f32, between: k.get("between") >= 0.5, frame: 0, camera: Arc::new(Pinhole::looking([1.0; 3], [0.0; 3], 60.0, 0.0)) };
+                n.camera = Arc::new(n.pose());
+                Box::new(n)
+            }),
+        )
     }
 }

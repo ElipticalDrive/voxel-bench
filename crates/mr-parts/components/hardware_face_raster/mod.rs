@@ -63,22 +63,21 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "The nearest front face hit through each pixel, faces drawn by the GPU's rasteriser.",
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits")],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", modes: &[] }],
+        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "hits",
-            domain: Domain::Items { input: 1 },
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 2, shape: camera_data::pixels }) }],
             pure: true,
             apis: vec!["wgsl"],
+            ..FnDecl::new("hits", Domain::Items { input: 1 })
         }],
-        new: mr_core::node_maker(|_| Box::new(Node)),
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "The nearest front face hit through each pixel, faces drawn by the GPU's rasteriser.",
+            mr_core::node_maker(|_| Box::new(Node)),
+        )
     }
 }

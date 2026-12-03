@@ -59,13 +59,9 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: the material's colour times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
         inputs: vec![field::parted::<ray_query::Hits>("hits").reads_with(ray_query::ORIENTATION, lights::LIGHTING), camera_data::port("view"), materials::port("materials"), lights::port("lights").only_with(lights::LIGHTING)],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "colour",
-            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },
                 Read::Input { input: 2, how: Access::AtAny },
@@ -74,11 +70,13 @@ pub fn component() -> Component {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { lit: k.with(lights::LIGHTING.name) })),
-        code: vec![],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference: the material's colour times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
+            mr_core::node_maker(|k| Box::new(Node { lit: k.with(lights::LIGHTING.name) })),
+        )
     }
 }

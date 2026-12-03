@@ -272,24 +272,19 @@ impl Input {
     /// of its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
         Component {
-            doc: "Hands on the value its caller set.",
-            inputs: vec![],
             outputs: vec![self.port.clone()],
-            knobs: vec![],
             functions: vec![FnDecl {
-                name: "give",
-                domain: Domain::Once,
                 // Its value, set from outside, is its state.
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::One }],
                 pure: true,
                 apis: lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+                ..FnDecl::new("give", Domain::Once)
             }],
-            new: crate::node_maker(made_by_the_system),
-            code: vec![],
-            meta: &[],
-            known: crate::known_maker(crate::known::none),
-            cases: Default::default(),
+            ..Component::new(
+                "Hands on the value its caller set.",
+                crate::node_maker(made_by_the_system),
+            )
         }
     }
 

@@ -69,17 +69,13 @@ impl DynNode for Num {
 
 fn component(input: bool, out: Port) -> Component {
     Component {
-        doc: "",
         inputs: if input {
             vec![Port::of::<u32>("in")]
         } else {
             vec![]
         },
         outputs: vec![out],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "f",
-            domain: crate::Domain::Once,
             reads: if input {
                 vec![Read::Input {
                     input: 0,
@@ -94,12 +90,9 @@ fn component(input: bool, out: Port) -> Component {
             }],
             pure: true,
             apis: vec!["native"],
+            ..FnDecl::new("f", crate::Domain::Once)
         }],
-        new: crate::node_maker(|_| Box::new(Num(0))),
-        code: vec![],
-        meta: &[],
-        known: crate::known_maker(crate::known::none),
-        cases: Default::default(),
+        ..Component::new("", crate::node_maker(|_| Box::new(Num(0))))
     }
 }
 
@@ -118,17 +111,13 @@ fn sum() -> Component {
         how: Access::AtAny,
     };
     Component {
-        doc: "",
         inputs: vec![
             Port::of::<u32>("a").one_of("operand"),
             Port::of::<u32>("b").one_of("operand"),
             Port::of::<u32>("bias").optional(),
         ],
         outputs: vec![Port::of::<u32>("out")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "f",
-            domain: crate::Domain::Once,
             reads: vec![read(0), read(1), read(2)],
             writes: vec![Write::Output {
                 port: 0,
@@ -136,12 +125,9 @@ fn sum() -> Component {
             }],
             pure: true,
             apis: vec!["native"],
+            ..FnDecl::new("f", crate::Domain::Once)
         }],
-        new: crate::node_maker(|_| Box::new(Sum)),
-        code: vec![],
-        meta: &[],
-        known: crate::known_maker(crate::known::none),
-        cases: Default::default(),
+        ..Component::new("", crate::node_maker(|_| Box::new(Sum)))
     }
 }
 
@@ -155,13 +141,7 @@ fn set_port(name: &'static str) -> Port {
         Box::new(w.to_vec())
     }
     Port::of::<Set>(name).stored(crate::Stored {
-        words: 1,
-        types: &[],
-        shared: None,
-        upload,
-        download,
-        measure: None,
-        fields: &[],
+        ..crate::Stored::new(1, upload, download)
     })
 }
 
@@ -185,13 +165,9 @@ impl DynNode for Halve {
 
 fn halve() -> Component {
     Component {
-        doc: "",
         inputs: vec![set_port("in")],
         outputs: vec![set_port("next"), set_port("done")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "f",
-            domain: crate::Domain::Items { input: 0 },
             reads: vec![Read::Input {
                 input: 0,
                 how: Access::AtOwn,
@@ -208,12 +184,9 @@ fn halve() -> Component {
             ],
             pure: true,
             apis: vec!["native"],
+            ..FnDecl::new("f", crate::Domain::Items { input: 0 })
         }],
-        new: crate::node_maker(|_| Box::new(Halve)),
-        code: vec![],
-        meta: &[],
-        known: crate::known_maker(crate::known::none),
-        cases: Default::default(),
+        ..Component::new("", crate::node_maker(|_| Box::new(Halve)))
     }
 }
 
@@ -233,17 +206,13 @@ impl DynNode for Count {
 
 fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
     Component {
-        doc: "",
         inputs: if input { vec![set_port("in")] } else { vec![] },
         outputs: vec![if input {
             Port::of::<u32>("out")
         } else {
             set_port("out")
         }],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "f",
-            domain: crate::Domain::Once,
             reads: if input {
                 vec![Read::Input {
                     input: 0,
@@ -258,12 +227,9 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
             }],
             pure: true,
             apis: vec!["native"],
+            ..FnDecl::new("f", crate::Domain::Once)
         }],
-        new: crate::node_maker(new),
-        code: vec![],
-        meta: &[],
-        known: crate::known_maker(crate::known::none),
-        cases: Default::default(),
+        ..Component::new("", crate::node_maker(new))
     }
 }
 

@@ -457,9 +457,8 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        doc: "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
         inputs: vec![camera::port("camera").within(camera::level("in_plane"), &[("tilt", 0.0)]), heightfield::port("heightfield"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits")],
         knobs: vec![
@@ -468,14 +467,12 @@ pub fn component() -> Component {
             knob("in_plane", camera::IN_PLANE as f64, "how far a ray may stray from the vertical plane of its screen column and count as in it, in units of its direction and of the world (tilt 0)"),
             KnobDecl {
                 name: "tilt",
-                default: 0.0,
                 doc: "cameras whose screen columns are not vertical planes: 0 refused (exact), 1 rays projected into the column's plane",
                 modes: &[Mode { value: 0.0, name: "exact" }, Mode { value: 1.0, name: "project" }],
+                ..Default::default()
             },
         ],
         functions: vec![FnDecl {
-            name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: camera_data::columns }),
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },
                 Read::Input { input: 1, how: Access::Calls },
@@ -484,11 +481,13 @@ pub fn component() -> Component {
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: camera_data::pixels }) }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::columns }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
+            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
+        )
     }
 }

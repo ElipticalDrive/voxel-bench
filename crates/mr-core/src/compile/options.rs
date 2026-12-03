@@ -91,9 +91,9 @@ impl Options {
             words: "builds",
             knob: crate::KnobDecl {
                 name: "builds",
-                default: 0.0,
                 doc: "when fused code is built: in the background (the dynamic form runs until it is ready), or before the first frame",
                 modes: &[crate::Mode { value: 0.0, name: "background" }, crate::Mode { value: 1.0, name: "wait" }],
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {
@@ -102,7 +102,7 @@ impl Options {
                 name: "swap_checks",
                 default: 1.0,
                 doc: "on how many frames built code is run beside the dynamic form it replaces and their outputs compared; 0: none",
-                modes: &[],
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {
@@ -118,9 +118,9 @@ impl Options {
             words: "gates async",
             knob: crate::KnobDecl {
                 name: "gates_async",
-                default: 0.0,
                 doc: "make every gated edge in the frame asynchronous where its input takes asynchronous edges",
                 modes: OFF_ON,
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {

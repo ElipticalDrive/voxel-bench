@@ -6,16 +6,16 @@ use mr_core::{EdgeOf, MetaField, MetaValue, NodeType};
 pub fn node_type() -> NodeType {
     NodeType {
         doc: "Gives the probe value.",
-        inputs: vec![],
         outputs: vec![EdgeOf::of::<ProbeValue>()],
-        checked_by: vec![],
         form: &[
-            MetaField { name: "is", doc: "What it is: none of its values means anything to the checks.", values: &[MetaValue { name: "fixture", meaning: None }] },
+            MetaField { name: "is", doc: "What it is: none of its values means anything to the checks.", values: &[MetaValue { name: "fixture", meaning: None }], ..MetaField::NONE },
             MetaField {
                 name: "made",
                 doc: "How its value is made.",
                 values: &[MetaValue { name: "constant", meaning: None }, MetaValue { name: "counted", meaning: None }],
+                ..MetaField::NONE
             },
         ],
+        ..Default::default()
     }
 }

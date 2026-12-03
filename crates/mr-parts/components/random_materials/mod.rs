@@ -24,24 +24,21 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        doc: "Random material colours, for the checks of components.",
-        inputs: vec![],
         outputs: vec![materials::port("materials")],
         knobs: vec![knob("seed", 1.0, "which colours"), knob("count", 8.0, "materials coloured")],
         functions: vec![FnDecl {
-            name: "materials",
-            domain: Domain::Once,
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("materials", Domain::Once)
         }],
-        new: mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, frame: 0 })),
-        code: vec![],
         meta: &[("is", "generator")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Random material colours, for the checks of components.",
+            mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, frame: 0 })),
+        )
     }
 }

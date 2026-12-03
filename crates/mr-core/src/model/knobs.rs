@@ -2,7 +2,9 @@
 #[cfg(doc)]
 use super::*;
 
-/// A knob of a component: a number set in the graph, with its default.
+/// A knob of a component: a number set in the graph, with its default. Its `Default` is
+/// [`KnobDecl::NONE`]: a declaration states its name and what differs (`..Default::default()`,
+/// in a constant `..KnobDecl::NONE`).
 #[derive(Clone, Debug)]
 pub struct KnobDecl {
     /// The knob's name in the graph.
@@ -15,6 +17,17 @@ pub struct KnobDecl {
     /// as opposed to a magnitude): the checks of components try every one. Empty: tried at
     /// its default only.
     pub modes: &'static [Mode],
+}
+
+impl KnobDecl {
+    /// A knob stating nothing: no name, 0, no doc, no modes.
+    pub const NONE: KnobDecl = KnobDecl { name: "", default: 0.0, doc: "", modes: &[] };
+}
+
+impl Default for KnobDecl {
+    fn default() -> KnobDecl {
+        KnobDecl::NONE
+    }
 }
 
 /// The value `word` gives knob `knob` of `decls`: a number, or the name of one of the modes it

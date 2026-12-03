@@ -80,29 +80,30 @@ impl Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: the nearest front face along each pixel's camera ray.",
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![field::parted::<ray_query::Hits>("hits")],
         knobs: vec![
-            mr_core::KnobDecl { name: "tie", default: 0.0, doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given, 3 any (the one of `rank`)", modes: TIE },
+            mr_core::KnobDecl { name: "tie", doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given, 3 any (the one of `rank`)", modes: TIE, ..Default::default() },
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {
-            name: "hits",
-            domain: Domain::Grid(Extent { input: 2, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
             decides: vec![mr_core::Case { knob: "tie", any: ray_query::any(3.0), made: &[camera::BETWEEN, camera_data::ODD] }],
             rank: Some(ray_query::RANK),
-            keeps: vec![],
+            ..Default::default()
         },
+        ..Component::new(
+            "Reference: the nearest front face along each pixel's camera ray.",
+            mr_core::node_maker(|k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

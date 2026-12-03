@@ -12,22 +12,14 @@ impl DynNode for Probe {
 
 pub fn component() -> Component {
     Component {
-        doc: "Produces the probe value.",
-        inputs: vec![],
         outputs: vec![Port::of::<ProbeValue>("value")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "produce",
-            domain: mr_core::Domain::Once,
-            reads: vec![],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("produce", mr_core::Domain::Once)
         }],
-        new: mr_core::node_maker(|_| Box::new(Probe)),
-        code: vec![],
         meta: &[("is", "fixture"), ("made", "constant")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("Produces the probe value.", mr_core::node_maker(|_| Box::new(Probe)))
     }
 }

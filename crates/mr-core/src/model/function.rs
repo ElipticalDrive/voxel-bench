@@ -113,7 +113,8 @@ pub enum Write {
 }
 
 /// One function of a component and the facts it states. The list of facts may grow when a
-/// technique needs more.
+/// technique needs more. A declaration starts from [`FnDecl::new`] and states only what
+/// differs from it.
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     /// The function's name, as the component's code and native objects know it.
@@ -131,6 +132,11 @@ pub struct FnDecl {
 }
 
 impl FnDecl {
+    /// The function `name` over `domain`, stating nothing else: no reads, no writes, not pure,
+    /// code for no API (`..FnDecl::new(name, domain)`).
+    pub fn new(name: &'static str, domain: Domain) -> FnDecl {
+        FnDecl { name, domain, reads: vec![], writes: vec![], pure: false, apis: vec![] }
+    }
     /// Whether it writes the node's state.
     pub fn writes_state(&self) -> bool {
         self.writes.contains(&Write::State)

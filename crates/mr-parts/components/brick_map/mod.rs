@@ -241,32 +241,29 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Two levels: a top grid of 4x4x4 bricks, each empty or one of a pool; lookups resume from a cursor.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![voxel_volume::port("volume").offers("empty").offers("cursor")],
-        knobs: vec![],
         functions: vec![
             FnDecl {
-                name: "update",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
             },
             FnDecl {
-                name: "volume",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("volume", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Two levels: a top grid of 4x4x4 bricks, each empty or one of a pool; lookups resume from a cursor.",
+            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
+        )
     }
 }

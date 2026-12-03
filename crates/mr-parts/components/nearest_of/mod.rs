@@ -47,27 +47,28 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: of two ray queries' hits the nearer, the first's of equal ones.",
         inputs: vec![ray_query::port("first"), ray_query::port("second")],
         outputs: vec![ray_query::port("query").carries("first").carries("second")],
         knobs: vec![mr_core::KnobDecl {
             name: "join",
-            default: 0.0,
             doc: "of the two queries' hits at equal t: 0 the first's, 1 the second's",
             modes: &[mr_core::Mode { value: 0.0, name: "first" }, mr_core::Mode { value: 1.0, name: "second" }],
+            ..Default::default()
         }],
         functions: vec![FnDecl {
-            name: "query",
-            domain: Domain::Open,
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("query", Domain::Open)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node(k.get("join") == 1.0, k.output_holds(0, ray_query::ORIENTATION)))),
         code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", any: None, made: &[triangles::CROWDED] }], rank: None, keeps: vec![] },
+        cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", made: &[triangles::CROWDED], ..Default::default() }], ..Default::default() },
+        ..Component::new(
+            "Reference: of two ray queries' hits the nearer, the first's of equal ones.",
+            mr_core::node_maker(|k| Box::new(Node(k.get("join") == 1.0, k.output_holds(0, ray_query::ORIENTATION)))),
+        )
     }
 }

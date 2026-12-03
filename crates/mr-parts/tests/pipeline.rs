@@ -477,7 +477,7 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
         });
         lib
     };
-    let two = planted(Keeps { case, mode, apis: &[] });
+    let two = planted(Keeps { case, mode, ..Default::default() });
     let c = odd(&g, &two);
     let check = c.check().unwrap();
     println!("two: {}", check.said());
@@ -485,7 +485,7 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
     assert_eq!((named.as_str(), who.len(), check.cases.set.len()), (case, 2, plain.len() - 1));
     assert!(check.said().contains(&format!("{} by {}", one.mode, one.node)) && check.said().contains(&format!("{mode} by ")), "{}", check.said());
     assert!(!clean(check), "the default is not what the walk keeps: {}", check.said());
-    let unknown = planted(Keeps { case: "nobody's", mode: "either", apis: &[] });
+    let unknown = planted(Keeps { case: "nobody's", mode: "either", ..Default::default() });
     let c = odd(&g, &unknown);
     let check = c.check().unwrap();
     assert!(clean(check) && check.said().contains("nobody's = either: no reference node declares it"), "{}", check.said());

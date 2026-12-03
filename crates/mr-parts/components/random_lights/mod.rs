@@ -21,22 +21,19 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Random lights and sky, a new one each frame, for the checks of components.",
-        inputs: vec![],
         outputs: vec![lights::port("lights")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which lights", modes: &[] }],
+        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which lights", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "lights",
-            domain: Domain::Once,
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("lights", Domain::Once)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, frame: 0 })),
-        code: vec![],
         meta: &[("is", "generator")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Random lights and sky, a new one each frame, for the checks of components.",
+            mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, frame: 0 })),
+        )
     }
 }

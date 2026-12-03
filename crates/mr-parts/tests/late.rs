@@ -280,23 +280,15 @@ fn linked() -> mr_core::Library {
     fn part(inputs: Vec<Port>, outputs: Vec<Port>, domain: Domain, out: Out, calls: bool, new: fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode>) -> Component {
         let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         Component {
-            doc: "A planted node.",
             inputs,
             outputs,
-            knobs: vec![],
             functions: vec![FnDecl {
-                name: "f",
-                domain,
                 reads: if calls { vec![Read::Input { input: 0, how: Access::Calls }] } else { vec![] },
                 writes: vec![Write::Output { port: 0, how: out }],
-                pure: false,
                 apis: native,
+                ..FnDecl::new("f", domain)
             }],
-            new: mr_core::node_maker(new),
-            code: vec![],
-            meta: &[],
-            known: mr_core::known_maker(mr_core::known::none),
-            cases: Default::default(),
+            ..Component::new("A planted node.", mr_core::node_maker(new))
         }
     }
     fn open(name: &'static str) -> Port {
@@ -314,13 +306,11 @@ fn linked() -> mr_core::Library {
 /// A port of numbers, each a word: native only.
 fn numbers(name: &'static str) -> mr_core::Port {
     mr_core::Port::of::<Vec<u32>>(name).stored(mr_core::Stored {
-        words: 1,
-        types: &[],
-        shared: None,
-        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-        download: |w, _| Box::new(w.to_vec()),
-        measure: None,
-        fields: &[],
+        ..mr_core::Stored::new(
+            1,
+            |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+            |w, _| Box::new(w.to_vec()),
+        )
     })
 }
 
@@ -385,16 +375,10 @@ fn counted(ty: &str) -> mr_core::Library {
         let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         let reads = if inputs.is_empty() { vec![Read::State] } else { vec![Read::Input { input: 0, how }] };
         Component {
-            doc: "A planted node.",
             inputs,
             outputs: vec![output],
-            knobs: vec![],
-            functions: vec![FnDecl { name: "f", domain, reads, writes, pure: false, apis: native }],
-            new: mr_core::node_maker(new),
-            code: vec![],
-            meta: &[],
-            known: mr_core::known_maker(mr_core::known::none),
-            cases: Default::default(),
+            functions: vec![FnDecl { reads, writes, apis: native, ..FnDecl::new("f", domain) }],
+            ..Component::new("A planted node.", mr_core::node_maker(new))
         }
     }
     fn input(ty: &str) -> Port {

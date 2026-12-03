@@ -41,22 +41,20 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference: every side of a solid cell facing an empty one.",
         inputs: vec![world_changes::port("changes").asynchronous()],
         outputs: vec![faces::port("faces")],
-        knobs: vec![],
         functions: vec![FnDecl {
-            name: "faces",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("faces", Domain::Once)
         }],
-        new: mr_core::node_maker(|_| Box::new(Node::default())),
-        code: vec![],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference: every side of a solid cell facing an empty one.",
+            mr_core::node_maker(|_| Box::new(Node::default())),
+        )
     }
 }

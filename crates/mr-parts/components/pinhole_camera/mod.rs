@@ -76,32 +76,29 @@ static CODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("
 
 pub fn component() -> Component {
     Component {
-        doc: "A pinhole camera as the camera data gives it (pose, field of view, lens shift); y is up.",
         inputs: vec![camera_data::port("view")],
         outputs: vec![camera::port("camera")],
-        knobs: vec![],
         functions: vec![
             FnDecl {
-                name: "aim",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("aim", Domain::Once)
             },
             FnDecl {
-                name: "camera",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("camera", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(new),
         code: vec![("wgsl", CODE.as_str()), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "A pinhole camera as the camera data gives it (pose, field of view, lens shift); y is up.",
+            mr_core::node_maker(new),
+        )
     }
 }

@@ -81,32 +81,30 @@ fn new(_: &mr_core::Knobs) -> Box<dyn DynNode> {
 
 pub fn component() -> Component {
     Component {
-        doc: "Reference of cameras made of camera data: a pinhole at the eye looking at the target, its field of view and lens shift the camera data's.",
         inputs: vec![camera_data::port("view")],
         outputs: vec![camera::port("camera")],
-        knobs: vec![],
         functions: vec![
             FnDecl {
-                name: "aim",
-                domain: Domain::Once,
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("aim", Domain::Once)
             },
             FnDecl {
-                name: "camera",
-                domain: Domain::Open,
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
                 pure: true,
                 apis: vec!["scalar"],
+                ..FnDecl::new("camera", Domain::Open)
             },
         ],
-        new: mr_core::node_maker(new),
         code: vec![("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
-        cases: Default::default(),
+        ..Component::new(
+            "Reference of cameras made of camera data: a pinhole at the eye looking at the target, its field of view and lens shift the camera data's.",
+            mr_core::node_maker(new),
+        )
     }
 }

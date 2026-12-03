@@ -28,22 +28,19 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Fields of random colours in [0, 4), for the checks.",
         inputs: vec![camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which colours", modes: &[] }],
+        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which colours", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "colour",
-            domain: Domain::Grid(Extent { input: 0, shape: camera_data::pixels }),
-            reads: vec![],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("colour", Domain::Grid(Extent { input: 0, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32 })),
-        code: vec![],
         meta: &[("is", "generator")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Fields of random colours in [0, 4), for the checks.",
+            mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32 })),
+        )
     }
 }

@@ -59,7 +59,7 @@ fn download(w: &[u32], _: Option<Value>) -> Value {
 }
 
 fn words(name: &'static str) -> Port {
-    Port::of::<Words>(name).stored(Stored { words: 1, types: &[], shared: None, upload, download, measure: None, fields: &[] })
+    Port::of::<Words>(name).stored(Stored { ..Stored::new(1, upload, download) })
 }
 
 fn native(lib: &Library) -> &'static str {
@@ -73,27 +73,20 @@ fn first(io: &Io, i: usize) -> u32 {
 
 fn once(name: &'static str, reads: &[usize], writes: &[usize]) -> FnDecl {
     FnDecl {
-        name,
-        domain: Domain::Once,
         reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtAny }).collect(),
         writes: writes.iter().map(|&port| Write::Output { port, how: Out::One }).collect(),
         pure: true,
         apis: vec![native(&mr_parts::library())],
+        ..FnDecl::new(name, Domain::Once)
     }
 }
 
 fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static) -> Component {
     Component {
-        doc: "A planted part.",
         inputs,
         outputs,
-        knobs: vec![],
         functions,
-        new: mr_core::node_maker(new),
-        code: vec![],
-        meta: &[],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new("A planted part.", mr_core::node_maker(new))
     }
 }
 
@@ -539,7 +532,7 @@ impl DynNode for Gained {
 
 fn gained() -> Component {
     let mut c = shiny();
-    c.knobs = vec![mr_core::KnobDecl { name: "by", default: 0.0, doc: "", modes: &[] }];
+    c.knobs = vec![mr_core::KnobDecl { name: "by", ..Default::default() }];
     c.new = mr_core::node_maker(|k| Box::new(Gained(k.with(SHINE.name), k.get("by") as u32)));
     c
 }

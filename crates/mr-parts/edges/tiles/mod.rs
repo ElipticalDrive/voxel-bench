@@ -37,7 +37,7 @@ const FIELDS: &[Field] = &[
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Tile", decls: WGSL }];
     let port = Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len, collect}"));
-    port.stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
+    port.stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
 }
 
 /// The tile at index `i`.

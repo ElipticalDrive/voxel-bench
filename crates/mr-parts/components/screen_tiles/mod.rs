@@ -43,22 +43,21 @@ fn answers() -> Vec<Known> {
 
 pub fn component() -> Component {
     Component {
-        doc: "The output's frame as square tiles, row by row.",
         inputs: vec![camera_data::port("view")],
         outputs: vec![tiles::port("tiles")],
-        knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", modes: &[] }],
+        knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "tiles",
-            domain: Domain::Once,
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("tiles", Domain::Once)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { size: (k.get("size") as u32).max(1) })),
-        code: vec![],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(answers),
-        cases: Default::default(),
+        ..Component::new(
+            "The output's frame as square tiles, row by row.",
+            mr_core::node_maker(|k| Box::new(Node { size: (k.get("size") as u32).max(1) })),
+        )
     }
 }

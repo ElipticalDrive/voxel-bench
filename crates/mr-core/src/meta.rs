@@ -5,7 +5,7 @@
 use std::any::TypeId;
 use std::sync::Arc;
 
-use crate::{Component, EdgeOf, Library, Meaning, NodeType, Takes};
+use crate::{Component, EdgeOf, Library, Meaning, MetaField, NodeType, Takes};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -120,11 +120,21 @@ pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)>
 }
 
 /// The meaning `meta` carries under `t`'s form, or why it does not fit the form: every field of
-/// the form stated once with a value it allows, no other field, at most one value carrying a
-/// meaning.
+/// the form stated once with a value it allows, or not stated where the field has a default
+/// (which it is then given), no other field, at most one value carrying a meaning.
 pub fn fit(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Result<Option<Meaning>, String> {
+    let unallowed = |f: &MetaField| f.default.filter(|d| !f.values.iter().any(|v| v.name == *d));
+    if let Some((f, d)) = t.form.iter().find_map(|f| unallowed(f).map(|d| (f, d))) {
+        let allowed: Vec<&str> = f.values.iter().map(|v| v.name).collect();
+        let field = f.name;
+        let allowed = list(&allowed);
+        return Err(format!("its type's field `{field}` defaults to `{d}`, a value it does not allow (it allows: {allowed})"));
+    }
     let mut meaning = None;
-    for (field, value) in meta {
+    let unstated = t.form.iter().filter(|f| !meta.iter().any(|(g, _)| *g == f.name));
+    let given = unstated.filter_map(|f| Some((f.name, f.default?)));
+    let meta: Vec<(&str, &str)> = meta.iter().copied().chain(given).collect();
+    for (field, value) in &meta {
         let Some(f) = t.form.iter().find(|f| f.name == *field) else {
             let known: Vec<&str> = t.form.iter().map(|f| f.name).collect();
             return Err(format!("its type has no field `{field}` (its fields: {})", list(&known)));

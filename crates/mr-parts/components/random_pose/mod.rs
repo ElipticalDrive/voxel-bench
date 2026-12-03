@@ -46,10 +46,8 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, modes: &[] };
+    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        doc: "Camera data of random poses around the origin and random lenses, a new one each frame.",
-        inputs: vec![],
         outputs: vec![camera_data::port("view").within(camera_data::ODD, &[("w", 33.0), ("h", 33.0)])],
         knobs: vec![
             knob("seed", 1.0, "which poses and lenses"),
@@ -58,17 +56,16 @@ pub fn component() -> Component {
             knob("h", 32.0, "the output's height"),
         ],
         functions: vec![FnDecl {
-            name: "view",
-            domain: Domain::Once,
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("view", Domain::Once)
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, size: [k.get("w") as u32, k.get("h") as u32], frame: 0 })),
-        code: vec![],
         meta: &[("is", "generator")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Camera data of random poses around the origin and random lenses, a new one each frame.",
+            mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, distance: k.get("distance") as f32, size: [k.get("w") as u32, k.get("h") as u32], frame: 0 })),
+        )
     }
 }

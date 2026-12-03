@@ -2,7 +2,8 @@
 use super::*;
 
 /// A component as it declares itself: everything the system knows of it. Its name is its
-/// directory's, given by the library.
+/// directory's, given by the library. A declaration starts from [`Component::new`] and states
+/// only what differs from it.
 #[derive(Clone)]
 pub struct Component {
     /// What the component is and does.
@@ -74,6 +75,18 @@ pub struct Case {
     pub made: &'static [Region],
 }
 
+impl Case {
+    /// A case stating nothing: no knob, no free mode, no regions (a declaration states what
+    /// differs: `..Case::NONE`, or `..Default::default()` outside a constant).
+    pub const NONE: Case = Case { knob: "", any: None, made: &[] };
+}
+
+impl Default for Case {
+    fn default() -> Case {
+        Case::NONE
+    }
+}
+
 /// The mode a technique keeps of a case: the reference's knob `case` set to its mode `mode`
 /// when the technique runs on one of `apis` (empty: every API).
 #[derive(Clone, Copy, Debug)]
@@ -86,7 +99,36 @@ pub struct Keeps {
     pub apis: &'static [&'static str],
 }
 
+impl Keeps {
+    /// A kept mode stating nothing: no case or mode, every API (a declaration states what differs:
+    /// `..Keeps::NONE`, or `..Default::default()` outside a constant).
+    pub const NONE: Keeps = Keeps { case: "", mode: "", apis: &[] };
+}
+
+impl Default for Keeps {
+    fn default() -> Keeps {
+        Keeps::NONE
+    }
+}
+
 impl Component {
+    /// A component described by `doc`, its nodes made by `new`, stating nothing else: no
+    /// ports, knobs, functions, code or metadata, no known answers ([`crate::known::none`]),
+    /// no cases. A declaration states what differs from it (`..Component::new(doc, new)`).
+    pub fn new(doc: &'static str, new: MakeNode) -> Component {
+        Component {
+            doc,
+            inputs: vec![],
+            outputs: vec![],
+            knobs: vec![],
+            functions: vec![],
+            new,
+            code: vec![],
+            meta: &[],
+            known: crate::known_maker(crate::known::none),
+            cases: Cases::default(),
+        }
+    }
     /// The code the component gives for API `api`, if any.
     pub fn code(&self, api: &str) -> Option<&'static str> {
         self.code.iter().find(|(a, _)| *a == api).map(|(_, c)| *c)

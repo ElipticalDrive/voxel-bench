@@ -89,7 +89,7 @@ pub fn columns(words: &[u32]) -> [u32; 2] {
 /// the target, `w h` the output's size, `fov` the vertical field of view in degrees, `shift`
 /// the lens shift); in WGSL a `View` with those fields.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<View>(name).stored(Stored { words: WORDS, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
+    Port::of::<View>(name).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(WORDS, upload, download) })
 }
 
 /// Outputs of an odd width and height: they have a middle column and a middle row of pixels.

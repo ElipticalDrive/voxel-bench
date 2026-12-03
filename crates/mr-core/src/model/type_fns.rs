@@ -23,6 +23,18 @@ pub struct TypeFn {
     pub adapter: &'static [(&'static str, &'static str)],
 }
 
+impl TypeFn {
+    /// An optional function stating nothing: no name, no default, no adapter (a declaration
+    /// states what differs: `..TypeFn::NONE`, or `..Default::default()` outside a constant).
+    pub const NONE: TypeFn = TypeFn { name: "", default: &[], adapter: &[] };
+}
+
+impl Default for TypeFn {
+    fn default() -> TypeFn {
+        TypeFn::NONE
+    }
+}
+
 /// How a reader uses an optional function of its input's type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {

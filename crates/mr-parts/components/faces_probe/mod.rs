@@ -79,22 +79,20 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        doc: "Samples a face set by rays from outside it: the nearest face each meets, and its copies.",
         inputs: vec![faces::port("faces"), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("samples")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays", modes: &[] }],
+        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays", ..Default::default() }],
         functions: vec![FnDecl {
-            name: "samples",
-            domain: Domain::Grid(Extent { input: 1, shape: camera_data::pixels }),
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
+            ..FnDecl::new("samples", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        new: mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32 })),
-        code: vec![],
         meta: &[("is", "probe")],
-        known: mr_core::known_maker(mr_core::known::none),
-        cases: Default::default(),
+        ..Component::new(
+            "Samples a face set by rays from outside it: the nearest face each meets, and its copies.",
+            mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32 })),
+        )
     }
 }
