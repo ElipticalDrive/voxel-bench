@@ -569,6 +569,7 @@ fn images(lib: &Library, g: &Graph) -> (mr_core::Program, Vec<Image>) {
 /// passes it to `material_at` and `empty_at` where given and holds none elsewhere.
 #[test]
 fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor() {
+    let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
     let (_, reference) = images(&lib, &graph("spine-reference.graph"));
