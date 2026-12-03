@@ -151,7 +151,10 @@ pub(super) fn unfit<'a>(
         let binds_now = bound.collect();
         let (extent, extents, rows) = ([0; 2], vec![], [0; 2]);
         let mut group = Group { binds: binds_now, extent, extents, rows, probe: true, unfit: vec![] };
-        engines[e].backend.call_built(b, &mut group);
+        // What a back end does beyond its built code (a wrapped one) is no answer: a panic
+        // there leaves the build as it is, its failures named when it runs.
+        let probe = std::panic::AssertUnwindSafe(|| engines[e].backend.call_built(b, &mut group));
+        let _ = std::panic::catch_unwind(probe);
         unfit.extend(group.unfit.iter().filter_map(|&k| match binds[k] {
             Bind::State(m, _) => Some(m),
             _ => None,

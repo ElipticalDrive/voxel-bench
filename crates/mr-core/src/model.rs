@@ -1334,6 +1334,8 @@ impl<'a> Group<'a> {
     pub fn put<T: Any + Send + Sync>(&mut self, k: usize, value: T) {
         match &mut self.binds[k] {
             Bound::Output(v) => *v = Some(Box::new(value)),
+            // While probing nothing is bound but nodes, and nothing written is kept.
+            _ if self.probe => {}
             _ => panic!("binding {k} is not an output"),
         }
     }

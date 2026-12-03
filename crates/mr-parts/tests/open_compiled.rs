@@ -69,24 +69,30 @@ fn named(code: &str) -> Vec<Vec<&str>> {
 #[test]
 fn every_native_component_with_open_functions_states_its_element_functions() {
     let lib = mr_parts::library();
+    // The native APIs that build code together, each component's code for them naming its
+    // element functions (`MODULE::{a, b}`).
+    let builds = |a: &&(&str, mr_core::ApiDecl)| a.1.facts.native && a.1.facts.fuses;
+    let native: Vec<&str> = lib.apis.iter().filter(builds).map(|(n, _)| *n).collect();
+    assert!(!native.is_empty(), "a native API builds code together");
     let mut lacking = vec![];
     let mut checked = 0;
     for (name, make) in &lib.components {
         let c = make();
         for f in &c.functions {
             let calls = f.reads.iter().any(|r| matches!(r, Read::Input { how: Access::Calls, .. }));
-            if !(f.domain == Domain::Open || calls) || !f.apis.contains(&"scalar") {
-                continue;
-            }
-            checked += 1;
-            let choices = c.code.iter().find(|(a, _)| *a == "scalar").map(|(_, code)| named(code));
-            let names = |ch: Vec<Vec<&str>>| !ch.is_empty() && ch.iter().all(|n| n.contains(&f.name));
-            let states = choices.is_some_and(names);
-            if !states {
-                lacking.push(format!("{name}.{}", f.name));
+            let open = f.domain == Domain::Open || calls;
+            for api in native.iter().filter(|a| open && f.apis.contains(a)) {
+                checked += 1;
+                let choices = c.code.iter().find(|(a, _)| a == api).map(|(_, code)| named(code));
+                let names = |ch: Vec<Vec<&str>>| {
+                    !ch.is_empty() && ch.iter().all(|n| n.contains(&f.name))
+                };
+                if !choices.is_some_and(names) {
+                    lacking.push(format!("{name}.{} ({api})", f.name));
+                }
             }
         }
     }
     assert!(checked > 0, "no native component offers or calls open functions");
-    assert!(lacking.is_empty(), "offering or calling open functions, no scalar element function: {lacking:?}");
+    assert!(lacking.is_empty(), "with open functions, no element function: {lacking:?}");
 }
