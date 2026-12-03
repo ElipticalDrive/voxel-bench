@@ -12,6 +12,8 @@
 //! marked `fuse`: compiled fused and built by the scalar API, every output they write equal to
 //! the graph's with the edges marked `apart`, a planted mismatch caught, a swap check passing.
 //! The grid reader and its writer also in wgsl on the GPU: fused, equal to apart and the CPU.
+//! A reader refusing a value it reads (`mr_core::refuse`) fails the frame alike fused into the
+//! build and apart: naming it, `refused: REASON`, the program staying failed.
 //!
 //! Drawn functions (the raster form, on the hardware rasteriser), over stored items and over
 //! items counted on the device: a unique scatter beside state and items emitted beyond the
@@ -353,6 +355,12 @@ fn split_with(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
     )
 }
 
+/// Refuses one of the values `v` it reads at its own index (`planted::Picky`).
+fn picky() -> Component {
+    let f = decl("picky", Domain::Grid(frame_of(1)), vec![at(0, Access::AtOwn)], vec![out(0, Out::One)]);
+    native(vec![frame("v"), list("size")], vec![frame("out")], vec![f], |_| Box::new(planted::Picky), planted::PICKY)
+}
+
 fn split() -> Component {
     split_with(|_| Box::new(planted::Split { skew: 0 }))
 }
@@ -615,6 +623,7 @@ fn library() -> mr_core::Library {
         ("ramp", ramp),
         ("ramp_grid", ramp_grid),
         ("split", split),
+        ("picky", picky),
         ("skewed", skewed),
         ("tally", tally),
         ("spread", spread),
@@ -784,6 +793,40 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
             }
         }
     }
+}
+
+/// A pure writer's reader refusing a value it reads, the edge marked `fuse` (its function
+/// built by the scalar API, no swap check running its own object beside) and `apart`: the frame
+/// fails alike, naming the reader's calls and the reason as `refused: REASON`, and so does
+/// every later frame.
+#[test]
+fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
+    use std::sync::atomic::Ordering;
+    let lib = library();
+    let text = |mark: &str| {
+        let text = format!(
+            "node s = seed\nnode r = ramp\nnode k = picky\nedge r.v -> k.v {mark}\n\
+             edge s.size -> r.size\nedge s.size -> k.size\noutput o = k.out\n"
+        );
+        Graph::parse(&text).unwrap()
+    };
+    let mut seen = vec![];
+    for mark in ["fuse", "apart"] {
+        let options = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
+        let mut p = Program::compile_with(&text(mark), &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
+        let built: Vec<&str> = p.builds().iter().map(|b| b.function.as_str()).collect();
+        assert_eq!(built, if mark == "fuse" { vec!["k.picky"] } else { vec![] }, "{mark}");
+        let calls = planted::PICKY_CALLS.load(Ordering::SeqCst);
+        let failure = p.frame_stored().map(|_| ()).expect_err("the refused value gave a frame");
+        // Fused, the node's own object never ran: the refusal came from the build.
+        let ran = planted::PICKY_CALLS.load(Ordering::SeqCst) > calls;
+        assert_eq!(ran, mark == "apart", "{mark}: the node's own object ran: {ran}");
+        assert_eq!(failure.reason, format!("refused: {} is not taken", planted::PICKY_REFUSES), "{mark}");
+        let again = p.frame_stored().map(|_| ()).expect_err("a later frame of a failed program");
+        assert_eq!(again, failure, "{mark}: a later frame");
+        seen.push(failure);
+    }
+    assert_eq!(seen[0], seen[1], "fused and apart");
 }
 
 /// The grid reader `spread` (or another of its shape) fed by the pure grid writer, the edge

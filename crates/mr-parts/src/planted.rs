@@ -267,6 +267,48 @@ impl DynNode for Lift {
     }
 }
 
+/// Over the frame, `v` read at its own index: `out` = v + 1, refusing (`mr_core::refuse`) a `v`
+/// equal to [`PICKY_REFUSES`], in its element function as in its own object, with the same reason.
+/// [`PICKY_CALLS`] counts the calls of its own object.
+pub struct Picky;
+
+pub const PICKY: &str = concat!(module_path!(), "::{picky}");
+
+/// The value `picky` refuses.
+pub const PICKY_REFUSES: u32 = 3;
+
+/// The calls of `Picky`'s own object (not of its element function).
+pub static PICKY_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The reason `picky` refuses `v` with.
+fn picky_refuses(v: u32) -> String {
+    format!("{v} is not taken")
+}
+
+#[inline]
+pub fn picky(_: &Picky, _: [u32; 2], _: [u32; 2], v: &u32) -> u32 {
+    if *v == PICKY_REFUSES {
+        mr_core::refuse(picky_refuses(*v));
+    }
+    v + 1
+}
+
+impl DynNode for Picky {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        PICKY_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (w, rows) = (io.extent[0] as usize, io.rows);
+        let v: &Vec<u32> = io.input(0);
+        let mut out = Vec::new();
+        for &v in &v[rows[0] as usize * w..(rows[1] as usize * w).min(v.len())] {
+            if v == PICKY_REFUSES {
+                mr_core::refuse(picky_refuses(v));
+            }
+            out.push(v + 1);
+        }
+        io.put(0, out);
+    }
+}
+
 /// Where `spot` puts a nonzero `v`: index v % 8 at distance (37 v mod 61) + v / 1024 (no two
 /// values equally near).
 pub fn spot_of(v: u32) -> (u32, f32) {
