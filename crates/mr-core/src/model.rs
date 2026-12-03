@@ -1319,7 +1319,6 @@ impl<'a> Group<'a> {
 pub type MakeComponent = fn() -> Component;
 
 /// The parts the system may use: components, node types and APIs by name.
-#[derive(Clone)]
 pub struct Library {
     /// The components by name; each makes its declaration.
     pub components: Vec<(&'static str, MakeComponent)>,
@@ -1327,15 +1326,46 @@ pub struct Library {
     pub types: Vec<(&'static str, MakeNodeType)>,
     /// The APIs by name, as their parts declare them.
     pub apis: Vec<(&'static str, crate::ApiDecl)>,
+    /// Every declaration made once, kept while the lists above are what they were made from
+    /// ([`Library::made`]).
+    pub(crate) made: std::sync::Mutex<Option<std::sync::Arc<crate::meta::Made>>>,
+}
+
+/// A copy makes its declarations anew when asked: what a component's function gives may have
+/// changed since (a test planting one).
+impl Clone for Library {
+    fn clone(&self) -> Library {
+        Library::new(self.components.clone(), self.types.clone(), self.apis.clone())
+    }
+}
+
+thread_local! {
+    static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Makes a component's declaration, counted ([`components_made`]).
+pub(crate) fn make(f: MakeComponent) -> Component {
+    MADE.with(|m| m.set(m.get() + 1));
+    f()
+}
+
+/// How many component declarations the core has made on this thread so far.
+pub fn components_made() -> usize {
+    MADE.with(|m| m.get())
 }
 
 impl Library {
+    /// The library of these parts.
+    pub fn new(components: Vec<(&'static str, MakeComponent)>, types: Vec<(&'static str, MakeNodeType)>, apis: Vec<(&'static str, crate::ApiDecl)>) -> Library {
+        Library { components, types, apis, made: Default::default() }
+    }
+
     /// The declaration of component `name`, if the library has it.
     pub fn component(&self, name: &str) -> Option<Component> {
         self.components
             .iter()
             .find(|(n, _)| *n == name)
-            .map(|(_, f)| f())
+            .map(|(_, f)| make(*f))
     }
 
     /// Whether `decl` has code in API `api` for every function it runs itself.

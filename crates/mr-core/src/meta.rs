@@ -3,6 +3,7 @@
 //! and the meaning to the checks its values carry ([`Meaning`]). Nothing here knows a value or
 //! a field by name: a type's form says what each value means.
 use std::any::TypeId;
+use std::sync::Arc;
 
 use crate::{Component, EdgeOf, Library, Meaning, NodeType, Takes};
 
@@ -18,10 +19,91 @@ fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
     sorted(inputs.iter().map(|e| e.ty)) == sorted(c.inputs.iter().map(|p| p.ty)) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.ty))
 }
 
+/// The library's declarations, each made once ([`Library::made`]).
+pub struct Made {
+    /// What they were made from: each component's and node type's name and function.
+    key: Key,
+    /// The node types by name.
+    pub types: Vec<(&'static str, NodeType)>,
+    /// The components in the library's order.
+    pub parts: Vec<Part>,
+}
+
+type Key = (Vec<(&'static str, usize)>, Vec<(&'static str, usize)>);
+
+/// A component of the library: its name, declaration, node type (an index into
+/// [`Made::types`]) and meaning ([`meaning`]).
+pub struct Part {
+    /// Its name in the library.
+    pub name: &'static str,
+    /// Its declaration.
+    pub component: Component,
+    /// Its node type: an index into [`Made::types`].
+    pub ty: Option<usize>,
+    /// What it is to the checks.
+    pub meaning: Option<Meaning>,
+}
+
+impl Made {
+    /// The index into [`Made::types`] of `c`'s node type.
+    pub(crate) fn type_at(&self, c: &Component) -> Option<usize> {
+        self.types.iter().position(|(_, t)| fits(&t.inputs, &t.outputs, c))
+    }
+
+    /// The name of `p`'s node type.
+    pub fn type_name(&self, p: &Part) -> Option<&'static str> {
+        p.ty.map(|t| self.types[t].0)
+    }
+
+    /// The components of node type `ty`, in the library's order.
+    pub fn of_type<'a>(&'a self, ty: &'a str) -> impl Iterator<Item = &'a Part> + 'a {
+        self.parts.iter().filter(move |p| self.type_name(p) == Some(ty))
+    }
+
+    /// The component `name`.
+    pub fn part(&self, name: &str) -> Option<&Part> {
+        self.parts.iter().find(|p| p.name == name)
+    }
+}
+
+fn key(lib: &Library) -> Key {
+    let components = lib.components.iter().map(|(n, f)| (*n, *f as usize)).collect();
+    (components, lib.types.iter().map(|(n, f)| (*n, *f as usize)).collect())
+}
+
+impl Library {
+    /// Every component and node type of the library made once, with each component's type and
+    /// meaning: kept while the library lists the same names and functions, made anew when they
+    /// change. A component's function gives the same declaration each time while it is listed
+    /// under the same name.
+    pub fn made(&self) -> Arc<Made> {
+        let key = key(self);
+        if let Some(m) = self.made.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|m| m.key == key) {
+            return m.clone();
+        }
+        let types: Vec<(&'static str, NodeType)> = self.types.iter().map(|(n, f)| (*n, f())).collect();
+        let mut made = Made { key, types, parts: vec![] };
+        made.parts = self
+            .components
+            .iter()
+            .map(|(name, f)| {
+                let component = crate::model::make(*f);
+                let ty = made.type_at(&component);
+                let meaning = ty.and_then(|t| fit(&made.types[t].1, component.meta).ok().flatten());
+                Part { name, component, ty, meaning }
+            })
+            .collect();
+        let made = Arc::new(made);
+        *self.made.lock().unwrap_or_else(|e| e.into_inner()) = Some(made.clone());
+        made
+    }
+}
+
 /// The node type of `c`, found from its ports: the declared type of the library taking and
 /// giving what it does.
 pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)> {
-    lib.types.iter().map(|(n, f)| (*n, f())).find(|(_, t)| fits(&t.inputs, &t.outputs, c))
+    let made = lib.made();
+    made.type_at(c).map(|t| made.types[t].clone())
 }
 
 /// The meaning `meta` carries under `t`'s form, or why it does not fit the form: every field of
@@ -61,34 +143,25 @@ fn list(names: &[&str]) -> String {
 /// What `c` is to the checks: the meaning its metadata carries under its type's form. None where
 /// it carries none, or where it is refused ([`refused`]).
 pub fn meaning(lib: &Library, c: &Component) -> Option<Meaning> {
-    let (_, t) = type_of(lib, c)?;
-    fit(&t, c.meta).ok().flatten()
+    let made = lib.made();
+    fit(&made.types[made.type_at(c)?].1, c.meta).ok().flatten()
 }
 
 /// Every component of the library with its name and meaning ([`meaning`]).
 pub fn meanings(lib: &Library) -> Vec<(&'static str, Component, Option<Meaning>)> {
-    let types: Vec<(&'static str, NodeType)> = lib.types.iter().map(|(n, f)| (*n, f())).collect();
-    lib.components
-        .iter()
-        .map(|(n, f)| {
-            let c = f();
-            let m = types.iter().find(|(_, t)| fits(&t.inputs, &t.outputs, &c)).and_then(|(_, t)| fit(t, c.meta).ok().flatten());
-            (*n, c, m)
-        })
-        .collect()
+    lib.made().parts.iter().map(|p| (p.name, p.component.clone(), p.meaning)).collect()
 }
 
 /// What checks the contract of a source's type `t` (named `name`): the references of the node
 /// types it declares ([`NodeType::checked_by`]), in the library's order, and what is wrong with
 /// each declaration that gives none.
-pub(crate) fn checks(lib: &Library, name: &str, t: &NodeType) -> (Vec<&'static str>, Vec<String>) {
+pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<&'static str>, Vec<String>) {
     if t.checked_by.is_empty() {
         return (vec![], vec![]);
     }
     let mut wrong = vec![];
     let mut of = vec![];
-    let parts = meanings(lib);
-    let references: Vec<_> = parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Reference)).collect();
+    let references: Vec<_> = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference)).map(|p| (p.name, &p.component, ())).collect();
     for d in &t.checked_by {
         let said = format!("node type `{name}` declares it is checked by nodes taking {} and giving {}", types(&d.inputs), types(&d.outputs));
         if !t.inputs.is_empty() {
@@ -111,7 +184,8 @@ pub(crate) fn checks(lib: &Library, name: &str, t: &NodeType) -> (Vec<&'static s
 /// same edge types (a type is declared in one place), a declared check of a source's type that
 /// is none ([`checks`]).
 pub fn refused(lib: &Library) -> Vec<String> {
-    let types: Vec<(&'static str, NodeType)> = lib.types.iter().map(|(n, f)| (*n, f())).collect();
+    let made = lib.made();
+    let types = &made.types;
     let mut out = vec![];
     for (i, (a, t)) in types.iter().enumerate() {
         for (b, u) in &types[i + 1..] {
@@ -121,8 +195,8 @@ pub fn refused(lib: &Library) -> Vec<String> {
             }
         }
     }
-    out.extend(types.iter().flat_map(|(n, t)| checks(lib, n, t).1));
-    out.extend(lib.components.iter().filter_map(|(name, f)| misfit(lib, name, &f())));
+    out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
+    out.extend(made.parts.iter().filter_map(|p| misfit(&made, p.name, &p.component)));
     out
 }
 
@@ -130,9 +204,10 @@ pub fn refused(lib: &Library) -> Vec<String> {
 /// type, its metadata does not fit its type's form, it reads a part only with a feature none of
 /// its ports exists only with, or its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
-    misfit(lib, name, c).or_else(|| {
-        let (t, ty) = type_of(lib, c)?;
-        let why = checks(lib, t, &ty).1.into_iter().next()?;
+    let made = lib.made();
+    misfit(&made, name, c).or_else(|| {
+        let (t, ty) = &made.types[made.type_at(c)?];
+        let why = checks(&made, t, ty).1.into_iter().next()?;
         Some(format!("component `{name}`: {why}"))
     })
 }
@@ -140,14 +215,14 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 /// Why component `name` (`c`) does not fit the library's node types, or a region it states names
 /// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), or
 /// it reads a part only with a feature none of its ports exists only with, if so.
-fn misfit(lib: &Library, name: &str, c: &Component) -> Option<String> {
-    match type_of(lib, c) {
+fn misfit(made: &Made, name: &str, c: &Component) -> Option<String> {
+    match made.type_at(c).map(|t| &made.types[t]) {
         None => Some(format!(
             "component `{name}` takes {} and gives {}: no node type of the library declares nodes taking and giving that",
             names(c.inputs.iter().map(|p| p.ty_name)),
             names(c.outputs.iter().map(|p| p.ty_name))
         )),
-        Some((t, ty)) => fit(&ty, c.meta).err().map(|why| format!("component `{name}`: its metadata does not fit the form of its node type `{t}`: {why}")).or_else(|| {
+        Some((t, ty)) => fit(ty, c.meta).err().map(|why| format!("component `{name}`: its metadata does not fit the form of its node type `{t}`: {why}")).or_else(|| {
             let stated = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.within.iter().map(|w| w.region));
             stated.chain(c.cases.decides.iter().flat_map(|d| d.made.iter().copied())).find_map(|r| match r.takes {
                 Takes::Knob(k) if !c.knobs.iter().any(|d| d.name == k) => {

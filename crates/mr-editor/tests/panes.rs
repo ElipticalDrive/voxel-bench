@@ -172,7 +172,8 @@ fn the_library_lists_everything_once() {
     let mine = scores.of("a").unwrap();
     assert_eq!((mine.len(), mine[0].0, mine[0].1.len()), (1, "a vs b (x)", 1));
     assert!(Scores::parse("broken").of("a").is_err());
-    let recorded = Scores::parse(&fs::read_to_string(format!("{ROOT}/records/node-scores.txt")).unwrap());
+    let files = fs::read_dir(format!("{ROOT}/{}", mr_core::guard::NODE_SCORES)).unwrap();
+    let recorded = Scores::parse(&files.map(|f| fs::read_to_string(f.unwrap().path()).unwrap()).collect::<String>());
     assert!(declared.iter().any(|c| !recorded.of(c).unwrap().is_empty()));
 }
 

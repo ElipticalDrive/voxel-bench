@@ -1,0 +1,6 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+query_join vs nearest_of (scalar on cpu; case join first; fed by brute_walk, cell_map, random_changes, brute_walk, cell_map, random_changes)	query.hits	12288/12288
+query_join vs nearest_of (scalar on cpu; first crowded; second crowded; case join first; fed by triangle_walk, random_triangles, triangle_walk, random_triangles)	query.hits	12288/12288
+query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	7316/12288	orientation=4089 largest 3 by 0,3534,555	t=2406 largest 57 by 0,1627,641,89,32,13,4
+query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; first crowded; second crowded; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	12087/12288	t=201 largest 2 by 0,162,39

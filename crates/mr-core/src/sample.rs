@@ -132,7 +132,7 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
 pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     let nodes = nodes.max(2);
     let parts = components(lib);
-    let meanings: Vec<Option<Meaning>> = crate::meta::meanings(lib).into_iter().map(|(_, _, m)| m).collect();
+    let meanings: Vec<Option<Meaning>> = lib.made().parts.iter().map(|p| p.meaning).collect();
     let mut rng = Rng(seed);
     // Module doc.
     let joined = seed.is_multiple_of(2);

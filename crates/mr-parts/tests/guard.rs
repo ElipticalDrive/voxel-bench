@@ -152,3 +152,43 @@ fn a_record_reads_back() {
     assert_eq!(Records::parse(&r.text()).unwrap(), r);
     assert!(Records::parse("k\thits\tx/4\n").is_err());
 }
+
+/// The record is a file per component: the repository's reads back file by file as written,
+/// and one written into a directory holds each component's keys in its own file, rewrites
+/// only what changed and removes the file of a component left with no key.
+#[test]
+fn a_record_is_a_file_per_component() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
+    let all = Records::load(&dir).unwrap();
+    let mut files = 0;
+    for f in std::fs::read_dir(&dir).unwrap() {
+        let f = f.unwrap().path();
+        let component = f.file_stem().unwrap().to_str().unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), all.of(component).text(), "{}", f.display());
+        files += 1;
+    }
+    assert!(files > 1 && all.0.len() >= files);
+    let text = "a vs b (x)\thits\t3/4\na vs c (x)\thits\t4/4\nb vs c (y)\thits\t1/4\n";
+    let r = Records::parse(text).unwrap();
+    let out = std::env::temp_dir().join(format!("mr-records-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    r.write(&out).unwrap();
+    let names = |d: &std::path::Path| {
+        let mut n: Vec<String> = std::fs::read_dir(d).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(&out), ["a.txt", "b.txt"]);
+    assert_eq!(Records::load(&out).unwrap(), r);
+    assert_eq!(Records::load(&out.join("a.txt")).unwrap(), r.of("a"));
+    let (a, b) = (out.join("a.txt"), out.join("b.txt"));
+    let a_was = std::fs::metadata(&a).unwrap().modified().unwrap();
+    std::fs::write(&b, "# stale\n").unwrap();
+    let only_a = r.of("a");
+    only_a.write(&out).unwrap();
+    assert_eq!(names(&out), ["a.txt"], "b has no key left");
+    assert_eq!(std::fs::metadata(&a).unwrap().modified().unwrap(), a_was, "a unchanged, not rewritten");
+    std::fs::write(&b, "a vs b (z)\thits\t1/4\n").unwrap();
+    assert!(Records::load(&out).unwrap_err().contains("key of another component"));
+    std::fs::remove_dir_all(&out).unwrap();
+}

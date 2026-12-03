@@ -1,0 +1,6 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+height_march vs height_walk (scalar on cpu; case contact step; case crossing xyz; fed by surface_map, random_changes)	query.hits	12288/12288
+height_march vs height_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; fed by surface_map, random_changes)	query.hits	12288/12288
+height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; fed by top_surface, random_changes)	query.hits	10182/12288	t=2106 largest 2 by 0,2099,7
+height_march vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; fed by top_surface, random_changes)	query.hits	10678/12288	t=1610 largest 2 by 0,1598,12

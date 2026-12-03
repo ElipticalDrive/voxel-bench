@@ -7,10 +7,12 @@
 //! another way, which measures something else); a knob trading quality is therefore another
 //! key, and a trade never a failure.
 //!
-//! The record is plain text, one line per key and output, tab-separated:
+//! The record is a directory of plain text files, one per component (`COMPONENT.txt`, its
+//! keys alone, so checks of different components are recorded apart), one line per key and
+//! output, tab-separated:
 //! `KEY  OUTPUT  EQUAL/TOTAL  [KIND=COUNT[ largest STEPS by N0,N1,...]]...` (`by`: how many
 //! differ by 0 steps, 1, 2-3, 4-7, ...), `#` starting a comment. It is written only when asked
-//! ([`Records::take`], then [`Records::text`]); judging never writes.
+//! ([`Records::take`], then [`Records::write`]); judging never writes.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
 //! reaching further; or more elements at least so far off, for any distance of one step or
@@ -23,8 +25,9 @@ use std::collections::BTreeMap;
 
 use crate::check::{Ideal, Score};
 
-/// Where the record of node scores lives, from the repository's root.
-pub const NODE_SCORES: &str = "records/node-scores.txt";
+/// Where the record of node scores lives, from the repository's root: a directory holding a
+/// file per component.
+pub const NODE_SCORES: &str = "records/node-scores";
 
 /// One output's score as recorded: equal elements of all, and each kind of difference with
 /// how many elements differ so and, for a kind in steps, the largest.
@@ -114,6 +117,11 @@ impl std::fmt::Display for Judged {
             Verdict::Unchecked(why) => write!(f, "{}: not checked: {why}", self.key),
         }
     }
+}
+
+/// The component a key is of: its first words, before ` vs ` ([`key`]).
+pub fn component_of(key: &str) -> &str {
+    key.split_once(" vs ").map_or(key, |(c, _)| c)
 }
 
 /// The key of a score: what was checked, where and how (see the module).
@@ -254,13 +262,66 @@ impl Records {
         Ok(records)
     }
 
-    /// Reads the record at `path`; none there is an empty record.
+    /// Reads the record at `path`: a file, or a directory whose `.txt` files are merged (each
+    /// holding one component's keys); none there is an empty record.
     pub fn load(path: &std::path::Path) -> Result<Records, String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Records::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Records::default()),
-            Err(e) => Err(format!("{}: {e}", path.display())),
+        let at = |e: std::io::Error| format!("{}: {e}", path.display());
+        if !path.is_dir() {
+            return match std::fs::read_to_string(path) {
+                Ok(text) => Records::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Records::default()),
+                Err(e) => Err(at(e)),
+            };
         }
+        let mut records = Records::default();
+        for file in Records::files(path)? {
+            let text = std::fs::read_to_string(&file).map_err(at)?;
+            let own = Records::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            for (key, outputs) in own.0 {
+                if component_of(&key) != stem {
+                    return Err(format!("{}: key of another component: {key}", file.display()));
+                }
+                records.0.insert(key, outputs);
+            }
+        }
+        Ok(records)
+    }
+
+    /// The `.txt` files of directory `dir`, sorted.
+    fn files(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
+        let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut files: Vec<_> = entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
+        files.sort();
+        Ok(files)
+    }
+
+    /// The keys of `component` alone.
+    pub fn of(&self, component: &str) -> Records {
+        Records(self.0.iter().filter(|(k, _)| component_of(k) == component).map(|(k, v)| (k.clone(), v.clone())).collect())
+    }
+
+    /// Writes the record into directory `dir`, a file per component ([`Records::text`] of its
+    /// keys): only files whose text changed are written, and the file of a component with no
+    /// key left is removed.
+    pub fn write(&self, dir: &std::path::Path) -> Result<(), String> {
+        let at = |p: &std::path::Path, e: std::io::Error| format!("{}: {e}", p.display());
+        std::fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
+        let mut components: Vec<&str> = self.0.keys().map(|k| component_of(k)).collect();
+        components.dedup();
+        for file in Records::files(dir)? {
+            if !file.file_stem().and_then(|s| s.to_str()).is_some_and(|s| components.contains(&s)) {
+                std::fs::remove_file(&file).map_err(|e| at(&file, e))?;
+            }
+        }
+        for c in components {
+            let file = dir.join(format!("{c}.txt"));
+            let text = self.of(c).text();
+            if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+                std::fs::write(&file, text).map_err(|e| at(&file, e))?;
+            }
+        }
+        Ok(())
     }
 
     /// The record as text, keys sorted.

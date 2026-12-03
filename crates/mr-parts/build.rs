@@ -95,7 +95,7 @@ fn main() {
     writeln!(code, "/// Every part found, edge types, then components, then node types, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
         code,
-        "/// The library the system uses: every component, node type and API.\npub fn library() -> mr_core::Library {{\n    mr_core::Library {{\n        components: vec![\n{components}        ],\n        types: vec![\n{types}        ],\n        apis: vec![\n{apis}        ],\n    }}\n}}"
+        "/// The library the system uses: every component, node type and API.\npub fn library() -> mr_core::Library {{\n    mr_core::Library::new(\n        vec![\n{components}        ],\n        vec![\n{types}        ],\n        vec![\n{apis}        ],\n    )\n}}"
     )
     .unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();

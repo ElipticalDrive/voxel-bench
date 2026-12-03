@@ -66,7 +66,7 @@ const USAGE: &str = "usage:
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
   multirenderer scores [record] [--ways=N]     every node check's score judged against the last one
-                                               recorded for its key (records/node-scores.txt): worse
+                                               recorded for its key (records/node-scores/): worse
                                                ones fail; record: writes the new and better ones and
                                                drops keys no check gives any more; N: the ways of
                                                providing a type each check tries (default 64)
@@ -695,7 +695,7 @@ fn scores(record: bool) -> Result<(), String> {
         for key in records.drop_unjudged(&judged) {
             println!("dropped (no check gives it any more): {key}");
         }
-        fs::write(&path, records.text()).map_err(|e| format!("{}: {e}", path.display()))?;
+        records.write(&path)?;
         println!("recorded in {}", path.display());
     }
     match mr_core::guard::failures(&judged) {

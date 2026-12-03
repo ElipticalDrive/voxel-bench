@@ -234,9 +234,9 @@ fn late_handle(lib: &Library, g: &Graph, k: usize) -> Option<usize> {
     let edge = shown(&g.edges[k]);
     let ty = carried(lib, g, &g.edges[k].to)?;
     let mut agreed = 0;
-    for (probe_name, make) in &lib.components {
-        let probe = make();
-        if mr_core::meta::meaning(lib, &probe) != Some(mr_core::Meaning::Probe) || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
+    for p in &lib.made().parts {
+        let (probe_name, probe) = (&p.name, &p.component);
+        if p.meaning != Some(mr_core::Meaning::Probe) || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
             continue;
         }
         // Each other input observed on an edge of its type (never edge `k`).
@@ -264,7 +264,7 @@ fn late_handle(lib: &Library, g: &Graph, k: usize) -> Option<usize> {
         let mut plain = compile(&base, true)?.unwrap_or_else(|e| panic!("{edge}: {e:?}"));
         // Called alone, the probe's ports hold every part (`known::call`): its values, stored
         // forms and empty values are those of the whole component.
-        let whole = mr_core::known::whole(&probe);
+        let whole = mr_core::known::whole(probe);
         let at = probe.inputs.iter().position(|p| p.ty == ty).expect("one input of the type");
         let empty = whole.inputs[at].empty.expect("compiled late: an empty value");
         let empty = (empty.native)();
@@ -276,7 +276,7 @@ fn late_handle(lib: &Library, g: &Graph, k: usize) -> Option<usize> {
                 .map(|(inp, a)| Some((inp.stored?.download)(&named(got, a.as_deref()?)?.words, None)))
                 .collect();
             let inputs: Vec<Option<&Value>> = stored.iter().map(|s| s.as_ref().or(Some(open))).collect();
-            let out = mr_core::known::call(&probe, &inputs).unwrap_or_else(|e| panic!("{edge}: {e}"));
+            let out = mr_core::known::call(probe, &inputs).unwrap_or_else(|e| panic!("{edge}: {e}"));
             (whole.outputs[0].stored.unwrap().upload)(out[0].as_ref().unwrap())
         };
         let mut before: Option<Vec<u32>> = None;
@@ -322,9 +322,9 @@ fn an_open_edge_is_called_from_outside() {
             if !open(&lib, &g, &g.edges[k].from) {
                 continue;
             }
-            for (probe_name, make) in &lib.components {
-                let probe = make();
-                if mr_core::meta::meaning(&lib, &probe) != Some(mr_core::Meaning::Probe) || !probe.inputs.iter().any(|p| p.ty == ty) {
+            for p in &lib.made().parts {
+                let (probe_name, probe) = (&p.name, &p.component);
+                if p.meaning != Some(mr_core::Meaning::Probe) || !probe.inputs.iter().any(|p| p.ty == ty) {
                     continue;
                 }
                 // The probe bound to the edge's source, its other inputs to sources of their
@@ -369,7 +369,7 @@ fn an_open_edge_is_called_from_outside() {
                     continue;
                 }
                 // Called alone, the probe's ports hold every part, as the graph's output shows them.
-                let whole = mr_core::known::whole(&probe);
+                let whole = mr_core::known::whole(probe);
                 for i in 0..FRAMES {
                     let got = frame(&mut p);
                     let stored: Vec<Option<Value>> = whole
@@ -386,7 +386,7 @@ fn an_open_edge_is_called_from_outside() {
                         .zip(&stored)
                         .map(|(a, s)| s.as_ref().or_else(|| p.handle(a.as_deref()?).ok()))
                         .collect();
-                    let outside = mr_core::known::call(&probe, &inputs).unwrap_or_else(|e| panic!("{name}, {edge}: {e}"));
+                    let outside = mr_core::known::call(probe, &inputs).unwrap_or_else(|e| panic!("{name}, {edge}: {e}"));
                     let words = (whole.outputs[0].stored.unwrap().upload)(outside[0].as_ref().unwrap());
                     assert_eq!(words, named(&got, "probed").unwrap().words, "{name}, {edge}, frame {i}: called from outside, {probe_name} differs from its node");
                 }
@@ -525,9 +525,9 @@ fn an_edge_a_producer_reads_is_observed() {
 /// that no producer reads, each observed (as `arg{j}`, marked in `g`): the probe and per
 /// input the observation it takes (`None`: the input of `ty`).
 fn probe_for(lib: &Library, g: &mut Graph, ty: std::any::TypeId) -> Option<(mr_core::Component, Vec<Option<String>>)> {
-    'probes: for (_, make) in &lib.components {
-        let probe = make();
-        if mr_core::meta::meaning(lib, &probe) != Some(mr_core::Meaning::Probe) || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
+    'probes: for p in &lib.made().parts {
+        let probe = p.component.clone();
+        if p.meaning != Some(mr_core::Meaning::Probe) || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
             continue;
         }
         let (mut h, mut args) = (g.clone(), vec![]);

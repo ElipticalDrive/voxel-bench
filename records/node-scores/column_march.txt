@@ -1,0 +1,6 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+column_march vs height_rays (scalar on cpu; tilt exact; camera level; fed by random_camera, surface_map, random_changes, random_pose)	hits	12288/12288
+column_march vs height_rays (scalar on cpu; tilt project; fed by random_camera, surface_map, random_changes, random_pose)	hits	3875/12288	wrong cell=4284	t=4129 largest 11496062 by 0,62,11,11,32,38,37,52,102,150,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	orientation=398 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,398
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level; fed by random_camera, top_surface, random_changes, random_pose)	hits	10481/12288	t=1807 largest 3 by 0,1585,222
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project; fed by random_camera, top_surface, random_changes, random_pose)	hits	3767/12288	wrong cell=4284	t=4237 largest 11496062 by 0,134,48,13,30,41,33,52,103,149,191,235,257,271,359,338,433,457,439,311,159,76,58,35,15	orientation=398 largest 1065353217 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,398

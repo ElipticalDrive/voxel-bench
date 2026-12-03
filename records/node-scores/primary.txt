@@ -1,0 +1,4 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+primary vs pixel_rays (scalar on cpu; fed by random_camera, brute_walk, cell_map, random_changes, random_pose)	hits	12288/12288
+primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, triangle_query, random_triangles, random_pose)	hits	7210/12288	t=4052 largest 131 by 0,2065,1673,277,28,7,0,1,1	orientation=3601 largest 3 by 0,3369,232

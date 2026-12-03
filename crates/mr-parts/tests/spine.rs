@@ -166,10 +166,29 @@ placement_chunks!(
     placements_chunk_7 = 7,
 );
 
+/// The graphs [`gpu_placements`] lists, found once for every test using them, with what
+/// finding them cost.
+struct Placements {
+    all: Vec<(&'static str, Graph)>,
+    /// Components of the storage node's type, per graph file, summed: those tried there.
+    candidates: usize,
+    /// Graphs compiled to find which of them compile.
+    compiled: usize,
+    /// Component declarations made on the way ([`mr_core::components_made`]).
+    made: usize,
+}
+
+static PLACEMENTS: OnceLock<Option<Placements>> = OnceLock::new();
+
 /// Every graph to try on the GPU: per graph file (its name), each variant of its storage node
-/// that compiles at all, each set of nodes in the `gpu` kernel. `None` where `gpu` cannot be
-/// opened.
-fn gpu_placements() -> Option<(Library, Vec<(&'static str, Graph)>)> {
+/// (a component of its node type) that compiles at all, each set of nodes in the `gpu` kernel.
+/// `None` where `gpu` cannot be opened.
+fn gpu_placements() -> Option<(Library, &'static [(&'static str, Graph)])> {
+    let p = PLACEMENTS.get_or_init(find_placements).as_ref()?;
+    Some((mr_parts::library(), &p.all))
+}
+
+fn find_placements() -> Option<Placements> {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         assert!(
@@ -179,6 +198,9 @@ fn gpu_placements() -> Option<(Library, Vec<(&'static str, Graph)>)> {
         eprintln!("SKIPPED: {e:?}");
         return None;
     }
+    let made_before = mr_core::components_made();
+    let made = lib.made();
+    let (mut candidates, mut compiled) = (0, 0);
     let mut all = vec![];
     for name in ["spine.graph", "faces.graph"] {
         let mut base = graph(name);
@@ -189,18 +211,22 @@ fn gpu_placements() -> Option<(Library, Vec<(&'static str, Graph)>)> {
             .iter()
             .position(|n| n.id == "store" || n.id == "raster")
         {
-            Some(at) => lib
-                .components
-                .iter()
-                .map(|(c, _)| {
+            Some(at) => made
+                .of_type(slot_type(&made, &base.nodes[at].component))
+                .map(|p| {
+                    candidates += 1;
                     let mut g = base.clone();
-                    g.nodes[at].component = c.to_string();
+                    g.nodes[at].component = p.name.to_string();
                     g
                 })
                 .filter(|g| {
                     let mut on_gpu = g.clone();
                     on_gpu.nodes[at].kernel = Some("gpu".into());
-                    Program::compile(g, &lib).map(Fed::new).is_ok() || Program::compile(&on_gpu, &lib).map(Fed::new).is_ok()
+                    compiled += 1;
+                    Program::compile(g, &lib).map(Fed::new).is_ok() || {
+                        compiled += 1;
+                        Program::compile(&on_gpu, &lib).map(Fed::new).is_ok()
+                    }
                 })
                 .collect(),
             None => vec![base],
@@ -215,7 +241,32 @@ fn gpu_placements() -> Option<(Library, Vec<(&'static str, Graph)>)> {
             }
         }
     }
-    Some((lib, all))
+    let made = mr_core::components_made() - made_before;
+    Some(Placements { all, candidates, compiled, made })
+}
+
+/// The node type of component `c`, which a node of a shipped graph is.
+fn slot_type(made: &mr_core::meta::Made, c: &str) -> &'static str {
+    made.part(c).and_then(|p| made.type_name(p)).unwrap_or_else(|| panic!("`{c}` has a node type"))
+}
+
+/// The placements are found once and only components of the storage node's type are compiled
+/// in its place: at most two compiles each (default kernel, then `gpu`), fewer than trying
+/// every component of the library in each graph file.
+#[test]
+fn placements_are_found_once_from_components_of_the_slots_type() {
+    let _keep = mr_core::Keep::new();
+    let Some(p) = PLACEMENTS.get_or_init(find_placements) else { return };
+    let n = mr_parts::library().components.len();
+    println!(
+        "{} placements from {} candidates ({n} components, 2 graph files): {} compiles, {} components made",
+        p.all.len(),
+        p.candidates,
+        p.compiled,
+        p.made
+    );
+    assert!(p.compiled <= 2 * p.candidates, "each candidate compiled at most twice");
+    assert!(p.candidates < 2 * n, "only components of the slot's node type are tried");
 }
 
 fn every_placement_matches_reference(chunk: usize) {
@@ -288,7 +339,9 @@ fn nodes_split_across_devices_match_reference() {
         .push(("both".into(), vec!["cpu".into(), "gpu".into()]));
     let n = spine.nodes.len();
     let (mut valid, mut refused) = (0, 0);
-    for (c, _) in &lib.components {
+    let made = lib.made();
+    let store = &spine.nodes.iter().find(|n| n.id == "store").unwrap().component;
+    for c in made.of_type(slot_type(&made, store)).map(|p| p.name) {
         let mut g = spine.clone();
         g.nodes
             .iter_mut()

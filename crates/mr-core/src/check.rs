@@ -373,7 +373,12 @@ fn iterations(c: &Component) -> Vec<(usize, usize)> {
 
 /// Every component of the library with its name.
 pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
-    lib.components.iter().map(|(n, f)| (*n, f())).collect()
+    lib.made().parts.iter().map(|p| (p.name, p.component.clone())).collect()
+}
+
+/// The declaration of component `name`, made once ([`Library::made`]).
+fn decl(lib: &Library, name: &str) -> Option<Component> {
+    lib.made().part(name).map(|p| p.component.clone())
 }
 
 /// The references of `c`'s type in the library's order (a type may have several, for subtypes
@@ -382,11 +387,15 @@ pub(crate) fn components(lib: &Library) -> Vec<(&'static str, Component)> {
 /// its type declares ([`crate::NodeType::checked_by`]); it is never compared with another's
 /// output.
 pub fn references_of(lib: &Library, c: &Component) -> Vec<&'static str> {
+    references_in(&lib.made(), c)
+}
+
+/// [`references_of`] among the library's declarations made once.
+fn references_in(made: &crate::meta::Made, c: &Component) -> Vec<&'static str> {
     if c.inputs.is_empty() {
-        return crate::meta::type_of(lib, c).map_or(vec![], |(n, t)| crate::meta::checks(lib, n, &t).0);
+        return made.type_at(c).map_or(vec![], |t| crate::meta::checks(made, made.types[t].0, &made.types[t].1).0);
     }
-    let parts = crate::meta::meanings(lib);
-    parts.iter().filter(|(_, r, m)| *m == Some(Meaning::Reference) && kind(r) == kind(c)).map(|(n, _, _)| *n).collect()
+    made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference) && kind(&p.component) == kind(c)).map(|p| p.name).collect()
 }
 
 /// The reference `c` is checked against wherever it runs on every API alike: the one
@@ -451,7 +460,7 @@ pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy>
     let kept = stated(lib, c, api);
     let mut best: Option<(&'static str, Component, usize)> = None;
     for name in references_of(lib, c) {
-        let r = lib.component(name).expect("listed");
+        let r = decl(lib, name).expect("listed");
         let n = kept.iter().filter(|(k, m)| decided(&r, k, m).is_some()).count();
         if best.as_ref().is_none_or(|(_, _, b)| n > *b) {
             best = Some((name, r, n));
@@ -547,7 +556,7 @@ pub fn adopt(lib: &Library, stated: &[Stated], reference: &Graph) -> (Graph, Ado
         }
         let (mut set, mut free) = (vec![], false);
         for n in &mut out.nodes {
-            let Some(r) = lib.component(&n.component) else { continue };
+            let Some(r) = decl(lib, &n.component) else { continue };
             match decided(&r, case, mode) {
                 Some((decl, m)) if decl.any == Some(m) => free = true,
                 Some((decl, m)) => {
@@ -575,14 +584,15 @@ pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'stati
     let _keep = crate::Keep::new();
     let mut scores = vec![];
     let mut uncovered = vec![];
-    for (name, c, meaning) in crate::meta::meanings(lib) {
-        if meaning != Some(Meaning::Compared) {
+    let made = lib.made();
+    for p in &made.parts {
+        if p.meaning != Some(Meaning::Compared) {
             continue;
         }
-        if !references_of(lib, &c).is_empty() {
-            scores.extend(check(lib, name, sampling));
+        if !references_in(&made, &p.component).is_empty() {
+            scores.extend(check(lib, p.name, sampling));
         } else {
-            uncovered.push(name);
+            uncovered.push(p.name);
         }
     }
     (scores, uncovered)
@@ -660,7 +670,7 @@ type Way = (Graph, String, &'static str);
 /// which call theirs). Ways of different providers alternate, so a cap keeps every provider.
 #[allow(clippy::too_many_arguments)]
 fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize) -> Vec<Way> {
-    ways_of(&crate::meta::meanings(lib), ty, inside, made, place, depth, seed, cap, &mut HashMap::new())
+    ways_of(&lib.made().parts, ty, inside, made, place, depth, seed, cap, &mut HashMap::new())
 }
 
 /// The regions among `made` of values `c` itself neither takes nor gives: of what its inputs are
@@ -671,7 +681,7 @@ fn deep(c: &Component, made: &[Region]) -> Vec<Region> {
 
 /// Whether the way holds a value of each type `made` has regions of: then they lie inside.
 fn makes(lib: &Library, way: &Way, made: &[Region]) -> bool {
-    made.iter().all(|m| way.0.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.outputs.iter().any(|o| o.ty == (m.ty)()))))
+    made.iter().all(|m| way.0.nodes.iter().any(|n| lib.made().part(&n.component).is_some_and(|p| p.component.outputs.iter().any(|o| o.ty == (m.ty)()))))
 }
 
 /// The knobs a provider's output `port` is set with to stay inside each of `inside` (their
@@ -695,7 +705,7 @@ pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(Stri
 /// `known` (a provider's own inputs sampled inside the regions of their type among `made`, else
 /// anywhere).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<(&'static str, Option<u64>)>, usize), Vec<Way>>) -> Vec<Way> {
+fn ways_of(parts: &[crate::meta::Part], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<(&'static str, Option<u64>)>, usize), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
@@ -707,7 +717,7 @@ fn ways_of(parts: &[(&'static str, Component, Option<Meaning>)], ty: TypeId, ins
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut per: Vec<Vec<Way>> = vec![];
     for meaning in [Meaning::Generator, Meaning::Reference, Meaning::Compared] {
-        for (name, c, m) in parts {
+        for crate::meta::Part { name, component: c, meaning: m, .. } in parts {
             if *m != Some(meaning) {
                 continue;
             }
@@ -851,7 +861,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         let ro = r.outputs[rk].name;
         // A probe of the type: one input of it; its other inputs fed by providers.
-        let probe = crate::meta::meanings(lib).into_iter().find(|(_, p, m)| *m == Some(Meaning::Probe) && p.inputs.iter().filter(|i| i.ty == port.ty).count() == 1).map(|(n, p, _)| (n, p));
+        let probe = lib.made().parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.ty == port.ty).count() == 1).map(|p| (p.name, p.component.clone()));
         if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
             for (k, id) in refs.iter().enumerate() {
@@ -1008,6 +1018,7 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 /// sampled as usual, once more per corner case of the reference with values made to exercise
 /// it ([`crate::Case::made`]).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
+    // Made anew: a test may plant what its function gives between checks.
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
@@ -1018,14 +1029,14 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     if references_of(lib, &c).is_empty() {
         return vec![unscored("-", "no reference of its type".into())];
     }
-    let probes = crate::meta::meanings(lib);
+    let probes = lib.made();
     let mut scores = vec![];
     // Nothing is scored against a reference before its known answers passed in this run.
     let mut trusted: Vec<(&'static str, bool)> = vec![];
     for modes in mode_sets(&c) {
         for place in placements(lib, &c) {
             let policy = policy(lib, &c, Some(place.api)).expect("it has references");
-            let r = lib.component(policy.reference).expect("listed");
+            let r = decl(lib, policy.reference).expect("listed");
             let ok = match trusted.iter().find(|(n, _)| *n == policy.reference) {
                 Some((_, ok)) => *ok,
                 None => {
@@ -1050,7 +1061,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
             for made in made {
                 let mut regions = own.clone();
                 for m in &made {
-                    let probed = |p: &&crate::Port| probes.iter().any(|(_, q, m)| *m == Some(Meaning::Probe) && q.inputs.iter().any(|i| i.ty == p.ty));
+                    let probed = |p: &&crate::Port| probes.parts.iter().any(|q| q.meaning == Some(Meaning::Probe) && q.component.inputs.iter().any(|i| i.ty == p.ty));
                     for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.ty == (m.ty)()) {
                         if !regions.contains(&(p.name, m.name)) {
                             regions.push((p.name, m.name));

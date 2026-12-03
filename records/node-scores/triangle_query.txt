@@ -1,0 +1,6 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+triangle_query vs triangle_walk (scalar on cpu; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	7837/12288	orientation=2887 largest 2 by 0,2840,47	t=3242 largest 309 by 0,2559,556,73,35,10,6,1,1,1
+triangle_query vs triangle_walk (scalar on cpu; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	12077/12288	t=211 largest 1 by 0,211
+triangle_query vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	7368/12288	orientation=4012 largest 2 by 0,3672,340	t=3093 largest 309 by 0,2555,450,55,19,9,2,1,1,1
+triangle_query vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; fed by random_triangles)	query.hits	12052/12288	t=236 largest 1 by 0,236

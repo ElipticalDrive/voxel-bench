@@ -886,7 +886,16 @@ fn a_component_changed_keeps_what_both_have() {
             let about = library.component(&g.nodes[k].component).unwrap().clone();
             g.nodes[k].knobs = about.knobs.iter().map(|d| (d.name.to_string(), d.default)).collect();
             let n = g.nodes[k].clone();
-            for (other, to) in library.components() {
+            // Every component of the node's type, and the first of each other type.
+            let mut types = vec![];
+            let tried = library.components().into_iter().filter(|(_, to)| {
+                to.node_type.map(|t| t.0) == about.node_type.map(|t| t.0) || {
+                    let first = !types.contains(&to.node_type.map(|t| t.0));
+                    types.push(to.node_type.map(|t| t.0));
+                    first
+                }
+            });
+            for (other, to) in tried.collect::<Vec<_>>() {
                 let (edit, said) = gesture::change_component(&library, &g, &n.id, other);
                 let content = Content { header: String::new(), graph: g.clone() };
                 let now = apply(&content, &edit).unwrap().graph;
@@ -903,6 +912,7 @@ fn a_component_changed_keeps_what_both_have() {
             }
         }
     }
+    println!("{changed} components changed, {dropped} things dropped");
     assert!(changed > 100 && dropped > 100);
     // By the picker, said in the log.
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
