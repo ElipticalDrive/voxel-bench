@@ -65,12 +65,17 @@ pub struct MetaField {
     /// The value a node not stating the field has, one of `values`; none: every node states
     /// it ([`crate::meta::fit`]).
     pub default: Option<&'static str>,
+    /// Whether the field is a subtype: a node is compared only with references of its type
+    /// stating the same value of it (its default where not stated), and a node compared with a
+    /// reference whose value no reference of its type states is refused
+    /// ([`crate::check::references_of`], [`crate::meta::refused`]).
+    pub subtype: bool,
 }
 
 impl MetaField {
     /// A field stating nothing: no name, doc or values, no default (a declaration states what
     /// differs: `..MetaField::NONE`, or `..Default::default()` outside a constant).
-    pub const NONE: MetaField = MetaField { name: "", doc: "", values: &[], default: None };
+    pub const NONE: MetaField = MetaField { name: "", doc: "", values: &[], default: None, subtype: false };
 }
 
 impl Default for MetaField {
@@ -86,6 +91,7 @@ impl MetaField {
         doc: "A reference of the type, or a technique compared with one.",
         values: &[MetaValue::REFERENCE, MetaValue::TECHNIQUE],
         default: None,
+        subtype: false,
     };
     /// The field `is` of a type whose nodes are only references.
     pub const IS_REFERENCE: MetaField = MetaField {
@@ -93,6 +99,7 @@ impl MetaField {
         doc: "A reference of the type.",
         values: &[MetaValue::REFERENCE],
         default: None,
+        subtype: false,
     };
     /// The field `is` of a source's type: generators, or sources compared with the references
     /// of the types it is checked by ([`NodeType::checked_by`]).
@@ -101,6 +108,7 @@ impl MetaField {
         doc: "A generator of sampled values for the checks, or a source compared with the references of its type (which probe its contract).",
         values: &[MetaValue::GENERATOR, MetaValue::TECHNIQUE],
         default: None,
+        subtype: false,
     };
     /// The field `is` of a probe's type.
     pub const IS_PROBE: MetaField = MetaField {
@@ -108,6 +116,7 @@ impl MetaField {
         doc: "A probe turning an open value into stored values for the checks.",
         values: &[MetaValue::PROBE],
         default: None,
+        subtype: false,
     };
 }
 

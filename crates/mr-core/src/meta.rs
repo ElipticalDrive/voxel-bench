@@ -159,6 +159,19 @@ pub fn fit(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Result<Option
     Ok(meaning)
 }
 
+/// The values `meta` gives the subtype fields of `t`'s form ([`MetaField::subtype`]), in the
+/// form's order: each stated value, or the field's default where not stated.
+pub fn subtype(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Vec<(&'static str, Option<&'static str>)> {
+    let value = |f: &MetaField| meta.iter().find(|(g, _)| *g == f.name).map(|(_, v)| *v).or(f.default);
+    t.form.iter().filter(|f| f.subtype).map(|f| (f.name, value(f))).collect()
+}
+
+/// Whether components `a` and `b` state the same subtype ([`subtype`]) under `a`'s node type;
+/// true where it has none.
+pub(crate) fn same_subtype(made: &Made, a: &Component, b: &Component) -> bool {
+    made.type_at(a).is_none_or(|t| subtype(&made.types[t].1, a.meta) == subtype(&made.types[t].1, b.meta))
+}
+
 fn list(names: &[&str]) -> String {
     if names.is_empty() { "none".into() } else { names.join(", ") }
 }
@@ -203,7 +216,8 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<&'static str
 
 /// What the library refuses, each in plain words: a component whose ports match no declared
 /// node type, one whose metadata does not fit its type's form, one reading a part only with a
-/// feature that is none of its own, two node types declaring the
+/// feature that is none of its own, a technique whose subtype no reference of its type states
+/// ([`subtype`]), two node types declaring the
 /// same edge types (a type is declared in one place), a declared check of a source's type that
 /// is none ([`checks`]).
 pub fn refused(lib: &Library) -> Vec<String> {
@@ -225,7 +239,8 @@ pub fn refused(lib: &Library) -> Vec<String> {
 
 /// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
 /// type, its metadata does not fit its type's form, it reads a part only with a feature none of
-/// its ports exists only with, or its type declares a check that is none.
+/// its ports exists only with, no reference of its type states its subtype ([`subtype`]), or
+/// its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
     misfit(&made, name, c).or_else(|| {
@@ -262,6 +277,18 @@ fn misfit(made: &Made, name: &str, c: &Component) -> Option<String> {
                 }
                 _ => None,
             }
+        }).or_else(|| {
+            let ty_of = made.type_at(c)?;
+            let values = subtype(ty, c.meta);
+            let compared = fit(ty, c.meta).ok().flatten() == Some(Meaning::Compared) && !c.inputs.is_empty();
+            if !compared || values.is_empty() {
+                return None;
+            }
+            let referenced = made.parts.iter().any(|p| p.meaning == Some(Meaning::Reference) && p.ty == Some(ty_of) && same_subtype(made, c, &p.component));
+            let stated: Vec<String> = values.iter().map(|(f, v)| format!("`{f}` `{}`", v.unwrap_or("none"))).collect();
+            (!referenced).then(|| {
+                format!("component `{name}` of node type `{t}`: no reference of its type states its subtype ({}), so nothing would compare it", stated.join(", "))
+            })
         }).or_else(|| {
             let own = |f: &str| c.inputs.iter().chain(&c.outputs).any(|p| p.only_with.iter().any(|o| o.name == f));
             c.inputs.iter().find_map(|p| {

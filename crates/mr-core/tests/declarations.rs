@@ -94,6 +94,7 @@ fn typed() -> NodeType {
         doc: "Which kind of number it gives.",
         values: &[MetaValue { name: "plain", meaning: None }, MetaValue { name: "odd", meaning: None }],
         default: Some("plain"),
+        subtype: false,
     };
     NodeType { doc: "Gives a number.", outputs: vec![EdgeOf::of::<u32>()], form: &[MetaField::IS_COMPARED, SUBTYPE], ..Default::default() }
 }

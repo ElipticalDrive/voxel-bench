@@ -234,6 +234,75 @@ fn a_technique_no_reference_covers_is_found_unless_stated_unchecked() {
     assert!(!mr_core::check::unchecked(&lib).contains(&"stated_unchecked"));
 }
 
+/// The type of the library's first technique with inputs, its form given one more field: the
+/// planted subtype `kind` (values `a`, `b`, `c`; default `a`, so every node of the library is
+/// of `a`).
+fn with_subtype() -> mr_core::NodeType {
+    const KIND: mr_core::MetaField = mr_core::MetaField {
+        name: "kind",
+        doc: "A planted subtype.",
+        values: &[
+            mr_core::MetaValue { name: "a", meaning: None },
+            mr_core::MetaValue { name: "b", meaning: None },
+            mr_core::MetaValue { name: "c", meaning: None },
+        ],
+        default: Some("a"),
+        subtype: true,
+    };
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty()).expect("a technique with inputs");
+    let mut t = made.types[p.ty.expect("typed")].1.clone();
+    t.form = Box::leak([t.form, &[KIND]].concat().into_boxed_slice());
+    t
+}
+
+/// `c` stating the planted subtype `kind` ([`with_subtype`]) as `value`, made by a maker.
+fn of_kind(c: &Component, value: &'static str) -> MakeComponent {
+    let meta: &'static [(&'static str, &'static str)] = Box::leak(c.meta.iter().copied().chain([("kind", value)]).collect::<Vec<_>>().into_boxed_slice());
+    let c = Component { meta, ..c.clone() };
+    mr_core::component_maker(move || c.clone())
+}
+
+/// Planted: a technique's type given a subtype, a copy of its reference stating the other value
+/// `b` (first in the library's order, then last), a copy of the technique stating `b`. Each
+/// technique is compared with the reference of its own subtype whatever the order; a copy
+/// stating `c`, which no reference states, is refused in plain words and has no reference. A
+/// type without a subtype is unchanged: the copy of the reference first wins the tie.
+#[test]
+fn a_technique_is_compared_only_with_references_of_its_subtype() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty()).unwrap();
+    let ty = made.type_name(p).unwrap();
+    let reference = reference_of(&lib, &p.component).expect("referenced");
+    let r = lib.component(reference).unwrap();
+    for first in [true, false] {
+        let mut planted = lib.clone();
+        planted.types.iter_mut().find(|(n, _)| *n == ty).unwrap().1 = with_subtype;
+        let b = ("reference_b", of_kind(&r, "b"));
+        if first { planted.components.insert(0, b) } else { planted.components.push(b) }
+        planted.components.push(("technique_b", of_kind(&p.component, "b")));
+        assert_eq!(mr_core::meta::refused(&planted), Vec::<String>::new());
+        let tb = planted.component("technique_b").unwrap();
+        println!("{ty}, reference_b first {first}: {} -> {:?}, technique_b -> {:?}", p.name, reference_of(&planted, &p.component), reference_of(&planted, &tb));
+        assert_eq!(reference_of(&planted, &p.component), Some(reference));
+        assert_eq!(reference_of(&planted, &tb), Some("reference_b"));
+        assert_eq!(mr_core::check::references_of(&planted, &tb), vec!["reference_b"]);
+        planted.components.push(("technique_c", of_kind(&p.component, "c")));
+        let tc = planted.component("technique_c").unwrap();
+        let why = mr_core::meta::refusal(&planted, "technique_c", &tc).expect("refused");
+        println!("{why}");
+        assert!(why.contains("no reference of its type states its subtype (`kind` `c`)"), "{why}");
+        assert!(mr_core::meta::refused(&planted).contains(&why));
+        assert_eq!(reference_of(&planted, &tc), None);
+    }
+    let mut unchanged = lib.clone();
+    unchanged.components.insert(0, ("reference_copy", mr_core::component_maker(move || r.clone())));
+    assert_eq!(reference_of(&unchanged, &p.component), Some("reference_copy"));
+    assert_eq!(mr_core::meta::refusal(&unchanged, p.name, &p.component), None);
+}
+
 /// Technique `name`, the default of its knob `knob` the value.
 fn set_otherwise(name: &'static str, knob: &'static str, value: f64) -> Component {
     let mut c = mr_parts::library().component(name).unwrap();

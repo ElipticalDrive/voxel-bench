@@ -382,7 +382,8 @@ fn decl(lib: &Library, name: &str) -> Option<Component> {
 }
 
 /// The references of `c`'s type in the library's order (a type may have several, for subtypes
-/// and policies): the components whose metadata carries [`Meaning::Reference`]. A source (no
+/// and policies): the components whose metadata carries [`Meaning::Reference`] and states the
+/// subtype `c` states ([`crate::meta::subtype`]; a type without one: all of them). A source (no
 /// inputs) has nothing to be compared with: its type's references are those of the node types
 /// its type declares ([`crate::NodeType::checked_by`]); it is never compared with another's
 /// output.
@@ -395,7 +396,8 @@ fn references_in(made: &crate::meta::Made, c: &Component) -> Vec<&'static str> {
     if c.inputs.is_empty() {
         return made.type_at(c).map_or(vec![], |t| crate::meta::checks(made, made.types[t].0, &made.types[t].1).0);
     }
-    made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference) && kind(&p.component) == kind(c)).map(|p| p.name).collect()
+    let ours = |p: &&crate::meta::Part| kind(&p.component) == kind(c) && crate::meta::same_subtype(made, c, &p.component);
+    made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference)).filter(ours).map(|p| p.name).collect()
 }
 
 /// The reference `c` is checked against wherever it runs on every API alike: the one
@@ -453,9 +455,9 @@ fn decided(r: &Component, case: &str, mode: &str) -> Option<(crate::Case, Mode)>
 }
 
 /// The reference `c` is checked against when it runs on `api` (`None`: what it states for every
-/// API), and how it is set: of `c`'s type's references, the one deciding the most of the cases
-/// `c` keeps there (the first in the library's order among equals); what it does not decide is
-/// flagged.
+/// API), and how it is set: of `c`'s type's references of its subtype ([`references_of`]), the
+/// one deciding the most of the cases `c` keeps there (the first in the library's order among
+/// equals); what it does not decide is flagged.
 pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy> {
     let kept = stated(lib, c, api);
     let mut best: Option<(&'static str, Component, usize)> = None;
