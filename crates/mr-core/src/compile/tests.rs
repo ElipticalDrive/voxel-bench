@@ -288,6 +288,7 @@ fn lib() -> Library {
         apis: apis(),
         made: Default::default(),
         declared: Default::default(),
+        made_count: Default::default(),
     }
 }
 

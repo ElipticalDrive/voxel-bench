@@ -2,7 +2,7 @@
 //! outside the bounds is empty.
 use std::sync::Arc;
 
-use crate::indirect::{Indirect, tick};
+use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
@@ -135,23 +135,23 @@ impl<T: VoxelVolume + ?Sized> VoxelVolume for Arc<T> {
 /// Its dynamic form: each call counted.
 impl<T: VoxelVolume> VoxelVolume for Indirect<T> {
     fn bounds(&self) -> ([i32; 3], [i32; 3]) {
-        tick();
+        self.tick();
         self.0.bounds()
     }
     fn material(&self, cell: [i32; 3]) -> u16 {
-        tick();
+        self.tick();
         self.0.material(cell)
     }
     fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
-        tick();
+        self.tick();
         self.0.empty(lo, hi)
     }
     fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
-        tick();
+        self.tick();
         self.0.material_at(cell, at)
     }
     fn empty_at(&self, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
-        tick();
+        self.tick();
         self.0.empty_at(lo, hi, at)
     }
 }
@@ -160,7 +160,7 @@ impl<T: VoxelVolume> VoxelVolume for Indirect<T> {
 /// `port` as its dynamic form.
 #[inline]
 pub fn give<T: VoxelVolume + Send + Sync + 'static>(io: &mut mr_core::Io, port: usize, value: T) {
-    io.put::<Value>(port, crate::indirect::shared(value));
+    io.put::<Value>(port, crate::indirect::shared(value, io.open_calls()));
 }
 
 /// The volume carried, as its dynamic form (scalar code calling it at run time).

@@ -1,7 +1,7 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 use std::sync::Arc;
 
-use crate::indirect::{Indirect, tick};
+use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Difference, Element, Field, Number, Port, Ray, Region, Takes, Vec3, math};
 
@@ -47,11 +47,11 @@ impl<T: Camera + ?Sized> Camera for Arc<T> {
 /// Its dynamic form: each call counted.
 impl<T: Camera> Camera for Indirect<T> {
     fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
-        tick();
+        self.tick();
         self.0.ray(px, screen)
     }
     fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
-        tick();
+        self.tick();
         self.0.bounds(points, screen)
     }
 }
@@ -60,7 +60,7 @@ impl<T: Camera> Camera for Indirect<T> {
 /// `port` as its dynamic form.
 #[inline]
 pub fn give<T: Camera + Send + Sync + 'static>(io: &mut mr_core::Io, port: usize, value: T) {
-    io.put::<Value>(port, crate::indirect::shared(value));
+    io.put::<Value>(port, crate::indirect::shared(value, io.open_calls()));
 }
 
 /// The camera carried, as its dynamic form (scalar code calling it at run time).

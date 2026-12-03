@@ -9,7 +9,7 @@
 //! the providers of those ([`Hit`]`<`[`Orientation`]`>`; `Hit<()>` holds none).
 use std::sync::Arc;
 
-use crate::indirect::{Indirect, tick};
+use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Container, Difference, Element, Family, Field, Number, Io, Parts, Port, Ray, TypePart, math::rounding_steps};
 
@@ -255,7 +255,7 @@ impl<O: Orient, T: RayQuery<O> + ?Sized> RayQuery<O> for Arc<T> {
 /// Its dynamic form: each call counted.
 impl<O: Orient, T: RayQuery<O>> RayQuery<O> for Indirect<T> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        tick();
+        self.tick();
         self.0.cast(ray, tmax)
     }
 }
@@ -285,7 +285,7 @@ pub mod oriented {
 /// over on output `port` as its dynamic form.
 #[inline]
 pub fn give<O: Orient, Q: RayQuery<O> + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
-    io.put::<Value<O>>(port, Arc::new(Indirect(q)));
+    io.put::<Value<O>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
 }
 
 /// Element functions of a caller per holding of the query it calls (`I`, its hits' part) and
@@ -380,9 +380,9 @@ impl<Q: RayQuery<()> + RayQuery<Orientation> + Send + Sync + 'static> Provided f
 /// node's knobs say the port holds, [`mr_core::Knobs::output_holds`]).
 pub fn put<Q: Provided>(io: &mut Io, port: usize, oriented: bool, q: Q) {
     if oriented {
-        io.put::<Value<Orientation>>(port, Arc::new(Indirect(q)));
+        io.put::<Value<Orientation>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
     } else {
-        io.put::<Value<()>>(port, Arc::new(Indirect(q)));
+        io.put::<Value<()>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
     }
 }
 

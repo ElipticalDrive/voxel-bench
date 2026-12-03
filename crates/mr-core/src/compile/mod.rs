@@ -332,6 +332,8 @@ pub struct Program {
     /// What its gates' relays did ([`Program::traffic`]): a program compiled from it goes on
     /// counting there.
     traffic: std::sync::Arc<crate::gate::Traffic>,
+    /// Calls through open values' dynamic forms its nodes' values make ([`Program::open_calls`]).
+    open_calls: std::sync::Arc<crate::OpenCalls>,
     /// The library it was compiled with, for naming types.
     lib: Library,
     /// What need not run again ([`unchanged`]).

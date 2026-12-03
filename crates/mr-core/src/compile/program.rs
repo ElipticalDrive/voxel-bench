@@ -109,6 +109,9 @@ impl Program {
             let mut program =
                 Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)?;
             program.traffic = traffic;
+            if let Some(o) = &old {
+                program.open_calls = o.open_calls.clone();
+            }
             let gives = split.gives.take();
             let in_frame = std::mem::take(&mut split.edges);
             let old_gives = match old {
@@ -328,6 +331,7 @@ impl Program {
             knobs_set: vec![],
             inputs_set: vec![],
             traffic: Default::default(),
+            open_calls: Default::default(),
             lib: lib.clone(),
             unchanged: Default::default(),
         };

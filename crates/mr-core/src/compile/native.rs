@@ -109,6 +109,7 @@ impl Program {
                     Some(Write::Output { how: Out::Scatter(Combine::Nearest, _), .. })) && self.keyed(s)
             }).collect(),
             keys: (0..node.slots.len()).map(|_| None).collect(),
+            open_calls: self.open_calls.clone(),
         };
         self.engines[e]
             .backend

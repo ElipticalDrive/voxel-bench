@@ -1,17 +1,17 @@
 //! The library's declarations are made once and kept: what the checker asks of every component
 //! (its node type, meaning, references, the library's refusals) makes no component again, so
 //! its cost grows with the number of components, not with its square. Counted by
-//! [`mr_core::components_made`] (on this thread).
-use mr_core::{check, components_made, meta};
+//! [`mr_core::Library::components_made`].
+use mr_core::{check, meta};
 
 #[test]
 fn the_checker_makes_each_component_once() {
     let lib = mr_parts::library();
     let n = lib.components.len();
-    let before = components_made();
+    let before = lib.components_made();
     let made = lib.made();
-    assert_eq!(components_made() - before, n, "made once each");
-    let before = components_made();
+    assert_eq!(lib.components_made() - before, n, "made once each");
+    let before = lib.components_made();
     for p in &made.parts {
         let c = &p.component;
         assert_eq!(meta::type_of(&lib, c).map(|t| t.0), made.type_name(p), "{}", p.name);
@@ -22,15 +22,15 @@ fn the_checker_makes_each_component_once() {
     }
     assert!(meta::refused(&lib).is_empty());
     assert_eq!(meta::meanings(&lib).len(), n);
-    let again = components_made() - before;
+    let again = lib.components_made() - before;
     println!("{n} components: made {n} times, then {again} more while every one was asked about");
     assert_eq!(again, 0, "asking about every component made components again");
     // A copy, or the list changed, makes them anew.
     let mut copy = lib.clone();
     copy.components.pop();
-    let before = components_made();
+    let before = copy.components_made();
     assert_eq!(copy.made().parts.len(), n - 1);
-    assert_eq!(components_made() - before, n - 1);
+    assert_eq!(copy.components_made() - before, n - 1);
 }
 
 /// A library of more components than a fixed table could hold, each copied twice under its own
@@ -50,9 +50,9 @@ fn a_library_of_copies_is_checked_like_the_library() {
     }
     let n = lib.components.len();
     assert!(n > 64 && n == 3 * small.components.len(), "{n} components");
-    let before = components_made();
+    let before = lib.components_made();
     let made = lib.made();
-    assert_eq!(components_made() - before, n, "made once each");
+    assert_eq!(lib.components_made() - before, n, "made once each");
     let original = |name: &str| name.split_once("_copy").map_or(name.to_string(), |(o, _)| o.to_string());
     for p in &made.parts {
         let o = made.parts.iter().find(|q| q.name == original(p.name)).unwrap();

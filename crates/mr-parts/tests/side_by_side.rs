@@ -9,6 +9,7 @@
 //! component: a crash is injected by wrapping a node's component found from the graph.
 use mr_testing::{compiled, graph, outputs_at, sized};
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 
@@ -134,12 +135,17 @@ fn one_failing_leaves_the_others_going_on() {
     }
 }
 
-/// Set: the failing node panics when called.
-static CALL_PANICS: AtomicBool = AtomicBool::new(false);
-/// Set: the failing node panics when made with its `tmax` knob lowered (as a restart sets it).
-static KNOB_PANICS: AtomicBool = AtomicBool::new(false);
-/// What the next making of the restarted renderer's program meets ([`SOUND`] and on).
-static MAKING: AtomicU8 = AtomicU8::new(SOUND);
+/// What the test tells the failing parts to do, shared by the test and what it makes.
+#[derive(Default)]
+struct Steer {
+    /// Set: the failing node panics when called.
+    call_panics: AtomicBool,
+    /// Set: the failing node panics when made with its `tmax` knob lowered (as a restart sets it).
+    knob_panics: AtomicBool,
+    /// What the next making of the restarted renderer's program meets ([`SOUND`] and on).
+    making: AtomicU8,
+}
+
 const SOUND: u8 = 0;
 const INVALID: u8 = 1;
 const PANICS: u8 = 2;
@@ -147,11 +153,11 @@ const PANICS: u8 = 2;
 const RENAMED: u8 = 3;
 
 /// A node passing every call through to its component's own, panicking when told to.
-struct Failing(Box<dyn DynNode>);
+struct Failing(Box<dyn DynNode>, Arc<Steer>);
 
 impl DynNode for Failing {
     fn call(&mut self, function: usize, io: &mut Io) {
-        assert!(!CALL_PANICS.load(Ordering::SeqCst), "injected crash");
+        assert!(!self.1.call_panics.load(Ordering::SeqCst), "injected crash");
         self.0.call(function, io);
     }
     fn words_version(&self) -> u64 {
@@ -181,17 +187,18 @@ impl DynNode for Failing {
 }
 
 /// Component `make`, its nodes failing when told to.
-fn failing(make: MakeComponent) -> MakeComponent {
+fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
     mr_core::component_maker(move || {
         let c = make();
         let new = c.new.clone();
+        let steer = steer.clone();
         Component {
             new: mr_core::node_maker(move |k| {
                 assert!(
-                    !(KNOB_PANICS.load(Ordering::SeqCst) && k.get("tmax") < 100.0),
+                    !(steer.knob_panics.load(Ordering::SeqCst) && k.get("tmax") < 100.0),
                     "injected crash in a knob change"
                 );
-                Failing(new(k)).boxed()
+                Failing(new(k), steer.clone()).boxed()
             }),
             ..c
         }
@@ -205,15 +212,15 @@ impl Failing {
 }
 
 /// spine-post.graph (the spine and a tone curve, two nodes with knobs) with its node `prim`
-/// failing when told to, compiled unfused as [`MAKING`]
+/// failing when told to, compiled unfused as `steer.making`
 /// says.
-fn failing_spine() -> Result<Program, String> {
+fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
     let (mut g, mut lib) = (graph("spine-post.graph"), mr_parts::library());
     let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
-    lib.components.push(("failing", failing(make)));
+    lib.components.push(("failing", failing(make, steer.clone())));
     g.nodes[at].component = "failing".into();
-    match MAKING.load(Ordering::SeqCst) {
+    match steer.making.load(Ordering::SeqCst) {
         INVALID => g.nodes[at].component = "no_such_component".into(),
         PANICS => panic!("injected crash while making"),
         RENAMED => {
@@ -260,6 +267,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     if compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
+    let steer = Arc::new(Steer::default());
     let alone = alone();
     let healthy: Vec<Renderer> = alone.iter().map(|(name, _)| start(name)).collect();
     // The others give their next frame as alone, whatever happens to the one restarted.
@@ -271,9 +279,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     };
     let knobs: Vec<Knob> = vec![("prim".into(), "tmax".into(), 35.0), ("post".into(), "white".into(), 1.0)];
     let (expected, plain) = {
-        let mut p = failing_spine().unwrap();
+        let mut p = failing_spine(&steer).unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
-        let mut p = failing_spine().unwrap();
+        let mut p = failing_spine(&steer).unwrap();
         for (n, k, v) in &knobs {
             p.set_knob(n, k, *v).unwrap();
         }
@@ -282,7 +290,10 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     };
     assert_ne!(expected[0], plain[0], "the knobs do not show");
 
-    let mut r = Renderer::start("restarted", failing_spine);
+    let mut r = Renderer::start("restarted", {
+        let steer = steer.clone();
+        move || failing_spine(&steer)
+    });
     // One knob set by a shot (with one refused, which is not kept), one by work handed over.
     let shot = r
         .shoot(vec![knobs[0].clone(), ("no_such_node".into(), "x".into(), 1.0)], false)
@@ -293,9 +304,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     assert_eq!(frames(&r), expected);
 
     // A crash in a node: failed with the same failure until restarted.
-    CALL_PANICS.store(true, Ordering::SeqCst);
+    steer.call_panics.store(true, Ordering::SeqCst);
     let failure = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
-    CALL_PANICS.store(false, Ordering::SeqCst);
+    steer.call_panics.store(false, Ordering::SeqCst);
     println!("crash in a node: {failure}");
     others(0);
     for frame in [true, false] {
@@ -330,20 +341,20 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     // Restarts that cannot compile, or crash while making or setting a knob: shown, kept,
     // and tried again.
     for (making, says) in [(INVALID, "no_such_component"), (PANICS, "injected crash while making")] {
-        MAKING.store(making, Ordering::SeqCst);
+        steer.making.store(making, Ordering::SeqCst);
         for _ in 0..2 {
             let failure = r.restart().wait().expect_err("restarted what cannot be made");
             println!("restart: {failure}");
             assert!(failure.reason.contains(says), "{failure}");
             assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
         }
-        MAKING.store(SOUND, Ordering::SeqCst);
+        steer.making.store(SOUND, Ordering::SeqCst);
         assert_eq!(r.restart().wait(), Ok(vec![]));
         assert_eq!(frames(&r), expected, "after a restart that could not be made");
     }
-    KNOB_PANICS.store(true, Ordering::SeqCst);
+    steer.knob_panics.store(true, Ordering::SeqCst);
     let failure = r.restart().wait().expect_err("a crashing knob was set again");
-    KNOB_PANICS.store(false, Ordering::SeqCst);
+    steer.knob_panics.store(false, Ordering::SeqCst);
     println!("restart: {failure}");
     assert!(failure.reason.contains("injected crash in a knob change"), "{failure}");
     assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs, Err(failure));
@@ -351,11 +362,11 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     assert_eq!(frames(&r), expected, "after a restart a knob crashed");
 
     // A knob refused at a restart is said, and set again by the next.
-    MAKING.store(RENAMED, Ordering::SeqCst);
+    steer.making.store(RENAMED, Ordering::SeqCst);
     let refused = r.restart().wait().unwrap();
     assert!(refused.len() == 1 && refused[0].contains("no node `post`"), "{refused:?}");
     r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs.unwrap();
-    MAKING.store(SOUND, Ordering::SeqCst);
+    steer.making.store(SOUND, Ordering::SeqCst);
     assert_eq!(r.restart().wait(), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a refused knob");
     others(2);

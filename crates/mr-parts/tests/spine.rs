@@ -170,7 +170,7 @@ struct Placements {
     candidates: usize,
     /// Graphs compiled to find which of them compile.
     compiled: usize,
-    /// Component declarations made on the way ([`mr_core::components_made`]).
+    /// Component declarations made on the way ([`mr_core::Library::components_made`]).
     made: usize,
 }
 
@@ -195,7 +195,7 @@ fn find_placements() -> Option<Placements> {
         eprintln!("SKIPPED: {e:?}");
         return None;
     }
-    let made_before = mr_core::components_made();
+    let made_before = lib.components_made();
     let made = lib.made();
     let (mut candidates, mut compiled) = (0, 0);
     let mut all = vec![];
@@ -232,7 +232,7 @@ fn find_placements() -> Option<Placements> {
             }
         }
     }
-    let made = mr_core::components_made() - made_before;
+    let made = lib.components_made() - made_before;
     Some(Placements { all, candidates, compiled, made })
 }
 

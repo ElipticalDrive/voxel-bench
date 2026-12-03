@@ -3,22 +3,22 @@
 //! most one declaration per component its nodes name, or per component of the library where
 //! the graph has input nodes (their stored types are found among all components), a second
 //! compile with the same library none, and a library changed or copied makes anew. Counted by
-//! [`mr_core::components_made`] (on this thread).
+//! [`mr_core::Library::components_made`].
 use mr_testing::{graph, unopened};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mr_core::{Graph, Options, Program, components_made};
+use mr_core::{Graph, Options, Program};
 
 
 /// The makes of compiling `g` with `lib` (`None` where its devices cannot be opened here).
 fn makes(g: &Graph, lib: &mr_core::Library) -> Option<usize> {
-    let before = components_made();
+    let before = lib.components_made();
     match Program::compile_with(g, lib, Options::default()) {
         Err(e) if unopened(&e) => None,
         Err(e) => panic!("{e:?}"),
-        Ok(_) => Some(components_made() - before),
+        Ok(_) => Some(lib.components_made() - before),
     }
 }
 

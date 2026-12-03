@@ -120,6 +120,12 @@ impl Program {
         self.traffic.clone()
     }
 
+    /// The count of calls through open values' dynamic forms that its nodes' values make: shared,
+    /// kept by a program compiled from it.
+    pub fn open_calls(&self) -> std::sync::Arc<crate::OpenCalls> {
+        self.open_calls.clone()
+    }
+
     /// Its producers as they are now, to count the changes asked of them while they ran:
     /// shared, so read while it runs.
     pub fn asked_in_runs(&self) -> crate::AskedInRuns {

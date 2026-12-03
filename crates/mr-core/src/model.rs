@@ -1213,9 +1213,15 @@ pub struct Io<'a> {
     pub(crate) keys_wanted: Vec<bool>,
     /// Per output, the keys handed.
     pub(crate) keys: Vec<Option<Vec<u32>>>,
+    /// The program's count of calls through open values' dynamic forms.
+    pub(crate) open_calls: std::sync::Arc<crate::OpenCalls>,
 }
 
 impl Io<'_> {
+    /// Where the values this call makes count their calls through dynamic forms.
+    pub fn open_calls(&self) -> &std::sync::Arc<crate::OpenCalls> {
+        &self.open_calls
+    }
     /// The value on input `i` as the system holds it, if connected.
     pub fn value(&self, i: usize) -> Option<&Value> {
         self.inputs[i]
@@ -1408,6 +1414,8 @@ pub struct Library {
     /// Each component's declaration as made, with the function it was made by: handed out
     /// while the library lists that function under that name ([`Library::component`]).
     pub(crate) declared: std::sync::Mutex<Vec<(&'static str, MakeComponent, Component)>>,
+    /// How many declarations this library has made so far ([`Library::components_made`]).
+    pub(crate) made_count: std::sync::atomic::AtomicUsize,
 }
 
 /// A copy makes its declarations anew when asked: what a component's function gives may have
@@ -1418,25 +1426,15 @@ impl Clone for Library {
     }
 }
 
-thread_local! {
-    static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Makes a component's declaration, counted ([`components_made`]).
-pub(crate) fn make(f: &MakeComponent) -> Component {
-    MADE.with(|m| m.set(m.get() + 1));
-    f()
-}
-
-/// How many component declarations the core has made on this thread so far.
-pub fn components_made() -> usize {
-    MADE.with(|m| m.get())
-}
-
 impl Library {
     /// The library of these parts.
     pub fn new(components: Vec<(&'static str, MakeComponent)>, types: Vec<(&'static str, MakeNodeType)>, apis: Vec<(&'static str, crate::ApiDecl)>) -> Library {
-        Library { components, types, apis, made: Default::default(), declared: Default::default() }
+        Library { components, types, apis, made: Default::default(), declared: Default::default(), made_count: Default::default() }
+    }
+
+    /// How many component declarations this library has made so far (a copy starts at zero).
+    pub fn components_made(&self) -> usize {
+        self.made_count.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The declaration of component `name`, if the library has it: made once, kept while the
@@ -1457,7 +1455,8 @@ impl Library {
             return c;
         }
         // Made outside the lock: a maker may ask the library itself.
-        let c = make(f);
+        self.made_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let c = f();
         let mut declared = lock();
         declared.retain(|(n, _, _)| *n != name);
         declared.push((name, f.clone(), c.clone()));

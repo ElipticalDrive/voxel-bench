@@ -136,7 +136,7 @@ fn call_all(c: &Component, node: &mut dyn crate::DynNode, order: &[usize], input
     let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
     for &f in order {
         let extent = extent(c, f, inputs);
-        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![] };
+        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![], open_calls: Default::default() };
         catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| format!("`{}` panicked: {}", c.functions[f].name, said(&p)))?;
         for (p, v) in io.outputs.into_iter().enumerate() {
             if let Some(v) = v {

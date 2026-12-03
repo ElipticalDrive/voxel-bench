@@ -4,8 +4,8 @@
 //! the checks, which their types' metadata forms give (`mr_core::meta`).
 use mr_testing::unopened;
 use std::any::{Any, TypeId};
-use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use mr_core::check::{Sampling, Score, check, check_all, reference_of};
@@ -126,13 +126,13 @@ fn an_untrusted_reference_scores_nothing() {
 #[test]
 fn every_technique_scores_against_its_reference() {
     let lib = mr_parts::library();
-    let made = mr_core::components_made();
+    let made = lib.components_made();
     let (scores, uncovered) = check_all(&lib, &Sampling::default());
-    let made = mr_core::components_made() - made;
+    let made = lib.components_made() - made;
     for s in &scores {
         println!("{s}");
     }
-    println!("check_all made {made} component declarations on this thread ({} components)", lib.components.len());
+    println!("check_all made {made} component declarations ({} components)", lib.components.len());
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
     let judged = mr_core::guard::Records::load(&path).unwrap().judge(&scores);
     for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
@@ -686,23 +686,22 @@ type Seen<F> = (BTreeSet<F>, BTreeSet<String>);
 /// How many frames a check runs.
 const FRAMES: usize = 3;
 
-thread_local! {
-    /// Whether the last of the frames is being made (on the thread making it).
-    static LAST: Cell<bool> = const { Cell::new(false) };
-}
+/// Whether the last of the frames is being made: set by [`run`], read by the nodes it watches.
+type Last = Arc<AtomicBool>;
 
 /// Component `own`, its nodes watched as `watch` says, what they did put in `seen`: the
 /// functions called natively, and those that changed their node's state without declaring it.
-fn watched(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>) -> MakeComponent {
-    mr_core::component_maker(move || watched_of(own.clone(), watch, seen.clone()))
+fn watched(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>, last: Last) -> MakeComponent {
+    mr_core::component_maker(move || watched_of(own.clone(), watch, seen.clone(), last.clone()))
 }
 
-fn watched_of(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>) -> Component {
+fn watched_of(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>, last: Last) -> Component {
     let declared = own();
     Component {
         new: mr_core::node_maker(move |k| {
             let c = own();
             let seen = seen.clone();
+            let last = last.clone();
             let inner = (c.new)(k);
             let mut apart: Vec<[Box<dyn DynNode>; 2]> = match watch {
                 Watch::Twice => vec![],
@@ -718,7 +717,7 @@ fn watched_of(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static st
                     return inner.call(f, io);
                 }
                 if let Some(own) = apart.get_mut(f) {
-                    return own[LAST.get() as usize].call(f, io);
+                    return own[last.load(Ordering::SeqCst) as usize].call(f, io);
                 }
                 let state = |n: &dyn DynNode| (n.words_version(), n.words());
                 let before = state(inner);
@@ -1001,8 +1000,8 @@ type Frames = Vec<Vec<Vec<u32>>>;
 
 /// The program of `graph` and its frames, each on other made values; `None` (said) where a device cannot be opened or lacks
 /// what the code needs.
-fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options) -> Option<(mr_core::Program, Frames)> {
-    LAST.set(false);
+fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last: &Last) -> Option<(mr_core::Program, Frames)> {
+    last.store(false, Ordering::SeqCst);
     let lacking = |e: &mr_core::Invalid| e.reason.contains("cannot be opened") || e.reason.contains("no hardware ray queries");
     let mut p = match mr_core::Program::compile_with(graph, lib, options) {
         Ok(p) => p,
@@ -1024,7 +1023,7 @@ fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options) -> O
         .collect();
     let mut frames = vec![];
     for i in 0..FRAMES {
-        LAST.set(i + 1 == FRAMES);
+        last.store(i + 1 == FRAMES, Ordering::SeqCst);
         for id in reseeded.iter().filter(|_| i > 0) {
             p.set_knob(id, "seed", (i + 1) as f64).unwrap_or_else(|e| panic!("{said}:\n{graph}{e}"));
         }
@@ -1066,11 +1065,12 @@ fn a_function_changes_no_state_it_does_not_declare() {
         let own = lib.listed(name).expect("listed").1.clone();
         let mut with = lib.clone();
         let seen = Arc::new(Mutex::new(Seen::default()));
+        let last = Last::default();
         let (made, not) = settings(&lib, &parts, (name, c), &at, false);
         failed.extend(not);
         let mut skipped = false;
         for (said, graph) in made {
-            let Some((_, once)) = run(&said, &graph, &lib, UNFUSED) else {
+            let Some((_, once)) = run(&said, &graph, &lib, UNFUSED, &last) else {
                 skipped = true;
                 continue;
             };
@@ -1081,8 +1081,8 @@ fn a_function_changes_no_state_it_does_not_declare() {
                 (Watch::Apart, "calling its functions that declare no write of state on nodes of their own"),
             ];
             for (watch, how) in how {
-                with.components.iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched(own.clone(), watch, seen.clone());
-                let (_, frames) = run(&said, &graph, &with, UNFUSED).expect("it ran before");
+                with.components.iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched(own.clone(), watch, seen.clone(), last.clone());
+                let (_, frames) = run(&said, &graph, &with, UNFUSED, &last).expect("it ran before");
                 if frames != once {
                     failed.push(format!("{said}: {how} changed its outputs"));
                 }
@@ -1117,7 +1117,7 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
         not.iter().for_each(|n| println!("{n} (natively)"));
         for (said, graph) in made {
             let options = |swap_checks| mr_core::Options { fuse: true, swap_checks, ..UNFUSED };
-            let (p, again) = run(&said, &graph, &lib, options(FRAMES as u32)).expect("native");
+            let (p, again) = run(&said, &graph, &lib, options(FRAMES as u32), &Last::default()).expect("native");
             if p.swap_checks().is_empty() {
                 continue;
             }
@@ -1140,7 +1140,7 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
                     Err(why) => _ = beside.insert(format!("{function}: {why}")),
                 }
             }
-            let (_, once) = run(&said, &graph, &lib, options(0)).expect("native");
+            let (_, once) = run(&said, &graph, &lib, options(0), &Last::default()).expect("native");
             if once != again {
                 failed.push(format!("{said}: running its built functions again changed later frames\n{graph}"));
             }
@@ -1152,15 +1152,14 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// What the functions run on a device did: every (node, function) run there, itself or compiled
-/// into one that was, and those that changed a state they do not declare they write.
-static RUN: Mutex<Seen<(String, &'static str)>> = Mutex::new((BTreeSet::new(), BTreeSet::new()));
-
 /// A back end holding words passing everything through to the wrapped API's, reading the state
 /// bound to each function back before and after it runs: only what the function declares it
 /// writes may change.
 struct Reading {
     inner: Box<dyn Backend>,
+    /// What the functions run on a device did: every (node, function) run there, itself or
+    /// compiled into one that was, and those that changed a state they do not declare they write.
+    run: Arc<Mutex<Seen<(String, &'static str)>>>,
     /// The buffers made and their words (no buffer kept alive).
     sizes: Mutex<Vec<(Weak<dyn Any + Send + Sync>, usize)>>,
 }
@@ -1239,7 +1238,7 @@ impl Backend for Reading {
         let before = self.state(r, binds);
         self.inner.run(&r.built, binds, calls, extent);
         let after = self.state(r, binds);
-        let mut seen = RUN.lock().unwrap();
+        let mut seen = self.run.lock().unwrap();
         seen.0.extend(r.runs.iter().cloned());
         for (k, (_, node)) in r.kept.iter().enumerate() {
             if before[k] != after[k] {
@@ -1273,27 +1272,29 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
     let lib = mr_parts::library();
     let parts = mr_core::meta::meanings(&lib);
     let (mut failed, mut graphs) = (vec![], 0);
+    let ran_on = Arc::new(Mutex::new(Seen::default()));
     for place in places(&lib, false) {
         let mut with = lib.clone();
         let api = &mut with.apis.iter_mut().find(|a| a.0 == place.api).expect("listed").1;
         let inner = api.open.clone();
-        api.open = mr_core::opener(move |device| Ok(Box::new(Reading { inner: inner(device)?, sizes: Mutex::new(vec![]) })));
+        let ran = ran_on.clone();
+        api.open = mr_core::opener(move |device| Ok(Box::new(Reading { inner: inner(device)?, run: ran.clone(), sizes: Mutex::new(vec![]) })));
         let at = [vec![place], places(&lib, true)].concat();
         let has = |f: &FnDecl| f.apis.contains(&place.api);
         for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(has)) {
-            *RUN.lock().unwrap() = Default::default();
+            *ran_on.lock().unwrap() = Default::default();
             let mut skipped = false;
             for fuse in [false, true] {
                 let (made, not) = settings(&lib, &parts, (name, c), &at, fuse);
                 failed.extend(not);
                 for (said, graph) in made {
-                    match run(&said, &graph, &with, mr_core::Options { fuse, ..UNFUSED }) {
+                    match run(&said, &graph, &with, mr_core::Options { fuse, ..UNFUSED }, &Last::default()) {
                         Some(_) => graphs += 1,
                         None => skipped = true,
                     }
                 }
             }
-            let (ran, undeclared) = std::mem::take(&mut *RUN.lock().unwrap());
+            let (ran, undeclared) = std::mem::take(&mut *ran_on.lock().unwrap());
             failed.extend(undeclared.into_iter().map(|u| format!("{name} in {}: {u}", place.api)));
             let ran = |f: &FnDecl| ran.iter().any(|(id, g)| id.split(' ').next() == Some("n0") && *g == f.name);
             for f in c.functions.iter().filter(|f| !skipped && has(f) && !ran(f)) {

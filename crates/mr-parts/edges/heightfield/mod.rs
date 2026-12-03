@@ -2,7 +2,7 @@
 //! per column.
 use std::sync::Arc;
 
-use crate::indirect::{Indirect, tick};
+use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Difference, Element, Field, Number, Port};
 
@@ -67,11 +67,11 @@ impl<T: Heightfield + ?Sized> Heightfield for Arc<T> {
 /// Its dynamic form: each call counted.
 impl<T: Heightfield> Heightfield for Indirect<T> {
     fn bounds(&self) -> ([i32; 2], [i32; 2]) {
-        tick();
+        self.tick();
         self.0.bounds()
     }
     fn column(&self, x: i32, z: i32) -> Option<Column> {
-        tick();
+        self.tick();
         self.0.column(x, z)
     }
 }
@@ -80,7 +80,7 @@ impl<T: Heightfield> Heightfield for Indirect<T> {
 /// `port` as its dynamic form.
 #[inline]
 pub fn give<T: Heightfield + Send + Sync + 'static>(io: &mut mr_core::Io, port: usize, value: T) {
-    io.put::<Value>(port, crate::indirect::shared(value));
+    io.put::<Value>(port, crate::indirect::shared(value, io.open_calls()));
 }
 
 /// The heightfield carried, as its dynamic form (scalar code calling it at run time).

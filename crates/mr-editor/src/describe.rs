@@ -5,7 +5,7 @@ use std::{
 };
 
 use mr_core::{
-    Component, Feature, Graph, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, MakeNodeType,
+    Component, Feature, Graph, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
     graph::{EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
 };
@@ -245,8 +245,8 @@ fn port(p: &Port, name: String) -> PortAbout {
 /// The types ports of `lib` carry, by name.
 fn edge_types(lib: &Library, names: &HashMap<TypeId, String>) -> Vec<EdgeTypeAbout> {
     let mut out: BTreeMap<String, EdgeTypeAbout> = BTreeMap::new();
-    for (component, make) in &lib.components {
-        let c = make();
+    for part in &lib.made().parts {
+        let (component, c) = (part.name, part.component.clone());
         for (p, gives) in c.inputs.iter().map(|p| (p, false)).chain(c.outputs.iter().map(|p| (p, true))) {
             let name = names[&p.ty].clone();
             let t = out.entry(name.clone()).or_insert_with(|| EdgeTypeAbout {
@@ -316,21 +316,21 @@ impl Described {
                 apis,
             }
         };
-        let components = lib.components.iter().map(|(n, make)| (*n, about(make()))).collect();
+        let made = lib.made();
+        let components = made.parts.iter().map(|p| (p.name, about(p.component.clone()))).collect();
         let named = |ty: TypeId, else_: &str| names.get(&ty).cloned().unwrap_or_else(|| else_.into());
         let world = |(name, w): (_, mr_parts::World)| {
             let types: Vec<TypeId> = w.feeds.iter().map(|f| f.0).collect();
             WorldAbout { name, doc: w.doc, settings: w.settings, feeds: types.iter().map(|t| named(*t, "a type no port carries")).collect(), types }
         };
-        let node_type = |(name, make): &(&'static str, MakeNodeType)| {
-            let t = make();
+        let node_type = |(name, t): &(&'static str, NodeType)| {
             let all = |ends: &[EdgeOf]| ends.iter().map(|e| named(e.ty, e.ty_name)).collect();
             NodeTypeAbout { name, doc: t.doc, takes: all(&t.inputs), gives: all(&t.outputs), form: t.form }
         };
         let observers = mr_parts::observers();
         Described {
             components,
-            node_types: lib.types.iter().map(node_type).collect(),
+            node_types: made.types.iter().map(node_type).collect(),
             edge_types: edge_types(lib, &names),
             api_facts: lib.apis.iter().map(|(n, d)| api(n, d)).collect(),
             shown: types.iter().filter(|(_, p)| observers.iter().any(|o| o.ty == p.ty)).map(|t| t.0.clone()).collect(),

@@ -18,6 +18,7 @@ pub mod known;
 pub mod math;
 pub mod meta;
 pub mod model;
+mod open_calls;
 pub mod parts;
 pub mod renderer;
 pub mod requested;
@@ -31,11 +32,12 @@ pub use backend::{
 };
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Options, Program, REPLACES, SwapCheck, refuse};
 pub use graph::Graph;
+pub use open_calls::OpenCalls;
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, CheckedBy, Combine, Component, Container, Cursor, CursorValue, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Group, Io, NodeRef,
     Field, Keeps, KnobDecl, Knobs, Library, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, Parts, Port, Rank, Read, Region, Stored, Takes, TypeFn, TypePart, Use, Value, Within, Write,
-    Variant, chosen, chosen_code, component_maker, components_made, known_maker, measure_of, node_maker, variant,
+    Variant, chosen, chosen_code, component_maker, known_maker, measure_of, node_maker, variant,
 };
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;

@@ -7,7 +7,7 @@ use mr_testing::graph;
 use std::fs;
 
 use mr_core::{Access, Builds, Domain, Graph, Options, Program, Read};
-use mr_parts::{Fed, image::Image, indirect};
+use mr_parts::{Fed, image::Image};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 40];
@@ -21,10 +21,11 @@ fn counted(g: &Graph, options: Options) -> (Vec<(String, Image)>, u64) {
     mr_parts::set_size(&mut p, SCREEN).unwrap();
     p.frame().unwrap();
     p.frame().unwrap();
-    indirect::counting(true);
+    let open = p.program.open_calls();
+    open.counting(true);
     let out = p.frame().unwrap();
-    let calls = indirect::calls();
-    indirect::counting(false);
+    let calls = open.calls();
+    open.counting(false);
     (mr_parts::images(&out, Some(SCREEN)), calls)
 }
 
