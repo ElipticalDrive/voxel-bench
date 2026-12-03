@@ -775,3 +775,89 @@ pub mod parts {
         })
     }
 }
+
+/// Open functions called from a function over `Domain::Once` (`tests/elements_once.rs`): a
+/// table giving `pick(k)` = `7 k + 3`, and a caller asking it twice once a frame.
+pub mod once {
+    use std::sync::Arc;
+
+    use mr_core::{DynNode, Io};
+
+    use crate::indirect::{self, Indirect};
+
+    /// The open functions of the table type.
+    pub trait Pick {
+        fn pick(&self, k: u32) -> u32;
+    }
+
+    /// What an edge of the table type carries.
+    pub type Value = Arc<dyn Pick + Send + Sync>;
+
+    impl<T: Pick + ?Sized> Pick for &T {
+        #[inline]
+        fn pick(&self, k: u32) -> u32 {
+            (**self).pick(k)
+        }
+    }
+
+    impl<T: Pick> Pick for Indirect<T> {
+        fn pick(&self, k: u32) -> u32 {
+            self.tick();
+            self.0.pick(k)
+        }
+    }
+
+    /// The carried value as its dynamic form.
+    #[inline]
+    pub fn open(v: &Value) -> &(dyn Pick + Send + Sync) {
+        &**v
+    }
+
+    pub const OPEN: &str = concat!(module_path!(), "::{open}");
+
+    /// The provider's own value.
+    pub struct Table;
+
+    impl Pick for Table {
+        #[inline]
+        fn pick(&self, k: u32) -> u32 {
+            7 * k + 3
+        }
+    }
+
+    /// The provider's node.
+    pub struct Giver;
+
+    pub const GIVE: &str = concat!(module_path!(), "::{table}");
+
+    /// The table, for code built together and the node's own `call` alike.
+    #[inline]
+    pub fn table(_: &Giver) -> Table {
+        Table
+    }
+
+    impl DynNode for Giver {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            io.put::<Value>(0, indirect::shared(table(self), io.open_calls()));
+        }
+    }
+
+    /// The caller's node.
+    pub struct Asker;
+
+    pub const ASK: &str = concat!(module_path!(), "::{ask}");
+
+    /// What the caller makes of its table: `pick(5) + pick(7)`.
+    #[inline]
+    pub fn ask<P: Pick + ?Sized>(_: &Asker, p: &P) -> u32 {
+        p.pick(5) + p.pick(7)
+    }
+
+    impl DynNode for Asker {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let p: &Value = io.input(0);
+            let v = ask(self, &**p);
+            io.put::<Vec<u32>>(0, vec![v]);
+        }
+    }
+}
