@@ -1,7 +1,7 @@
 //! Case `edge` left free is free of each ray, with planted triangle queries.
 use crate::edges::{
     ray_query::{
-        self, Hit, Orient, RayQuery,
+        self, Hit, Set, RayQuery,
         mixed::{Resolve, free_of_each_ray, like, resolved},
     },
     triangles,
@@ -15,7 +15,7 @@ struct Edges(triangles::Value, Resolve);
 
 impl Edges {
     /// The nearest triangle (of equal ones the first) met by `ray`, its edges its own if `closed`.
-    fn nearest<O: Orient>(&self, ray: &Ray, tmax: f32, closed: bool) -> Option<Hit<O>> {
+    fn nearest<O: Set>(&self, ray: &Ray, tmax: f32, closed: bool) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
         let mut best: Option<(f64, V, bool, u16)> = None;
         for tri in self.0.iter() {
@@ -35,18 +35,18 @@ impl Edges {
                 best = Some((t, n, towards < 0.0, tri.material));
             }
         }
-        best.map(|(t, n, facing, m)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), m, || triangles::orientation(n, facing)))
+        best.map(|(t, n, facing, m)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), m).orientation(|| triangles::orientation(n, facing)))
     }
 }
 
-impl<O: Orient> RayQuery<O> for Edges {
+impl<O: Set> RayQuery<O> for Edges {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         resolved(self.1, ray, |mode| self.nearest(ray, tmax, mode == 0))
     }
 }
 
 /// A node giving [`Edges`]; whether its hits hold the orientation.
-struct Node(Resolve, bool);
+struct Node(Resolve, u32);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -56,11 +56,11 @@ impl DynNode for Node {
 }
 
 fn mixed(k: &Knobs) -> Box<dyn DynNode> {
-    Box::new(Node(Resolve::Mixed, k.output_holds(0, ray_query::ORIENTATION)))
+    Box::new(Node(Resolve::Mixed, ray_query::held_out(k, 0)))
 }
 
 fn off(k: &Knobs) -> Box<dyn DynNode> {
-    Box::new(Node(Resolve::Off, k.output_holds(0, ray_query::ORIENTATION)))
+    Box::new(Node(Resolve::Off, ray_query::held_out(k, 0)))
 }
 
 fn planted(new: fn(&Knobs) -> Box<dyn DynNode>, mode: &'static str) -> Component {

@@ -7,20 +7,20 @@ use crate::edges::{
     camera::{self, Camera},
     faces::{self, Face},
     field::{self, Field},
-    ray_query::{self, Hit, Orient},
+    ray_query::{self, Hit, Set},
     camera_data,
 };
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
-    /// Whether its hits hold the orientation.
-    oriented: bool,
+    /// The parts its hits hold.
+    held: u32,
 }
 
 /// Where the ray through `px` meets `face` from its front, if within `tmax`.
 #[inline]
-fn meet<O: Orient, C: Camera + ?Sized>(cam: &C, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Option<Hit<O>> {
+fn meet<O: Set, C: Camera + ?Sized>(cam: &C, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Option<Hit<O>> {
     let a = face.axis();
     let n = face.normal[a] as f32;
     let ray = cam.ray(px, screen);
@@ -39,7 +39,7 @@ fn meet<O: Orient, C: Camera + ?Sized>(cam: &C, face: &Face, px: [u32; 2], scree
             return None;
         }
     }
-    Some(Hit::new(t, face.cell, face.material, || face.normal.map(f32::from)))
+    Some(Hit::new(t, face.cell, face.material).orientation(|| face.normal.map(f32::from)))
 }
 
 /// The face's four corners.
@@ -88,11 +88,12 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, face: Face) {
             let e = -n * d;
             if (!(pb >= (lo[b] - ray.origin[b]) * e && pb <= (hi[b] - ray.origin[b]) * e)) { continue; }
             if (!(pc >= (lo[c] - ray.origin[c]) * e && pc <= (hi[c] - ray.origin[c]) * e)) { continue; }
+            var h: $type.hits;
+            h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = face.material;
 $holds hits.orientation
-            $scatter.hits(y * screen.x + x, t, HitN(t, cell.x, cell.y, cell.z, f32(normal.x), f32(normal.y), f32(normal.z), face.material));
-$else
-            $scatter.hits(y * screen.x + x, t, Hit(t, cell.x, cell.y, cell.z, face.material));
+            h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);
 $end
+            $scatter.hits(y * screen.x + x, t, h);
         }
     }
 }
@@ -102,7 +103,7 @@ $end
 /// distance and the hit, for scalar code built together (the camera compiled in where the build
 /// gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Orient, C: Camera + ?Sized>(
+pub fn hits<O: Set, C: Camera + ?Sized>(
     node: &Node,
     _: u32,
     _: u32,
@@ -124,7 +125,7 @@ ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u
     face: &Face, hits: &mut Vec<(u32, f32, Hit<O>)>));
 
 impl Node {
-    fn run<O: Orient>(&self, io: &mut Io) {
+    fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let faces: &faces::Value = io.input(1);
         let screen = io.extent;
@@ -149,16 +150,23 @@ impl Node {
     }
 }
 
+impl ray_query::Holding for Node {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        Node::run::<S>(self, io)
+    }
+}
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        if self.oriented { self.run::<ray_query::Orientation>(io) } else { self.run::<()>(io) }
+        let held = self.held;
+        ray_query::run(self, held, io)
     }
 }
 
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
@@ -171,7 +179,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         ..Component::new(
             "The nearest front face hit through each pixel, faces scattered into the screen.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
+            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, held: ray_query::held_out(k, 0) })),
         )
     }
 }

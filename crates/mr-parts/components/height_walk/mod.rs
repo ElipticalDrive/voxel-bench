@@ -4,21 +4,21 @@ mod known;
 
 use crate::edges::{
     heightfield::{self, Heightfield},
-    ray_query::{self, Allowed, Hit, Orient, RayQuery, Rules},
+    ray_query::{self, Allowed, Hit, Set, RayQuery, Rules},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
 pub struct Cells(Vec<([i32; 3], u16)>, Allowed);
 
-impl<O: Orient> RayQuery<O> for Cells {
+impl<O: Set> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1)
     }
 }
 
-/// How corner cases are decided, and whether its query's hits hold the orientation.
-pub struct Node(Allowed, bool);
+/// How corner cases are decided, and the parts its query's hits hold.
+pub struct Node(Allowed, u32);
 
 /// Its query, for scalar code built together (the heightfield compiled in where the build gives
 /// it as its provider's own value) and its node's own `call` alike.
@@ -37,7 +37,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![heightfield::port("heightfield")],
-        outputs: vec![ray_query::port("query")],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: Rules::knobs(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
@@ -52,7 +52,7 @@ pub fn component() -> Component {
         cases: Rules::cases(),
         ..Component::new(
             "Reference: the nearest box of every column's cells along the ray.",
-            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k), k.output_holds(0, ray_query::ORIENTATION)))),
+            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k), ray_query::held_out(k, 0)))),
         )
     }
 }

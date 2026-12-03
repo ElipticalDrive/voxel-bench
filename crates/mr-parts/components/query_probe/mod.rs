@@ -11,7 +11,7 @@ use crate::random::ray;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    ray_query::{self, Hit, Orient, Orientation, RayQuery},
+    ray_query::{self, Hit, Set, RayQuery},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -75,11 +75,7 @@ fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> $type.hits {
         tmax = abs($self.exact($self.r(s, i, 9u), range));
     }
     let h = $query.cast(Ray(origin, dir), tmax);
-$holds hits.orientation
-    return h;
-$else
-    return Hit(h.t, h.cx, h.cy, h.cz, h.material);
-$end
+    return $as.hits.query(h);
 }
 ";
 
@@ -87,15 +83,15 @@ pub struct Node {
     seed: u32,
     range: u32,
     aim: bool,
-    /// Whether its hits hold the orientation.
-    oriented: bool,
+    /// The parts its hits hold.
+    held: u32,
 }
 
 /// The query's answer along the ray of pixel `px`, for scalar code built together (the query
 /// compiled in where the build gives it as its provider's own value) and its node's own `call`
 /// alike.
 #[inline]
-pub fn hits<I: Orient, O: Orient, Q: RayQuery<I> + ?Sized>(
+pub fn hits<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
@@ -107,14 +103,21 @@ pub fn hits<I: Orient, O: Orient, Q: RayQuery<I> + ?Sized>(
 ray_query::holdings!(hits<Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2], query: &Q)
     -> Hit<O>);
 
+impl ray_query::Holding for Node {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        Node::run::<S>(self, io)
+    }
+}
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        if self.oriented { self.run::<Orientation>(io) } else { self.run::<()>(io) }
+        let held = self.held;
+        ray_query::run(self, held, io)
     }
 }
 
 impl Node {
-    fn run<O: Orient>(&self, io: &mut Io) {
+    fn run<O: Set>(&self, io: &mut Io) {
         let q = ray_query::input::<O>(io, 0);
         let extent = io.extent;
         let out = Field::from_fn(io.extent, io.rows, |px| hits::<O, O, _>(self, px, extent, &*q));
@@ -139,7 +142,7 @@ pub fn component() -> Component {
         meta: &[("is", "probe")],
         ..Component::new(
             "Samples a ray query: the hits of random rays.",
-            mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0, oriented: k.output_holds(0, ray_query::ORIENTATION) })),
+            mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0, held: ray_query::held_out(k, 0) })),
         )
     }
 }

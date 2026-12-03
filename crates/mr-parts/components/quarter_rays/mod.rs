@@ -12,14 +12,14 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    ray_query::{self, Hit, Orient, Orientation, RayQuery},
+    ray_query::{self, Hit, Set, RayQuery},
     tiles::{self, Tile},
     voxel_volume,
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
-/// Whether its hits hold the orientation.
-pub struct Node(bool);
+/// The parts its hits hold.
+pub struct Node(u32);
 
 /// `t`'s quarters, none empty: split at the middle, rounded up, in x and in y.
 fn quarters(t: Tile) -> Vec<Tile> {
@@ -40,7 +40,7 @@ fn quarters(t: Tile) -> Vec<Tile> {
 /// where the build gives them as their providers' own values) and its node's own `call` alike.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn quarter<I: Orient, O: Orient, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+pub fn quarter<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     _: &Node,
     _: u32,
     _: u32,
@@ -66,13 +66,20 @@ ray_query::holdings!(quarter<C: Camera, Q: RayQuery<I>>(node: &Node, i: u32, cou
     screen: [u32; 2], cam: &C, query: &Q, tile: &Tile, children: &mut Vec<Tile>,
     hits: &mut Vec<(u32, f32, Hit<O>)>));
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        if self.0 { run::<Orientation>(self, io) } else { run::<()>(self, io) }
+impl ray_query::Holding for Node {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        run::<S>(self, io)
     }
 }
 
-fn run<O: Orient>(node: &Node, io: &mut Io) {
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let held = self.0;
+        ray_query::run(self, held, io)
+    }
+}
+
+fn run<O: Set>(node: &Node, io: &mut Io) {
     let cam: &camera::Value = io.input(0);
     let query = ray_query::input::<O>(io, 2);
     let tiles: &tiles::Value = io.input(3);
@@ -114,7 +121,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: tiles quartered down to pixels, every pixel cast; no culling.",
-            mr_core::node_maker(|k| Box::new(Node(k.output_holds(1, ray_query::ORIENTATION)))),
+            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 1)))),
         )
     }
 }

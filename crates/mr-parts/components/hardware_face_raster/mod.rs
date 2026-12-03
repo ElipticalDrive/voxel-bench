@@ -47,11 +47,12 @@ fn $self.hits_at(i: u32, count: u32, screen: vec2<u32>, face: Face, px: vec2<u32
     let e = -n * d;
     if (!(pb >= (lo[b] - ray.origin[b]) * e && pb <= (lo[b] + 1.0 - ray.origin[b]) * e)) { return; }
     if (!(pc >= (lo[c] - ray.origin[c]) * e && pc <= (lo[c] + 1.0 - ray.origin[c]) * e)) { return; }
+    var h: $type.hits;
+    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = face.material;
 $holds hits.orientation
-    $scatter.hits(px.y * screen.x + px.x, t, HitN(t, cell.x, cell.y, cell.z, f32(face.nx), f32(face.ny), f32(face.nz), face.material));
-$else
-    $scatter.hits(px.y * screen.x + px.x, t, Hit(t, cell.x, cell.y, cell.z, face.material));
+    h.nx = f32(face.nx); h.ny = f32(face.ny); h.nz = f32(face.nz);
 $end
+    $scatter.hits(px.y * screen.x + px.x, t, h);
 }
 ";
 
@@ -64,7 +65,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],

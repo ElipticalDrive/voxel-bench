@@ -264,7 +264,7 @@ $end
 
 fn give(c: Counts) -> Component {
     let new = move |k: &mr_core::Knobs| p::new_give(k, &c);
-    component(vec![list("size")], vec![one("out")], over_frame("give", None, Out::One), new, p::GIVE, GIVE)
+    component(vec![list("size")], vec![one("out").gives("twice")], over_frame("give", None, Out::One), new, p::GIVE, GIVE)
 }
 
 const PASS: &str = "
@@ -467,7 +467,7 @@ fn counting(c: Counts) -> Component {
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("count", Domain::Once)
     };
-    let mut c = component(vec![], vec![one("out"), look("look")], count, move |k| {
+    let mut c = component(vec![], vec![one("out").gives("twice"), look("look").gives("twice")], count, move |k| {
         Box::new(Counting { counts: c.clone(), count: 0, out: k.output_holds(0, "twice"), look: k.output_holds(1, "twice") })
     }, "", COUNTING);
     c.functions.push(FnDecl {
@@ -560,7 +560,7 @@ fn kept<const WORDS: bool>(c: Counts) -> Component {
         apis: vec![apis().0],
         ..FnDecl::new("count", Domain::Once)
     };
-    component(vec![], vec![one("out")], f, move |k| Box::new(Kept::<WORDS>(0, k.output_holds(0, "twice"), c.clone())), "", "")
+    component(vec![], vec![one("out").gives("twice")], f, move |k| Box::new(Kept::<WORDS>(0, k.output_holds(0, "twice"), c.clone())), "", "")
 }
 
 const GIVE_TWO: &str = "
@@ -584,7 +584,7 @@ $end
 
 fn give_two(c: Counts) -> Component {
     let new = move |k: &mr_core::Knobs| p::new_give_two(k, &c);
-    component(vec![list("size")], vec![two("out")], over_frame("give_two", None, Out::One), new, p::GIVE_TWO, GIVE_TWO)
+    component(vec![list("size")], vec![two("out").gives("a").gives("b")], over_frame("give_two", None, Out::One), new, p::GIVE_TWO, GIVE_TWO)
 }
 
 const READ_A: &str = "
@@ -626,7 +626,7 @@ fn looks(c: Counts) -> Component {
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("looks", Domain::Open)
     };
-    component(vec![], vec![look("out")], f, move |k| p::new_looks(k, &c), "", LOOKS)
+    component(vec![], vec![look("out").gives("twice")], f, move |k| p::new_looks(k, &c), "", LOOKS)
 }
 
 const SAMPLE_PLAIN: &str = "
@@ -701,7 +701,7 @@ fn roots(c: Counts) -> Component {
         apis: vec![apis().0],
         ..FnDecl::new("roots", Domain::Once)
     };
-    component(vec![], vec![one("out")], f, move |k| Box::new(Roots(k.output_holds(0, "twice"), c.clone())), "", "")
+    component(vec![], vec![one("out").gives("twice")], f, move |k| Box::new(Roots(k.output_holds(0, "twice"), c.clone())), "", "")
 }
 
 /// A function over the items of input 0.
@@ -754,7 +754,7 @@ fn halve(c: Counts) -> Component {
     let new = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
         Box::new(Halve { counts: c.clone(), read: k.input_holds(0, "twice"), next: k.output_holds(0, "twice"), seen: k.output_holds(1, "twice") })
     };
-    component(vec![one("in")], vec![one("next"), one("seen").carries("in")], over_items("halve", vec![emit(0), emit(1)]), new, "", HALVE)
+    component(vec![one("in")], vec![one("next").gives("twice"), one("seen").carries("in")], over_items("halve", vec![emit(0), emit(1)]), new, "", HALVE)
 }
 
 /// Its items again, carried.

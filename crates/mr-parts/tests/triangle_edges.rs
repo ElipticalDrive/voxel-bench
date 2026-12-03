@@ -32,7 +32,7 @@ fn run(gpu: bool) -> Option<Vec<Frame>> {
             let frame = mr_testing::outputs_at(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}"));
             let words = |n: &str| frame.iter().find(|o| o.name == n).unwrap().words.clone();
             let (mesh, hits) = (words("m"), words("h"));
-            out.push((seed, mesh.as_chunks::<10>().0.to_vec(), hits.as_chunks::<8>().0.to_vec()));
+            out.push((seed, mesh.as_chunks::<10>().0.to_vec(), mr_testing::hits8(&hits, (SIZE[0] * SIZE[1]) as usize)));
         }
     }
     Some(out)

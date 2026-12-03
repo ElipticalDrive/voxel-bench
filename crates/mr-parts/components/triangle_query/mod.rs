@@ -6,7 +6,7 @@
 //! `behind`), and where asked the triangle's orientation as the edge type of triangles states it. The triangles are kept as the node's state, given to the
 //! device as words.
 use crate::edges::{
-    ray_query::{self, Hit, Orient, RayQuery},
+    ray_query::{self, Hit, Set, RayQuery},
     triangles::{self, Triangle},
 };
 use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
@@ -62,7 +62,7 @@ fn clear(x: [f32; 3], bound: [f32; 3]) -> Clear {
 /// The triangles, and how far past a hit the point naming its cell is taken.
 pub struct Mesh(triangles::Value, f32);
 
-impl<O: Orient> RayQuery<O> for Mesh {
+impl<O: Set> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin, ray.dir);
         // The nearest so far: t, the triangle, the determinant's sign.
@@ -98,7 +98,7 @@ impl<O: Orient> RayQuery<O> for Mesh {
             best = Some((t, tri, sign > 0));
         }
         best.map(|(t, tri, facing)| {
-            Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material, || {
+            Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material).orientation(|| {
                 let [a, b, c] = tri.corners;
                 triangles::orientation32(cross(sub(b, a), sub(c, a)), facing)
             })
@@ -146,11 +146,7 @@ fn $self.cell_behind(ray: Ray, t: f32) -> vec3<i32> {
     return vec3<i32>(floor(ray.origin + d * t + d * s));
 }
 
-$holds query.orientation
-fn $self.query.cast(ray: Ray, tmax: f32) -> HitN {
-$else
-fn $self.query.cast(ray: Ray, tmax: f32) -> Hit {
-$end
+fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var best = -1;
     var bt = 0.0;
     var facing = false;
@@ -195,23 +191,19 @@ $end
         bt = t;
         facing = sign > 0;
     }
-$holds query.orientation
-    var miss: HitN;
-$else
-    var miss: Hit;
-$end
+    var miss: $type.query;
     if (best < 0) { return miss; }
     let k = u32(best);
     let cell = $self.cell_behind(ray, bt);
-    let material = $self.tris[10u * k + 9u];
+    var h: $type.query;
+    h.t = bt; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * k + 9u];
 $holds query.orientation
     let a = $self.corner(k, 0u);
     let n = $self.cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);
     let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);
-    return HitN(bt, cell.x, cell.y, cell.z, m.x, m.y, m.z, material);
-$else
-    return Hit(bt, cell.x, cell.y, cell.z, material);
+    h.nx = m.x; h.ny = m.y; h.nz = m.z;
 $end
+    return h;
 }
 
 ";
@@ -228,8 +220,8 @@ pub struct Node {
     tris: triangles::Value,
     /// How many times the triangles changed.
     version: u64,
-    /// Whether its query's hits hold the orientation.
-    oriented: bool,
+    /// The parts its query's hits hold ([`ray_query::held_out`]).
+    held: u32,
     /// How far past a hit the point naming its cell is taken.
     behind: f32,
 }
@@ -243,7 +235,7 @@ impl DynNode for Node {
                 self.version += 1;
             }
         } else {
-            ray_query::put(io, 0, self.oriented, query(self));
+            ray_query::put(io, 0, self.held, query(self));
         }
     }
     fn words_version(&self) -> u64 {
@@ -268,7 +260,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query")],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![KnobDecl {
             name: "behind",
             default: ray_query::BEHIND as f64,
@@ -301,7 +293,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "The nearest of a mesh's triangles along the ray, every triangle tried.",
-            mr_core::node_maker(|k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), behind: k.get("behind") as f32, ..Node::default() })),
+            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), behind: k.get("behind") as f32, ..Node::default() })),
         )
     }
 }

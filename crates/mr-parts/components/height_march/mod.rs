@@ -5,7 +5,7 @@
 //! those met at once the lower axis first, and each column and span holds `[lo, hi)` per axis.
 use crate::edges::{
     heightfield::{self, Heightfield},
-    ray_query::{self, Hit, Orient, RayQuery, Rules},
+    ray_query::{self, Hit, Set, RayQuery, Rules},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
@@ -16,7 +16,7 @@ const AXES: [usize; 2] = [0, 2];
 /// not per ray.
 pub struct March<H>(H, ([i32; 2], [i32; 2]));
 
-impl<H: Heightfield, O: Orient> RayQuery<O> for March<H> {
+impl<H: Heightfield, O: Set> RayQuery<O> for March<H> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (lo, hi) = self.1;
         if (0..2).any(|i| hi[i] <= lo[i]) {
@@ -108,12 +108,12 @@ impl<H: Heightfield, O: Orient> RayQuery<O> for March<H> {
                 let entered = by.is_none() && inside || by.is_some_and(|x| before((t, x), (y1, 1)) && (inside || !before((t, x), (face(1, near), 1))));
                 if ahead && entered {
                     let y = reached(1, t, by).clamp(c.bottom, c.top);
-                    return Some(Hit::new(t, [cell[0], y, cell[1]], c.material, || normal.map(f32::from)));
+                    return Some(Hit::new(t, [cell[0], y, cell[1]], c.material).orientation(|| normal.map(f32::from)));
                 }
                 let y0 = (face(1, near), 1);
                 if ahead && !inside && y0.0 <= t_out && before(y0, left) && by.is_none_or(|x| before((t, x), y0)) {
                     let y = if d[1] > 0.0 { c.bottom } else { c.top };
-                    return Some(Hit::new(y0.0, [cell[0], y, cell[1]], c.material, || [0.0, -d[1].signum(), 0.0]));
+                    return Some(Hit::new(y0.0, [cell[0], y, cell[1]], c.material).orientation(|| [0.0, -d[1].signum(), 0.0]));
                 }
             }
             t = next(cell, i);
@@ -131,11 +131,6 @@ impl<H: Heightfield, O: Orient> RayQuery<O> for March<H> {
 
 /// The same march in WGSL.
 const WGSL: &str = "
-$holds query.orientation
-alias $self.Hit = HitN;
-$else
-alias $self.Hit = Hit;
-$end
 // The cell on an axis (origin `o`, direction `d`, its number `a`) once the faces crossed before
 // the crossing of axis `by` at `t` are; by < 0: at the start.
 fn $self.reached(o: f32, d: f32, a: i32, t: f32, by: i32) -> i32 {
@@ -164,8 +159,8 @@ fn $self.before(t: f32, a: i32, u: f32, b: i32) -> bool {
     return t < u || (t == u && a < b);
 }
 
-fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
-    var miss: $self.Hit;
+fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
+    var miss: $type.query;
     let lo = $heightfield.bounds_min();
     let hi = $heightfield.bounds_max();
     if (any(hi <= lo)) { return miss; }
@@ -233,19 +228,21 @@ $end
             let within = by >= 0 && $self.before(t, by, y1, 1) && (inside || !$self.before(t, by, y0, 1));
             if (ahead && (within || (by < 0 && inside))) {
                 let y = clamp($self.reached(oy, dy, 1, t, by), c.bottom, c.top);
+                var h: $type.query;
+                h.t = t; h.cx = cell.x; h.cy = y; h.cz = cell.y; h.material = c.material;
 $holds query.orientation
-                return HitN(t, cell.x, y, cell.y, f32(normal.x), f32(normal.y), f32(normal.z), c.material);
-$else
-                return Hit(t, cell.x, y, cell.y, c.material);
+                h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);
 $end
+                return h;
             }
             if (ahead && !inside && y0 <= t_out && $self.before(y0, 1, leave, 2 * i) && (by < 0 || $self.before(t, by, y0, 1))) {
                 let y = select(c.top, c.bottom, dy > 0.0);
+                var h: $type.query;
+                h.t = y0; h.cx = cell.x; h.cy = y; h.cz = cell.y; h.material = c.material;
 $holds query.orientation
-                return HitN(y0, cell.x, y, cell.y, 0.0, select(1.0, -1.0, dy > 0.0), 0.0, c.material);
-$else
-                return Hit(y0, cell.x, y, cell.y, c.material);
+                h.nx = 0.0; h.ny = select(1.0, -1.0, dy > 0.0); h.nz = 0.0;
 $end
+                return h;
             }
         }
         t = select(nz, nx, i == 0);
@@ -263,8 +260,8 @@ $end
 }
 ";
 
-/// Whether its query's hits hold the orientation.
-pub struct Node(bool);
+/// The node; its field: the parts its query's hits hold ([`ray_query::held_out`]).
+pub struct Node(u32);
 
 /// Its query, for scalar code built together (the heightfield compiled in where the build gives
 /// it as its provider's own value) and its node's own `call` alike.
@@ -284,7 +281,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![heightfield::port("heightfield")],
-        outputs: vec![ray_query::port("query")],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
@@ -299,7 +296,7 @@ pub fn component() -> Component {
         cases: Rules::stepping(&["scalar"], &["wgsl"]),
         ..Component::new(
             "Steps column by column through the heightfield to the first solid span the ray meets.",
-            mr_core::node_maker(|k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION)))),
+            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
         )
     }
 }

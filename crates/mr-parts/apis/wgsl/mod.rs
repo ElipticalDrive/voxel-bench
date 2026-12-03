@@ -31,6 +31,11 @@
 //! - `$type.PORT`: the WGSL type of the element of its input or output `PORT` (by its stored
 //!   form), as the value there holds it: for a type stating parts given on demand
 //!   ([`mr_core::Parts`]), the type holding the parts that value holds;
+//!   The element a type of open functions answers with ([`mr_core::Port::element`]) is named
+//!   so too;
+//! - `$as.PORT.FROM(value)`: `value`, an element of input or output `FROM`, as the element of
+//!   `PORT`: itself where they are one type, else each field of `PORT`'s element taken from
+//!   `value`'s of the same name (a type stating parts: one holding these parts or more);
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
 //! - `$emit.PORT(item)`: emits one item into its output `PORT` (a set of items with a stored
@@ -599,6 +604,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     // Every function called through a slot holding its type's empty value in some frames:
     // (slot, function name, the writer's function, the empty value's).
     let mut picks: Vec<(usize, String, String, String)> = vec![];
+    // The functions `$as.PORT.FROM` names, each once.
+    let mut converters: Vec<String> = vec![];
     while let Some(m) = todo.pop() {
         if !included.insert(m) {
             continue;
@@ -622,6 +629,13 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             None => node.decl.outputs.iter().position(|p| p.name == port).is_some_and(|o| node.knobs.output_holds(o, part)),
         };
         let src = chosen(src, offered, |f| node.knobs.with(f), holds).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        // The element of port `name` in WGSL (its stored form's, or that its open functions
+        // answer with), and its fields.
+        let element = |name: &str| {
+            let p = node.decl.inputs.iter().chain(&node.decl.outputs).find(|p| p.name == name)?;
+            let s = p.stored.or(p.element)?;
+            Some((s.element(API)?, s.fields))
+        };
         let text = gpu::rewrite(&src, |head, name, sub| match head {
             // An open output's function: `$self.PORT.NAME`.
             "self" => Ok(match sub {
@@ -676,15 +690,28 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| (format!("({v:?})"), false))
                 .ok_or(format!("no knob `{name}`")),
-            "type" => node
-                .decl
-                .inputs
-                .iter()
-                .chain(&node.decl.outputs)
-                .find(|p| p.name == name)
-                .and_then(|p| p.stored.and_then(|s| s.element(API)))
-                .map(|t| (t.name.to_string(), false))
+            "type" => element(name)
+                .map(|(t, _)| (t.name.to_string(), false))
                 .ok_or(format!("`$type.{name}`: no port `{name}` with a stored form in WGSL")),
+            "as" => {
+                let sub = sub.ok_or(format!("`$as.{name}` is not `$as.PORT.FROM`"))?;
+                let no = |p: &str| format!("`$as.{name}.{sub}`: no port `{p}` with a stored form in WGSL");
+                let ((to, into), (from, out)) = (element(name).ok_or_else(|| no(name))?, element(sub).ok_or_else(|| no(sub))?);
+                if to.name == from.name {
+                    return Ok((String::new(), true));
+                }
+                let f = format!("{}_of_{}", to.name, from.name);
+                let take = into.iter().map(|t| match out.iter().any(|o| o.name == t.name) {
+                    true => Ok(format!("v.{}", t.name)),
+                    false => Err(format!("`$as.{name}.{sub}`: `{}` has no field `{}`", from.name, t.name)),
+                });
+                let take = take.collect::<Result<Vec<_>, _>>()?.join(", ");
+                let made = format!("fn {f}(v: {}) -> {} {{\n    return {}({take});\n}}\n", from.name, to.name, to.name);
+                if !converters.contains(&made) {
+                    converters.push(made);
+                }
+                Ok((f, true))
+            }
             "bound" => {
                 let i = node
                     .decl
@@ -1081,6 +1108,6 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         entry += &format!("@group(0) @binding({l}) var<storage, read> sys_lens: array<u32>;\n");
         (l, lens)
     });
-    let src = format!("{enable}{PRELUDE}{}\n{code}\n{entry}", decls.concat());
+    let src = format!("{enable}{PRELUDE}{}{}\n{code}\n{entry}", decls.concat(), converters.concat());
     Ok(Assembled { src, binds, boxes, scatters, pass, raster: covers, lens })
 }

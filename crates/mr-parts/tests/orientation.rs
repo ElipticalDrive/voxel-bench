@@ -166,9 +166,9 @@ fn holds(p: &Program, edge: &str) -> Vec<&'static str> {
     all.iter().find(|(e, _)| e == edge).unwrap_or_else(|| panic!("no edge `{edge}`: {all:?}")).1.clone()
 }
 
-/// What only code holding the orientation names: the wide hit (WGSL `HitN` and its fields;
-/// the scalar build's element functions of that holding).
-const WIDE: &[&str] = &["HitN", "nx", "Orientation", "oriented::", "wide::"];
+/// What only code holding the orientation names: the wide hit (WGSL `Hit_orientation` and its
+/// fields; the scalar build's element functions of that holding, `holds::held`).
+const WIDE: &[&str] = &["Hit_orientation", "nx", "Orientation", "holds::held"];
 
 // ---- The tests.
 
@@ -212,8 +212,8 @@ fn lit_it_is_held_and_built_only_where_read() {
         let all = sources.join("\n");
         match how {
             How::CpuApart => {}
-            How::CpuFused => assert!(all.contains("oriented::") && all.contains("lit::"), "{how:?}:\n{all}"),
-            How::GpuApart | How::GpuFused => assert!(all.contains("HitN"), "{how:?}:\n{all}"),
+            How::CpuFused => assert!(all.contains("holds::held") && all.contains("lit::"), "{how:?}:\n{all}"),
+            How::GpuApart | How::GpuFused => assert!(all.contains("Hit_orientation"), "{how:?}:\n{all}"),
         }
         images.push((how, output(&f, "image")));
     }
@@ -272,15 +272,21 @@ fn a_gate_on_the_hits_carries_the_orientation_only_where_read() {
     assert_eq!(wide - narrow, 3 * 3 * PIXELS * 4, "three words a hit more read: {narrow} against {wide}");
 }
 
-/// The hits (eight words: t, cell, orientation, material) of `body` with `output hits =
-/// prim.hits` as `how` says.
-fn hits(body: &str, how: How) -> Option<Vec<[u32; 8]>> {
+/// The hits of `body` with `output hits = prim.hits` as `how` says: the output asks every part,
+/// so each holds t, cell, the orientation, any part declared after it, and the material last.
+fn hits(body: &str, how: How) -> Option<Vec<Vec<u32>>> {
     let (mut prog, _) = compiled(&text(&format!("{body}output hits = prim.hits\n"), how))?;
     let f = frame(&mut prog);
-    Some(output(&f, "hits").as_chunks::<8>().0.to_vec())
+    let words = output(&f, "hits");
+    Some(words.chunks(words.len() / PIXELS as usize).map(<[u32]>::to_vec).collect())
 }
 
-fn orientation(h: &[u32; 8]) -> [f32; 3] {
+/// A hit's material: its last word.
+fn material(h: &[u32]) -> u32 {
+    h[h.len() - 1]
+}
+
+fn orientation(h: &[u32]) -> [f32; 3] {
     [h[4], h[5], h[6]].map(f32::from_bits)
 }
 
@@ -289,14 +295,14 @@ fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
     let want = sloped();
     let reference = "node tris = triangle_walk\nnode prim = pixel_rays\nedge mesh -> tris.triangles\n\
         edge cam.camera -> prim.camera\nedge tris.query -> prim.query\nedge view -> prim.view\n";
-    let mut cases: Vec<(String, Vec<[u32; 8]>)> = vec![("reference".into(), hits(reference, How::CpuApart).unwrap())];
+    let mut cases: Vec<(String, Vec<Vec<u32>>)> = vec![("reference".into(), hits(reference, How::CpuApart).unwrap())];
     for how in [How::CpuApart, How::GpuApart] {
         if let Some(h) = hits(&chain(false), how) {
             cases.push((format!("{how:?}"), h));
         }
     }
     for (name, hits) in &cases {
-        let met: Vec<_> = hits.iter().filter(|h| h[7] == 6).collect();
+        let met: Vec<_> = hits.iter().filter(|h| material(h) == 6).collect();
         assert!(met.len() as u64 > PIXELS / 3, "{name}: the triangle met by {} pixels", met.len());
         for h in met {
             let got = orientation(h);
@@ -306,7 +312,7 @@ fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
             assert!(steps <= most, "{name}: {got:?}, expected {want:?} ({steps} steps)");
         }
         // Misses hold no orientation.
-        assert!(hits.iter().filter(|h| h[7] == 0).all(|h| orientation(h) == [0.0; 3]), "{name}");
+        assert!(hits.iter().filter(|h| material(h) == 0).all(|h| orientation(h) == [0.0; 3]), "{name}");
     }
 }
 
@@ -323,9 +329,9 @@ fn voxel_hits_give_the_axis_of_the_face_entered() {
         };
         let f = frame(&mut prog);
         let hits = output(&f, "hits");
-        let hits = hits.as_chunks::<8>().0;
-        assert!(hits.iter().any(|h| h[7] != 0), "{name}: nothing hit");
-        for h in hits.iter().filter(|h| h[7] != 0) {
+        let hits: Vec<&[u32]> = hits.chunks(hits.len() / PIXELS as usize).collect();
+        assert!(hits.iter().any(|h| material(h) != 0), "{name}: nothing hit");
+        for h in hits.iter().filter(|h| material(h) != 0) {
             let n = orientation(h);
             let axes = n.iter().filter(|c| **c != 0.0).count();
             assert!(axes <= 1 && n.iter().all(|c| [0.0, 1.0, -1.0].contains(c)), "{name}: {n:?}");

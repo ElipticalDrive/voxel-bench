@@ -41,7 +41,7 @@ fn orientation(gpu: bool) -> Option<[f32; 3]> {
     let p = mr_testing::compiled(&g, &mr_parts::library(), options)?;
     let mut p = Fed::new(p.unwrap_or_else(|e| panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))));
     let out = mr_testing::outputs_at(&mut p, [1, 1]).unwrap_or_else(|e| panic!("{e}"));
-    let w = &out.iter().find(|o| o.name == "hits").unwrap().words;
+    let w = mr_testing::hits8(&out.iter().find(|o| o.name == "hits").unwrap().words, 1)[0];
     assert_eq!(w[7], 6, "gpu {gpu}: the triangle is met");
     Some([w[4], w[5], w[6]].map(f32::from_bits))
 }

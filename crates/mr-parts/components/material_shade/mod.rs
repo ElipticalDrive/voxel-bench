@@ -11,30 +11,32 @@ use crate::edges::{
     field::{self, Field},
     lights::{self, Lights},
     materials,
-    ray_query::{self, Hit, Orient, Orientation},
+    ray_query::{self, Hit, Set, Orientation},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 use crate::image::Rgb;
 
-fn colour(h: &Hit<Orientation>, list: &[materials::Material], l: &Lights) -> Rgb {
+fn colour<S: Set>(h: &Hit<S>, list: &[materials::Material], l: &Lights) -> Rgb {
     if h.material == 0 {
         return l.sky;
     }
-    let light = l.side(h.orientation.0);
+    let light = l.side(h.part::<Orientation>());
     materials::colour(list, h.material).map(|c| c * light)
 }
 
-fn unlit<O: Orient>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
+fn unlit<O: Set>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
     if h.material == 0 { [0.0; 3] } else { materials::colour(list, h.material) }
 }
 
 /// The node; `lit`: made with lighting.
 struct Node {
     lit: bool,
+    /// The parts its hits hold.
+    held: u32,
 }
 
 /// Unlit, over hits holding `O`.
-fn flat<O: Orient>(io: &mut Io, hits: &field::Value<Hit<O>>) {
+fn flat<O: Set>(io: &mut Io, hits: &field::Value<Hit<O>>) {
     let list: &materials::Value = io.input(2);
     let values = hits.rows(io.extent[0], io.rows).iter().map(|h| unlit(h, list)).collect();
     io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
@@ -42,11 +44,14 @@ fn flat<O: Orient>(io: &mut Io, hits: &field::Value<Hit<O>>) {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let any = io.value(0).expect("hits bound");
-        if let Some(hits) = any.downcast_ref::<field::Value<Hit>>() {
-            return flat(io, &hits.clone());
-        }
-        let hits: field::Value<Hit<Orientation>> = io.input::<field::Value<Hit<Orientation>>>(0).clone();
+        let held = self.held;
+        ray_query::run(self, held, io)
+    }
+}
+
+impl ray_query::Holding for Node {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         if !self.lit {
             return flat(io, &hits);
         }
@@ -76,7 +81,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the material's colour times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| Box::new(Node { lit: k.with(lights::LIGHTING.name) })),
+            mr_core::node_maker(|k| Box::new(Node { lit: k.with(lights::LIGHTING.name), held: ray_query::held_in(k, 0) })),
         )
     }
 }

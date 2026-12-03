@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    ray_query::{self, Hit, Orientation},
+    ray_query::{self, Hit, Full},
     voxel_volume::{self, Given},
 };
 use mr_core::Ray;
@@ -14,7 +14,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
     Ray { origin, dir }
 }
 
-fn case(name: &'static str, volume: Given, asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> Known {
+fn case(name: &'static str, volume: Given, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Known {
     let volume: voxel_volume::Value = Arc::new(volume);
     Known { name, frames: vec![Frame { inputs: vec![given(volume)], expect: vec![Some(ray_query::answers(asked))] }] }
 }

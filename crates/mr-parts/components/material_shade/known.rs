@@ -9,26 +9,26 @@ use crate::edges::{
     field::{self, Field},
     lights::Lights,
     materials::{self, Material},
-    ray_query::{Hit, Orientation},
+    ray_query::{Hit, Full},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
 use crate::image::Rgb;
 
-fn hit(material: u16, normal: [i8; 3]) -> Hit<Orientation> {
+fn hit(material: u16, normal: [i8; 3]) -> Hit<Full> {
     oriented(material, normal.map(f32::from))
 }
 
-fn oriented(material: u16, n: [f32; 3]) -> Hit<Orientation> {
-    Hit { t: 1.0, cell: [0, 0, 0], material, orientation: Orientation(n) }
+fn oriented(material: u16, n: [f32; 3]) -> Hit<Full> {
+    Hit::new(1.0, [0, 0, 0], material).orientation(|| n)
 }
 
 const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
 const ONE: Rgb = [0.5, 0.25, 1.0];
 const TWO: Rgb = [0.75, 0.5, 0.125];
 
-fn case(name: &'static str, screen: View, hits: Vec<Hit<Orientation>>, colours: &[Rgb], colours_out: Vec<Rgb>) -> Known {
-    let hits: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits });
+fn case(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], colours_out: Vec<Rgb>) -> Known {
+    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour }).collect());
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     Known {

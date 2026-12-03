@@ -11,13 +11,13 @@ use crate::edges::{
     camera::{self, Camera},
     field::{self, Field},
     heightfield::{self, Heightfield},
-    ray_query::{self, Hit, Orient},
+    ray_query::{self, Hit, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
-    /// Whether its hits hold the orientation.
-    oriented: bool,
+    /// The parts its hits hold.
+    held: u32,
     /// The heightfield's cells (`list`).
     cells: Vec<ray_query::Cell>,
 }
@@ -34,27 +34,31 @@ pub fn list<H: Heightfield + ?Sized>(node: &mut Node, h: &H) {
 /// built together (the camera compiled in where the build gives it as its provider's own value)
 /// and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Orient, C: Camera + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O> {
+pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O> {
     ray_query::nearest_cell(&node.cells, &cam.ray(px, extent), 1000.0).unwrap_or(Hit::MISS)
 }
-ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O>;
-    list);
+ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O>);
+
+impl ray_query::Holding for Node {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        Node::run::<S>(self, io)
+    }
+}
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             let h: heightfield::Value = io.input::<heightfield::Value>(1).clone();
             list(self, &*h);
-        } else if self.oriented {
-            self.run::<ray_query::Orientation>(io)
         } else {
-            self.run::<()>(io)
+            let held = self.held;
+            ray_query::run(self, held, io)
         }
     }
 }
 
 impl Node {
-    fn run<O: Orient>(&self, io: &mut Io) {
+    fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let screen = io.extent;
         let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam));
@@ -65,7 +69,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), heightfield::port("heightfield"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::State],
@@ -84,7 +88,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the nearest column cell along each pixel's camera ray.",
-            mr_core::node_maker(|k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), cells: vec![] })),
+            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), cells: vec![] })),
         )
     }
 }

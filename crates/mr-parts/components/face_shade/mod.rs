@@ -8,14 +8,14 @@ use crate::edges::{
     field::{self, Field},
     lights::{self, Lights},
     materials,
-    ray_query::{self, Hit, Orient, Orientation},
+    ray_query::{self, Hit, Set, Orientation},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 use crate::image::Rgb;
 
 /// The material's colour as the list states it (black for none).
 #[inline]
-fn base<O: Orient>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
+fn base<O: Set>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
     match list.len() {
         0 => [0.0; 3],
         n => list[(h.material as usize - 1).min(n - 1)].colour,
@@ -24,16 +24,16 @@ fn base<O: Orient>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
 
 /// The function per pixel, lit.
 #[inline]
-fn shade(h: &Hit<Orientation>, list: &[materials::Material], l: &Lights) -> Rgb {
+fn shade<O: Set>(h: &Hit<O>, list: &[materials::Material], l: &Lights) -> Rgb {
     if h.material == 0 {
         return l.sky;
     }
-    base(h, list).map(|c| c * l.side(h.orientation.0))
+    base(h, list).map(|c| c * l.side(h.part::<Orientation>()))
 }
 
 /// The function per pixel, unlit.
 #[inline]
-fn flat<O: Orient>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
+fn flat<O: Set>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
     if h.material == 0 { [0.0; 3] } else { base(h, list) }
 }
 
@@ -68,38 +68,32 @@ $end
 }
 ";
 
-/// The node; `LIT`: made with lighting.
-pub struct Node<const LIT: bool>;
+/// The node; `LIT`: made with lighting; its field: the parts its hits hold.
+pub struct Node<const LIT: bool>(u32);
 
-/// `colour` per pixel unlit, for scalar code built together (hits holding no part).
+/// `colour` per pixel unlit, for scalar code built together, its hits holding `O`.
 #[inline]
-pub fn colour(_: &Node<false>, _: [u32; 2], _: [u32; 2], h: &Hit, list: &materials::Value) -> Rgb {
+pub fn colour<O: Set>(_: &Node<false>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value) -> Rgb {
     flat(h, list)
 }
-
-/// Unlit, its hits holding the orientation (another reader reads it).
-pub mod wide {
-    use super::*;
-
-    #[inline]
-    pub fn colour(_: &Node<false>, _: [u32; 2], _: [u32; 2], h: &Hit<Orientation>, list: &materials::Value) -> Rgb {
-        flat(h, list)
-    }
-}
+ray_query::holdings!(colour<>(node: &Node<false>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
+    -> Rgb);
 
 /// Made with lighting.
 pub mod lit {
     use super::*;
 
-    /// `colour` per pixel lit, for scalar code built together.
+    /// `colour` per pixel lit, for scalar code built together, its hits holding `O`.
     #[inline]
-    pub fn colour(_: &Node<true>, _: [u32; 2], _: [u32; 2], h: &Hit<Orientation>, list: &materials::Value, l: &Lights) -> Rgb {
+    pub fn colour<O: Set>(_: &Node<true>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, l: &Lights) -> Rgb {
         shade(h, list, l)
     }
+    ray_query::holdings!(colour<>(node: &Node<true>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>,
+        list: &materials::Value, l: &Lights) -> Rgb);
 }
 
 /// Unlit, over hits holding `O`.
-fn unlit<O: Orient>(io: &mut Io, hits: &field::Value<Hit<O>>) {
+fn unlit<O: Set>(io: &mut Io, hits: &field::Value<Hit<O>>) {
     let list: &materials::Value = io.input(2);
     let values = hits.rows(io.extent[0], io.rows).iter().map(|h| flat(h, list)).collect();
     io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
@@ -107,11 +101,14 @@ fn unlit<O: Orient>(io: &mut Io, hits: &field::Value<Hit<O>>) {
 
 impl<const LIT: bool> DynNode for Node<LIT> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let any = io.value(0).expect("hits bound");
-        if let Some(hits) = any.downcast_ref::<field::Value<Hit>>() {
-            return unlit(io, &hits.clone());
-        }
-        let hits: field::Value<Hit<Orientation>> = io.input::<field::Value<Hit<Orientation>>>(0).clone();
+        let held = self.0;
+        ray_query::run(self, held, io)
+    }
+}
+
+impl<const LIT: bool> ray_query::Holding for Node<LIT> {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         if !LIT {
             return unlit(io, &hits);
         }
@@ -146,13 +143,16 @@ pub fn component() -> Component {
             ("wgsl", WGSL),
             (
                 "scalar",
-                concat!("$with lighting\n", module_path!(), "::lit::{colour}\n$else\n$holds hits.orientation\n", module_path!(), "::wide::{colour}\n$else\n", module_path!(), "::{colour}\n$end\n$end"),
+                concat!("$with lighting\n", ray_query::holdings_code!(mod "lit", "colour", "hits"), "$else\n", ray_query::holdings_code!("colour", "hits"), "$end\n"),
             ),
         ],
         meta: &[("is", "technique")],
         ..Component::new(
             "Colour from the material, times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| if k.with(lights::LIGHTING.name) { Box::new(Node::<true>) } else { Box::new(Node::<false>) }),
+            mr_core::node_maker(|k| {
+                let held = ray_query::held_in(k, 0);
+                if k.with(lights::LIGHTING.name) { Box::new(Node::<true>(held)) } else { Box::new(Node::<false>(held)) }
+            }),
         )
     }
 }

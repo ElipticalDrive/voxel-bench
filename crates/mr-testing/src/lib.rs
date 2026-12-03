@@ -174,3 +174,12 @@ pub fn edge_between<'a>(g: &'a Graph, from: &str, to: &str) -> &'a mr_core::grap
     assert!(all.next().is_none(), "one edge from `{from}` to `{to}`");
     edge
 }
+
+/// The `count` hits in `words`, a graph output's (which holds every part its type states), as
+/// eight words each: t, the cell, the orientation and the material; the words of parts stated
+/// after the orientation (a planted one) dropped.
+pub fn hits8(words: &[u32], count: usize) -> Vec<[u32; 8]> {
+    let stride = words.len() / count.max(1);
+    let hit = |h: &[u32]| std::array::from_fn(|k| if k < 7 { h[k] } else { h[stride - 1] });
+    words.chunks(stride).map(hit).collect()
+}

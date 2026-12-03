@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     heightfield::{self, Column, Given},
-    ray_query::{self, Hit, Orientation},
+    ray_query::{self, Hit, Full},
 };
 use mr_core::Ray;
 use mr_core::known::{Frame, Known, given};
@@ -15,7 +15,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
     Ray { origin, dir }
 }
 
-fn case(name: &'static str, h: Given, asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> Known {
+fn case(name: &'static str, h: Given, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Known {
     let h: heightfield::Value = Arc::new(h);
     Known { name, frames: vec![Frame { inputs: vec![given(h)], expect: vec![Some(ray_query::answers(asked))] }] }
 }

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    ray_query::{self, Hit, Orientation},
+    ray_query::{self, Hit, Full},
     world_changes::{self, Change},
 };
 use mr_core::Ray;
@@ -15,7 +15,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
     Ray { origin, dir }
 }
 
-fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> Frame {
+fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Frame {
     let changes: world_changes::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
     Frame { inputs: vec![given(changes)], expect: vec![Some(ray_query::answers(asked))] }
 }

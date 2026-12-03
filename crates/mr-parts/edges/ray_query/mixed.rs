@@ -3,7 +3,7 @@
 use mr_core::check::{Sampling, Score, check};
 use mr_core::{Cases, Component, DynNode, Keeps, Knobs, Ray};
 
-use super::{CONTACTS, Hit, Orient};
+use super::{CONTACTS, Hit, Set};
 
 /// How a planted query decides a free case, a ray at a time.
 #[derive(Clone, Copy, PartialEq)]
@@ -15,7 +15,7 @@ pub enum Resolve {
 }
 
 /// The answer by `resolve` of the two a free case's modes give for `ray`.
-pub fn resolved<O: Orient>(resolve: Resolve, ray: &Ray, modes: impl Fn(usize) -> Option<Hit<O>>) -> Option<Hit<O>> {
+pub fn resolved<O: Set>(resolve: Resolve, ray: &Ray, modes: impl Fn(usize) -> Option<Hit<O>>) -> Option<Hit<O>> {
     if resolve == Resolve::Mixed {
         let bits = ray.origin.iter().chain(&ray.dir).fold(0u32, |a, x| (a ^ x.to_bits()).wrapping_mul(0x9e37_79b1).rotate_left(13));
         return modes((bits.wrapping_mul(0x85eb_ca6b) >> 31) as usize);

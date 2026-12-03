@@ -4,140 +4,154 @@
 //! stored, material 0 means nothing was hit, [`Hit::MISS`]) and its `cell`, the cell of space
 //! holding the point of the hit taken just behind the surface along the ray ([`cell_behind`]):
 //! for a voxel the cell hit, for anything else the same rule from its hit point, so no reader
-//! asks who made a hit. The surface's orientation there is a part providers give on demand
-//! ([`ORIENTATION`]): held only on the edges whose readers state they read it, computed only by
-//! the providers of those ([`Hit`]`<`[`Orientation`]`>`; `Hit<()>` holds none).
-use std::sync::Arc;
+//! asks who made a hit. Further parts are given on demand ([`PARTS`]): held only on the edges
+//! whose readers state they read them, computed only by the providers of those. Which a hit
+//! holds is its type ([`Hit`]`<S>`, `S` a [`Set`] of the declared parts, [`Full`] all, [`Plain`]
+//! none); a provider gives each part it states it gives by its own builder call
+//! ([`Hit::with`], [`Hit::orientation`]), which computes nothing where the part is not held.
+//!
+//! Code per set held: scalar element functions by [`holdings`] (one module per set of the
+//! declared parts, [`holdings_code`] naming the one the ports' holdings choose), node objects
+//! by [`run`] or [`put`] over the held bits; in WGSL the hit's struct is the port's element
+//! (`$type.PORT`, fields by name: `t`, `cx`, `cy`, `cz`, each part's, `material`; a part not
+//! given is zero), and `$as.PORT.FROM(h)` keeps of a hit what PORT's holds.
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Container, Difference, Element, Family, Field, Number, Io, Parts, Port, Ray, TypePart, math::{self, rounding_steps}};
+use mr_core::{ApiType, Container, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, PickParts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
+
+pub use mr_core::Set;
 
 /// The part of a hit given on demand: the surface's orientation where the ray met it.
 pub const ORIENTATION: &str = "orientation";
 
+/// The orientation, as a part of hits: the outward unit normal (all zero where the ray starts
+/// inside a cell).
+pub struct Orientation;
+
+impl ElementPart for Orientation {
+    const PART: TypePart = TypePart {
+        name: ORIENTATION,
+        doc: "the outward unit normal of the surface where the ray met it, on the side the ray came from (a voxel's face axis, a triangle's plane); all zero where the ray starts inside a cell",
+    };
+    type Value = [f32; 3];
+    const NONE: [f32; 3] = [0.0; 3];
+    const FIELDS: &'static [(&'static str, Number)] = &[("nx", Number::F32), ("ny", Number::F32), ("nz", Number::F32)];
+    #[inline]
+    fn write(v: &[f32; 3], out: &mut Vec<u32>) {
+        out.extend(v.map(f32::to_bits));
+    }
+    #[inline]
+    fn read(w: &[u32]) -> [f32; 3] {
+        [f32::from_bits(w[0]), f32::from_bits(w[1]), f32::from_bits(w[2])]
+    }
+    /// In steps of [`math::UNIT_STEP`] (2^-24, absolute: the most of its three components'
+    /// differences, rounded up to whole steps).
+    fn differ(a: &[f32; 3], b: &[f32; 3]) -> Option<Difference> {
+        (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| Difference { kind: ORIENTATION, steps: Some(math::unit_steps(a, b).max(1)) })
+    }
+}
+
+/// Calls `$m!` with the parts hits declare, each `(TYPE, "name")` in the order of their bits,
+/// and the arguments after it.
+#[cfg(not(feature = "planted"))]
+macro_rules! declared {
+    ($m:ident $(, $a:tt)*) => {
+        $crate::edges::ray_query::$m! { [($crate::edges::ray_query::Orientation, "orientation")] $(, $a)* }
+    };
+}
+/// Calls `$m!` with the parts hits declare: the crate's tests plant one more ([`planted`]).
+#[cfg(feature = "planted")]
+macro_rules! declared {
+    ($m:ident $(, $a:tt)*) => {
+        $crate::edges::ray_query::$m! {
+            [($crate::edges::ray_query::Orientation, "orientation"), ($crate::edges::ray_query::planted::Mark, "mark")] $(, $a)*
+        }
+    };
+}
+pub(crate) use declared;
+
+/// The parts' statements, in order.
+macro_rules! part_list {
+    ([$(($x:ty, $n:literal)),*]) => {
+        &[$(<$x as mr_core::ElementPart>::PART),*]
+    };
+}
+pub(crate) use part_list;
+
+/// The set of the parts every one held (`Has`) or none (`Not`).
+macro_rules! every {
+    ([$(($x:ty, $n:literal)),*], $w:ident) => {
+        $crate::edges::ray_query::every!(@$w $($x),*)
+    };
+    (@$w:ident) => { mr_core::Nil };
+    (@$w:ident $x:ty $(, $r:ty)*) => {
+        mr_core::$w<$x, $crate::edges::ray_query::every!(@$w $($r),*)>
+    };
+}
+pub(crate) use every;
+
+/// The set listed, each part `(TYPE, Has)` or `(TYPE, Not)`.
+macro_rules! set_of {
+    ([]) => { mr_core::Nil };
+    ([($x:ty, $w:ident) $($r:tt)*]) => {
+        mr_core::$w<$x, $crate::edges::ray_query::set_of!([$($r)*])>
+    };
+}
+pub(crate) use set_of;
+
 /// The parts of hits and ray queries (one list: an output of hits carrying a query passes the
 /// demand on by name).
-pub const PARTS: &[TypePart] = &[TypePart {
-    name: ORIENTATION,
-    doc: "the outward unit normal of the surface where the ray met it, on the side the ray came from (a voxel's face axis, a triangle's plane); all zero where the ray starts inside a cell",
-}];
+pub const PARTS: &[TypePart] = declared!(part_list);
 
-/// A hit's orientation held ([`Orientation`]) or not (`()`); `()` computes nothing: the
-/// closure given to [`Orient::make`] is never called, so not in code built with it.
-pub trait Orient: Copy + Default + std::fmt::Debug + PartialEq + Send + Sync + 'static {
-    const NONE: Self;
-    const WORDS: usize;
-    /// The WGSL name of a hit holding it, and its declarations.
-    const WGSL: (&'static str, &'static str);
-    const TYPES: &'static [ApiType];
-    /// The fields of a hit holding it.
-    const HIT_FIELDS: &'static [Field];
-    /// The orientation, computed by `f` only where held.
-    fn make(f: impl FnOnce() -> [f32; 3]) -> Self;
-    /// It, all zero where not held.
-    fn get(self) -> [f32; 3];
-    fn write(self, out: &mut Vec<u32>);
-    fn read(words: &[u32]) -> Self;
-    /// As another holding: kept where both hold it.
-    #[inline]
-    fn to<P: Orient>(self) -> P {
-        P::make(|| self.get())
-    }
-}
+/// Every part held.
+pub type Full = declared!(every, Has);
 
-/// The orientation held: a unit vector (all zero where the ray starts inside a cell).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Orientation(pub [f32; 3]);
+/// No part held: a hit as declared.
+pub type Plain = declared!(every, Not);
 
-const WGSL0: &str = "struct Hit { t: f32, cx: i32, cy: i32, cz: i32, material: u32 }
-// A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> Hit (material 0: nothing hit)
-";
-const WGSL1: &str = "struct HitN { t: f32, cx: i32, cy: i32, cz: i32, nx: f32, ny: f32, nz: f32, material: u32 }
-// A ray query holding the orientation provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> HitN
-";
-
-impl Orient for () {
-    const NONE: () = ();
-    const WORDS: usize = 0;
-    const HIT_FIELDS: &'static [Field] = &[
-        Field { name: "t", word: 0, number: Number::F32 },
-        Field { name: "cx", word: 1, number: Number::I32 },
-        Field { name: "cy", word: 2, number: Number::I32 },
-        Field { name: "cz", word: 3, number: Number::I32 },
-        Field { name: "material", word: 4, number: Number::U32 },
-    ];
-    const WGSL: (&'static str, &'static str) = ("Hit", WGSL0);
-    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Hit", decls: WGSL0 }];
-    #[inline]
-    fn make(_: impl FnOnce() -> [f32; 3]) {}
-    #[inline]
-    fn get(self) -> [f32; 3] {
-        [0.0; 3]
-    }
-    #[inline]
-    fn write(self, _: &mut Vec<u32>) {}
-    #[inline]
-    fn read(_: &[u32]) {}
-}
-
-impl Orient for Orientation {
-    const NONE: Orientation = Orientation([0.0; 3]);
-    const WORDS: usize = 3;
-    const HIT_FIELDS: &'static [Field] = &[
-        Field { name: "t", word: 0, number: Number::F32 },
-        Field { name: "cx", word: 1, number: Number::I32 },
-        Field { name: "cy", word: 2, number: Number::I32 },
-        Field { name: "cz", word: 3, number: Number::I32 },
-        Field { name: "nx", word: 4, number: Number::F32 },
-        Field { name: "ny", word: 5, number: Number::F32 },
-        Field { name: "nz", word: 6, number: Number::F32 },
-        Field { name: "material", word: 7, number: Number::U32 },
-    ];
-    const WGSL: (&'static str, &'static str) = ("HitN", WGSL1);
-    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "HitN", decls: WGSL1 }];
-    #[inline]
-    fn make(f: impl FnOnce() -> [f32; 3]) -> Orientation {
-        Orientation(f())
-    }
-    #[inline]
-    fn get(self) -> [f32; 3] {
-        self.0
-    }
-    #[inline]
-    fn write(self, out: &mut Vec<u32>) {
-        out.extend(self.0.map(f32::to_bits));
-    }
-    #[inline]
-    fn read(w: &[u32]) -> Orientation {
-        Orientation([f32::from_bits(w[0]), f32::from_bits(w[1]), f32::from_bits(w[2])])
-    }
-}
-
-/// Where a ray first meets the world; `O`: its orientation held or not ([`Orient`]).
+/// Where a ray first meets the world; `S`: the parts it holds ([`Set`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hit<O = ()> {
+pub struct Hit<S = Plain> {
     /// Distance along the ray, in units of its direction.
     pub t: f32,
     /// The cell holding the point of the hit taken just behind the surface ([`cell_behind`]).
     pub cell: [i32; 3],
     pub material: u16,
-    /// The surface's orientation where the ray met it, where held ([`PARTS`]).
-    pub orientation: O,
+    /// The parts held ([`PARTS`]).
+    pub parts: S,
 }
 
-impl<O: Orient> Hit<O> {
-    pub const MISS: Hit<O> = Hit { t: 0.0, cell: [0; 3], material: 0, orientation: O::NONE };
+impl<S: Set> Hit<S> {
+    pub const MISS: Hit<S> = Hit { t: 0.0, cell: [0; 3], material: 0, parts: S::NONE };
 
-    /// A hit, its orientation computed by `orientation` only where held.
+    /// A hit, giving no part yet.
     #[inline]
-    pub fn new(t: f32, cell: [i32; 3], material: u16, orientation: impl FnOnce() -> [f32; 3]) -> Hit<O> {
-        Hit { t, cell, material, orientation: O::make(orientation) }
+    pub fn new(t: f32, cell: [i32; 3], material: u16) -> Hit<S> {
+        Hit { t, cell, material, parts: S::NONE }
     }
-    /// As another holding: the orientation kept where both hold it.
+    /// It giving part `X` as `f` computes it, only where held.
     #[inline]
-    pub fn to<P: Orient>(self) -> Hit<P> {
-        Hit { t: self.t, cell: self.cell, material: self.material, orientation: self.orientation.to() }
+    pub fn with<X: ElementPart>(self, f: impl FnOnce() -> X::Value) -> Hit<S> {
+        Hit { parts: self.parts.with::<X>(f), ..self }
+    }
+    /// It giving the orientation as `f` computes it, only where held.
+    #[inline]
+    pub fn orientation(self, f: impl FnOnce() -> [f32; 3]) -> Hit<S> {
+        self.with::<Orientation>(f)
+    }
+    /// Part `X`; its value of none where not held.
+    #[inline]
+    pub fn part<X: ElementPart>(&self) -> X::Value {
+        self.parts.get::<X>().unwrap_or(X::NONE)
+    }
+    /// As another set: the parts both hold kept.
+    #[inline]
+    pub fn to<P: Set>(self) -> Hit<P> {
+        Hit { t: self.t, cell: self.cell, material: self.material, parts: self.parts.keep_in(P::NONE) }
     }
 }
 
@@ -152,10 +166,19 @@ pub fn face(axis: Option<usize>, dir: [f32; 3]) -> [f32; 3] {
     n
 }
 
-/// For known answers: a hit holding the orientation, a voxel face's axis given as `[0, 0, -1]`
-/// (all zero: none).
-pub const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: u16) -> Hit<Orientation> {
-    Hit { t, cell, material, orientation: Orientation([normal[0] as f32, normal[1] as f32, normal[2] as f32]) }
+/// The parts after the orientation (the first), all held.
+macro_rules! after_first {
+    ([($x:ty, $n:literal) $(, ($r:ty, $m:literal))*]) => {
+        $crate::edges::ray_query::every!(@Has $($r),*)
+    };
+}
+pub(crate) use after_first;
+
+/// For known answers: a hit holding every part (those but the orientation at their value of
+/// none), a voxel face's axis given as `[0, 0, -1]` (all zero: none).
+pub const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: u16) -> Hit<Full> {
+    let n = [normal[0] as f32, normal[1] as f32, normal[2] as f32];
+    Hit { t, cell, material, parts: mr_core::Has(n, <declared!(after_first) as Set>::NONE) }
 }
 
 /// How far behind the surface, along the ray (in units of length), the point naming a hit's
@@ -177,15 +200,61 @@ pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
     [0, 1, 2].map(|a| (o[a] + d[a] * t + d[a] * s).floor() as i32)
 }
 
-impl<O: Orient> Element for Hit<O> {
-    const WORDS: usize = 5 + O::WORDS;
-    const TYPES: &'static [ApiType] = O::TYPES;
-    const FIELDS: &'static [Field] = O::HIT_FIELDS;
+/// A hit's stored form as code sees it, per set held ([`Element`]'s constants cannot be made of
+/// a set's parts, so the port of each set states them): its fields (`t`, `cx`, `cy`, `cz`, each
+/// part held's, `material`), its WGSL struct, and the WGSL of a ray query's empty value.
+#[derive(Clone, Copy)]
+struct Words {
+    fields: &'static [Field],
+    types: &'static [ApiType],
+    empty: &'static [(&'static str, &'static str)],
+}
+
+/// The fields of the parts a set holds.
+struct FieldsOf;
+
+impl PickParts for FieldsOf {
+    type Out = Vec<(&'static str, Number)>;
+    fn make<S: Set>(self) -> Self::Out {
+        let mut out = vec![];
+        S::fields(&mut out);
+        out
+    }
+}
+
+/// [`Words`] of the set holding the parts set in `held`, made once.
+fn words(held: u32) -> Words {
+    static MADE: OnceLock<Mutex<HashMap<u32, Words>>> = OnceLock::new();
+    let mut made = MADE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
+    *made.entry(held).or_insert_with(|| {
+        let names: Vec<&str> = PARTS.iter().enumerate().filter(|(k, _)| held >> k & 1 == 1).map(|(_, p)| p.name).collect();
+        let name: &'static str = if names.is_empty() { "Hit" } else { Box::leak(format!("Hit_{}", names.join("_")).into_boxed_str()) };
+        let head = [("t", Number::F32), ("cx", Number::I32), ("cy", Number::I32), ("cz", Number::I32)];
+        let all: Vec<(&str, Number)> = head.into_iter().chain(pick(held, FieldsOf)).chain([("material", Number::U32)]).collect();
+        let fields: Vec<Field> = all.iter().enumerate().map(|(word, &(name, number))| Field { name, word, number }).collect();
+        let wgsl = |n: Number| match n {
+            Number::F32 => "f32",
+            Number::I32 => "i32",
+            Number::U32 => "u32",
+        };
+        let members: Vec<String> = all.iter().map(|&(f, n)| format!("{f}: {}", wgsl(n))).collect();
+        let decls = format!("struct {name} {{ {} }}\n", members.join(", "));
+        let types = vec![ApiType { api: "wgsl", name, decls: Box::leak(decls.into_boxed_str()) }];
+        let miss = format!("fn $self.value.cast(ray: Ray, tmax: f32) -> {name} {{\n    var miss: {name};\n    return miss;\n}}\n");
+        let empty = vec![("wgsl", &*Box::leak(miss.into_boxed_str()))];
+        Words { fields: Box::leak(fields.into_boxed_slice()), types: Box::leak(types.into_boxed_slice()), empty: Box::leak(empty.into_boxed_slice()) }
+    })
+}
+
+impl<S: Set> Element for Hit<S> {
+    const WORDS: usize = 5 + S::WORDS;
+    // Stated per set by its port ([`Words`]).
+    const TYPES: &'static [ApiType] = &[];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.push(self.t.to_bits());
         out.extend(self.cell.map(|c| c as u32));
-        self.orientation.write(out);
+        self.parts.write(out);
         out.push(self.material as u32);
     }
     #[inline]
@@ -193,23 +262,18 @@ impl<O: Orient> Element for Hit<O> {
         Hit {
             t: f32::from_bits(w[0]),
             cell: [w[1] as i32, w[2] as i32, w[3] as i32],
-            orientation: O::read(&w[4..]),
-            material: w[4 + O::WORDS] as u16,
+            parts: S::read(&w[4..]),
+            material: w[4 + S::WORDS] as u16,
         }
     }
-    /// A wrong cell (another cell or material, or a hit for a miss); else the orientation (where
-    /// held) in steps of [`math::UNIT_STEP`] (2^-24, absolute: the most of its three components'
-    /// differences, rounded up to whole steps), and t in rounding steps.
+    /// A wrong cell (another cell or material, or a hit for a miss); else each part held in its
+    /// own measure ([`ElementPart::differ`]), and t in rounding steps.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
         if a.cell != b.cell || a.material != b.material {
             return vec![Difference { kind: "wrong cell", steps: None }];
         }
         let mut out = vec![];
-        let (x, y) = (a.orientation.get(), b.orientation.get());
-        if x.map(f32::to_bits) != y.map(f32::to_bits) {
-            let steps = math::unit_steps(&x, &y).max(1);
-            out.push(Difference { kind: "orientation", steps: Some(steps) });
-        }
+        a.parts.differ(&b.parts, &mut out);
         if a.t.to_bits() != b.t.to_bits() {
             out.push(Difference { kind: "t", steps: Some(rounding_steps(a.t, b.t)) });
         }
@@ -217,208 +281,321 @@ impl<O: Orient> Element for Hit<O> {
     });
 }
 
-/// Hits as a family of elements stating the orientation ([`PARTS`]): a container of hits (a
-/// field of them, one per pixel) holds `Hit<()>` or `Hit<Orientation>` as its readers read.
+/// `make` made with the set of the declared parts holding those set in `held`.
+pub fn pick<M: PickParts>(held: u32, make: M) -> M::Out {
+    mr_core::pick_parts::<Full, M>(held, make)
+}
+
+/// The bits of the parts the value on output `output` holds, as its node's knobs say.
+pub fn held_out(k: &Knobs, output: usize) -> u32 {
+    PARTS.iter().enumerate().filter(|(_, p)| k.output_holds(output, p.name)).fold(0, |m, (b, _)| m | 1 << b)
+}
+
+/// The bits of the parts the value on input `input` holds, as its node's knobs say.
+pub fn held_in(k: &Knobs, input: usize) -> u32 {
+    PARTS.iter().enumerate().filter(|(_, p)| k.input_holds(input, p.name)).fold(0, |m, (b, _)| m | 1 << b)
+}
+
+/// A node object whose code is generic over the parts its hits hold ([`run`]).
+pub trait Holding {
+    /// Its call, its hits holding `S`.
+    fn run<S: Set>(&mut self, io: &mut Io);
+}
+
+/// Runs `node` with its hits holding the parts set in `held`.
+pub fn run<N: Holding>(node: &mut N, held: u32, io: &mut Io) {
+    pick(held, Running(node, io))
+}
+
+struct Running<'a, 'b, N>(&'a mut N, &'a mut Io<'b>);
+
+impl<N: Holding> PickParts for Running<'_, '_, N> {
+    type Out = ();
+    fn make<S: Set>(self) {
+        self.0.run::<S>(self.1)
+    }
+}
+
+/// Hits as a family of elements stating the parts ([`PARTS`]): a container of hits (a field of
+/// them, one per pixel) holds the hits holding what its readers read.
 pub struct Hits;
 
 impl Family for Hits {
     const PARTS: &'static [TypePart] = PARTS;
     fn port<C: Container>(held: u32) -> Port {
-        if held == 0 { C::port::<Hit<()>>() } else { C::port::<Hit<Orientation>>() }
+        pick(held, HitsPort::<C>(PhantomData))
     }
 }
 
-/// What a ray query answers: the first hit with `0 <= t <= tmax`, if any, its orientation as
-/// `O` holds it.
-pub trait RayQuery<O: Orient = ()> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>>;
+struct HitsPort<C>(PhantomData<C>);
+
+impl<C: Container> PickParts for HitsPort<C> {
+    type Out = Port;
+    fn make<S: Set>(self) -> Port {
+        let mut port = C::port::<Hit<S>>();
+        let w = words(S::BITS);
+        if let Some(s) = &mut port.stored {
+            (s.types, s.fields) = (w.types, w.fields);
+        }
+        port
+    }
 }
 
-/// What a ray-query edge carries, its hits holding `O`.
-pub type Value<O = ()> = Arc<dyn RayQuery<O> + Send + Sync>;
+/// What a ray query answers: the first hit with `0 <= t <= tmax`, if any, holding the parts
+/// `S`.
+pub trait RayQuery<S: Set = Plain> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>>;
+}
+
+/// What a ray-query edge carries, its hits holding `S`.
+pub type Value<S = Plain> = Arc<dyn RayQuery<S> + Send + Sync>;
 
 /// A reference to one calls it (code built together holds its providers' values so).
-impl<O: Orient, T: RayQuery<O> + ?Sized> RayQuery<O> for &T {
+impl<S: Set, T: RayQuery<S> + ?Sized> RayQuery<S> for &T {
     #[inline]
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>> {
         (**self).cast(ray, tmax)
     }
 }
 
 /// A shared one calls it.
-impl<O: Orient, T: RayQuery<O> + ?Sized> RayQuery<O> for Arc<T> {
+impl<S: Set, T: RayQuery<S> + ?Sized> RayQuery<S> for Arc<T> {
     #[inline]
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>> {
         (**self).cast(ray, tmax)
     }
 }
 
 /// Its dynamic form: each call counted.
-impl<O: Orient, T: RayQuery<O>> RayQuery<O> for Indirect<T> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl<S: Set, T: RayQuery<S>> RayQuery<S> for Indirect<T> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>> {
         self.tick();
         self.0.cast(ray, tmax)
     }
 }
 
-/// The query carried, as its dynamic form (scalar code calling it at run time), its hits
-/// holding nothing.
-pub mod plain {
-    use super::*;
-
-    #[inline]
-    pub fn open(v: &Value) -> &(dyn RayQuery + Send + Sync) {
-        &**v
-    }
+/// The query carried, as its dynamic form (scalar code calling it at run time).
+#[inline]
+pub fn open<S: Set>(v: &Value<S>) -> &(dyn RayQuery<S> + Send + Sync) {
+    &**v
 }
 
-/// The query carried, as its dynamic form, its hits holding the orientation.
-pub mod oriented {
-    use super::*;
-
-    #[inline]
-    pub fn open(v: &Value<Orientation>) -> &(dyn RayQuery<Orientation> + Send + Sync) {
-        &**v
-    }
-}
-
-/// Hands `q`, a provider's own query of hits holding `O` (what its element function makes),
+/// Hands `q`, a provider's own query of hits holding `S` (what its element function makes),
 /// over on output `port` as its dynamic form.
 #[inline]
-pub fn give<O: Orient, Q: RayQuery<O> + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
-    io.put::<Value<O>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
+pub fn give<S: Set, Q: RayQuery<S> + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
+    io.put::<Value<S>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
 }
 
-/// Element functions of a caller per holding of the query it calls (`I`, its hits' part) and
-/// of the hits it writes (`O`), for scalar code built together, which names its types:
-/// `holdings!(NAME<GENERICS>(ARGS) -> R);` makes modules `oriented` (both hold the
-/// orientation), `narrowed` (the query's hits hold it, its own do not) and `plain` (neither),
-/// each with a `NAME` calling the component's generic `NAME` with `I` and `O` fixed (ARGS, R
-/// and the bounds of GENERICS name them; each generic may be unsized). [`holdings_code`] names
-/// the one its ports' holdings choose. `holdings!(NAME<GENERICS>(ARGS) -> R; OTHER, ...);`
-/// also gives each module the component's functions OTHER, which do not depend on holdings
-/// (named on the same line of code as NAME).
+/// Element functions of a caller per set held by the query it calls (`I`, its hits' parts) and
+/// by the hits it writes (`O`), for scalar code built together, which names its types:
+/// `holdings!(NAME<GENERICS>(ARGS) -> R);` makes a module `holds` holding per declared part,
+/// in order, modules `held` (both hold it), `narrowed` (the query's hits hold it, its own do
+/// not) and `plain` (neither), the innermost each with a `NAME` calling the component's generic
+/// `NAME` with `I` and `O` fixed (ARGS, R and the bounds of GENERICS name them; each generic may
+/// be unsized) and the component's other public functions. [`holdings_code`] names the one its
+/// ports' holdings choose.
 macro_rules! holdings {
-    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)? $(; $($x:ident),+)?) => {
-        $crate::edges::ray_query::holdings!(@oriented, $crate::edges::ray_query::Orientation,
-            $crate::edges::ray_query::Orientation, $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; $($($x),+)?);
-        $crate::edges::ray_query::holdings!(@narrowed, $crate::edges::ray_query::Orientation, (),
-            $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; $($($x),+)?);
-        $crate::edges::ray_query::holdings!(@plain, (), (), $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?;
-            $($($x),+)?);
-    };
-    (@$m:ident, $i:ty, $o:ty, $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?;
-        $($x:ident),*) => {
-        pub mod $m {
-            #[allow(unused_imports)]
-            use super::*;
-            $(pub use super::$x;)*
-            #[allow(dead_code)]
-            type I = $i;
-            #[allow(dead_code)]
-            type O = $o;
-            #[inline]
-            #[allow(clippy::too_many_arguments)]
-            pub fn $f<$($g: $b + ?Sized),*>($($a: $t),*) $(-> $r)? {
-                super::$f($($a),*)
-            }
+    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?) => {
+        pub mod holds {
+            $crate::edges::ray_query::declared!(holdings_tree, [super::], { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
         }
     };
 }
 pub(crate) use holdings;
 
-/// The scalar code naming element function `f` of the modules [`holdings`] makes, the one the
-/// holdings of output `hits` and input `query` (if it calls one) choose.
-macro_rules! holdings_code {
-    ($f:literal, $hits:literal) => {
-        concat!("$holds ", $hits, ".orientation\n", module_path!(), "::oriented::{", $f, "}\n$else\n",
-            module_path!(), "::plain::{", $f, "}\n$end\n")
+/// The modules of [`holdings`], a level per part.
+macro_rules! holdings_tree {
+    ([$(($x:ty, $n:literal)),*], [$($up:tt)*], $sig:tt) => {
+        $crate::edges::ray_query::holdings_tree!(@level [$($x),*] [] [] [$($up)*] $sig);
     };
-    ($f:literal, $hits:literal, $query:literal) => {
-        concat!("$holds ", $hits, ".orientation\n", module_path!(), "::oriented::{", $f, "}\n$else\n$holds ",
-            $query, ".orientation\n", module_path!(), "::narrowed::{", $f, "}\n$else\n", module_path!(),
-            "::plain::{", $f, "}\n$end\n$end\n")
+    (@level [$x:ty $(, $p:ty)*] [$($i:tt)*] [$($o:tt)*] [$($up:tt)*] $sig:tt) => {
+        pub mod held {
+            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Has)] [$($o)* ($x, Has)] [$($up)* super::] $sig);
+        }
+        pub mod narrowed {
+            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Has)] [$($o)* ($x, Not)] [$($up)* super::] $sig);
+        }
+        pub mod plain {
+            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Not)] [$($o)* ($x, Not)] [$($up)* super::] $sig);
+        }
+    };
+    (@level [] [$($i:tt)*] [$($o:tt)*] [$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
+        #[allow(unused_imports)]
+        pub use $($up)* *;
+        #[allow(dead_code)]
+        type I = $crate::edges::ray_query::set_of!([$($i)*]);
+        #[allow(dead_code)]
+        type O = $crate::edges::ray_query::set_of!([$($o)*]);
+        #[inline]
+        #[allow(clippy::too_many_arguments)]
+        pub fn $f<$($g: $b + ?Sized),*>($($a: $t),*) $(-> $r)? {
+            $($up)* $f($($a),*)
+        }
+    };
+}
+pub(crate) use holdings_tree;
+
+/// The scalar code naming element functions `f` (`"NAME"` or `"NAME, OTHER"`) of the modules
+/// [`holdings`] makes, the one the holdings of output `hits` and input `query` (if it calls
+/// one) choose.
+macro_rules! holdings_code {
+    ($f:literal, $hits:literal $(, $q:literal)?) => {
+        $crate::edges::ray_query::declared!(holdings_lines, ["::holds"], $f, $hits $(, $q)?)
+    };
+    // Of [`holdings`] made in the component's module `$m`.
+    (mod $m:literal, $f:literal, $hits:literal $(, $q:literal)?) => {
+        $crate::edges::ray_query::declared!(holdings_lines, ["::" $m "::holds"], $f, $hits $(, $q)?)
     };
 }
 pub(crate) use holdings_code;
 
+/// The lines of [`holdings_code`], a choice per part.
+macro_rules! holdings_lines {
+    ([$(($x:ty, $n:literal)),*], [$($start:literal)*], $f:literal, $hits:literal $(, $q:literal)?) => {
+        $crate::edges::ray_query::holdings_lines!(@level [$($n),*] [$($start)*] $f, $hits $(, $q)?)
+    };
+    (@level [$n:literal $(, $rest:literal)*] [$($seg:literal)*] $f:literal, $hits:literal) => {
+        concat!(
+            "$holds ", $hits, ".", $n, "\n",
+            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)* "::held"] $f, $hits),
+            "$else\n",
+            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)* "::plain"] $f, $hits),
+            "$end\n"
+        )
+    };
+    (@level [$n:literal $(, $rest:literal)*] [$($seg:literal)*] $f:literal, $hits:literal, $q:literal) => {
+        concat!(
+            "$holds ", $hits, ".", $n, "\n",
+            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)* "::held"] $f, $hits, $q),
+            "$else\n$holds ", $q, ".", $n, "\n",
+            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)* "::narrowed"] $f, $hits, $q),
+            "$else\n",
+            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)* "::plain"] $f, $hits, $q),
+            "$end\n$end\n"
+        )
+    };
+    (@level [] [$($seg:literal)*] $f:literal, $hits:literal $(, $q:literal)?) => {
+        concat!(module_path!(), $($seg,)* "::{", $f, "}\n")
+    };
+}
+pub(crate) use holdings_lines;
+
+/// A query answering for every set of parts its hits may hold, as a provider gives it, and
+/// [`put`].
+macro_rules! provided {
+    ([$(($x:ty, $n:literal)),*]) => {
+        $crate::edges::ray_query::provided!(@sets [[]] $($x),*);
+    };
+    (@sets [$([$($s:tt)*])*] $x:ty $(, $r:ty)*) => {
+        $crate::edges::ray_query::provided!(@sets [$([$($s)* ($x, Has)] [$($s)* ($x, Not)])*] $($r),*);
+    };
+    (@sets [$([$($s:tt)*])*]) => {
+        /// A query answering for every set of parts its hits may hold, as a provider gives it.
+        pub trait Provided: Send + Sync + 'static $(+ RayQuery<set_of!([$($s)*])>)* {}
+        impl<Q: Send + Sync + 'static $(+ RayQuery<set_of!([$($s)*])>)*> Provided for Q {}
+
+        /// Puts `q` on output `port` as the query whose hits hold the parts set in `held` (what
+        /// its node's knobs say the port holds, [`held_out`]).
+        pub fn put<Q: Provided>(io: &mut Io, port: usize, held: u32, q: Q) {
+            $(if held == <set_of!([$($s)*]) as Set>::BITS {
+                return io.put::<Value<set_of!([$($s)*])>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
+            })*
+            panic!("no set of the parts of hits holds {held:#b}")
+        }
+    };
+}
+pub(crate) use provided;
+
+declared!(provided);
+
 /// The empty ray query: nothing to hit.
 struct Misses;
 
-impl<O: Orient> RayQuery<O> for Misses {
-    fn cast(&self, _: &Ray, _: f32) -> Option<Hit<O>> {
+impl<S: Set> RayQuery<S> for Misses {
+    fn cast(&self, _: &Ray, _: f32) -> Option<Hit<S>> {
         None
     }
 }
 
+fn misses<S: Set>() -> mr_core::Value {
+    Box::new(Arc::new(Misses) as Value<S>)
+}
+
+/// A list of hits holding `S` as words (the stored form of what a query answers with).
+fn upload<S: Set>(v: &mr_core::Value) -> Vec<u32> {
+    let mut out = vec![];
+    v.downcast_ref::<Vec<Hit<S>>>().expect("a list of hits").iter().for_each(|h| h.write(&mut out));
+    out
+}
+
+fn download<S: Set>(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+    Box::new(words.chunks(Hit::<S>::WORDS).map(Hit::<S>::read).collect::<Vec<_>>())
+}
+
+/// The query port of each set held.
+struct QueryPort;
+
+impl PickParts for QueryPort {
+    type Out = Port;
+    fn make<S: Set>(self) -> Port {
+        let w = words(S::BITS);
+        let hits = Stored { types: w.types, fields: w.fields, measure: mr_core::measure_of::<Hit<S>>(), ..Stored::new(Hit::<S>::WORDS, upload::<S>, download::<S>) };
+        Port::of::<Value<S>>("")
+            .code("scalar", concat!(module_path!(), "::{open}"))
+            .code("wgsl", "// A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> $type.PORT (material 0: nothing hit)\n")
+            .element(hits)
+            .empty(mr_core::Empty { native: misses::<S>, code: words(S::BITS).empty, offers: &[] })
+    }
+}
+
 fn query_variant(held: u32) -> Port {
-    let port = match held {
-        0 => Port::of::<Value<()>>("")
-            .code("scalar", concat!(module_path!(), "::plain::{open}"))
-            .code("wgsl", WGSL0).empty(mr_core::Empty {
-            native: || Box::new(Arc::new(Misses) as Value<()>),
-            code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> Hit {\n    var miss: Hit;\n    return miss;\n}\n")],
-            offers: &[],
-        }),
-        _ => Port::of::<Value<Orientation>>("")
-            .code("scalar", concat!(module_path!(), "::oriented::{open}"))
-            .code("wgsl", WGSL1).empty(mr_core::Empty {
-            native: || Box::new(Arc::new(Misses) as Value<Orientation>),
-            code: &[("wgsl", "fn $self.value.cast(ray: Ray, tmax: f32) -> HitN {\n    var miss: HitN;\n    return miss;\n}\n")],
-            offers: &[],
-        }),
-    };
-    port.parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant) })
+    pick(held, QueryPort).parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant) })
 }
 
 /// A port carrying a ray query (as declared: its hits holding no part). Its empty value: every
-/// ray misses. Its WGSL code: `cast` returns `Hit`, or `HitN` where the port holds the
-/// orientation (`$holds PORT.orientation`).
+/// ray misses. Its WGSL code: `cast` returns the port's element (`$type.PORT`), the hit holding
+/// what the port holds.
 pub fn port(name: &'static str) -> Port {
     Port { name, ..query_variant(0) }
 }
 
-/// A query answering for every holding, as a provider gives it.
-pub trait Provided: RayQuery<()> + RayQuery<Orientation> + Send + Sync + 'static {}
-impl<Q: RayQuery<()> + RayQuery<Orientation> + Send + Sync + 'static> Provided for Q {}
+/// A query of hits holding `W` asked as one holding `O`.
+struct Narrowed<W>(Value<W>);
 
-/// Puts `q` on output `port` as the query holding the orientation where `oriented` (what its
-/// node's knobs say the port holds, [`mr_core::Knobs::output_holds`]).
-pub fn put<Q: Provided>(io: &mut Io, port: usize, oriented: bool, q: Q) {
-    if oriented {
-        io.put::<Value<Orientation>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
-    } else {
-        io.put::<Value<()>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
+impl<W: Set, O: Set> RayQuery<O> for Narrowed<W> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+        self.0.cast(ray, tmax).map(Hit::to)
     }
 }
 
-/// A query holding the orientation asked as one holding none.
-struct Narrowed(Value<Orientation>);
+/// A query value, narrowed to `O` where its hits hold the set it is made with.
+struct Narrow<'a, O>(&'a (dyn std::any::Any + Send + Sync), PhantomData<O>);
 
-impl RayQuery<()> for Narrowed {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<()>> {
-        self.0.cast(ray, tmax).map(Hit::to)
+impl<O: Set> PickParts for Narrow<'_, O> {
+    type Out = Option<Value<O>>;
+    fn make<W: Set>(self) -> Option<Value<O>> {
+        self.0.downcast_ref::<Value<W>>().map(|w| Arc::new(Narrowed(w.clone())) as Value<O>)
     }
 }
 
 /// The query on input `i` as one whose hits hold `O`: as given where it holds that, narrowed
 /// where it holds more (a reader whose own output holds less than another reader of the same
 /// value asks).
-pub fn input<O: Orient>(io: &Io, i: usize) -> Value<O> {
+pub fn input<O: Set>(io: &Io, i: usize) -> Value<O> {
     let v = io.value(i).expect("a query bound");
     if let Some(q) = v.downcast_ref::<Value<O>>() {
         return q.clone();
     }
-    let wide = v.downcast_ref::<Value<Orientation>>().expect("a ray query");
-    let narrowed: Value<()> = Arc::new(Narrowed(wide.clone()));
-    (&narrowed as &dyn std::any::Any).downcast_ref::<Value<O>>().expect("a query holds what any reader asks").clone()
+    let wider = (0..1u32 << PARTS.len()).filter(|w| w & O::BITS == O::BITS);
+    wider.into_iter().find_map(|w| pick(w, Narrow::<O>(&**v, PhantomData))).expect("a query holds what any reader asks")
 }
 
 /// A cell and its material.
 pub type Cell = ([i32; 3], u16);
 
 /// The references' walk as it stands by default ([`Rules::default`]).
-pub fn nearest_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+pub fn nearest_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
     touched_cell(cells, ray, tmax, Rules::default())
 }
 
@@ -579,7 +756,7 @@ impl Rules {
 /// The references' walk, by `rules`: `ray` against the box of every cell of `cells`, the
 /// nearest kept (references list cells in (z, y, x) order). Slow by design and simple enough to
 /// trust.
-pub fn nearest_cell_in<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+pub fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
     match rules.contact {
         Contact::Touch => touched_cell(cells, ray, tmax, rules),
         Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing),
@@ -587,7 +764,7 @@ pub fn nearest_cell_in<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f3
 }
 
 /// The answer by `allowed`: of one way to decide as [`nearest_cell_in`], else the one of its rank.
-pub fn nearest_cell_by<O: Orient>(cells: &[Cell], ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
+pub fn nearest_cell_by<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
     let mut answers = vec![];
     for &rules in &allowed.rules {
         if allowed.tied && rules.contact == Contact::Touch {
@@ -602,7 +779,7 @@ pub fn nearest_cell_by<O: Orient>(cells: &[Cell], ray: &Ray, tmax: f32, allowed:
 }
 
 /// Adds `h` to the hits `near` (all of one t) if it is as near, in their place if nearer.
-pub fn tied<O: Orient>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
+pub fn tied<O: Set>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
     if near.first().is_some_and(|n| h.t < n.t) {
         near.clear();
     }
@@ -612,7 +789,7 @@ pub fn tied<O: Orient>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
 }
 
 /// Adds `answer` to the distinct answers `answers`.
-pub fn allow<O: Orient>(answers: &mut Vec<Option<Hit<O>>>, answer: Option<Hit<O>>) {
+pub fn allow<O: Set>(answers: &mut Vec<Option<Hit<O>>>, answer: Option<Hit<O>>) {
     let alike = |a: &Option<Hit<O>>| match (a, &answer) {
         (Some(a), Some(b)) => same(a, b),
         (a, b) => a.is_none() && b.is_none(),
@@ -624,7 +801,7 @@ pub fn allow<O: Orient>(answers: &mut Vec<Option<Hit<O>>>, answer: Option<Hit<O>
 
 /// Adds each of the equally near hits `near` to the distinct answers `answers`; a miss where
 /// there is none.
-pub fn allow_all<O: Orient>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O>]) {
+pub fn allow_all<O: Set>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O>]) {
     if near.is_empty() {
         allow(answers, None);
     }
@@ -632,7 +809,7 @@ pub fn allow_all<O: Orient>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O>]) 
 }
 
 /// The same answer, 0 and -0 told apart.
-fn same<O: Orient>(a: &Hit<O>, b: &Hit<O>) -> bool {
+fn same<O: Set>(a: &Hit<O>, b: &Hit<O>) -> bool {
     a == b && a.t.to_bits() == b.t.to_bits()
 }
 
@@ -642,7 +819,7 @@ pub fn ranked<A: Copy>(answers: &[A], rank: usize) -> Option<A> {
 }
 
 /// The nearest of `cells` as closed boxes ([`Contact::Touch`]).
-fn touched_cell<O: Orient>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+fn touched_cell<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
     let mut best: Option<Hit<O>> = None;
     for h in touched(cells, ray, tmax, rules) {
         let later = |b: Hit<O>| b.t < h.t || (b.t == h.t && (rules.tie == Tie::Held || b.cell < h.cell));
@@ -654,7 +831,7 @@ fn touched_cell<O: Orient>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -
 }
 
 /// Each of `cells` met as a closed box ([`Contact::Touch`]), in the order listed.
-fn touched<O: Orient>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> impl Iterator<Item = Hit<O>> {
+fn touched<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> impl Iterator<Item = Hit<O>> {
     cells.iter().filter_map(move |&(cell, material)| {
         let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
         for a in rules.crossing {
@@ -672,14 +849,14 @@ fn touched<O: Orient>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> imp
             }
             t1 = t1.min(far);
         }
-        (t0 <= t1).then(|| Hit::new(t0, cell, material, || face(axis, ray.dir)))
+        (t0 <= t1).then(|| Hit::new(t0, cell, material).orientation(|| face(axis, ray.dir)))
     })
 }
 
 /// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), faces met
 /// at once crossed in the order `crossing`, each cell tested on its own: the distances at which
 /// the ray enters and leaves each axis's slab of it.
-fn stepped_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3]) -> Option<Hit<O>> {
+fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3]) -> Option<Hit<O>> {
     // The best so far, ordered by (t in, t out, axes entered at t in).
     let mut best: Option<(Hit<O>, f32, usize)> = None;
     'cells: for &(cell, material) in cells {
@@ -721,7 +898,7 @@ fn stepped_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, cros
         if best.as_ref().is_some_and(|(b, out, n)| (b.t, *out, *n) <= key) {
             continue;
         }
-        best = Some((Hit::new(t, cell, material, || face(axis, ray.dir)), t_out, entering.len()));
+        best = Some((Hit::new(t, cell, material).orientation(|| face(axis, ray.dir)), t_out, entering.len()));
     }
     best.map(|(h, ..)| h)
 }
@@ -729,8 +906,8 @@ fn stepped_cell<O: Orient>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, cros
 
 /// For known answers: rays asked with their `tmax` and the hit expected of each (`None`: none),
 /// its orientation too (known answers are run on whole values).
-pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> mr_core::known::Expect {
-    mr_core::known::Expect::asked(move |q: &Value<Orientation>| {
+pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
+    mr_core::known::Expect::asked(move |q: &Value<Full>| {
         asked
             .iter()
             .filter_map(|(ray, tmax, want)| {
@@ -744,6 +921,9 @@ pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> mr_core::kno
 #[cfg(test)]
 pub mod mixed;
 
+#[cfg(feature = "planted")]
+pub mod planted;
+
 /// The walk references' modes of their cases, worked by hand.
 #[cfg(test)]
 pub mod worked {
@@ -756,7 +936,7 @@ pub mod worked {
     pub use super::Cell;
 
     /// A ray, its `tmax` and the hit expected.
-    type Asked = (Ray, f32, Option<Hit<Orientation>>);
+    type Asked = (Ray, f32, Option<Hit<Full>>);
 
     const X: usize = 0;
     const Y: usize = 1;
@@ -888,7 +1068,7 @@ mod tests {
 
     fn cast(cells: &[[i32; 3]], origin: [f32; 3], dir: [f32; 3], contact: Contact) -> Option<([i32; 3], f32, [i8; 3])> {
         let cells: Vec<([i32; 3], u16)> = cells.iter().map(|&c| (c, 1)).collect();
-        nearest_cell_in::<Orientation>(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }).map(|h| (h.cell, h.t, h.orientation.0.map(|c| c as i8)))
+        nearest_cell_in::<Full>(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }).map(|h| (h.cell, h.t, h.part::<Orientation>().map(|c| c as i8)))
     }
 
     /// A ray starting on the face x = 1 between cells (0, 0, 0) and (1, 0, 0), only the first
@@ -942,7 +1122,7 @@ mod tests {
         let ray = Ray { origin: [0.5, 0.5, 0.5], dir: [1.0, 1.0, 0.0] };
         let cast = |cell, contact| {
             let rules = Rules { contact, crossing: [1, 0, 2], ..Rules::default() };
-            nearest_cell_in::<Orientation>(&[(cell, 1)], &ray, 1000.0, rules)
+            nearest_cell_in::<Full>(&[(cell, 1)], &ray, 1000.0, rules)
         };
         assert_eq!(cast([1, 0, 0], Contact::Step), None);
         assert_eq!(cast([0, 1, 0], Contact::Step), Some(axis_hit(0.5, [0, 1, 0], [0, -1, 0], 1)));
@@ -957,7 +1137,7 @@ mod tests {
     #[test]
     fn a_ray_in_the_plane_of_a_shared_face() {
         let ray = Ray { origin: [1.0, 3.0, 1.0], dir: [0.0, -1.0, 0.0] };
-        let cast = |cells: &[([i32; 3], u16)], tie| nearest_cell_in::<Orientation>(cells, &ray, 1000.0, Rules { tie, ..Rules::default() });
+        let cast = |cells: &[([i32; 3], u16)], tie| nearest_cell_in::<Full>(cells, &ray, 1000.0, Rules { tie, ..Rules::default() });
         let cells = [([1, 0, 0], 2), ([0, 0, 1], 1)];
         assert_eq!(cast(&cells, Tie::Held), None);
         assert_eq!(cast(&cells, Tie::First), Some(axis_hit(2.0, [0, 0, 1], [0, 1, 0], 1)));
@@ -976,7 +1156,7 @@ mod tests {
         let cells = [([1, 0, 0], 3), ([0, 0, 1], 1), ([1, 0, 1], 2)];
         let up = |cell, material| Some(axis_hit(2.0, cell, [0, 1, 0], material));
         let rules = [Tie::Held, Tie::First].map(|tie| Rules { tie, ..Rules::default() }).to_vec();
-        let by = |cells: &[Cell], rank| nearest_cell_by::<Orientation>(cells, &ray, 1000.0, &Allowed { rules: rules.clone(), tied: true, rank });
+        let by = |cells: &[Cell], rank| nearest_cell_by::<Full>(cells, &ray, 1000.0, &Allowed { rules: rules.clone(), tied: true, rank });
         let three = [up([1, 0, 1], 2), up([1, 0, 0], 3), up([0, 0, 1], 1), up([0, 0, 1], 1)];
         assert_eq!([0, 1, 2, 3].map(|rank| by(&cells, rank)), three);
         assert_eq!([0, 1, 2].map(|rank| by(&cells[..2], rank)), [None, up([1, 0, 0], 3), up([0, 0, 1], 1)]);
@@ -1006,11 +1186,11 @@ mod tests {
         let (e1, e2) = (e(1), e(2));
         let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        let rounded = Orientation(n.map(|x| -x / l));
+        let rounded = n.map(|x| -x / l);
         let fused = e1[1].mul_add(e2[2], -(e1[2] * e2[1]));
-        let moved = Orientation([-fused / l, rounded.0[1], rounded.0[2]]);
-        assert!(rounding_steps(moved.0[0], rounded.0[0]) > 1000);
-        let s = math::unit_steps(&moved.0, &rounded.0);
+        let moved = [-fused / l, rounded[1], rounded[2]];
+        assert!(rounding_steps(moved[0], rounded[0]) > 1000);
+        let s = math::unit_steps(&moved, &rounded);
         assert!((1..=4).contains(&s), "{s} steps");
     }
 }

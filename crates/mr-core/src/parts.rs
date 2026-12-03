@@ -5,7 +5,10 @@
 //! one of the node's own features on; an output carrying an input whose type states parts
 //! ([`Port::carries`]: its own type, or another stating parts of the same names, as a field of
 //! hits carries the query it asks) passes the demand on it to that input, part by name; a graph output or an observed
-//! edge asks every part of what it shows. An input node gives on demand as any component: its
+//! edge asks every part of what it shows. An output gives the parts it states it gives
+//! ([`Port::gives`](field@Port::gives)) and those it carries: a part held and not given is its
+//! type's value of none, and a reader reading it (itself or through carrying nodes) bound to an
+//! output not giving it is refused. An input node gives on demand as any component: its
 //! caller's value is of the element held. A value read by several readers is one value: its
 //! output is asked what any of them reads, and its edges all hold that. Several values bound to
 //! one input (an iterated edge beside the first value) are asked alike, so the input has one
@@ -159,16 +162,23 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             })
         })
         .collect();
+    // What must be given (read, beside what is only shown), traced alike.
+    let mut need_in = reads.clone();
+    let mut need_out: HashMap<(usize, usize), u32> = HashMap::new();
     // To a fixed point (cycles included).
     loop {
-        let before = (asked_in.clone(), asked_out.clone());
+        let before = (asked_in.clone(), asked_out.clone(), need_in.clone(), need_out.clone());
         for &(o, i) in &edges {
             let want = asked_in.get(&i).copied().unwrap_or(0);
             *asked_out.entry(o).or_default() |= want;
+            let need = need_in.get(&i).copied().unwrap_or(0);
+            *need_out.entry(o).or_default() |= need;
         }
         for &(o, i) in &carried {
             let want = asked_out.get(&o).copied().unwrap_or(0);
             *asked_in.entry(i).or_default() |= by_name(out_port(o), in_port(i), want);
+            let need = need_out.get(&o).copied().unwrap_or(0);
+            *need_in.entry(i).or_default() |= by_name(out_port(o), in_port(i), need);
         }
         // Several values bound to one input are asked alike: one element there.
         let mut bound: HashMap<(usize, usize), u32> = HashMap::new();
@@ -178,10 +188,20 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         for &(o, i) in &edges {
             *asked_out.entry(o).or_default() |= bound[&i];
         }
-        if (asked_in.clone(), asked_out.clone()) == before {
+        if (asked_in.clone(), asked_out.clone(), need_in.clone(), need_out.clone()) == before {
             break;
         }
     }
+    // What each output gives: the parts it states it gives and those it carries; an input
+    // node, whatever its caller gives.
+    let gives = |(n, p): (usize, usize)| {
+        let port = out_port((n, p));
+        if n >= graph.nodes.len() {
+            return all(port);
+        }
+        let carries = carried.iter().filter(|(o, _)| *o == (n, p)).map(|&(_, i)| by_name(in_port(i), port, all(in_port(i))));
+        port.parts.as_ref().map_or(0, |parts| parts.bits(port.gives.iter().copied())) | carries.fold(0, |m, b| m | b)
+    };
     let mut held: Vec<Held> = vec![Held::default(); ids.len()];
     for (&(n, p), &bits) in &asked_out {
         if bits != 0 {
@@ -215,6 +235,23 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         }
         if has != 0 {
             held[n].inputs.push((port.name, has));
+        }
+    }
+    for &(o, i) in &edges {
+        let lacking = need_in.get(&i).copied().unwrap_or(0) & !gives(o);
+        if lacking != 0 {
+            let (port, read) = (in_port(i), reads.get(&i).copied().unwrap_or(0) & lacking != 0);
+            let e = graph.edges.iter().find(|e| output_at(&e.from) == Some(o) && input_at(&e.to) == Some(i)).expect("an edge");
+            let how = if read { "reads" } else { "carries to a reader" };
+            errors.push(invalid(
+                &e.to,
+                format!(
+                    "{how} the part(s) {} of {}, which `{}` does not give on demand (its port does not state it gives them)",
+                    names(port, lacking).join(", "),
+                    crate::input::type_name(lib, port),
+                    e.from.node
+                ),
+            ));
         }
     }
     for h in &mut held {

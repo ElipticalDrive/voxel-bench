@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Rays},
     field::{self, Field},
-    ray_query::{self, Hit, Orientation, RayQuery},
+    ray_query::{self, Hit, Full, RayQuery},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
@@ -14,11 +14,11 @@ use mr_core::Ray;
 /// A query knowing two things: along +z a cell at t = 4, along +x one at t = 2000; nothing else.
 struct Two;
 
-const NEAR: Hit<Orientation> = ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, -1], 1);
-const FAR: Hit<Orientation> = ray_query::axis_hit(2000.0, [2000, 0, 0], [-1, 0, 0], 2);
+const NEAR: Hit<Full> = ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, -1], 1);
+const FAR: Hit<Full> = ray_query::axis_hit(2000.0, [2000, 0, 0], [-1, 0, 0], 2);
 
-impl RayQuery<Orientation> for Two {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Orientation>> {
+impl RayQuery<Full> for Two {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
         match ray.dir {
             [0.0, 0.0, 1.0] if NEAR.t <= tmax => Some(NEAR),
             [1.0, 0.0, 0.0] if FAR.t <= tmax => Some(FAR),
@@ -27,10 +27,10 @@ impl RayQuery<Orientation> for Two {
     }
 }
 
-fn case(name: &'static str, screen: View, dirs: Vec<[f32; 3]>, hits: Vec<Hit<Orientation>>) -> Known {
+fn case(name: &'static str, screen: View, dirs: Vec<[f32; 3]>, hits: Vec<Hit<Full>>) -> Known {
     let cam: camera::Value = Arc::new(Rays(dirs.into_iter().map(|dir| Ray { origin: [0.5, 0.5, 0.0], dir }).collect()));
-    let query: ray_query::Value<Orientation> = Arc::new(Two);
-    let want: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits });
+    let query: ray_query::Value<Full> = Arc::new(Two);
+    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(query), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

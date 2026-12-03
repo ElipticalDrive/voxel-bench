@@ -9,7 +9,7 @@ use crate::edges::{
     camera::{self, Rays},
     field::{self, Field},
     camera_data::View,
-    ray_query::{self, Hit, Orientation, RayQuery},
+    ray_query::{self, Hit, Full, RayQuery},
     tiles::{self, Tile},
 };
 use mr_core::Ray;
@@ -19,13 +19,13 @@ use mr_core::known::{Expect, Frame, Known, given};
 /// at t = 2000 (beyond 1000); nothing else.
 struct Three;
 
-const NEAR: Hit<Orientation> = ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, -1], 1);
-const UP: Hit<Orientation> = ray_query::axis_hit(2.0, [0, 2, 0], [0, -1, 0], 3);
-const FAR: Hit<Orientation> = ray_query::axis_hit(2000.0, [2000, 0, 0], [-1, 0, 0], 2);
-const M: Hit<Orientation> = Hit::MISS;
+const NEAR: Hit<Full> = ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, -1], 1);
+const UP: Hit<Full> = ray_query::axis_hit(2.0, [0, 2, 0], [0, -1, 0], 3);
+const FAR: Hit<Full> = ray_query::axis_hit(2000.0, [2000, 0, 0], [-1, 0, 0], 2);
+const M: Hit<Full> = Hit::MISS;
 
-impl RayQuery<Orientation> for Three {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Orientation>> {
+impl RayQuery<Full> for Three {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
         [([0.0, 0.0, 1.0], NEAR), ([0.0, 1.0, 0.0], UP), ([1.0, 0.0, 0.0], FAR)].into_iter().find(|(d, h)| ray.dir == *d && h.t <= tmax).map(|(_, h)| h)
     }
 }
@@ -44,11 +44,11 @@ fn t(x0: u32, y0: u32, x1: u32, y1: u32) -> Tile {
 }
 
 /// One call on `tiles`: `children` and `hits` expected.
-fn frame(tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Orientation>; 6]) -> Frame {
-    let query: ray_query::Value<Orientation> = Arc::new(Three);
+fn frame(tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 6]) -> Frame {
+    let query: ray_query::Value<Full> = Arc::new(Three);
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
-    let hits: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits.to_vec() });
+    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits.to_vec() });
     Frame { inputs: vec![given(camera()), None, given(query), given(tiles), given(SIZE)], expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))] }
 }
 

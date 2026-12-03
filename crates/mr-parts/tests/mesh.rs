@@ -77,7 +77,7 @@ fn frame(p: &mut Fed, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
     let out = p.frame().unwrap_or_else(|e| panic!("{e:?}"));
     let image = mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1;
     let hits = out.iter().find(|o| o.name == "hits").unwrap();
-    (image, hits.words.as_chunks::<8>().0.to_vec())
+    (image, mr_testing::hits8(&hits.words, (SCREEN[0] * SCREEN[1]) as usize))
 }
 
 /// Two frames of graph `name` (the world arrives on the first) with `mesh` and the view's
@@ -226,7 +226,7 @@ fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_d
             let out = program(&text(gpu, seed))?.frame().unwrap_or_else(|e| panic!("{e:?}"));
             let words = |n: &str| out.iter().find(|o| o.name == n).unwrap().words.clone();
             let meshes = ["m0", "m1"].map(|n| words(n).as_chunks::<10>().0.to_vec());
-            Some((meshes, ["h0", "h1", "h2"].map(|n| words(n).as_chunks::<8>().0.to_vec())))
+            Some((meshes, ["h0", "h1", "h2"].map(|n| mr_testing::hits8(&words(n), 64 * 64))))
         };
         let (meshes, cpu) = run(false).unwrap();
         let gpu = run(true);

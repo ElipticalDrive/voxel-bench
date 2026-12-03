@@ -9,16 +9,16 @@ use crate::edges::{
     camera::{self, Rays},
     field::{self, Field},
     heightfield::{self, Column, Given},
-    ray_query::{self, Hit, Orientation},
+    ray_query::{self, Hit, Full},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
 use mr_core::Ray;
 
-fn case(name: &'static str, screen: View, rays: Vec<Ray>, h: Given, hits: Vec<Hit<Orientation>>) -> Known {
+fn case(name: &'static str, screen: View, rays: Vec<Ray>, h: Given, hits: Vec<Hit<Full>>) -> Known {
     let cam: camera::Value = Arc::new(Rays(rays));
     let h: heightfield::Value = Arc::new(h);
-    let want: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits });
+    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(h), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

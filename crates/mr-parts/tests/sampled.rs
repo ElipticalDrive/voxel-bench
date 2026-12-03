@@ -274,7 +274,9 @@ fn generator() -> Component {
         let parts = parted().1.parts.clone().unwrap();
         Box::new(Hands { held: parts.bits(parts.parts.iter().map(|p| p.name).filter(|p| k.output_holds(0, p))), reads: false })
     };
-    Component { meta: &[("is", "generator")], ..hands(vec![], Port { name: "out", ..parted().1.clone() }, new) }
+    let parts = parted().1.parts.clone().unwrap().parts;
+    let out = parts.iter().fold(Port { name: "out", ..parted().1.clone() }, |p, part| p.gives(part.name));
+    Component { meta: &[("is", "generator")], ..hands(vec![], out, new) }
 }
 
 /// The node type of [`generator`]: a source of [`parted`]'s type.

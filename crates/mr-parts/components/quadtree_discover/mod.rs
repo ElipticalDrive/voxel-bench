@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     field::{self, Field},
-    ray_query::{self, Hit, Orient, Orientation, RayQuery},
+    ray_query::{self, Hit, Set, RayQuery},
     tiles::{self, Tile},
     voxel_volume::{self, VoxelVolume},
 };
@@ -20,8 +20,8 @@ use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, K
 
 pub struct Node {
     tmax: f32,
-    /// Whether its hits hold the orientation.
-    oriented: bool,
+    /// The parts its hits hold.
+    held: u32,
     /// What the camera sees of the volume's bounds, `[x0, y0, x1, y1)` (`sight`).
     seen: [u32; 4],
     version: u64,
@@ -71,11 +71,7 @@ fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
     if (c.x0 >= c.x1 || c.y0 >= c.y1) { return; }
     if (c.x1 - c.x0 == 1u && c.y1 - c.y0 == 1u) {
         let h = $query.cast($camera.ray(vec2<u32>(c.x0, c.y0), screen), f32($knob.tmax));
-$holds hits.orientation
-        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, h);
-$else
-        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, Hit(h.t, h.cx, h.cy, h.cz, h.material));
-$end
+        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, $as.hits.query(h));
         return;
     }
     let m = vec2<u32>((c.x0 + c.x1 + 1u) / 2u, (c.y0 + c.y1 + 1u) / 2u);
@@ -122,8 +118,8 @@ pub fn discover<I, O, C, Q>(
     children: &mut Vec<Tile>,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
 ) where
-    I: Orient,
-    O: Orient,
+    I: Set,
+    O: Set,
     C: Camera + ?Sized,
     Q: RayQuery<I> + ?Sized,
 {
@@ -137,7 +133,13 @@ pub fn discover<I, O, C, Q>(
 }
 ray_query::holdings!(discover<C: Camera, Q: RayQuery<I>>(node: &Node, i: u32, count: u32,
     screen: [u32; 2], cam: &C, query: &Q, tile: &Tile, children: &mut Vec<Tile>,
-    hits: &mut Vec<(u32, f32, Hit<O>)>); sight);
+    hits: &mut Vec<(u32, f32, Hit<O>)>));
+
+impl ray_query::Holding for Node {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        Node::run::<S>(self, io)
+    }
+}
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -146,10 +148,9 @@ impl DynNode for Node {
             let volume: voxel_volume::Value = io.input::<voxel_volume::Value>(1).clone();
             let view = *io.input::<View>(4);
             sight(self, &*cam, &*volume, &view);
-        } else if self.oriented {
-            self.run::<Orientation>(io)
         } else {
-            self.run::<()>(io)
+            let held = self.held;
+            ray_query::run(self, held, io)
         }
     }
     fn words_version(&self) -> u64 {
@@ -169,7 +170,7 @@ impl DynNode for Node {
 }
 
 impl Node {
-    fn run<O: Orient>(&self, io: &mut Io) {
+    fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let query = ray_query::input::<O>(io, 2);
         let tiles: &tiles::Value = io.input(3);
@@ -228,8 +229,8 @@ pub fn component() -> Component {
         ..Component::new(
             "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
             mr_core::node_maker(|k| {
-                let oriented = k.output_holds(1, ray_query::ORIENTATION);
-                Box::new(Node { tmax: k.get("tmax") as f32, oriented, seen: [0; 4], version: 0 })
+                let held = ray_query::held_out(k, 1);
+                Box::new(Node { tmax: k.get("tmax") as f32, held, seen: [0; 4], version: 0 })
             }),
         )
     }

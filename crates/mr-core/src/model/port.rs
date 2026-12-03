@@ -23,6 +23,10 @@ pub struct Port {
     /// The type's stored form, if it has one: values as words, how they cross between
     /// devices and how code of an API that holds words sees them.
     pub stored: Option<Stored>,
+    /// For a type of open functions answering with elements of a stored type (a ray query's
+    /// hits): the stored form of a container of them, so code names the element as a stored
+    /// port's (its declarations are the port's).
+    pub element: Option<Stored>,
     /// For an input: whether the node needs it connected.
     pub need: Need,
     /// For an input: whether it takes an asynchronous edge (a value arriving at a time not
@@ -57,6 +61,10 @@ pub struct Port {
     /// For an input: the parts of its type (by name) the node reads, each always or only with
     /// one of the node's own features on.
     pub reads: Vec<(&'static str, Option<Feature>)>,
+    /// For an output: the parts of its type (by name) its node gives on demand, beside those
+    /// it carries ([`Port::carries`](field@Port::carries)); a part held and not given is its
+    /// type's value of none, and a reader reading it is refused ([`crate::parts`]).
+    pub gives: Vec<&'static str>,
 }
 
 /// A feature of the rendered result (lighting, transparency, ...), declared by the library: a
@@ -93,6 +101,7 @@ impl Port {
             ty_name: std::any::type_name::<T>(),
             code: vec![],
             stored: None,
+            element: None,
             need: Need::Always,
             asynchronous: false,
             within: vec![],
@@ -104,6 +113,7 @@ impl Port {
             carries: vec![],
             parts: None,
             reads: vec![],
+            gives: vec![],
         }
     }
     /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
@@ -123,27 +133,38 @@ impl Port {
         self.reads_part(part, Some(feature))
     }
     fn reads_part(mut self, part: &'static str, feature: Option<Feature>) -> Port {
-        let parts = self.parts.as_ref().unwrap_or_else(|| panic!("{} states no parts", self.ty_name));
-        assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.ty_name);
+        self.stating(part);
         self.reads.push((part, feature));
         self
+    }
+    /// An output whose node gives the part `part` of its type on demand.
+    pub fn gives(mut self, part: &'static str) -> Port {
+        self.stating(part);
+        self.gives.push(part);
+        self
+    }
+    fn stating(&self, part: &str) {
+        let parts = self.parts.as_ref().unwrap_or_else(|| panic!("{} states no parts", self.ty_name));
+        assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.ty_name);
     }
     /// Why `value`, put on this output, is none: its Rust type is not the one the port carries.
     pub(crate) fn refuses(&self, value: &Value) -> Option<String> {
         // The value's own type, not the box's.
         ((**value).type_id() != self.ty).then(|| format!("put a value of another type on output `{}`, which carries {}", self.name, self.ty_name))
     }
-    /// This port as the variant of its type holding `held` ([`Parts::variant`]): its type's
-    /// Rust type, stored form, declarations and functions, the node's facts kept.
+    /// This port as the variant of its type holding `held` ([`Parts::variant`]; bits past its
+    /// parts ignored): its type's Rust type, stored form, declarations and functions, the
+    /// node's facts kept.
     pub fn holding(&self, held: u32) -> Port {
         let Some(parts) = &self.parts else { return self.clone() };
-        let v = (parts.variant)(held);
+        let v = (parts.variant)(held & ((1u64 << parts.parts.len()) - 1) as u32);
         Port {
             name: self.name,
             ty: v.ty,
             ty_name: v.ty_name,
             code: v.code,
             stored: v.stored,
+            element: v.element,
             type_fns: v.type_fns,
             empty: v.empty,
             ..self.clone()
@@ -233,11 +254,18 @@ impl Port {
         self.stored = Some(stored);
         self
     }
+    /// States the stored form of the elements the type's open functions answer with
+    /// ([`Port::element`](field@Port::element)).
+    pub fn element(mut self, stored: Stored) -> Port {
+        self.element = Some(stored);
+        self
+    }
     /// Every declaration code of `api` using this port needs.
     pub fn decls(&self, api: &'static str) -> Vec<&'static str> {
         let stored = self
             .stored
             .iter()
+            .chain(&self.element)
             .filter_map(|s| s.element(api))
             .map(|t| t.decls);
         let code = self.code.iter().filter(|(a, _)| *a == api).map(|(_, d)| *d);

@@ -12,11 +12,6 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 /// The query in WGSL. Bindings: the boxes (six floats per cell), the cells (x, y, z, material
 /// per box) and the structure over the boxes.
 const WGSL: &str = "
-$holds query.orientation
-alias $self.Hit = HitN;
-$else
-alias $self.Hit = Hit;
-$end
 @group(0) @binding($bind.0) var<storage, read_write> $self.boxes: array<f32>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.cells: array<vec4<i32>>;
 @group(0) @binding($boxes.0) var $self.scene: acceleration_structure;
@@ -45,8 +40,8 @@ fn $self.enter(o: vec3<f32>, d: vec3<f32>, c: vec3<i32>, tmax: f32) -> vec2<f32>
     return vec2<f32>(t0, axis);
 }
 
-fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
-    var miss: $self.Hit;
+fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
+    var miss: $type.query;
     var q: ray_query;
     // The nearest box met so far (index, t): of equally near ones the first in (z, y, x) order.
     var best = -1;
@@ -73,11 +68,12 @@ $end
 $holds query.orientation
     if (e.y >= 0.0) { normal[i32(e.y)] = select(1, -1, ray.dir[i32(e.y)] > 0.0); }
 $end
+    var h: $type.query;
+    h.t = e.x; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = u32(cell.w);
 $holds query.orientation
-    return HitN(e.x, cell.x, cell.y, cell.z, f32(normal.x), f32(normal.y), f32(normal.z), u32(cell.w));
-$else
-    return Hit(e.x, cell.x, cell.y, cell.z, u32(cell.w));
+    h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);
 $end
+    return h;
 }
 
 // Whether cell `a` comes before cell `b` in (z, y, x) order.
@@ -133,7 +129,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![ray_query::port("query")],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         functions: vec![
             FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],

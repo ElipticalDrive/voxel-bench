@@ -10,7 +10,7 @@ use crate::edges::{
     camera::{self, Camera, Rays},
     camera_data::View,
     field::{self, Field},
-    ray_query::{self, Hit, Orientation, RayQuery},
+    ray_query::{self, Hit, Full, RayQuery},
     tiles::{self, Tile},
     voxel_volume::{self, Given},
 };
@@ -20,11 +20,11 @@ use mr_core::{Ray, Vec3};
 /// A query knowing one thing: along +z a cell at t = 4; nothing else.
 struct Ahead;
 
-const NEAR: Hit<Orientation> = ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, -1], 1);
-const M: Hit<Orientation> = Hit::MISS;
+const NEAR: Hit<Full> = ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, -1], 1);
+const M: Hit<Full> = Hit::MISS;
 
-impl RayQuery<Orientation> for Ahead {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Orientation>> {
+impl RayQuery<Full> for Ahead {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
         (ray.dir == [0.0, 0.0, 1.0] && NEAR.t <= tmax).then_some(NEAR)
     }
 }
@@ -60,11 +60,11 @@ fn volume(lo: i32, hi: i32) -> voxel_volume::Value {
 }
 
 /// One call on `tiles`: `children` and `hits` expected.
-fn frame(cam: camera::Value, volume: voxel_volume::Value, tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Orientation>; 6]) -> Frame {
-    let query: ray_query::Value<Orientation> = Arc::new(Ahead);
+fn frame(cam: camera::Value, volume: voxel_volume::Value, tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 6]) -> Frame {
+    let query: ray_query::Value<Full> = Arc::new(Ahead);
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
-    let hits: field::Value<Hit<Orientation>> = Arc::new(Field { values: hits.to_vec() });
+    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits.to_vec() });
     Frame {
         inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE)],
         expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))],

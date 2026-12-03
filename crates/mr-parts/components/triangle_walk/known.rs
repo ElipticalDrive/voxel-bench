@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    ray_query::{self, Hit, Orientation},
+    ray_query::{self, Hit, Full},
     triangles::{self, Triangle},
 };
 use mr_core::Ray;
@@ -19,13 +19,13 @@ fn tri(a: [f32; 3], b: [f32; 3], c: [f32; 3], material: u16) -> Triangle {
     Triangle { corners: [a, b, c], material }
 }
 
-fn frame(tris: Vec<Triangle>, asked: Vec<(Ray, f32, Option<Hit<Orientation>>)>) -> Frame {
+fn frame(tris: Vec<Triangle>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Frame {
     let tris: triangles::Value = Arc::new(tris);
     Frame { inputs: vec![given(tris)], expect: vec![Some(ray_query::answers(asked))] }
 }
 
-fn hit(t: f32, cell: [i32; 3], orientation: [f32; 3], material: u16) -> Option<Hit<Orientation>> {
-    Some(Hit { t, cell, material, orientation: Orientation(orientation) })
+fn hit(t: f32, cell: [i32; 3], orientation: [f32; 3], material: u16) -> Option<Hit<Full>> {
+    Some(Hit::new(t, cell, material).orientation(|| orientation))
 }
 
 const UP: [f32; 3] = [0.0, 0.0, 1.0];

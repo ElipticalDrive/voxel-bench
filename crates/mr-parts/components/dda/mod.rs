@@ -6,7 +6,7 @@
 //! Where its volume offers a cursor, the walk keeps it from one lookup to the next along the
 //! ray (each lookup resuming where the last left off); else its code holds none.
 use crate::edges::{
-    ray_query::{self, Hit, Orient, RayQuery, Rules},
+    ray_query::{self, Hit, Set, RayQuery, Rules},
     voxel_volume::{self, VoxelVolume},
 };
 use mr_core::{
@@ -60,7 +60,7 @@ impl<V: VoxelVolume, C> Walk<V, C> {
     }
 }
 
-impl<V: VoxelVolume, C: Choices, O: Orient> RayQuery<O> for Walk<V, C> {
+impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
         let (lo, hi) = self.1;
@@ -138,7 +138,7 @@ impl<V: VoxelVolume, C: Choices, O: Orient> RayQuery<O> for Walk<V, C> {
             }
             let material = if cursor { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
             if material != 0 {
-                return Some(Hit::new(t, cell, material, || normal.map(f32::from)));
+                return Some(Hit::new(t, cell, material).orientation(|| normal.map(f32::from)));
             }
             // The distance to each face this cell is left through, computed afresh (no drift).
             let next = |a: usize| if d[a] == 0.0 { f32::INFINITY } else { ((cell[a] + (step[a] > 0) as i32) as f32 - o[a]) / d[a] };
@@ -157,13 +157,8 @@ impl<V: VoxelVolume, C: Choices, O: Orient> RayQuery<O> for Walk<V, C> {
 
 /// The same walk in WGSL.
 const WGSL: &str = "
-$holds query.orientation
-alias $self.Hit = HitN;
-$else
-alias $self.Hit = Hit;
-$end
-fn $self.query.cast(ray: Ray, tmax: f32) -> $self.Hit {
-    var miss: $self.Hit;
+fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
+    var miss: $type.query;
     let lo = $volume.bounds_min();
     let hi = $volume.bounds_max();
     if (any(hi <= lo)) { return miss; }
@@ -272,11 +267,12 @@ $else
         let m = $volume.material(cell);
 $end
         if (m != 0u) {
+            var h: $type.query;
+            h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = m;
 $holds query.orientation
-            return HitN(t, cell.x, cell.y, cell.z, f32(normal.x), f32(normal.y), f32(normal.z), m);
-$else
-            return Hit(t, cell.x, cell.y, cell.z, m);
+            h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);
 $end
+            return h;
         }
         var best = -1;
         var bt = 0.0;
@@ -300,8 +296,8 @@ $end
 }
 ";
 
-/// The node; its field: whether its query's hits hold the orientation.
-pub struct Node<C>(bool, PhantomData<C>);
+/// The node; its field: the parts its query's hits hold ([`ray_query::held_out`]).
+pub struct Node<C>(u32, PhantomData<C>);
 
 /// Its query, for scalar code built together (the volume compiled in where the build gives it
 /// as its provider's own value, the choices its volume's offers make given first) and its
@@ -321,9 +317,8 @@ impl<C: Choices> DynNode for Node<C> {
     }
 }
 
-/// Makes its node with the choices it is given; its field: whether its query's hits hold the
-/// orientation.
-struct Make(bool);
+/// Makes its node with the choices it is given; its field: the parts its query's hits hold.
+struct Make(u32);
 
 impl Pick for Make {
     type Out = Box<dyn DynNode>;
@@ -335,7 +330,7 @@ impl Pick for Make {
 pub fn component() -> Component {
     Component {
         inputs: vec![CHOICES.iter().fold(voxel_volume::port("volume"), |p, c| p.chooses(c))],
-        outputs: vec![ray_query::port("query")],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
@@ -351,7 +346,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Steps cell by cell through the volume's bounds to the first non-empty cell.",
             mr_core::node_maker(|k| {
-                let made = Make(k.output_holds(0, ray_query::ORIENTATION));
+                let made = Make(ray_query::held_out(k, 0));
                 mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
             }),
         )
@@ -362,23 +357,23 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edges::ray_query::{Contact, Orientation, axis_hit, nearest_cell_in};
+    use crate::edges::ray_query::{Contact, Full, Orientation, axis_hit, nearest_cell_in};
     use std::sync::Arc;
 
     const CELLS: [[i32; 3]; 2] = [[0, 0, 1], [1, 1, 0]];
 
     /// The hit of a ray in the bounds `[0, 2)` per axis holding [`CELLS`], by each walk, which
     /// must be the bits of the reference's stepping.
-    fn cast(origin: [f32; 3], dir: [f32; 3]) -> Option<Hit<Orientation>> {
+    fn cast(origin: [f32; 3], dir: [f32; 3]) -> Option<Hit<Full>> {
         let cells = CELLS.map(|c| (c, 1)).to_vec();
         let ray = Ray { origin, dir };
-        let want = nearest_cell_in::<Orientation>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
+        let want = nearest_cell_in::<Full>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells });
         let plain = Walk::<_, Off<Off<No>>>::over(volume.clone());
-        let got: Option<Hit<Orientation>> = plain.cast(&ray, 1000.0);
+        let got: Option<Hit<Full>> = plain.cast(&ray, 1000.0);
         let skipping = Walk::<_, mr_core::On<Off<No>>>::over(volume);
-        let skipping: Option<Hit<Orientation>> = skipping.cast(&ray, 1000.0);
-        let bits = |h: Option<Hit<Orientation>>| h.map(|h| (h.t.to_bits(), h.cell, h.orientation.0.map(f32::to_bits)));
+        let skipping: Option<Hit<Full>> = skipping.cast(&ray, 1000.0);
+        let bits = |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.part::<Orientation>().map(f32::to_bits)));
         assert_eq!(bits(got), bits(want), "{ray:?}");
         assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
         got

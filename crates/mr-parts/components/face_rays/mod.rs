@@ -12,20 +12,27 @@ use crate::edges::{
     camera::{self, Camera},
     faces::{self, Face},
     field::{self, Field},
-    ray_query::{self, Hit, Orient},
+    ray_query::{self, Hit, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// How a tie is decided: 0 by the shared order, 1 the first given, 2 the last given, else free:
-/// the answer of the rank. The tie knob, the rank, and whether its hits hold the orientation.
-pub struct Node(u8, usize, bool);
+/// the answer of the rank. The tie knob, the rank, and the parts its hits hold.
+pub struct Node(u8, usize, u32);
 
 /// The modes of the knob `tie`.
 const TIE: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "ordered" }, mr_core::Mode { value: 1.0, name: "first" }, mr_core::Mode { value: 2.0, name: "last" }];
 
+impl ray_query::Holding for Node {
+    fn run<S: Set>(&mut self, io: &mut Io) {
+        Node::run::<S>(self, io)
+    }
+}
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        if self.2 { self.run::<ray_query::Orientation>(io) } else { self.run::<()>(io) }
+        let held = self.2;
+        ray_query::run(self, held, io)
     }
 }
 
@@ -33,7 +40,7 @@ impl DynNode for Node {
 /// compiled in where the build gives it as its provider's own value) and its node's own `call`
 /// alike.
 #[inline]
-pub fn hits<O: Orient, C: Camera + ?Sized>(
+pub fn hits<O: Set, C: Camera + ?Sized>(
     node: &Node,
     px: [u32; 2],
     screen: [u32; 2],
@@ -44,7 +51,7 @@ pub fn hits<O: Orient, C: Camera + ?Sized>(
     let mut best: Option<(f32, &Face)> = None;
     // The nearest so far, where a tie is free.
     let mut tied: Vec<Hit<O>> = vec![];
-    let hit = |t: f32, f: &Face| Hit::new(t, f.cell, f.material, || f.normal.map(f32::from));
+    let hit = |t: f32, f: &Face| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from));
     for f in set.iter() {
         let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= 1000.0) else { continue };
         if node.0 > 2 {
@@ -69,7 +76,7 @@ ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2]
     set: &faces::Value) -> Hit<O>);
 
 impl Node {
-    fn run<O: Orient>(&self, io: &mut Io) {
+    fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let set: &faces::Value = io.input(1);
         let screen = io.extent;
@@ -81,7 +88,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
         knobs: vec![
             mr_core::KnobDecl { name: "tie", doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given, 3 any (the one of `rank`)", modes: TIE, ..Default::default() },
             ray_query::rank_knob(),
@@ -103,7 +110,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Reference: the nearest front face along each pixel's camera ray.",
-            mr_core::node_maker(|k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, k.output_holds(0, ray_query::ORIENTATION)))),
+            mr_core::node_maker(|k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, ray_query::held_out(k, 0)))),
         )
     }
 }

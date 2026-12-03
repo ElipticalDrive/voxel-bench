@@ -12,7 +12,7 @@ mod known;
 mod mixed;
 
 use crate::edges::{
-    ray_query::{self, Hit, Orient, RayQuery},
+    ray_query::{self, Hit, Set, RayQuery},
     triangles::{self, Triangle},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -66,7 +66,7 @@ fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, b
 
 pub struct Mesh(triangles::Value, Rules);
 
-impl<O: Orient> RayQuery<O> for Mesh {
+impl<O: Set> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
         let mut answers = vec![];
@@ -81,7 +81,7 @@ impl<O: Orient> RayQuery<O> for Mesh {
                     near.push((t, n, facing, tri.material));
                 }
             }
-            let hits: Vec<Hit<O>> = near.into_iter().map(|(t, n, facing, material)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material, || triangles::orientation(n, facing))).collect();
+            let hits: Vec<Hit<O>> = near.into_iter().map(|(t, n, facing, material)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material).orientation(|| triangles::orientation(n, facing))).collect();
             match self.1.overlap {
                 Overlap::First => ray_query::allow(&mut answers, hits.first().copied()),
                 Overlap::Last => ray_query::allow(&mut answers, hits.last().copied()),
@@ -92,14 +92,14 @@ impl<O: Orient> RayQuery<O> for Mesh {
     }
 }
 
-/// How corner cases are decided; whether its query's hits hold the orientation.
+/// How corner cases are decided; the parts its query's hits hold.
 /// Its query, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn query(node: &Node, triangles: &triangles::Value) -> Mesh {
     Mesh(triangles.clone(), node.0)
 }
 
-pub struct Node(Rules, bool);
+pub struct Node(Rules, u32);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -125,7 +125,7 @@ fn rules(k: &mr_core::Knobs) -> Rules {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query")],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",
@@ -163,7 +163,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Reference: the nearest triangle along the ray, each tried exactly in f64.",
-            mr_core::node_maker(|k| Box::new(Node(rules(k), k.output_holds(0, ray_query::ORIENTATION)))),
+            mr_core::node_maker(|k| Box::new(Node(rules(k), ray_query::held_out(k, 0)))),
         )
     }
 }
