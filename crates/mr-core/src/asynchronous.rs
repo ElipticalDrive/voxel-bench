@@ -266,18 +266,20 @@ impl Shared {
     }
 
     /// Per source node as drawn, the values every part reading it took so far (a part made
-    /// only of gates is not the edge's reader: its gates hand the values on).
+    /// only of gates is not the edge's reader: its gates hand the values on; an observation is
+    /// an output of the frame, no edge's queue).
     fn arrived(&self) -> Vec<(String, u64)> {
         self.per_node(|q| (!q.to_gates).then_some(q.taken), u64::min)
     }
 
-    /// Per source node as drawn ([`Queue::shown`]) with any queue `of` counts, `of` each such
-    /// queue joined over the parts reading it by `join` (nodes at zero too: the program joins
-    /// them over its producers, [`Program::arrived`]).
+    /// Per source node as drawn ([`Queue::shown`]) with any queue of an edge `of` counts, `of`
+    /// each such queue joined over the parts reading it by `join` (nodes at zero too: the
+    /// program joins them over its producers, [`Program::arrived`]). An observation's queue is
+    /// left out: it holds an output of the frame, which no edge as drawn reads.
     fn per_node(&self, of: impl Fn(&Queue) -> Option<u64>, join: impl Fn(u64, u64) -> u64) -> Vec<(String, u64)> {
         let line = self.lock();
         let mut per: HashMap<&str, u64> = HashMap::new();
-        for queue in line.queues.values() {
+        for queue in line.queues.values().filter(|q| !q.observed) {
             let Some(n) = of(queue) else { continue };
             let k = per.entry(&queue.shown).or_insert(n);
             *k = join(*k, n);

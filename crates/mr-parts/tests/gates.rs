@@ -31,9 +31,11 @@
 //! are set between frames, none again once frames run on; as many as the edge lets wait at the
 //! gate (before any frame: the newest replacing the oldest, counted). An asynchronous gated
 //! edge from a planted counting node or planted open functions, in the frame or in a producer:
-//! the source's part never waits for the gate (frames take less than its latency, a producer
-//! runs again while a value crosses); each value arrives once, in order, what is neither
-//! arrived nor replaced at most what may wait on each side of the gate. Graphs are configured
+//! the source's part never waits for the gate (decided by the order of events: three frames run
+//! while the first value crosses, a producer runs again before it arrives); each value arrives
+//! once, in order, what is neither arrived nor replaced at most what may wait on each side of
+//! the gate. An edge observed in a producer (in its frame or asynchronous) is an output: the
+//! arrivals reported are the edges' as drawn, no name the system gave. Graphs are configured
 //! only by node ids; no component is named.
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1149,27 +1151,22 @@ fn at_f(p: &mut Program) -> Vec<u32> {
     out.into_iter().find(|o| o.0 == "f").expect("an output f").1
 }
 
-/// Whatever the edge leaves from, its source's part never waits for the gate: the frame runs
-/// on while the first value crosses (a frame takes less than the latency); a producer runs
-/// again while it crosses (it finishes more values than one before the latency passed).
+/// Whatever the edge leaves from, its source's part never waits for the gate, decided by the
+/// order of events: the frame runs three times while the first value crosses (none arrived);
+/// a producer runs again before its first value arrived (frames run meanwhile, none showing
+/// it). The latency only holds the value: no deadline is raced (30 s bound a hang).
 #[test]
 fn the_source_of_a_gated_asynchronous_edge_never_waits_for_the_gate() {
     let _serial = serial();
-    let latency = 2000;
     for (kind, framed, text) in SOURCES {
-        let mut p = gated_source(text, "1", latency);
-        let start = Instant::now();
+        let mut p = gated_source(text, "1", 2000);
         for _ in 0..3 {
-            assert!(at_f(&mut p).is_empty(), "{kind}: a value arrived before the latency passed");
+            assert!(at_f(&mut p).is_empty(), "{kind}: a value arrived before the source ran on");
         }
-        let frames = start.elapsed();
-        assert!(frames < Duration::from_millis(latency as u64 / 2), "{kind}: three frames took {frames:?}");
-        if !framed {
-            let start = Instant::now();
-            while COUNTS.load(Ordering::SeqCst) < 2 {
-                assert!(start.elapsed() < Duration::from_millis(latency as u64 / 2), "{kind}: the source waited for the gate");
-                std::thread::yield_now();
-            }
+        let start = Instant::now();
+        while !framed && COUNTS.load(Ordering::SeqCst) < 2 {
+            assert!(start.elapsed() < Duration::from_secs(30), "{kind}: the producer never ran again");
+            assert!(at_f(&mut p).is_empty(), "{kind}: the producer waited for the gate");
         }
     }
 }
@@ -1234,5 +1231,35 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
         }
         assert_eq!(p.arrived(), [("src".to_string(), got.len() as u64)], "{kind}");
         assert!(p.replaced().iter().all(|(n, _)| n == "src"), "{kind}: {:?}", p.replaced());
+    }
+}
+
+/// An observation of an edge a producer runs is an output of the frame, no asynchronous edge:
+/// its values reach the frame's caller, and the arrivals are only those of the edges as drawn,
+/// under their source nodes (`src`'s edge to `m` observed in the producer, in its frame and
+/// asynchronous, read by another producer; `m`'s edge to the frame's `f`).
+#[test]
+fn an_observation_in_a_producer_is_no_arrival() {
+    let _serial = serial();
+    let mut lib = mr_parts::library();
+    lib.components.extend([("shown", shown_node as fn() -> Component), ("count", count_node)]);
+    for (timing, sources) in [("", ["m"].as_slice()), (" async", ["m", "src"].as_slice())] {
+        let text = format!(
+            "node src = count\nnode m = shown\nnode f = shown\nedge src.out -> m.in{timing} observe seen\n\
+             edge m.out -> f.in async\noutput f = f.out\n"
+        );
+        COUNTS.store(0, Ordering::SeqCst);
+        let mut p = Program::compile_with(&Graph::parse(&text).unwrap(), &lib, options()).unwrap_or_else(|e| panic!("{e:?}"));
+        let (mut seen, mut got, start) = (0, 0, Instant::now());
+        while seen < 3 || got < 3 {
+            assert!(start.elapsed() < Duration::from_secs(30), "{timing}: seen {seen}, arrived {got}");
+            let out = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
+            let of = |name: &str| out.iter().find(|o| o.0 == name).unwrap_or_else(|| panic!("an output {name}")).1.len();
+            seen += of("seen").min(1);
+            got += of("f").min(1);
+        }
+        let named: Vec<String> = p.arrived().into_iter().map(|a| a.0).collect();
+        assert_eq!(named, sources, "{timing}");
+        assert!(p.replaced().iter().all(|(n, _)| sources.contains(&n.as_str())), "{timing}: {:?}", p.replaced());
     }
 }
