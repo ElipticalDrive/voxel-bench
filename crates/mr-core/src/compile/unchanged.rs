@@ -14,7 +14,8 @@
 //! Everything runs where these counts do not reach: in rounds and what writes a value read in
 //! them, while built code is compared with what it replaces, split across engines, through
 //! gates, at late or copied slots, in nodes made again for others' state. Built code swapped in
-//! and knobs set run everything once again.
+//! and knobs set run everything once again. With [`crate::Options::skip_unchanged`] off,
+//! everything runs in every frame.
 
 use std::{
     collections::HashMap,
@@ -51,6 +52,7 @@ impl Program {
     pub(super) fn runs_now(&mut self, n: usize, f: usize) -> bool {
         let decl = &self.plan.nodes[n].decl.functions[f];
         let free = decl.pure
+            && self.options.skip_unchanged
             && !self.unchanged.all
             && self.checking.is_none()
             && self.exec[n].len() == 1

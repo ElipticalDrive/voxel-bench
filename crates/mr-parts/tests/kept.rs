@@ -10,7 +10,9 @@
 //! storage, and uploads no more than the changes or the words they changed; its image is the
 //! one a program made anew from the patched world gives. Before, every function of the
 //! schedule ran in every frame (`Program::calls`), the storage's update over an empty list of
-//! changes included.
+//! changes included. With skipping off (`Options::skip_unchanged`) the steady frame runs the
+//! inputs and the storage again; with writing whole (`Options::write_changed` off) the edit's
+//! frame uploads more; the images are the same either way.
 use std::{collections::BTreeMap, fs};
 
 use mr_core::{Builds, Graph, InputElement, Options, Program};
@@ -34,9 +36,14 @@ struct Run {
 impl Run {
     /// `None` where a device of the graph cannot be opened.
     fn new(graph: &str) -> Option<Run> {
+        Run::with(graph, Options::default())
+    }
+
+    /// [`Run::new`] compiled with `options`.
+    fn with(graph: &str, options: Options) -> Option<Run> {
         let g = Graph::parse(&fs::read_to_string(path(graph)).unwrap()).unwrap();
         // Built code in place from the first frame: no build swapped in between frames.
-        let wait = Options { builds: Builds::Wait, ..Options::default() };
+        let wait = Options { builds: Builds::Wait, ..options };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
             Ok(p) => p,
             Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
@@ -129,4 +136,45 @@ fn a_structure_is_kept_while_nothing_changes_and_patched_by_what_changed() {
         shown += 1;
     }
     assert!(shown > 0, "no graph ran");
+}
+
+/// The steady frame's and the edit's frame's image, functions run and bytes uploaded.
+type Frames = [(Image, Vec<String>, usize); 2];
+
+/// A first frame, then a steady one and one editing a few cells, with `options`.
+fn steady_and_edit(graph: &str, options: Options) -> Option<Frames> {
+    let world = first_world(graph);
+    let mut run = Run::with(graph, options)?;
+    run.frame(&world);
+    run.frame(&World::new());
+    let steady = run.frame(&World::new());
+    Some([steady, run.frame(&few(&world))])
+}
+
+#[test]
+fn each_option_off_gives_the_same_images_and_counts_its_difference() {
+    let _keep = mr_core::Keep::new();
+    let (mut shown, mut more) = (0, 0);
+    for graph in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph"] {
+        let Some(on) = steady_and_edit(graph, Options::default()) else { continue };
+        let run_all = Options { skip_unchanged: false, ..Options::default() };
+        let whole = Options { write_changed: false, ..Options::default() };
+        let (Some(all), Some(whole)) = (steady_and_edit(graph, run_all), steady_and_edit(graph, whole)) else { continue };
+        for (k, frame) in ["steady", "edit"].iter().enumerate() {
+            assert_eq!(all[k].0.matching(&on[k].0), 1.0, "{graph}: the {frame} frame's image with skipping off");
+            assert_eq!(whole[k].0.matching(&on[k].0), 1.0, "{graph}: the {frame} frame's image writing whole");
+        }
+        let (ran, ran_all) = (on[0].1.len(), all[0].1.len());
+        eprintln!("{graph}: steady frame ran {ran} functions skipping, {ran_all} not");
+        assert!(kept(&on[0].1) && !kept(&all[0].1), "{graph}: skipping off runs the input and the storage: {:?}", all[0].1);
+        assert!(ran_all > ran, "{graph}: skipping off runs more: {ran_all} against {ran}");
+        let (bytes, bytes_whole) = (on[1].2, whole[1].2);
+        eprintln!("{graph}: the edit's frame uploaded {bytes} bytes writing changed words, {bytes_whole} whole");
+        assert!(bytes_whole >= bytes, "{graph}: writing whole uploads less: {bytes_whole} against {bytes}");
+        more += (bytes_whole > bytes) as usize;
+        shown += 1;
+    }
+    assert!(shown > 0, "no graph ran");
+    // A graph whose world crosses to a device writes more whole (none does on the CPU only).
+    assert!(more > 0 || shown == 1, "writing whole uploaded no more on any graph");
 }

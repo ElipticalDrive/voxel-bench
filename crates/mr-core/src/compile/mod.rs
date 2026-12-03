@@ -305,6 +305,8 @@ pub struct Program {
     /// Built code being compared with the dynamic form it replaces.
     checking: Option<Checking>,
     swap_checks: u32,
+    /// The options compiled with (those read while running: skipping, joining, writing).
+    options: Options,
     checks: Vec<SwapCheck>,
     /// While checking: the state each compared state-writing function's node had before it
     /// ran this frame (or why it could not be copied).

@@ -171,7 +171,8 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         replaced,
         arrived,
         waits,
-        calls,
+        ran,
+        units,
         knobs_set: _,
         inputs: _,
         outputs: _,
@@ -181,9 +182,10 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         dropped,
     } = status;
 
-    let counts: [(&str, u64, &str); 4] = [
+    let counts: [(&str, u64, &str); 5] = [
         ("device waits", *waits as u64, "in the last frame"),
-        ("functions called", calls.len() as u64, "each frame"),
+        ("functions run", ran.len() as u64, "in the last frame"),
+        ("units run", *units as u64, "in the last frame"),
         ("bytes passed on by gates", *relayed, "by all gates of its process"),
         ("pieces dropped by gates", *dropped, "by all gates of its process"),
     ];

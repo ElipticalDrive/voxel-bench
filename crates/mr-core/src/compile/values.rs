@@ -260,10 +260,12 @@ impl Program {
     /// words it holds kept for the next send. Into `kept` (a buffer and the words last sent
     /// into it) when it is as long and nothing else holds it, only the runs of words differing
     /// from those sent are written, where its back end writes in place (nothing when they are
-    /// equal); else a buffer is uploaded whole.
+    /// equal), unless the options say otherwise ([`crate::Options::write_changed`]); else a
+    /// buffer is uploaded whole.
     fn send(&mut self, e: usize, kept: Option<(Buf, Vec<u32>)>, words: Vec<u32>) -> (Buf, Vec<u32>) {
         let backend = self.engines[e].backend.clone();
         if let Some((buf, sent)) = kept
+            && self.options.write_changed
             && sent.len() == words.len()
             && Arc::strong_count(&buf) == 1
         {

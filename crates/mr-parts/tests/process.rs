@@ -518,9 +518,9 @@ fn a_worker_reports_what_a_thread_reports() {
         assert!(thread.made && thread.failure.is_none(), "{name}: {:?}", thread.failure);
         assert_eq!(thread.edges.len(), g.edges.len(), "{name}: every edge of the graph, named and shown");
         assert!(thread.edges.iter().all(|e| e.edge.contains("->")), "{name}: {:?}", thread.edges);
-        assert!(!thread.calls.is_empty() && !thread.outputs.is_empty(), "{name}");
+        assert!(!thread.ran.is_empty() && !thread.outputs.is_empty(), "{name}");
         listed_builds |= !thread.builds.is_empty();
-        println!("{name}: {} edges, {} builds, {} calls, equal in a thread and a worker", thread.edges.len(), thread.builds.len(), thread.calls.len());
+        println!("{name}: {} edges, {} builds, {} functions run, equal in a thread and a worker", thread.edges.len(), thread.builds.len(), thread.ran.len());
     }
     assert!(listed_builds, "no graph listed a build");
 }

@@ -240,7 +240,7 @@ impl Program {
         // The dynamic form runs every function, every output stored.
         let fused = |full: &[Call]| fused_schedule(&plan, &inline, full, &watched);
         let schedule = if on { fused(&full) } else { full.clone() };
-        let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds);
+        let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds, options.join_on_device);
         let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&full), schedule: full };
         let fused_form = Form { inline, host_reads: reads(&schedule), schedule };
         let fused_keys: Vec<(usize, usize, usize)> = to_build(&plan, &exec, &engines, &fused_form)
@@ -302,6 +302,7 @@ impl Program {
             knob_changes: 0,
             checking: None,
             swap_checks: options.swap_checks,
+            options,
             checks: vec![],
             starts: HashMap::new(),
             running: vec![],

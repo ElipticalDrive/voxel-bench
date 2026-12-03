@@ -79,7 +79,9 @@ OPENS = 8
 def opened(path, binary):
     """The lines of `test result` failures for the tests of `path`'s openings over `OPENS`."""
     lines = path.read_text().splitlines() if path.exists() else []
-    counts = collections.Counter(tuple(l.split("\t")[:2]) for l in lines)
+    # Worker processes append to one file at once: a line they interleaved is not counted.
+    fields = (l.split("\t") for l in lines)
+    counts = collections.Counter(tuple(f[:2]) for f in fields if len(f) == 3)
     return "".join(f"devices opened anew: {binary}: {t or '(unnamed thread)'}: {n} times (hold a mr_core::Keep)\n"
                    for (t, _), n in sorted(counts.items()) if n > OPENS)
 

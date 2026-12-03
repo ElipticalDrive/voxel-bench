@@ -56,8 +56,16 @@ impl Default for Launch {
             let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
             let mut command = Command::new(me);
             command.args(["worker", "the graph"]).stdout(std::process::Stdio::null());
-            let Options { fuse, builds, swap_checks, for_machine, gates_async } = *options;
-            let flags = [(!fuse, "--unfused"), (builds == Builds::Wait, "--wait-builds"), (!for_machine, "--baseline-builds"), (gates_async, "--gates-async")];
+            let Options { fuse, builds, swap_checks, for_machine, gates_async, skip_unchanged, join_on_device, write_changed } = *options;
+            let flags = [
+                (!fuse, "--unfused"),
+                (builds == Builds::Wait, "--wait-builds"),
+                (!for_machine, "--baseline-builds"),
+                (gates_async, "--gates-async"),
+                (!skip_unchanged, "--run-unchanged"),
+                (!join_on_device, "--join-on-host"),
+                (!write_changed, "--write-whole"),
+            ];
             command.args(flags.iter().filter(|f| f.0).map(|f| f.1));
             command.arg(format!("--swap-checks={swap_checks}"));
             Ok(command)

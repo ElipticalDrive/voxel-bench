@@ -233,12 +233,12 @@ impl Program {
 
     /// Joins this round's value of `slot` into `on_device` on the device that holds it, where
     /// the host does not read it at the round's end and its back end joins rounds; whether it
-    /// did.
+    /// did. Never where the options say otherwise ([`crate::Options::join_on_device`]).
     fn join_on_device(&mut self, slot: usize, how: Out, on_device: &mut HashMap<usize, OnDevice>) -> bool {
         let s = &self.slots[slot];
         let Some((e, from, count)) = s.held.first().cloned() else { return false };
         let backend = self.engines[e].backend.clone();
-        if self.host_reads.contains(&slot) || s.native.is_some() || !backend.joins() {
+        if !self.options.join_on_device || self.host_reads.contains(&slot) || s.native.is_some() || !backend.joins() {
             return false;
         }
         let words = self.plan.ports[slot].stored.expect("checked: a stored form").words;

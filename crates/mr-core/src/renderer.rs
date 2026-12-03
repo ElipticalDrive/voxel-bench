@@ -130,8 +130,11 @@ pub struct Status {
     pub arrived: Vec<(String, u64)>,
     /// The times the last frame waited for a device.
     pub waits: usize,
-    /// The functions run each frame, in order, as `node.function`.
-    pub calls: Vec<String>,
+    /// The functions the last frame ran, in order, as `node.function`, each as often as it ran
+    /// ([`Program::ran`]).
+    pub ran: Vec<String>,
+    /// The units the last frame ran ([`Program::units`]).
+    pub units: usize,
     /// The knobs set since compilation, each once with its latest value.
     pub knobs_set: Vec<Knob>,
     /// The input nodes: name and type.
@@ -168,7 +171,8 @@ impl Status {
             replaced: program.replaced(),
             arrived: program.arrived(),
             waits: program.waits(),
-            calls: program.calls(),
+            ran: program.ran(),
+            units: program.units(),
             knobs_set: program.knobs_set().to_vec(),
             inputs: program.inputs(),
             outputs: program.outputs(),
@@ -204,7 +208,8 @@ impl Status {
             replaced: vec![],
             arrived: vec![],
             waits: 0,
-            calls: vec![],
+            ran: vec![],
+            units: 0,
             knobs_set: vec![],
             inputs: vec![],
             outputs: vec![],

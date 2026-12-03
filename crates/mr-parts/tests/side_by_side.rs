@@ -459,7 +459,7 @@ fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
     let status = r.status().wait().unwrap();
     assert!(status.made && status.failure.is_none() && status.invalid.is_empty());
     assert_eq!(status.edges.len(), graph(name).edges.len(), "every edge, shown");
-    assert!(!status.calls.is_empty() && !status.outputs.is_empty());
+    assert!(!status.ran.is_empty() && !status.outputs.is_empty());
     println!("{name}: {:?}", status.edges.iter().map(|e| (&e.edge, &e.how)).collect::<Vec<_>>());
 
     // A graph that cannot be compiled: the reasons, each with its place, and the failure text.

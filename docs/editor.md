@@ -251,7 +251,8 @@ one` (the frame shown), and what was last written.
 **The graph's own page** (the Inspector with nothing selected): the file's leading comment,
 editable; `run`: `isolation` (a thread of its own, or a worker process, whose crash of any kind
 leaves the editor running) and the compile options with their documentation (`fuse`, `builds`
-in the background or waiting, `swap checks`, `for this machine`, `gates async`); `checked`:
+in the background or waiting, `swap checks`, `for this machine`, `gates async`, `skip
+unchanged`, `join rounds on device`, `write changed words`); `checked`:
 `check` (the first frame after each compile is compared with a reference renderer, on a thread
 of its own, given every value the worlds gave), `reference` (a picker: the default, or a graph
 file), `check now` (C in the View) and its result: for each output the share equal to the
@@ -306,8 +307,8 @@ and remembered. `What follows is of the last graph that compiled` appears when t
 does not compile. The groups: `what is wrong` (where, why); `frames` (per recent period: frames
 per second, mean, 99th percentile, worst, count, and a plot of the last 10 seconds with the rate
 wanted marked); `against the rate wanted` (the judgements per circumstance: speed, lateness,
-interval); `counts` (device waits, functions called, bytes passed on and pieces dropped by
-gates); `asynchronous values` (arrived and replaced); `devices`; `placement` (each node's
+interval); `counts` (device waits, functions run and units run in the last frame, bytes passed
+on and pieces dropped by gates); `asynchronous values` (arrived and replaced); `devices`; `placement` (each node's
 component, kernel and what it runs in); `builds` (function, API, when, seconds, size, how;
 failures and those under way); `swap checks`; `features` (per output: supported, left out,
 unsupported, copies); `edges` (how each came out; folded at first); `builds kept on disk` (per

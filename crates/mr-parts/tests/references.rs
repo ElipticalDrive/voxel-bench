@@ -906,7 +906,16 @@ fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options) -> O
 
 /// Every function running apart, nothing compared.
 const UNFUSED: mr_core::Options =
-    mr_core::Options { fuse: false, builds: mr_core::Builds::Wait, swap_checks: 0, for_machine: true, gates_async: false };
+    mr_core::Options {
+        fuse: false,
+        builds: mr_core::Builds::Wait,
+        swap_checks: 0,
+        for_machine: true,
+        gates_async: false,
+        skip_unchanged: true,
+        join_on_device: true,
+        write_changed: true,
+    };
 
 /// A function that does not declare that it writes its node's state changes none: every
 /// component of the library with native code, in every graph of [`settings`] (its functions

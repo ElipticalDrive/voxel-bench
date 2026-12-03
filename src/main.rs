@@ -128,6 +128,14 @@ const USAGE: &str = "usage:
   --gates-async (anywhere)                     make every gated in-frame edge asynchronous where
                                                its input takes asynchronous edges (`show` says
                                                which it changed and which it could not, and why)
+  --run-unchanged (anywhere)                   run every function in every frame (default: a pure
+                                               function reading what it read when it last ran is
+                                               skipped, its outputs keeping their values)
+  --join-on-host (anywhere)                    read each round's value back and join it on the host
+                                               (default: joined on the device holding it, where its
+                                               back end can)
+  --write-whole (anywhere)                     upload a value sent to a device whole (default: only
+                                               the words changed since it was last written)
   --cap=FPS (anywhere)                         time and fly: the next frame asked for when the last
                                                has finished and the next period of a fixed grid
                                                begins (fly: C cycles caps); time --want caps at
@@ -174,6 +182,9 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--swap-checks=N", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--baseline-builds", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--gates-async", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--run-unchanged", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--join-on-host", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--write-whole", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
     ("--stretch=SECONDS", &["fly", "worker"]),
@@ -219,6 +230,11 @@ fn unfused() -> bool {
 /// Whether `--gates-async` was given.
 fn gates_async() -> bool {
     std::env::args().any(|a| a == "--gates-async")
+}
+
+/// Whether `flag` was given.
+fn given(flag: &str) -> bool {
+    std::env::args().any(|a| a == flag)
 }
 
 /// Whether `--no-check` was given.
@@ -430,6 +446,9 @@ fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
             swap_checks: swap_checks()?.unwrap_or(Options::default().swap_checks),
             for_machine: !baseline_builds(),
             gates_async: gates_async(),
+            skip_unchanged: !given("--run-unchanged"),
+            join_on_device: !given("--join-on-host"),
+            write_changed: !given("--write-whole"),
         },
     )
     .map_err(|errs| {
@@ -991,8 +1010,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 Ok(())
             })?;
             println!(
-                "  {waits} device waits per frame; calls: {}",
-                program.calls().join(" ")
+                "  {waits} device waits per frame; the last frame ran: {}",
+                program.ran().join(" ")
             );
             builds(&program, "  ");
             for c in program.swap_checks() {
@@ -1009,12 +1028,20 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
             }
             if let Some(record) = paced::judging() {
-                let options = [
+                let mut options = vec![
                     if unfused() { "unfused" } else { "fused" },
                     if baseline_builds() { "baseline builds" } else { "builds for this machine" },
                     if gates_async() { "gates async" } else { "gates as written" },
                     if cfg!(debug_assertions) { "debug assertions on" } else { "debug assertions off" },
                 ];
+                // Named only when off, so runs with them on are compared with those recorded
+                // before they were options.
+                let off = [
+                    ("--run-unchanged", "unchanged run"),
+                    ("--join-on-host", "rounds joined on the host"),
+                    ("--write-whole", "values written whole"),
+                ];
+                options.extend(off.iter().filter(|(flag, _)| given(flag)).map(|o| o.1));
                 let measured = paced::Measured {
                     path: &args[1],
                     text: &read(&args[1])?,

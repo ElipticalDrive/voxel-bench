@@ -604,7 +604,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m, &s.stated, |m, s| m.str(&s.node).str(&s.api).str(&s.case).str(&s.mode));
     let m = counts_out(strings_out(m, &s.device_names), &s.replaced);
     let m = counts_out(m, &s.arrived).u64(s.waits as u64);
-    let m = strings_out(m, &s.calls);
+    let m = strings_out(m, &s.ran).u64(s.units as u64);
     let m = count(m, &s.knobs_set, |m, (node, knob, v)| m.str(node).str(knob).f64(*v));
     let m = pairs_out(pairs_out(m, &s.inputs), &s.outputs);
     let m = count(m, &s.handles, |m, (name, h)| result(m.str(name), h, |m, ()| m, |m, why| m.str(why)));
@@ -629,7 +629,8 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         replaced: counts_in(m)?,
         arrived: counts_in(m)?,
         waits: m.u64()? as usize,
-        calls: strings_in(m)?,
+        ran: strings_in(m)?,
+        units: m.u64()? as usize,
         knobs_set: knobs_in(m)?,
         inputs: pairs_in(m)?,
         outputs: pairs_in(m)?,

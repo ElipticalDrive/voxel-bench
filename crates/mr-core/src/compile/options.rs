@@ -22,6 +22,16 @@ pub struct Options {
     /// Make every gated in-frame edge asynchronous where its input takes asynchronous edges
     /// (off by default); the edge report says which edges it changed and which it could not.
     pub gates_async: bool,
+    /// Skip a pure function reading what it read when it last ran, its outputs keeping last
+    /// frame's values (on by default). Off, every function scheduled runs in every frame.
+    pub skip_unchanged: bool,
+    /// Join a round's value into the rounds' before it on the device holding both, where its
+    /// back end can and the host does not read it between rounds (on by default). Off, each
+    /// round's value is read back and joined on the host.
+    pub join_on_device: bool,
+    /// Write to a device only the runs of words that changed since the buffer was last written,
+    /// where its back end writes in place (on by default). Off, a value sent is uploaded whole.
+    pub write_changed: bool,
 }
 
 /// When the code fusion asks for is built. Either way the outputs are those of the same graph;
@@ -45,6 +55,9 @@ impl Default for Options {
             swap_checks: 1,
             for_machine: true,
             gates_async: false,
+            skip_unchanged: true,
+            join_on_device: true,
+            write_changed: true,
         }
     }
 }
@@ -110,6 +123,33 @@ impl Options {
                 modes: OFF_ON,
             },
         },
+        OptionDecl {
+            words: "skip unchanged",
+            knob: crate::KnobDecl {
+                name: "skip_unchanged",
+                default: 1.0,
+                doc: "skip a pure function reading what it read when it last ran, its outputs keeping their values; off, every function runs every frame",
+                modes: OFF_ON,
+            },
+        },
+        OptionDecl {
+            words: "join rounds on device",
+            knob: crate::KnobDecl {
+                name: "join_on_device",
+                default: 1.0,
+                doc: "join a round's value into those before it on the device holding them; off, each round's value is read back and joined on the host",
+                modes: OFF_ON,
+            },
+        },
+        OptionDecl {
+            words: "write changed words",
+            knob: crate::KnobDecl {
+                name: "write_changed",
+                default: 1.0,
+                doc: "write to a device only the words that changed since it was last written; off, a value sent is uploaded whole",
+                modes: OFF_ON,
+            },
+        },
     ];
 
     /// The option named `name` ([`Options::KNOBS`]).
@@ -120,6 +160,9 @@ impl Options {
             "swap_checks" => self.swap_checks as f64,
             "for_machine" => self.for_machine as u8 as f64,
             "gates_async" => self.gates_async as u8 as f64,
+            "skip_unchanged" => self.skip_unchanged as u8 as f64,
+            "join_on_device" => self.join_on_device as u8 as f64,
+            "write_changed" => self.write_changed as u8 as f64,
             _ => return None,
         })
     }
@@ -139,6 +182,9 @@ impl Options {
             "builds" => to.builds = if on { Builds::Wait } else { Builds::Background },
             "for_machine" => to.for_machine = on,
             "gates_async" => to.gates_async = on,
+            "skip_unchanged" => to.skip_unchanged = on,
+            "join_on_device" => to.join_on_device = on,
+            "write_changed" => to.write_changed = on,
             "swap_checks" if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) => to.swap_checks = value as u32,
             "swap_checks" => return Err(format!("option `{name}` is a whole number from 0, not {value}")),
             _ => unreachable!("every option declared is set"),

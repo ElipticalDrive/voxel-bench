@@ -274,6 +274,7 @@ pub(super) fn handles(
 
 /// The slots whose value the host reads when `schedule` runs: the outputs, and what native
 /// or split functions read stored.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn host_reads(
     plan: &Plan,
     exec: &[Vec<usize>],
@@ -282,15 +283,16 @@ pub(super) fn host_reads(
     native_open: &HashMap<(usize, usize), usize>,
     outputs: &[(String, usize)],
     rounds: &[Rounds],
+    join_on_device: bool,
 ) -> HashSet<usize> {
     let mut reads: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
     // Joined after each round: through the stored form on the host, unless written on one
     // engine whose back end joins rounds on its device, where the joined value is read only
-    // after the rounds, if at all.
+    // after the rounds, if at all (where the options let rounds join on the device).
     let mut on_device = HashSet::new();
     for &(slot, _) in rounds.iter().flat_map(|r| &r.collect) {
         match exec[plan.writer[&slot].0][..] {
-            [e] if !engines[e].facts.native && engines[e].backend.joins() => on_device.insert(slot),
+            [e] if join_on_device && !engines[e].facts.native && engines[e].backend.joins() => on_device.insert(slot),
             _ => reads.insert(slot),
         };
     }
