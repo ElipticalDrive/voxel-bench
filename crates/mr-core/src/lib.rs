@@ -40,7 +40,7 @@ pub use model::{
     Variant, chosen, chosen_code, component_maker, known_maker, measure_of, node_maker, variant,
 };
 pub use model::{Choices, No, Off, On, Pick, is_on, offers_chosen, pick};
-pub use model::{ElementPart, Has, Nil, Not, PickParts, Set, pick_parts};
+pub use model::{ElementPart, Has, Nil, Not, PickParts, Set, holds, named, pick_parts, pick_with, with_bits};
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
 pub use renderer::{InputValue, Isolated, Knob, Renderer, Reply, Shot, Status, Unmade};

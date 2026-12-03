@@ -4,6 +4,7 @@
 //! material's colour as it is, black on a miss.
 mod known;
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::edges::{
@@ -13,52 +14,53 @@ use crate::edges::{
     materials,
     ray_query::{self, Hit, Set, Orientation},
 };
-use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Has, Io, Nil, Out, PickParts, Read, Write};
 use crate::image::Rgb;
 
-fn colour<S: Set>(h: &Hit<S>, list: &[materials::Material], l: &Lights) -> Rgb {
+/// The features it supports, every one held.
+type Features = Has<lights::Lit, Nil>;
+
+/// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
+/// the light on the face's side; unlit, black and the colour as it is.
+fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F) -> Rgb {
+    let lit = f.get::<lights::Lit>();
     if h.material == 0 {
-        return l.sky;
+        return lit.map_or([0.0; 3], |l| l.sky);
     }
-    let light = l.side(h.part::<Orientation>());
-    materials::colour(list, h.material).map(|c| c * light)
+    let c = materials::colour(list, h.material);
+    match lit {
+        Some(l) => c.map(|c| c * l.side(h.part::<Orientation>())),
+        None => c,
+    }
 }
 
-fn unlit<O: Set>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
-    if h.material == 0 { [0.0; 3] } else { materials::colour(list, h.material) }
-}
+/// The node, made with the features `F`; its field: the parts its hits hold.
+struct Node<F>(u32, PhantomData<F>);
 
-/// The node; `lit`: made with lighting.
-struct Node {
-    lit: bool,
-    /// The parts its hits hold.
-    held: u32,
-}
-
-/// Unlit, over hits holding `O`.
-fn flat<O: Set>(io: &mut Io, hits: &field::Value<Hit<O>>) {
-    let list: &materials::Value = io.input(2);
-    let values = hits.rows(io.extent[0], io.rows).iter().map(|h| unlit(h, list)).collect();
-    io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
-}
-
-impl DynNode for Node {
+impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
+        let held = self.0;
         ray_query::run(self, held, io)
     }
 }
 
-impl ray_query::Holding for Node {
+impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        if !self.lit {
-            return flat(io, &hits);
-        }
         let list: &materials::Value = io.input(2);
-        let l: &Lights = io.input(3);
-        let values = hits.rows(io.extent[0], io.rows).iter().map(|h| colour(h, list, l)).collect();
+        let f = F::NONE.with::<lights::Lit>(|| *io.input::<Lights>(3));
+        let values = hits.rows(io.extent[0], io.rows).iter().map(|h| colour(h, list, &f)).collect();
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
+    }
+}
+
+/// Makes its node with the features it is given; its field: the parts its hits hold.
+struct Make(u32);
+
+impl PickParts for Make {
+    type Out = Box<dyn DynNode>;
+    fn make<F: Set>(self) -> Box<dyn DynNode> {
+        Box::new(Node::<F>(self.0, PhantomData))
     }
 }
 
@@ -81,7 +83,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the material's colour times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| Box::new(Node { lit: k.with(lights::LIGHTING.name), held: ray_query::held_in(k, 0) })),
+            mr_core::node_maker(|k| mr_core::pick_with::<Features, _>(k, Make(ray_query::held_in(k, 0)))),
         )
     }
 }

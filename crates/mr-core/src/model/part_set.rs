@@ -1,11 +1,16 @@
 //! The parts an element holds as a type ([`Set`]): code generic over it gives and reads each
 //! part where held and computes nothing of a part not held, every choice a constant of the type,
 //! so no part is a branch while running; [`pick_parts`] makes the one type of given bits.
+//!
+//! The features a node is made with are a set alike, each feature a member with no words whose
+//! value is what it brings (the element of the input existing only with it, or nothing): code
+//! generic over it does each feature's work where held ([`Set::get`]) and nothing where not;
+//! [`pick_with`] makes the one type of the features a node is made with.
 use std::any::Any;
 use std::fmt::Debug;
 use std::marker::PhantomData;
 
-use super::{Difference, Number, TypePart};
+use super::{Difference, Knobs, Number, TypePart};
 
 /// A part of an element given on demand ([`TypePart`]), as a type: its value and its words.
 pub trait ElementPart: Send + Sync + 'static {
@@ -15,12 +20,14 @@ pub trait ElementPart: Send + Sync + 'static {
     type Value: Copy + Default + Debug + PartialEq + Send + Sync + 'static;
     /// Its value where nothing gave it.
     const NONE: Self::Value;
-    /// Its numbers, each one word, in the order written.
-    const FIELDS: &'static [(&'static str, Number)];
-    /// Writes its words (as many as its fields).
-    fn write(v: &Self::Value, out: &mut Vec<u32>);
-    /// Its value from its words.
-    fn read(words: &[u32]) -> Self::Value;
+    /// Its numbers, each one word, in the order written; by default none (a feature).
+    const FIELDS: &'static [(&'static str, Number)] = &[];
+    /// Writes its words (as many as its fields); by default none.
+    fn write(_: &Self::Value, _: &mut Vec<u32>) {}
+    /// Its value from its words; by default [`ElementPart::NONE`].
+    fn read(_: &[u32]) -> Self::Value {
+        Self::NONE
+    }
     /// How two values differ in its own measure; by default a difference of its name where
     /// they are not equal.
     fn differ(a: &Self::Value, b: &Self::Value) -> Option<Difference> {
@@ -85,9 +92,34 @@ pub fn pick_parts<Shape: Set, M: PickParts>(held: u32, make: M) -> M::Out {
     Shape::pick_from(held, make)
 }
 
+/// The bits of the members of shape `Shape` a node is made with, as features by their names
+/// ([`Knobs::with`]).
+pub fn with_bits<Shape: Set>(k: &Knobs) -> u32 {
+    let mut members = vec![];
+    Shape::parts(&mut members);
+    members.iter().enumerate().filter(|(_, m)| k.with(m.name)).fold(0, |m, (b, _)| m | 1 << b)
+}
+
+/// `make` made with the set of shape `Shape` holding the features (its members, by their names)
+/// the node is made with: one instance of its code per set of features, chosen once here.
+pub fn pick_with<Shape: Set, M: PickParts>(k: &Knobs, make: M) -> M::Out {
+    pick_parts::<Shape, M>(with_bits::<Shape>(k), make)
+}
+
+/// Whether the set `S` holds the member `X` (a constant of the types).
+#[inline]
+pub fn holds<S: Set, X: ElementPart>() -> bool {
+    S::NONE.get::<X>().is_some()
+}
+
 /// Whether parts `X` and `Y` are one part (their names: a constant).
 const fn same<X: ElementPart, Y: ElementPart>() -> bool {
-    let (a, b) = (X::PART.name.as_bytes(), Y::PART.name.as_bytes());
+    named(X::PART.name, Y::PART.name)
+}
+
+/// Whether two names are one (a constant).
+pub const fn named(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;
     }

@@ -838,8 +838,10 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert!(unlit_p.inputs().iter().all(|(n, _)| n != "lighting"), "{:?}", unlit_p.inputs());
     assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".lights")));
     assert_eq!(unlit_p.features()[0].left_out, ["lighting"]);
-    assert!(lit_src.iter().any(|s| s.contains("::lit::")), "the lit code built: {lit_src:?}");
-    assert!(!unlit_src.is_empty() && unlit_src.iter().all(|s| !s.contains("::lit::") && !s.contains("ights")), "{unlit_src:?}");
+    assert!(lit_src.iter().any(|s| s.contains("::lighting::on::")), "the lit code built: {lit_src:?}");
+    // Beside the module of the code made without lighting, nothing names the lights.
+    let unlit_only = |s: &String| !s.contains("::lighting::on::") && !s.replace("::lighting::off::", "").contains("ights");
+    assert!(!unlit_src.is_empty() && unlit_src.iter().all(unlit_only), "{unlit_src:?}");
     let Some((gpu_lit, gpu_lit_src, _)) = rendered("spine-gpu.graph", None) else { return };
     let (gpu_unlit, gpu_unlit_src, _) = rendered("spine-gpu.graph", Some(0.0)).unwrap();
     assert_eq!((gpu_lit, gpu_unlit), (lit, unlit), "GPU = CPU");

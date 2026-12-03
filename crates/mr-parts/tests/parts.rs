@@ -7,7 +7,9 @@
 //! exactly on the edges leading there, through a passer, which narrows it again where its own
 //! readers read none. A port read with and without it: one value, the provider run once. Of two
 //! parts only the one read is computed and held. A part read only with a reader's feature is
-//! held only with it on. The demand crosses late, asynchronous, gated and iterated edges (a
+//! held only with it on. A node supporting two features inside itself (`planted::glint`, its
+//! code written once for every set of them) gives what the features asked add, asked both,
+//! either or none, its scalar build of the set asked and its WGSL holding only their work. The demand crosses late, asynchronous, gated and iterated edges (a
 //! value read after the rounds holds the part in every round, or in none), and open functions
 //! (compiled into their callers on the GPU); a provider split over two devices joins the
 //! element held. Frames are equal on the CPU apart and fused (the scalar build) and on the
@@ -32,6 +34,7 @@ use mr_parts::planted::parts::{self as p, Elem, One, Two, W};
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
 const SHINE: Feature = Feature { name: "shine", doc: "planted" };
+const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
 
 /// The library's native API and its API holding words, by their facts.
 static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
@@ -818,6 +821,42 @@ fn item_sum() -> Component {
     component(vec![x], vec![list("out")], over_items("word", vec![Write::Output { port: 0, how: Out::One }]), new, "", ITEM_SUM)
 }
 
+const GLINT: &str = "
+fn $self.glint(px: vec2<u32>, extent: vec2<u32>, x: $type.x,
+$with shine
+    glow: $type.glow,
+$end
+$with gleam
+    gleam: $type.gleam,
+$end
+) -> u32 {
+    var out = x;
+$with shine
+    out += 2u * glow;
+$end
+$with gleam
+    out += 100u * gleam;
+$end
+    return out;
+}
+";
+
+/// Two planted features inside one node (`mr_parts::planted::glint`): `x`, plus twice `glow`
+/// made with `shine`, plus 100 times `gleam` made with `gleam`, each input existing only with its
+/// feature; its code written once for every set of them.
+fn glint() -> Component {
+    let mut f = over_frame("glint", Some(Access::AtOwn), Out::One);
+    f.reads.extend([2, 3].map(|input| Read::Input { input, how: Access::AtOwn }));
+    component(
+        vec![list("size"), list("x"), list("glow").only_with(SHINE), list("gleam").only_with(GLEAM)],
+        vec![list("out")],
+        f,
+        planted::glint::new,
+        planted::glint::CODE,
+        GLINT,
+    )
+}
+
 fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = recording(seen);
     let (r1, r2) = (seen.clone(), seen.clone());
@@ -835,6 +874,7 @@ fn library(seen: &Arc<Seen>) -> Library {
         ("plain", mr_core::component_maker(plain)),
         ("sum", mr_core::component_maker(sum)),
         ("lit", mr_core::component_maker(lit)),
+        ("glint", mr_core::component_maker(glint)),
         ("any", mr_core::component_maker(any)),
         ("any_plain", mr_core::component_maker(any_plain)),
         ("kept", counting_in(kept::<true>)),
@@ -1146,6 +1186,36 @@ fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
             if parts.is_empty() {
                 assert!(!all.contains("One1") && !all.contains("one1"), "{how:?}{knob}:\n{all}");
                 assert_eq!(seen.counts.twice.load(Ordering::Relaxed), 0);
+            }
+        }
+    }
+}
+
+/// A node supporting two features inside itself, asked both, either or none, gives what the
+/// features asked add, on the CPU apart and fused and on the GPU; the scalar build is of the
+/// code of the set asked, the WGSL holds only the asked features' work.
+#[test]
+fn features_inside_a_node_are_one_set_each_written_once() {
+    let seen = Arc::<Seen>::default();
+    let body = "node z = size\nnode g = give\nnode p = plain\nnode n = glint\nedge z.size -> g.size\n\
+        edge z.size -> p.size\nedge z.size -> n.size\nedge g.out -> p.x MARK\nedge p.out -> n.x MARK\n\
+        edge p.out -> n.glow MARK\nedge p.out -> n.gleam MARK\n";
+    for how in HOWS {
+        for (knobs, shine, gleam) in [("", 1, 1), (" gleam=0", 1, 0), (" shine=0", 0, 1), (" shine=0 gleam=0", 0, 0)] {
+            let Some((mut prog, sources)) = compiled(&seen, &text(&format!("{body}output n = n.out{knobs}\n"), how)) else { continue };
+            assert_eq!(frame(&mut prog), [("n".into(), expect(|v| v + 2 * shine * v + 100 * gleam * v))], "{how:?}{knobs}");
+            let all = sources.join("\n");
+            let on = |f: u32| if f == 1 { "on" } else { "off" };
+            match how {
+                How::CpuApart => {}
+                How::CpuFused => {
+                    let module = format!("glint::holds::shine::{}::gleam::{}::", on(shine), on(gleam));
+                    assert!(all.contains(&module), "{how:?}{knobs}: not of `{module}`:\n{all}");
+                }
+                How::GpuApart | How::GpuFused => {
+                    assert_eq!(all.contains("2u * glow"), shine == 1, "{how:?}{knobs}:\n{all}");
+                    assert_eq!(all.contains("100u * gleam"), gleam == 1, "{how:?}{knobs}:\n{all}");
+                }
             }
         }
     }

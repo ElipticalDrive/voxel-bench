@@ -2,7 +2,7 @@
 //! ray meets nothing (the sky), and the light falling on a face by the axis direction it faces
 //! (+x, -x, +y, -y, +z, -z), a factor of the face's colour (1: its colour as it is). A plain value
 //! set at an input node by the world; read from no words, all zeros (a black sky, no light).
-use mr_core::{ApiType, Difference, Feature, Field, Number, Port, Stored, Value, Vec3, math::rounding_steps};
+use mr_core::{ApiType, Difference, ElementPart, Feature, Field, Number, Port, Stored, TypePart, Value, Vec3, math::rounding_steps};
 
 /// Lighting: the light falling on a face by its side, and the sky where a ray meets nothing.
 /// Without it a face shows its material's colour as it is and a miss is black; a port reading
@@ -12,7 +12,17 @@ pub const LIGHTING: Feature = Feature {
     doc: "light on each face by the side it faces, the sky on a miss; without it: material colours as they are, a miss black",
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// [`LIGHTING`] as a member of the set of features a node is made with (`crate::featured`):
+/// its value the lights.
+pub struct Lit;
+
+impl ElementPart for Lit {
+    const PART: TypePart = TypePart { name: LIGHTING.name, doc: LIGHTING.doc };
+    type Value = Lights;
+    const NONE: Lights = Lights { sky: [0.0; 3], sides: [0.0; 6] };
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lights {
     pub sky: Vec3,
     /// The light on a face facing +x, -x, +y, -y, +z, -z.
