@@ -29,8 +29,8 @@ const NAMES: [&str; 5] = [
 ];
 
 /// `p` fed the test world with 24 edits a frame.
-fn edited(mut p: Fed) -> Fed {
-    p.feeder.set("world", "edits", 24.0).unwrap();
+fn edited(mut p: Fed, world: &str) -> Fed {
+    p.feeder.set(world, "edits", 24.0).unwrap();
     p
 }
 
@@ -44,7 +44,7 @@ fn options(fuse: bool) -> Options {
 
 /// `g` compiled; `None` where its devices cannot be opened here.
 fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
-    compiled(g, &mr_parts::library(), options(fuse)).map(|made| made.map(Fed::new).map(edited))
+    compiled(g, &mr_parts::library(), options(fuse)).map(|made| made.map(Fed::new).map(|p| edited(p, mr_testing::world(g))))
 }
 
 fn frames(p: &mut Fed, screen: [u32; 2], n: usize) -> Vec<Image> {
@@ -108,7 +108,7 @@ fn a_late_edge_carries_the_previous_frame() {
                 let got = frames(&mut p, SCREEN, FRAMES);
                 // A value not depending on the world is the same every frame: carried a frame
                 // late it changes nothing after the first.
-                let same = !depends(&g, "world", &g.edges[k].from.node);
+                let same = !depends(&g, mr_testing::world(&g), &g.edges[k].from.node);
                 if opens.contains(&edge) {
                     opened += 1;
                     let one = got[0].rgb.iter().all(|&c| c == got[0].rgb[0]);
@@ -170,7 +170,7 @@ fn late_edges_from_one_output_each_carry_its_value() {
             }
             let mut p = compile(&late, true).unwrap().unwrap_or_else(|e| panic!("{name}, {from} late: {e:?}"));
             let got = frames(&mut p, SCREEN, FRAMES);
-            let same = !depends(&g, "world", &e.from.node);
+            let same = !depends(&g, mr_testing::world(&g), &e.from.node);
             for i in 1..FRAMES {
                 let equal = got[i].matching(&plain[if same { i } else { i - 1 }]);
                 assert!(equal == 1.0, "{name}, every edge from {from} late, frame {i}: {:.4} %", 100.0 * equal);
@@ -448,7 +448,7 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
         let mut plain = late.clone();
         plain.edges.iter_mut().for_each(|e| e.late = false);
         let run = |g: &Graph| -> Option<Vec<Frame>> {
-            let mut p = match Program::compile_with(g, &lib, options(true)).map(Fed::new).map(edited) {
+            let mut p = match Program::compile_with(g, &lib, options(true)).map(Fed::new).map(|p| edited(p, mr_testing::world(g))) {
                 Err(e) if unopened(&e) => return None,
                 made => made.unwrap_or_else(|e| panic!("{name}: {e:?}")),
             };

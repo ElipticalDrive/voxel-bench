@@ -293,22 +293,24 @@ fn node(name: &str) -> Item {
 
 #[test]
 fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
+    // The rays: found by the graph's shape.
+    let prim = mr_testing::rays(&mr_testing::graph("spine.graph")).id.clone();
     let mut h = Hand::new("spine.graph", CANVAS);
     h.settle();
     for by in [LEFT, MIDDLE, RIGHT] {
-        let was = h.find("prim").center();
+        let was = h.find(&prim).center();
         h.drag(EMPTY, EMPTY + vec2(50.0, -20.0), by);
-        let moved = h.find("prim").center() - was;
+        let moved = h.find(&prim).center() - was;
         assert!((moved - vec2(50.0, -20.0)).length() < 2.0, "{by:?}: {moved:?}");
         assert!(h.asked().is_none(), "{by:?}");
     }
     // What is under the pointer stays there, in every form; the zoom goes both ways.
     for by in [150.0, -300.0, -100.0, -100.0, -100.0, 100.0, 100.0, 300.0] {
-        let p = h.find("prim").center();
+        let p = h.find(&prim).center();
         let was = h.zoom();
         h.wheel(p, by);
         assert!((h.zoom() > was) == (by > 0.0), "{by}: {was} to {}", h.zoom());
-        let now = h.find("prim").center();
+        let now = h.find(&prim).center();
         // Nothing is nearer to the pointer than the title it was on (in another form, its node).
         assert!((now - p).length() < 30.0, "{by}: {p:?} to {now:?} at {}", h.zoom());
     }
@@ -321,27 +323,29 @@ fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
 
 #[test]
 fn nodes_are_selected_and_dragged() {
+    // The rays: found by the graph's shape.
+    let prim = mr_testing::rays(&mr_testing::graph("spine.graph")).id.clone();
     let mut h = Hand::new("spine.graph", CANVAS);
     h.settle();
-    let p = h.find("prim").center();
+    let p = h.find(&prim).center();
     h.click(p);
-    assert_eq!(h.selected(), [node("prim")]);
+    assert_eq!(h.selected(), [node(&prim)]);
     h.mods = Modifiers::SHIFT;
     let w = h.find("walk").center();
     h.click(w);
-    assert_eq!(h.selected(), [node("prim"), node("walk")]);
+    assert_eq!(h.selected(), [node(&prim), node("walk")]);
     h.click(w);
-    assert_eq!(h.selected(), [node("prim")]);
+    assert_eq!(h.selected(), [node(&prim)]);
     h.mods = Modifiers::NONE;
     h.click(EMPTY);
     assert!(h.selected().is_empty());
     // Dragged alone.
     let cam = h.find("cam").center();
     h.drag(p, p + vec2(40.0, -60.0), LEFT);
-    assert!((h.find("prim").center() - p - vec2(40.0, -60.0)).length() < 2.0);
+    assert!((h.find(&prim).center() - p - vec2(40.0, -60.0)).length() < 2.0);
     assert!((h.find("cam").center() - cam).length() < 2.0);
     let layout = |h: &Hand| h.app.editor.shown().unwrap().doc.layout.clone();
-    assert_eq!(layout(&h).moved.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), [node("prim")]);
+    assert_eq!(layout(&h).moved.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), [node(&prim)]);
     // A rectangle with Shift, what it holds goes along with one of it.
     h.run("tidy");
     h.click(EMPTY);

@@ -142,6 +142,19 @@ pub fn storage(g: &Graph) -> &mr_core::graph::NodeSpec {
     feeders(g, &walk.id).into_iter().next().expect("a storage feeding the walk")
 }
 
+/// The input of the type `ty` (the only one): found by its type where the type says it.
+pub fn input_of<'a>(g: &'a Graph, ty: &str) -> &'a str {
+    let mut all = g.inputs.iter().filter(|i| i.ty == ty);
+    let input = all.next().unwrap_or_else(|| panic!("an input of type `{ty}`"));
+    assert!(all.next().is_none(), "one input of type `{ty}`");
+    &input.name
+}
+
+/// The world input of a graph: the input of the type of the changes a world gives the storage.
+pub fn world(g: &Graph) -> &str {
+    input_of(g, "Arc<Vec<Change>>")
+}
+
 /// The edge from a port of node `from` into one of node `to` (the only one between them).
 pub fn edge_between<'a>(g: &'a Graph, from: &str, to: &str) -> &'a mr_core::graph::EdgeSpec {
     let mut all = g.edges.iter().filter(|e| e.from.node == from && e.to.node == to);
