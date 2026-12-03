@@ -314,7 +314,7 @@ fn the_judgement_is_the_rules() {
     let mut was = Distributions::default();
     was.take(&keyed("c vs r (x; m a)", 4));
     let now = keyed("c vs r (x; m b)", 1000);
-    let ran = |unchecked: &[&str]| Checked(std::collections::BTreeMap::from([("c".to_string(), unchecked.iter().map(|s| s.to_string()).collect())]));
+    let ran = |unchecked: &[&str]| Checked(std::collections::BTreeMap::from([("c".to_string(), unchecked.iter().map(|s| s.to_string()).collect())]), Default::default());
     let j = fuzz::judge(&was, &Records::default(), &now, &ran(&[]), LEVEL, 4);
     let gone: Vec<_> = j.findings.iter().filter(|f| f.why.contains("gone")).collect();
     assert!(gone.len() == 1 && gone[0].key == "c vs r (x; m a)" && gone[0].component == "c" && ranges(&gone[0].seeds) == "1000-1002", "{:?}", j.findings);

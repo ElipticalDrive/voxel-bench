@@ -150,7 +150,8 @@ fn a_record_reads_back() {
 /// the library) feeds the check another way without re-keying it: judged against the record,
 /// the change of providers said. A recorded key the technique, checked, no longer gives fails
 /// as gone (naming component and key) until recorded anew; it is not judged when the
-/// technique did not run, nor when its score at the key's placement was not checked.
+/// technique did not run, when its score at the key's placement was not checked, nor when
+/// it was recorded on a device the placement did not run on.
 #[test]
 fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
     let lib = mr_parts::library();
@@ -196,6 +197,18 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
         s.outcome = Err("planted: its device not reached".into());
     }
     assert!(failures(&old.judge(&unreached)).is_empty(), "a key hidden by a score not checked was judged gone");
+
+    // A key recorded on another device is not one this run could give: not judged.
+    match good.iter().find_map(|s| Some((key(s), s.outcome.as_ref().ok()?.devices.first()?.clone()))) {
+        Some((on, device)) => {
+            let elsewhere = on.replacen(&format!("; {device}"), "; a planted device", 1);
+            let mut other = records.clone();
+            let score = other.scores[&on].clone();
+            other.scores.insert(elsewhere, score);
+            assert!(failures(&other.judge(&good)).is_empty(), "a key recorded on another device was judged gone");
+        }
+        None => println!("no score names a device here: a key of another device not tried"),
+    }
 
     let mut anew = old.clone();
     let judged = anew.judge(&good);

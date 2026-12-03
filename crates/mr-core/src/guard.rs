@@ -193,9 +193,11 @@ pub fn key(s: &Score) -> String {
 }
 
 /// What a run checked: each component that ran, with the placements where a score of it was
-/// not checked (`-`: none checked anywhere), which hide what keys it would have given there.
+/// not checked (`-`: none checked anywhere), which hide what keys it would have given there;
+/// and, of each placement, the devices its checked scores ran on (as a key writes them): a key
+/// recorded on another device is not one this run could have given.
 #[derive(Clone, Debug, Default)]
-pub struct Checked(pub BTreeMap<String, BTreeSet<String>>);
+pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>);
 
 impl Checked {
     /// What `scores` checked.
@@ -209,16 +211,27 @@ impl Checked {
     pub fn add(&mut self, scores: &[Score]) {
         for s in scores {
             let unchecked = self.0.entry(s.component.clone()).or_default();
-            if s.outcome.is_err() {
-                unchecked.insert(s.placement.clone());
+            match &s.outcome {
+                Err(_) => {
+                    unchecked.insert(s.placement.clone());
+                }
+                Ok(i) => {
+                    self.1.entry(s.placement.clone()).or_default().insert(i.devices.iter().map(|d| format!("; {d}")).collect());
+                }
             }
         }
     }
 
-    /// Whether recorded key `key`, given by no score now, is gone: its component ran, and no
-    /// score of it at the key's placement went unchecked.
+    /// Whether recorded key `key`, given by no score now, is gone: its component ran, no
+    /// score of it at the key's placement went unchecked, and the key was recorded on devices
+    /// the placement ran on now (where no score of the placement was checked, on any).
     pub fn judges(&self, key: &str) -> bool {
-        self.0.get(component_of(key)).is_some_and(|u| !u.contains("-") && !u.contains(placement_of(key)))
+        let placement = placement_of(key);
+        let here = || {
+            let after = key.split_once(" (").map_or("", |(_, r)| &r[placement.len()..]);
+            self.1.get(placement).is_none_or(|ran| ran.iter().any(|d| after.strip_prefix(d.as_str()).is_some_and(|rest| rest.starts_with([';', ')']))))
+        };
+        self.0.get(component_of(key)).is_some_and(|u| !u.contains("-") && !u.contains(placement)) && here()
     }
 }
 
