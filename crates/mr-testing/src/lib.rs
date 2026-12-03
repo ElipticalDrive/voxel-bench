@@ -99,3 +99,30 @@ pub fn compiled(g: &Graph, lib: &Library, options: Options) -> Option<Result<Pro
         made => Some(made),
     }
 }
+
+/// The nodes whose outputs feed `node`, in the order of the graph's edges, each once.
+pub fn feeders<'a>(g: &'a Graph, node: &str) -> Vec<&'a mr_core::graph::NodeSpec> {
+    let mut found: Vec<&mr_core::graph::NodeSpec> = Vec::new();
+    for e in g.edges.iter().filter(|e| e.to.node == node) {
+        if let Some(n) = g.nodes.iter().find(|n| n.id == e.from.node)
+            && !found.iter().any(|f| f.id == n.id)
+        {
+            found.push(n);
+        }
+    }
+    found
+}
+
+/// The node the graph's one output shows.
+pub fn shown(g: &Graph) -> &mr_core::graph::NodeSpec {
+    assert_eq!(g.outputs.len(), 1, "one output");
+    g.nodes.iter().find(|n| n.id == g.outputs[0].1.node).expect("a node shown")
+}
+
+/// The edge from a port of node `from` into one of node `to` (the only one between them).
+pub fn edge_between<'a>(g: &'a Graph, from: &str, to: &str) -> &'a mr_core::graph::EdgeSpec {
+    let mut all = g.edges.iter().filter(|e| e.from.node == from && e.to.node == to);
+    let edge = all.next().unwrap_or_else(|| panic!("an edge from `{from}` to `{to}`"));
+    assert!(all.next().is_none(), "one edge from `{from}` to `{to}`");
+    edge
+}

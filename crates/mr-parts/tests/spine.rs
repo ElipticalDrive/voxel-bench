@@ -4,13 +4,55 @@
 //! devices, APIs chosen, one-unit kernels, live knobs, fusion), each variant matching the
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
-use mr_testing::{frame, graph, unopened};
+use mr_testing::{edge_between, feeders, frame, graph, shown, unopened};
 use std::sync::OnceLock;
 
 use mr_parts::{Fed, image::Image};
 use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program};
 
 const SCREEN: [u32; 2] = [160, 100];
+
+/// The spine's nodes and edges as the graph's shape gives them: the node its output shows
+/// (shading), the one feeding it (the rays), the feeder of the rays that is itself fed by a
+/// node (the walk), the one feeding that (the storage), the feeder of the rays that nothing
+/// feeds (the camera).
+struct Spine {
+    cam: String,
+    store: String,
+    walk: String,
+    prim: String,
+    shade: String,
+    /// The rays' hits as the rays end it and as the shading does.
+    hits_out: String,
+    hits_in: String,
+    /// The camera's edge into the rays, at the rays' end.
+    camera_in: String,
+    /// The graph's output, at the shading's end.
+    colour: String,
+}
+
+impl Spine {
+    fn of(g: &Graph) -> Spine {
+        let shade = shown(g);
+        let prim = feeders(g, &shade.id).into_iter().next().expect("rays feed the shading");
+        let of_prim = feeders(g, &prim.id);
+        let walk = of_prim.iter().find(|n| !feeders(g, &n.id).is_empty()).expect("a walk");
+        let cam = of_prim.iter().find(|n| feeders(g, &n.id).is_empty()).expect("a camera");
+        let store = feeders(g, &walk.id).into_iter().next().expect("a storage");
+        let hits = edge_between(g, &prim.id, &shade.id);
+        Spine {
+            cam: cam.id.clone(),
+            store: store.id.clone(),
+            walk: walk.id.clone(),
+            prim: prim.id.clone(),
+            shade: shade.id.clone(),
+            hits_out: hits.from.to_string(),
+            hits_in: hits.to.to_string(),
+            camera_in: edge_between(g, &cam.id, &prim.id).to.to_string(),
+            colour: g.outputs[0].1.to_string(),
+        }
+    }
+}
 
 /// Two frames of `g`'s image output (the world arrives on the first, nothing changes on the
 /// second).
@@ -530,8 +572,9 @@ fn two_engines() -> Option<(Library, &'static str, &'static str, Vec<Graph>)> {
 /// Whether the rays and the store sit in different engines: the rays call the walk, which calls
 /// the store's open function, so it runs where the rays run.
 fn across_engines(g: &Graph) -> bool {
-    let store = g.nodes.iter().find(|n| n.id == "store").unwrap();
-    let prim = g.nodes.iter().find(|n| n.id == "prim").unwrap();
+    let s = Spine::of(g);
+    let store = g.nodes.iter().find(|n| n.id == s.store).unwrap();
+    let prim = g.nodes.iter().find(|n| n.id == s.prim).unwrap();
     store.api.is_some() && prim.api.is_some() && store.api != prim.api
 }
 
@@ -589,8 +632,9 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
     }
     let (lib, from, again) = twice();
     let mut g = graph("spine-all-gpu.graph");
+    let prim = Spine::of(&g).prim;
     for n in &mut g.nodes {
-        n.api = Some(if n.id == "prim" { again } else { from }.into());
+        n.api = Some(if n.id == prim { again } else { from }.into());
     }
     let run = |g: &Graph, lib: &Library| {
         let mut p = Program::compile(g, lib).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
@@ -612,14 +656,15 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
 fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
     let lib = mr_parts::library();
     let spine = graph("spine.graph");
+    let walk = Spine::of(&spine).walk;
     for (api, _) in &lib.apis {
         let mut g = spine.clone();
-        g.nodes.iter_mut().find(|n| n.id == "walk").unwrap().api = Some(api.to_string());
+        g.nodes.iter_mut().find(|n| n.id == walk).unwrap().api = Some(api.to_string());
         match Program::compile(&g, &lib).map(Fed::new) {
             Ok(_) => assert_matches(&g, &format!("walk in {api}")),
             Err(e) => {
                 assert_eq!(e.len(), 1, "{e:?}");
-                assert_eq!(e[0].at, "walk");
+                assert_eq!(e[0].at, walk);
                 assert!(
                     e[0].reason
                         .starts_with(&format!("no device of its kernel supports API `{api}`")),
@@ -713,9 +758,12 @@ fn knobs_change_live() {
             .1;
         assert_eq!(image.matching(reference), 1.0, "{what}: camera moved live");
         // A knob whose value the rays' code holds: rebuilt, and the program still runs.
-        p.set_knob("prim", "tmax", 500.0).unwrap();
+        let s = Spine::of(&g);
+        let prim = g.nodes.iter().find(|n| n.id == s.prim).unwrap();
+        let knob = lib.component(&prim.component).unwrap().knobs[0].clone();
+        p.set_knob(&s.prim, knob.name, knob.default + 1.0).unwrap();
         frame(&mut p, SCREEN).unwrap();
-        assert!(p.set_knob("cam", "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
+        assert!(p.set_knob(&s.cam, "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
     }
 }
 
@@ -727,6 +775,7 @@ fn fusion_off_and_on_agree() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
+    let s = Spine::of(&graph("spine.graph"));
     let mut all_gpu = graph("spine.graph");
     all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
     all_gpu
@@ -762,9 +811,9 @@ fn fusion_off_and_on_agree() {
             (a, b) => panic!("{what}: {:?} {:?}", a.err(), b.err()),
         };
         eprintln!("{what}: fused {fused:?}, unfused {unfused:?}");
-        assert!(unfused.contains(&"prim.hits".to_string()), "{what}");
+        assert!(unfused.contains(&s.hits_out), "{what}");
         assert_eq!(
-            !fused.contains(&"prim.hits".to_string()),
+            !fused.contains(&s.hits_out),
             fuses,
             "{what}: {fused:?}"
         );
@@ -792,9 +841,9 @@ fn fusion_off_and_on_agree() {
                     p.set_input_field("view", k, *v).unwrap();
                 }
                 // A knob changed meanwhile, and back: built again with the value it ends at.
-                let knob = lib.component(&g.nodes.iter().find(|n| n.id == "prim").unwrap().component).unwrap().knobs[0].clone();
-                p.set_knob("prim", knob.name, knob.default + 1.0).unwrap();
-                p.set_knob("prim", knob.name, knob.default).unwrap();
+                let knob = lib.component(&g.nodes.iter().find(|n| n.id == s.prim).unwrap().component).unwrap().knobs[0].clone();
+                p.set_knob(&s.prim, knob.name, knob.default + 1.0).unwrap();
+                p.set_knob(&s.prim, knob.name, knob.default).unwrap();
                 if f == 1 {
                     p.finish_builds();
                     let swapped = if checks == 0 {
@@ -830,7 +879,7 @@ fn fusion_off_and_on_agree() {
             let expected = if checks == 0 {
                 vec![]
             } else {
-                vec![("shade.colour", 1, Ok(1.0))]
+                vec![(s.colour.as_str(), 1, Ok(1.0))]
             };
             assert_eq!(shown, expected, "{what}");
         }
@@ -870,6 +919,7 @@ fn fusion_off_and_on_agree() {
 fn the_graph_marks_fusion_per_edge() {
     use mr_core::EdgeHow;
     let lib = mr_parts::library();
+    let s = Spine::of(&graph("spine.graph"));
     let marked = |name: &str, edge_to: &str, mark: bool| {
         let mut g = graph(name);
         g.edges
@@ -889,13 +939,13 @@ fn the_graph_marks_fusion_per_edge() {
     };
     // On the CPU the rule fuses (built together); `apart` keeps it stored.
     let p = Program::compile(&graph("spine.graph"), &lib).map(Fed::new).unwrap();
-    assert_eq!(how(&p, "shade.hits"), EdgeHow::Fused);
-    let p = Program::compile(&marked("spine.graph", "shade.hits", false), &lib).map(Fed::new).unwrap();
+    assert_eq!(how(&p, &s.hits_in), EdgeHow::Fused);
+    let p = Program::compile(&marked("spine.graph", &s.hits_in, false), &lib).map(Fed::new).unwrap();
     assert_eq!(
-        how(&p, "shade.hits"),
+        how(&p, &s.hits_in),
         EdgeHow::Stored("marked `apart`".into())
     );
-    let refused = Program::compile(&marked("spine.graph", "prim.camera", false), &lib).map(Fed::new)
+    let refused = Program::compile(&marked("spine.graph", &s.camera_in, false), &lib).map(Fed::new)
         .err()
         .unwrap();
     assert!(
@@ -905,16 +955,16 @@ fn the_graph_marks_fusion_per_edge() {
     // On the CPU an open function is compiled into its caller where the build can hold both;
     // with fusion off it is called through its value.
     let p = Program::compile(&graph("spine.graph"), &lib).map(Fed::new).unwrap();
-    assert_eq!(how(&p, "prim.camera"), EdgeHow::CompiledIn);
+    assert_eq!(how(&p, &s.camera_in), EdgeHow::CompiledIn);
     let off = Options {
         fuse: false,
         ..Options::default()
     };
     let p = Program::compile_with(&graph("spine.graph"), &lib, off).map(Fed::new).unwrap();
-    assert_eq!(how(&p, "prim.camera"), EdgeHow::Called);
-    let p = Program::compile_with(&marked("spine.graph", "shade.hits", true), &lib, off).map(Fed::new).unwrap();
+    assert_eq!(how(&p, &s.camera_in), EdgeHow::Called);
+    let p = Program::compile_with(&marked("spine.graph", &s.hits_in, true), &lib, off).map(Fed::new).unwrap();
     assert_eq!(
-        how(&p, "shade.hits"),
+        how(&p, &s.hits_in),
         EdgeHow::Stored("fusion is off".into())
     );
     // On the GPU the rule fuses; `apart` keeps it stored, `fuse` agrees.
@@ -926,27 +976,27 @@ fn the_graph_marks_fusion_per_edge() {
         Err(e) => panic!("{e:?}"),
     };
     assert_eq!(
-        (how(&p, "shade.hits"), how(&p, "prim.camera")),
+        (how(&p, &s.hits_in), how(&p, &s.camera_in)),
         (EdgeHow::Fused, EdgeHow::CompiledIn)
     );
-    let p = Program::compile(&marked("spine-gpu.graph", "shade.hits", true), &lib).map(Fed::new).unwrap();
-    assert_eq!(how(&p, "shade.hits"), EdgeHow::Fused);
-    let p = Program::compile(&marked("spine-gpu.graph", "shade.hits", false), &lib).map(Fed::new).unwrap();
+    let p = Program::compile(&marked("spine-gpu.graph", &s.hits_in, true), &lib).map(Fed::new).unwrap();
+    assert_eq!(how(&p, &s.hits_in), EdgeHow::Fused);
+    let p = Program::compile(&marked("spine-gpu.graph", &s.hits_in, false), &lib).map(Fed::new).unwrap();
     assert_eq!(
-        how(&p, "shade.hits"),
+        how(&p, &s.hits_in),
         EdgeHow::Stored("marked `apart`".into())
     );
     assert!(
-        p.calls().contains(&"prim.hits".to_string()),
+        p.calls().contains(&s.hits_out),
         "{:?}",
         p.calls()
     );
     // Reader and writer on different back ends: `fuse` is refused with the rule's reason.
-    let mut split = marked("spine-gpu.graph", "shade.hits", true);
+    let mut split = marked("spine-gpu.graph", &s.hits_in, true);
     split
         .nodes
         .iter_mut()
-        .find(|n| n.id == "shade")
+        .find(|n| n.id == s.shade)
         .unwrap()
         .kernel = None;
     let refused = Program::compile(&split, &lib).map(Fed::new).err().unwrap();
