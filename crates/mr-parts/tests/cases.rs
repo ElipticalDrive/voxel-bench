@@ -21,7 +21,8 @@
 //! meaning nothing to the checks; the check picks its references by the values its nodes
 //! state, refuses a value the form does not allow and a component of no declared type, and a
 //! kind added to that type alone touches no other type or node. A source is checked by the
-//! references of the node types its own type declares, by their edge types.
+//! references of the node types its own type declares, by their edge types: one of each type,
+//! every one judging (two planted contracts, each catching its own planted flaw).
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -792,6 +793,121 @@ fn a_source_is_checked_by_what_its_type_declares() {
     // A type that is no source's declares none.
     let refused = mr_core::meta::refused(&with("planted_land", land_checked));
     assert_eq!(refused, vec![format!("node type `planted_land` declares it is checked by nodes taking {list} and giving {near}, but it takes {list}: only a source's type declares that")]);
+}
+
+/// What planted contract `K` gives: one breach count, of a type of its own per contract (so
+/// each is a node type of its own).
+#[derive(Clone, Debug, PartialEq)]
+struct Breaches<const K: u8>(Vec<u32>);
+
+fn breaches_upload<const K: u8>(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Breaches<K>>().expect("breaches").0.clone()
+}
+
+fn breaches_download<const K: u8>(w: &[u32], _: Option<Value>) -> Value {
+    Box::new(Breaches::<K>(w.to_vec()))
+}
+
+/// The flaw planted contract `K` catches in a list's value: 0, a value above 100 (bounds); 1,
+/// a zero (form).
+fn flawed<const K: u8>(x: u32) -> bool {
+    if K == 0 { x > 100 } else { x == 0 }
+}
+
+/// Planted contract `K` of lists: the values it finds flawed, counted; 0 where kept.
+struct Contract<const K: u8>;
+
+impl<const K: u8> DynNode for Contract<K> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        io.put(0, Breaches::<K>(vec![v.iter().filter(|x| flawed::<K>(**x)).count() as u32]));
+    }
+}
+
+/// Planted contract `K` of lists: the reference of a node type of its own.
+fn contract_of<const K: u8>() -> Component {
+    let out = Port::of::<Breaches<K>>("breaches").stored(Stored::new(1, breaches_upload::<K>, breaches_download::<K>));
+    let mut c = component("Planted contract of lists.", vec![list("v")], vec![out], vec![once("probe", 1, vec![ONE])], |_| Box::new(Contract::<K>), REFERENCE);
+    c.known = mr_core::known_maker(|| {
+        let frame = |v: Vec<u32>, n: u32| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Breaches::<K>(vec![n])))] };
+        let flaw = if K == 0 { 200 } else { 0 };
+        vec![Known { name: "kept", frames: vec![frame(vec![1, 2, 3], 0)] }, Known { name: "one flaw", frames: vec![frame(vec![1, flaw, 3], 1)] }]
+    });
+    c
+}
+
+/// A planted source of lists: values 1 to 97, and `F` added to each.
+struct Lists<const F: u32>(u32);
+
+impl<const F: u32> DynNode for Lists<F> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        let mut v: Vec<u32> = (0..12).map(|k| (self.0 * 7 + k * 13) % 97 + 1).collect();
+        v.push(F);
+        io.put(0, v);
+    }
+}
+
+/// A planted source technique of lists adding `F` (1: kept by both contracts).
+fn lists<const F: u32>() -> Component {
+    component("Planted source of lists.", vec![], vec![list("values")], vec![once("values", 0, vec![ONE])], |_| Box::new(Lists::<F>(0)), TECHNIQUE)
+}
+
+/// The planted source's type, checked by the types of contract `A` and of contract `B`, in that
+/// order.
+fn checked_by_two<const A: u8, const B: u8>() -> NodeType {
+    let by = |out: EdgeOf| CheckedBy { inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![out] };
+    NodeType { checked_by: vec![by(EdgeOf::of::<Breaches<A>>()), by(EdgeOf::of::<Breaches<B>>())], ..planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]) }
+}
+
+#[test]
+fn a_source_is_checked_by_every_type_its_type_declares_each_judging() {
+    let types: [fn() -> NodeType; 2] = [checked_by_two::<0, 1>, checked_by_two::<1, 0>];
+    for (k, of) in types.into_iter().enumerate() {
+        for swapped in [false, true] {
+            let mut lib = library();
+            lib.types.iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = of;
+            lib.types.extend([
+                ("planted_bounds", (|| planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<0>>()])) as fn() -> NodeType),
+                ("planted_form", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<1>>()])),
+            ]);
+            let mut contracts = vec![("bounds", mr_core::component_maker(contract_of::<0>)), ("form", mr_core::component_maker(contract_of::<1>))];
+            if swapped {
+                contracts.reverse();
+            }
+            lib.components.extend(contracts);
+            lib.components.extend([
+                ("lists_right", mr_core::component_maker(lists::<1>)),
+                ("lists_large", mr_core::component_maker(lists::<200>)),
+                ("lists_zero", mr_core::component_maker(lists::<0>)),
+            ]);
+            let order = format!("declared {}, listed {}", ["bounds first", "form first"][k], if swapped { "form first" } else { "bounds first" });
+            assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new(), "{order}");
+            let mut found = mr_core::check::references_of(&lib, &lib.component("lists_right").unwrap());
+            found.sort();
+            assert_eq!(found, vec!["bounds", "form"], "{order}");
+            // Per contract: the fraction of every score it judged; every one ran, comparing.
+            let judged = |name: &str| {
+                let s = scores(&lib, name);
+                let by = |r: &str| -> Vec<f64> {
+                    s.iter().filter(|s| s.reference == r).map(|s| {
+                        assert!(s.outcome.as_ref().is_ok_and(|i| i.total > 0), "{order}: {s}");
+                        fraction(s)
+                    }).collect()
+                };
+                assert_eq!(s.len(), by("bounds").len() + by("form").len(), "{order}: nothing else judged");
+                (by("bounds"), by("form"))
+            };
+            let kept = |f: &[f64]| !f.is_empty() && f.iter().all(|f| *f == 1.0);
+            let broken = |f: &[f64]| !f.is_empty() && f.iter().all(|f| *f < 1.0);
+            let (b, f) = judged("lists_right");
+            assert!(kept(&b) && kept(&f), "{order}: right {b:?} {f:?}");
+            let (b, f) = judged("lists_large");
+            assert!(broken(&b) && kept(&f), "{order}: too large, caught by bounds alone: {b:?} {f:?}");
+            let (b, f) = judged("lists_zero");
+            assert!(kept(&b) && broken(&f), "{order}: a zero, caught by form alone: {b:?} {f:?}");
+        }
+    }
 }
 
 /// A kind added to one type: a new value of its form, and a node stating it; nothing else

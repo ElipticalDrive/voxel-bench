@@ -188,10 +188,10 @@ pub fn meanings(lib: &Library) -> Vec<(&'static str, Component, Option<Meaning>)
     lib.made().parts.iter().map(|p| (p.name, p.component.clone(), p.meaning)).collect()
 }
 
-/// What checks the contract of a source's type `t` (named `name`): the references of the node
-/// types it declares ([`NodeType::checked_by`]), in the library's order, and what is wrong with
-/// each declaration that gives none.
-pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<&'static str>, Vec<String>) {
+/// What checks the contract of a source's type `t` (named `name`): per node type it declares
+/// ([`NodeType::checked_by`]) and the library has a reference of, that type's references in the
+/// library's order; and what is wrong with each declaration that gives none.
+pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static str>>, Vec<String>) {
     if t.checked_by.is_empty() {
         return (vec![], vec![]);
     }
@@ -210,7 +210,7 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<&'static str
             of.push(d);
         }
     }
-    let found = references.iter().filter(|(_, r, _)| of.iter().any(|d| fits(&d.inputs, &d.outputs, r))).map(|(n, _, _)| *n).collect();
+    let found = of.iter().map(|d| references.iter().filter(|(_, r, _)| fits(&d.inputs, &d.outputs, r)).map(|(n, _, _)| *n).collect()).collect();
     (found, wrong)
 }
 

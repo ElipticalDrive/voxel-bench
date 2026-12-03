@@ -393,15 +393,25 @@ pub fn references_of(lib: &Library, c: &Component) -> Vec<&'static str> {
 
 /// [`references_of`] among the library's declarations made once.
 fn references_in(made: &crate::meta::Made, c: &Component) -> Vec<&'static str> {
+    let groups = judges(made, c);
+    made.parts.iter().map(|p| p.name).filter(|n| groups.iter().any(|g| g.contains(n))).collect()
+}
+
+/// The references of `c`, a group per judge: each group gives one reference a check of `c` is
+/// judged by ([`policies`]). A source: a group per node type its type declares
+/// ([`crate::NodeType::checked_by`]); any other: one, its type's references of its subtype.
+fn judges(made: &crate::meta::Made, c: &Component) -> Vec<Vec<&'static str>> {
     if c.inputs.is_empty() {
         return made.type_at(c).map_or(vec![], |t| crate::meta::checks(made, made.types[t].0, &made.types[t].1).0);
     }
     let ours = |p: &&crate::meta::Part| kind(&p.component) == kind(c) && crate::meta::same_subtype(made, c, &p.component);
-    made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference)).filter(ours).map(|p| p.name).collect()
+    let all: Vec<_> = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference)).filter(ours).map(|p| p.name).collect();
+    if all.is_empty() { vec![] } else { vec![all] }
 }
 
 /// The reference `c` is checked against wherever it runs on every API alike: the one
-/// [`policy`] picks for what it states itself.
+/// [`policy`] picks for what it states itself (a source checked by several: the first of
+/// [`policies`]).
 pub fn reference_of(lib: &Library, c: &Component) -> Option<&'static str> {
     policy(lib, c, None).map(|p| p.reference)
 }
@@ -457,11 +467,33 @@ fn decided(r: &Component, case: &str, mode: &str) -> Option<(crate::Case, Mode)>
 /// The reference `c` is checked against when it runs on `api` (`None`: what it states for every
 /// API), and how it is set: of `c`'s type's references of its subtype ([`references_of`]), the
 /// one deciding the most of the cases `c` keeps there (the first in the library's order among
-/// equals); what it does not decide is flagged.
+/// equals); what it does not decide is flagged. A source checked by several node types: the
+/// first of [`policies`].
 pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy> {
+    policies(lib, c, api).into_iter().next()
+}
+
+/// Every reference `c` is checked against when it runs on `api`, each judging alone (a failure
+/// of any fails `c`): of each node type checking a source ([`crate::NodeType::checked_by`]), in
+/// the order declared, the one [`policy`] would pick among that type's references (a reference
+/// picked twice, once); of any other component, its one [`policy`].
+pub fn policies(lib: &Library, c: &Component, api: Option<&str>) -> Vec<Policy> {
+    let mut out: Vec<Policy> = vec![];
+    for group in judges(&lib.made(), c) {
+        if let Some(p) = pick(lib, c, api, group)
+            && !out.iter().any(|q| q.reference == p.reference)
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// [`policy`] among the references `among`, in the library's order.
+fn pick(lib: &Library, c: &Component, api: Option<&str>, among: Vec<&'static str>) -> Option<Policy> {
     let kept = stated(lib, c, api);
     let mut best: Option<(&'static str, Component, usize)> = None;
-    for name in references_of(lib, c) {
+    for name in among {
         let r = decl(lib, name).expect("listed");
         let n = kept.iter().filter(|(k, m)| decided(&r, k, m).is_some()).count();
         if best.as_ref().is_none_or(|(_, _, b)| n > *b) {
@@ -1072,7 +1104,8 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 }
 
 /// Checks component `name` against a reference of its type at every placement its code offers
-/// (the one [`policy`] picks for the cases it keeps there, set to them), once that reference's
+/// (the one [`policy`] picks for the cases it keeps there, set to them; a source, against each
+/// of [`policies`], every one judging), once that reference's
 /// known answers passed (else one score saying why it is untrusted). Besides its inputs
 /// sampled as usual, once more per corner case of the reference with values made to exercise
 /// it ([`crate::Case::made`]).
@@ -1096,8 +1129,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     // Nothing is scored against a reference before its known answers passed in this run.
     let mut trusted: Vec<(&'static str, bool)> = vec![];
     for modes in mode_sets(&c) {
-        for place in placements(lib, &c) {
-            let policy = policy(lib, &c, Some(place.api)).expect("it has references");
+        for (place, policy) in placements(lib, &c).into_iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
             let r = decl(lib, policy.reference).expect("listed");
             let ok = match trusted.iter().find(|(n, _)| *n == policy.reference) {
                 Some((_, ok)) => *ok,
