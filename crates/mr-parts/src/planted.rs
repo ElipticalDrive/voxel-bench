@@ -777,7 +777,8 @@ pub mod parts {
 }
 
 /// Open functions called from a function over `Domain::Once` (`tests/elements_once.rs`): a
-/// table giving `pick(k)` = `7 k + 3`, and a caller asking it twice once a frame.
+/// table giving `pick(k)` = `7 k + 3`, a caller asking it twice once a frame, and a caller
+/// asking it so once a frame into its state, which its function over items reads.
 pub mod once {
     use std::sync::Arc;
 
@@ -858,6 +859,68 @@ pub mod once {
             let p: &Value = io.input(0);
             let v = ask(self, &**p);
             io.put::<Vec<u32>>(0, vec![v]);
+        }
+    }
+
+    /// The hoisting caller's node: its state `pick(5) + pick(7)`, made once a frame, read per
+    /// item.
+    #[derive(Default)]
+    pub struct Hoister {
+        base: u32,
+        version: u64,
+    }
+
+    pub const HOIST: &str = concat!(module_path!(), "::{prime, each}");
+
+    /// Once a frame: its state from the table alone.
+    #[inline]
+    pub fn prime<P: Pick + ?Sized>(node: &mut Hoister, p: &P) {
+        let base = ask(&Asker, p);
+        if base != node.base {
+            node.base = base;
+            node.version += 1;
+        }
+    }
+
+    /// Per item `k`: `base + k`, the table read through its state only.
+    #[inline]
+    pub fn each(node: &Hoister, _: u32, _: u32, _: [u32; 2], k: &u32) -> u32 {
+        node.base + k
+    }
+
+    impl DynNode for Hoister {
+        fn call(&mut self, f: usize, io: &mut Io) {
+            if f == 0 {
+                let p: Value = io.input::<Value>(0).clone();
+                prime(self, &*p);
+            } else {
+                let ks: &Vec<u32> = io.input(1);
+                let count = ks.len() as u32;
+                let v = ks.iter().enumerate().map(|(i, k)| each(self, i as u32, count, [count, 1], k)).collect();
+                io.put::<Vec<u32>>(0, v);
+            }
+        }
+        fn words_version(&self) -> u64 {
+            self.version
+        }
+        fn words(&self) -> Vec<Vec<u32>> {
+            vec![vec![self.base]]
+        }
+        fn takes_words(&self) -> bool {
+            true
+        }
+        fn take_words(&mut self, words: Vec<Vec<u32>>) {
+            self.base = words.first().and_then(|w| w.first()).copied().unwrap_or(0);
+            self.version += 1;
+        }
+    }
+
+    /// The items the hoisting caller runs over: `0..n`.
+    pub struct Count(pub u32);
+
+    impl DynNode for Count {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            io.put::<Vec<u32>>(0, (0..self.0).collect());
         }
     }
 }

@@ -5,6 +5,11 @@
 //! dynamic form) and fused (the caller built with the table's own value compiled in, calling
 //! none through the dynamic form), and on the GPU apart and fused: each frame's value is the one
 //! computed directly.
+//!
+//! The same calls hoisted out of a function over items: a node whose function over `Once` asks
+//! the table into its own state (declaring no read of it), and whose function over items reads
+//! that state; each item's value is the one computed directly, all four ways, and apart on the
+//! CPU the table is called on the first frame only (its reads unchanged after).
 use mr_testing::unopened;
 use std::sync::OnceLock;
 
@@ -103,11 +108,60 @@ fn asker() -> Component {
     component(vec![table_port("table")], vec![list("out")], f, || Box::new(once::Asker), once::ASK, ASK_WGSL)
 }
 
+const HOISTER_WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.base: array<u32, 1>;
+fn $self.prime() {
+    $self.base[0] = $table.pick(5u) + $table.pick(7u);
+}
+fn $self.each(i: u32, count: u32, area: vec2<u32>, k: u32) -> u32 {
+    return $self.base[0] + k;
+}
+";
+
+/// The number of items the hoisting caller runs over.
+const ITEMS: u32 = 13;
+
+fn count() -> Component {
+    let f = FnDecl {
+        name: "count",
+        domain: Domain::Once,
+        reads: vec![],
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis().0],
+    };
+    Component { code: vec![], ..component(vec![], vec![list("ks")], f, || Box::new(once::Count(ITEMS)), "", "") }
+}
+
+fn hoister() -> Component {
+    let prime = FnDecl {
+        name: "prime",
+        domain: Domain::Once,
+        reads: vec![Read::Input { input: 0, how: Access::Calls }],
+        writes: vec![Write::State],
+        pure: true,
+        apis: vec![apis().0, apis().1],
+    };
+    let each = FnDecl {
+        name: "each",
+        domain: Domain::Items { input: 1 },
+        reads: vec![Read::State, Read::Input { input: 1, how: Access::AtOwn }],
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis().0, apis().1],
+    };
+    let inputs = vec![table_port("table"), list("ks")];
+    let mut c = component(inputs, vec![list("out")], prime, || Box::<once::Hoister>::default(), once::HOIST, HOISTER_WGSL);
+    c.functions.push(each);
+    c
+}
+
 fn library() -> Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
     lib.components.extend([("table", mr_core::component_maker(table)), ("asker", mr_core::component_maker(asker))]);
+    lib.components.extend([("count", mr_core::component_maker(count)), ("hoister", mr_core::component_maker(hoister))]);
     lib
 }
 
@@ -149,6 +203,50 @@ fn a_caller_over_once_calls_its_provider_s_open_functions_whichever_way_it_runs(
             // A pure function over unchanged reads is not run again: the first frame calls.
             if !gpu && !fused && frame == 0 {
                 assert!(calls >= 2, "{what}, frame {frame}: {calls} calls through the dynamic form");
+            }
+        }
+        ran += 1;
+    }
+    assert!(ran >= 2, "ran {ran} of 4 ways");
+}
+
+fn hoisted(gpu: bool) -> Graph {
+    let (head, at) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
+    let text = format!(
+        "{head}node t = table{at}\nnode s = count\nnode h = hoister{at}\nedge t.table -> h.table\n\
+         edge s.ks -> h.ks\noutput each = h.out\n"
+    );
+    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+#[test]
+fn calls_made_once_a_frame_into_state_are_read_per_item_whichever_way_it_runs() {
+    let lib = library();
+    let want: Vec<u32> = (0..ITEMS).map(|k| direct() + k).collect();
+    let mut ran = 0;
+    for (gpu, fused) in [(false, false), (false, true), (true, false), (true, true)] {
+        let what = format!("{} {}", if gpu { "gpu" } else { "cpu" }, if fused { "fused" } else { "apart" });
+        let options = Options { builds: Builds::Wait, swap_checks: 0, fuse: fused, ..Options::default() };
+        let mut p = match Program::compile_with(&hoisted(gpu), &lib, options) {
+            Err(e) if unopened(&e) => {
+                eprintln!("SKIPPED {what}: {e:?}");
+                continue;
+            }
+            Err(e) => panic!("{what}: {e:?}"),
+            Ok(p) => p,
+        };
+        let open = p.open_calls();
+        for frame in 0..3 {
+            open.counting(true);
+            let out = p.frame_stored().unwrap_or_else(|f| panic!("{what}: {f}"));
+            let calls = open.calls();
+            open.counting(false);
+            let (_, words, _) = out.iter().find(|(n, _, _)| n == "each").unwrap_or_else(|| panic!("{what}: no output"));
+            assert_eq!(words, &want, "{what}, frame {frame}");
+            if !gpu {
+                // Two calls of the table, once a frame, only while its reads change; none built.
+                let made = if fused || frame > 0 { 0 } else { 2 };
+                assert_eq!(calls, made, "{what}, frame {frame}: calls through the dynamic form");
             }
         }
         ran += 1;
