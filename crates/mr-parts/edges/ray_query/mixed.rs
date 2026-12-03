@@ -3,7 +3,7 @@
 use mr_core::check::{Sampling, Score, check};
 use mr_core::{Cases, Component, DynNode, Keeps, Knobs, Ray};
 
-use super::{CONTACTS, Hit, Set};
+use super::{CONTACTS, Hit, Set, WRONG_CELL};
 
 /// How a planted query decides a free case, a ray at a time.
 #[derive(Clone, Copy, PartialEq)]
@@ -44,16 +44,40 @@ fn scores(lib: &mr_core::Library, name: &str) -> Vec<Score> {
     s
 }
 
-/// Equal and compared, of `scores` on the made inputs of every placement together.
-fn made(scores: &[Score]) -> (usize, usize) {
-    let made = scores.iter().filter(|s| s.regions.iter().any(|(_, r)| *r == CONTACTS.name));
-    made.map(|s| s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"))).fold((0, 0), |(e, t), i| (e + i.equal, t + i.total))
+/// One variant's words ([`Score::variant`]) and its equal, compared and wrong-cell elements.
+type Made = (Vec<String>, (usize, usize, usize));
+
+/// Per variant of the code run ([`Score::variant`]), of `scores` on the made inputs of every
+/// placement together: equal, compared, and of the others those differing by a wrong cell.
+fn made(scores: &[Score]) -> Vec<Made> {
+    let mut by: Vec<Made> = vec![];
+    for s in scores.iter().filter(|s| s.regions.iter().any(|(_, r)| *r == CONTACTS.name)) {
+        let i = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+        let cells: usize = i.outputs.iter().filter_map(|c| c.kind(WRONG_CELL)).map(|k| k.count).sum();
+        let at = match by.iter().position(|(v, _)| *v == s.variant) {
+            Some(at) => at,
+            None => {
+                by.push((s.variant.clone(), (0, 0, 0)));
+                by.len() - 1
+            }
+        };
+        let (e, t, w) = &mut by[at].1;
+        (*e, *t, *w) = (*e + i.equal, *t + i.total, *w + cells);
+    }
+    by
 }
 
-/// Checks planted techniques of one case: one mixing its two modes scores equal where the case is
-/// left free (`mixed`), though not where either mode is decided (`decided`, so both occur among
-/// the rays asked); one giving an answer of neither (`off`) is refused, at the rays where the
-/// modes differ only.
+/// Checks planted techniques of one case, in each variant of their code run: one mixing its two
+/// modes scores equal where the case is left free (`mixed`), though not where either mode is
+/// decided (`decided`, so both occur among the rays asked); one giving an answer of neither
+/// (`off`) is refused, at the rays where the modes differ only. Those rays are bounded, not
+/// counted: each is a wrong cell under one decided mode or differs from it there in the parts
+/// held only, so off's wrong elements are at least the decided ones' wrong cells together and at
+/// most their wrong elements together. Not equal to the latter: a decided query may differ from
+/// its reference at a ray where its two modes give one answer of the parts held (by a rounding
+/// step of t, as a reference deciding each mode may round otherwise), where off is right; and
+/// which rays its modes differ at depends on the parts held (a part such as the orientation may
+/// differ alone), so the variants differ in it.
 pub fn free_of_each_ray(mixed: fn() -> Component, decided: [fn() -> Component; 2], off: fn() -> Component) {
     let mut lib = crate::library();
     lib.components.extend([("planted_mixed", mr_core::component_maker(mixed)), ("planted_first", mr_core::component_maker(decided[0])), ("planted_second", mr_core::component_maker(decided[1])), ("planted_off", mr_core::component_maker(off))]);
@@ -61,14 +85,17 @@ pub fn free_of_each_ray(mixed: fn() -> Component, decided: [fn() -> Component; 2
     for s in &s {
         assert!(s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")).fraction() == 1.0, "{s}");
     }
-    let (equal, total) = made(&s);
-    assert!(equal == total && total > 0, "{equal} of {total}");
-    let wrong = ["planted_first", "planted_second"].map(|name| {
-        let (equal, total) = made(&scores(&lib, name));
-        assert!(equal < total, "{name}: {equal} of {total}");
-        total - equal
-    });
-    // At the rays where the modes differ the mixed query is wrong under one of the two.
-    let (equal, total) = made(&scores(&lib, "planted_off"));
-    assert_eq!(total - equal, wrong[0] + wrong[1], "planted_off: {equal} of {total}");
+    let mixed = made(&s);
+    assert!(!mixed.is_empty() && mixed.iter().all(|(_, (e, t, _))| e == t && *t > 0), "{mixed:?}");
+    let [first, second] = ["planted_first", "planted_second"].map(|name| made(&scores(&lib, name)));
+    let off = made(&scores(&lib, "planted_off"));
+    let of = |by: &[Made], v: &Vec<String>, name: &str| {
+        by.iter().find(|(w, _)| w == v).unwrap_or_else(|| panic!("{name}: no variant {v:?}")).1
+    };
+    for (v, _) in &mixed {
+        let ((e1, t1, c1), (e2, t2, c2), (e, t, _)) = (of(&first, v, "planted_first"), of(&second, v, "planted_second"), of(&off, v, "planted_off"));
+        assert!(e1 < t1 && e2 < t2, "{v:?}: planted_first {e1} of {t1}, planted_second {e2} of {t2}");
+        let wrong = t - e;
+        assert!(wrong > 0 && c1 + c2 <= wrong && wrong <= (t1 - e1) + (t2 - e2), "{v:?}: planted_off {e} of {t}, wrong {wrong}; the decided ones' wrong cells {c1} + {c2}, wrong elements {} + {}", t1 - e1, t2 - e2);
+    }
 }

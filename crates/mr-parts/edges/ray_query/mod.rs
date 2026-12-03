@@ -27,6 +27,8 @@ pub use mr_core::Set;
 
 /// The part of a hit given on demand: the surface's orientation where the ray met it.
 pub const ORIENTATION: &str = "orientation";
+/// The kind of difference of a hit of another cell or material, or a hit for a miss.
+pub const WRONG_CELL: &str = "wrong cell";
 
 /// The orientation, as a part of hits: the outward unit normal (all zero where the ray starts
 /// inside a cell).
@@ -264,7 +266,7 @@ impl<S: Set> Element for Hit<S> {
     /// own measure ([`ElementPart::differ`]), and t in rounding steps.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
         if a.cell != b.cell || a.material != b.material {
-            return vec![Difference { kind: "wrong cell", steps: None }];
+            return vec![Difference { kind: WRONG_CELL, steps: None }];
         }
         let mut out = vec![];
         a.parts.differ(&b.parts, &mut out);
