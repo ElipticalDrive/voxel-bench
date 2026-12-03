@@ -23,7 +23,7 @@ pub trait Heightfield {
 }
 
 /// For references: every cell of every column, in (z, y, x) order, with its material.
-pub fn cells(h: &dyn Heightfield) -> Vec<([i32; 3], u16)> {
+pub fn cells<H: Heightfield + ?Sized>(h: &H) -> Vec<([i32; 3], u16)> {
     let (lo, hi) = h.bounds();
     let mut cells = vec![];
     for z in lo[1]..hi[1] {
@@ -74,6 +74,13 @@ impl<T: Heightfield> Heightfield for Indirect<T> {
         tick();
         self.0.column(x, z)
     }
+}
+
+/// Hands `value`, a provider's own heightfield (what its element function makes), over on output
+/// `port` as its dynamic form.
+#[inline]
+pub fn give<T: Heightfield + Send + Sync + 'static>(io: &mut mr_core::Io, port: usize, value: T) {
+    io.put::<Value>(port, crate::indirect::shared(value));
 }
 
 /// The heightfield carried, as its dynamic form (scalar code calling it at run time).

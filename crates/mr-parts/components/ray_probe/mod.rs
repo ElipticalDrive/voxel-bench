@@ -3,18 +3,25 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    camera::{self, Sample},
+    camera::{self, Camera, Sample},
     field::{self, Field},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-struct Node;
+pub struct Node;
+
+/// The ray through pixel `px`, for scalar code built together (the camera compiled in where the
+/// build gives it as its provider's own value) and its node's own `call` alike.
+#[inline]
+pub fn rays<C: Camera + ?Sized>(_: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Sample {
+    Sample(cam.ray(px, extent))
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| Sample(cam.ray(px, screen)));
+        let out = Field::from_fn(io.extent, io.rows, |px| rays(self, px, screen, &**cam));
         io.put::<field::Value<Sample>>(0, Arc::new(out));
     }
 }
@@ -41,7 +48,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |_| Box::new(Node),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{rays}"))],
         meta: &[("is", "probe")],
         known: mr_core::known::none,
         cases: Default::default(),

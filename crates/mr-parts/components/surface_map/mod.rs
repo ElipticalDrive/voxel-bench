@@ -15,7 +15,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 #[derive(Clone, Default)]
-struct Cells(BTreeMap<[i32; 3], u16>);
+pub struct Cells(BTreeMap<[i32; 3], u16>);
 
 impl Heightfield for Cells {
     fn bounds(&self) -> ([i32; 2], [i32; 2]) {
@@ -59,7 +59,19 @@ impl VoxelVolume for Cells {
     }
 }
 
-struct Node(Arc<Cells>);
+pub struct Node(Arc<Cells>);
+
+/// Its heightfield, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn heightfield(node: &Node) -> Arc<Cells> {
+    node.0.clone()
+}
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn filled(node: &Node) -> Arc<Cells> {
+    node.0.clone()
+}
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -75,8 +87,8 @@ impl DynNode for Node {
                     }
                 }
             }
-            1 => io.put::<heightfield::Value>(0, crate::indirect::shared(self.0.clone())),
-            _ => io.put::<voxel_volume::Value>(1, crate::indirect::shared(self.0.clone())),
+            1 => heightfield::give(io, 0, heightfield(self)),
+            _ => voxel_volume::give(io, 1, filled(self)),
         }
     }
 }
@@ -108,7 +120,7 @@ pub fn component() -> Component {
             open("filled", 1),
         ],
         new: |_| Box::new(Node(Arc::default())),
-        code: vec![],
+        code: vec![("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),

@@ -7,15 +7,31 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    camera,
+    camera::{self, Camera},
     field::{self, Field},
-    heightfield,
+    heightfield::{self, Heightfield},
     ray_query::{self, Hit, Orient},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// Whether its hits hold the orientation.
-struct Node(bool);
+pub struct Node(bool);
+
+/// The nearest of the heightfield's cells along pixel `px`'s ray, for scalar code built
+/// together (camera and heightfield compiled in where the build gives them as their providers'
+/// own values). Its node's own `call` lists the cells once a frame, not once a pixel.
+#[inline]
+pub fn hits<O: Orient, C: Camera + ?Sized, H: Heightfield + ?Sized>(
+    _: &Node,
+    px: [u32; 2],
+    extent: [u32; 2],
+    cam: &C,
+    h: &H,
+) -> Hit<O> {
+    ray_query::nearest_cell(&heightfield::cells(h), &cam.ray(px, extent), 1000.0).unwrap_or(Hit::MISS)
+}
+ray_query::holdings!(hits<C: Camera, H: Heightfield>(node: &Node, px: [u32; 2], extent: [u32; 2],
+    cam: &C, h: &H) -> Hit<O>);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -47,7 +63,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![],
+        code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),

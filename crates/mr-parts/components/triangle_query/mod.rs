@@ -23,7 +23,7 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// The triangles, and how far past a hit the point naming its cell is taken.
-struct Mesh(triangles::Value, f32);
+pub struct Mesh(triangles::Value, f32);
 
 impl<O: Orient> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -144,8 +144,15 @@ $end
 
 ";
 
+/// Its query, for scalar code built together and its node's own `call` alike: the triangles
+/// it was given last.
+#[inline]
+pub fn query(node: &Node) -> Mesh {
+    Mesh(node.tris.clone(), node.behind)
+}
+
 #[derive(Default)]
-struct Node {
+pub struct Node {
     tris: triangles::Value,
     /// How many times the triangles changed.
     version: u64,
@@ -164,7 +171,7 @@ impl DynNode for Node {
                 self.version += 1;
             }
         } else {
-            ray_query::put(io, 0, self.oriented, Mesh(self.tris.clone(), self.behind));
+            ray_query::put(io, 0, self.oriented, query(self));
         }
     }
     fn words_version(&self) -> u64 {
@@ -216,7 +223,7 @@ pub fn component() -> Component {
             },
         ],
         new: |k| Box::new(Node { oriented: k.output_holds(0, ray_query::ORIENTATION), behind: k.get("behind") as f32, ..Node::default() }),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: mr_core::Cases {

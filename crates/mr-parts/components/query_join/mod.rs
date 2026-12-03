@@ -5,9 +5,9 @@
 use crate::edges::ray_query::{self, Hit, Orient, Orientation, RayQuery};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-struct Join<O: Orient>(ray_query::Value<O>, ray_query::Value<O>);
+pub struct Join<A, B>(A, B);
 
-impl<O: Orient> RayQuery<O> for Join<O> {
+impl<O: Orient, A: RayQuery<O>, B: RayQuery<O>> RayQuery<O> for Join<A, B> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let a = self.0.cast(ray, tmax);
         match self.1.cast(ray, tmax) {
@@ -36,17 +36,23 @@ $end
 ";
 
 /// Whether its query's hits hold the orientation (its inputs then hold it too: it carries them).
-struct Node(bool);
+pub struct Node(bool);
 
-fn run<O: Orient>(io: &mut Io) {
+/// Its query, for scalar code built together (each query compiled in where the build gives it
+/// as its provider's own value) and its node's own `call` alike.
+#[inline]
+pub fn cast<A, B>(_: &Node, first: A, second: B) -> Join<A, B> {
+    Join(first, second)
+}
+
+fn run<O: Orient>(node: &Node, io: &mut Io) {
     let (first, second) = (ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1));
-    let q: ray_query::Value<O> = crate::indirect::shared(Join(first, second));
-    io.put(0, q);
+    ray_query::give::<O, _>(io, 0, cast(node, first, second));
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        if self.0 { run::<Orientation>(io) } else { run::<()>(io) }
+        if self.0 { run::<Orientation>(self, io) } else { run::<()>(self, io) }
     }
 }
 
@@ -65,7 +71,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: mr_core::Cases { decides: vec![], rank: None, keeps: vec![mr_core::Keeps { case: "join", mode: "first", apis: &[] }] },

@@ -7,7 +7,25 @@ impl Program {
     /// Runs the code native engine `e` built for function `f` of node `n` (it has fused reads):
     /// its bindings bound to node objects, slots' Rust values and outputs to write.
     pub(super) fn group_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
-        let binds = self.built[&(n, f, e)].1.clone();
+        // Built code binds the slots bound when it was built: an iterated input, rebound to the
+        // value fed after the first round, is bound to that value instead of its first one.
+        let fed: Vec<(usize, usize)> = self
+            .rounds
+            .iter()
+            .flat_map(|r| &r.fed)
+            .filter(|f| f.input.0 == n && self.plan.nodes[n].bound[f.input.1] == Some(f.slot))
+            .map(|f| (f.first, f.slot))
+            .collect();
+        let binds: Vec<Bind> = self.built[&(n, f, e)]
+            .1
+            .iter()
+            .map(|b| match *b {
+                Bind::Input(slot) => {
+                    Bind::Input(fed.iter().find(|f| f.0 == slot).map_or(slot, |f| f.1))
+                }
+                b => b,
+            })
+            .collect();
         for b in &binds {
             if let Bind::Input(slot) = *b
                 && !self.slots[slot].held.is_empty()

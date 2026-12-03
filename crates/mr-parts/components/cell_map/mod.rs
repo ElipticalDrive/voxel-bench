@@ -12,7 +12,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 #[derive(Clone, Default)]
-struct Cells(BTreeMap<[i32; 3], u16>);
+pub struct Cells(BTreeMap<[i32; 3], u16>);
 
 impl VoxelVolume for Cells {
     fn bounds(&self) -> ([i32; 3], [i32; 3]) {
@@ -32,7 +32,13 @@ impl VoxelVolume for Cells {
     }
 }
 
-struct Node(Arc<Cells>);
+pub struct Node(Arc<Cells>);
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn volume(node: &Node) -> Arc<Cells> {
+    node.0.clone()
+}
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -47,7 +53,7 @@ impl DynNode for Node {
                 }
             }
         } else {
-            io.put::<voxel_volume::Value>(0, crate::indirect::shared(self.0.clone()));
+            voxel_volume::give(io, 0, volume(self));
         }
     }
 }
@@ -77,7 +83,7 @@ pub fn component() -> Component {
             },
         ],
         new: |_| Box::new(Node(Arc::default())),
-        code: vec![],
+        code: vec![("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),

@@ -4,7 +4,7 @@
 //! would: the faces of columns and the ends of their spans are crossed in the order met, of
 //! those met at once the lower axis first, and each column and span holds `[lo, hi)` per axis.
 use crate::edges::{
-    heightfield,
+    heightfield::{self, Heightfield},
     ray_query::{self, Hit, Orient, RayQuery, Rules},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -12,9 +12,9 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Wr
 /// The plane's axes in a ray's coordinates.
 const AXES: [usize; 2] = [0, 2];
 
-struct March(heightfield::Value);
+pub struct March<H>(H);
 
-impl<O: Orient> RayQuery<O> for March {
+impl<H: Heightfield, O: Orient> RayQuery<O> for March<H> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (lo, hi) = self.0.bounds();
         if (0..2).any(|i| hi[i] <= lo[i]) {
@@ -262,12 +262,19 @@ $end
 ";
 
 /// Whether its query's hits hold the orientation.
-struct Node(bool);
+pub struct Node(bool);
+
+/// Its query, for scalar code built together (the heightfield compiled in where the build gives
+/// it as its provider's own value) and its node's own `call` alike.
+#[inline]
+pub fn cast<H: Heightfield>(_: &Node, heightfield: H) -> March<H> {
+    March(heightfield)
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let field: &heightfield::Value = io.input(0);
-        ray_query::put(io, 0, self.0, March(field.clone()));
+        ray_query::put(io, 0, self.0, cast(self, field.clone()));
     }
 }
 
@@ -286,7 +293,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         // It hits what a walk stepping face by face through the columns' cells does; in wgsl, of

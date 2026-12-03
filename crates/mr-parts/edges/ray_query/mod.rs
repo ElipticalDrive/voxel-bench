@@ -281,6 +281,61 @@ pub mod oriented {
     }
 }
 
+/// Hands `q`, a provider's own query of hits holding `O` (what its element function makes),
+/// over on output `port` as its dynamic form.
+#[inline]
+pub fn give<O: Orient, Q: RayQuery<O> + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
+    io.put::<Value<O>>(port, Arc::new(Indirect(q)));
+}
+
+/// Element functions of a caller per holding of the query it calls (`I`, its hits' part) and
+/// of the hits it writes (`O`), for scalar code built together, which names its types:
+/// `holdings!(NAME<GENERICS>(ARGS) -> R);` makes modules `oriented` (both hold the
+/// orientation), `narrowed` (the query's hits hold it, its own do not) and `plain` (neither),
+/// each with a `NAME` calling the component's generic `NAME` with `I` and `O` fixed (ARGS, R
+/// and the bounds of GENERICS name them; each generic may be unsized). [`holdings_code`] names
+/// the one its ports' holdings choose.
+macro_rules! holdings {
+    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?) => {
+        $crate::edges::ray_query::holdings!(@oriented, $crate::edges::ray_query::Orientation,
+            $crate::edges::ray_query::Orientation, $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?);
+        $crate::edges::ray_query::holdings!(@narrowed, $crate::edges::ray_query::Orientation, (),
+            $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?);
+        $crate::edges::ray_query::holdings!(@plain, (), (), $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?);
+    };
+    (@$m:ident, $i:ty, $o:ty, $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?) => {
+        pub mod $m {
+            #[allow(unused_imports)]
+            use super::*;
+            #[allow(dead_code)]
+            type I = $i;
+            #[allow(dead_code)]
+            type O = $o;
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn $f<$($g: $b + ?Sized),*>($($a: $t),*) $(-> $r)? {
+                super::$f($($a),*)
+            }
+        }
+    };
+}
+pub(crate) use holdings;
+
+/// The scalar code naming element function `f` of the modules [`holdings`] makes, the one the
+/// holdings of output `hits` and input `query` (if it calls one) choose.
+macro_rules! holdings_code {
+    ($f:literal, $hits:literal) => {
+        concat!("$holds ", $hits, ".orientation\n", module_path!(), "::oriented::{", $f, "}\n$else\n",
+            module_path!(), "::plain::{", $f, "}\n$end\n")
+    };
+    ($f:literal, $hits:literal, $query:literal) => {
+        concat!("$holds ", $hits, ".orientation\n", module_path!(), "::oriented::{", $f, "}\n$else\n$holds ",
+            $query, ".orientation\n", module_path!(), "::narrowed::{", $f, "}\n$else\n", module_path!(),
+            "::plain::{", $f, "}\n$end\n$end\n")
+    };
+}
+pub(crate) use holdings_code;
+
 /// The empty ray query: nothing to hit.
 struct Misses;
 

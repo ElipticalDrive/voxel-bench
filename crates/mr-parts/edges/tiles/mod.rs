@@ -32,9 +32,30 @@ const FIELDS: &[Field] = &[
 ];
 
 /// A port carrying tiles; stored, one `Tile` per item.
+/// A port carrying tiles; stored, one `Tile` per item. Scalar code built together reads it with
+/// [`at`] and [`len`] and writes it with [`collect`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Tile", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
+    let port = Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len, collect}"));
+    port.stored(Stored { words: 4, types: TYPES, shared: None, upload, download, measure: None, fields: FIELDS })
+}
+
+/// The tile at index `i`.
+#[inline]
+pub fn at(v: &Value, i: usize) -> &Tile {
+    &v[i]
+}
+
+/// Its number of tiles.
+#[inline]
+pub fn len(v: &Value) -> usize {
+    v.len()
+}
+
+/// Tiles emitted: `f` called once per index of `rows` of a grid `extent` wide.
+#[inline]
+pub fn collect(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> Tile) -> Value {
+    Arc::new((rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y])).map(&mut f).collect())
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

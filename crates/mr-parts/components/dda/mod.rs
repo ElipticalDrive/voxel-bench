@@ -287,20 +287,28 @@ $end
 /// The node; its field: whether its query's hits hold the orientation.
 pub struct Node<const SKIP: bool, const CURSOR: bool>(bool);
 
-/// Its query, for scalar code built together, one function per choice of its code (the build
-/// names the node's type): the walk over the volume given, which is compiled in where the
-/// build gives it as its provider's own value.
+/// Its query, for scalar code built together (the volume compiled in where the build gives it
+/// as its provider's own value) and its node's own `call` alike: the walk over the volume.
+#[inline]
+fn walk<V, const SKIP: bool, const CURSOR: bool>(
+    _: &Node<SKIP, CURSOR>,
+    volume: V,
+) -> Walk<V, SKIP, CURSOR> {
+    Walk(volume)
+}
+
+/// The same, one function per choice of its code (the build names the node's type).
 macro_rules! cast {
     ($module:ident, $skip:literal, $cursor:literal) => {
         pub mod $module {
             use super::*;
 
             #[inline]
-            pub fn cast<'a, V: VoxelVolume + ?Sized>(
-                _: &Node<$skip, $cursor>,
-                volume: &'a V,
-            ) -> Walk<&'a V, $skip, $cursor> {
-                Walk(volume)
+            pub fn cast<V: VoxelVolume>(
+                node: &Node<$skip, $cursor>,
+                volume: V,
+            ) -> Walk<V, $skip, $cursor> {
+                walk(node, volume)
             }
         }
     };
@@ -326,7 +334,7 @@ const SCALAR: &str = concat!(
 impl<const SKIP: bool, const CURSOR: bool> DynNode for Node<SKIP, CURSOR> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.0, Walk::<_, SKIP, CURSOR>(volume.clone()));
+        ray_query::put(io, 0, self.0, walk(self, volume.clone()));
     }
 }
 

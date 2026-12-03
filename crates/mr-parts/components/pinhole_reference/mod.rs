@@ -25,7 +25,7 @@ fn unit(a: V) -> V {
 }
 
 /// The camera: eye, the three axes of its view and tan(fov / 2).
-struct Pinhole {
+pub struct Pinhole {
     eye: V,
     forward: V,
     right: V,
@@ -46,7 +46,7 @@ impl Camera for Pinhole {
     }
 }
 
-struct Node {
+pub struct Node {
     camera: Arc<Pinhole>,
 }
 
@@ -59,12 +59,18 @@ impl Node {
     }
 }
 
+/// Its camera, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn camera(node: &Node) -> Arc<Pinhole> {
+    node.camera.clone()
+}
+
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             self.camera = Arc::new(Node::aimed(io.input::<View>(0)));
         } else {
-            io.put::<camera::Value>(0, crate::indirect::shared(self.camera.clone()));
+            camera::give(io, 0, camera(self));
         }
     }
 }
@@ -98,7 +104,7 @@ pub fn component() -> Component {
             },
         ],
         new,
-        code: vec![],
+        code: vec![("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),

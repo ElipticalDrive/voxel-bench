@@ -9,9 +9,9 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The two queries, and whether of equal t the second's hit is kept.
-struct Both<O: Orient>(ray_query::Value<O>, ray_query::Value<O>, bool);
+pub struct Both<A, B>(A, B, bool);
 
-impl<O: Orient> RayQuery<O> for Both<O> {
+impl<O: Orient, A: RayQuery<O>, B: RayQuery<O>> RayQuery<O> for Both<A, B> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let hits = [self.0.cast(ray, tmax), self.1.cast(ray, tmax)];
         let mut best: Option<Hit<O>> = None;
@@ -25,17 +25,23 @@ impl<O: Orient> RayQuery<O> for Both<O> {
 }
 
 /// Whether of equal t the second's hit is kept; whether its query's hits hold the orientation (its inputs then hold it too: it carries them).
-struct Node(bool, bool);
+pub struct Node(bool, bool);
 
-fn run<O: Orient>(io: &mut Io, second: bool) {
+/// Its query, for scalar code built together (each query compiled in where the build gives it
+/// as its provider's own value) and its node's own `call` alike.
+#[inline]
+pub fn query<A, B>(node: &Node, first: A, second: B) -> Both<A, B> {
+    Both(first, second, node.0)
+}
+
+fn run<O: Orient>(node: &Node, io: &mut Io) {
     let (a, b) = (ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1));
-    let q: ray_query::Value<O> = crate::indirect::shared(Both(a, b, second));
-    io.put(0, q);
+    ray_query::give::<O, _>(io, 0, query(node, a, b));
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        if self.1 { run::<Orientation>(io, self.0) } else { run::<()>(io, self.0) }
+        if self.1 { run::<Orientation>(self, io) } else { run::<()>(self, io) }
     }
 }
 
@@ -59,7 +65,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k| Box::new(Node(k.get("join") == 1.0, k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![],
+        code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: mr_core::Cases { decides: vec![mr_core::Case { knob: "join", any: None, made: &[triangles::CROWDED] }], rank: None, keeps: vec![] },

@@ -20,7 +20,7 @@ use crate::edges::{
 };
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Write};
 
-struct Node {
+pub struct Node {
     tmax: f32,
     project: bool,
     /// How far a ray may stray from its column's plane in exact mode.
@@ -98,7 +98,7 @@ fn cells_along(p: [f64; 2], g: [f64; 2], start: f64, end: f64, mut visit: impl F
 
 impl Node {
     /// One screen column: its pixels' hits, top to bottom.
-    fn column<O: Orient>(&self, cam: &dyn Camera, field: &dyn Heightfield, c: u32, screen: [u32; 2], out: &mut [Hit<O>]) {
+    fn column<O: Orient, C: Camera + ?Sized, H: Heightfield + ?Sized>(&self, cam: &C, field: &H, c: u32, screen: [u32; 2], out: &mut [Hit<O>]) {
         let mut rays = camera::column(cam, c, screen);
         let Some((g, o0)) = camera::column_plane(&rays) else { return };
         let n = [-g[1], g[0]];
@@ -127,7 +127,7 @@ impl Node {
 
     /// Walks the cells along the line from `p` along `g`, front to back, meeting the rays of
     /// `pixels` (all going that way) with the columns there.
-    fn walk<O: Orient>(&self, rays: &[Ray], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &dyn Heightfield, out: &mut [Hit<O>]) {
+    fn walk<O: Orient, H: Heightfield + ?Sized>(&self, rays: &[Ray], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &H, out: &mut [Hit<O>]) {
         if pending.is_empty() {
             return;
         }
@@ -401,20 +401,39 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
 }
 ";
 
+/// Screen column `px[0]` marched: each of its pixels' hits (`Hit::MISS` where none) scattered
+/// there, for scalar code built together (camera and heightfield compiled in where the build
+/// gives them as their providers' own values) and its node's own `call` alike.
+#[inline]
+pub fn hits<O: Orient, C: Camera + ?Sized, H: Heightfield + ?Sized>(
+    node: &Node,
+    px: [u32; 2],
+    _: [u32; 2],
+    cam: &C,
+    field: &H,
+    size: &View,
+    hits: &mut Vec<(u32, f32, Hit<O>)>,
+) {
+    let (c, screen) = (px[0], [size.w, size.h]);
+    let mut col = vec![Hit::<O>::MISS; screen[1] as usize];
+    node.column(cam, field, c, screen, &mut col);
+    hits.extend(col.into_iter().enumerate().map(|(y, hit)| (y as u32 * screen[0] + c, 0.0, hit)));
+}
+ray_query::holdings!(hits<C: Camera, H: Heightfield>(node: &Node, px: [u32; 2], extent: [u32; 2],
+    cam: &C, field: &H, size: &View, hits: &mut Vec<(u32, f32, Hit<O>)>));
+
 impl Node {
     fn run<O: Orient>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let field: &heightfield::Value = io.input(1);
         let size: &View = io.input(2);
-        let screen = [size.w, size.h];
-        let (w, h) = (screen[0] as usize, screen[1] as usize);
+        let (w, h) = (size.w as usize, size.h as usize);
         let mut values = vec![Hit::<O>::MISS; w * h];
-        let mut col = vec![Hit::<O>::MISS; h];
-        for c in 0..screen[0] {
-            col.fill(Hit::MISS);
-            self.column(&**cam, &**field, c, screen, &mut col);
-            for (y, hit) in col.iter().enumerate() {
-                values[y * w + c as usize] = *hit;
+        let mut landed = vec![];
+        for c in 0..size.w {
+            hits(self, [c, 0], [size.w, 1], &**cam, &**field, size, &mut landed);
+            for (k, _, hit) in landed.drain(..) {
+                values[k as usize] = hit;
             }
         }
         io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
@@ -467,7 +486,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),

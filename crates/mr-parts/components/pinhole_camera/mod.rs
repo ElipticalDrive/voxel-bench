@@ -13,11 +13,10 @@ pub struct Node {
     version: u64,
 }
 
-/// Its camera, for scalar code built together: the pinhole itself, its calls compiled into its
-/// callers'.
+/// Its camera, for scalar code built together and its node's own `call` alike.
 #[inline]
-pub fn camera(node: &Node) -> &Pinhole {
-    &node.camera
+pub fn camera(node: &Node) -> Arc<Pinhole> {
+    node.camera.clone()
 }
 
 impl DynNode for Node {
@@ -30,7 +29,7 @@ impl DynNode for Node {
                 self.version += 1;
             }
         } else {
-            io.put::<camera::Value>(0, crate::indirect::shared(self.camera.clone()));
+            camera::give(io, 0, camera(self));
         }
     }
     fn words_version(&self) -> u64 {

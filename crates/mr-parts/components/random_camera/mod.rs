@@ -18,7 +18,7 @@ fn hash(mut x: u32) -> u32 {
     x ^ x >> 16
 }
 
-struct Node {
+pub struct Node {
     seed: u32,
     distance: f32,
     level: bool,
@@ -60,13 +60,19 @@ impl Node {
     }
 }
 
+/// Its camera, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn camera(node: &Node) -> Arc<Pinhole> {
+    node.camera.clone()
+}
+
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             self.camera = Arc::new(self.pose());
             self.frame += 1;
         } else {
-            io.put::<camera::Value>(0, crate::indirect::shared(self.camera.clone()));
+            camera::give(io, 0, camera(self));
         }
     }
     fn words_version(&self) -> u64 {
@@ -122,7 +128,7 @@ pub fn component() -> Component {
             n.camera = Arc::new(n.pose());
             Box::new(n)
         },
-        code: vec![("wgsl", PINHOLE_WGSL)],
+        code: vec![("wgsl", PINHOLE_WGSL), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "generator")],
         known: mr_core::known::none,
         cases: Default::default(),

@@ -75,10 +75,23 @@ const FACE_FIELDS: &[Field] = &[
     Field { name: "material", word: 6, number: Number::U32 },
 ];
 
-/// A port carrying faces; stored, one `Face` per item.
+/// A port carrying faces; stored, one `Face` per item. Scalar code built together reads it with
+/// [`at`] and [`len`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, measure: None, fields: FACE_FIELDS })
+    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { words: 7, types: TYPES, shared: None, upload, download, measure: None, fields: FACE_FIELDS })
+}
+
+/// The face at index `i`.
+#[inline]
+pub fn at(v: &Value, i: usize) -> &Face {
+    &v[i]
+}
+
+/// Its number of faces.
+#[inline]
+pub fn len(v: &Value) -> usize {
+    v.len()
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

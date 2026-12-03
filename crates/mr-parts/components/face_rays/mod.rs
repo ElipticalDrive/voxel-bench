@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    camera,
+    camera::{self, Camera},
     faces::{self, Face},
     field::{self, Field},
     ray_query::{self, Hit, Orient},
@@ -18,7 +18,7 @@ use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read,
 
 /// How a tie is decided: 0 by the shared order, 1 the first given, 2 the last given, else free:
 /// the answer of the rank. The tie knob, the rank, and whether its hits hold the orientation.
-struct Node(u8, usize, bool);
+pub struct Node(u8, usize, bool);
 
 /// The modes of the knob `tie`.
 const TIE: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "ordered" }, mr_core::Mode { value: 1.0, name: "first" }, mr_core::Mode { value: 2.0, name: "last" }];
@@ -29,37 +29,51 @@ impl DynNode for Node {
     }
 }
 
+/// The nearest face along pixel `px`'s ray, for scalar code built together (the camera
+/// compiled in where the build gives it as its provider's own value) and its node's own `call`
+/// alike.
+#[inline]
+pub fn hits<O: Orient, C: Camera + ?Sized>(
+    node: &Node,
+    px: [u32; 2],
+    screen: [u32; 2],
+    cam: &C,
+    set: &faces::Value,
+) -> Hit<O> {
+    let ray = cam.ray(px, screen);
+    let mut best: Option<(f32, &Face)> = None;
+    // The nearest so far, where a tie is free.
+    let mut tied: Vec<Hit<O>> = vec![];
+    let hit = |t: f32, f: &Face| Hit::new(t, f.cell, f.material, || f.normal.map(f32::from));
+    for f in set.iter() {
+        let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= 1000.0) else { continue };
+        if node.0 > 2 {
+            ray_query::tied(&mut tied, hit(t, f));
+            continue;
+        }
+        let wins = |bf: &Face| match node.0 {
+            0 => faces::tie_key(f) < faces::tie_key(bf),
+            1 => false,
+            _ => true,
+        };
+        if best.is_none_or(|(bt, bf)| t < bt || (t == bt && wins(bf))) {
+            best = Some((t, f));
+        }
+    }
+    if node.0 > 2 {
+        return ray_query::ranked(&tied, node.1).unwrap_or(Hit::MISS);
+    }
+    best.map_or(Hit::MISS, |(t, f)| hit(t, f))
+}
+ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
+    set: &faces::Value) -> Hit<O>);
+
 impl Node {
     fn run<O: Orient>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let set: &faces::Value = io.input(1);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| {
-            let ray = cam.ray(px, screen);
-            let mut best: Option<(f32, &Face)> = None;
-            // The nearest so far, where a tie is free.
-            let mut tied: Vec<Hit<O>> = vec![];
-            let hit = |t: f32, f: &Face| Hit::new(t, f.cell, f.material, || f.normal.map(f32::from));
-            for f in set.iter() {
-                let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= 1000.0) else { continue };
-                if self.0 > 2 {
-                    ray_query::tied(&mut tied, hit(t, f));
-                    continue;
-                }
-                let wins = |bf: &Face| match self.0 {
-                    0 => faces::tie_key(f) < faces::tie_key(bf),
-                    1 => false,
-                    _ => true,
-                };
-                if best.is_none_or(|(bt, bf)| t < bt || (t == bt && wins(bf))) {
-                    best = Some((t, f));
-                }
-            }
-            if self.0 > 2 {
-                return ray_query::ranked(&tied, self.1).unwrap_or(Hit::MISS);
-            }
-            best.map_or(Hit::MISS, |(t, f)| hit(t, f))
-        });
+        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam, set));
         io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
     }
 }
@@ -82,7 +96,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![],
+        code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: mr_core::Cases {

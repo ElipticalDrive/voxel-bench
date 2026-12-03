@@ -12,7 +12,7 @@ use crate::edges::{
 };
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
-struct Node {
+pub struct Node {
     tmax: f32,
     /// Whether its hits hold the orientation.
     oriented: bool,
@@ -20,7 +20,7 @@ struct Node {
 
 /// Where the ray through `px` meets `face` from its front, if within `tmax`.
 #[inline]
-fn meet<O: Orient>(cam: &dyn Camera, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Option<Hit<O>> {
+fn meet<O: Orient, C: Camera + ?Sized>(cam: &C, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Option<Hit<O>> {
     let a = face.axis();
     let n = face.normal[a] as f32;
     let ray = cam.ray(px, screen);
@@ -98,6 +98,31 @@ $end
 }
 ";
 
+/// Face `face` drawn into the `screen`: each pixel it is met through from its front, with the
+/// distance and the hit, for scalar code built together (the camera compiled in where the build
+/// gives it as its provider's own value) and its node's own `call` alike.
+#[inline]
+pub fn hits<O: Orient, C: Camera + ?Sized>(
+    node: &Node,
+    _: u32,
+    _: u32,
+    screen: [u32; 2],
+    cam: &C,
+    face: &Face,
+    hits: &mut Vec<(u32, f32, Hit<O>)>,
+) {
+    let [x0, y0, x1, y1] = cam.bounds(&corners(face), screen);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if let Some(hit) = meet(cam, face, [x, y], screen, node.tmax) {
+                hits.push((y * screen[0] + x, hit.t, hit));
+            }
+        }
+    }
+}
+ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u32; 2], cam: &C,
+    face: &Face, hits: &mut Vec<(u32, f32, Hit<O>)>));
+
 impl Node {
     fn run<O: Orient>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
@@ -106,17 +131,14 @@ impl Node {
         let size = screen[0] as usize * screen[1] as usize;
         let mut near = vec![f32::INFINITY; size];
         let mut values = vec![Hit::<O>::MISS; size];
-        for face in faces.iter() {
-            let [x0, y0, x1, y1] = cam.bounds(&corners(face), screen);
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let i = y as usize * screen[0] as usize + x as usize;
-                    if let Some(hit) = meet(&**cam, face, [x, y], screen, self.tmax)
-                        && hit.t < near[i]
-                    {
-                        near[i] = hit.t;
-                        values[i] = hit;
-                    }
+        let mut landed = vec![];
+        let count = faces.len() as u32;
+        for (i, face) in faces.iter().enumerate() {
+            hits(self, i as u32, count, screen, &**cam, face, &mut landed);
+            // The nearest wins, of equally near ones the first.
+            for (k, t, hit) in landed.drain(..) {
+                if t < near[k as usize] {
+                    (near[k as usize], values[k as usize]) = (t, hit);
                 }
             }
         }
@@ -148,7 +170,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),

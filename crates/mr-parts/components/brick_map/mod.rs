@@ -12,7 +12,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Cursor, CursorValue, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 #[derive(Clone, Default)]
-struct Bricks {
+pub struct Bricks {
     /// Every non-empty cell (what the levels are made from).
     cells: HashMap<[i32; 3], u16>,
     /// The bounds of the cells: lowest cell and cells a side (none: zero).
@@ -200,7 +200,13 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 ";
 
 /// The levels and a count of the updates that changed them.
-struct Node(Arc<Bricks>, u64);
+pub struct Node(Arc<Bricks>, u64);
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn volume(node: &Node) -> Arc<Bricks> {
+    node.0.clone()
+}
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -220,7 +226,7 @@ impl DynNode for Node {
                     self.1 += 1;
                 }
             }
-            _ => io.put::<voxel_volume::Value>(0, crate::indirect::shared(self.0.clone())),
+            _ => voxel_volume::give(io, 0, volume(self)),
         }
     }
     fn words_version(&self) -> u64 {
@@ -258,7 +264,7 @@ pub fn component() -> Component {
             },
         ],
         new: |_| Box::new(Node(Arc::default(), 0)),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),

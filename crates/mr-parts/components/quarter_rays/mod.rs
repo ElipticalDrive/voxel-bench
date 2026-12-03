@@ -9,16 +9,17 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
-    camera, camera_data,
+    camera::{self, Camera},
+    camera_data,
     field::{self, Field},
-    ray_query::{self, Hit, Orient, Orientation},
+    ray_query::{self, Hit, Orient, Orientation, RayQuery},
     tiles::{self, Tile},
     voxel_volume,
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// Whether its hits hold the orientation.
-struct Node(bool);
+pub struct Node(bool);
 
 /// `t`'s quarters, none empty: split at the middle, rounded up, in x and in y.
 fn quarters(t: Tile) -> Vec<Tile> {
@@ -34,29 +35,57 @@ fn quarters(t: Tile) -> Vec<Tile> {
     out
 }
 
+/// Tile `tile` cut to the `screen`: a pixel cast (its hit scattered there), a larger tile
+/// quartered into `children`; for scalar code built together (camera and query compiled in
+/// where the build gives them as their providers' own values) and its node's own `call` alike.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn quarter<I: Orient, O: Orient, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+    _: &Node,
+    _: u32,
+    _: u32,
+    screen: [u32; 2],
+    cam: &C,
+    query: &Q,
+    tile: &Tile,
+    children: &mut Vec<Tile>,
+    hits: &mut Vec<(u32, f32, Hit<O>)>,
+) {
+    let t = Tile { x0: tile.x0, y0: tile.y0, x1: tile.x1.min(screen[0]), y1: tile.y1.min(screen[1]) };
+    if t.x0 >= t.x1 || t.y0 >= t.y1 {
+        return;
+    }
+    if t.size() == [1, 1] {
+        let hit = query.cast(&cam.ray([t.x0, t.y0], screen), 1000.0).map_or(Hit::MISS, Hit::to);
+        hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
+    } else {
+        children.extend(quarters(t));
+    }
+}
+ray_query::holdings!(quarter<C: Camera, Q: RayQuery<I>>(node: &Node, i: u32, count: u32,
+    screen: [u32; 2], cam: &C, query: &Q, tile: &Tile, children: &mut Vec<Tile>,
+    hits: &mut Vec<(u32, f32, Hit<O>)>));
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        if self.0 { run::<Orientation>(io) } else { run::<()>(io) }
+        if self.0 { run::<Orientation>(self, io) } else { run::<()>(self, io) }
     }
 }
 
-fn run<O: Orient>(io: &mut Io) {
+fn run<O: Orient>(node: &Node, io: &mut Io) {
     let cam: &camera::Value = io.input(0);
     let query = ray_query::input::<O>(io, 2);
     let tiles: &tiles::Value = io.input(3);
     let screen = io.extent;
     let mut values = vec![Hit::<O>::MISS; screen[0] as usize * screen[1] as usize];
-    let mut children = vec![];
-    for t in tiles.iter() {
-        let t = Tile { x0: t.x0, y0: t.y0, x1: t.x1.min(screen[0]), y1: t.y1.min(screen[1]) };
-        if t.x0 >= t.x1 || t.y0 >= t.y1 {
-            continue;
-        }
-        if t.size() == [1, 1] {
-            values[(t.y0 * screen[0] + t.x0) as usize] = query.cast(&cam.ray([t.x0, t.y0], screen), 1000.0).unwrap_or(Hit::MISS);
-        } else {
-            children.extend(quarters(t));
-        }
+    let (mut children, mut landed) = (vec![], vec![]);
+    let count = tiles.len() as u32;
+    for (i, t) in tiles.iter().enumerate() {
+        let (i, cam, out) = (i as u32, &**cam, &mut children);
+        quarter::<O, O, _, _>(node, i, count, screen, cam, &*query, t, out, &mut landed);
+    }
+    for (k, _, hit) in landed {
+        values[k as usize] = hit;
     }
     io.put::<tiles::Value>(0, Arc::new(children));
     io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
@@ -84,7 +113,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k| Box::new(Node(k.output_holds(1, ray_query::ORIENTATION))),
-        code: vec![],
+        code: vec![("scalar", ray_query::holdings_code!("quarter", "hits", "query"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),

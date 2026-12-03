@@ -38,9 +38,10 @@ impl<T> Field<T> {
 pub type Value<T> = Arc<Field<T>>;
 
 /// A port carrying fields of `T`; stored, an array of `T`'s element, row by row. Scalar code
-/// built together reads it with [`at`] and writes it with [`collect`].
+/// built together reads it with [`at`] and [`len`] and writes it with [`collect`] and
+/// [`scattered`].
 pub fn port<T: Element>(name: &'static str) -> Port {
-    Port::of::<Value<T>>(name).code("scalar", concat!(module_path!(), "::{at, collect}")).stored(Stored {
+    Port::of::<Value<T>>(name).code("scalar", concat!(module_path!(), "::{at, len, collect, scattered}")).stored(Stored {
         words: T::WORDS,
         types: T::TYPES,
         shared: T::SHARED,
@@ -75,6 +76,21 @@ pub fn parted<F: Family>(name: &'static str) -> Port {
 #[inline]
 pub fn at<T>(v: &Value<T>, i: usize) -> &T {
     &v.values[i]
+}
+
+/// Its number of values.
+#[inline]
+pub fn len<T>(v: &Value<T>) -> usize {
+    v.values.len()
+}
+
+/// A scatter's field over a grid of `extent`: at each index what `f` says landed there, else
+/// the element of zero words (what a device's cleared grid reads as).
+#[inline]
+pub fn scattered<T: Element>(extent: [u32; 2], mut f: impl FnMut(u32) -> Option<T>) -> Value<T> {
+    let zero = vec![0; T::WORDS];
+    let n = extent[0] * extent[1];
+    Arc::new(Field { values: (0..n).map(|k| f(k).unwrap_or_else(|| T::read(&zero))).collect() })
 }
 
 /// What a function over a grid of `extent` writes over `rows`, its value at each index given

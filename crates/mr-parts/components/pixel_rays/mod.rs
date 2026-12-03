@@ -6,26 +6,43 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    camera,
+    camera::{self, Camera},
     field::{self, Field},
-    ray_query::{self, Hit, Orient, Orientation},
+    ray_query::{self, Hit, Orient, Orientation, RayQuery},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// Whether its hits hold the orientation.
-struct Node(bool);
+pub struct Node(bool);
+
+/// The query's answer along pixel `px`'s ray, for scalar code built together (camera and query
+/// compiled in where the build gives them as their providers' own values) and its node's own
+/// `call` alike.
+#[inline]
+pub fn hits<I: Orient, O: Orient, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+    _: &Node,
+    px: [u32; 2],
+    extent: [u32; 2],
+    cam: &C,
+    query: &Q,
+) -> Hit<O> {
+    query.cast(&cam.ray(px, extent), 1000.0).map_or(Hit::MISS, Hit::to)
+}
+ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(
+    node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C, query: &Q) -> Hit<O>);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        if self.0 { run::<Orientation>(io) } else { run::<()>(io) }
+        if self.0 { run::<Orientation>(self, io) } else { run::<()>(self, io) }
     }
 }
 
-fn run<O: Orient>(io: &mut Io) {
+fn run<O: Orient>(node: &Node, io: &mut Io) {
     let cam: &camera::Value = io.input(0);
     let query = ray_query::input::<O>(io, 1);
     let screen = io.extent;
-    let out = Field::from_fn(io.extent, io.rows, |px| query.cast(&cam.ray(px, screen), 1000.0).unwrap_or(Hit::MISS));
+    let hit = |px| hits::<O, O, _, _>(node, px, screen, &**cam, &*query);
+    let out = Field::from_fn(io.extent, io.rows, hit);
     io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
 }
 
@@ -44,7 +61,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k| Box::new(Node(k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![],
+        code: vec![("scalar", ray_query::holdings_code!("hits", "hits", "query"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: Default::default(),

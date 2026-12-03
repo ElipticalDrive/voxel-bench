@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    ray_query::{self, Hit, Orient, Orientation},
+    ray_query::{self, Hit, Orient, Orientation, RayQuery},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
@@ -106,13 +106,29 @@ $end
 }
 ";
 
-struct Node {
+pub struct Node {
     seed: u32,
     range: u32,
     aim: bool,
     /// Whether its hits hold the orientation.
     oriented: bool,
 }
+
+/// The query's answer along the ray of pixel `px`, for scalar code built together (the query
+/// compiled in where the build gives it as its provider's own value) and its node's own `call`
+/// alike.
+#[inline]
+pub fn hits<I: Orient, O: Orient, Q: RayQuery<I> + ?Sized>(
+    node: &Node,
+    px: [u32; 2],
+    extent: [u32; 2],
+    query: &Q,
+) -> Hit<O> {
+    let (ray, tmax) = ray(px[1] * extent[0] + px[0], node.seed, node.range, node.aim);
+    query.cast(&ray, tmax).map_or(Hit::MISS, Hit::to)
+}
+ray_query::holdings!(hits<Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2], query: &Q)
+    -> Hit<O>);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -123,11 +139,8 @@ impl DynNode for Node {
 impl Node {
     fn run<O: Orient>(&self, io: &mut Io) {
         let q = ray_query::input::<O>(io, 0);
-        let w = io.extent[0];
-        let out = Field::from_fn(io.extent, io.rows, |px| {
-            let (ray, tmax) = ray(px[1] * w + px[0], self.seed, self.range, self.aim);
-            q.cast(&ray, tmax).unwrap_or(Hit::MISS)
-        });
+        let extent = io.extent;
+        let out = Field::from_fn(io.extent, io.rows, |px| hits::<O, O, _>(self, px, extent, &*q));
         io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
     }
 }
@@ -148,7 +161,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0, oriented: k.output_holds(0, ray_query::ORIENTATION) }),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits", "query"))],
         meta: &[("is", "probe")],
         known: mr_core::known::none,
         cases: Default::default(),

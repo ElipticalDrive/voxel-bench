@@ -206,11 +206,10 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 /// The grid and a count of the updates that changed it.
 pub struct Node(Arc<Grid>, u64);
 
-/// Its volume, for scalar code built together: the grid itself, its calls compiled into its
-/// callers'.
+/// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
-pub fn volume(node: &Node) -> &Grid {
-    &node.0
+pub fn volume(node: &Node) -> Arc<Grid> {
+    node.0.clone()
 }
 
 impl DynNode for Node {
@@ -234,7 +233,7 @@ impl DynNode for Node {
                     }
                 }
             }
-            _ => io.put::<voxel_volume::Value>(0, crate::indirect::shared(self.0.clone())),
+            _ => voxel_volume::give(io, 0, volume(self)),
         }
     }
     fn words_version(&self) -> u64 {

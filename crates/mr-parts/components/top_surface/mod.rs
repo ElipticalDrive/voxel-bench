@@ -16,7 +16,7 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, M
 
 /// The columns over a dense (x, z) box.
 #[derive(Clone, Default)]
-struct Surface {
+pub struct Surface {
     min: [i32; 2],
     size: [i32; 2],
     columns: Vec<Option<Column>>,
@@ -102,7 +102,7 @@ impl Counts {
 }
 
 #[derive(Default)]
-struct Node {
+pub struct Node {
     patch: bool,
     /// Non-empty cells per (x, z), by height.
     cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
@@ -182,6 +182,18 @@ impl Node {
     }
 }
 
+/// Its heightfield, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn heightfield(node: &Node) -> Arc<Surface> {
+    node.surface.clone()
+}
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn filled(node: &Node) -> Arc<Surface> {
+    node.surface.clone()
+}
+
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         match f {
@@ -212,8 +224,8 @@ impl DynNode for Node {
                     self.version += 1;
                 }
             }
-            1 => io.put::<heightfield::Value>(0, crate::indirect::shared(self.surface.clone())),
-            _ => io.put::<voxel_volume::Value>(1, crate::indirect::shared(self.surface.clone())),
+            1 => heightfield::give(io, 0, heightfield(self)),
+            _ => voxel_volume::give(io, 1, filled(self)),
         }
     }
     fn words_version(&self) -> u64 {
@@ -263,7 +275,7 @@ pub fn component() -> Component {
             open("filled", 1, vec!["scalar", "wgsl"]),
         ],
         new: |k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() }),
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),

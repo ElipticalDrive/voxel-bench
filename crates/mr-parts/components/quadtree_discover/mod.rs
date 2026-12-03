@@ -5,26 +5,24 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    camera,
+    camera::{self, Camera},
     field::{self, Field},
-    ray_query::{self, Hit, Orient, Orientation},
+    ray_query::{self, Hit, Orient, Orientation, RayQuery},
     tiles::{self, Tile},
-    voxel_volume,
+    voxel_volume::{self, VoxelVolume},
 };
 use crate::edges::camera_data;
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
-struct Node {
+pub struct Node {
     tmax: f32,
     /// Whether its hits hold the orientation.
     oriented: bool,
 }
 
 /// The box's eight corners.
-fn corners((lo, hi): ([i32; 3], [i32; 3])) -> Vec<[f32; 3]> {
-    (0..8)
-        .map(|k| [0, 1, 2].map(|a| if k >> a & 1 == 0 { lo[a] } else { hi[a] } as f32))
-        .collect()
+fn corners((lo, hi): ([i32; 3], [i32; 3])) -> [[f32; 3]; 8] {
+    std::array::from_fn(|k| [0, 1, 2].map(|a| if k >> a & 1 == 0 { lo[a] } else { hi[a] } as f32))
 }
 
 /// The tile cut to `r` (`[x0, y0, x1, y1)`), if anything is left.
@@ -72,6 +70,44 @@ $end
 }
 ";
 
+/// Tile `tile` clipped to what the camera sees of the volume's bounds: a pixel cast (its hit
+/// scattered there), a larger tile quartered into `children`; for scalar code built together
+/// (camera, volume and query compiled in where the build gives them as their providers' own
+/// values) and its node's own `call` alike.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn discover<I, O, C, V, Q>(
+    node: &Node,
+    _: u32,
+    _: u32,
+    screen: [u32; 2],
+    cam: &C,
+    volume: &V,
+    query: &Q,
+    tile: &Tile,
+    children: &mut Vec<Tile>,
+    hits: &mut Vec<(u32, f32, Hit<O>)>,
+) where
+    I: Orient,
+    O: Orient,
+    C: Camera + ?Sized,
+    V: VoxelVolume + ?Sized,
+    Q: RayQuery<I> + ?Sized,
+{
+    let (lo, hi) = volume.bounds();
+    let seen = if (0..3).any(|a| hi[a] <= lo[a]) { [0; 4] } else { cam.bounds(&corners((lo, hi)), screen) };
+    let Some(t) = clip(tile, seen) else { return };
+    if t.size() == [1, 1] {
+        let hit = query.cast(&cam.ray([t.x0, t.y0], screen), node.tmax).map_or(Hit::MISS, Hit::to);
+        hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
+    } else {
+        children.extend(quarters(&t));
+    }
+}
+ray_query::holdings!(discover<C: Camera, V: VoxelVolume, Q: RayQuery<I>>(node: &Node, i: u32,
+    count: u32, screen: [u32; 2], cam: &C, volume: &V, query: &Q, tile: &Tile,
+    children: &mut Vec<Tile>, hits: &mut Vec<(u32, f32, Hit<O>)>));
+
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         if self.oriented { self.run::<Orientation>(io) } else { self.run::<()>(io) }
@@ -85,17 +121,16 @@ impl Node {
         let query = ray_query::input::<O>(io, 2);
         let tiles: &tiles::Value = io.input(3);
         let screen = io.extent;
-        let (lo, hi) = volume.bounds();
-        let seen = if (0..3).any(|a| hi[a] <= lo[a]) { [0; 4] } else { cam.bounds(&corners((lo, hi)), screen) };
         let mut values = vec![Hit::<O>::MISS; screen[0] as usize * screen[1] as usize];
-        let mut children = vec![];
-        for t in tiles.iter().filter_map(|t| clip(t, seen)) {
-            if t.size() == [1, 1] {
-                let hit = query.cast(&cam.ray([t.x0, t.y0], screen), self.tmax).unwrap_or(Hit::MISS);
-                values[t.y0 as usize * screen[0] as usize + t.x0 as usize] = hit;
-            } else {
-                children.extend(quarters(&t));
-            }
+        let (mut children, mut landed) = (vec![], vec![]);
+        let count = tiles.len() as u32;
+        for (i, t) in tiles.iter().enumerate() {
+            let (cam, volume) = (&**cam, &**volume);
+            let (i, out) = (i as u32, &mut children);
+            discover::<O, O, _, _, _>(self, i, count, screen, cam, volume, &*query, t, out, &mut landed);
+        }
+        for (k, _, hit) in landed {
+            values[k as usize] = hit;
         }
         io.put::<tiles::Value>(0, Arc::new(children));
         io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
@@ -125,7 +160,10 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
         }],
         new: |k| Box::new(Node { tmax: k.get("tmax") as f32, oriented: k.output_holds(1, ray_query::ORIENTATION) }),
-        code: vec![("wgsl", WGSL)],
+        code: vec![
+            ("wgsl", WGSL),
+            ("scalar", ray_query::holdings_code!("discover", "hits", "query")),
+        ],
         meta: &[("is", "technique")],
         known: mr_core::known::none,
         cases: Default::default(),

@@ -1,10 +1,11 @@
-//! Open functions compiled into native callers: a native caller of another node's open
-//! functions (primary rays calling a camera and a walk, the walk calling a voxel volume) built
-//! with them in place calls none of them through its value's dynamic form, where the dynamic
-//! form of the same graph makes such calls per pixel and per step, and both give one image.
+//! Open functions compiled into native callers: in every graph of the library whose dynamic
+//! form calls open functions through their values (per pixel, per step, per item), the built
+//! form calls none so, every caller built with its providers in place, whatever its domain,
+//! and both give the same images. And every native component offering or calling open
+//! functions states the element function a build needs.
 use std::fs;
 
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Access, Builds, Domain, Graph, Options, Program, Read};
 use mr_parts::{Fed, image::Image, indirect};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
@@ -14,9 +15,9 @@ fn graph(name: &str) -> Graph {
     Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
 }
 
-/// The image of the third frame of `g` (the world arrives on the first; the third runs after
+/// The images of the third frame of `g` (the world arrives on the first; the third runs after
 /// any frame that checks a build), and the calls made through dynamic forms in it.
-fn counted(g: &Graph, options: Options) -> (Image, u64) {
+fn counted(g: &Graph, options: Options) -> (Vec<(String, Image)>, u64) {
     let mut p = Program::compile_with(g, &mr_parts::library(), options)
         .map(Fed::new)
         .unwrap_or_else(|e| panic!("{e:?}"));
@@ -27,23 +28,65 @@ fn counted(g: &Graph, options: Options) -> (Image, u64) {
     let out = p.frame().unwrap();
     let calls = indirect::calls();
     indirect::counting(false);
-    let images = mr_parts::images(&out, Some(SCREEN));
-    (images.into_iter().find(|(n, _)| n == "image").unwrap().1, calls)
+    (mr_parts::images(&out, Some(SCREEN)), calls)
 }
 
 #[test]
 fn native_callers_make_no_indirect_call_of_open_functions_compiled_in() {
     let _keep = mr_core::Keep::new();
-    let pixels = (SCREEN[0] * SCREEN[1]) as u64;
-    for name in ["spine.graph", "spine-reference.graph"] {
+    let files = fs::read_dir(GRAPHS).unwrap();
+    let mut names: Vec<String> = files.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    let mut seen = 0;
+    for name in names.iter().filter(|n| n.ends_with(".graph")) {
         let g = graph(name);
         let (dynamic, through) = counted(&g, Options { fuse: false, ..Options::default() });
+        if through == 0 {
+            // No open function called natively (on a device, or none at all).
+            continue;
+        }
+        seen += 1;
         let built = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
         let (compiled, left) = counted(&g, built);
-        eprintln!("{name}: {through} calls through dynamic forms unfused, {left} built ({pixels} px)");
-        // Each pixel calls the camera and the walk through their values at least.
-        assert!(through >= 2 * pixels, "{name}: the count sees the dynamic form ({through})");
+        eprintln!("{name}: {through} calls through dynamic forms unfused, {left} built");
         assert_eq!(left, 0, "{name}: calls through dynamic forms in the built form");
         assert!(dynamic == compiled, "{name}: the built form gives the dynamic form's image");
     }
+    assert!(seen > 0, "some graph calls open functions natively");
+}
+
+/// The names each choice of `code` (lines `MODULE::{a, b}` between `$` lines) names, per line.
+fn named(code: &str) -> Vec<Vec<&str>> {
+    let lines = code.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('$'));
+    lines
+        .map(|l| {
+            let names = l.split_once("::{").and_then(|(_, n)| n.strip_suffix('}')).unwrap_or("");
+            names.split(',').map(str::trim).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn every_native_component_with_open_functions_states_its_element_functions() {
+    let lib = mr_parts::library();
+    let mut lacking = vec![];
+    let mut checked = 0;
+    for (name, make) in &lib.components {
+        let c = make();
+        for f in &c.functions {
+            let calls = f.reads.iter().any(|r| matches!(r, Read::Input { how: Access::Calls, .. }));
+            if !(f.domain == Domain::Open || calls) || !f.apis.contains(&"scalar") {
+                continue;
+            }
+            checked += 1;
+            let choices = c.code.iter().find(|(a, _)| *a == "scalar").map(|(_, code)| named(code));
+            let names = |ch: Vec<Vec<&str>>| !ch.is_empty() && ch.iter().all(|n| n.contains(&f.name));
+            let states = choices.is_some_and(names);
+            if !states {
+                lacking.push(format!("{name}.{}", f.name));
+            }
+        }
+    }
+    assert!(checked > 0, "no native component offers or calls open functions");
+    assert!(lacking.is_empty(), "offering or calling open functions, no scalar element function: {lacking:?}");
 }

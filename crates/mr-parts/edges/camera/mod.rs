@@ -56,6 +56,13 @@ impl<T: Camera> Camera for Indirect<T> {
     }
 }
 
+/// Hands `value`, a provider's own camera (what its element function makes), over on output
+/// `port` as its dynamic form.
+#[inline]
+pub fn give<T: Camera + Send + Sync + 'static>(io: &mut mr_core::Io, port: usize, value: T) {
+    io.put::<Value>(port, crate::indirect::shared(value));
+}
+
 /// The camera carried, as its dynamic form (scalar code calling it at run time).
 #[inline]
 pub fn open(v: &Value) -> &(dyn Camera + Send + Sync) {
@@ -107,7 +114,7 @@ pub fn off_plane(rays: &[Ray], in_plane: f32) -> Option<usize> {
 }
 
 /// The rays of screen column `c`, top to bottom.
-pub fn column(cam: &dyn Camera, c: u32, screen: [u32; 2]) -> Vec<Ray> {
+pub fn column<C: Camera + ?Sized>(cam: &C, c: u32, screen: [u32; 2]) -> Vec<Ray> {
     (0..screen[1]).map(|y| cam.ray([c, y], screen)).collect()
 }
 

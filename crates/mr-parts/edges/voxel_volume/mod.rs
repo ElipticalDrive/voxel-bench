@@ -156,6 +156,13 @@ impl<T: VoxelVolume> VoxelVolume for Indirect<T> {
     }
 }
 
+/// Hands `value`, a provider's own volume (what its element function makes), over on output
+/// `port` as its dynamic form.
+#[inline]
+pub fn give<T: VoxelVolume + Send + Sync + 'static>(io: &mut mr_core::Io, port: usize, value: T) {
+    io.put::<Value>(port, crate::indirect::shared(value));
+}
+
 /// The volume carried, as its dynamic form (scalar code calling it at run time).
 #[inline]
 pub fn open(v: &Value) -> &(dyn VoxelVolume + Send + Sync) {

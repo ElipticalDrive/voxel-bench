@@ -32,7 +32,7 @@ fn dot(a: V, b: V) -> f64 {
 
 /// Which of equally near triangles is hit.
 #[derive(Clone, Copy)]
-enum Overlap {
+pub enum Overlap {
     First,
     Last,
     Any,
@@ -40,7 +40,7 @@ enum Overlap {
 
 /// How corner cases are decided.
 #[derive(Clone, Copy)]
-struct Rules {
+pub struct Rules {
     /// Whether a triangle's edges are its own: one way, or both where free.
     closed: &'static [bool],
     overlap: Overlap,
@@ -68,7 +68,7 @@ fn meet(tri: &Triangle, o: V, d: V, tmax: f64, closed: bool) -> Option<(f64, V, 
     inside.then_some((t, n, towards < 0.0))
 }
 
-struct Mesh(triangles::Value, Rules);
+pub struct Mesh(triangles::Value, Rules);
 
 impl<O: Orient> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -97,12 +97,18 @@ impl<O: Orient> RayQuery<O> for Mesh {
 }
 
 /// How corner cases are decided; whether its query's hits hold the orientation.
-struct Node(Rules, bool);
+/// Its query, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn query(node: &Node, triangles: &triangles::Value) -> Mesh {
+    Mesh(triangles.clone(), node.0)
+}
+
+pub struct Node(Rules, bool);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let tris: &triangles::Value = io.input(0);
-        ray_query::put(io, 0, self.1, Mesh(tris.clone(), self.0));
+        ray_query::put(io, 0, self.1, query(self, tris));
     }
 }
 
@@ -150,7 +156,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
         }],
         new: |k| Box::new(Node(rules(k), k.output_holds(0, ray_query::ORIENTATION))),
-        code: vec![],
+        code: vec![("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "reference")],
         known: known::answers,
         cases: mr_core::Cases {

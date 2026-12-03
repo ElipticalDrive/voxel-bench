@@ -42,14 +42,14 @@ fn filled<V: VoxelVolume + ?Sized>(volume: &V) -> Vec<([i32; 3], u16)> {
 /// Its query, for scalar code built together: made once from the volume, which is compiled in
 /// where the build gives it as its provider's own value.
 #[inline]
-pub fn cast<V: VoxelVolume + ?Sized>(node: &Node, volume: &V) -> Cells {
-    Cells(filled(volume), node.0.clone())
+pub fn cast<V: VoxelVolume>(node: &Node, volume: V) -> Cells {
+    Cells(filled(&volume), node.0.clone())
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.1, Cells(filled(volume), self.0.clone()));
+        ray_query::put(io, 0, self.1, cast(self, volume.clone()));
     }
 }
 
