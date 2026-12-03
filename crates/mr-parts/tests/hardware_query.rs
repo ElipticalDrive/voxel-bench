@@ -9,7 +9,6 @@ use mr_testing::frame_stored;
 use mr_parts::Fed;
 
 use mr_core::check::Compared;
-use mr_core::graph::End;
 use mr_core::{Graph, Program};
 
 
@@ -21,7 +20,10 @@ fn graph(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
             n.knobs.push((knob.into(), value));
         }
     }
-    g.outputs.push(("hits".into(), End { node: "prim".into(), port: "hits".into() }));
+    // The rays' hits: the output of the rays' edge into the node the graph shows.
+    let rays = mr_testing::rays(&g).id.clone();
+    let hits = g.edges.iter().find(|e| e.from.node == rays).expect("an edge out of the rays").from.clone();
+    g.outputs.push(("hits".into(), hits));
     g
 }
 

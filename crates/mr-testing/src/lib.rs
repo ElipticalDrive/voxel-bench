@@ -119,6 +119,29 @@ pub fn shown(g: &Graph) -> &mr_core::graph::NodeSpec {
     g.nodes.iter().find(|n| n.id == g.outputs[0].1.node).expect("a node shown")
 }
 
+/// The rays of a spine-shaped graph: going down from the node the output shows by each node's
+/// first feeder, the first node fed by two nodes (the camera and the walk).
+pub fn rays(g: &Graph) -> &mr_core::graph::NodeSpec {
+    let mut at = shown(g);
+    loop {
+        let fed = feeders(g, &at.id);
+        assert!(!fed.is_empty(), "rays fed by two nodes below the shown one");
+        if fed.len() >= 2 {
+            return at;
+        }
+        at = fed[0];
+    }
+}
+
+/// The storage of a spine-shaped graph: the feeder of the rays' fed feeder (the walk).
+pub fn storage(g: &Graph) -> &mr_core::graph::NodeSpec {
+    let walk = feeders(g, &rays(g).id)
+        .into_iter()
+        .find(|n| !feeders(g, &n.id).is_empty())
+        .expect("a walk feeding the rays");
+    feeders(g, &walk.id).into_iter().next().expect("a storage feeding the walk")
+}
+
 /// The edge from a port of node `from` into one of node `to` (the only one between them).
 pub fn edge_between<'a>(g: &'a Graph, from: &str, to: &str) -> &'a mr_core::graph::EdgeSpec {
     let mut all = g.edges.iter().filter(|e| e.from.node == from && e.to.node == to);

@@ -288,7 +288,8 @@ fn triggered_component(make: MakeComponent) -> MakeComponent {
 /// The graph `source` says, its node `prim` triggered, compiled unfused.
 fn triggered(source: &str) -> Result<Program, Unmade> {
     let (mut g, mut lib) = (Graph::parse(source)?, mr_parts::library());
-    let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
+    let rays = mr_testing::rays(&g).id.clone();
+    let at = g.nodes.iter().position(|n| n.id == rays).unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
     lib.components.push(("triggered", triggered_component(make)));
     g.nodes[at].component = if trigger("invalid") { "no_such_component" } else { "triggered" }.into();
@@ -336,8 +337,9 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         }
         (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
-    let first: Knob = ("prim".into(), "tmax".into(), 35.0);
-    let second: Knob = ("post".into(), "white".into(), 1.0);
+    let spine_post = graph(name);
+    let first: Knob = (mr_testing::rays(&spine_post).id.clone(), "tmax".into(), 35.0);
+    let second: Knob = (mr_testing::shown(&spine_post).id.clone(), "white".into(), 1.0);
     let one = fresh(std::slice::from_ref(&first));
     let both = fresh(&[first.clone(), second.clone()]);
     assert_ne!(one[0], both[0], "the second knob does not show");

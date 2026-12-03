@@ -190,7 +190,8 @@ fn late_edges_from_one_output_each_carry_its_value() {
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let text = graph_text("spine-post.graph");
     let post = Graph::parse(&text).unwrap();
-    let component = &post.nodes.iter().find(|n| n.id == "post").unwrap().component;
+    let post_id = mr_testing::shown(&post).id.clone();
+    let component = &mr_testing::shown(&post).component;
     let mut twice: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
     twice += &format!("kernel gpu = gpu\nnode again = {component}\nedge post.toned -> again.colour\nedge view -> again.view\noutput image = again.toned\n");
     let mut g = Graph::parse(&twice).unwrap();
@@ -199,7 +200,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let made = lib.listed(component).unwrap().1();
     for &api in &made.functions[0].apis {
         let native = lib.apis.iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
-        for n in g.nodes.iter_mut().filter(|n| ["post", "again"].contains(&n.id.as_str())) {
+        for n in g.nodes.iter_mut().filter(|n| [post_id.as_str(), "again"].contains(&n.id.as_str())) {
             n.api = Some(api.into());
             n.kernel = (!native).then(|| "gpu".into());
         }

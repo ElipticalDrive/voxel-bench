@@ -594,7 +594,8 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
         .filter(|(_, make)| mr_core::meta::meaning(&lib, &make()) == Some(mr_core::Meaning::Compared))
         .filter(|(c, _)| {
             let mut g = spine.clone();
-            g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+            let store_id = mr_testing::storage(&g).id.clone();
+            g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = c.to_string();
             mr_core::Program::compile(&g, &lib).is_ok()
         })
         .map(|(c, make)| (*c, make().outputs.iter().any(|o| o.offers.contains(&"cursor"))))
@@ -603,7 +604,8 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
     for name in ["spine.graph", "spine-gpu.graph"] {
         for &(store, cursor) in &storages {
             let mut g = graph(name);
-            g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = store.into();
+            let store_id = mr_testing::storage(&g).id.clone();
+            g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = store.into();
             let what = format!("{name}, {store}");
             if let Err(e) = mr_core::Program::compile(&g, &lib) {
                 assert!(name.contains("gpu"), "{what}: {e:?}");

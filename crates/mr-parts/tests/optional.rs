@@ -623,7 +623,8 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
         .filter(|(_, make)| mr_core::meta::meaning(&lib, &make()) == Some(mr_core::Meaning::Compared))
         .filter(|(c, _)| {
             let mut g = spine.clone();
-            g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = c.to_string();
+            let store_id = mr_testing::storage(&g).id.clone();
+            g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = c.to_string();
             mr_core::Program::compile(&g, &lib).is_ok()
         })
         .map(|(c, make)| (*c, make().outputs.iter().any(|o| o.offers.contains(&"empty"))))
@@ -633,7 +634,8 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
         for &(store, offered) in &storages {
             for fuse in [true, false] {
                 let mut g = graph(name);
-                g.nodes.iter_mut().find(|n| n.id == "store").unwrap().component = store.into();
+                let store_id = mr_testing::storage(&g).id.clone();
+                g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = store.into();
                 let what = format!("{name}, {store}, fuse {fuse}");
                 let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
                 seen.recorded();

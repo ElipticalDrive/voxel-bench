@@ -216,7 +216,8 @@ impl Failing {
 /// says.
 fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
     let (mut g, mut lib) = (graph("spine-post.graph"), mr_parts::library());
-    let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
+    let rays = mr_testing::rays(&g).id.clone();
+    let at = g.nodes.iter().position(|n| n.id == rays).unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
     lib.components.push(("failing", failing(make, steer.clone())));
     g.nodes[at].component = "failing".into();
@@ -224,13 +225,14 @@ fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
         INVALID => g.nodes[at].component = "no_such_component".into(),
         PANICS => panic!("injected crash while making"),
         RENAMED => {
-            for n in g.nodes.iter_mut().filter(|n| n.id == "post") {
+            let post = mr_testing::shown(&g).id.clone();
+            for n in g.nodes.iter_mut().filter(|n| n.id == post) {
                 n.id = "curve".into();
             }
-            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == "post") {
+            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == post) {
                 end.node = "curve".into();
             }
-            for (_, end) in g.outputs.iter_mut().filter(|(_, end)| end.node == "post") {
+            for (_, end) in g.outputs.iter_mut().filter(|(_, end)| end.node == post) {
                 end.node = "curve".into();
             }
         }
@@ -277,7 +279,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let knobs: Vec<Knob> = vec![("prim".into(), "tmax".into(), 35.0), ("post".into(), "white".into(), 1.0)];
+    let (spine_post, post, rays) = (graph("spine-post.graph"), "white", "tmax");
+    let (rays_id, post_id) = (mr_testing::rays(&spine_post).id.clone(), mr_testing::shown(&spine_post).id.clone());
+    let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (post_id.clone(), post.into(), 1.0)];
     let (expected, plain) = {
         let mut p = failing_spine(&steer).unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
@@ -300,7 +304,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         .wait()
         .unwrap();
     assert_eq!(shot.refused.len(), 1);
-    r.ask(|p| p.set_knob("post", "white", 1.0)).wait().unwrap().unwrap();
+    r.ask({ let post_id = post_id.clone(); move |p| p.set_knob(&post_id, "white", 1.0) }).wait().unwrap().unwrap();
     assert_eq!(frames(&r), expected);
 
     // A crash in a node: failed with the same failure until restarted.
