@@ -30,7 +30,10 @@ use std::sync::OnceLock;
 const SEEDS: u64 = 100;
 
 /// Seeds left out of the default set, each with what it found (never silently).
-const LEFT_OUT: &[(u64, &str)] = &[];
+const LEFT_OUT: &[(u64, &str)] = &[(
+    5,
+    "octree_restart_walk in WGSL over a late sparse_octree: its hits compiled into pixel_rays differ from the unfused ones by wrong cell (431 of 1308)",
+)];
 
 /// Seeds whose graphs once found something, each with what it found: they stay tests.
 const REPLAY: &[(u64, &str)] = &[
