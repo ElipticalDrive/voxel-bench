@@ -2,6 +2,7 @@
 //! placement its code offers, on sampled inputs, once the reference passed its known answers
 //! (`mr_core::known`). Names no component: they are found by their types and their meaning to
 //! the checks, which their types' metadata forms give (`mr_core::meta`).
+use mr_testing::unopened;
 use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -303,7 +304,7 @@ fn probed(
     text += &format!("output out = p.{}\n", probe.outputs[0].name);
     let mut p = match mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), lib) {
         Ok(p) => p,
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+        Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
     };
     let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
@@ -384,7 +385,7 @@ fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) 
     };
     let mut p = match mr_core::Program::compile(&Graph::parse(&text).unwrap(), lib) {
         Ok(p) => p,
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+        Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
     };
     let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
@@ -469,7 +470,7 @@ fn probed_inside(probe: (&str, &Component), feeds: &[(&str, &str, String)], kern
     text += &format!("output out = p.{}\n", c.outputs[0].name);
     let mut p = match mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), &mr_parts::library()) {
         Ok(p) => p,
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+        Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
     };
     let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
@@ -647,7 +648,7 @@ fn a_planted_bug_is_caught() {
     let sampling = Sampling::default();
     let mut checked = 0;
     for (name, f) in candidates {
-        let make = lib.components.iter().find(|(n, _)| *n == name).unwrap().1.clone();
+        let make = lib.listed(name).unwrap().1.clone();
         lib.components.retain(|(n, _)| *n != "planted");
         lib.components.push(("planted", planted(&make, f)));
         let (good, bad) = (check(&lib, name, &sampling), check(&lib, "planted", &sampling));
@@ -1062,7 +1063,7 @@ fn a_function_changes_no_state_it_does_not_declare() {
     let native = |f: &FnDecl| f.apis.iter().any(|a| places(&lib, true).iter().any(|p| p.api == *a));
     let (mut failed, mut graphs) = (vec![], 0);
     for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(native)) {
-        let own = lib.components.iter().find(|(n, _)| n == name).expect("listed").1.clone();
+        let own = lib.listed(name).expect("listed").1.clone();
         let mut with = lib.clone();
         let seen = Arc::new(Mutex::new(Seen::default()));
         let (made, not) = settings(&lib, &parts, (name, c), &at, false);
@@ -1150,7 +1151,6 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
     assert!(!built.is_empty());
     assert!(failed.is_empty(), "{failed:#?}");
 }
-
 
 /// What the functions run on a device did: every (node, function) run there, itself or compiled
 /// into one that was, and those that changed a state they do not declare they write.

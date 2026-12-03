@@ -16,6 +16,7 @@
 //! on: what gives it (a generator, an input, a producer, open functions, a node whose state is
 //! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
 //! producer, nothing changes anywhere.
+use mr_testing::unopened;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -978,7 +979,7 @@ fn text(body: &str, how: How) -> String {
 fn compiled(seen: &Arc<Seen>, text: &str) -> Option<(Program, Vec<String>)> {
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     match Program::compile_with(&g, &library(seen), Options { builds: Builds::Wait, ..Options::default() }) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        Err(e) if unopened(&e) => None,
         Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
         Ok(p) => Some((p, seen.recorded())),
     }

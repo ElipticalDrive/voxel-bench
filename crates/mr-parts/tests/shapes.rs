@@ -24,6 +24,7 @@
 //!
 //! A once function stating it reads an input at its own index has no index to read at: refused
 //! as a mismatch of facts, alike on the CPU and the GPU.
+use mr_testing::unopened;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -696,7 +697,7 @@ fn every_shape_runs_in_wgsl_as_on_the_cpu() {
         assert!(total[0] > B as u32, "some pixels odd: {total:?}");
         let made = Program::compile_with(&graph(true, gathered), &lib, Options::default());
         let mut gpu = match made {
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("no GPU: skipped");
                 return;
             }
@@ -852,7 +853,7 @@ fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
     let lib = library();
     let cpu = outputs(&mut Program::compile(&grid_graph(false, "apart", "spread"), &lib).unwrap_or_else(|e| panic!("{e:?}")));
     let gpu = |mark: &str, spread: &str| match Program::compile(&grid_graph(true, mark, spread), &lib) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        Err(e) if unopened(&e) => None,
         made => Some(made.unwrap_or_else(|e| panic!("{mark} {spread}: {e:?}"))),
     };
     let Some(mut fused) = gpu("fuse", "spread") else {
@@ -894,7 +895,7 @@ fn drawn_functions_write_on_the_rasteriser_as_on_the_cpu() {
     for counted in [false, true] {
         let mut cpu = Program::compile(&drawn_graph(false, counted), &lib).unwrap_or_else(|e| panic!("{e:?}"));
         let mut gpu = match Program::compile(&drawn_graph(true, counted), &lib) {
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("no GPU: skipped");
                 return;
             }
@@ -934,7 +935,7 @@ fn what_a_drawn_function_cannot_write_is_refused() {
         ))
         .unwrap();
         let e = match Program::compile(&g, &lib) {
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("no GPU: skipped");
                 return;
             }

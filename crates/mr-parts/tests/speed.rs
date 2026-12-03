@@ -6,6 +6,7 @@
 //! than the spread between runs are the same; fewer runs than the least are unsettled; an entry of an unknown measure survives a read and a
 //! write; another machine's or circumstance's entries are not compared. Records are made in the
 //! test, never written to disk. Names no component: the technique is found by its meaning to the checks (its type's metadata).
+use mr_testing::graph_text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
@@ -16,7 +17,6 @@ use mr_core::{Component, DynNode, Graph, Io, Library, Options, Program};
 use mr_parts::Fed;
 
 const GRAPH: &str = "spine.graph";
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 /// The fewest runs a pool needs here.
 const LEAST: usize = 3;
 
@@ -86,7 +86,7 @@ impl DynNode for Ticking {
 }
 
 fn text() -> String {
-    std::fs::read_to_string(format!("{GRAPHS}/{GRAPH}")).unwrap()
+    graph_text(GRAPH)
 }
 
 /// The graph's first node of a technique with code in a native API for every function (its
@@ -99,7 +99,7 @@ fn planted() -> (&'static str, Planting) {
         .nodes
         .iter()
         .find_map(|n| {
-            let (name, make) = lib.components.iter().find(|(c, _)| *c == n.component)?;
+            let (name, make) = lib.listed(&n.component)?;
             let c = make();
             let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared) && c.functions.iter().all(native)).then_some(*name)

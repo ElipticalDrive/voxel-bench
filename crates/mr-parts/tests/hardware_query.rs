@@ -5,18 +5,17 @@
 //! (`tests/references.rs`). No tolerance: rays grazing a box's edge may differ in rounding
 //! steps of t (WGSL's division is not exactly rounded), and the score shows how many and how
 //! far; what must hold is that no hit is in a wrong cell.
-use mr_parts::{Fed, image::Image};
-use std::fs;
+use mr_testing::frame_stored;
+use mr_parts::Fed;
 
 use mr_core::check::Compared;
 use mr_core::graph::End;
 use mr_core::{Graph, Program};
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 
 /// The graph `name` with `knobs` set and the primary node's hits as an output too.
 fn graph(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
-    let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+    let mut g = mr_testing::graph(name);
     for &(node, knob, value) in knobs {
         if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
             n.knobs.push((knob.into(), value));
@@ -82,19 +81,3 @@ fn follows_edits() {
     assert_matches(&[("world", "edits", 32.0)], [160, 100], 6, "edits");
 }
 
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
-}

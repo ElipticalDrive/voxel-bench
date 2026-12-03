@@ -1,5 +1,6 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
 //! go and their features, options, isolation and the check, all by the commands of a script.
+use mr_testing::graph_text;
 use std::{
     env, fs,
     path::PathBuf,
@@ -41,10 +42,6 @@ fn editor(text: &str) -> Editor {
     });
     make(&mut e, &["new", "check off", &format!("replace {}", text.replace('\n', "\\n"))]);
     e
-}
-
-fn shipped(name: &str) -> String {
-    fs::read_to_string(format!("{ROOT}/graphs/{name}")).unwrap()
 }
 
 /// Makes the commands; none is refused.
@@ -111,7 +108,7 @@ fn says(lines: &[Line], text: &str) -> bool {
 
 #[test]
 fn fields_are_driven_until_typed() {
-    let mut e = editor(&shipped("spine.graph"));
+    let mut e = editor(&graph_text("spine.graph"));
     let before = settled(&mut e, SIZE);
     assert_eq!(open(&e).session.outputs()[0].extent, Some(SIZE));
     // At first flown and following the view, the other fields typed.
@@ -173,7 +170,7 @@ fn fields_are_driven_until_typed() {
 
 #[test]
 fn one_world_feeds_its_inputs() {
-    let mut e = editor(&shipped("spine.graph"));
+    let mut e = editor(&graph_text("spine.graph"));
     let before = settled(&mut e, SIZE);
     let world = e.library.worlds[0].clone();
     let named = format!("world: {}", world.name);
@@ -229,7 +226,7 @@ fn one_world_feeds_its_inputs() {
 
 #[test]
 fn inputs_nothing_feeds_or_reads_say_so() {
-    let mut e = editor(&shipped("spine.graph"));
+    let mut e = editor(&graph_text("spine.graph"));
     // Every stored type of the library names its fields: one it has not is what has none.
     make(&mut e, &["add-input nobodys SomeType"]);
     let l = lines(&e, "nobodys");
@@ -251,7 +248,7 @@ fn inputs_nothing_feeds_or_reads_say_so() {
 
 #[test]
 fn features_are_rows_of_outputs() {
-    let mut e = editor(&shipped("spine.graph"));
+    let mut e = editor(&graph_text("spine.graph"));
     let lit = settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let features = open(&e).session.status().unwrap().features.clone();
@@ -290,7 +287,7 @@ fn outputs_go_where_they_are_told() {
     let _ = fs::remove_dir_all(&dir);
     let (ppm, words) = (dir.join("image.ppm"), dir.join("hits"));
     fs::create_dir_all(&dir).unwrap();
-    let mut e = editor(&(shipped("spine.graph") + "output hits = prim.hits\n"));
+    let mut e = editor(&(graph_text("spine.graph") + "output hits = prim.hits\n"));
     settled(&mut e, SIZE);
     assert!(says(&lines(&e, "image"), "to view") && says(&lines(&e, "hits"), "to view"));
     assert!(refused(&mut e, "goes seen view").contains("no output node or observed edge"));
@@ -353,7 +350,7 @@ fn alike(s: &Status) -> Status {
 
 #[test]
 fn options_and_isolation_compile_anew() {
-    let mut e = editor(&shipped("spine.graph"));
+    let mut e = editor(&graph_text("spine.graph"));
     let by_thread = settled(&mut e, SIZE);
     let done = |e: &mut Editor| {
         settled(e, SIZE);
@@ -403,7 +400,7 @@ fn options_and_isolation_compile_anew() {
 
 #[test]
 fn a_frame_is_checked_against_the_reference() {
-    let mut e = editor(&shipped("spine.graph"));
+    let mut e = editor(&graph_text("spine.graph"));
     make(&mut e, &[&format!("reference {ROOT}/graphs/reference.graph")]);
     settled(&mut e, SIZE);
     assert!(open(&e).session.checked().is_none());
@@ -446,7 +443,7 @@ fn a_frame_is_checked_against_the_reference() {
 
 #[test]
 fn a_check_names_the_corner_cases_the_reference_is_set_to() {
-    let mut e = editor(&shipped("spine.graph"));
+    let mut e = editor(&graph_text("spine.graph"));
     make(&mut e, &[&format!("reference {ROOT}/graphs/reference.graph")]);
     let odd = [SIZE[0] + 1, SIZE[1]];
     settled(&mut e, odd);

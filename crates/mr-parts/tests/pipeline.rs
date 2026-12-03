@@ -7,6 +7,7 @@
 //! `CHILD` says what to serve), one planted broken, each checked on its own; and as `fly` makes
 //! it, a renderer's first frame checked, then again after a restart. The reference is set to
 //! the corner-case modes the pipeline's nodes state, where they agree.
+use mr_testing::graph;
 use std::{env, process::Command, process::Stdio};
 
 use mr_core::{Component, Graph, InputValue, Isolated, Keeps, Library, Options, Program, Renderer, Worker, worker};
@@ -24,11 +25,6 @@ const FRAMES: usize = 2;
 
 fn root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn graph(name: &str) -> Graph {
-    let path = root().join("graphs").join(name);
-    Graph::parse(&std::fs::read_to_string(&path).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 fn reference() -> Graph {
@@ -120,7 +116,7 @@ fn planted(g: &Graph) -> Library {
         .filter(|e| fed.feeds(&e.from.node))
         .find_map(|e| {
             let n = g.nodes.iter().find(|n| n.id == e.to.node)?;
-            let (name, make) = lib.components.iter().find(|(c, _)| *c == n.component)?;
+            let (name, make) = lib.listed(&n.component)?;
             let c = make();
             let f = c.functions.iter().position(|f| f.writes_state() && f.writes.len() == 1)?;
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared)).then_some((*name, f))
@@ -454,7 +450,7 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
         .nodes
         .iter()
         .find_map(|n| {
-            let (name, make) = lib.components.iter().find(|(c, _)| *c == n.component)?;
+            let (name, make) = lib.listed(&n.component)?;
             let c = make();
             (c.cases.keeps.is_empty() && mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared)).then_some(*name)
         })

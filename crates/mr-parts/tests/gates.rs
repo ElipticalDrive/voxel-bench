@@ -38,7 +38,7 @@
 //! arrivals reported are the edges' as drawn, no name the system gave. A program dropped while
 //! a value crosses a gate of any latency is gone at once. Graphs are configured only by node
 //! ids; no component is named.
-use std::fs;
+use mr_testing::{compiled, frame, frame_stored, graph, graph_text};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -51,15 +51,10 @@ use mr_core::{
     Write,
 };
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 3;
 /// The world's values the asynchronous edge is seen to show.
 const VALUES: usize = 4;
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// `p` fed the test world with 24 edits a frame.
 fn edited(mut p: Fed) -> Fed {
@@ -76,10 +71,7 @@ fn options() -> Options {
 
 /// `g` compiled; `None` where its devices cannot be opened here.
 fn compile_with(g: &Graph, lib: &Library, o: Options) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
-    match Program::compile_with(g, lib, o).map(Fed::new).map(edited) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
-        made => Some(made),
-    }
+    compiled(g, lib, o).map(|made| made.map(Fed::new).map(edited))
 }
 
 fn compile(g: &Graph, lib: &Library) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
@@ -402,7 +394,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     with_items.outputs.push(("fed".into(), g.edges[k].from.clone()));
     let mut count = with_items.clone();
     let n = count.nodes.iter().position(|n| n.id == node).unwrap();
-    let make = lib.components.iter().find(|(c, _)| *c == count.nodes[n].component).unwrap().1.clone();
+    let make = lib.listed(&count.nodes[n].component).unwrap().1.clone();
     let calls = Arc::new(AtomicU64::new(0));
     lib.components.push(("counted", counted(make, calls.clone())));
     count.nodes[n].component = "counted".into();
@@ -451,7 +443,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
 
 #[test]
 fn gates_are_written_on_edges() {
-    let text = fs::read_to_string(format!("{GRAPHS}/spine-async.graph")).unwrap();
+    let text = graph_text("spine-async.graph");
     let line = text.lines().find(|l| l.contains(" async")).unwrap();
     let bare = line.split(" waiting=").next().unwrap();
     let with = text.replace(line, &format!("{bare} waiting=2 gate latency=5 gate bandwidth=3 piece=500"));
@@ -482,23 +474,6 @@ fn gates_are_written_on_edges() {
         let e = Program::compile_with(&g, &lib, options()).map(Fed::new).err().unwrap();
         assert!(e.iter().any(|e| e.reason.contains(why)), "{bad}: {e:?}");
     }
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
 }
 
 /// A planted node reading its input whole and writing it again through the stored form of the

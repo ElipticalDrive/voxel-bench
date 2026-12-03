@@ -4,6 +4,7 @@
 //! canvas's layout, where reasons land, knobs typed on a node; graphs built from nothing by the
 //! gestures' commands, pickers, components changed, copying, wires dragged by the pointer;
 //! panes moved, by commands and by the pointer; what is kept, drafts, the table of keys.
+use mr_testing::graph;
 use std::{
     fs,
     path::PathBuf,
@@ -39,10 +40,6 @@ fn shipped() -> Vec<PathBuf> {
     all.sort();
     assert!(!all.is_empty());
     all
-}
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{ROOT}/graphs/{name}")).unwrap()).unwrap()
 }
 
 fn end(node: &str, port: &str) -> End {

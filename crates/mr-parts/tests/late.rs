@@ -13,12 +13,11 @@
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
 //! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
 //! is named.
-use std::fs;
+use mr_testing::{compiled, frame, frame_stored, graph, graph_text, unopened};
 
 use mr_parts::{Fed, image::Image};
 use mr_core::{Builds, EdgeHow, Graph, Options, Program};
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 4;
 const NAMES: [&str; 5] = [
@@ -28,10 +27,6 @@ const NAMES: [&str; 5] = [
     "faces.graph",
     "faces-gpu.graph",
 ];
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// `p` fed the test world with 24 edits a frame.
 fn edited(mut p: Fed) -> Fed {
@@ -49,10 +44,7 @@ fn options(fuse: bool) -> Options {
 
 /// `g` compiled; `None` where its devices cannot be opened here.
 fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
-    match Program::compile_with(g, &mr_parts::library(), options(fuse)).map(Fed::new).map(edited) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
-        made => Some(made),
-    }
+    compiled(g, &mr_parts::library(), options(fuse)).map(|made| made.map(Fed::new).map(edited))
 }
 
 fn frames(p: &mut Fed, screen: [u32; 2], n: usize) -> Vec<Image> {
@@ -196,7 +188,7 @@ fn late_edges_from_one_output_each_carry_its_value() {
 /// opened); the first frame and each first one of another size show the empty value.
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
-    let text = fs::read_to_string(format!("{GRAPHS}/spine-post.graph")).unwrap();
+    let text = graph_text("spine-post.graph");
     let post = Graph::parse(&text).unwrap();
     let component = &post.nodes.iter().find(|n| n.id == "post").unwrap().component;
     let mut twice: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
@@ -204,7 +196,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let mut g = Graph::parse(&twice).unwrap();
     g.edges.iter_mut().find(|e| e.to.to_string() == "post.colour").unwrap().late = true;
     let lib = mr_parts::library();
-    let made = lib.components.iter().find(|(n, _)| n == component).unwrap().1();
+    let made = lib.listed(component).unwrap().1();
     for &api in &made.functions[0].apis {
         let native = lib.apis.iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
         for n in g.nodes.iter_mut().filter(|n| ["post", "again"].contains(&n.id.as_str())) {
@@ -255,23 +247,6 @@ fn a_cycle_needs_a_timing() {
         frames(&mut p, SCREEN, FRAMES);
         println!("{name}, late: runs");
     }
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
 }
 
 type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
@@ -461,7 +436,7 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
         let sized = mr_parts::inputs_of(&g);
         let size = g.inputs.iter().find(|i| mr_parts::dimensioned(&sized).iter().any(|(n, _)| *n == i.name)).expect("an input holding the size");
         let lib = counted(&size.ty);
-        let mut text = fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap();
+        let mut text = graph_text(name);
         text += &format!(
             "node c = count\nnode a = answer\nnode t = take\nnode i = item_words\nnode v = input_words\n\
              edge c.out -> a.in\nedge c.out -> i.in late\nedge a.f -> t.f late\nedge {} -> v.in late\n\
@@ -473,7 +448,7 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
         plain.edges.iter_mut().for_each(|e| e.late = false);
         let run = |g: &Graph| -> Option<Vec<Frame>> {
             let mut p = match Program::compile_with(g, &lib, options(true)).map(Fed::new).map(edited) {
-                Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+                Err(e) if unopened(&e) => return None,
                 made => made.unwrap_or_else(|e| panic!("{name}: {e:?}")),
             };
             let sizes = [[80, 50], [80, 50], [40, 30], [40, 30], [80, 50]];

@@ -13,6 +13,7 @@
 //! changes included. With skipping off (`Options::skip_unchanged`) the steady frame runs the
 //! inputs and the storage again; with writing whole (`Options::write_changed` off) the edit's
 //! frame uploads more; the images are the same either way.
+use mr_testing::unopened;
 use std::{collections::BTreeMap, fs};
 
 use mr_core::{Builds, Graph, InputElement, Options, Program};
@@ -46,7 +47,7 @@ impl Run {
         let wait = Options { builds: Builds::Wait, ..options };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
             Ok(p) => p,
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED {graph}: {e:?}");
                 return None;
             }

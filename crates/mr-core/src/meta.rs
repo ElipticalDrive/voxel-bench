@@ -80,6 +80,11 @@ fn lists(lib: &Library, key: &Key) -> bool {
 }
 
 impl Library {
+    /// The library's entry of component `name`: the name as listed and the function making it.
+    pub fn listed(&self, name: &str) -> Option<&(&'static str, crate::MakeComponent)> {
+        self.components.iter().find(|(n, _)| *n == name)
+    }
+
     /// Every component and node type of the library made once, with each component's type and
     /// meaning: kept while the library lists the same names and functions, made anew when they
     /// change. A component's function gives the same declaration each time while it is listed

@@ -4,18 +4,13 @@
 //! devices, APIs chosen, one-unit kernels, live knobs, fusion), each variant matching the
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
-use std::fs;
+use mr_testing::{frame, graph, unopened};
 use std::sync::OnceLock;
 
 use mr_parts::{Fed, image::Image};
 use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program};
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// Two frames of `g`'s image output (the world arrives on the first, nothing changes on the
 /// second).
@@ -115,7 +110,7 @@ fn scattered_faces_on_the_gpu_match_reference() {
         let g = graph(name);
         if let Err(e) = Program::compile(&g, &mr_parts::library()).map(Fed::new) {
             assert!(
-                e.iter().all(|e| e.reason.contains("cannot be opened")),
+                unopened(&e),
                 "{e:?}"
             );
             eprintln!("SKIPPED: {e:?}");
@@ -194,7 +189,7 @@ fn find_placements() -> Option<Placements> {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         assert!(
-            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            unopened(&e),
             "{e:?}"
         );
         eprintln!("SKIPPED: {e:?}");
@@ -334,7 +329,7 @@ fn nodes_split_across_devices_match_reference() {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         assert!(
-            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            unopened(&e),
             "{e:?}"
         );
         eprintln!("SKIPPED: {e:?}");
@@ -493,7 +488,7 @@ chunks!(
 fn two_engines() -> Option<(Library, &'static str, &'static str, Vec<Graph>)> {
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &mr_parts::library()).map(Fed::new) {
         assert!(
-            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            unopened(&e),
             "{e:?}"
         );
         eprintln!("SKIPPED: {e:?}");
@@ -647,7 +642,7 @@ fn a_kernel_on_one_device_drives_itself() {
     let lib = mr_parts::library();
     if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         assert!(
-            e.iter().all(|e| e.reason.contains("cannot be opened")),
+            unopened(&e),
             "{e:?}"
         );
         eprintln!("SKIPPED: {e:?}");
@@ -701,7 +696,7 @@ fn knobs_change_live() {
     ] {
         let mut p = match Program::compile(&g, &lib).map(Fed::new) {
             Ok(p) => p,
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED {what}: {e:?}");
                 continue;
             }
@@ -760,7 +755,7 @@ fn fusion_off_and_on_agree() {
             Program::compile_with(&g, &lib, off).map(Fed::new),
         ) {
             (Ok(a), Ok(b)) => (a.calls(), b.calls()),
-            (Err(e), _) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            (Err(e), _) if unopened(&e) => {
                 eprintln!("SKIPPED {what}: {e:?}");
                 continue;
             }
@@ -925,7 +920,7 @@ fn the_graph_marks_fusion_per_edge() {
     // On the GPU the rule fuses; `apart` keeps it stored, `fuse` agrees.
     let p = match Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
         Ok(p) => p,
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+        Err(e) if unopened(&e) => {
             return eprintln!("SKIPPED: {e:?}");
         }
         Err(e) => panic!("{e:?}"),
@@ -963,19 +958,3 @@ fn the_graph_marks_fusion_per_edge() {
     );
 }
 
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
-}

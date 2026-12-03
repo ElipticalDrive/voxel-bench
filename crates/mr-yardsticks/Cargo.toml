@@ -14,3 +14,4 @@ wgpu.workspace = true
 
 [dev-dependencies]
 mr-parts.workspace = true
+mr-testing.workspace = true

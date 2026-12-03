@@ -5,6 +5,7 @@
 //! it, and a gate carries three words a pixel more. A sloped triangle's hits give its real unit
 //! normal, turned towards the eye, on every API (the node object, WGSL, the reference); voxel
 //! hits give the axis of the face entered. Names no part: the graphs do.
+use mr_testing::unopened;
 use std::sync::{Arc, Mutex};
 
 use mr_core::{Backend, Bind, Buf, Built, Builds, Calls, DynNode, Graph, Group, Invalid, Io, Library, Options, Plan, Program};
@@ -141,7 +142,7 @@ fn compiled(text: &str) -> Option<(Fed, Vec<String>)> {
     let sources = Sources::default();
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     match Program::compile_with(&g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        Err(e) if unopened(&e) => None,
         Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
         Ok(p) => Some((Fed::new(p), std::mem::take(&mut *sources.lock().unwrap()))),
     }
@@ -317,7 +318,7 @@ fn voxel_hits_give_the_axis_of_the_face_entered() {
         let g = Graph::parse(&text).unwrap();
         let mut prog = match Program::compile(&g, &mr_parts::library()) {
             Ok(p) => Fed::new(p),
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => continue,
+            Err(e) if unopened(&e) => continue,
             Err(e) => panic!("{name}: {e:?}"),
         };
         let f = frame(&mut prog);

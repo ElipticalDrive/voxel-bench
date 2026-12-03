@@ -3,12 +3,12 @@
 //! among them (one at work when the process runs its exit handlers crashes it). The only test of
 //! its binary: it counts the threads of the process.
 #![cfg(target_os = "linux")]
+use mr_testing::{graph, unopened};
 use std::{collections::BTreeSet, fs, time::Duration, time::Instant};
 
-use mr_core::{Graph, Program};
+use mr_core::Program;
 use mr_parts::Fed;
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 
 /// The threads of this process, by id and name.
 fn threads() -> BTreeSet<(String, String)> {
@@ -23,11 +23,11 @@ fn threads() -> BTreeSet<(String, String)> {
 fn no_thread_is_left_once_a_program_is_dropped() {
     let lib = mr_parts::library();
     for name in ["spine.graph", "spine-all-gpu.graph", "faces-gpu.graph"] {
-        let graph = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+        let graph = graph(name);
         let before = threads();
         let mut p = match Program::compile(&graph, &lib).map(Fed::new) {
             Ok(p) => p,
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED {name}: {e:?}");
                 continue;
             }

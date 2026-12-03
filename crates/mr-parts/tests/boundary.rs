@@ -1,6 +1,7 @@
 //! The boundary: input nodes set by the caller, output nodes handed to it. Names no part: a
 //! planted pass-through component is made for each stored type of the library; the graphs
 //! with a pose are read from `graphs/` and their input found by what the program says of it.
+use mr_testing::{frame, graph, graph_text};
 use mr_parts::{Fed, Feeder, image::Image};
 use std::{
     env,
@@ -14,10 +15,6 @@ const SCREEN: [u32; 2] = [4, 3];
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 /// What a worker started by this test serves: a graph's text.
 const CHILD: &str = "MR_BOUNDARY_CHILD";
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&std::fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// Every stored type of the library, by name.
 fn types() -> &'static [(String, Port)] {
@@ -204,7 +201,7 @@ fn child() {
 /// on one on a thread: equal frames, and the value shows.
 #[test]
 fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
-    let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let text = graph_text("spine.graph");
     let lib = mr_parts::library();
     let (name, element, words) = moved(&Graph::parse(&text).unwrap(), &lib, 3.0);
     let source = text.clone();
@@ -243,7 +240,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
 #[test]
 fn two_cameras_of_two_sizes_feed_two_outputs() {
     let lib = mr_parts::library();
-    let spine = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let spine = graph_text("spine.graph");
     let text = "input big : View w=40 h=30\ninput small : View w=16 h=8\n\
                 node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
                 input world : Arc<Vec<Change>>\nnode store = dense_grid\n\
@@ -359,28 +356,11 @@ fn the_look_the_world_feeds_shades_the_frame() {
 /// without those input nodes is refused, saying which inputs its shading node lacks.
 #[test]
 fn a_graph_without_the_look_cannot_shade() {
-    let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let text = graph_text("spine.graph");
     let text: Vec<&str> = text.lines().filter(|l| !l.contains("colours") && !l.contains("lighting")).collect();
     let err = Program::compile(&Graph::parse(&text.join("\n")).unwrap(), &mr_parts::library()).err().expect("refused");
     let shown = format!("{err:?}");
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
 }
 
 /// The node graph `post` adds to graph `plain` (post-processing ahead of the output), and the
@@ -418,7 +398,7 @@ fn words(p: &mut Fed) -> Vec<u32> {
 #[test]
 fn post_processing_inside_the_graph_equals_the_plain_output_through_the_curve() {
     let lib = mr_parts::library();
-    let text = std::fs::read_to_string(format!("{GRAPHS}/spine-post.graph")).unwrap();
+    let text = graph_text("spine-post.graph");
     let (post, plain) = (Graph::parse(&text).unwrap(), graph("spine.graph"));
     let (id, white) = added(&post, &plain);
     let component = &post.nodes.iter().find(|n| n.id == id).unwrap().component;

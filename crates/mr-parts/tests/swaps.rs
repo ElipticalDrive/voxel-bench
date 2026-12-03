@@ -319,7 +319,7 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
 /// `lib` with component `name` [`inverting`].
 fn planted(lib: &Library, name: &str) -> Library {
     let mut planted = lib.clone();
-    let make = planted.components.iter().find(|(n, _)| *n == name).unwrap().1.clone();
+    let make = planted.listed(name).unwrap().1.clone();
     planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || inverting(make()));
     planted
 }

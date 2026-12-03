@@ -8,8 +8,8 @@
 //! cursors. With the library: the two-level storage `brick_map` (offering a cursor) on the
 //! spine under `dda`, on the CPU and the GPU, equal to the reference, the cursor reported per
 //! edge and in the walk's shader; a storage without a cursor leaves the walk's shader without.
+use mr_testing::{graph, unopened};
 use std::collections::HashMap;
-use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -458,7 +458,7 @@ fn gpu_opens(lib: &Library) -> bool {
     match mr_core::Program::compile(&planted_graph(&["plain_table"], "seeker", true), lib) {
         Ok(_) => true,
         Err(e) => {
-            assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+            assert!(unopened(&e), "{e:?}");
             eprintln!("SKIPPED on the GPU: {e:?}");
             false
         }
@@ -563,12 +563,7 @@ fn the_empty_cursor_leaves_the_built_code_as_before() {
     assert!(built[0].iter().all(|s| !s.contains("cursor") && !s.contains("get_at")));
 }
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// Two frames of `g`'s image (the world arrives on the first).
 fn images(lib: &Library, g: &Graph) -> (mr_core::Program, Vec<Image>) {

@@ -51,7 +51,7 @@
 //! producer never holds the frame. A knob the edge's timing does not declare, and a value that is no such
 //! number, are refused with the reason. Graphs are configured only by node ids; no component
 //! is named.
-use std::fs;
+use mr_testing::{compiled, frame, frame_stored};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -61,7 +61,6 @@ use mr_parts::planted::within;
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, InputElement, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [80, 50];
 /// Values of the source each streaming run waits for.
 const VALUES: u64 = 5;
@@ -143,7 +142,7 @@ fn stream(ty: String, port: Port) -> Component {
 
 /// The library with the planted stream, of the type of spine.graph's world input.
 fn library() -> Library {
-    let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap()).unwrap();
+    let g = mr_testing::graph("spine.graph");
     let ty = g.inputs.iter().find(|i| i.name == "world").unwrap().ty.clone();
     let port = mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap();
     let mut lib = mr_parts::library();
@@ -154,7 +153,7 @@ fn library() -> Library {
 /// The graph with its world input made node `world`, the planted stream, giving 24 edits a
 /// value.
 fn graph(name: &str) -> Graph {
-    let mut g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+    let mut g = mr_testing::graph(name);
     let w = g.inputs.iter().position(|i| i.name == "world").unwrap();
     g.inputs.remove(w);
     g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], kernel: None, api: None, on: vec![] });
@@ -173,10 +172,7 @@ fn options() -> Options {
 
 /// `g` compiled; `None` where its devices cannot be opened here.
 fn compile(g: &Graph, lib: &Library) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
-    match Program::compile_with(g, lib, options()) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
-        made => Some(made),
-    }
+    compiled(g, lib, options())
 }
 
 fn image(p: &mut Program) -> Image {
@@ -222,7 +218,7 @@ fn an_asynchronous_edge_streams_from_its_producer() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     for name in NAMES {
-        let g = Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap();
+        let g = mr_testing::graph(name);
         let Some(plain) = fed(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
             continue;
@@ -564,7 +560,7 @@ fn relayed(g: &Graph, lib: &mut Library, slow: &Arc<Slow>) -> (Graph, usize, [us
     let e = &g.edges[k];
     let component = |id: &str| {
         let c = &g.nodes.iter().find(|n| n.id == id).unwrap().component;
-        (lib.components.iter().find(|(n, _)| n == c).unwrap().1)()
+        (lib.listed(c).unwrap().1)()
     };
     let (source, reader) = (component(&e.from.node), component(&e.to.node));
     let out = source.outputs.iter().position(|p| p.name == e.from.port).unwrap();
@@ -1159,7 +1155,7 @@ fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
 #[test]
 fn a_knob_an_edge_does_not_have_is_refused() {
     let lib = library();
-    let text = fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let text = mr_testing::graph_text("spine.graph");
     let edge = "edge world -> store.changes";
     let refused = |with: &str, says: &str| {
         let g = Graph::parse(&text.replace(edge, &format!("{edge} {with}"))).unwrap();
@@ -1199,7 +1195,7 @@ fn a_knob_an_edge_does_not_have_is_refused() {
 #[test]
 fn an_input_node_streams_to_its_reader() {
     let lib = mr_parts::library();
-    let parse = |n: &str| Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{n}")).unwrap()).unwrap();
+    let parse = mr_testing::graph;
     let mut plain = fed(&parse("spine.graph"), &lib).unwrap().unwrap();
     let plain: Vec<Image> = (0..2 * VALUES).map(|_| fed_image(&mut plain)).collect();
     let g = parse("spine-async.graph");
@@ -1226,30 +1222,6 @@ fn an_input_node_streams_to_its_reader() {
     assert_eq!(p.replaced(), [("world".to_string(), 2)]);
     fed_image(&mut p);
     assert_eq!(arrived(&p), 1);
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set and the inputs a world feeds fed
-/// first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    // The inputs a world feeds (how it looks; its changes come from the planted stream or a
-    // `Fed` program), as the program around a graph feeds them.
-    let _ = mr_parts::Feeder::of(p).feed(p);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Program, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    // The inputs a world feeds (how it looks; its changes come from the planted stream or a
-    // `Fed` program), as the program around a graph feeds them.
-    let _ = mr_parts::Feeder::of(p).feed(p);
-    p.frame_stored()
 }
 
 /// Logs what it takes; gives `base` plus the number of its runs.

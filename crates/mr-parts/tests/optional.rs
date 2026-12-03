@@ -8,8 +8,8 @@
 //! lacking it refused. With the library: the spine's walk over a storage offering `empty` and
 //! one not, on the CPU and the GPU, fused and not, equal to the reference, the choice reported
 //! per edge and seen in the shader.
+use mr_testing::{graph, unopened};
 use std::collections::HashMap;
-use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -433,7 +433,7 @@ fn gpu_opens(lib: &Library) -> bool {
     match mr_core::Program::compile(&planted_graph("plain_table", true), lib) {
         Ok(_) => true,
         Err(e) => {
-            assert!(e.iter().all(|e| e.reason.contains("cannot be opened")), "{e:?}");
+            assert!(unopened(&e), "{e:?}");
             eprintln!("SKIPPED on the GPU: {e:?}");
             false
         }
@@ -588,12 +588,7 @@ fn text_code_is_chosen_by_what_is_offered() {
     }
 }
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// Two frames of `g`'s image (the world arrives on the first).
 fn images(lib: &Library, g: &Graph, options: Options) -> (mr_core::Program, Vec<Image>) {

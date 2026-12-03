@@ -1,0 +1,99 @@
+//! What the crates' tests share: the shipped graphs read, a program's frames at a size.
+
+use mr_core::compile::Output;
+use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, Stored};
+use mr_parts::{Fed, Feeder, image::Image};
+
+/// The directory of the shipped graphs.
+pub const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
+
+/// The text of the shipped graph `name` (a file name in [`GRAPHS`]).
+pub fn graph_text(name: &str) -> String {
+    let path = format!("{GRAPHS}/{name}");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// The shipped graph `name`, parsed.
+pub fn graph(name: &str) -> Graph {
+    Graph::parse(&graph_text(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// A program whose frames feed the worlds of its input nodes first: a [`Fed`] by its feeder,
+/// a bare [`Program`] by one at the default settings, a value refused ignored (a failed
+/// program refuses every value; its frame says why).
+pub trait Framed {
+    /// The program.
+    fn program(&mut self) -> &mut Program;
+    /// One frame, the worlds fed first.
+    fn outputs(&mut self) -> Result<Vec<Output>, Failure>;
+    /// One frame's words of every output, the worlds fed first.
+    fn stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure>;
+}
+
+impl Framed for Fed {
+    fn program(&mut self) -> &mut Program {
+        &mut self.program
+    }
+    fn outputs(&mut self) -> Result<Vec<Output>, Failure> {
+        self.frame()
+    }
+    fn stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
+        self.frame_stored()
+    }
+}
+
+impl Framed for Program {
+    fn program(&mut self) -> &mut Program {
+        self
+    }
+    fn outputs(&mut self) -> Result<Vec<Output>, Failure> {
+        let _ = Feeder::of(self).feed(self);
+        self.frame()
+    }
+    fn stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
+        let _ = Feeder::of(self).feed(self);
+        self.frame_stored()
+    }
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output.
+pub fn outputs_at(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<Output>, Failure> {
+    // A failed program refuses inputs; its frame says why.
+    let _ = mr_parts::set_size(p.program(), s);
+    p.outputs()
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
+/// shows, as images.
+pub fn frame(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<(String, Image)>, Failure> {
+    outputs_at(p, s).map(|o| mr_parts::images(&o, Some(s)))
+}
+
+/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
+pub fn frame_stored(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
+    let _ = mr_parts::set_size(p.program(), s);
+    p.stored()
+}
+
+/// The frame size `s` given to the camera data of graph `g`, and the whole world to its world
+/// inputs at their default settings, as a program compiled anew is given first.
+pub fn sized(g: &Graph, s: [u32; 2]) -> Vec<InputValue> {
+    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let mut all = mr_parts::sized(g, s).unwrap();
+    all.extend(Feeder::new(&inputs).values());
+    all
+}
+
+/// Whether every reason a graph failed to compile is a device that cannot be opened here: the
+/// graph is not wrong, the machine lacks what it asks.
+pub fn unopened(e: &[Invalid]) -> bool {
+    e.iter().all(|e| e.reason.contains("cannot be opened"))
+}
+
+/// `g` compiled with `lib` and `options`; `None` where its devices cannot be opened here.
+pub fn compiled(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program, Vec<Invalid>>> {
+    match Program::compile_with(g, lib, options) {
+        Err(e) if unopened(&e) => None,
+        made => Some(made),
+    }
+}

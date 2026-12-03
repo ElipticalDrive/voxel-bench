@@ -9,6 +9,7 @@
 //! every round, ran the unit again) and read the whole grid of hits back each time (4096008
 //! bytes a round at 320 by 200), joined on the host and uploaded again for the shading: as
 //! with joining on the device off (`Options::join_on_device`), whose image is the same.
+use mr_testing::unopened;
 use std::fs;
 
 use mr_core::{Builds, Graph, Options, Program};
@@ -32,7 +33,7 @@ fn rounds_on_one_device_wait_once_each_and_cross_only_their_count() {
     let wait = Options { builds: Builds::Wait, ..Options::default() };
     let mut p = match Program::compile_with(&g, &mr_parts::library(), wait).map(mr_parts::Fed::new) {
         Ok(p) => p,
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+        Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
             return;
         }
@@ -68,7 +69,7 @@ fn rounds_joined_on_the_host_read_more_back_and_give_the_same_image() {
         let options = Options { builds: Builds::Wait, join_on_device, ..Options::default() };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), options).map(mr_parts::Fed::new) {
             Ok(p) => p,
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+            Err(e) if unopened(&e) => return None,
             Err(e) => panic!("{e:?}"),
         };
         p.set_knob("seed", "size", 8.0).unwrap();

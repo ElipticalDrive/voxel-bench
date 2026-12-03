@@ -16,6 +16,7 @@
 //! unlit, no built source holds the lit code or the lights, no edge or input node binds them;
 //! `multirenderer show` lists each output's supported and left-out features and the copies it
 //! reads.
+use mr_testing::graph_text;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -29,7 +30,6 @@ use mr_parts::{Fed, pipeline::Checked};
 const SHINE: Feature = Feature { name: "shine", doc: "planted" };
 const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
 const SIZE: [u32; 2] = [64, 40];
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 
 /// What a library's planted parts count and its back ends record: one per library, so tests
 /// run side by side.
@@ -796,7 +796,7 @@ fn recording(seen: &Arc<Seen>) -> Library {
 }
 
 fn spine(name: &str, lighting: Option<f64>) -> Graph {
-    let mut g = parse(&std::fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap());
+    let mut g = parse(&graph_text(name));
     if let Some(v) = lighting {
         g.set_output_knob("image", "lighting", v);
     }
@@ -820,7 +820,7 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
         Err(e) => panic!("{name}: {e}"),
     };
     let sources = seen.recorded();
-    let reference = parse(&std::fs::read_to_string(format!("{GRAPHS}/reference.graph")).unwrap());
+    let reference = parse(&graph_text("reference.graph"));
     let mut c = Checked::new(Fed::new(program), &g, Some(&reference));
     assert!(c.not_checked.is_none(), "{name}: {:?}", c.not_checked);
     c.set_size(SIZE).unwrap();
@@ -860,7 +860,7 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
 fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
     let seen = Arc::<Seen>::default();
     for name in ["spine.graph", "spine-gpu.graph"] {
-        let text = std::fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap();
+        let text = graph_text(name);
         let mut program = match compiled(&parse(&format!("{text}output plain = shade.colour lighting=0\n")), &library(&seen)) {
             Ok(p) => p,
             Err(e) if e.contains("cannot be opened") => {
@@ -905,7 +905,7 @@ fn show_lists_each_outputs_features() {
     let dir = std::env::temp_dir().join(format!("mr-features-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("two.graph");
-    let text = std::fs::read_to_string(format!("{GRAPHS}/spine.graph")).unwrap();
+    let text = graph_text("spine.graph");
     std::fs::write(&path, format!("{text}output plain = shade.colour lighting=0\noutput hits = prim.hits\n")).unwrap();
     // One node asked both ways is made once per way, `show` naming the copies each output reads.
     let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).env_remove("LD_LIBRARY_PATH").output().unwrap();
@@ -936,7 +936,7 @@ fn isolated_renderers_lit_and_unlit_are_checked_beside() {
             mr_core::Renderer::start("spine", move || compiled(&g, &mr_parts::library()))
         })
         .collect();
-    let reference = parse(&std::fs::read_to_string(format!("{GRAPHS}/reference.graph")).unwrap());
+    let reference = parse(&graph_text("reference.graph"));
     let given = |g: &Graph| {
         let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
         let mut v = mr_parts::sized(g, SIZE).unwrap();

@@ -2,17 +2,12 @@
 //! an iterated edge, against the spine's reference, for several seed tile sizes (one pixel: no
 //! round after the first), views and a world edited every frame; on the CPU and with the
 //! rounds on the GPU (skipped where `gpu` cannot be opened).
-use std::fs;
+use mr_testing::{frame, graph, unopened};
 
 use mr_parts::{Fed, image::Image};
 use mr_core::{Graph, Program};
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// `g` with the knobs set on the nodes of these ids (nodes not in `g` ignored).
 fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
@@ -32,7 +27,7 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
 fn frames(g: &Graph, knobs: &[(&str, &str, f64)], count: usize) -> Vec<Image> {
     let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
         Ok(p) => p,
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+        Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
             return vec![];
         }
@@ -82,19 +77,3 @@ fn discovery_follows_world_edits() {
     assert_equal(&[("world", "edits", 24.0)], 6);
 }
 
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
-}

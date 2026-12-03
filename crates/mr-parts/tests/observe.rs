@@ -17,15 +17,14 @@
 //! with the same probe bound to the edge in the graph. Observing on and off on a running
 //! program keeps its frames (state, late values) going as before. Probes are found by their
 //! meaning to the checks and their type; no part is named.
-use std::fs;
 
+use mr_testing::compiled;
 use mr_core::graph::{End, GateSpec};
 use mr_core::compile::Output;
-use mr_core::{Builds, Graph, Invalid, Library, Options, Program, Value};
+use mr_core::{Builds, Graph, Invalid, Library, Options, Value};
 use mr_parts::Fed;
 use mr_parts::planted::within;
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SIZE: [u32; 2] = [48, 32];
 const FRAMES: usize = 3;
 const NAMES: [&str; 4] = ["spine.graph", "spine-all-gpu.graph", "faces.graph", "discover.graph"];
@@ -39,7 +38,7 @@ std::thread_local! {
 /// The graph, the world fed to it (by [`compile`]) changing `edits` cells a frame.
 fn graph(name: &str, edits: f64) -> Graph {
     EDITS.with(|e| e.set(edits));
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
+    mr_testing::graph(name)
 }
 
 /// `g` compiled, its world input fed the test world with [`EDITS`] cells changed a frame.
@@ -49,10 +48,7 @@ fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<Invalid>>> {
         p.feeder.set("world", "edits", EDITS.with(|e| e.get())).unwrap();
         p
     };
-    match Program::compile_with(g, &mr_parts::library(), options).map(Fed::new).map(edited) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
-        made => Some(made),
-    }
+    compiled(g, &mr_parts::library(), options).map(|made| made.map(Fed::new).map(edited))
 }
 
 fn frame(p: &mut Fed) -> Vec<Output> {

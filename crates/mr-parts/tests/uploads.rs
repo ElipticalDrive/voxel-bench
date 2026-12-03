@@ -5,6 +5,7 @@
 //! the GPU each frame. Counted by `Program::uploaded` (bytes written from the host in a frame):
 //! a frame in which no value changed uploads nothing; each frame's image equals that of a
 //! program made anew from the same world and inputs.
+use mr_testing::unopened;
 use std::{collections::BTreeMap, fs};
 
 use mr_core::{Builds, Graph, InputElement, Options, Program};
@@ -42,7 +43,7 @@ impl Run {
         let wait = Options { builds: Builds::Wait, ..Options::default() };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
             Ok(p) => p,
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED: {e:?}");
                 return None;
             }

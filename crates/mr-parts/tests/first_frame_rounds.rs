@@ -8,6 +8,7 @@
 //! from the frame before. At 320 by 200 a round emits up to four times the tiles it reads:
 //! seed size 1, 1 round, 4 units (steady 2); 8, 4 rounds, 10 units (steady 5); 64, 7 rounds,
 //! 16 units (steady 8).
+use mr_testing::unopened;
 use std::fs;
 
 use mr_core::{Builds, Graph, Options, Program};
@@ -32,7 +33,7 @@ fn a_first_frame_of_rounds_runs_each_unit_at_most_once_more() {
         let made = Program::compile_with(&g, &mr_parts::library(), wait).map(mr_parts::Fed::new);
         let mut p = match made {
             Ok(p) => p,
-            Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+            Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED: {e:?}");
                 return;
             }

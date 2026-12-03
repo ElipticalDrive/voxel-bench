@@ -5,12 +5,11 @@
 //! input between frames moving in the image. These name no part: the graphs do. Two crowded
 //! meshes' queries joined: where the CPU and the GPU differ, the triangles are met, exactly, at
 //! one distance.
-use std::fs;
 
+use mr_testing::unopened;
 use mr_parts::{Fed, image::Image};
 use mr_core::{Graph, InputElement, Program};
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [160, 100];
 /// The material of the test's meshes, which the world (materials 1 to 5) never has.
 const MESH: u32 = 7;
@@ -19,7 +18,7 @@ const MESH: u32 = 7;
 /// shading in a kernel on the GPU (the triangle query's open function compiled into them with
 /// its state).
 fn graph(name: &str, gpu: bool) -> Graph {
-    let mut text = fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap();
+    let mut text = mr_testing::graph_text(name);
     if gpu {
         let on: Vec<String> = text
             .lines()
@@ -38,7 +37,7 @@ fn graph(name: &str, gpu: bool) -> Graph {
 fn program(g: &Graph) -> Option<Fed> {
     match Program::compile(g, &mr_parts::library()).map(Fed::new) {
         Ok(p) => Some(p),
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+        Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
             None
         }

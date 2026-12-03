@@ -8,20 +8,15 @@
 //! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
 //! change whose code does not build (refused) or that crashes (the program failed). Names no
 //! component and no API: each node's component and each API of the library is wrapped in turn.
-use mr_parts::{Fed, image::Image};
-use std::fs;
+use mr_testing::{frame, frame_stored, graph, unopened};
+use mr_parts::Fed;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 48];
 const GRAPH_NAMES: [&str; 2] = ["spine.graph", "spine-all-gpu.graph"];
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// The injection's state, one per library: tests run side by side.
 #[derive(Default)]
@@ -134,7 +129,7 @@ fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
     };
     match Program::compile_with(g, lib, options).map(Fed::new) {
         Ok(p) => Some(p),
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => {
+        Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
             None
         }
@@ -152,7 +147,7 @@ fn a_crash_in_any_node_leaves_the_program_running() {
         let mut crashed = 0;
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            let make = &lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1;
+            let make = &lib.listed(&node.component).unwrap().1;
             lib.components.push(("crashing", crashing(make, &inj)));
             let mut with = g.clone();
             with.nodes[i].component = "crashing".into();
@@ -252,7 +247,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
         let expected: Vec<_> = (0..3).map(|_| frame(&mut clean, SCREEN).unwrap()).collect();
         for (n, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            let make = lib.components.iter().find(|(c, _)| *c == node.component).unwrap().1.clone();
+            let make = lib.listed(&node.component).unwrap().1.clone();
             for i in 0..make().code.len() {
                 let text: &'static str = break_code(make().code[i].1).leak();
                 lib.components.retain(|(c, _)| *c != "broken");
@@ -598,7 +593,7 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
         let g = graph(name);
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            let make = &lib.components.iter().find(|(n, _)| *n == node.component).unwrap().1;
+            let make = &lib.listed(&node.component).unwrap().1;
             lib.components.push(("misputting", misputting(make, &inj)));
             let mut with = g.clone();
             with.nodes[i].component = "misputting".into();
@@ -669,7 +664,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                     let options = Options { builds, swap_checks: checks, ..Options::default() };
                     let mut p = match Program::compile_with(&g, &lib, options).map(Fed::new) {
                         Ok(p) => p,
-                        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => continue,
+                        Err(e) if unopened(&e) => continue,
                         Err(e) => panic!("{what}: {e:?}"),
                     };
                     p.finish_builds();
@@ -849,19 +844,3 @@ fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
     assert_eq!(waits, [1, 2]);
 }
 
-/// One frame of `p` at the frame size `s` (its size inputs set first): the outputs an observer
-/// shows, as images.
-#[allow(dead_code)]
-fn frame(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Image)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame().map(|o| mr_parts::images(&o, Some(s)))
-}
-
-/// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-#[allow(dead_code)]
-fn frame_stored(p: &mut Fed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, mr_core::Stored)>, mr_core::Failure> {
-    // A failed program refuses inputs; its frame says why.
-    let _ = mr_parts::set_size(p, s);
-    p.frame_stored()
-}

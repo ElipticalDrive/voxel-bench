@@ -3,6 +3,7 @@
 //! form calls none so, every caller built with its providers in place, whatever its domain,
 //! and both give the same images. And every native component offering or calling open
 //! functions states the element function a build needs.
+use mr_testing::graph;
 use std::fs;
 
 use mr_core::{Access, Builds, Domain, Graph, Options, Program, Read};
@@ -10,10 +11,6 @@ use mr_parts::{Fed, image::Image, indirect};
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 40];
-
-fn graph(name: &str) -> Graph {
-    Graph::parse(&fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap()).unwrap()
-}
 
 /// The images of the third frame of `g` (the world arrives on the first; the third runs after
 /// any frame that checks a build), and the calls made through dynamic forms in it.

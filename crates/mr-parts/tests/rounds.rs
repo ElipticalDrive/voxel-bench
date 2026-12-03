@@ -17,6 +17,7 @@
 //!
 //! Open functions read after the rounds run over their node's state as the last round left it
 //! (`tally`: counts its calls over the rounds; its open count equals its stored total).
+use mr_testing::unopened;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -427,7 +428,7 @@ fn run_with(text: &str, frames: usize, options: Options) -> Vec<HashMap<String, 
     };
     let cpu = all(&mut Program::compile_with(&graph(text, false), &lib, options).unwrap_or_else(|e| panic!("{e:?}")));
     match Program::compile_with(&graph(text, true), &lib, options) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => eprintln!("no GPU: wgsl skipped"),
+        Err(e) if unopened(&e) => eprintln!("no GPU: wgsl skipped"),
         made => {
             let gpu = all(&mut made.unwrap_or_else(|e| panic!("{e:?}")));
             assert_eq!(cpu, gpu, "wgsl differs from the CPU");
@@ -731,7 +732,7 @@ fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
                 output seen = t.seen\noutput mark = t.mark\noutput last = t.last\noutput total = t.total\n";
     let mut lib = library();
     let frames = |lib: &mr_core::Library| match Program::compile(&graph(text, true), lib) {
-        Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => None,
+        Err(e) if unopened(&e) => None,
         made => {
             let mut p = made.unwrap_or_else(|e| panic!("{e:?}"));
             Some((0..2).map(|_| p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, mut w, _)| (n, { w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>())

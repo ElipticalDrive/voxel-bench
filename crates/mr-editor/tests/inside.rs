@@ -1,6 +1,7 @@
 //! Looking inside, without a window: every type and value of the shipped graphs shown some way;
 //! a field's colours, legend and categories; the element at a pixel; edges observed by the
 //! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
+use mr_testing::graph_text;
 use std::{
     fs,
     time::{Duration, Instant},
@@ -370,7 +371,7 @@ fn a_tile_is_shown_as_its_menu_says() {
 /// The spine with an output of its colour without lighting, and the edge into the shading, which
 /// is made once per way, observed.
 fn both_ways() -> String {
-    let text = fs::read_to_string(format!("{ROOT}/graphs/spine.graph")).unwrap();
+    let text = graph_text("spine.graph");
     text.replace("edge prim.hits -> shade.hits", "edge prim.hits -> shade.hits observe seen") + "output plain = shade.colour lighting=0\n"
 }
 
