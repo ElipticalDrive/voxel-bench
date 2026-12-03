@@ -105,6 +105,11 @@ pub struct Score {
     /// What the component keeps (case, mode) that no reference of its type decides: flagged,
     /// neither scored nor failed.
     pub uncovered: Vec<(&'static str, &'static str)>,
+    /// The variant of its code it ran in, in words: what the way it was fed and read lacks of
+    /// the choices its code tests that another variant checked with it has (a function an
+    /// input's provider does not offer, a part an input does not hold or an output does not
+    /// give); none where it lacks none.
+    pub variant: Vec<String>,
     /// Its ideal-ness, or why none was made there ([`Unscored`]).
     pub outcome: Result<Ideal, Unscored>,
 }
@@ -331,6 +336,9 @@ impl std::fmt::Display for Score {
         }
         for (case, mode) in &self.cases {
             write!(f, "; case {case} {mode}{}", if self.free.contains(case) { " (left free)" } else { "" })?;
+        }
+        for v in &self.variant {
+            write!(f, "; {v}")?;
         }
         write!(f, "): ")?;
         if !self.uncovered.is_empty() {
@@ -985,7 +993,8 @@ fn ref_output(port: &str, k: usize) -> String {
 #[allow(clippy::too_many_arguments)]
 fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
-        return Ok(Candidates { sets: contract_graphs(name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect() });
+        let sets = contract_graphs(name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
+        return Ok(Candidates { sets, shown: vec![] });
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut base = Graph::default();
@@ -1019,6 +1028,8 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     // Outputs: through a probe of their type at each node where the library has one (open
     // ones must have one; a stored type's probe judges what its contract leaves free, such as
     // order), stored ones without a probe directly.
+    let mut shown: Vec<(usize, Shown)> = vec![];
+    let parts = |p: &crate::Port| p.parts.as_ref().map_or(vec![], |t| t.parts.iter().map(|q| q.name).collect::<Vec<_>>());
     for (o, port) in c.outputs.iter().enumerate() {
         let rk = paired(&c.outputs, o, &r.outputs);
         if ci.iter().any(|&(k, _)| k == o) || ri.iter().any(|&(k, _)| k == rk) {
@@ -1029,9 +1040,12 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         let probe = lib.made().parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.ty == port.ty).count() == 1).map(|p| (p.name, p.component.clone()));
         if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
+            let mut names = vec![(port.name.to_string(), parts(port))];
             for (k, id) in refs.iter().enumerate() {
                 base.outputs.push((ref_output(port.name, k), End { node: id.clone(), port: ro.into() }));
+                names.push((ref_output(port.name, k), parts(&r.outputs[rk])));
             }
+            shown.push((o, names));
             continue;
         }
         let (probe, pc) = probe.ok_or(format!("no probe of {}", port.ty_name))?;
@@ -1040,6 +1054,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.ty).copied().collect();
         let stay = staying(&pc.inputs[probed], &made).ok_or_else(|| format!("the probe {probe} cannot ask inside {}", made.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
         let whos = std::iter::once(("c".to_string(), port.name, kernel, Some(place.api))).chain(refs.iter().map(|id| (id.clone(), ro, None, None)));
+        let mut names = vec![];
         for (k, (who, from, kernel, api)) in whos.enumerate() {
             let who = who.as_str();
             let id = format!("probe_{who}_{o}");
@@ -1058,9 +1073,11 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             }
             for out in &pc.outputs {
                 let shown = if k == 0 { format!("{}.{}", port.name, out.name) } else { ref_output(&format!("{}.{}", port.name, out.name), k - 1) };
+                names.push((shown.clone(), parts(out)));
                 base.outputs.push((shown, End { node: id.clone(), port: out.name.into() }));
             }
         }
+        shown.push((o, names));
     }
     // Inputs: each fed once, read by both; every way of feeding them tried.
     let mut feeds = vec![];
@@ -1089,7 +1106,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         feeds.push(Feed { input: i, c: input.name, r: ri, refs: refs.clone(), ways });
     }
-    Ok(Candidates { sets: vec![(base, feeds)] })
+    Ok(Candidates { sets: vec![(base, feeds)], shown })
 }
 
 /// A node's iterated edges, as [`iterations`] gives them.
@@ -1110,6 +1127,10 @@ struct Feed {
 /// its feeds' ways, the last feed's way changing fastest.
 struct Candidates {
     sets: Vec<(Graph, Vec<Feed>)>,
+    /// Per output of the checked node shown by graph outputs (its index), those outputs
+    /// (theirs and the reference's, directly or through a probe), each with the parts its
+    /// type states, by name.
+    shown: Vec<(usize, Shown)>,
 }
 
 impl Candidates {
@@ -1119,6 +1140,12 @@ impl Candidates {
 
     fn extend(&mut self, other: Candidates) {
         self.sets.extend(other.sets);
+        for (o, names) in other.shown {
+            match self.shown.iter_mut().find(|(p, _)| *p == o) {
+                Some((_, mine)) => mine.extend(names.into_iter().filter(|n| !mine.contains(n)).collect::<Vec<_>>()),
+                None => self.shown.push((o, names)),
+            }
+        }
     }
 
     /// Where the `k`-th graph is: its base graph and the way of each of its feeds.
@@ -1146,19 +1173,32 @@ impl Candidates {
         before + self.sets[s].1.iter().zip(picks).fold(0, |k, (feed, &w)| k * feed.ways.len() + w)
     }
 
-    /// The indices of the graphs of the base graph of graph `k` differing from it in the way of
-    /// one feed alone: each other way of each feed once, the other feeds as in `k`.
-    fn each_way(&self, k: usize) -> Vec<usize> {
+    /// The graphs of the base graph of graph `k` differing from it in the way of one feed
+    /// alone: each other way of each feed once, the other feeds as in `k`; each as (feed, its
+    /// way, the graph's index).
+    fn each_way(&self, k: usize) -> Vec<(usize, usize, usize)> {
         let (s, picks) = self.locate(k);
         let mut found = vec![];
         for (f, feed) in self.sets[s].1.iter().enumerate() {
             for w in (0..feed.ways.len()).filter(|&w| w != picks[f]) {
                 let mut other = picks.clone();
                 other[f] = w;
-                found.push(self.index(s, &other));
+                found.push((f, w, self.index(s, &other)));
             }
         }
         found
+    }
+
+    /// The `k`-th graph, its outputs showing each output of the checked node listed in `leave`
+    /// asking every part but those listed with it (none listed: every part).
+    fn graph_leaving(&self, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Graph {
+        let mut g = self.graph(k);
+        for (o, out) in leave {
+            for (name, parts) in self.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n) {
+                g.asked.push((name.clone(), parts.iter().filter(|p| !out.contains(p)).map(|p| p.to_string()).collect()));
+            }
+        }
+        g
     }
 
     /// The `k`-th graph.
@@ -1220,7 +1260,7 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], variant: vec![], outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -1281,17 +1321,20 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
                     }
                 }
                 let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &made };
-                scores.push(Score {
-                    component: name.into(),
-                    reference: policy.reference.into(),
-                    placement: place.shown.clone(),
-                    modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
-                    regions,
-                    cases: policy.kept.clone(),
-                    free: policy.free.clone(),
-                    uncovered: policy.uncovered.clone(),
-                    outcome: check_at(lib, name, &c, policy.reference, &r, &place, sampling, &modes, &setup),
-                });
+                for (variant, outcome) in check_at(lib, name, &c, policy.reference, &r, &place, sampling, &modes, &setup) {
+                    scores.push(Score {
+                        component: name.into(),
+                        reference: policy.reference.into(),
+                        placement: place.shown.clone(),
+                        modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
+                        regions: regions.clone(),
+                        cases: policy.kept.clone(),
+                        free: policy.free.clone(),
+                        uncovered: policy.uncovered.clone(),
+                        variant,
+                        outcome,
+                    });
+                }
             }
         }
     }
@@ -1385,93 +1428,249 @@ impl Refused {
     }
 }
 
+/// The choices a node's code tested, answered ([`Program::choices_of`]).
+type Choices = Vec<(crate::Choice, bool)>;
+
+/// Per output of the checked node (its index), the parts left out of what the graph outputs
+/// showing it ask, by name.
+type Leave = Vec<(usize, Vec<&'static str>)>;
+
+/// The graph outputs showing one output of the checked node, each with the parts its type
+/// states, by name.
+type Shown = Vec<(String, Vec<&'static str>)>;
+
+/// The candidates of a check for a seed, set up so, and how many place the node whole.
+type Making<'a> = dyn Fn(u32, &Setup) -> Result<(Candidates, usize), Unscored> + 'a;
+
+/// One way of running a check: its graph among the candidates of a seed, the parts left out
+/// of the graph outputs showing outputs of the checked node ([`Candidates::graph_leaving`]),
+/// and the variant of the checked node's code it makes ([`Program::choices_of`]); for the
+/// first seed, its program.
+struct Run {
+    k: usize,
+    leave: Leave,
+    choices: Choices,
+    program: Option<Program>,
+}
+
+/// The failure, or what cannot be reached here, that `refusals` (each one way's) say where no
+/// way may run: any refusal for a fault is a failure, said by every such refusal (each once);
+/// with none, not reachable here where one at least was refused as unreachable, said by
+/// those; else (every way unfit, or none) a failure said by every refusal.
+fn refused(refusals: &[(Refused, String)]) -> Unscored {
+    let fault = refusals.iter().any(|(r, _)| *r == Refused::Fault);
+    let unreachable = !fault && refusals.iter().any(|(r, _)| *r == Refused::Unreachable);
+    let saying = |r: Refused| if unreachable { r == Refused::Unreachable } else { !fault || r == Refused::Fault };
+    let mut said: Vec<&str> = vec![];
+    for (_, why) in refusals.iter().filter(|(r, _)| saying(*r)) {
+        if !said.contains(&why.as_str()) {
+            said.push(why);
+        }
+    }
+    let why = if said.is_empty() { "no graph to try".to_string() } else { said.join(" | ") };
+    Unscored { why, unreachable }
+}
+
+/// The choices among `choices` of input `i`.
+fn of_input(choices: &[(crate::Choice, bool)], i: usize) -> Choices {
+    use crate::Choice::{InputHolds, Offered};
+    choices.iter().filter(|(c, _)| matches!(c, Offered(j, _) | InputHolds(j, _) if *j == i)).cloned().collect()
+}
+
+/// The ways a check runs, chosen for the first seed among `candidates`, each giving a variant
+/// of the checked node's code no other gives (the choices its code tested, answered:
+/// [`Program::choices_of`]), in this order: the first graph that compiles; each other way of
+/// feeding each input once, the other inputs fed as in it (a sum of the inputs' ways); each
+/// combination of the variants of its inputs these give, one way per variant of each input
+/// (the product of the inputs' variants, not of their ways); and with each of those, each
+/// subset of the parts its code tests on each output shown held, the graph outputs showing it
+/// asking every other part as ever. A refusal for a fault in any graph compiled, such as in
+/// code one provider chooses, is a failure whichever compiled; where none compiled, the
+/// refusals say why ([`refused`]). A fault arising only from a combination of particular
+/// providers of two different inputs giving no variant of their own is seen only where that
+/// combination is among those tried.
+fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates: &Candidates, options: Options) -> Result<Vec<Run>, Unscored> {
+    let mut refusals = vec![];
+    let mut tried = std::collections::BTreeSet::new();
+    let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Option<Program> {
+        if !tried.insert((k, leave.to_vec())) {
+            return None;
+        }
+        match Program::compile_with(&left_out(lib, c, modes, candidates.graph_leaving(k, leave)), lib, options) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")));
+                None
+            }
+        }
+    };
+    let mut kept: Vec<Run> = vec![];
+    // A way is kept where its variant is new.
+    let keep = |kept: &mut Vec<Run>, k: usize, leave: Leave, p: Program| {
+        let choices = p.choices_of("c");
+        if !kept.iter().any(|w| w.choices == choices) {
+            kept.push(Run { k, leave, choices, program: Some(p) });
+        }
+    };
+    let Some((k0, p0)) = (0..candidates.len()).find_map(|k| compile(k, &[]).map(|p| (k, p))) else {
+        return Err(refused(&refusals));
+    };
+    let (s, picks) = candidates.locate(k0);
+    let feeds = &candidates.sets[s].1;
+    // Per feed, one way per variant of its input: its own first.
+    let mut variants: Vec<Vec<(Choices, usize)>> =
+        feeds.iter().zip(&picks).map(|(f, &w)| vec![(of_input(&p0.choices_of("c"), f.input), w)]).collect();
+    keep(&mut kept, k0, vec![], p0);
+    for (f, w, j) in candidates.each_way(k0) {
+        if let Some(p) = compile(j, &[]) {
+            let own = of_input(&p.choices_of("c"), feeds[f].input);
+            if !variants[f].iter().any(|(v, _)| *v == own) {
+                variants[f].push((own, w));
+            }
+            keep(&mut kept, j, vec![], p);
+        }
+    }
+    // Combinations of variants of several inputs, each other's first.
+    let mut combos: Vec<Vec<usize>> = vec![vec![]];
+    for v in &variants {
+        combos = combos.into_iter().flat_map(|c| v.iter().map(move |(_, w)| c.iter().copied().chain([*w]).collect())).collect();
+    }
+    for combo in combos.into_iter().filter(|p| p.iter().zip(&picks).filter(|(a, b)| a != b).count() > 1) {
+        let j = candidates.index(s, &combo);
+        if let Some(p) = compile(j, &[]) {
+            keep(&mut kept, j, vec![], p);
+        }
+    }
+    // The parts its code tests on each output shown, and each subset of them held.
+    let mut tested: Vec<(usize, Vec<String>)> = vec![];
+    for (choice, _) in kept.iter().flat_map(|w| &w.choices) {
+        if let crate::Choice::OutputHolds(o, part) = choice
+            && candidates.shown.iter().any(|(p, _)| p == o)
+        {
+            match tested.iter_mut().find(|(p, _)| p == o) {
+                Some((_, parts)) if !parts.contains(part) => parts.push(part.clone()),
+                Some(_) => {}
+                None => tested.push((*o, vec![part.clone()])),
+            }
+        }
+    }
+    let mut leaves: Vec<Leave> = vec![vec![]];
+    for (o, parts) in &tested {
+        // Its parts by the names the graph outputs showing it state.
+        let named: Vec<&'static str> = candidates.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n.iter().flat_map(|(_, q)| q)).copied().filter(|q| parts.iter().any(|p| p == q)).collect();
+        let mut names: Vec<&'static str> = vec![];
+        for q in named {
+            if !names.contains(&q) {
+                names.push(q);
+            }
+        }
+        leaves = leaves
+            .into_iter()
+            .flat_map(|l| {
+                let names = &names;
+                (0..1u32 << names.len()).map(move |out| {
+                    let gone: Vec<&'static str> = names.iter().enumerate().filter(|(b, _)| out >> b & 1 == 1).map(|(_, q)| *q).collect();
+                    l.iter().cloned().chain((!gone.is_empty()).then_some((*o, gone))).collect()
+                })
+            })
+            .collect();
+    }
+    let bases: Vec<usize> = kept.iter().map(|w| w.k).collect();
+    for k in bases {
+        for leave in leaves.iter().filter(|l| !l.is_empty()) {
+            if let Some(p) = compile(k, leave) {
+                keep(&mut kept, k, leave.clone(), p);
+            }
+        }
+    }
+    if refusals.iter().any(|(r, _)| *r == Refused::Fault) {
+        return Err(refused(&refusals));
+    }
+    Ok(kept)
+}
+
+/// The variant of `c`'s code `choices` say, in words, for its scores' keys: what it lacks that
+/// another of the variants run (`all`) has, each choice its code tests answered no here and yes
+/// there (a function an input's provider does not offer, a part an input does not hold or an
+/// output does not give). The variant given the most has none, so where only one variant runs
+/// its key is the one a component testing no choice has, and a choice answered alike in every
+/// variant run (such as of a part a test's own library adds, never read) changes no key.
+fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -> Vec<String> {
+    use crate::Choice::{InputHolds, Offered, OutputHolds};
+    let input = |i: usize| c.inputs.get(i).map_or("?", |p| p.name);
+    choices
+        .iter()
+        .filter(|(choice, yes)| !yes && all.iter().any(|w| w.contains(&(choice.clone(), true))))
+        .map(|(choice, _)| match choice {
+            Offered(i, name) => format!("{} offers no {name}", input(*i)),
+            InputHolds(i, part) => format!("{} holds no {part}", input(*i)),
+            OutputHolds(o, part) => format!("{} gives no {part}", c.outputs.get(*o).map_or("?", |p| p.name)),
+        })
+        .collect()
+}
+
+/// The check of `c` at `place` in `modes`: per variant of its code its ways of being fed and
+/// read give ([`ways`]), the variant in words ([`variant`]) and its score over every seed and
+/// frame; or one score saying why none ran.
 #[allow(clippy::too_many_arguments)]
-fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Ideal, Unscored> {
+fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Vec<(Vec<String>, Result<Ideal, Unscored>)> {
     let options = Options { fuse: false, ..Options::default() };
+    let open = c.outputs.iter().any(|o| o.stored.is_none());
+    let candidates = |seed: u32, setup: &Setup| -> Result<(Candidates, usize), Unscored> {
+        let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup).map_err(Unscored::failed)?;
+        let whole = candidates.len();
+        if open {
+            candidates.extend(graphs(lib, name, c, reference, r, place, seed, sampling.ways, false, modes, setup).map_err(Unscored::failed)?);
+        }
+        Ok((candidates, whole))
+    };
+    let Some(&first) = sampling.seeds.first() else { return vec![] };
+    let ranks = setup.rank.map_or(1, |r| (r.most + 1).min(2));
+    let chosen = candidates(first, &Setup { ranks, ..*setup }).and_then(|(cs, _)| ways(lib, c, modes, &cs, options));
+    match chosen {
+        Err(e) => vec![(vec![], Err(e))],
+        Ok(ways) => {
+            let contract = probes_contract(c, r);
+            let words: Vec<Vec<String>> = ways.iter().map(|w| variant(c, &w.choices, &ways.iter().map(|v| &v.choices).collect::<Vec<_>>())).collect();
+            ways.into_iter().zip(words).map(|(w, words)| (words, run_way(c, contract, w, sampling, setup, options, lib, modes, &candidates))).collect()
+        }
+    }
+}
+
+/// Run `way` of a check of `c` (chosen for the first seed, its program made for it) run for
+/// every seed and frame, the graphs of each seed by `candidates`.
+#[allow(clippy::too_many_arguments)]
+fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, setup: &Setup, options: Options, lib: &Library, modes: &[(&'static str, Mode)], candidates: &Making) -> Result<Ideal, Unscored> {
     let mut kept = Ideal::default();
-    // The way of feeding run for the first seed is kept for the others.
-    let mut way = None;
     // As many ranks as were needed so far: the last gives no answer that is new.
     let mut ranks = setup.rank.map_or(1, |r| (r.most + 1).min(2));
-    let open = c.outputs.iter().any(|o| o.stored.is_none());
-    let contract = probes_contract(c, r);
     let mut seeds = sampling.seeds.iter();
     let mut next = seeds.next();
     'seeds: while let Some(&seed) = next {
         let setup = &Setup { ranks, ..*setup };
         // Kept once the ranks run were enough for every frame.
         let mut ideal = kept.clone();
-        let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup).map_err(Unscored::failed)?;
-        let whole = candidates.len();
-        if open {
-            candidates.extend(graphs(lib, name, c, reference, r, place, seed, sampling.ways, false, modes, setup).map_err(Unscored::failed)?);
+        let (candidates, whole) = candidates(seed, setup)?;
+        if way.k >= candidates.len() {
+            return Err(refused(&[]));
         }
-        let mut refusals = vec![];
-        let mut program = None;
-        // For the first seed the graphs are compiled in order up to the first that compiles,
-        // which runs and is kept for the other seeds; then each other way of feeding each input
-        // once, the other inputs fed as in it (a sum of the inputs' ways, not their product;
-        // none compiled twice). A refusal for a fault in any of them, such as in code one
-        // provider chooses, is a failure whichever compiled. A fault arising only from a
-        // combination of particular providers of two different inputs is seen only where that
-        // combination is among those tried.
-        let first = way.is_none();
-        let mut to_try = Some(way.unwrap_or(0)).filter(|&k| k < candidates.len());
-        let mut tried = std::collections::BTreeSet::new();
-        let mut each_way = vec![];
-        while let Some(k) = to_try {
-            tried.insert(k);
-            let g = &left_out(lib, c, modes, candidates.graph(k));
-            match Program::compile_with(g, lib, options) {
-                Ok(p) if program.is_none() => {
-                    way = Some(k);
-                    // Providers' ids start with their input's prefix, `i`.
-                    ideal.fed = g
-                        .nodes
-                        .iter()
-                        .filter(|n| n.id.starts_with('i'))
-                        .map(|n| match &n.api {
-                            Some(api) => format!("{} ({api})", n.component),
-                            None => n.component.clone(),
-                        })
-                        .collect();
-                    ideal.open_only = k >= whole;
-                    ideal.devices = p.device_names();
-                    program = Some(p);
-                    if first {
-                        each_way = candidates.each_way(k);
-                        each_way.reverse();
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
-            }
-            to_try = if !first {
-                None
-            } else if program.is_none() {
-                Some(k + 1).filter(|&k| k < candidates.len())
-            } else {
-                std::iter::from_fn(|| each_way.pop()).find(|j| !tried.contains(j))
-            };
-        }
-        // Ways refused only for what cannot be reached here, or as not fitting, are set aside
-        // and the rest judged: any refusal for a fault is a failure, said by every such refusal
-        // (each once), whether or not another way compiled; with none, where no way compiled,
-        // not reachable here where one at least was refused as unreachable, said by those; else
-        // (every way unfit) a failure said by every refusal.
-        let fault = refusals.iter().any(|(r, _)| *r == Refused::Fault);
-        let Some(mut p) = program.filter(|_| !fault) else {
-            let unreachable = !fault && refusals.iter().any(|(r, _)| *r == Refused::Unreachable);
-            let saying = |r: Refused| if unreachable { r == Refused::Unreachable } else { !fault || r == Refused::Fault };
-            let mut said: Vec<&str> = vec![];
-            for (_, why) in refusals.iter().filter(|(r, _)| saying(*r)) {
-                if !said.contains(&why.as_str()) {
-                    said.push(why);
-                }
-            }
-            let why = if said.is_empty() { "no graph to try".to_string() } else { said.join(" | ") };
-            return Err(Unscored { why, unreachable });
+        let g = &left_out(lib, c, modes, candidates.graph_leaving(way.k, &way.leave));
+        let mut p = match way.program.take() {
+            Some(p) => p,
+            None => Program::compile_with(g, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]))?,
         };
+        // Providers' ids start with their input's prefix, `i`.
+        ideal.fed = g
+            .nodes
+            .iter()
+            .filter(|n| n.id.starts_with('i'))
+            .map(|n| match &n.api {
+                Some(api) => format!("{} ({api})", n.component),
+                None => n.component.clone(),
+            })
+            .collect();
+        ideal.open_only = way.k >= whole;
+        ideal.devices = p.device_names();
         for frame in 0..sampling.frames {
             let outputs = p
                 .frame_stored()

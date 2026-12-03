@@ -2,8 +2,10 @@
 //! floor and no tolerance. A key is what was checked: the component, its reference, the API and
 //! device it ran on (with the device's own name where results may differ by device in
 //! rounding), the mode of each knob declaring modes, the regions sampled, the corner cases the
-//! reference was set to (the component's policy, [`crate::Cases`]); a knob trading quality is
-//! therefore another key, and a trade never a failure. What fed its inputs (the providers'
+//! reference was set to (the component's policy, [`crate::Cases`]), the variant of its code
+//! that ran (what it lacks that another variant checked with it has:
+//! [`crate::check::Score::variant`]); a knob trading quality is therefore another key, and a
+//! trade never a failure. What fed its inputs (the providers'
 //! components, the first way that compiles) is recorded with the key but is not part of it, so
 //! a component added to the library feeds a check another way without re-keying it: the score
 //! is judged against the record, and the change of providers said.
@@ -196,6 +198,9 @@ pub fn key(s: &Score) -> String {
     }
     for (case, mode) in &s.cases {
         k += &format!("; case {case} {mode}");
+    }
+    for v in &s.variant {
+        k += &format!("; {v}");
     }
     k + ")"
 }

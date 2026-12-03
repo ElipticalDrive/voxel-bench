@@ -74,15 +74,46 @@ pub struct Knobs {
     pub held_in: Vec<(usize, &'static str)>,
     /// The parts held by the value on each output (output index, part's name).
     pub held_out: Vec<(usize, &'static str)>,
+    /// What its code asked of it by [`Knobs::offered`], [`Knobs::input_holds`] and
+    /// [`Knobs::output_holds`] (shared by its clones): the choices its code makes, each a
+    /// variant a check compares ([`Knobs::choices`]).
+    pub tested: Tested,
+}
+
+/// One choice a node's code tests ([`Knobs::tested`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Choice {
+    /// Whether the node bound to the input (index) offers the optional function named.
+    Offered(usize, String),
+    /// Whether the value on the input (index) holds the part named.
+    InputHolds(usize, String),
+    /// Whether the value on the output (index) holds the part named.
+    OutputHolds(usize, String),
+}
+
+/// The choices a node's code asked of its knobs, each once, as one record its knobs' clones
+/// share.
+#[derive(Clone, Debug, Default)]
+pub struct Tested(std::sync::Arc<std::sync::Mutex<Vec<Choice>>>);
+
+impl Tested {
+    fn add(&self, c: Choice) {
+        let mut list = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !list.contains(&c) {
+            list.push(c);
+        }
+    }
 }
 
 impl Knobs {
     /// Whether the value on input `input` holds the part `part` of its type.
     pub fn input_holds(&self, input: usize, part: &str) -> bool {
+        self.tested.add(Choice::InputHolds(input, part.into()));
         self.held_in.contains(&(input, part))
     }
     /// Whether the value written on output `output` holds the part `part` of its type.
     pub fn output_holds(&self, output: usize, part: &str) -> bool {
+        self.tested.add(Choice::OutputHolds(output, part.into()));
         self.held_out.contains(&(output, part))
     }
     /// Whether the node is made with the feature named `feature`.
@@ -92,7 +123,25 @@ impl Knobs {
     /// Whether the node bound to input `input` offers the optional function `name`: a node
     /// object chooses its code by it when it is made, never while running.
     pub fn offered(&self, input: usize, name: &str) -> bool {
+        self.tested.add(Choice::Offered(input, name.into()));
         self.offered.iter().any(|&(i, n)| i == input && n == name)
+    }
+    /// Each choice its code tested ([`Knobs::tested`]), sorted, with how its knobs answer it
+    /// now: the variant of its code it is made in.
+    pub fn choices(&self) -> Vec<(Choice, bool)> {
+        let mut list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        list.sort();
+        let answer = |c: &Choice| match c {
+            Choice::Offered(i, n) => self.offered.iter().any(|&(j, m)| j == *i && m == n),
+            Choice::InputHolds(i, p) => self.held_in.iter().any(|&(j, m)| j == *i && m == p),
+            Choice::OutputHolds(o, p) => self.held_out.iter().any(|&(j, m)| j == *o && m == p),
+        };
+        list.into_iter()
+            .map(|c| {
+                let yes = answer(&c);
+                (c, yes)
+            })
+            .collect()
     }
     /// The value of knob `name`; panics if the component declares none so.
     pub fn get(&self, name: &str) -> f64 {

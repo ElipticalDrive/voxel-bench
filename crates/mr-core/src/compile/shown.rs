@@ -28,6 +28,16 @@ impl Program {
         self.handles.iter().map(|(n, h)| (n.clone(), h.as_ref().map(|_| ()).map_err(Clone::clone))).collect()
     }
 
+    /// The choices the code of node `id` tested and how they are answered: the variant of its
+    /// code it was made in ([`crate::Knobs::choices`]; of every node compiled from it, each
+    /// once).
+    pub fn choices_of(&self, id: &str) -> Vec<(crate::Choice, bool)> {
+        let mut all: Vec<(crate::Choice, bool)> = self.plan.nodes.iter().filter(|n| n.id == id).flat_map(|n| n.knobs.choices()).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     /// The names of the devices the program opened back ends on, where a device has a name of
     /// its own (`Backend::device_name`), each once, in the order opened.
     pub fn device_names(&self) -> Vec<String> {

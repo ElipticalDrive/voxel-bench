@@ -137,6 +137,10 @@ impl Io<'_> {
     pub fn output(&self, i: usize) -> Option<&Value> {
         self.outputs[i].as_ref()
     }
+    /// The value output `i` holds so far in this call, taken out (none left stored).
+    pub fn take_output(&mut self, i: usize) -> Option<Value> {
+        self.outputs[i].take()
+    }
     /// Stores output `i` from a value as the system holds it (of the output's carried type).
     pub fn put_value(&mut self, i: usize, value: Value) {
         self.outputs[i] = Some(value);

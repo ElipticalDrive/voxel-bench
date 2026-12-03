@@ -1,6 +1,10 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 query_join vs nearest_of (scalar on cpu; case join first; fed by brute_walk, cell_map, random_changes, brute_walk, cell_map, random_changes)	query.hits	12288/12288
+query_join vs nearest_of (scalar on cpu; case join first; query gives no orientation; fed by brute_walk, cell_map, random_changes, brute_walk, cell_map, random_changes)	query.hits	12288/12288
 query_join vs nearest_of (scalar on cpu; first crowded; second crowded; case join first; fed by triangle_walk, random_triangles, triangle_walk, random_triangles)	query.hits	12288/12288
+query_join vs nearest_of (scalar on cpu; first crowded; second crowded; case join first; query gives no orientation; fed by triangle_walk, random_triangles, triangle_walk, random_triangles)	query.hits	12288/12288
 query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	6502/12288	orientation=4835 largest 3 by 0,4294,541	t=3874 largest 2931 by 0,2092,1277,308,112,44,25,4,6,3,2,0,1
+query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case join first; query gives no orientation; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	8414/12288	t=3874 largest 2931 by 0,2092,1277,308,112,44,25,4,6,3,2,0,1
 query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; first crowded; second crowded; case join first; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	12147/12288	t=141 largest 2 by 0,124,17
+query_join vs nearest_of (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; first crowded; second crowded; case join first; query gives no orientation; fed by triangle_query, random_triangles, triangle_query, random_triangles)	query.hits	12147/12288	t=141 largest 2 by 0,124,17

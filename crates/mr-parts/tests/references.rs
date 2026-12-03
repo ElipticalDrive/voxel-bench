@@ -1916,12 +1916,71 @@ fn a_fault_in_code_one_provider_chooses_fails_in_either_order() {
         assert!(scores.iter().all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
         let (first, second) = if offering_first { (b.offering, b.plain) } else { (b.plain, b.offering) };
         let fed = |s: &&Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().any(|f| f.starts_with(first)) && !i.fed.iter().any(|f| f.starts_with(second)));
-        assert!(scores.iter().filter(there).all(|s| fed(&s)), "fed first by {first}: {:#?}", shown(&scores));
+        assert!(scores.iter().find(there).is_some_and(|s| fed(&s)), "fed first by {first}: {:#?}", shown(&scores));
         let scores = check(&b.library(&lib, true, offering_first), b.name, &sampling);
         println!("{:#?}", shown(&scores));
         let fault = |s: &&Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("this is not"));
         assert!(scores.iter().any(|s| there(&s)) && scores.iter().filter(there).all(|s| fault(&s)), "{:#?}", shown(&scores));
         assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
+    }
+}
+
+/// Each score of `broken` at a placement in `api` beside the score of `mended` of the same key:
+/// both run (else none); `mended` scoring at every key `broken` has.
+fn beside<'a>(broken: &'a [Score], mended: &'a [Score], api: &str) -> Vec<(&'a Score, f64, f64)> {
+    let key = mr_core::guard::key;
+    let there = |s: &&Score| s.placement.starts_with(&format!("{api} on "));
+    let mut pairs = vec![];
+    for b in broken.iter().filter(there) {
+        let m = mended.iter().find(|m| key(m) == key(b)).unwrap_or_else(|| panic!("no mended score of {}", key(b)));
+        if let (Ok(bi), Ok(mi)) = (&b.outcome, &m.outcome) {
+            pairs.push((b, bi.fraction(), mi.fraction()));
+        }
+    }
+    pairs
+}
+
+/// Planted: a technique whose node gives stale values only where its input's provider offers a
+/// function (chosen as native code chooses), fed by a provider not offering it first and one
+/// offering it second: the variant the second makes scores below the technique's own there,
+/// every other as the technique; mended, it scores as the technique in both.
+#[test]
+fn a_wrong_value_in_code_a_provider_that_is_not_first_chooses_scores_lower() {
+    let lib = mr_parts::library();
+    let b = mr_testing::stale_branch(&lib);
+    let sampling = Sampling { seeds: vec![1], frames: 3, ways: Sampling::WAYS };
+    let mended = check(&b.library(&lib, false, false), b.name, &sampling);
+    let broken = check(&b.library(&lib, true, false), b.name, &sampling);
+    let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let lacks = format!("{} offers no {}", b.input, b.offered);
+    let pairs = beside(&broken, &mended, b.api);
+    let chosen = |s: &Score| !s.variant.contains(&lacks);
+    assert!(pairs.iter().any(|(s, ..)| chosen(s)) && pairs.iter().any(|(s, ..)| !chosen(s)), "{:#?}", shown(&broken));
+    for (s, bf, mf) in &pairs {
+        assert!(if chosen(s) { bf < mf } else { bf == mf }, "{s}: broken {bf}, mended {mf}");
+        let fed_first = s.outcome.as_ref().is_ok_and(|i| i.fed.iter().any(|f| f.starts_with(b.plain)));
+        assert!(chosen(s) || fed_first, "{s}");
+    }
+    assert!(mended.iter().filter(|s| s.placement.starts_with(&format!("{} on ", b.api))).all(|s| s.outcome.is_ok()), "{:#?}", shown(&mended));
+}
+
+/// Planted: a technique whose node gives stale values only where one of its outputs does not
+/// hold a part of its type (chosen as native code chooses): the variant whose graph outputs do
+/// not ask that part scores below the technique's own there, every other as the technique.
+#[test]
+fn a_wrong_value_in_code_for_a_part_not_held_scores_lower() {
+    let lib = mr_parts::library();
+    let u = mr_testing::stale_unheld(&lib);
+    let sampling = Sampling { seeds: vec![1], frames: 3, ways: Sampling::WAYS };
+    let mended = check(&u.library(&lib, false), u.name, &sampling);
+    let broken = check(&u.library(&lib, true), u.name, &sampling);
+    let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let unheld = format!("{} gives no {}", u.output, u.part);
+    let pairs = beside(&broken, &mended, u.api);
+    let chosen = |s: &Score| s.variant.contains(&unheld);
+    assert!(pairs.iter().any(|(s, ..)| chosen(s)) && pairs.iter().any(|(s, ..)| !chosen(s)), "{:#?}", shown(&broken));
+    for (s, bf, mf) in &pairs {
+        assert!(if chosen(s) { bf < mf } else { bf == mf }, "{s}: broken {bf}, mended {mf}");
     }
 }
 

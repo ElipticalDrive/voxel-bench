@@ -265,7 +265,7 @@ pub fn unbuildable_branch(lib: &Library) -> Branch {
                     lines.insert(line + 1, format!("this is not {a} code;"));
                     *code = Box::leak(lines.join("\n").into_boxed_str());
                 }
-                Some(Branch { name: p.name, api, ty, offering, plain, broken, mended: c.clone() })
+                Some(Branch { name: p.name, api, ty, input, offered: name, offering, plain, broken, mended: c.clone() })
             })
         })
         .expect("a technique choosing its code by what a provider offers, and providers both ways")
@@ -279,6 +279,10 @@ pub struct Branch {
     pub api: &'static str,
     /// The type of the input it chooses by.
     pub ty: std::any::TypeId,
+    /// That input's name.
+    pub input: &'static str,
+    /// The name of the function it chooses by.
+    pub offered: &'static str,
     /// A part giving that type offering the name the line asks.
     pub offering: &'static str,
     /// A part giving that type without offering it.
@@ -309,6 +313,144 @@ impl Branch {
         for (k, part) in kept.into_iter().enumerate() {
             l.components.insert(k, part);
         }
+        l
+    }
+}
+
+/// A node giving each output of a function the value it gave at the call of it before (stale;
+/// at its first call, that of a second call): wrong wherever what it reads changes between
+/// frames.
+struct Stale {
+    inner: Box<dyn mr_core::DynNode>,
+    outputs: usize,
+    last: std::collections::HashMap<(usize, usize), mr_core::Value>,
+}
+
+impl mr_core::DynNode for Stale {
+    fn call(&mut self, function: usize, io: &mut mr_core::Io) {
+        self.inner.call(function, io);
+        for o in 0..self.outputs {
+            let Some(now) = io.take_output(o) else { continue };
+            let before = match self.last.insert((function, o), now) {
+                Some(before) => before,
+                // At its first call, a second call's value.
+                None => {
+                    self.inner.call(function, io);
+                    io.take_output(o).expect("given at the first call")
+                }
+            };
+            io.put_value(o, before);
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.inner.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.inner.words()
+    }
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+        self.inner.grow(read)
+    }
+    fn grow_reads(&self) -> Vec<usize> {
+        self.inner.grow_reads()
+    }
+    fn refusal_reads(&self) -> Vec<usize> {
+        self.inner.refusal_reads()
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        self.inner.refused(read)
+    }
+    fn takes_words(&self) -> bool {
+        self.inner.takes_words()
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.inner.take_words(words);
+    }
+}
+
+/// `c` its node made [`Stale`] where `stale` says, given its knobs (as a native node chooses
+/// its code by them).
+fn stale_where(c: &mr_core::Component, stale: impl Fn(&mr_core::Knobs) -> bool + Send + Sync + 'static) -> mr_core::Component {
+    let (new, outputs) = (c.new.clone(), c.outputs.len());
+    let new = mr_core::node_maker(move |k| {
+        let inner = new(k);
+        if stale(k) { Box::new(Stale { inner, outputs, last: Default::default() }) } else { inner }
+    });
+    mr_core::Component { new, ..c.clone() }
+}
+
+/// The APIs `c` is placed in that are native.
+fn native_places(lib: &Library, c: &mr_core::Component) -> Vec<&'static str> {
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    mr_core::check::placements(lib, c).into_iter().map(|q| q.api).filter(|a| native(a)).collect()
+}
+
+/// Planted: the library's first technique (compared with a reference) placed in a native API
+/// with an input that one part with code there gives offering a function and another gives
+/// without: its node [`Stale`] only where the input's provider offers it, the choice made as a
+/// native node makes it ([`mr_core::Knobs::offered`]) ([`Branch`]; its API the native one).
+pub fn stale_branch(lib: &Library) -> Branch {
+    let made = lib.made();
+    made.parts
+        .iter()
+        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared))
+        .find_map(|p| {
+            let c = &p.component;
+            let api = *native_places(lib, c).first()?;
+            c.inputs.iter().enumerate().find_map(|(i, input)| {
+                let of_type = |q: &mr_core::meta::Part| q.component.outputs.iter().filter(|o| o.ty == input.ty).flat_map(|o| o.offers.clone()).collect::<Vec<_>>();
+                let gives = |q: &&mr_core::meta::Part| q.name != p.name && lib.has_code(&q.component, api) && q.component.outputs.iter().any(|o| o.ty == input.ty);
+                let (offering, name) = made.parts.iter().filter(gives).find_map(|q| of_type(q).first().map(|&n| (q.name, n)))?;
+                let plain = made.parts.iter().filter(gives).find(|q| !of_type(q).contains(&name))?.name;
+                let broken = stale_where(c, move |k| k.offered(i, name));
+                Some(Branch { name: p.name, api, ty: input.ty, input: input.name, offered: name, offering, plain, broken, mended: c.clone() })
+            })
+        })
+        .expect("a technique placed natively whose input is given by providers offering a function and not")
+}
+
+/// Planted: the library's first technique (compared with a reference, with inputs) placed in a
+/// native API with an output whose type states parts: its node [`Stale`] only where the
+/// value on that output does not hold the type's first part, the choice made as a native node
+/// makes it ([`mr_core::Knobs::output_holds`]).
+pub fn stale_unheld(lib: &Library) -> Unheld {
+    let made = lib.made();
+    made.parts
+        .iter()
+        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && !p.component.inputs.is_empty())
+        .find_map(|p| {
+            let c = &p.component;
+            let api = *native_places(lib, c).first()?;
+            let (o, port) = c.outputs.iter().enumerate().find(|(_, o)| o.parts.as_ref().is_some_and(|t| !t.parts.is_empty()))?;
+            let part = port.parts.as_ref()?.parts[0].name;
+            let broken = stale_where(c, move |k| !k.output_holds(o, part));
+            Some(Unheld { name: p.name, api, output: port.name, part, broken, mended: c.clone() })
+        })
+        .expect("a technique placed natively with an output stating parts")
+}
+
+/// What [`stale_unheld`] planted.
+pub struct Unheld {
+    /// The technique's name.
+    pub name: &'static str,
+    /// The native API it is placed in.
+    pub api: &'static str,
+    /// The output whose parts it chooses by.
+    pub output: &'static str,
+    /// The part it chooses by.
+    pub part: &'static str,
+    /// The technique made stale where the output does not hold the part.
+    pub broken: mr_core::Component,
+    /// The technique as it is.
+    pub mended: mr_core::Component,
+}
+
+impl Unheld {
+    /// `lib` with the technique broken or mended.
+    pub fn library(&self, lib: &Library, broken: bool) -> Library {
+        let mut l = lib.clone();
+        let c = if broken { self.broken.clone() } else { self.mended.clone() };
+        l.components.iter_mut().find(|(n, _)| *n == self.name).expect("listed").1 = mr_core::component_maker(move || c.clone());
         l
     }
 }
