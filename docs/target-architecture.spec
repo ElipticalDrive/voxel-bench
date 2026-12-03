@@ -179,7 +179,7 @@ rel casts_rays(Any), fits(Component, Node), unwieldy(Node)
 rel preset(Any), reaches(Any, Node), via_boundary(Any)
 rel observed(Edge), gated(Edge), exists_in(Edge, Program), output_of(Any, Graph)
 rel takes_async(Input), joined(Node, Node, Graph), waits_for(Any, Any), fails(Any)
-rel first(Frame), resized(Frame)
+rel first(Frame), resized(Edge, Frame)   -- the extent of e's own grid differs from prev(f)'s; never for a value with no grid extent
 fn value : (Any, Frame) -> Value          -- what a port holds in a frame
 fn at_end : (Output, Frame) -> Value
 fn prev : Frame -> Frame
@@ -239,7 +239,7 @@ G11a o must   all e: Edge | timing(e) in Timing               -- each edge says 
 G12 o  default all e: Edge | timing(e) = InFrame
 G13 o  is     timing(e) = Iterated => [N9]
 G14 o:11-30 is all e: Edge, f: Frame | timing(e) = Late =>
-                value(dst(e), f) = (if first(f) or resized(f) then empty(type(e)) else at_end(src(e), prev(f)))
+                value(dst(e), f) = (if first(f) or resized(e, f) then empty(type(e)) else at_end(src(e), prev(f)))
 G14a o:11-30 is "last frame's value of an open function is the function over its node's state as it stood at the end of the frame before"   -- a copy paid only where the state is written before the caller runs
 G14b o:11-30 must "the empty value of an open type is stated by the edge type, as code per API"
 G14c o:11-30 must all e: Edge | "type(src(e)) states no empty value, or has neither it nor a stored form" and timing(e) in "Late, Async" => refuses(Compiler, e)   -- TypeMismatch [L4]

@@ -188,8 +188,13 @@ arrives: in this frame (possibly iterated), from the previous frame, or asynchro
 - *In this frame* is the default.
 - *Iterated*: see work that creates work, under [Nodes](#nodes).
 - *From the previous frame*: the edge carries the value its output held at the end of the
-  frame before; in the first frame, and after the frame's size changes, the input takes the
-  empty value of its type (no items, a grid of empty elements) (owner, 2026-11-30).
+  frame before; in the first frame, and in the first frame after the extent of its value's
+  own grid changes (a grid of another size cannot be carried), the input takes the empty
+  value of its type (no items, a grid of empty elements) (owner, 2026-11-30). A value with
+  no grid extent of its own (an open function, a set of items, an input value) is carried
+  across any change of size. Inputs such as the world and the view are set from outside the
+  graph and never change during a frame, so they are read as they are at every point, late
+  or not (owner, 2026-12-02).
   - Last frame's value of an open function is the function over its node's state as it stood
     at the end of the frame before; the system keeps that state, paying a copy only where
     the state is written before the caller runs (owner, 2026-11-30).

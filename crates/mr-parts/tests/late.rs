@@ -7,7 +7,8 @@
 //! the world's edits seen a frame late). The first frame takes the empty value of the type (no
 //! items, a grid of empty elements; open functions: every ray misses, so one colour), a grid
 //! also the first after its grid changes size (the frame's size set anew; shown on the CPU and
-//! the GPU, fused and not). A camera states no
+//! the GPU, fused and not); a value with no grid extent of its own (a set of items, open
+//! functions, an input value) is carried across a change of size. A camera states no
 //! empty value, so it is refused as a type mismatch. A cycle is
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
 //! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
@@ -299,7 +300,7 @@ impl mr_core::DynNode for Ask {
 /// (gives open functions, taking none) and `take` (reads open functions late, gives their value
 /// for 0), native only.
 fn linked() -> mr_core::Library {
-    use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Stored, Write, Out};
+    use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Write, Out};
     fn part(inputs: Vec<Port>, outputs: Vec<Port>, domain: Domain, out: Out, calls: bool, new: fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode>) -> Component {
         let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         Component {
@@ -329,20 +330,22 @@ fn linked() -> mr_core::Library {
     lib.components.extend([
         ("link", (|| part(vec![open("b")], vec![open("f")], Domain::Open, Out::Callable, true, |_| Box::new(Link(true)))) as fn() -> Component),
         ("base", (|| part(vec![], vec![open("f")], Domain::Open, Out::Callable, false, |_| Box::new(Link(false)))) as fn() -> Component),
-        ("take", (|| {
-            let number = Port::of::<Vec<u32>>("out").stored(Stored {
-                words: 1,
-                types: &[],
-                shared: None,
-                upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-                download: |w, _| Box::new(w.to_vec()),
-                measure: None,
-                fields: &[],
-            });
-            part(vec![open("f")], vec![number], Domain::Once, Out::One, true, |_| Box::new(Ask))
-        }) as fn() -> Component),
+        ("take", (|| part(vec![open("f")], vec![numbers("out")], Domain::Once, Out::One, true, |_| Box::new(Ask))) as fn() -> Component),
     ]);
     lib
+}
+
+/// A port of numbers, each a word: native only.
+fn numbers(name: &'static str) -> mr_core::Port {
+    mr_core::Port::of::<Vec<u32>>(name).stored(mr_core::Stored {
+        words: 1,
+        types: &[],
+        shared: None,
+        upload: |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
+        download: |w, _| Box::new(w.to_vec()),
+        measure: None,
+        fields: &[],
+    })
 }
 
 /// Late edges whose open functions call each other in a cycle are a self-reference error, of
@@ -362,4 +365,137 @@ fn late_edges_calling_each_other_in_a_cycle_are_a_self_reference() {
     let chain = "node b = base\nnode h = link\nnode t = take\noutput t = t.out\nedge b.f -> h.b late\nedge h.f -> t.f late\n";
     let got = run(chain).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(got.len(), 3, "{got:?}");
+}
+
+/// Emits the frame's number, from 1, as one item.
+struct Count(u32);
+
+impl mr_core::DynNode for Count {
+    fn call(&mut self, _: usize, io: &mut mr_core::Io) {
+        self.0 += 1;
+        io.put(0, vec![self.0]);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.0]]
+    }
+}
+
+/// Gives open functions answering the first item it reads (0 where none).
+struct Answer;
+
+impl mr_core::DynNode for Answer {
+    fn call(&mut self, _: usize, io: &mut mr_core::Io) {
+        let first = io.input::<Vec<u32>>(0).first().copied().unwrap_or(0);
+        io.put::<Opened>(0, std::sync::Arc::new(move |_| first));
+    }
+}
+
+/// Hands on the words of the value it reads, by the stored form of its input's type.
+struct Words(fn(&mr_core::Value) -> Vec<u32>);
+
+impl mr_core::DynNode for Words {
+    fn call(&mut self, _: usize, io: &mut mr_core::Io) {
+        let words = (self.0)(io.value(0).expect("a value"));
+        io.put(0, words);
+    }
+}
+
+/// The type of the input whose words planted `input_words` hands on.
+static WORDS_OF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// [`linked`] with planted `count` (a set of one item, the frame's number), `answer` (open
+/// functions answering the item it reads), `item_words` (hands on the items it reads) and
+/// `input_words` (hands on the words of a value of type `ty`), native only.
+fn counted(ty: &str) -> mr_core::Library {
+    use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Write, Out};
+    fn part(inputs: Vec<Port>, output: Port, domain: Domain, how: Access, writes: Vec<Write>, new: fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode>) -> Component {
+        let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        let reads = if inputs.is_empty() { vec![Read::State] } else { vec![Read::Input { input: 0, how }] };
+        Component {
+            doc: "A planted node.",
+            inputs,
+            outputs: vec![output],
+            knobs: vec![],
+            functions: vec![FnDecl { name: "f", domain, reads, writes, pure: false, apis: native }],
+            new,
+            code: vec![],
+            meta: &[],
+            known: mr_core::known::none,
+            cases: Default::default(),
+        }
+    }
+    fn input() -> Port {
+        let ty = WORDS_OF.get().expect("the input's type");
+        Port { name: "in", ..mr_core::input::stored_type(&mr_parts::library(), ty).unwrap() }
+    }
+    fn open() -> Port {
+        Port::of::<Opened>("f").empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[], offers: &[] })
+    }
+    fn one() -> Vec<Write> {
+        vec![Write::Output { port: 0, how: Out::One }]
+    }
+    let _ = WORDS_OF.set(ty.into());
+    assert_eq!(WORDS_OF.get().map(String::as_str), Some(ty), "one input type per test binary");
+    let mut lib = linked();
+    lib.components.extend([
+        ("count", (|| part(vec![], numbers("out"), Domain::Once, Access::AtAny, vec![Write::State, Write::Output { port: 0, how: Out::Emit }], |_| Box::new(Count(0)))) as fn() -> Component),
+        ("answer", || part(vec![numbers("in")], open(), Domain::Open, Access::AtAny, vec![Write::Output { port: 0, how: Out::Callable }], |_| Box::new(Answer))),
+        ("item_words", || part(vec![numbers("in")], numbers("out"), Domain::Once, Access::AtAny, one(), |_| Box::new(Words(|v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone())))),
+        ("input_words", || part(vec![input()], numbers("out"), Domain::Once, Access::AtAny, one(), |_| Box::new(Words(input().stored.expect("a stored form").upload)))),
+    ]);
+    lib
+}
+
+/// A frame's outputs: name, words.
+type Frame = Vec<(String, Vec<u32>)>;
+
+/// Values with no grid extent of their own are carried across a change of the frame's size: a
+/// late set of items, late open functions and a late input value hold in each frame what they
+/// held at the end of the frame before (the first frame: the empty value), also in the first
+/// frame of another size, in which the graph's grids change extent. Planted nodes, natively, on
+/// the spine graphs (their image's grids changing size), compared with the same graph with no
+/// edge late; the input is the one whose value holds the frame's size.
+#[test]
+fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
+    let _keep = mr_core::Keep::new();
+    for name in ["spine.graph", "spine-gpu.graph"] {
+        let g = graph(name);
+        let sized = mr_parts::inputs_of(&g);
+        let size = g.inputs.iter().find(|i| mr_parts::dimensioned(&sized).iter().any(|(n, _)| *n == i.name)).expect("an input holding the size");
+        let lib = counted(&size.ty);
+        let mut text = fs::read_to_string(format!("{GRAPHS}/{name}")).unwrap();
+        text += &format!(
+            "node c = count\nnode a = answer\nnode t = take\nnode i = item_words\nnode v = input_words\n\
+             edge c.out -> a.in\nedge c.out -> i.in late\nedge a.f -> t.f late\nedge {} -> v.in late\n\
+             output items = i.out\noutput open = t.out\noutput input = v.out\n",
+            size.name
+        );
+        let late = Graph::parse(&text).unwrap();
+        let mut plain = late.clone();
+        plain.edges.iter_mut().for_each(|e| e.late = false);
+        let run = |g: &Graph| -> Option<Vec<Frame>> {
+            let mut p = match Program::compile_with(g, &lib, options(true)).map(Fed::new).map(edited) {
+                Err(e) if e.iter().all(|e| e.reason.contains("cannot be opened")) => return None,
+                made => made.unwrap_or_else(|e| panic!("{name}: {e:?}")),
+            };
+            let sizes = [[80, 50], [80, 50], [40, 30], [40, 30], [80, 50]];
+            Some(sizes.into_iter().map(|s| frame_stored(&mut p, s).unwrap().into_iter().map(|(n, w, _)| (n, w)).collect()).collect())
+        };
+        let (Some(late), Some(plain)) = (run(&late), run(&plain)) else {
+            eprintln!("SKIPPED: {name}");
+            continue;
+        };
+        let of = |f: &Frame, n: &str| f.iter().find(|o| o.0 == n).unwrap().1.clone();
+        // The image's grids change extent in frames 2 and 4.
+        let pixels: Vec<usize> = plain.iter().map(|f| of(f, "image").len()).collect();
+        assert!(pixels[1] != pixels[2] && pixels[3] != pixels[4], "{name}: {pixels:?}");
+        assert!(of(&plain[1], "input") != of(&plain[2], "input"), "{name}: the input does not change with the size");
+        assert_eq!((of(&late[0], "items"), of(&late[0], "open")), (vec![], vec![0]), "{name}: the first frame");
+        for k in 1..late.len() {
+            for out in ["items", "open", "input"] {
+                assert_eq!(of(&late[k], out), of(&plain[k - 1], out), "{name}, frame {k}, {out}: not the frame before's");
+            }
+        }
+        println!("{name}: a late set of items, open functions and input carried across each change of size");
+    }
 }
