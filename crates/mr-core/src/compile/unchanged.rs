@@ -5,11 +5,12 @@
 //! functions writing its state; an input node's value set to other words than it held). A
 //! function's mark is what it reads: per input the count of the slot read (of a slot whose
 //! writer runs only inside its callers, fused or open, that writer's own mark), and its node's
-//! state count when it reads or writes its state (a state written may depend on the state
-//! before: a generator's frame). A function is not run when it is pure, its mark equals the one
-//! it had when it last ran and every output it writes holds last frame's value still; nor when
-//! it runs once per item of an input holding none and writes nothing but its state. So a
-//! function writing its state runs in every frame, and so does what reads that state.
+//! state count when it reads its state (a function states what it reads, its state included: one
+//! that writes its state without reading it sets it from its other reads alone, and the checker
+//! shows one that does not). A function is not run when it is pure, its mark equals the one it
+//! had when it last ran and every output it writes holds last frame's value still; nor when it
+//! runs once per item of an input holding none and writes nothing but its state. So a function
+//! reading its state, and what reads that, runs in every frame it changes.
 //!
 //! Everything runs where these counts do not reach: in rounds and what writes a value read in
 //! them, while built code is compared with what it replaces, split across engines, through
@@ -96,7 +97,7 @@ impl Program {
                 mark.push(self.plan.nodes[n].bound[input].map_or(0, |s| self.slot_count(s, depth)));
             }
         }
-        if decl.reads.contains(&Read::State) || decl.writes_state() {
+        if decl.reads.contains(&Read::State) {
             mark.push(self.state_count(n));
         }
         mark

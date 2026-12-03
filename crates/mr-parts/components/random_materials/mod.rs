@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::edges::materials::{self, Material};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
 struct Node {
     seed: u32,
@@ -40,7 +40,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             name: "materials",
             domain: Domain::Once,
-            reads: vec![],
+            reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],

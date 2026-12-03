@@ -376,6 +376,9 @@ N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it r
                 and (writes(f, Scatter) => declares(f, combine(f)))
               -- Access: at its own index, at any index, by calling. Write: its own state, one value at its
               -- own index, a scatter with a combine (unique, nearest wins), items emitted
+N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_after(f) = g(declared_reads(f))
+              -- a function states what it reads, its own state included; the checker runs it twice on equal
+              -- reads from different starting states and shows a differing one
 N6a o  may    "the list of facts grows when a technique needs more"
 N7  p  must   all f: Function, k: Frame | writes(f, Scatter) => declares(f, grid_size(f, k))
               -- stated from a value f reads: the output's size the camera data carries, one element per pixel

@@ -167,6 +167,45 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
     call_all(c, &mut *node, &order, inputs)
 }
 
+/// Whether every function of `c` writing its state declares reading it: one that does not is
+/// run twice on equal reads from different starting states (a fresh node and one that ran
+/// the function twice), and the outputs and state words compared; one that differs is a
+/// function reading its state without saying so. The reads are the inputs of the component's
+/// known answers (none to give: a component taking inputs without known answers is not run).
+pub fn undeclared_state_reads(c: &Component) -> Result<(), String> {
+    let (c, knobs) = &whole_made(c);
+    let silent: Vec<usize> = (0..c.functions.len())
+        .filter(|&f| c.functions[f].writes_state() && !c.functions[f].reads.contains(&crate::Read::State))
+        .collect();
+    if silent.is_empty() {
+        return Ok(());
+    }
+    let known = if c.inputs.is_empty() { vec![] } else { catch_unwind(c.known).unwrap_or_default() };
+    let mut reads: Vec<Vec<Option<Value>>> = known.into_iter().flat_map(|k| k.frames.into_iter().map(|f| f.inputs)).collect();
+    if c.inputs.is_empty() {
+        reads.push(vec![]);
+    }
+    for f in silent {
+        for inputs in &reads {
+            let inputs: Vec<Option<&Value>> = inputs.iter().map(Option::as_ref).collect();
+            let node = || catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).ok();
+            let (Some(mut fresh), Some(mut used)) = (node(), node()) else { continue };
+            let order = [f];
+            let ran = (0..2).try_for_each(|_| call_all(c, &mut *used, &order, &inputs).map(drop));
+            let (Ok(_), Ok(a), Ok(b)) = (ran, call_all(c, &mut *fresh, &order, &inputs), call_all(c, &mut *used, &order, &inputs)) else { continue };
+            let words = |o: &Option<Value>, p: usize| o.as_ref().and_then(|v| c.outputs[p].stored.map(|s| (s.upload)(v)));
+            let output = (0..c.outputs.len()).find(|&p| words(&a[p], p) != words(&b[p], p));
+            if let Some(p) = output {
+                return Err(format!("`{}` writes its state and reads it without declaring Read::State: run again on the same reads from another state, its output `{}` differs", c.functions[f].name, c.outputs[p].name));
+            }
+            if fresh.takes_words() && used.takes_words() && fresh.words() != used.words() {
+                return Err(format!("`{}` writes its state and reads it without declaring Read::State: run again on the same reads from another state, its state differs", c.functions[f].name));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Runs every known answer of `c`: how many passed, or why it is not trusted (it has none, or
 /// one failed).
 pub fn trust(c: &Component) -> Result<usize, String> {

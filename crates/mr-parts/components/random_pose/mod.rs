@@ -3,7 +3,7 @@
 //! point within 4 cells of it, never straight up or down, through a camera of a field of view
 //! between 30 and 90 degrees and a lens shift between -1 and 1. `seed` chooses them.
 use crate::edges::camera_data::{self, View};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -60,7 +60,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             name: "view",
             domain: Domain::Once,
-            reads: vec![],
+            reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],

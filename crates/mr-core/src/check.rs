@@ -598,6 +598,13 @@ pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'stati
     (scores, uncovered)
 }
 
+/// Every component of the library that writes its state and reads it without declaring it
+/// ([`crate::known::undeclared_state_reads`]): its name and why.
+pub fn undeclared_state_reads(lib: &Library) -> Vec<(&'static str, String)> {
+    let made = lib.made();
+    made.parts.iter().filter_map(|p| crate::known::undeclared_state_reads(&p.component).err().map(|e| (p.name, e))).collect()
+}
+
 /// A node with the knobs it gets: `seed` where declared.
 pub(crate) fn node(id: &str, component: &str, c: &Component, kernel: Option<&str>, api: Option<&str>, seed: u32) -> NodeSpec {
     NodeSpec {
@@ -1025,6 +1032,9 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], outcome: Err(e) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
+    }
+    if let Err(why) = crate::known::undeclared_state_reads(&c) {
+        return vec![unscored("-", format!("component `{name}`: {why}"))];
     }
     if references_of(lib, &c).is_empty() {
         return vec![unscored("-", "no reference of its type".into())];

@@ -133,7 +133,7 @@ fn stream(ty: String, port: Port) -> Component {
         functions: vec![FnDecl {
             name: "changes",
             domain: Domain::Once,
-            reads: vec![],
+            reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),

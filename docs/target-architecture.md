@@ -328,6 +328,11 @@ by calling); what it writes (its own state, one value at its own index, a scatte
 combine such as unique or nearest-wins, or items emitted); whether it is pure; and its device
 and API pairs. The list may grow when a technique needs more.
 
+A function states what it reads, its own state included. One that writes its state without
+declaring that it reads it sets it from its declared reads alone, and the system relies on that:
+it does not run such a function again while those reads are unchanged. The checker shows one
+that does read it undeclared.
+
 - **◇** A scatter writes into a grid whose size it states for the frame from a value it reads
   (the output's size the camera data carries: one element per pixel); the API gives every
   index the empty value first and combines what lands. A scatter whose API runs the function several times per call writes nothing

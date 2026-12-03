@@ -1,7 +1,7 @@
 //! A generator of lights and sky for the checks of components: each frame a random sky colour
 //! and six random side lights, each number on a grid of 1/256 from 0 to 1. `seed` chooses them.
 use crate::edges::lights::{self, Lights};
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
     seed: u32,
@@ -34,7 +34,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             name: "lights",
             domain: Domain::Once,
-            reads: vec![],
+            reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar"],
