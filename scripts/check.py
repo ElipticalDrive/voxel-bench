@@ -8,7 +8,9 @@ Default: spec build clippy test. `spec`: the lint of the architecture's symbolic
 (optimised, debug assertions and overflow checks on), warnings count as failures. `clippy`:
 clippy over the workspace, every warning a failure. `test`: the workspace's tests in the
 `verify` profile, the binding tests among them; `test FILE...` only those test files (e.g.
-`test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests. `release`:
+`test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests; a name may
+carry its directory and `.rs` (dropped), one matching no test file of the workspace is an
+error before anything is built, and a run of names in which no test ran fails. `release`:
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
 `rust-toolchain.toml`). `all`: everything."""
 import collections
@@ -35,6 +37,10 @@ for i, w in enumerate(what):
     if w not in STEPS and i and (what[i - 1] == "test" or what[i - 1] in files):
         files.append(w)
 what = [w for w in what if w not in files]
+files = [os.path.basename(f).removesuffix(".rs") for f in files]
+known = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]}
+if missing := [f for f in files if f not in known]:
+    sys.exit(f"no such test file: {' '.join(missing)}")
 
 
 START = time.monotonic()
@@ -130,7 +136,11 @@ def tests(name, s, t):
     p = f = i = 0
     for m in re.finditer(r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", t):
         p += int(m[1]); f += int(m[2]); i += int(m[3])
+    none = bool(files) and p + f == 0
+    s = s or int(none)
     print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
+    if none:
+        print(" no test ran")
     for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n)", t, re.M | re.S):
         print(" FAIL", m[1]); print("  " + "\n  ".join(m[2].splitlines()[:8]))
     for m in re.finditer(r"^devices opened anew: (.*)$", t, re.M):
