@@ -346,6 +346,10 @@ decides whether to call again.
   the iterated edge carries no items.
 - An iterated edge carries a set of items; anything else on one is a type mismatch (owner,
   2026-11-30).
+- An iterated edge closes a cycle of the frame: a way back from its reader to its writer
+  through edges that are not late or asynchronous. One closing none (the only way back is a
+  late or asynchronous edge, or there is none) is a type mismatch; feedback through late or
+  asynchronous edges stays valid (owner, 2026-12-02).
 - Cycles of iterated edges that share a function are one block, repeated until none of its
   iterated edges carries items; each fed input takes its own edge's value of the round
   before, empty when that round wrote none (owner, 2026-11-30).

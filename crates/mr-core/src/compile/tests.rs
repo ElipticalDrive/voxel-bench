@@ -358,7 +358,13 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
         ]
     );
     let r = reasons(&format!("{g}node t = seeds\nedge t.out -> h.in iterated\n"));
-    assert_eq!(r, ["t.out -> h.in: it closes no cycle: `f` reads the input and does not lead to `t.f`, which writes the value"]);
+    assert_eq!(r, ["t.out -> h.in: mismatched types: an iterated edge closes a cycle of the frame, and `f` reads the input without leading to `t.f`, which writes the value"]);
+    // The only way back is a late edge: the iterated edge closes no cycle of the frame.
+    let late = "node s = seeds\nnode t = halve\nnode h = halve\nedge s.out -> t.in\n\
+                edge t.next -> h.in late\nedge h.next -> t.in iterated\n";
+    let r = reasons(late);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(r[0].starts_with("h.next -> t.in: mismatched types: an iterated edge closes a cycle of the frame"), "{r:?}");
     let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in\nedge b.out -> b.in iterated\n");
     assert!(r[0].starts_with("b.out -> b.in: mismatched types: an iterated edge carries a set of items"), "{r:?}");
 }

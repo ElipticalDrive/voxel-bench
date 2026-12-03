@@ -392,6 +392,7 @@ N9a p  must   all e: Edge, k: Nat | timing(e) = Iterated =>
 N9b p  must   all e: Edge | timing(e) = Iterated => "the system repeats, as one block until e carries no items," cycle(e)
 N9c o:11-30 must all e: Edge | timing(e) = Iterated and "e carries other than a set of items" => refuses(Compiler, e)   -- TypeMismatch [L4]
 N9d o:11-30 is "cycles of iterated edges sharing a function are one block, repeated until none of its iterated edges carries items; each fed input takes its own edge's value of the round before, empty when that round wrote none"
+N9e o:12-02 must all e: Edge | timing(e) = Iterated and "no path of edges neither late nor asynchronous leads from the reader of dst(e) to the writer of src(e)" => refuses(Compiler, e)   -- TypeMismatch [L4]
 N10 o:11-30 must   all o: Output, k: Nat | "o is an output of the cycle read after it" => value(o, f) = joined_value(o, k)
               -- emitted items one after the other; a unique scatter: each index from the round that wrote it
 N10a o:12-01 must all e: Edge | timing(e) = Iterated and "type(src(e)) has no stored form" => refuses(Compiler, e)   -- TypeMismatch [L4]

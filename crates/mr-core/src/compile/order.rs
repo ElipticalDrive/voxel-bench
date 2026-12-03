@@ -157,7 +157,7 @@ fn blocks(
             errors.push(invalid(
                 &it.at,
                 format!(
-                    "it closes no cycle: `{}` reads the input and does not lead to `{}`, which writes the value",
+                    "mismatched types: an iterated edge closes a cycle of the frame, and `{}` reads the input without leading to `{}`, which writes the value",
                     nodes[n].decl.functions[ids[r].1].name,
                     plan.name(wn, wf)
                 ),

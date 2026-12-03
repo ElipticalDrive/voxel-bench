@@ -30,10 +30,7 @@ use std::sync::OnceLock;
 const SEEDS: u64 = 100;
 
 /// Seeds left out of the default set, each with what it found (never silently).
-const LEFT_OUT: &[(u64, &str)] = &[(
-    21,
-    "an input `tiles` bound twice from one output, by a plain and an iterated edge: refused as `it closes no cycle`, a reason the document does not list",
-)];
+const LEFT_OUT: &[(u64, &str)] = &[];
 
 /// Seeds whose graphs once found something, each with what it found: they stay tests.
 const REPLAY: &[(u64, &str)] = &[

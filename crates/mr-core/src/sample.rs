@@ -13,7 +13,7 @@
 //! stay inside it where it states how. An edge closing a cycle is mostly marked `late`, one not
 //! closing one sometimes `late`, or `async` where its input takes that; an input carrying
 //! emitted items is sometimes bound a second time by an `iterated` edge closing a cycle through
-//! its node. A generator with nothing to read, giving a stored value an input takes anywhere,
+//! its node within the frame (an iterated edge closing none is refused as a type mismatch). A generator with nothing to read, giving a stored value an input takes anywhere,
 //! is an input node instead, fed values of its kind by the caller ([`Feeds`]). The graph shows
 //! some of its stored outputs, unread ones first.
 //!
@@ -95,13 +95,23 @@ fn over_grid(lib: &Library, c: &Component, port: usize) -> bool {
 
 /// Whether node `from` leads to node `to` through the graph's edges (or is it).
 fn leads(g: &Graph, from: &str, to: &str) -> bool {
+    reaches(g, from, to, |_| true)
+}
+
+/// Whether node `from` leads to node `to` within one frame: through plain edges only, not late,
+/// asynchronous or iterated ones.
+fn leads_in_frame(g: &Graph, from: &str, to: &str) -> bool {
+    reaches(g, from, to, |e| !e.late && !e.asynchronous && !e.iterated)
+}
+
+fn reaches(g: &Graph, from: &str, to: &str, take: impl Fn(&EdgeSpec) -> bool) -> bool {
     let mut seen = vec![from.to_string()];
     let mut next = vec![from.to_string()];
     while let Some(n) = next.pop() {
         if n == to {
             return true;
         }
-        for e in g.edges.iter().filter(|e| e.from.node == n) {
+        for e in g.edges.iter().filter(|e| e.from.node == n && take(e)) {
             if !seen.contains(&e.to.node) {
                 seen.push(e.to.node.clone());
                 next.push(e.to.node.clone());
@@ -303,7 +313,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 .iter()
                 .enumerate()
                 .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == input.ty).map(move |(o, _)| (n, o)))
-                .filter(|&(n, o)| items(&parts[made[n].part].1, o) && leads(&g, &dst, &format!("n{n}")))
+                .filter(|&(n, o)| items(&parts[made[n].part].1, o) && leads_in_frame(&g, &dst, &format!("n{n}")))
                 .collect();
             if let Some(&(n, o)) = rng.pick(&back) {
                 let mut e = edge((&format!("n{n}"), parts[made[n].part].1.outputs[o].name), (&dst, input.name));
