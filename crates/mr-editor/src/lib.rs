@@ -94,13 +94,7 @@ impl App {
         if let Some(script) = &mut self.script {
             for (path, image) in ui::shots(ctx) {
                 script.shot();
-                match save_png(&path, &image) {
-                    Ok(()) => self.editor.note("", Said::new(Kind::File, "", format!("saved {}", path.display()))),
-                    Err(e) => {
-                        eprintln!("{}: {e}", path.display());
-                        self.editor.note("", Said::new(Kind::File, "", format!("{}: {e}", path.display())));
-                    }
-                }
+                save_picture(&mut self.editor, "", path, image);
             }
             for act in script.frame(self.editor.compiled()) {
                 match act {
@@ -161,8 +155,22 @@ impl eframe::App for App {
     }
 }
 
+/// Encodes `image` and writes it to `path` on a thread: said in the log of `graph` once
+/// written, refused as a command is if it is not.
+pub fn save_picture(editor: &mut Editor, graph: &str, path: PathBuf, image: impl Into<std::sync::Arc<egui::ColorImage>>) {
+    let (graph, at, image) = (graph.to_string(), path.clone(), image.into());
+    editor.files.put(&at, files::Way::Write, move || {
+        let done = save_png(&path, &image).map_err(|e| format!("{}: {e}", path.display()));
+        Box::new(move |e: &mut Editor| {
+            done?;
+            e.note(&graph, Said::new(Kind::File, "", format!("saved {}", path.display())));
+            Ok(())
+        }) as files::Then
+    });
+}
+
 /// Saves the window's picture.
-pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
+fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

@@ -1812,3 +1812,26 @@ fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stay
     assert!(refused.len() == 1 && refused[0].contains("/nonexistent-dir/x.graph"), "{refused:?}");
     assert_eq!(e.graphs[0].doc.name(), "saved");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_picture_is_encoded_and_written_off_the_ui_thread() {
+    let file = pipe("picture-held", "shot.png");
+    let mut e = Editor::default();
+    let image = egui::ColorImage::new([4, 3], vec![egui::Color32::from_rgb(10, 20, 30); 12]);
+    mr_editor::save_picture(&mut e, "", file.clone(), image);
+    // Frames go on while nobody reads the file.
+    let refused: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
+    let words = e.files.words();
+    // Read before any assertion: a test that fails with the write held never ends.
+    let bytes = fs::read(&file).unwrap();
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(words, ["writing shot.png"]);
+    assert_eq!(&bytes[1..4], b"PNG");
+    assert!(e.settle().is_empty());
+    assert!(e.log.iter().any(|l| l.text == format!("saved {}", file.display())));
+    // One that cannot be written is refused once it failed.
+    mr_editor::save_picture(&mut e, "", PathBuf::from("/proc/no/shot.png"), egui::ColorImage::new([1, 1], vec![egui::Color32::BLACK]));
+    let refused = e.settle();
+    assert!(refused.len() == 1 && refused[0].contains("/proc/no/shot.png"), "{refused:?}");
+}

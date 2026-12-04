@@ -16,6 +16,7 @@ use crate::{
     boundary::{Checked, percent},
     command::{Command, Which},
     editor::Editor,
+    files::{Then, Way},
     kept::Asked,
     said::{Kind, Said},
     session::State,
@@ -440,10 +441,16 @@ impl Ui {
             let words = s.path.with_extension("words");
             let Some(output) = s.outputs.iter().find(|o| o.name == s.output) else { return };
             let of = output.extent.map_or(String::new(), |[w, h]| format!(" ({w} x {h})"));
-            match mr_parts::sink::deliver(output, &Sink::File(words.clone()), None) {
-                Ok(_) => editor.note(graph, Said::new(Kind::File, "", format!("saved {}{of}", words.display()))),
-                Err(e) => editor.note(graph, Said::new(Kind::File, "", e)),
-            }
+            let (outputs, name, to, of_graph) = (s.outputs.clone(), s.output.clone(), words.clone(), graph.to_string());
+            editor.files.put(&words, Way::Write, move || {
+                let output = outputs.iter().find(|o| o.name == name).expect("found");
+                let done = mr_parts::sink::deliver(output, &Sink::File(to.clone()), None);
+                Box::new(move |e: &mut Editor| {
+                    done?;
+                    e.note(&of_graph, Said::new(Kind::File, "", format!("saved {}{of}", to.display())));
+                    Ok(())
+                }) as Then
+            });
             let wanted = Wanted { rect, path: s.path.clone() };
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(wanted)));
         }
@@ -458,10 +465,11 @@ impl Ui {
             })
         });
         let done = match shot {
-            Some(image) => match crate::save_png(&s.path, &image) {
-                Ok(()) => format!("saved {}", s.path.display()),
-                Err(e) => format!("{}: {e}", s.path.display()),
-            },
+            Some(image) => {
+                crate::save_picture(editor, graph, s.path.clone(), image);
+                self.saving = None;
+                return;
+            }
             None if s.since.elapsed() > PATIENCE => format!("{}: the window gave no picture", s.path.display()),
             None => return,
         };

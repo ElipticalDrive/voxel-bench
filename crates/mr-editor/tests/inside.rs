@@ -293,6 +293,10 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
         ..Default::default()
     };
     app.logic(ctx);
+    // What a frame asked of a file is there by the next.
+    if app.editor.files.busy() {
+        app.editor.settle();
+    }
     let out = ctx.run_ui(input, |ui| app.draw(ui));
     let mut texts = vec![];
     fn gather(s: &egui::Shape, to: &mut Vec<(String, egui::Rect)>) {
