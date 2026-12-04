@@ -207,12 +207,12 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
         far = min(far, max(t1, t2));
     }
     if (near > far) { var none: $type.query; return none; }
-    var cell = clamp(vec3<i32>(floor((o + d * near - lo) / size)), vec3<i32>(0), vec3<i32>(res) - vec3<i32>(1));
+    var here = clamp(vec3<i32>(floor((o + d * near - lo) / size)), vec3<i32>(0), vec3<i32>(res) - vec3<i32>(1));
     loop {
         var next = vec3<f32>(3.0e38);
         for (var a = 0u; a < 3u; a++) {
             if (d[a] != 0.0) {
-                let edge = lo[a] + f32(cell[a] + select(0, 1, d[a] > 0.0)) * size[a];
+                let edge = lo[a] + f32(here[a] + select(0, 1, d[a] > 0.0)) * size[a];
                 next[a] = (edge - o[a]) / d[a];
             }
         }
@@ -220,7 +220,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
         if (next.y < next[a]) { a = 1u; }
         if (next.z < next[a]) { a = 2u; }
         let leave = min(next[a], far);
-        let k = (u32(cell.z) * res.y + u32(cell.y)) * res.x + u32(cell.x);
+        let k = (u32(here.z) * res.y + u32(here.y)) * res.x + u32(here.x);
         let limit = min(tmax, leave * (1.0 + 1.0 / 65536.0) + 1.1754944e-38);
         for (var j = $self.starts[k]; j < $self.starts[k + 1u]; j++) {
             let i = $self.items[j];
@@ -232,8 +232,8 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
             }
         }
         if ((best >= 0 && bt <= leave) || leave >= far) { break; }
-        cell[a] += select(-1, 1, d[a] > 0.0);
-        if (cell[a] < 0 || cell[a] >= i32(res[a])) { break; }
+        here[a] += select(-1, 1, d[a] > 0.0);
+        if (here[a] < 0 || here[a] >= i32(res[a])) { break; }
     }
     var miss: $type.query;
     if (best < 0) { return miss; }
