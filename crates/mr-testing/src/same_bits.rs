@@ -2,7 +2,7 @@
 //! inputs, ties among them, for its own unit test: the first check of a new component, taking
 //! seconds where the check against the reference through the library takes minutes.
 //!
-//! ```no_run
+//! ```text
 //! use mr_testing::same_bits::{Made, same_bits};
 //! // A function and its reference, here the same; a component's test compares its own scalar
 //! // function with its node type's (e.g. `ray_query::nearest_cell_in`).
