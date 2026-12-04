@@ -1,0 +1,3 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+directed_faces vs faces_by_eye (scalar on cpu; fed by face_list, random_changes, random_pose)	kept.samples	12288/12288

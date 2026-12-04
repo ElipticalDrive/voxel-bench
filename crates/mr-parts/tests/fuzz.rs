@@ -89,7 +89,7 @@ fn dir(name: &str) -> PathBuf {
 /// The record of `name`'s scores at the fixed seeds, through its text form.
 fn records(lib: &Library, name: &str) -> Records {
     let mut r = Records::default();
-    let judged = r.judge(&check(lib, name, &Sampling::default()));
+    let judged = r.judge(lib, &check(lib, name, &Sampling::default()));
     r.take(&judged);
     Records::parse(&r.text()).unwrap()
 }
@@ -125,7 +125,7 @@ fn an_exact_technique_wrong_beyond_the_fixed_seeds_is_found_and_replays() {
     let (name, function) = plantable(&lib);
     let records = records(&lib, name);
     let bad = planted(name, function, |seed, before| seed == wrong() && before >= 1);
-    let ordinary = records.judge(&check(&bad, name, &Sampling::default()));
+    let ordinary = records.judge(&lib, &check(&bad, name, &Sampling::default()));
     assert!(failures(&ordinary).is_empty(), "the planted technique fails the ordinary check: {:?}", failures(&ordinary));
 
     let d = dir("found");
@@ -252,7 +252,7 @@ fn score(equal: usize, kind: &str) -> Vec<Output> {
 
 /// The scores of key `k` at seeds from `first`.
 fn set(first: u32, scores: impl IntoIterator<Item = Vec<Output>>) -> Set {
-    Set::from([("k".to_string(), Fuzzed { component: "c".into(), scores: (first..).zip(scores).collect(), fed: None })])
+    Set::from([("k".to_string(), Fuzzed { component: "c".into(), scores: (first..).zip(scores).collect(), })])
 }
 
 fn judged(record: &Distributions, set: &Set) -> fuzz::Judgement {
@@ -310,11 +310,11 @@ fn the_judgement_is_the_rules() {
 
     // A key recorded that a component which ran no longer gives is found; not when it did not
     // run, nor when its score at the key's placement was not checked.
-    let keyed = |k: &str, first: u32| Set::from([(k.to_string(), Fuzzed { component: "c".into(), scores: (first..).zip((0..3).map(usual)).collect(), fed: None })]);
+    let keyed = |k: &str, first: u32| Set::from([(k.to_string(), Fuzzed { component: "c".into(), scores: (first..).zip((0..3).map(usual)).collect(), })]);
     let mut was = Distributions::default();
     was.take(&keyed("c vs r (x; m a)", 4));
     let now = keyed("c vs r (x; m b)", 1000);
-    let ran = |unchecked: &[&str]| Checked(std::collections::BTreeMap::from([("c".to_string(), unchecked.iter().map(|s| s.to_string()).collect())]), Default::default());
+    let ran = |unchecked: &[&str]| Checked { 0: std::collections::BTreeMap::from([("c".to_string(), unchecked.iter().map(|s| s.to_string()).collect())]), ..Default::default() };
     let j = fuzz::judge(&was, &Records::default(), &now, &ran(&[]), LEVEL, 4);
     let gone: Vec<_> = j.findings.iter().filter(|f| f.why.contains("gone")).collect();
     assert!(gone.len() == 1 && gone[0].key == "c vs r (x; m a)" && gone[0].component == "c" && ranges(&gone[0].seeds) == "1000-1002", "{:?}", j.findings);
@@ -341,9 +341,9 @@ fn the_record_round_trips_and_counts_a_seed_once() {
     let kept = Distributions::parse(&later).unwrap();
     assert!(Distributions::parse(&kept.text()).unwrap() == kept && kept.text().contains("\tfurthest\t9\n\t\t1/2\t1\n"));
     assert!(Distributions::parse("k\n\tout\tequal\t4-7\n\t\t1/2\t1\n").is_err());
-    // What fed a key is kept with it, not in it.
+    // What fed a key is part of it.
     let mut fed = Distributions::default();
-    fed.take(&Set::from([("c vs r (x)".to_string(), Fuzzed { component: "c".into(), scores: vec![(4, score(90, ""))], fed: Some("g (wgsl), h".into()) })]));
+    fed.take(&Set::from([("c vs r (x; fed by g (wgsl), h)".to_string(), Fuzzed { component: "c".into(), scores: vec![(4, score(90, ""))] })]));
     assert!(fed.text().contains("\nc vs r (x; fed by g (wgsl), h)\n\tout\tequal\t4\n"), "{}", fed.text());
     assert_eq!(Distributions::parse(&fed.text()).unwrap(), fed);
     // A file per component; written only for the components asked.
@@ -351,7 +351,6 @@ fn the_record_round_trips_and_counts_a_seed_once() {
     let _ = std::fs::remove_dir_all(&dir);
     let mut both = record.clone();
     both.keys.extend(fed.keys.clone());
-    both.fed.extend(fed.fed.clone());
     both.save(&dir, None).unwrap();
     let mut files: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
     files.sort();

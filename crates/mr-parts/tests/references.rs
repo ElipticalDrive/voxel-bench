@@ -158,7 +158,7 @@ fn every_technique_scores_against_its_reference() {
     }
     println!("check_all made {made} component declarations ({} components)", lib.components.len());
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
-    let judged = mr_core::guard::Records::load(&path).unwrap().judge_whole(&scores);
+    let judged = mr_core::guard::Records::load(&path).unwrap().judge_whole(&lib, &scores);
     for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
         println!("guard: {j}");
     }
@@ -219,7 +219,7 @@ fn the_component_mr_check_one_names() {
         println!("{s}");
     }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
-    let judged = mr_core::guard::Records::load(&path).unwrap().judge_of(&scores, &[&name]);
+    let judged = mr_core::guard::Records::load(&path).unwrap().judge_of(&lib, &scores, &[&name]);
     for j in &judged {
         println!("guard: {j}");
     }
@@ -1929,7 +1929,7 @@ fn a_technique_whose_code_does_not_build_fails() {
     let scores = check(&broken, name, &sampling);
     let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
     assert!(scores.iter().any(there) && scores.iter().filter(|s| !there(s)).all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
-    let judged = empty.judge(&scores);
+    let judged = empty.judge(&lib, &scores);
     if scores.iter().filter(|s| there(s)).all(|s| s.outcome.as_ref().is_err_and(|e| e.unreachable)) {
         assert!(mr_core::guard::failures(&judged).is_empty());
         return eprintln!("SKIPPED: {api} cannot be reached here");
@@ -1940,7 +1940,7 @@ fn a_technique_whose_code_does_not_build_fails() {
     assert!(failures.len() == scores.iter().filter(|s| there(s)).count() && failures.iter().all(|f| f.contains(": failed: ")), "{failures:#?}");
     let scores = check(&mended, name, &sampling);
     assert!(scores.iter().all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
-    assert!(mr_core::guard::failures(&empty.judge(&scores)).is_empty());
+    assert!(mr_core::guard::failures(&empty.judge(&lib, &scores)).is_empty());
 }
 
 /// Planted: a technique one of whose functions lists an API the library lacks, and one with
@@ -1975,7 +1975,7 @@ fn a_component_naming_an_api_wrongly_is_refused() {
         assert!(said.iter().all(|s| why.contains(s)), "{why}");
         assert!(mr_core::meta::refused(&planted).contains(&why));
         let scores = check(&planted, name, &sampling);
-        let failed = mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores));
+        let failed = mr_core::guard::failures(&mr_core::guard::Records::default().judge(&lib, &scores));
         assert!(scores.len() == 1 && failed.len() == 1 && failed[0].contains(&why), "{failed:#?}");
     }
 }
@@ -2061,7 +2061,7 @@ fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
     println!("{:#?}", shown(&scores));
     let fault = |s: &&Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("this is not") && !e.why.contains("planted: no such device"));
     assert!(scores.iter().any(|s| there(&s)) && scores.iter().filter(there).all(|s| fault(&s)), "{:#?}", shown(&scores));
-    assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
+    assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&lib, &scores)).is_empty());
     let scores = check(&plant(mended, true), name, &sampling);
     println!("{:#?}", shown(&scores));
     assert!(!scores.is_empty() && scores.iter().all(unreachable), "{:#?}", shown(&scores));
@@ -2118,19 +2118,19 @@ fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
     let mut record = mr_core::guard::Records::default();
     let kept = mr_core::guard::key(&scores[0]);
     record.scores.insert(kept.clone(), vec![]);
-    let judged = record.judge(&scores);
+    let judged = record.judge(&lib, &scores);
     assert!(mr_core::guard::failures(&judged).is_empty(), "{:?}", mr_core::guard::failures(&judged));
     assert!(judged.iter().any(|j| j.key == kept && matches!(j.verdict, mr_core::guard::Verdict::Unchecked(_))), "{judged:#?}");
     let scores = check(&plant(mended, false, true), name, &sampling);
     println!("{:#?}", shown(&scores));
     let unfit = |s: &Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("code"));
     assert!(!scores.is_empty() && scores.iter().all(unfit), "{:#?}", shown(&scores));
-    assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
+    assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&lib, &scores)).is_empty());
     let scores = check(&plant(broken, true, false), name, &sampling);
     println!("{:#?}", shown(&scores));
     let fault = |s: &&Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("this is not") && !e.why.contains("planted: no such device"));
     assert!(scores.iter().any(|s| there(&s)) && scores.iter().filter(there).all(|s| fault(&s)), "{:#?}", shown(&scores));
-    assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
+    assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&lib, &scores)).is_empty());
 }
 
 /// Planted: a technique whose code for an API chooses by `$if INPUT.NAME`, the chosen branch made
@@ -2157,16 +2157,17 @@ fn a_fault_in_code_one_provider_chooses_fails_in_either_order() {
         println!("{:#?}", shown(&scores));
         let fault = |s: &&Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && e.why.contains("this is not"));
         assert!(scores.iter().any(|s| there(&s)) && scores.iter().filter(there).all(|s| fault(&s)), "{:#?}", shown(&scores));
-        assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&scores)).is_empty());
+        assert!(!mr_core::guard::failures(&mr_core::guard::Records::default().judge(&lib, &scores)).is_empty());
     }
 }
 
 /// Each score of `broken` at a placement in `api` beside the score of `mended` of the same key
 /// but the words `planted` (the choice planted in `broken`, which `mended` does not make, so a
-/// key of a technique making choices of its own names it in `broken` only): both run (else
-/// none); `mended` scoring at every key `broken` has.
+/// key of a technique making choices of its own names it in `broken` only), what fed them
+/// apart (the planted libraries differ in providers): both run (else none); `mended` scoring
+/// at every key `broken` has.
 fn beside<'a>(broken: &'a [Score], mended: &'a [Score], api: &str, planted: &str) -> Vec<(&'a Score, f64, f64)> {
-    let key = mr_core::guard::key;
+    let key = |s: &Score| mr_core::guard::split_fed(&mr_core::guard::key(s)).0;
     let there = |s: &&Score| s.placement.starts_with(&format!("{api} on "));
     let mut pairs = vec![];
     for b in broken.iter().filter(there) {
@@ -2263,7 +2264,7 @@ fn a_placement_on_a_device_that_cannot_be_opened_stays_unchecked() {
     let mut record = mr_core::guard::Records::default();
     let gone = format!("{name} vs {} (unopenable on nowhere; a device of another run)", scores[0].reference);
     record.scores.insert(gone.clone(), vec![]);
-    let judged = record.judge(&scores);
+    let judged = record.judge(&lib, &scores);
     assert!(mr_core::guard::failures(&judged).is_empty(), "{:?}", mr_core::guard::failures(&judged));
     assert!(judged.iter().filter(|j| j.key.contains("unopenable")).all(|j| matches!(j.verdict, mr_core::guard::Verdict::Unchecked(_))));
     assert!(!judged.iter().any(|j| j.key == gone), "a key on the device not opened judged");

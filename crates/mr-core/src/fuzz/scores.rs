@@ -6,7 +6,7 @@
 //! A measure this code does not know is kept as it stands.
 //!
 //! The text: `next`, a component and the next seed to fuzz it at, tab-separated; a line of a
-//! key (written with what fed it last, [`crate::guard::with_fed`]); under it, one tab in, `OUTPUT  MEASURE  SEEDS` (`4-9,12`); under that, two tabs in,
+//! key; under it, one tab in, `OUTPUT  MEASURE  SEEDS` (`4-9,12`); under that, two tabs in,
 //! `EQUAL/TOTAL  HOW OFTEN` per score, worst first; `#` starting a comment.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -160,8 +160,6 @@ pub struct Distributions {
     pub next: BTreeMap<String, u32>,
     /// Per key, its measures (by output and measure's name).
     pub keys: BTreeMap<String, Measures>,
-    /// Per key, what fed its check when last counted.
-    pub fed: BTreeMap<String, String>,
 }
 
 impl Distributions {
@@ -178,9 +176,6 @@ impl Distributions {
     /// Counts the scores of `set`, each key's at each seed once (nothing compared is no score).
     pub fn take(&mut self, set: &Set) {
         for (key, fuzzed) in set {
-            if let Some(f) = &fuzzed.fed {
-                self.fed.insert(key.clone(), f.clone());
-            }
             let measures = self.keys.entry(key.clone()).or_default();
             for (seed, outputs) in &fuzzed.scores {
                 for o in outputs {
@@ -232,12 +227,8 @@ impl Distributions {
                     d.keys.entry(k.clone()).or_default().insert(m.clone(), Measure { seeds, scores: BTreeMap::new() });
                     measure = Some(m);
                 }
-                [written] => {
-                    let (k, fed) = crate::guard::split_fed(written);
-                    if let Some(fed) = fed {
-                        d.fed.insert(k.clone(), fed);
-                    }
-                    (key, measure) = (Some(k), None);
+                [k] => {
+                    (key, measure) = (Some(k.to_string()), None);
                 }
                 _ => return Err(bad("no line of this record")),
             }
@@ -274,7 +265,6 @@ impl Distributions {
             }
             d.next.extend(own.next);
             d.keys.extend(own.keys);
-            d.fed.extend(own.fed);
         }
         Ok(d)
     }
@@ -291,7 +281,6 @@ impl Distributions {
         Distributions {
             next: self.next.iter().filter(|(c, _)| *c == component).map(|(c, n)| (c.clone(), *n)).collect(),
             keys: self.keys.iter().filter(|(k, _)| mine(k)).map(|(k, m)| (k.clone(), m.clone())).collect(),
-            fed: self.fed.iter().filter(|(k, _)| mine(k)).map(|(k, f)| (k.clone(), f.clone())).collect(),
         }
     }
 
@@ -305,7 +294,7 @@ impl Distributions {
             s += &format!("next\t{c}\t{n}\n");
         }
         for (key, measures) in &self.keys {
-            s += &format!("{}\n", crate::guard::with_fed(key, self.fed.get(key).map(String::as_str)));
+            s += &format!("{key}\n");
             for ((output, name), m) in measures {
                 s += &format!("\t{output}\t{name}\t{}\n", ranges(&m.seeds));
                 for (share, n) in &m.scores {

@@ -733,8 +733,8 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
     // A component asked (every one, none named) that gives no score at all fails.
     let only: Vec<&str> = names.iter().map(String::as_str).collect();
     let judged = match names {
-        [] => records.judge_whole(&scores),
-        _ => records.judge_of(&scores, &only),
+        [] => records.judge_whole(&lib, &scores),
+        _ => records.judge_of(&lib, &scores, &only),
     };
     for j in &judged {
         println!("{j}");

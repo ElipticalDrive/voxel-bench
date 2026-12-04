@@ -1,0 +1,6 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+checker_fill vs checker_reference (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)	filled	12288/12288
+checker_fill vs checker_reference (scalar on cpu; hits holds no mark; filled gives no mark; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)	filled	12288/12288
+checker_fill vs checker_reference (scalar on cpu; hits holds no mark; hits holds no orientation; filled gives no mark; filled gives no orientation; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)	filled	12288/12288
+checker_fill vs checker_reference (scalar on cpu; hits holds no orientation; filled gives no orientation; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)	filled	12288/12288

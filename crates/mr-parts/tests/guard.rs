@@ -2,12 +2,13 @@
 //! of a technique under its own name, is caught as worse than the technique's recorded score,
 //! the message naming the key, both scores and the kind of difference; the unbroken technique
 //! passes; a component lossy by design scores lower without failing while no record exists,
-//! then fails only once it gets worse; a library gaining a provider does not re-key a check, and
-//! a key recorded that a component checked no longer gives fails until recorded anew. Records here are made in the test, never written to the
+//! then fails only once it gets worse; a library gaining a provider gives new keys beside the
+//! recorded ones, and a key recorded that a component checked no longer gives (its providers
+//! gone included) fails until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
 use mr_core::check::{Sampling, check, has_reference};
-use mr_core::guard::{Records, Verdict, failures, key};
+use mr_core::guard::{Records, Verdict, failures, key, split_fed};
 use mr_core::{Component, Domain, Library};
 use mr_parts::planted::Dropping;
 
@@ -71,13 +72,13 @@ fn a_planted_wrong_component_is_caught() {
     let good = check(&lib, name, &sampling());
     assert!(good.iter().any(|s| s.outcome.is_ok()), "{name} was checked nowhere");
     let mut records = Records::default();
-    let judged = records.judge(&good);
+    let judged = records.judge(&lib, &good);
     assert!(judged.iter().all(|j| matches!(j.verdict, Verdict::New | Verdict::Unchecked(_))), "an empty record judged something");
     records.take(&judged);
     // Through the text form, as the repository keeps it.
     let records = Records::parse(&records.text()).unwrap();
     // Unbroken: equal to the record.
-    let again = records.judge(&check(&lib, name, &sampling()));
+    let again = records.judge(&lib, &check(&lib, name, &sampling()));
     for j in &again {
         println!("unbroken: {j}");
     }
@@ -85,7 +86,7 @@ fn a_planted_wrong_component_is_caught() {
     assert!(again.iter().any(|j| j.verdict == Verdict::Equal));
     // Broken.
     let bad = planted(name, function, |calls| calls >= 2);
-    let judged = records.judge(&check(&bad, name, &sampling()));
+    let judged = records.judge(&lib, &check(&bad, name, &sampling()));
     for j in &judged {
         println!("broken: {j}");
     }
@@ -110,17 +111,17 @@ fn a_lossy_component_fails_only_when_worse_than_recorded() {
     let lower = exact.iter().zip(&lossy).any(|(e, l)| matches!((&e.outcome, &l.outcome), (Ok(e), Ok(l)) if l.fraction() < e.fraction()));
     assert!(lower, "the lossy component does not score lower");
     let mut records = Records::default();
-    let judged = records.judge(&lossy);
+    let judged = records.judge(&lib, &lossy);
     assert!(failures(&judged).is_empty() && judged.iter().any(|j| j.verdict == Verdict::New));
     records.take(&judged);
-    let same = records.judge(&check(&planted(name, function, |calls| calls % 4 == 0), name, &sampling()));
+    let same = records.judge(&lib, &check(&planted(name, function, |calls| calls % 4 == 0), name, &sampling()));
     assert!(failures(&same).is_empty(), "{:?}", failures(&same));
-    let lossier = records.judge(&check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
+    let lossier = records.judge(&lib, &check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
     for j in &lossier {
         println!("lossier: {j}");
     }
     assert!(!failures(&lossier).is_empty(), "the lossier component was not caught");
-    let better = records.judge(&check(&planted(name, function, |_| false), name, &sampling()));
+    let better = records.judge(&lib, &check(&planted(name, function, |_| false), name, &sampling()));
     for j in &better {
         println!("lossless: {j}");
     }
@@ -137,28 +138,28 @@ fn a_record_reads_back() {
     assert_eq!(r.scores.values().next().unwrap().len(), 2);
     assert_eq!(Records::parse(&r.text()).unwrap(), r);
     assert!(Records::parse("k\thits\tx/4\n").is_err());
-    // What fed a check is kept with its key, not in it.
+    // What fed a check is part of its key, last.
     let fed = "a vs b (x; m on; fed by g (wgsl), h)\thits\t3/4\na vs b (x; m on; fed by g (wgsl), h)\tcolour\t4/4\n";
     let r = Records::parse(fed).unwrap();
-    assert_eq!(r.scores.keys().collect::<Vec<_>>(), ["a vs b (x; m on)"]);
-    assert_eq!(r.fed["a vs b (x; m on)"], "g (wgsl), h");
+    assert_eq!(r.scores.keys().collect::<Vec<_>>(), ["a vs b (x; m on; fed by g (wgsl), h)"]);
+    assert_eq!(split_fed(r.scores.keys().next().unwrap()), ("a vs b (x; m on)".to_string(), vec!["g", "h"]));
     assert!(r.text().ends_with(fed), "{}", r.text());
-    assert!(Records::parse("a vs b (x; fed by g)\thits\t1/4\na vs b (x; fed by h)\tcolour\t1/4\n").is_err());
+    assert_eq!(Records::parse("a vs b (x; fed by g)\thits\t1/4\na vs b (x; fed by h)\tcolour\t1/4\n").unwrap().scores.len(), 2);
 }
 
-/// A library gaining a provider (a copy of the first that fed the technique's check, first in
-/// the library) feeds the check another way without re-keying it: judged against the record,
-/// the change of providers said. A recorded key the technique, checked, no longer gives fails
-/// as gone (naming component and key) until recorded anew; it is not judged when the
-/// technique did not run, when its score at the key's placement was not checked, nor when
-/// it was recorded on a device the placement did not run on.
+/// Planted: a library gaining a provider (a copy of the first that fed the technique's check,
+/// first in the library, so the checker takes it where it took the original) changes no
+/// recorded key's verdict: each is equal, or aside (fed by components still there, its check
+/// fed otherwise now: kept, not judged, no failure); it only adds keys (new, fed by the planted
+/// provider), and recording keeps every recorded key with its score. A key recorded fed by a
+/// component that is none is gone.
 #[test]
-fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
+fn a_provider_planted_first_only_adds_keys() {
     let lib = mr_parts::library();
     let (name, _) = plantable(&lib);
     let good = check(&lib, name, &sampling());
     let mut records = Records::default();
-    let judged = records.judge(&good);
+    let judged = records.judge(&lib, &good);
     records.take(&judged);
     let records = Records::parse(&records.text()).unwrap();
 
@@ -167,36 +168,69 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
     let mut gained = mr_parts::library();
     let make = gained.components.iter().find(|(n, _)| *n == provider).expect("the provider is a component").1.clone();
     gained.components.insert(0, ("a_planted_provider", make));
-    let judged = records.judge(&check(&gained, name, &sampling()));
+    let judged = records.judge(&gained, &check(&gained, name, &sampling()));
     for j in &judged {
         println!("gained a provider: {j}");
     }
     assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
-    assert!(judged.iter().all(|j| j.verdict != Verdict::New), "a new provider re-keyed a check");
-    assert!(judged.iter().any(|j| j.to_string().contains("(fed by a_planted_provider") && j.to_string().contains("recorded fed by")), "the change of providers is not said");
+    for k in records.scores.keys() {
+        let v = judged.iter().find(|j| &j.key == k).map(|j| &j.verdict);
+        assert!(matches!(v, Some(Verdict::Equal | Verdict::Aside)), "{k}: {v:?}");
+    }
+    assert!(judged.iter().any(|j| j.verdict == Verdict::Aside), "no recorded key was fed otherwise");
+    let added: Vec<_> = judged.iter().filter(|j| !records.scores.contains_key(&j.key)).collect();
+    assert!(!added.is_empty() && added.iter().all(|j| j.verdict == Verdict::New && j.key.contains("a_planted_provider")), "{added:#?}");
+    let mut taken = records.clone();
+    taken.take(&judged);
+    assert!(records.scores.iter().all(|(k, s)| taken.scores.get(k) == Some(s)), "recording dropped or changed a recorded key");
+    assert_eq!(taken.scores.len(), records.scores.len() + added.len());
+
+    // A key fed by a component that is none: gone.
+    let (k, score) = records.scores.iter().find(|(k, _)| k.contains(&format!("fed by {provider}"))).expect("a key fed by the provider");
+    let mut stale = records.clone();
+    stale.scores.remove(k);
+    let gone = k.replacen(&format!("fed by {provider}"), "fed by a_planted_component_gone", 1);
+    stale.scores.insert(gone.clone(), score.clone());
+    let judged = stale.judge(&lib, &good);
+    assert!(judged.iter().any(|j| j.key == gone && j.verdict == Verdict::Gone), "{judged:#?}");
+}
+
+/// A recorded key the technique, checked, no longer gives fails as gone (naming component and
+/// key) until recorded anew; it is not judged when the technique did not run, when its score
+/// at the key's placement was not checked, nor when it was recorded on a device the placement
+/// did not run on.
+#[test]
+fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
+    let lib = mr_parts::library();
+    let (name, _) = plantable(&lib);
+    let good = check(&lib, name, &sampling());
+    let mut records = Records::default();
+    let judged = records.judge(&lib, &good);
+    records.take(&judged);
+    let records = Records::parse(&records.text()).unwrap();
 
     let k = records.scores.keys().next().unwrap().clone();
-    let gone = format!("{}; knob planted)", k.strip_suffix(')').unwrap());
+    let gone = match k.find("; fed by ") {
+        Some(at) => format!("{}; knob planted{}", &k[..at], &k[at..]),
+        None => format!("{}; knob planted)", k.strip_suffix(')').unwrap()),
+    };
     let mut old = records.clone();
     let score = old.scores.remove(&k).unwrap();
     old.scores.insert(gone.clone(), score);
-    if let Some(f) = old.fed.remove(&k) {
-        old.fed.insert(gone.clone(), f);
-    }
     let old = Records::parse(&old.text()).unwrap();
-    let judged = old.judge(&good);
+    let judged = old.judge(&lib, &good);
     let failed = failures(&judged);
     println!("{failed:?}");
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert!(failed[0].starts_with(&gone) && failed[0].contains(&format!("gone: {name} ran")) && failed[0].contains("record anew"), "{}", failed[0]);
     assert!(judged.iter().any(|j| j.key == k && j.verdict == Verdict::New));
 
-    assert!(old.judge(&[]).is_empty(), "a component not run was judged");
+    assert!(old.judge(&lib, &[]).is_empty(), "a component not run was judged");
     let mut unreached = good.clone();
     for s in unreached.iter_mut().filter(|s| key(s) == k) {
         s.outcome = Err(mr_core::check::Unscored { why: "planted: its device not reached".into(), unreachable: true });
     }
-    assert!(failures(&old.judge(&unreached)).is_empty(), "a key hidden by a score not checked was judged gone");
+    assert!(failures(&old.judge(&lib, &unreached)).is_empty(), "a key hidden by a score not checked was judged gone");
 
     // A key recorded on another device is not one this run could give: not judged.
     match good.iter().find_map(|s| Some((key(s), s.outcome.as_ref().ok()?.devices.first()?.clone()))) {
@@ -205,16 +239,16 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
             let mut other = records.clone();
             let score = other.scores[&on].clone();
             other.scores.insert(elsewhere, score);
-            assert!(failures(&other.judge(&good)).is_empty(), "a key recorded on another device was judged gone");
+            assert!(failures(&other.judge(&lib, &good)).is_empty(), "a key recorded on another device was judged gone");
         }
         None => println!("no score names a device here: a key of another device not tried"),
     }
 
     let mut anew = old.clone();
-    let judged = anew.judge(&good);
+    let judged = anew.judge(&lib, &good);
     anew.take(&judged);
     assert!(!anew.scores.contains_key(&gone) && anew.scores.contains_key(&k));
-    assert!(failures(&anew.judge(&good)).is_empty());
+    assert!(failures(&anew.judge(&lib, &good)).is_empty());
 }
 
 /// The record is a file per component: the repository's reads back file by file as written,
@@ -267,13 +301,13 @@ fn a_technique_offering_no_placement_fails() {
     let lib = mr_parts::library();
     let (name, planted) = mr_testing::unplaceable(&lib);
     let mut records = Records::default();
-    let judged = records.judge(&check(&lib, name, &sampling()));
+    let judged = records.judge(&lib, &check(&lib, name, &sampling()));
     records.take(&judged);
     assert!(!records.scores.is_empty());
     let scores = check(&planted, name, &sampling());
     let said = |e: &mr_core::check::Unscored| !e.unreachable && e.why.contains("offers no placement") && e.why.contains("planted_nowhere");
     assert!(scores.len() == 1 && scores[0].outcome.as_ref().is_err_and(said), "{:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
-    let judged = records.judge(&scores);
+    let judged = records.judge(&lib, &scores);
     let failed = failures(&judged);
     println!("{}", failed.join("\n"));
     assert_eq!(failed.len(), records.scores.len() + 1, "{failed:#?}");
@@ -289,14 +323,14 @@ fn a_recorded_component_giving_no_score_fails() {
     let (name, _) = plantable(&lib);
     let good = check(&lib, name, &sampling());
     let mut records = Records::default();
-    let judged = records.judge(&good);
+    let judged = records.judge(&lib, &good);
     records.take(&judged);
     let k = records.scores.keys().next().unwrap().clone();
     let silent = k.replacen(name, "a_planted_component", 1);
     let score = records.scores[&k].clone();
     records.scores.insert(silent.clone(), score);
-    assert!(failures(&records.judge(&good)).is_empty());
-    for judged in [records.judge_whole(&good), records.judge_of(&good, &["a_planted_component"])] {
+    assert!(failures(&records.judge(&lib, &good)).is_empty());
+    for judged in [records.judge_whole(&lib, &good), records.judge_of(&lib, &good, &["a_planted_component"])] {
         let failed = failures(&judged);
         assert_eq!(failed.len(), 1, "{failed:#?}");
         assert!(failed[0].starts_with(&silent) && failed[0].contains("gone: a_planted_component"), "{}", failed[0]);
@@ -312,17 +346,17 @@ fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
     let (name, function) = plantable(&lib);
     let good = check(&lib, name, &sampling());
     let mut records = Records::default();
-    let judged = records.judge(&good);
+    let judged = records.judge(&lib, &good);
     assert!(mr_core::guard::unrecordable(&judged).is_empty());
     records.take(&judged);
     let mut unreached = good.clone();
     unreached[0].outcome = Err(mr_core::check::Unscored { why: "planted: its device not reached".into(), unreachable: true });
-    assert!(mr_core::guard::unrecordable(&records.judge(&unreached)).is_empty());
+    assert!(mr_core::guard::unrecordable(&records.judge(&lib, &unreached)).is_empty());
     let mut failed = good.clone();
     failed[0].outcome = Err(mr_core::check::Unscored::failed("planted: a refusal"));
-    let refused = mr_core::guard::unrecordable(&records.judge(&failed));
+    let refused = mr_core::guard::unrecordable(&records.judge(&lib, &failed));
     assert!(refused.len() == 1 && refused[0].starts_with(&key(&failed[0])) && refused[0].contains("planted: a refusal"), "{refused:?}");
-    let worse = records.judge(&check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
+    let worse = records.judge(&lib, &check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
     let refused = mr_core::guard::unrecordable(&worse);
     assert!(!refused.is_empty() && refused.len() == worse.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).count(), "{refused:?}");
 }

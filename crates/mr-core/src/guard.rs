@@ -4,25 +4,25 @@
 //! rounding), the mode of each knob declaring modes, the regions sampled, the corner cases the
 //! reference was set to (the component's policy, [`crate::Cases`]), the variant of its code
 //! that ran (what it lacks that another variant checked with it has:
-//! [`crate::check::Score::variant`]); a knob trading quality is therefore another key, and a
-//! trade never a failure. What fed its inputs (the providers'
-//! components, the first way that compiles) is recorded with the key but is not part of it, so
-//! a component added to the library feeds a check another way without re-keying it: the score
-//! is judged against the record, and the change of providers said.
+//! [`crate::check::Score::variant`]), and what fed its inputs (the providers' components, the
+//! first way that compiles, last: `; fed by A, B (wgsl)`); a knob trading quality is therefore
+//! another key, and a trade never a failure. A component added to the library that now feeds
+//! a check gives a new key beside the recorded one, which is kept and not judged while its
+//! providers are components still ([`Verdict::Aside`]): a score measures its feeders'
+//! disagreements too, so it is never judged against one fed otherwise.
 //!
 //! A score its check could not make is a failure ([`Verdict::Failed`], with the error's text)
 //! unless what it needed cannot be reached on this machine ([`crate::check::Unscored`]: not
 //! checked, [`Verdict::Unchecked`]). A recorded key that a component which ran no longer gives
 //! is a failure ([`Verdict::Gone`]: record anew), unless a score of it at the key's placement
-//! was not checked ([`Checked`]); a component that did not run is not judged, unless the run
+//! was not checked, or it is aside ([`Checked`]); a component that did not run is not judged, unless the run
 //! was of every component recorded ([`Records::judge_whole`]): one giving no score at all fails.
 //!
 //! The record is a directory of plain text files, one per component (`COMPONENT.txt`, its
 //! keys alone, so checks of different components are recorded apart), one line per key and
 //! output, tab-separated:
 //! `KEY  OUTPUT  EQUAL/TOTAL  [KIND=COUNT[ largest STEPS by N0,N1,...]]...` (`by`: how many
-//! differ by 0 steps, 1, 2-3, 4-7, ...), `#` starting a comment, the key written with its
-//! providers last (`; fed by A, B`, [`with_fed`]). It is written only when asked
+//! differ by 0 steps, 1, 2-3, 4-7, ...), `#` starting a comment. It is written only when asked
 //! ([`Records::take`], then [`Records::write`] of the components asked); judging never writes.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
@@ -109,6 +109,9 @@ pub enum Verdict {
     Failed(String),
     /// Recorded, and its component ran but no longer gives it: a failure until recorded anew.
     Gone,
+    /// Recorded fed by providers that are all components still, and its component's check is
+    /// fed by others now (the key apart from its providers given): kept, not judged.
+    Aside,
 }
 
 /// One score judged.
@@ -120,8 +123,6 @@ pub struct Judged {
     pub now: Option<Recorded>,
     /// The score recorded for the key, if any.
     pub was: Option<Recorded>,
-    /// What fed the check now, and what fed it when recorded ([`fed`]).
-    pub fed: (Option<String>, Option<String>),
     /// What the score is, against the record.
     pub verdict: Verdict,
 }
@@ -137,13 +138,7 @@ impl std::fmt::Display for Judged {
             Verdict::Unchecked(why) => write!(f, "{}: not checked: {why}", self.key),
             Verdict::Failed(why) => write!(f, "{}: failed: {why}", self.key),
             Verdict::Gone => write!(f, "{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
-        }?;
-        match &self.fed {
-            (now @ Some(_), was) if was != now && self.was.is_some() => {
-                let said = |f: &Option<String>| f.clone().unwrap_or_else(|| "nothing".into());
-                write!(f, " (fed by {}, recorded fed by {})", said(now), said(was))
-            }
-            _ => Ok(()),
+            Verdict::Aside => write!(f, "{}: aside: its check is fed by other providers now; kept, not judged", self.key),
         }
     }
 }
@@ -158,22 +153,18 @@ pub fn placement_of(key: &str) -> &str {
     key.split_once(" (").map_or("", |(_, r)| r.split([';', ')']).next().unwrap_or(""))
 }
 
-/// How a key's providers are written after it, inside its brackets.
+/// How a key's providers are written, last inside its brackets.
 const FED: &str = "; fed by ";
 
-/// Key `key` as written, with what fed it last.
-pub fn with_fed(key: &str, fed: Option<&str>) -> String {
-    match (fed, key.strip_suffix(')')) {
-        (Some(fed), Some(open)) => format!("{open}{FED}{fed})"),
-        _ => key.to_string(),
-    }
-}
-
-/// A key as written, split into the key and what fed it ([`with_fed`]).
-pub fn split_fed(written: &str) -> (String, Option<String>) {
-    match (written.find(FED), written.strip_suffix(')')) {
-        (Some(at), Some(open)) if at < open.len() => (format!("{})", &written[..at]), Some(open[at + FED.len()..].to_string())),
-        _ => (written.to_string(), None),
+/// A key split into the key apart from its providers and its providers' components, by name
+/// (none for a key of a check fed by nothing).
+pub fn split_fed(key: &str) -> (String, Vec<&str>) {
+    match (key.find(FED), key.strip_suffix(')')) {
+        (Some(at), Some(open)) if at < open.len() => {
+            let fed = open[at + FED.len()..].split(", ").map(|p| p.split_once(" (").map_or(p, |(c, _)| c)).collect();
+            (format!("{})", &key[..at]), fed)
+        }
+        _ => (key.to_string(), vec![]),
     }
 }
 
@@ -202,6 +193,9 @@ pub fn key(s: &Score) -> String {
     for v in &s.variant {
         k += &format!("; {v}");
     }
+    if let Some(f) = fed(s) {
+        k += &format!("{FED}{f}");
+    }
     k + ")"
 }
 
@@ -209,9 +203,11 @@ pub fn key(s: &Score) -> String {
 /// not checked for what cannot be reached here (`-`: none checked anywhere), which hide what
 /// keys it would have given there (a failed score hides nothing: it is a failure itself);
 /// and, of each placement, the devices its checked scores ran on (as a key writes them): a key
-/// recorded on another device is not one this run could have given.
+/// recorded on another device is not one this run could have given; the keys given apart from
+/// their providers ([`split_fed`]); and the library's components, by name, if known (none known:
+/// no key is aside).
 #[derive(Clone, Debug, Default)]
-pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>);
+pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>, pub BTreeSet<String>, pub BTreeSet<String>);
 
 impl Checked {
     /// What `scores` checked.
@@ -232,6 +228,7 @@ impl Checked {
                 Err(_) => {}
                 Ok(i) => {
                     self.1.entry(s.placement.clone()).or_default().insert(i.devices.iter().map(|d| format!("; {d}")).collect());
+                    self.2.insert(split_fed(&key(s)).0);
                 }
             }
         }
@@ -242,7 +239,21 @@ impl Checked {
         self.0.entry(name.to_string()).or_default();
     }
 
-    /// Whether recorded key `key`, given by no score now, is gone: its component ran, no
+    /// Knows the components of `lib`, so a key fed by them alone can be aside.
+    pub fn knowing(mut self, lib: &crate::Library) -> Checked {
+        self.3 = lib.components.iter().map(|c| c.0.to_string()).collect();
+        self
+    }
+
+    /// Whether recorded key `key`, given by no score now, is aside: fed by components all of
+    /// them still in the library, and given now apart from its providers (fed by others).
+    pub fn aside(&self, key: &str) -> bool {
+        let (apart, fed) = split_fed(key);
+        !fed.is_empty() && fed.iter().all(|c| self.3.contains(*c)) && self.2.contains(&apart)
+    }
+
+    /// Whether recorded key `key`, given by no score now, is judged (gone or aside,
+    /// [`Checked::aside`]): its component ran, no
     /// score of it at the key's placement went unchecked, and the key was recorded on devices
     /// the placement ran on now (where no score of the placement was checked, on any).
     pub fn judges(&self, key: &str) -> bool {
@@ -320,13 +331,11 @@ pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
     }
 }
 
-/// The record: the last score kept per key, and what fed its check.
+/// The record: the last score kept per key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Records {
     /// Per key, its score.
     pub scores: BTreeMap<String, Recorded>,
-    /// Per key, what fed its check, if anything.
-    pub fed: BTreeMap<String, String>,
 }
 
 /// The `.txt` files of directory `dir`, sorted.
@@ -385,8 +394,7 @@ impl Records {
             }
             let bad = |what: &str| format!("line {}: {what}: {l}", n + 1);
             let fields: Vec<&str> = l.split('\t').collect();
-            let [written, name, share, kinds @ ..] = fields.as_slice() else { return Err(bad("fewer than three fields")) };
-            let (key, fed) = split_fed(written);
+            let [key, name, share, kinds @ ..] = fields.as_slice() else { return Err(bad("fewer than three fields")) };
             let (equal, total) = share.split_once('/').ok_or_else(|| bad("no EQUAL/TOTAL"))?;
             let number = |s: &str| s.trim().parse::<usize>().map_err(|_| bad("not a number"));
             let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, kinds: vec![] };
@@ -402,12 +410,7 @@ impl Records {
                 };
                 out.kinds.push(Kind { name: kind.to_string(), count, steps });
             }
-            if let Some(fed) = fed
-                && records.fed.insert(key.clone(), fed.clone()).is_some_and(|f| f != fed)
-            {
-                return Err(bad("fed otherwise than in an earlier line of its key"));
-            }
-            records.scores.entry(key).or_default().push(out);
+            records.scores.entry(key.to_string()).or_default().push(out);
         }
         Ok(records)
     }
@@ -434,7 +437,6 @@ impl Records {
                 }
                 records.scores.insert(key, outputs);
             }
-            records.fed.extend(own.fed);
         }
         Ok(records)
     }
@@ -442,10 +444,7 @@ impl Records {
     /// The keys of `component` alone.
     pub fn of(&self, component: &str) -> Records {
         let mine = |k: &String| component_of(k) == component;
-        Records {
-            scores: self.scores.iter().filter(|(k, _)| mine(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
-            fed: self.fed.iter().filter(|(k, _)| mine(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
-        }
+        Records { scores: self.scores.iter().filter(|(k, _)| mine(k)).map(|(k, v)| (k.clone(), v.clone())).collect() }
     }
 
     /// Writes the record into directory `dir`, a file per component ([`Records::text`] of its
@@ -460,76 +459,69 @@ impl Records {
     pub fn text(&self) -> String {
         let mut s = String::from("# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.\n# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.\n");
         for (key, outputs) in &self.scores {
-            let written = with_fed(key, self.fed.get(key).map(String::as_str));
             for o in outputs {
-                s += &format!("{written}\t{}\n", line(o));
+                s += &format!("{key}\t{}\n", line(o));
             }
         }
         s
     }
 
     /// Judges each score against the record of its key, and each recorded key of a component
-    /// that ran and no score gives now: [`Verdict::Gone`] (see [`Checked`]).
-    pub fn judge(&self, scores: &[Score]) -> Vec<Judged> {
-        self.judge_of(scores, &[])
+    /// that ran and no score gives now: [`Verdict::Gone`], or [`Verdict::Aside`] where its
+    /// providers are components of `lib` still (see [`Checked`]).
+    pub fn judge(&self, lib: &crate::Library, scores: &[Score]) -> Vec<Judged> {
+        self.judge_of(lib, scores, &[])
     }
 
     /// [`Records::judge`] of a run of every component recorded: one giving no score at all
     /// (gone from the library, or no longer checked) has each recorded key gone.
-    pub fn judge_whole(&self, scores: &[Score]) -> Vec<Judged> {
+    pub fn judge_whole(&self, lib: &crate::Library, scores: &[Score]) -> Vec<Judged> {
         let recorded: BTreeSet<&str> = self.scores.keys().map(|k| component_of(k)).collect();
-        self.judge_of(scores, &recorded.into_iter().collect::<Vec<_>>())
+        self.judge_of(lib, scores, &recorded.into_iter().collect::<Vec<_>>())
     }
 
     /// [`Records::judge`] where the components `ran` ran besides those giving scores: one of
     /// them giving no score at all has each recorded key gone.
-    pub fn judge_of(&self, scores: &[Score], ran: &[&str]) -> Vec<Judged> {
+    pub fn judge_of(&self, lib: &crate::Library, scores: &[Score], ran: &[&str]) -> Vec<Judged> {
         let mut judged: Vec<Judged> = scores
             .iter()
             .map(|s| {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
-                let fed = (fed(s), self.fed.get(&key).cloned());
                 match &s.outcome {
-                    Err(e) if e.unreachable => Judged { key, now: None, was, fed, verdict: Verdict::Unchecked(e.why.clone()) },
-                    Err(e) => Judged { key, now: None, was, fed, verdict: Verdict::Failed(e.why.clone()) },
+                    Err(e) if e.unreachable => Judged { key, now: None, was, verdict: Verdict::Unchecked(e.why.clone()) },
+                    Err(e) => Judged { key, now: None, was, verdict: Verdict::Failed(e.why.clone()) },
                     Ok(i) => {
                         let now = recorded(i);
                         let verdict = judge(was.as_ref(), &now);
-                        Judged { key, now: Some(now), was, fed, verdict }
+                        Judged { key, now: Some(now), was, verdict }
                     }
                 }
             })
             .collect();
-        let mut checked = Checked::of(scores);
+        let mut checked = Checked::of(scores).knowing(lib);
         for name in ran {
             checked.ran(name);
         }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
-            let fed = (None, self.fed.get(key).cloned());
-            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), fed, verdict: Verdict::Gone });
+            let verdict = if checked.aside(key) { Verdict::Aside } else { Verdict::Gone };
+            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict });
         }
         judged
     }
 
-    /// Records the new and the better scores judged, and what fed them; an equal one keeps its
-    /// score and takes what fed it now; a worse one leaves its record as it was; a gone key is
-    /// dropped (recorded anew: its component's keys now are new); keys not judged now (a
-    /// device not reached here, a component not run) stay.
+    /// Records the new and the better scores judged; a worse one leaves its record as it was;
+    /// a gone key is dropped (recorded anew: its component's keys now are new); keys aside or
+    /// not judged now (a device not reached here, a component not run) stay.
     pub fn take(&mut self, judged: &[Judged]) {
         for j in judged {
             match (&j.verdict, &j.now) {
                 (Verdict::New | Verdict::Better(_) | Verdict::Equal, Some(now)) => {
                     self.scores.insert(j.key.clone(), now.clone());
-                    match &j.fed.0 {
-                        Some(f) => self.fed.insert(j.key.clone(), f.clone()),
-                        None => self.fed.remove(&j.key),
-                    };
                 }
                 (Verdict::Gone, _) => {
                     self.scores.remove(&j.key);
-                    self.fed.remove(&j.key);
                 }
                 _ => {}
             }

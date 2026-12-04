@@ -23,8 +23,9 @@
 //!   the level's division (worse, better), each kind one;
 //! - an output recorded and compared no more is a finding;
 //! - a key recorded that a component which ran no longer gives is a finding (gone: record
-//!   anew), unless a score of it at the key's placement was not checked
-//!   ([`crate::guard::Checked`]); a component not run is not judged;
+//!   anew), unless a score of it at the key's placement was not checked, or it is aside
+//!   (fed by components still there, the check fed otherwise now: [`crate::guard::Checked`]);
+//!   a component not run is not judged;
 //! - a score its check could not make is a finding (failed, with the error's text and the seeds
 //!   it failed at), unless what it needed cannot be reached on this machine
 //!   ([`crate::check::Unscored`]): then it is not checked, said and no finding.
@@ -45,7 +46,7 @@ use std::time::Instant;
 
 use crate::Library;
 use crate::check::{Sampling, check};
-use crate::guard::{Checked, Output, Records, Recorded, component_of, fed, key, line, recorded};
+use crate::guard::{Checked, Output, Records, Recorded, component_of, key, line, recorded};
 use scores::{Distributions, EQUAL, kind, ranges, summary};
 
 /// The level a run is judged at when none is asked: the chance of a false finding in it.
@@ -155,8 +156,6 @@ pub struct Fuzzed {
     pub component: String,
     /// The scores, each at the seed that gave it.
     pub scores: Vec<(u32, Recorded)>,
-    /// What fed its check last ([`crate::guard::fed`]).
-    pub fed: Option<String>,
 }
 
 /// A set of scores to judge, per key.
@@ -218,7 +217,7 @@ struct Lossy<'a> {
 /// (`checked`) gives; `frames` is what each finding says it was found with.
 pub fn judge(record: &Distributions, fixed: &Records, set: &Set, checked: &Checked, level: f64, frames: usize) -> Judgement {
     let mut j = Judgement::default();
-    for (key, measures) in record.keys.iter().filter(|(k, _)| !set.contains_key(*k) && checked.judges(k)) {
+    for (key, measures) in record.keys.iter().filter(|(k, _)| !set.contains_key(*k) && checked.judges(k) && !checked.aside(k)) {
         let component = component_of(key);
         let seeds = set.values().filter(|f| f.component == component).flat_map(|f| f.scores.iter().map(|s| s.0)).collect();
         let was = measures.iter().filter(|((_, m), _)| m == EQUAL).map(|((o, _), m)| format!("{o}: {}", summary(&m.values()))).collect::<Vec<_>>().join("; ");
@@ -407,7 +406,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
     let mut next: Vec<u32> = f.components.iter().map(|c| f.seed.unwrap_or_else(|| record.next.get(*c).copied().unwrap_or(first_seed()))).collect();
     let mut ran = Ran::default();
     let mut set = Set::new();
-    let mut checked = Checked::default();
+    let mut checked = Checked::default().knowing(f.lib);
     // Per key, its check refused or failed: a finding, with the seeds it failed at.
     let mut failed: BTreeMap<String, Finding> = BTreeMap::new();
     while limit.rounds.is_none_or(|r| (ran.rounds.len() as u64) < r) && limit.seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s) {
@@ -421,7 +420,6 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
                 Ok(i) => {
                     let of = set.entry(key(s)).or_insert_with(|| Fuzzed { component: component.into(), ..Fuzzed::default() });
                     of.scores.push((seed, recorded(i)));
-                    of.fed = fed(s);
                 }
                 Err(e) if e.unreachable => {
                     let line = format!("not checked: {} seed {seed}: {}", key(s), e.why);
