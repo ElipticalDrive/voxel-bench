@@ -41,6 +41,3 @@ edge view -> disc.view
 edge view -> raster.view
 edge view -> shade.view
 output image = shade.colour
-output children = disc.children
-output seeds = holes.tiles
-output faces = kept.faces

@@ -57,14 +57,25 @@ fn run(p: &mut Fed) -> Frame {
         words.chunks(4).map(|t| (t[2] - t[0]).min(2) as usize * (t[3] - t[1]).min(2) as usize).sum::<usize>()
     };
     let image = mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1;
-    Frame { image, rays: corners("seeds") + corners("children"), faces: items("faces", 7) }
+    Frame { image, rays: corners("seeds") + corners("children"), faces: items("kept", 7) }
 }
 
 /// Frames of the incremental graph and of the reference side by side, `change` applied to both
 /// graphs' programs before each frame: per frame the share of pixels equal, the rays at most and
 /// the faces kept.
+/// `g` with what its nodes `disc`, `holes` and `kept` give observed as outputs `children`,
+/// `seeds` and `kept` (each node's output wired to the node named after the arrow in the graph:
+/// the discoverer's back to itself, the blocks' to the discoverer, the kept set's to the raster).
+fn observed(mut g: Graph) -> Graph {
+    for (name, node, to) in [("children", "disc", "disc"), ("seeds", "holes", "disc"), ("kept", "kept", "raster")] {
+        let from = g.edges.iter().find(|e| e.from.node == node && e.to.node == to).map(|e| e.from.clone());
+        g.outputs.push((name.into(), from.expect("the node and its edge")));
+    }
+    g
+}
+
 fn compare(name: &str, view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut change: impl FnMut(usize, &mut Fed)) -> Vec<(f64, usize, usize)> {
-    let Some(mut a) = program(&set(&graph(name), view), world) else { return vec![] };
+    let Some(mut a) = program(&observed(set(&graph(name), view)), world) else { return vec![] };
     let mut r = program(&set(&graph("spine-reference.graph"), view), world).unwrap();
     println!("{name}:");
     (0..count)
