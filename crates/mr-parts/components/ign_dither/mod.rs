@@ -20,7 +20,7 @@ use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read,
 fn noise(px: [u32; 2]) -> f32 {
     let v = 0.067_110_56_f32 * px[0] as f32 + 0.005_837_15_f32 * px[1] as f32;
     let v = v - v.floor();
-    let v = 52.982_918_9_f32 * v;
+    let v = 52.982_92_f32 * v;
     v - v.floor()
 }
 
