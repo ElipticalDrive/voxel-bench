@@ -187,7 +187,7 @@ impl Tree {
             let (first, count) = (w[3], w[4]);
             if count == INNER {
                 for c in 0..2 {
-                    let byte = |k: usize| (w[(6 * c + k) / 4] >> (8 * ((6 * c + k) % 4)) & 255) as u32;
+                    let byte = |k: usize| w[(6 * c + k) / 4] >> (8 * ((6 * c + k) % 4)) & 255;
                     let (mut clo, mut chi) = ([0.0; 3], [0.0; 3]);
                     for a in 0..3 {
                         clo[a] = decode(byte(a), lo[a], hi[a]);

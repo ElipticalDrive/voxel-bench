@@ -266,12 +266,12 @@ impl Cx<'_> {
                 let (b0, b1) = (bin(r.1[0][a]), bin(r.1[1][a]));
                 enter[b0] += 1;
                 exit[b1] += 1;
-                for b in b0..=b1 {
+                for (b, held) in bb.iter_mut().enumerate().take(b1 + 1).skip(b0) {
                     let part = clip(&self.tris[r.0 as usize], a, plane(blo, ext, b), plane(blo, ext, b + 1));
                     if let Some(p) = part {
                         let p = meet_box(&p, &r.1);
                         if (0..3).all(|k| p[0][k] <= p[1][k]) {
-                            grow(&mut bb[b], &p);
+                            grow(held, &p);
                         }
                     }
                 }
