@@ -10,6 +10,8 @@
 //! hit: `Hit::MISS`. Work that creates work: its children reach its own tiles by an iterated
 //! edge. What the camera sees of the volume's bounds is its state, made once a frame (`sight`).
 //! Its hits hold the face's normal as their orientation where asked.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -410,6 +412,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("discover, sight", "hits"))],
         meta: &[("is", "technique")],
+        known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Lossy: tiles accepted where their corner rays meet one face (each pixel then meets that face's square) or all miss (small tiles), else split; small tiles cast.",
             mr_core::node_maker(|k| {

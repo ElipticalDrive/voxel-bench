@@ -76,10 +76,10 @@ const FACE_FIELDS: &[Field] = &[
 ];
 
 /// A port carrying faces; stored, one `Face` per item. Scalar code built together reads it with
-/// [`at`] and [`len`].
+/// [`at`] and [`len`] and writes it with [`collect`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) })
+    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len, collect}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) })
 }
 
 /// The face at index `i`.
@@ -92,6 +92,12 @@ pub fn at(v: &Value, i: usize) -> &Face {
 #[inline]
 pub fn len(v: &Value) -> usize {
     v.len()
+}
+
+/// Faces emitted: `f` called once per index of `rows` of a grid `extent` wide.
+#[inline]
+pub fn collect(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> Face) -> Value {
+    Arc::new((rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y])).map(&mut f).collect())
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

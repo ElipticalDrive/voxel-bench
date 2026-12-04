@@ -58,7 +58,7 @@ pub fn exposed<V: VoxelVolume + ?Sized>(volume: &V, face: &Face) -> Option<Face>
 
 /// The set kept from `last` and the faces `hits` meet, `unmet` counted on; the faces `drawn`
 /// shows count as met.
-pub fn kept<S: Set, V: VoxelVolume + ?Sized>(keep: u32, unmet: &mut HashMap<Key, u32>, hits: &[Hit<S>], drawn: &HashSet<Key>, last: &[Face], volume: &V) -> Vec<Face> {
+pub fn keeping<S: Set, V: VoxelVolume + ?Sized>(keep: u32, unmet: &mut HashMap<Key, u32>, hits: &[Hit<S>], drawn: &HashSet<Key>, last: &[Face], volume: &V) -> Vec<Face> {
     let met: Vec<Face> = hits.iter().filter_map(face_met).collect();
     let mut now: HashSet<Key> = met.iter().map(|f| (f.cell, f.normal)).collect();
     now.extend(drawn);
@@ -83,13 +83,31 @@ pub fn kept<S: Set, V: VoxelVolume + ?Sized>(keep: u32, unmet: &mut HashMap<Key,
     out
 }
 
+/// The function `kept`, for scalar code built together (one per holding of its hits and of the
+/// hits drawn: [`holds`]) and its node's own `call` alike: the set into `out`, the volume
+/// compiled in where the build gives it as its provider's own value.
+#[inline]
+pub fn kept<O: Set, I: Set, V: VoxelVolume + ?Sized>(
+    node: &mut Node,
+    hits: &field::Value<Hit<O>>,
+    last: &faces::Value,
+    volume: &V,
+    drawn: &field::Value<Hit<I>>,
+    out: &mut Vec<Face>,
+) {
+    let drawn: HashSet<Key> = drawn.values.iter().filter_map(face_met).map(|f| (f.cell, f.normal)).collect();
+    out.extend(keeping(node.keep, &mut node.unmet, &hits.values, &drawn, last, volume));
+}
+ray_query::holdings!(kept<V: VoxelVolume>(node: &mut Node, hits: &field::Value<Hit<O>>,
+    last: &faces::Value, volume: &V, drawn: &field::Value<Hit<I>>, out: &mut Vec<Face>));
+
 impl Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: &field::Value<Hit<S>> = io.input(0);
         let last: &faces::Value = io.input(1);
         let volume: &voxel_volume::Value = io.input(2);
         let drawn = ray_query::pick(self.drawn_held, Drawn(io.value(3).expect("drawn bound")));
-        let out = kept(self.keep, &mut self.unmet, &hits.values, &drawn, last, &**volume);
+        let out = keeping(self.keep, &mut self.unmet, &hits.values, &drawn, last, &**volume);
         io.put::<faces::Value>(0, Arc::new(out));
     }
 }
@@ -141,6 +159,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("kept", Domain::Once)
         }],
+        code: vec![("scalar", ray_query::holdings_code!("kept", "hits", "drawn"))],
         meta: &[("is", "technique")],
         ..Component::new(
             "The faces this frame's hits meet joined with last frame's set, each kept while exposed and met or drawn within `keep` frames.",
@@ -173,26 +192,26 @@ mod tests {
         let mut unmet = HashMap::new();
         let none = HashSet::new();
         let hits = [hit([0, 0, 0], [0.0, 1.0, 0.0]), Hit::MISS, hit([1, 0, 0], [1.0, 0.0, 0.0]), hit([0, 0, 0], [0.0, 1.0, 0.0])];
-        let set = kept(2, &mut unmet, &hits, &none, &[], &volume);
+        let set = keeping(2, &mut unmet, &hits, &none, &[], &volume);
         assert_eq!(set, vec![up, side]);
         // Only `side` met from now on: `up` stays two frames, then leaves.
         let only = [hit([1, 0, 0], [1.0, 0.0, 0.0])];
-        let set = kept(2, &mut unmet, &only, &none, &set, &volume);
+        let set = keeping(2, &mut unmet, &only, &none, &set, &volume);
         assert_eq!(set, vec![up, side]);
-        let set = kept(2, &mut unmet, &only, &none, &set, &volume);
+        let set = keeping(2, &mut unmet, &only, &none, &set, &volume);
         assert_eq!(set, vec![up, side]);
-        let set = kept(2, &mut unmet, &only, &none, &set, &volume);
+        let set = keeping(2, &mut unmet, &only, &none, &set, &volume);
         assert_eq!(set, vec![side]);
         // `side` hidden by a new cell: gone though met; `up` met again with its new material.
         volume.cells = vec![([0, 0, 0], 3), ([1, 0, 0], 2), ([2, 0, 0], 1)];
-        let set = kept(2, &mut unmet, &[only[0], hits[0]], &none, &set, &volume);
+        let set = keeping(2, &mut unmet, &[only[0], hits[0]], &none, &set, &volume);
         assert_eq!(set, vec![face([0, 0, 0], [0, 1, 0], 3)]);
         // A face drawn counts as met: `side` (exposed again) stays past `keep` while drawn.
         volume.cells = vec![([0, 0, 0], 1), ([1, 0, 0], 2)];
         let drawn: HashSet<Key> = [(side.cell, side.normal)].into();
-        let mut set = kept(2, &mut unmet, &[only[0]], &none, &[], &volume);
+        let mut set = keeping(2, &mut unmet, &[only[0]], &none, &[], &volume);
         for _ in 0..5 {
-            set = kept::<Full, _>(2, &mut unmet, &[], &drawn, &set, &volume);
+            set = keeping::<Full, _>(2, &mut unmet, &[], &drawn, &set, &volume);
         }
         assert_eq!(set, vec![side]);
         // A hit holding no orientation, or a miss, meets nothing.

@@ -21,7 +21,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 #[derive(Default)]
-struct Node {
+pub struct Node {
     size: u32,
     period: u32,
     held: u32,
@@ -47,67 +47,86 @@ fn same(a: &View, b: &View) -> bool {
     f(a) == f(b)
 }
 
+/// The function `holes`, for scalar code built together (one per holding of its hits:
+/// [`holds`]) and its node's own `call` alike: the blocks into `out`.
+#[inline]
+pub fn holes<O: Set, C: Camera + ?Sized>(
+    node: &mut Node,
+    hits: &field::Value<Hit<O>>,
+    changes: &world_changes::Value,
+    cam: &C,
+    view: &View,
+    out: &mut Vec<Tile>,
+) {
+    let view = *view;
+    let (w, h, s) = (view.w, view.h, node.size.max(1));
+    let n = (w * h) as usize;
+    if node.sky.len() != n || node.asked.len() != n {
+        node.sky = vec![false; n];
+        node.asked = vec![false; n];
+    }
+    let empty: Vec<bool> = (0..n).map(|p| hits.values.len() != n || hits.values[p].material == 0).collect();
+    for p in 0..n {
+        if node.asked[p] {
+            node.sky[p] = empty[p];
+        }
+    }
+    let moved = !node.view.is_some_and(|v| same(&v, &view));
+    node.view = Some(view);
+    if moved {
+        node.sky = vec![false; n];
+    }
+    let mut want = vec![moved; n];
+    for c in changes.iter() {
+        let corners: Vec<[f32; 3]> = (0..8).map(|k| [0, 1, 2].map(|a| (c.cell[a] + (k >> a & 1)) as f32)).collect();
+        let [x0, y0, x1, y1] = cam.bounds(&corners, [w, h]);
+        for p in 0..n {
+            let (x, y) = (p as u32 % w, p as u32 / w);
+            if x >= x0 && x < x1 && y >= y0 && y < y1 {
+                node.sky[p] = false;
+                want[p] = true;
+            }
+        }
+    }
+    let f = node.frame.checked_div(node.period).unwrap_or(node.frame);
+    let (ox, oy) = if node.jitter { (mix(2 * f) % s, mix(2 * f + 1) % s) } else { (0, 0) };
+    let nbx = (w + ox).div_ceil(s);
+    let blocks = (nbx * (h + oy).div_ceil(s)) as usize;
+    let mut ask = vec![false; blocks];
+    for p in 0..n {
+        let (x, y) = (p as u32 % w, p as u32 / w);
+        let b = (y + oy) / s * nbx + (x + ox) / s;
+        let in_turn = node.period > 0 && b % node.period == node.frame % node.period;
+        if want[p] || in_turn || (empty[p] && !node.sky[p]) {
+            ask[b as usize] = true;
+        }
+    }
+    node.frame += 1;
+    let tiles: Vec<Tile> = (0..blocks)
+        .filter(|&b| ask[b])
+        .map(|b| {
+            let (bx, by) = (b as u32 % nbx, b as u32 / nbx);
+            let lo = |k: u32, o: u32, end: u32| if k * s < o { 0 } else { (k * s - o).min(end) };
+            Tile { x0: lo(bx, ox, w), y0: lo(by, oy, h), x1: lo(bx + 1, ox, w), y1: lo(by + 1, oy, h) }
+        })
+        .collect();
+    for (p, asked) in node.asked.iter_mut().enumerate() {
+        let (x, y) = (p as u32 % w, p as u32 / w);
+        *asked = tiles.iter().any(|t| x >= t.x0 && x < t.x1 && y >= t.y0 && y < t.y1);
+    }
+    out.extend(tiles);
+}
+ray_query::holdings!(holes<C: Camera>(node: &mut Node, hits: &field::Value<Hit<O>>,
+    changes: &world_changes::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
+
 impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: &field::Value<Hit<S>> = io.input(0);
         let changes: &world_changes::Value = io.input(1);
         let cam: &camera::Value = io.input(2);
         let view = *io.input::<View>(3);
-        let (w, h, s) = (view.w, view.h, self.size.max(1));
-        let n = (w * h) as usize;
-        if self.sky.len() != n || self.asked.len() != n {
-            self.sky = vec![false; n];
-            self.asked = vec![false; n];
-        }
-        let empty: Vec<bool> = (0..n).map(|p| hits.values.len() != n || hits.values[p].material == 0).collect();
-        for p in 0..n {
-            if self.asked[p] {
-                self.sky[p] = empty[p];
-            }
-        }
-        let moved = !self.view.is_some_and(|v| same(&v, &view));
-        self.view = Some(view);
-        if moved {
-            self.sky = vec![false; n];
-        }
-        let mut want = vec![moved; n];
-        for c in changes.iter() {
-            let corners: Vec<[f32; 3]> = (0..8).map(|k| [0, 1, 2].map(|a| (c.cell[a] + (k >> a & 1)) as f32)).collect();
-            let [x0, y0, x1, y1] = cam.bounds(&corners, [w, h]);
-            for p in 0..n {
-                let (x, y) = (p as u32 % w, p as u32 / w);
-                if x >= x0 && x < x1 && y >= y0 && y < y1 {
-                    self.sky[p] = false;
-                    want[p] = true;
-                }
-            }
-        }
-        let f = self.frame.checked_div(self.period).unwrap_or(self.frame);
-        let (ox, oy) = if self.jitter { (mix(2 * f) % s, mix(2 * f + 1) % s) } else { (0, 0) };
-        let nbx = (w + ox).div_ceil(s);
-        let blocks = (nbx * (h + oy).div_ceil(s)) as usize;
-        let mut ask = vec![false; blocks];
-        for p in 0..n {
-            let (x, y) = (p as u32 % w, p as u32 / w);
-            let b = (y + oy) / s * nbx + (x + ox) / s;
-            let in_turn = self.period > 0 && b % self.period == self.frame % self.period;
-            if want[p] || in_turn || (empty[p] && !self.sky[p]) {
-                ask[b as usize] = true;
-            }
-        }
-        self.frame += 1;
-        let out: Vec<Tile> = (0..blocks)
-            .filter(|&b| ask[b])
-            .map(|b| {
-                let (bx, by) = (b as u32 % nbx, b as u32 / nbx);
-                let lo = |k: u32, o: u32, end: u32| if k * s < o { 0 } else { (k * s - o).min(end) };
-                Tile { x0: lo(bx, ox, w), y0: lo(by, oy, h), x1: lo(bx + 1, ox, w), y1: lo(by + 1, oy, h) }
-            })
-            .collect();
-        for (p, asked) in self.asked.iter_mut().enumerate() {
-            let (x, y) = (p as u32 % w, p as u32 / w);
-            *asked = out.iter().any(|t| x >= t.x0 && x < t.x1 && y >= t.y0 && y < t.y1);
-        }
+        let mut out = vec![];
+        holes(self, hits, changes, &**cam, &view, &mut out);
         io.put::<tiles::Value>(0, Arc::new(out));
     }
 }
@@ -141,6 +160,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("holes", Domain::Once)
         }],
+        code: vec![("scalar", ray_query::holdings_code!("holes", "hits"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
@@ -206,6 +226,14 @@ mod known {
                 frame(|x, y| x < 8 && y + x > 1, &[[0, 0, 0]], VIEW, vec![B]),
                 // The view moved: both, though nothing is a hole.
                 frame(|_, _| true, &[], moved, vec![A, B]),
+            ],
+        }, Known {
+            name: "a view of another size starts again",
+            frames: vec![
+                frame(|_, _| false, &[], VIEW, vec![A, B]),
+                // 8 x 8 pixels: one block, asked (the view changed; the hits given, of the
+                // size before, count as empty everywhere).
+                frame(|_, _| true, &[], View { w: 8, h: 8, ..VIEW }, vec![Tile { x0: 0, y0: 0, x1: 8, y1: 8 }]),
             ],
         }]
     }

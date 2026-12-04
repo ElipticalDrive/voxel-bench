@@ -65,7 +65,7 @@ fn hash(mut x: u32) -> u32 {
 
 impl Node {
     /// This frame's blocks.
-    pub fn blocks<S: Set, C: Camera + ?Sized>(&mut self, hits: &[Hit<S>], changes: &[Change], cam: &C, view: &View) -> Vec<Tile> {
+    pub fn asked<S: Set, C: Camera + ?Sized>(&mut self, hits: &[Hit<S>], changes: &[Change], cam: &C, view: &View) -> Vec<Tile> {
         let screen = [view.w, view.h];
         let s = self.size.max(1);
         let pixels = (screen[0] * screen[1]) as usize;
@@ -138,10 +138,27 @@ impl Node {
         let changes: world_changes::Value = io.input::<world_changes::Value>(1).clone();
         let cam: camera::Value = io.input::<camera::Value>(2).clone();
         let view = *io.input::<View>(3);
-        let out = self.blocks(&hits.values, &changes, &*cam, &view);
+        let out = self.asked(&hits.values, &changes, &*cam, &view);
         io.put::<tiles::Value>(0, Arc::new(out));
     }
 }
+
+/// The function `blocks`, for scalar code built together (one per holding of its hits:
+/// [`holds`]) and its node's own `call` alike: the blocks into `out`, the camera compiled in
+/// where the build gives it as its provider's own value.
+#[inline]
+pub fn blocks<O: Set, C: Camera + ?Sized>(
+    node: &mut Node,
+    hits: &field::Value<Hit<O>>,
+    changes: &world_changes::Value,
+    cam: &C,
+    view: &View,
+    out: &mut Vec<Tile>,
+) {
+    out.extend(node.asked(&hits.values, changes, cam, view));
+}
+ray_query::holdings!(blocks<C: Camera>(node: &mut Node, hits: &field::Value<Hit<O>>,
+    changes: &world_changes::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
 
 impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
@@ -178,6 +195,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("blocks", Domain::Once)
         }],
+        code: vec![("scalar", ray_query::holdings_code!("blocks", "hits"))],
         meta: &[("is", "technique")],
         ..Component::new(
             "Blocks asked where the frame before drew a hole (empty, not known sky), the view changed, a changed cell is seen, or in turn one in `period`.",

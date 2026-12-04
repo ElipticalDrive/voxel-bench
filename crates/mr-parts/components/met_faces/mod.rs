@@ -11,15 +11,15 @@ use crate::edges::{
     faces::{self, Face},
     field,
     ray_query::{self, Full, Hit, Orientation, Set},
-    voxel_volume,
+    voxel_volume::{self, VoxelVolume},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// The parts its hits hold.
-struct Node(u32);
+pub struct Node(u32);
 
 /// The face `h` meets, if it is a hit with an orientation.
-fn met<S: Set>(h: &Hit<S>) -> Option<Face> {
+fn face<S: Set>(h: &Hit<S>) -> Option<Face> {
     let n = h.part::<Orientation>();
     let mut a = 0;
     for b in 1..3 {
@@ -42,22 +42,39 @@ impl DynNode for Node {
     }
 }
 
+/// The function `met`, for scalar code built together (one per holding of its hits and of the
+/// hits drawn: [`holds`]) and its node's own `call` alike: the set into `out`.
+#[inline]
+pub fn met<O: Set, I: Set, V: VoxelVolume + ?Sized>(
+    _: &Node,
+    hits: &field::Value<Hit<O>>,
+    last: &faces::Value,
+    volume: &V,
+    _: &field::Value<Hit<I>>,
+    out: &mut Vec<Face>,
+) {
+    for f in last.iter().copied().chain(hits.values.iter().filter_map(face)) {
+        if out.iter().any(|g| g.cell == f.cell && g.normal == f.normal) {
+            continue;
+        }
+        let m = volume.material(f.cell);
+        let beside = [0, 1, 2].map(|a| f.cell[a] + f.normal[a] as i32);
+        if m != 0 && volume.material(beside) == 0 {
+            out.push(Face { material: m, ..f });
+        }
+    }
+}
+ray_query::holdings!(met<V: VoxelVolume>(node: &Node, hits: &field::Value<Hit<O>>,
+    last: &faces::Value, volume: &V, drawn: &field::Value<Hit<I>>, out: &mut Vec<Face>));
+
 impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: &field::Value<Hit<S>> = io.input(0);
         let last: &faces::Value = io.input(1);
         let volume: &voxel_volume::Value = io.input(2);
         let mut out: Vec<Face> = vec![];
-        for f in last.iter().copied().chain(hits.values.iter().filter_map(met)) {
-            if out.iter().any(|g| g.cell == f.cell && g.normal == f.normal) {
-                continue;
-            }
-            let m = volume.material(f.cell);
-            let beside = [0, 1, 2].map(|a| f.cell[a] + f.normal[a] as i32);
-            if m != 0 && volume.material(beside) == 0 {
-                out.push(Face { material: m, ..f });
-            }
-        }
+        let none = field::Field::<Hit<S>> { values: vec![] };
+        met(self, hits, last, &**volume, &Arc::new(none), &mut out);
         io.put::<faces::Value>(0, Arc::new(out));
     }
 }
@@ -83,6 +100,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("met", Domain::Once)
         }],
+        code: vec![("scalar", ray_query::holdings_code!("met", "hits", "drawn"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(answers),
         ..Component::new(
@@ -118,6 +136,17 @@ fn answers() -> Vec<mr_core::known::Known> {
                 vec![hit([1, 0, 0], [0.0, -1.0, 0.0])],
                 vec![f([0, 0, 0], [1, 0, 0], 1), f([3, 3, 3], [0, 1, 0], 1), f([0, 0, 0], [0, 0, -1], 1)],
                 vec![f([0, 0, 0], [0, 0, -1], 1), f([1, 0, 0], [0, -1, 0], 2)],
+            ),
+        ],
+    }, Known {
+        name: "a hit with no orientation meets nothing, the largest component signed, materials the volume's",
+        frames: vec![
+            // A hit at B holding no orientation: nothing. A hit at A oriented mostly along -z:
+            // A's -z. Last's top of B with material 7: kept with the volume's 2.
+            frame(
+                vec![Hit::<Full>::new(1.0, [1, 0, 0], 2), hit([0, 0, 0], [-0.2, 0.0, -0.9])],
+                vec![f([1, 0, 0], [0, 1, 0], 7)],
+                vec![f([1, 0, 0], [0, 1, 0], 2), f([0, 0, 0], [0, 0, -1], 1)],
             ),
         ],
     }]
