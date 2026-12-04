@@ -111,6 +111,9 @@ impl Tile {
 /// The shape a frame is thought to have where its tile decides.
 const ASPECT: f32 = 1.6;
 
+/// What the view says while the renderers are paused.
+pub const PAUSED: &str = "⏸ paused: no frames are asked for, edits wait (Ctrl+P or ▶ runs)";
+
 /// How many columns keep `n` tiles in `size` nearest a frame's shape.
 fn columns(n: usize, size: Vec2) -> usize {
     let area = |cols: usize| {
@@ -187,6 +190,15 @@ impl Ui {
                 }
             }
             self.tile(editor, ui, &tiles[i], rect, i, tiles.len());
+        }
+        if editor.paused {
+            let painter = ui.painter();
+            let font = FontId::proportional(14.0 * super::text_scale(ui));
+            let at = all.center_top() + Vec2::new(0.0, 8.0);
+            let text = painter.layout_no_wrap(PAUSED.into(), font, Color32::WHITE);
+            let back = Rect::from_center_size(at + Vec2::new(0.0, text.size().y / 2.0), text.size()).expand2(Vec2::new(8.0, 3.0));
+            painter.rect_filled(back, 4.0, Color32::from_black_alpha(200));
+            painter.galley(back.min + Vec2::new(8.0, 3.0), text, Color32::WHITE);
         }
     }
 

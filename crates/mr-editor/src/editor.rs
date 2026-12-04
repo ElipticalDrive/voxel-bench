@@ -342,12 +342,15 @@ impl Editor {
         for i in 0..self.graphs.len() {
             let name = self.graphs[i].name(&self.graphs);
             let open = &mut self.graphs[i];
-            if open.followed != open.doc.version() {
-                open.followed = open.doc.version();
-                open.session.follow(open.doc.graph(), &drive);
-                open.selected.retain(|s| s.is_in(open.doc.graph()));
+            open.selected.retain(|s| s.is_in(open.doc.graph()));
+            // Paused, what runs stays as it was; running again, it follows what is shown now.
+            if !self.paused {
+                if open.followed != open.doc.version() {
+                    open.followed = open.doc.version();
+                    open.session.follow(open.doc.graph(), &drive);
+                }
+                open.session.surround(&open.around, &drive);
             }
-            open.session.surround(&open.around, &drive);
             let mut lines = vec![];
             open.session.tick(&drive, &mut lines);
             said.extend(lines.into_iter().map(|l| (name.clone(), l)));

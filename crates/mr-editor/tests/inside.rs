@@ -566,3 +566,41 @@ fn fullscreen_shows_the_pane_pressed_in_last() {
     assert!(!names.contains(&"📂 Open") && names.contains(&"F11"), "{names:?}");
     assert_eq!(app.editor.alone().map(|p| p.name()), Some("keys"));
 }
+
+#[test]
+fn paused_an_edit_waits_until_it_runs_again() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, &ctx, time, events)
+    };
+    let t = Instant::now();
+    let given = |app: &App, name: &str| app.editor.shown().is_some_and(|s| s.session.outputs().iter().any(|o| o.name == name));
+    while !given(&app, "image") {
+        frame(&mut app, vec![]);
+        assert!(t.elapsed() < Duration::from_secs(120), "no frame");
+    }
+    let paused = mr_editor::ui::PAUSED;
+    assert!(!frame(&mut app, vec![]).iter().any(|t| t.0 == paused));
+    // Ctrl+P pauses; the view says so.
+    let key = |pressed| egui::Event::Key { key: egui::Key::P, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::COMMAND };
+    frame(&mut app, vec![key(true), key(false)]);
+    frame(&mut app, vec![]);
+    assert!(app.editor.paused);
+    let started = app.editor.shown().unwrap().session.counts().0;
+    app.editor.push(Command::parse("rename-output image picture").unwrap());
+    for _ in 0..20 {
+        assert!(frame(&mut app, vec![]).iter().any(|t| t.0 == paused));
+    }
+    assert_eq!(app.editor.shown().unwrap().session.counts().0, started);
+    assert!(given(&app, "image"));
+    // Running again, the graph as it now stands.
+    app.editor.push(Command::parse("run").unwrap());
+    while !given(&app, "picture") {
+        frame(&mut app, vec![]);
+        assert!(t.elapsed() < Duration::from_secs(120), "not followed");
+    }
+}

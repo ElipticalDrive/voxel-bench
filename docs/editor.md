@@ -75,7 +75,9 @@ Esc in a tile leaves it.
 - The open graphs as tabs: a dot with the graph's state (below), its name, `*` when it has
   unsaved edits, ✖ to close it (it asks first when there are unsaved edits). `+` opens a graph
   beside, even one that is open. Hovering a tab gives its path.
-- ⏸/▶ pauses and runs every renderer; ↻ restarts the shown graph's renderer (F5); `cap fps`
+- ⏸/▶ (Ctrl+P) pauses and runs every renderer: paused, no frames are asked for and edits do not
+  reach the renderers (nothing is compiled, no knob set; the view says it is paused); running
+  again applies each graph as it then stands. ↻ restarts the shown graph's renderer (F5); `cap fps`
   and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; applied
   on Enter or when the field loses focus, Esc takes the typing back, a refused value is red).
 - ⇄ swaps the View and the graph; ⚙ opens the preferences (interface scale, text scale, and
@@ -351,6 +353,7 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key.
 | Ctrl+Z | undo |
 | Ctrl+Shift+Z, Ctrl+Y | redo |
 | F5 | restart the shown graph's renderer |
+| Ctrl+P | pause every renderer (no frames, edits wait), or run it again |
 | F11 | the active pane (pressed in last) fullscreen, or not |
 | Ctrl+Plus, Ctrl+Equals | a larger interface |
 | Ctrl+Minus | a smaller interface |
@@ -494,8 +497,8 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `undo` |  | undo the last edit of the shown graph |
 | `redo` |  | redo it |
 | `restart` |  | restart the shown graph's renderer |
-| `pause` |  | stop every renderer asking for frames |
-| `run` |  | let them ask again |
+| `pause` |  | stop every renderer asking for frames and following edits |
+| `run` |  | let them ask again, each graph as it now stands |
 | `hold` | `on/off` | hold the worlds' values, or let them go on |
 | `show` | `PANE` | bring a pane in front, opening its dock |
 | `front` | `PANE` | bring a pane in front of its tabs |

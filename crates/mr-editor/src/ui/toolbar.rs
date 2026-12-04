@@ -106,7 +106,7 @@ impl Toolbar {
             self.tabs(editor, ui);
             ui.separator();
             let (mark, said) = if editor.paused { ("▶", "run") } else { ("⏸", "pause") };
-            if ui.button(mark).on_hover_text(format!("{said} every renderer")).clicked() {
+            if ui.button(mark).on_hover_text(format!("{said} every renderer (Ctrl+P)")).clicked() {
                 editor.push(Command::Pause(!editor.paused));
             }
             if ui.add_enabled(some, egui::Button::new("↻")).on_hover_text("restart the shown graph's renderer (F5)").clicked() {
