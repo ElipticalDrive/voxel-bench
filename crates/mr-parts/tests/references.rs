@@ -764,7 +764,10 @@ fn planted_in(c: Component, function: usize) -> Component {
 }
 
 /// The techniques with a reference of their type and a once-a-frame function writing only
-/// state with code in a native API, each with that function's index.
+/// state with code in a native API, each with that function's index; a function stating that
+/// its state only chooses among equally good samplings is none (losing an update of it samples
+/// a frame otherwise, not worse: [`a_state_choosing_among_samplings_scores_alike_for_its_values`]
+/// checks it instead).
 fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
     lib.components
         .iter()
@@ -777,6 +780,7 @@ fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
                 matches!(f.domain, Domain::Once)
                     && f.writes_state()
                     && f.writes.len() == 1
+                    && f.chooses.is_none()
                     && f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native))
             })?;
             Some((*name, f))
@@ -818,6 +822,89 @@ fn a_planted_bug_is_caught() {
         assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught");
     }
     assert!(checked > 0, "no planted technique could be checked");
+}
+
+/// Technique `make` with the state its once-a-frame function `function` writes moved on: its
+/// nodes call that function `ahead` more times at their first call of it.
+fn ahead(make: &MakeComponent, function: usize, ahead: usize) -> MakeComponent {
+    let make = make.clone();
+    mr_core::component_maker(move || {
+        let c = make();
+        let new = c.new.clone();
+        Component {
+            new: mr_core::node_maker(move |k| {
+                let mut first = true;
+                let call = move |inner: &mut dyn DynNode, f: usize, io: &mut Io| {
+                    if f == function && std::mem::take(&mut first) {
+                        (0..ahead).for_each(|_| inner.call(f, io));
+                    }
+                    inner.call(f, io);
+                };
+                Box::new(Planted { inner: new(k), call: Box::new(call) })
+            }),
+            ..c
+        }
+    })
+}
+
+/// The techniques with a reference of their type and a once-a-frame function stating that its
+/// state only chooses among equally good samplings, each with that function and its spread.
+fn choosing(lib: &Library) -> Vec<(&'static str, usize, f64)> {
+    lib.components
+        .iter()
+        .filter_map(|(name, make)| {
+            let c = make();
+            if meaning(lib, &c) != Some(Meaning::Compared) || !has_reference(lib, &c) {
+                return None;
+            }
+            c.functions.iter().enumerate().find_map(|(f, d)| Some((*name, f, d.chooses?.spread)))
+        })
+        .collect()
+}
+
+/// How many values of a choosing state are checked: its own, and moved on by 1, 2 and 3 updates.
+const VALUES: usize = 4;
+
+/// Technique `name` checked with the state of its function `f` at [`VALUES`] values: per
+/// placement and mode where every value scored, the score at its own value and how far apart
+/// the shares are: of the elements equal, and of those differing otherwise than in steps
+/// ([`mr_core::check::Ideal::distance`]; the share equal alone is blind where a technique is
+/// rarely exact: an image of misses only scores as often equal as a jittered one).
+fn spreads(lib: &Library, name: &'static str, f: usize) -> Vec<(String, f64)> {
+    let make = lib.listed(name).unwrap().1.clone();
+    let checks = mr_core::check::each_at_once(&(0..VALUES).collect::<Vec<_>>(), |&n| {
+        let mut lib = lib.clone();
+        lib.components.push(("moved_on", ahead(&make, f, n)));
+        check(&lib, "moved_on", &Sampling::default())
+    });
+    (0..checks[0].len())
+        .filter_map(|i| {
+            let ideals: Vec<_> = checks.iter().map(|c| c[i].outcome.as_ref().ok()).collect::<Option<_>>()?;
+            let share = |n: usize, o: &mr_core::check::Ideal| n as f64 / o.total.max(1) as f64;
+            let equal: Vec<f64> = ideals.iter().map(|o| share(o.equal, o)).collect();
+            let otherwise: Vec<f64> = ideals.iter().map(|o| share(o.distance().0, o)).collect();
+            let apart = |v: &[f64]| v.iter().fold(0.0f64, |m, a| v.iter().fold(m, |m, b| m.max(a - b)));
+            println!("{name} at {VALUES} values: shares equal {equal:?}, differing otherwise than in steps {otherwise:?}");
+            Some((checks[0][i].to_string(), apart(&equal).max(apart(&otherwise))))
+        })
+        .collect()
+}
+
+/// A once-a-frame function stating that its state only chooses among equally good samplings
+/// (a frame counter choosing a jitter or a checkerboard's phase) is no free pass: the technique
+/// checked with that state at several values scores alike, its shares of equal elements, and
+/// of elements differing otherwise than in steps, within the spread it states of each other, at every placement where each value scored (one at
+/// least).
+#[test]
+fn a_state_choosing_among_samplings_scores_alike_for_its_values() {
+    let lib = mr_parts::library();
+    for (name, f, spread) in choosing(&lib) {
+        let found = spreads(&lib, name, f);
+        assert!(!found.is_empty(), "{name}: checked nowhere at every value of its state");
+        for (score, apart) in found {
+            assert!(apart <= spread, "{name}: shares {apart} apart for values of its state, more than the {spread} it states: {score}");
+        }
+    }
 }
 
 /// How the calls of functions that declare no write of state are watched.
@@ -1692,7 +1779,7 @@ fn breaking(name: &'static str, case: usize) -> Component {
                 None => (Domain::Open, Out::Callable),
                 Some(_) => (Domain::Once, Out::Emit),
             };
-            FnDecl { name: "out", domain, reads: vec![], writes: vec![Write::Output { port: p, how }], pure: true, apis: vec![native] }
+            FnDecl { name: "out", domain, reads: vec![], writes: vec![Write::Output { port: p, how }], pure: true, apis: vec![native], chooses: None }
         })
         .collect();
     let mut planted = Component {

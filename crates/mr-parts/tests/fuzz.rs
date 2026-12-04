@@ -37,7 +37,7 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
             if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !has_reference(lib, &c) || !c.functions.iter().all(native) {
                 return None;
             }
-            let f = c.functions.iter().position(|f| matches!(f.domain, Domain::Once) && f.writes_state() && f.writes.len() == 1)?;
+            let f = c.functions.iter().position(|f| matches!(f.domain, Domain::Once) && f.writes_state() && f.writes.len() == 1 && f.chooses.is_none())?;
             Some((*name, f))
         })
         .expect("a technique with a state update to plant something in")

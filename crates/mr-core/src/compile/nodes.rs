@@ -282,6 +282,14 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
                 f.name, c.inputs[input].name
             ));
         }
+        if let Some(chooses) = f.chooses
+            && (f.domain != Domain::Once || f.writes != [Write::State] || !(0.0..=1.0).contains(&chooses.spread))
+        {
+            return Err(format!(
+                "mismatch of facts: `{}` states that its state only chooses among equally good samplings, which a once-a-frame function writing only state states, with a spread from 0 to 1",
+                f.name
+            ));
+        }
         // A scatter of a combine its API runs the function several times per call for: the
         // function writes nothing but scatters.
         for api in &f.apis {

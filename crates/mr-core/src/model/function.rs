@@ -129,13 +129,28 @@ pub struct FnDecl {
     pub pure: bool,
     /// The APIs it has code for.
     pub apis: Vec<&'static str>,
+    /// For a once-a-frame function writing only state: that state only chooses among samplings
+    /// the checks hold equally good ([`Samplings`]).
+    pub chooses: Option<Samplings>,
+}
+
+/// A once-a-frame function's write of state that only chooses among samplings the checks hold
+/// equally good: a frame counter choosing a jitter, or the phase of a checkerboard. Losing one
+/// of its updates leaves a frame sampled otherwise, not worse, so a check need not find it
+/// worse; in return the check runs the technique with that state at several values and
+/// requires its scores to agree, each share of equal elements within `spread` of the others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Samplings {
+    /// How far apart the shares of equal elements (0 to 1) may be for different values of the
+    /// state.
+    pub spread: f64,
 }
 
 impl FnDecl {
     /// The function `name` over `domain`, stating nothing else: no reads, no writes, not pure,
-    /// code for no API (`..FnDecl::new(name, domain)`).
+    /// code for no API, choosing no sampling (`..FnDecl::new(name, domain)`).
     pub fn new(name: &'static str, domain: Domain) -> FnDecl {
-        FnDecl { name, domain, reads: vec![], writes: vec![], pure: false, apis: vec![] }
+        FnDecl { name, domain, reads: vec![], writes: vec![], pure: false, apis: vec![], chooses: None }
     }
     /// Whether it writes the node's state.
     pub fn writes_state(&self) -> bool {

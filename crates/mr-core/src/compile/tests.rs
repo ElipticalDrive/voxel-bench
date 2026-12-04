@@ -372,6 +372,29 @@ fn a_scatter_its_api_runs_several_times_per_call_writes_nothing_but_scatters() {
 }
 
 #[test]
+fn only_a_once_function_writing_only_state_chooses_among_samplings() {
+    let lib = lib();
+    let with = |domain, writes: Vec<Write>, spread| {
+        let mut c = component(false, Port::of::<u32>("out"));
+        c.functions.push(FnDecl {
+            reads: vec![Read::State],
+            writes,
+            apis: vec!["native"],
+            chooses: Some(crate::Samplings { spread }),
+            ..FnDecl::new("advance", domain)
+        });
+        check_declaration(&c, &lib)
+    };
+    let once = crate::Domain::Once;
+    assert_eq!(with(once, vec![Write::State], 0.01), Ok(()));
+    let open = crate::Domain::Open;
+    for refused in [with(open, vec![Write::State], 0.0), with(once, vec![], 0.0), with(once, vec![Write::State], 1.5)] {
+        let e = refused.expect_err("refused");
+        assert!(e.starts_with("mismatch of facts: `advance` states that its state only chooses"), "{e}");
+    }
+}
+
+#[test]
 fn invalid_graphs_say_why_where() {
     let r = reasons("node a = other\nnode b = double\nedge a.out -> b.in\n");
     assert!(r[0].starts_with("a.out -> b.in: mismatched types"), "{r:?}");

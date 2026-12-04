@@ -118,7 +118,7 @@ fn planted(g: &Graph) -> Library {
             let n = g.nodes.iter().find(|n| n.id == e.to.node)?;
             let (name, make) = lib.listed(&n.component)?;
             let c = make();
-            let f = c.functions.iter().position(|f| f.writes_state() && f.writes.len() == 1)?;
+            let f = c.functions.iter().position(|f| f.writes_state() && f.writes.len() == 1 && f.chooses.is_none())?;
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared)).then_some((*name, f))
         })
         .expect("a technique taking in a fed world in the pipeline");
