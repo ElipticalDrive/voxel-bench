@@ -233,16 +233,23 @@ def compiled(name, s, t):
     return s != 0 or bool(warn)
 
 
-def one(name, rebuild=True):
+def one(name, rebuild=True, quiet=False):
     """`one NAME` (see the doc): prints what the test printed and the totals; True if it failed.
-    `rebuild`: the plain library built again after (what the binary needs)."""
+    `rebuild`: the plain library built again after (what the binary needs); `quiet`: of its
+    lines only scores below 100 % and verdicts other than equal or new at 100 % printed."""
     flags = ["--workspace", "--profile", "verify"]
     s, t = cargo(["test", "-q", *flags, "--test", "references", "--", "--ignored", "--exact",
                   "the_component_mr_check_one_names", "--nocapture"], logs / "test-one.log",
                  {"MR_CHECK_ONE": name})
     # What the test printed (its scores and verdicts), then the totals and any failure.
     printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
-    print(re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:])
+    text = re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:]
+    if quiet and printed:
+        lines = text.splitlines()
+        plain = re.compile(r": 100\.0000 % |^guard: .*: (equal to the record|no record yet; now [^;]*?(\d+)/\2)$")
+        shown = [l[:300] for l in lines if not plain.search(l)]
+        text = "\n".join(shown + [f"({len(lines) - len(shown)} lines at 100 %, equal or new at 100 %: {logs / 'test-one.log'})"])
+    print(text)
     failed = tests(f"one {name}", s, t)
     # As after a test run: the plain dylib left in `target/verify`.
     if rebuild:
@@ -293,7 +300,7 @@ def component(name, record):
     s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact",
                   "its_wgsl_is_well_formed"], logs / "test-component-wgsl.log", env)
     stage("(c) wgsl", tests(f"(c) {name}: its WGSL", s, t))
-    stage("(d) one", one(name, rebuild=False))
+    stage("(d) one", one(name, rebuild=False, quiet=True))
     # The plain library and binary built again: the tests' build (with the `planted` feature)
     # replaced the library, with which the binary does not start.
     s, t = cargo(["build", "-q", *flags], logs / "test-rebuild.log")
@@ -302,7 +309,8 @@ def component(name, record):
         print(f"component {name}: ok (stages: {', '.join(stages)}; scores not recorded)")
         return 0
     # (e) The records, by the binary just built; refused if older than the sources (a stale
-    # one writes keys of another library).
+    # one writes keys of another library). Not by the run of (d): the tests' build, with the
+    # `planted` feature, gives keys the binary does not (a part `mark` of hits).
     binary = ROOT / "target/verify/multirenderer"
     newest = max(f.stat().st_mtime for d in ("src", "crates") for f in (ROOT / d).rglob("*.rs")
                  if "tests" not in f.relative_to(ROOT).parts)
