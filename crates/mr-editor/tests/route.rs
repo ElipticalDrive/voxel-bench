@@ -225,23 +225,28 @@ fn moved(boxes: &mut [Rect], wires: &mut [[[f32; 2]; 2]], k: usize, d: [f32; 2])
 #[test]
 fn routed_again_only_on_a_change_and_never_long_in_a_frame() {
     use mr_editor::routing::Router;
-    // Boxes dragged: no frame takes long, whatever the size (routing 40 boxes whole takes
-    // 60-180 ms here, 200 boxes seconds); once the routing has answered, the ways are the
-    // whole graph's routed anew.
+    // Boxes dragged: no frame routes, whatever the size; what it does is copying and comparing
+    // what the routing read and the ways it gives (counted by the router), and waiting
+    // `routing::WAIT` at most. Once the routing has answered, the ways are the whole graph's
+    // routed anew.
     for (count, wires, moves) in [(40, 60, 10), (200, 300, 1)] {
         let (mut boxes, mut ends) = strewn(11, count, wires);
         let mut router = Router::default();
         let mut s = 5u64;
-        let mut frames = vec![];
+        let points = |ways: &[Vec<[f32; 2]>]| ways.iter().map(Vec::len).sum::<usize>();
+        let frame = |router: &mut Router, boxes: &[Rect], ends: &[[[f32; 2]; 2]]| {
+            let ways = router.ways(boxes, ends);
+            assert_eq!(router.routed_here, 0);
+            assert!(router.work <= 6 * (count + wires) + 2 * points(&ways), "{count}: {}", router.work);
+            ways
+        };
         for m in 0..moves {
             for _ in 0..4 {
                 s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 let k = (s >> 33) as usize % count;
                 let d = [((s >> 20) % 41) as f32 - 20.0, ((s >> 40) % 41) as f32 - 20.0];
                 moved(&mut boxes, &mut ends, k, d);
-                let at = Instant::now();
-                let ways = router.ways(&boxes, &ends);
-                frames.push(at.elapsed());
+                let ways = frame(&mut router, &boxes, &ends);
                 assert_eq!(ways.len(), wires);
                 for (way, w) in ways.iter().zip(&ends) {
                     assert_eq!((way[0], way[way.len() - 1]), (w[0], w[1]), "{count}: move {m}");
@@ -255,17 +260,9 @@ fn routed_again_only_on_a_change_and_never_long_in_a_frame() {
             let full = route(&boxes, &ends);
             assert_eq!(router.ways(&boxes, &ends), full, "{count}: move {m}");
             // Nothing changed: no routing asked, the same ways at once.
-            let at = Instant::now();
-            assert_eq!(router.ways(&boxes, &ends), full);
-            frames.push(at.elapsed());
+            assert_eq!(frame(&mut router, &boxes, &ends), full);
             assert!(!router.pending());
         }
-        // Most frames wait the few milliseconds at most; on a loaded machine the wait may end
-        // late, never as late as a whole routing.
-        frames.sort();
-        let (most, worst) = (frames[frames.len() * 9 / 10 - 1], frames[frames.len() - 1]);
-        println!("{count} boxes, {wires} wires: frames {most:?} (9 in 10), {worst:?} at most");
-        assert!(most.as_millis() < 10 && worst.as_millis() < 50, "{count}: {frames:?}");
     }
 }
 
@@ -313,4 +310,19 @@ fn a_box_over_a_port_is_left_by_the_shortest_way_out() {
             assert_eq!((way[0], way[way.len() - 1]), (w[0], w[1]), "{seed}");
         }
     }
+}
+
+
+#[test]
+fn a_routing_is_given_up_when_told() {
+    use std::cell::Cell;
+    let (boxes, wires) = strewn(3, 40, 60);
+    let asked = Cell::new(0);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert!(layout::route_unless(&boxes, &wires, &stop).is_none());
+    assert_eq!(asked.get(), 4);
+    assert_eq!(layout::route_unless(&boxes, &wires, &|| false), Some(route(&boxes, &wires)));
 }

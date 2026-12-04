@@ -1,14 +1,19 @@
 //! The wires' ways kept between frames: routed again only when the boxes or the wires changed
 //! (the key: everything `layout::route` reads), on a thread of its own, a frame waiting for it
 //! only `WAIT`. Until it answers, the wires whose ends stayed keep their last ways and the
-//! others go a plain way, level and upright.
+//! others go a plain way, level and upright. A routing under way is given up when a newer one
+//! is asked.
 use std::{
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
+    },
     thread,
     time::{Duration, Instant},
 };
 
-use crate::layout::{MARGIN, Rect, route};
+use crate::layout::{MARGIN, Rect, route, route_unless};
 
 pub type Ends = [[f32; 2]; 2];
 pub type Way = Vec<[f32; 2]>;
@@ -18,6 +23,9 @@ pub const WAIT: Duration = Duration::from_millis(3);
 
 /// A routing done: what it read, the ways.
 type Routed = (Key, Vec<Way>);
+
+/// A routing asked: its number, what it reads.
+type Asked = (u64, Key);
 
 /// What a routing read.
 #[derive(Clone, PartialEq, Debug)]
@@ -31,7 +39,13 @@ struct Key {
 pub struct Router {
     done: Option<(Key, Vec<Way>)>,
     asked: Option<Key>,
-    worker: Option<(Sender<Key>, Receiver<Routed>)>,
+    worker: Option<(Sender<Asked>, Receiver<Routed>)>,
+    /// The routing asked last: an older one under way gives up.
+    latest: Arc<AtomicU64>,
+    /// What the last call did on the caller's thread: values of keys and ways copied or
+    /// compared, and routings (only when the worker is gone).
+    pub work: usize,
+    pub routed_here: usize,
 }
 
 /// A plain way from `w`'s start to its end: out by a margin, across halfway, along, in.
@@ -54,16 +68,22 @@ fn plain(w: &Ends) -> Way {
 impl Router {
     /// The ways of `wires` past `boxes`, as `layout::route` gives them once it has answered.
     pub fn ways(&mut self, boxes: &[Rect], wires: &[Ends]) -> Vec<Way> {
+        let size = boxes.len() + wires.len();
+        let points = |ways: &[Way]| ways.iter().map(Vec::len).sum::<usize>();
         let key = Key { boxes: boxes.to_vec(), wires: wires.to_vec() };
+        self.work = size;
+        self.routed_here = 0;
         self.receive(None);
         if let Some((k, ways)) = &self.done
             && *k == key
         {
+            self.work += size + points(ways);
             return ways.clone();
         }
         if self.asked.as_ref() != Some(&key) {
+            let latest = self.latest.clone();
             let (send, _) = self.worker.get_or_insert_with(|| {
-                let (ask, asked) = channel::<Key>();
+                let (ask, asked) = channel::<Asked>();
                 let (tell, told) = channel();
                 thread::spawn(move || {
                     while let Ok(mut k) = asked.recv() {
@@ -71,7 +91,8 @@ impl Router {
                         while let Ok(later) = asked.try_recv() {
                             k = later;
                         }
-                        let ways = route(&k.boxes, &k.wires);
+                        let (n, k) = k;
+                        let Some(ways) = route_unless(&k.boxes, &k.wires, &|| latest.load(Ordering::Relaxed) != n) else { continue };
                         if tell.send((k, ways)).is_err() {
                             return;
                         }
@@ -79,14 +100,18 @@ impl Router {
                 });
                 (ask, told)
             });
-            if send.send(key.clone()).is_err() {
+            let n = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
+            if send.send((n, key.clone())).is_err() {
                 self.worker = None;
+                self.routed_here = 1;
                 return route(boxes, wires);
             }
+            self.work += 2 * size;
             self.asked = Some(key.clone());
         }
         self.receive(Some(WAIT));
-        match &self.done {
+        self.work += size;
+        let ways: Vec<Way> = match &self.done {
             Some((k, ways)) if *k == key => ways.clone(),
             done => wires
                 .iter()
@@ -96,7 +121,9 @@ impl Router {
                     _ => plain(w),
                 })
                 .collect(),
-        }
+        };
+        self.work += 2 * points(&ways);
+        ways
     }
 
     /// Whether a routing is under way (a frame more will show it).

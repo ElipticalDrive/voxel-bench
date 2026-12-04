@@ -351,9 +351,22 @@ fn crosses(a: [[f32; 2]; 2], b: [[f32; 2]; 2]) -> bool {
     d1 * d2 < -1e-3 && d3 * d4 < -1e-3
 }
 
+/// The corners about a way.
+fn bounds(w: &[[f32; 2]]) -> Rect {
+    w.iter().fold([[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]], |r, p| [[r[0][0].min(p[0]), r[0][1].min(p[1])], [r[1][0].max(p[0]), r[1][1].max(p[1])]])
+}
+
+/// Whether two rectangles have no point in common.
+fn apart(p: &Rect, q: &Rect) -> bool {
+    p[1][0] < q[0][0] || q[1][0] < p[0][0] || p[1][1] < q[0][1] || q[1][1] < p[0][1]
+}
+
 /// How often two ways cross; none for ways from one port or to one port.
 pub fn crossings_of(a: &[[f32; 2]], b: &[[f32; 2]]) -> usize {
     if a.first() == b.first() || a.last() == b.last() {
+        return 0;
+    }
+    if apart(&bounds(a), &bounds(b)) {
         return 0;
     }
     a.windows(2).map(|s| b.windows(2).filter(|t| crosses([s[0], s[1]], [t[0], t[1]])).count()).sum()
@@ -390,22 +403,26 @@ impl Grid {
         let xs = lines(edges(0).chain(wires.iter().flat_map(|w| [w[0][0] + MARGIN, w[1][0] - MARGIN])).collect());
         let ys = lines(edges(1).chain(wires.iter().flat_map(|w| [w[0][1], w[1][1]])).collect());
         let (nx, ny) = (xs.len(), ys.len());
-        // A step lies wholly inside a margin or outside: the margins' edges are lines.
-        let blocked = |a: [f32; 2], b: [f32; 2]| match () {
-            _ if !around.iter().any(|r| inside(r, lerp(a, b, 0.5))) => 1.0,
-            _ if boxes.iter().any(|r| through(r, a, b)) => IN_BOX,
+        // A step lies wholly inside a margin or outside: the margins' edges are lines. Along a
+        // line only the margins it crosses are looked at.
+        let blocked = |near: &[usize], a: [f32; 2], b: [f32; 2]| match () {
+            _ if !near.iter().any(|r| inside(&around[*r], lerp(a, b, 0.5))) => 1.0,
+            _ if near.iter().any(|r| through(&boxes[*r], a, b)) => IN_BOX,
             _ => IN_MARGIN,
         };
+        let crossing = |i: usize, v: f32| -> Vec<usize> { (0..around.len()).filter(|r| around[*r][0][i] <= v && v <= around[*r][1][i]).collect() };
         let mut right = vec![IN_BOX; nx * ny];
         let mut down = vec![IN_BOX; nx * ny];
         for iy in 0..ny {
-            for ix in 0..nx {
-                if ix + 1 < nx {
-                    right[iy * nx + ix] = blocked([xs[ix], ys[iy]], [xs[ix + 1], ys[iy]]);
-                }
-                if iy + 1 < ny {
-                    down[iy * nx + ix] = blocked([xs[ix], ys[iy]], [xs[ix], ys[iy + 1]]);
-                }
+            let near = crossing(1, ys[iy]);
+            for ix in 0..nx.saturating_sub(1) {
+                right[iy * nx + ix] = blocked(&near, [xs[ix], ys[iy]], [xs[ix + 1], ys[iy]]);
+            }
+        }
+        for ix in 0..nx {
+            let near = crossing(0, xs[ix]);
+            for iy in 0..ny.saturating_sub(1) {
+                down[iy * nx + ix] = blocked(&near, [xs[ix], ys[iy]], [xs[ix], ys[iy + 1]]);
             }
         }
         Grid { xs, ys, right, down }
@@ -459,29 +476,47 @@ impl Search {
     }
 }
 
-fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize, through: &[[Vec<usize>; 2]]) -> Vec<usize> {
+fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize, through: &[[Vec<usize>; 2]], stop: Stop) -> Option<Vec<usize>> {
     use std::{cmp::Reverse, collections::BinaryHeap};
     search.clear();
     let Search { best, came, touched } = search;
     let goal = grid.point(to);
-    let guess = |n: usize| {
+    // What is left at least: the length level and upright, and the corners still to turn to
+    // enter going right (a way entering otherwise counts two more, as two corners).
+    let guess = |n: usize, d: usize| {
         let p = grid.point(n);
-        (p[0] - goal[0]).abs() + (p[1] - goal[1]).abs()
+        let (dx, dy) = (goal[0] - p[0], goal[1] - p[1]);
+        let corners = match d {
+            0 if dy == 0.0 && dx >= 0.0 => 0.0,
+            0 | 1 => 2.0,
+            _ => 1.0,
+        };
+        dx.abs() + dy.abs() + corners * BEND
     };
-    // Costs kept as whole hundredths, for the heap's order.
+    // Costs kept as whole hundredths, for the heap's order; of two as cheap, the one further
+    // on first.
     let key = |c: f32| (c * 100.0) as u64;
     let mut heap = BinaryHeap::new();
     best[from * 4] = 0.0;
     touched.push(from * 4);
-    heap.push(Reverse((key(guess(from)), from * 4)));
+    heap.push(Reverse((key(guess(from, 0)), Reverse(0), from * 4)));
     let mut end = None;
-    while let Some(Reverse((_, s))) = heap.pop() {
+    let mut popped = 0u32;
+    while let Some(Reverse((f, _, s))) = heap.pop() {
+        popped = popped.wrapping_add(1);
+        if popped.is_multiple_of(4096) && stop() {
+            return None;
+        }
         let (n, d) = (s / 4, s % 4);
         let here = best[s];
         if let Some((_, c)) = end
-            && here >= c
+            && f >= key(c)
         {
             break;
+        }
+        if f > key(here + guess(n, d)) {
+            // Reached cheaper since.
+            continue;
         }
         if n == to {
             // Entered other than going right, it turns twice more.
@@ -512,18 +547,18 @@ fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize
                 }
                 best[t] = cost;
                 came[t] = s;
-                heap.push(Reverse((key(cost + guess(m)), t)));
+                heap.push(Reverse((key(cost + guess(m, e)), Reverse(key(cost)), t)));
             }
         }
     }
-    let Some((mut s, _)) = end else { return vec![from, to] };
+    let Some((mut s, _)) = end else { return Some(vec![from, to]) };
     let mut out = vec![s / 4];
     while came[s] != usize::MAX {
         s = came[s];
         out.push(s / 4);
     }
     out.reverse();
-    out
+    Some(out)
 }
 
 /// The points where a way turns: those in a line with their neighbours dropped.
@@ -548,8 +583,10 @@ fn turns(points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
 /// Parallel sections on one line, of different wires, along overlapping stretches: spread
 /// apart by `SPACING` (less where the room between the margins is less), in the order that
 /// crosses least. `c`: the coordinate the sections keep (1 for level ones).
-fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], around: &[Rect], c: usize) {
+fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], around: &[Rect], c: usize, stop: Stop) -> Option<()> {
     let s = 1 - c;
+    // The corners about each way, as they stand outside the run being spread.
+    let mut about: Vec<Rect> = ways.iter().map(|w| bounds(w)).collect();
     // Inner sections: the first and last are held by their ports.
     let mut all: Vec<(f32, f32, f32, usize, usize)> = vec![];
     for (w, way) in ways.iter().enumerate() {
@@ -572,6 +609,9 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
         }
         let run = &all[i..j];
         i = j;
+        if stop() {
+            return None;
+        }
         // A section through a box (one over a port leaves it so) stays where it was routed:
         // the shortest way out.
         let held = |r: &(f32, f32, f32, usize, usize)| boxes.iter().any(|b| through(b, ways[r.3][r.4], ways[r.3][r.4 + 1]));
@@ -627,19 +667,32 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
             let pairs = wires.iter().enumerate().flat_map(|(k, a)| wires[k + 1..].iter().map(move |b| (*a, *b)));
             pairs.map(|(a, b)| crossings_of(&ways[a], &ways[b])).sum()
         };
-        let others = |ways: &[Vec<[f32; 2]>]| -> usize {
-            let pairs = wires.iter().flat_map(|a| (0..ways.len()).filter(|b| !wires.contains(b)).map(move |b| (*a, b)));
-            pairs.map(|(a, b)| crossings_of(&ways[a], &ways[b])).sum()
+        // The crossings among the run's wires of pairs with a wire of the tracks `two`.
+        let involving = |ways: &[Vec<[f32; 2]>], two: [usize; 2]| -> usize {
+            let pairs = wires.iter().enumerate().flat_map(|(k, a)| wires[k + 1..].iter().map(move |b| (*a, *b)));
+            pairs.filter(|(a, b)| two.contains(&nets[*a]) || two.contains(&nets[*b])).map(|(a, b)| crossings_of(&ways[a], &ways[b])).sum()
+        };
+        // Of the other wires only those near can cross: about them nothing changes in a run.
+        let others = |ways: &[Vec<[f32; 2]>], about: &[Rect]| -> usize {
+            let mut sum = 0;
+            for &a in &wires {
+                let mine = bounds(&ways[a]);
+                for b in (0..ways.len()).filter(|b| !apart(&mine, &about[*b]) && !wires.contains(b)) {
+                    sum += crossings_of(&ways[a], &ways[b]);
+                }
+            }
+            sum
         };
         // Moved to the middle only where that crosses no more of the other wires.
-        let before = others(ways);
+        let before = others(ways, &about);
         let mut start = first(middle);
         place(ways, &order, start);
-        if middle != line && others(ways) > before {
+        if middle != line && others(ways, &about) > before {
             start = first(line);
             place(ways, &order, start);
         }
         if tracks.len() < 2 {
+            wires.iter().for_each(|w| about[*w] = bounds(&ways[*w]));
             continue;
         }
         // Then neighbours exchanged while that takes crossings away.
@@ -648,9 +701,12 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
         while better && least > 0 {
             better = false;
             for k in 1..order.len() {
+                // Only the crossings of the two tracks exchanged change.
+                let two = [order[k - 1], order[k]];
+                let was = involving(ways, two);
                 order.swap(k - 1, k);
                 place(ways, &order, start);
-                let now = count(ways);
+                let now = least - was + involving(ways, two);
                 if now < least {
                     least = now;
                     better = true;
@@ -660,7 +716,9 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
                 }
             }
         }
+        wires.iter().for_each(|w| about[*w] = bounds(&ways[*w]));
     }
+    Some(())
 }
 
 /// A step across between two level sections going on the same way, made a diagonal where
@@ -696,6 +754,14 @@ fn diagonals(ways: &mut [Vec<[f32; 2]>], around: &[Rect]) {
 /// parallel ones `SPACING` apart, ordered to cross least. Wires from one point share their
 /// way where it is one. The same for the same input.
 pub fn route(boxes: &[Rect], wires: &[[[f32; 2]; 2]]) -> Vec<Vec<[f32; 2]>> {
+    route_unless(boxes, wires, &|| false).expect("never stopped")
+}
+
+/// Whether a routing is to be given up (a newer one is asked).
+pub type Stop<'a> = &'a dyn Fn() -> bool;
+
+/// The same, given up (`None`) once `stop` says so.
+pub fn route_unless(boxes: &[Rect], wires: &[[[f32; 2]; 2]], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {
     let around: Vec<Rect> = boxes.iter().map(|r| inflated(r, MARGIN)).collect();
     let grid = Grid::new(boxes, &around, wires);
     let nets: Vec<usize> = wires.iter().map(|w| wires.iter().position(|v| v[0] == w[0]).unwrap_or(0)).collect();
@@ -703,17 +769,17 @@ pub fn route(boxes: &[Rect], wires: &[[[f32; 2]; 2]]) -> Vec<Vec<[f32; 2]>> {
     let span = |w: usize| (wires[w][1][0] - wires[w][0][0]).abs() + (wires[w][1][1] - wires[w][0][1]).abs();
     let mut order: Vec<usize> = (0..wires.len()).collect();
     order.sort_by(|a, b| span(*a).total_cmp(&span(*b)).then(a.cmp(b)));
-    routed(&grid, boxes, &around, wires, &nets, &order)
+    routed(&grid, boxes, &around, wires, &nets, &order, stop)
 }
 
-fn routed(grid: &Grid, boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]], nets: &[usize], order: &[usize]) -> Vec<Vec<[f32; 2]>> {
+fn routed(grid: &Grid, boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]], nets: &[usize], order: &[usize], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {
     let mut through: Vec<[Vec<usize>; 2]> = vec![[vec![], vec![]]; grid.xs.len() * grid.ys.len()];
     let mut ways = vec![vec![]; wires.len()];
     let mut search = Search::new(grid);
     for &w in order {
         let [start, end] = wires[w];
         let (a, b) = ([start[0] + MARGIN, start[1]], [end[0] - MARGIN, end[1]]);
-        let nodes = cheapest(grid, &mut search, grid.at(a), grid.at(b), nets[w], &through);
+        let nodes = cheapest(grid, &mut search, grid.at(a), grid.at(b), nets[w], &through, stop)?;
         // Its ends go on across to their ports.
         let across = |k: usize| k == 0 || k == nodes.len() || nodes[k - 1] / grid.xs.len() == nodes[k] / grid.xs.len();
         for (k, n) in nodes.iter().copied().enumerate() {
@@ -726,10 +792,10 @@ fn routed(grid: &Grid, boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]],
         let points = std::iter::once(start).chain(nodes.iter().map(|n| grid.point(*n))).chain([end]);
         ways[w] = turns(points.collect());
     }
-    spread_apart(&mut ways, nets, boxes, around, 1);
-    spread_apart(&mut ways, nets, boxes, around, 0);
+    spread_apart(&mut ways, nets, boxes, around, 1, stop)?;
+    spread_apart(&mut ways, nets, boxes, around, 0, stop)?;
     diagonals(&mut ways, around);
-    ways
+    Some(ways)
 }
 
 /// A rounded corner: the arc from `from` to `to` about `centre`.
