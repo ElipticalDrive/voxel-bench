@@ -650,6 +650,8 @@ Q11 p  must   "the generator makes inputs of the type's edge types, runs both no
               -- worlds and their changes, cameras, rays, frame sizes
 Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against its type's reference" and not fails(c)
               -- a top surface filling overhangs, a coarser level of detail
+Q11b p may    "a function run once a frame states that the state it writes only chooses among samplings the checks hold equally good; no check demands that losing an update of it lower a score; the check runs the technique with that state at several values and requires their scores to agree within a spread the function states"
+              -- a frame counter choosing a jitter, or the phase of a checkerboard
 Q12 p  must   all t, x | freedom(t, x) => "x scores fully"    -- a contract leaving freedom is judged by what it shows
 Q12a o:11-28 must all c, d | same_result(c, d) => alias(c, d)  -- accepted in its place, for consistency
 Q13 o:11-30 must all t: Technique | declares(t, region(t)) and "generators sample inside region(t)" and names(score(t), region(t))

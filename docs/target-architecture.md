@@ -623,6 +623,12 @@ is checked at compile time.
   element, open functions by calling both with generated arguments. A component that is lossy
   by design (a top surface filling overhangs, a coarser level of detail) scores lower against
   its type's reference instead of failing someone else's.
+- **◇** A function run once a frame may state that the state it writes only chooses among
+  samplings the checks hold equally good (a frame counter choosing a jitter, or the phase of a
+  checkerboard): losing an update of it samples a frame otherwise, not worse, so no check
+  demands that losing one lower a score. The statement is no free pass: the check runs the
+  technique with that state at several values and requires their scores to agree within a
+  spread the function states.
 - **◇** A contract that leaves freedom (any box holding every cell, a set of faces in any order
   with hidden ones allowed) is judged by what it shows, so the freedoms allowed score fully.
   Likewise a component that gives the same result as another is accepted in its place as an
