@@ -106,7 +106,11 @@ length, corners and crossings, in level and upright sections, a step between two
 made a 45° diagonal where that is shorter and free; wires along one channel run side by side,
 a fixed gap apart (less where the channel is narrower), in the order that crosses least, and a
 lone step sits midway between where it comes from and goes to; every corner is an arc of one
-radius, smaller only where a section is too short. A node that was moved keeps its place;
+radius, smaller only where a section is too short. A node dropped over another's port leaves
+the wire through that node by the shortest way out. The wires are routed again only when a
+node or a wire changed, on a thread of their own: a frame waits for them a few milliseconds at
+most; a larger graph meanwhile keeps the ways of the wires whose ends stayed and draws the others
+plainly (out, across halfway, in) until the routing comes. A node that was moved keeps its place;
 `tidy` (under
 the canvas's top edge, and the script's `tidy`) puts every node back where the layout puts it.
 Under the top edge are also the graph's state and `fit`.

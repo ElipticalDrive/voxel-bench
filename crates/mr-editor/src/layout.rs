@@ -572,6 +572,12 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
         }
         let run = &all[i..j];
         i = j;
+        // A section through a box (one over a port leaves it so) stays where it was routed:
+        // the shortest way out.
+        let held = |r: &(f32, f32, f32, usize, usize)| boxes.iter().any(|b| through(b, ways[r.3][r.4], ways[r.3][r.4 + 1]));
+        if run.iter().any(held) {
+            continue;
+        }
         let mut tracks: Vec<usize> = run.iter().map(|r| nets[r.3]).collect();
         tracks.sort();
         tracks.dedup();

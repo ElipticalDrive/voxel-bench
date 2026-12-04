@@ -17,6 +17,11 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 
 /// Boxes strewn anywhere, apart by at least two margins, and wires between them any way round.
 fn strewn(seed: u64, count: usize, wires: usize) -> (Vec<Rect>, Vec<[[f32; 2]; 2]>) {
+    scattered(seed, count, wires, true)
+}
+
+/// The same, the boxes apart or anywhere (over each other too).
+fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Vec<Rect>, Vec<[[f32; 2]; 2]>) {
     let mut s = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     let mut next = |n: f32| {
         s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -24,9 +29,11 @@ fn strewn(seed: u64, count: usize, wires: usize) -> (Vec<Rect>, Vec<[[f32; 2]; 2
     };
     let mut boxes: Vec<Rect> = vec![];
     while boxes.len() < count {
-        let r = rect(next(900.0), next(700.0), 60.0 + next(140.0), 30.0 + next(120.0));
+        // More than 40 take more room, as much per box.
+        let room = (count as f32 / 40.0).max(1.0).sqrt();
+        let r = rect(next(900.0 * room), next(700.0 * room), 60.0 + next(140.0), 30.0 + next(120.0));
         let apart = |o: &Rect| (0..2).any(|i| r[1][i] + 2.0 * MARGIN + 1.0 < o[0][i] || o[1][i] + 2.0 * MARGIN + 1.0 < r[0][i]);
-        if boxes.iter().all(apart) {
+        if !keep_apart || boxes.iter().all(apart) {
             boxes.push(r);
         }
     }
@@ -199,4 +206,111 @@ fn a_wire_going_back_crosses_no_wire_it_need_not() {
     assert_eq!(crossings(&before), 1);
     let ways = route(&rects, &ends);
     assert_eq!(crossings(&ways), 0, "{ways:?}");
+}
+
+/// Box `k` moved by `d`, the ends of the wires at its edges with it.
+fn moved(boxes: &mut [Rect], wires: &mut [[[f32; 2]; 2]], k: usize, d: [f32; 2]) {
+    let r = boxes[k];
+    let on = |p: [f32; 2], x: f32| p[0] == x && r[0][1] <= p[1] && p[1] <= r[1][1];
+    for w in wires.iter_mut() {
+        for (e, x) in [(0, r[1][0]), (1, r[0][0])] {
+            if on(w[e], x) {
+                w[e] = [w[e][0] + d[0], w[e][1] + d[1]];
+            }
+        }
+    }
+    boxes[k] = [[r[0][0] + d[0], r[0][1] + d[1]], [r[1][0] + d[0], r[1][1] + d[1]]];
+}
+
+#[test]
+fn routed_again_only_on_a_change_and_never_long_in_a_frame() {
+    use mr_editor::routing::Router;
+    // Boxes dragged: no frame takes long, whatever the size (routing 40 boxes whole takes
+    // 60-180 ms here, 200 boxes seconds); once the routing has answered, the ways are the
+    // whole graph's routed anew.
+    for (count, wires, moves) in [(40, 60, 10), (200, 300, 1)] {
+        let (mut boxes, mut ends) = strewn(11, count, wires);
+        let mut router = Router::default();
+        let mut s = 5u64;
+        let mut frames = vec![];
+        for m in 0..moves {
+            for _ in 0..4 {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let k = (s >> 33) as usize % count;
+                let d = [((s >> 20) % 41) as f32 - 20.0, ((s >> 40) % 41) as f32 - 20.0];
+                moved(&mut boxes, &mut ends, k, d);
+                let at = Instant::now();
+                let ways = router.ways(&boxes, &ends);
+                frames.push(at.elapsed());
+                assert_eq!(ways.len(), wires);
+                for (way, w) in ways.iter().zip(&ends) {
+                    assert_eq!((way[0], way[way.len() - 1]), (w[0], w[1]), "{count}: move {m}");
+                }
+            }
+            let at = Instant::now();
+            while router.pending() {
+                router.ways(&boxes, &ends);
+                assert!(at.elapsed().as_secs() < 120, "{count}: no answer");
+            }
+            let full = route(&boxes, &ends);
+            assert_eq!(router.ways(&boxes, &ends), full, "{count}: move {m}");
+            // Nothing changed: no routing asked, the same ways at once.
+            let at = Instant::now();
+            assert_eq!(router.ways(&boxes, &ends), full);
+            frames.push(at.elapsed());
+            assert!(!router.pending());
+        }
+        // Most frames wait the few milliseconds at most; on a loaded machine the wait may end
+        // late, never as late as a whole routing.
+        frames.sort();
+        let (most, worst) = (frames[frames.len() * 9 / 10 - 1], frames[frames.len() - 1]);
+        println!("{count} boxes, {wires} wires: frames {most:?} (9 in 10), {worst:?} at most");
+        assert!(most.as_millis() < 10 && worst.as_millis() < 50, "{count}: {frames:?}");
+    }
+}
+
+/// How much of `way` lies inside `r`.
+fn inside_of(r: &Rect, way: &[[f32; 2]]) -> f32 {
+    let mut sum = 0.0;
+    for s in way.windows(2) {
+        let l = length(s);
+        let steps = (l / 0.25).ceil().max(1.0) as usize;
+        for i in 0..steps {
+            let t = (i as f32 + 0.5) / steps as f32;
+            let p = [s[0][0] + (s[1][0] - s[0][0]) * t, s[0][1] + (s[1][1] - s[0][1]) * t];
+            if r[0][0] < p[0] && p[0] < r[1][0] && r[0][1] < p[1] && p[1] < r[1][1] {
+                sum += l / steps as f32;
+            }
+        }
+    }
+    sum
+}
+
+#[test]
+fn a_box_over_a_port_is_left_by_the_shortest_way_out() {
+    // b dragged over a's output port and over c's input port: the wire leaves b where it is
+    // nearest (straight out of the port by a margin, then up: b's top is nearest) and enters
+    // it again only to reach c's port, the same way.
+    let a = rect(0.0, 0.0, 100.0, 60.0);
+    let c = rect(400.0, 0.0, 100.0, 60.0);
+    for b in [rect(80.0, 10.0, 80.0, 60.0), rect(370.0, 15.0, 60.0, 80.0)] {
+        let boxes = [a, b, c];
+        let w = wire(&boxes, 0, 0.5, 2, 0.5);
+        let way = &route(&boxes, &[w])[0];
+        assert_eq!((way[0], way[way.len() - 1]), (w[0], w[1]));
+        // The nearest edge of b from the point a margin off the port inside it.
+        let port = if b[0][0] < w[0][0] { [w[0][0] + MARGIN, w[0][1]] } else { [w[1][0] - MARGIN, w[1][1]] };
+        let out = [port[0] - b[0][0], b[1][0] - port[0], port[1] - b[0][1], b[1][1] - port[1]];
+        let nearest = out.iter().copied().fold(f32::INFINITY, f32::min);
+        let inside = inside_of(&b, way);
+        assert!(inside <= MARGIN + nearest + 1.0, "{inside} > {} + {nearest}: {way:?}", MARGIN);
+    }
+    // Boxes anywhere, over each other and over ports: no panic, every way from its start to
+    // its end.
+    for seed in 0..40 {
+        let (boxes, wires) = scattered(seed, 4 + seed as usize % 20, 3 + seed as usize % 30, false);
+        for (way, w) in route(&boxes, &wires).iter().zip(&wires) {
+            assert_eq!((way[0], way[way.len() - 1]), (w[0], w[1]), "{seed}");
+        }
+    }
 }

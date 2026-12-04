@@ -22,6 +22,7 @@ pub mod kept;
 pub mod layout;
 pub mod prefs;
 pub mod report;
+pub mod routing;
 pub mod said;
 pub mod scene;
 pub mod script;

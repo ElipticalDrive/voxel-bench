@@ -7,7 +7,11 @@ use crate::{
     describe::{self, Described, Place, PortAbout},
     doc::{EdgeId, Item, Layout, Timing},
     layout::{self, Boxed, Laid, Side, Wire},
+    routing::{Ends, Router, Way},
 };
+
+/// What leads the wires past the boxes.
+type Route<'a> = &'a mut dyn FnMut(&[layout::Rect], &[Ends]) -> Vec<Way>;
 
 /// The size `text` takes at a font size, wrapped at a width.
 pub type Measure<'a> = dyn FnMut(&str, f32, f32) -> [f32; 2] + 'a;
@@ -260,6 +264,15 @@ fn said(texts: Vec<String>, size: f32, width: f32, mut y: f32, measure: &mut Mea
 
 impl Scene {
     pub fn of(shown: &Shown, measure: &mut Measure) -> Scene {
+        Scene::made(shown, measure, &mut |boxes, wires| layout::route(boxes, wires))
+    }
+
+    /// The same, its wires routed by `router` (again only when boxes or wires changed).
+    pub fn routed(shown: &Shown, measure: &mut Measure, router: &mut Router) -> Scene {
+        Scene::made(shown, measure, &mut |boxes, wires| router.ways(boxes, wires))
+    }
+
+    fn made(shown: &Shown, measure: &mut Measure, route: Route) -> Scene {
         let g = shown.graph;
         let mut nodes = vec![];
         for i in &g.inputs {
@@ -302,7 +315,7 @@ impl Scene {
         let host = shown.library.host().map(|d| d.name.to_string());
         let mut scene = Scene { nodes, host, ..Scene::default() };
         scene.wire(shown);
-        scene.arrange(shown.layout);
+        scene.arrange(shown.layout, route);
         for (name, on) in &g.kernels {
             let here = |at: &str| describe::places(g, at).contains(&Place::Kernel(name.clone()));
             let reasons = shown.reasons.iter().filter(|r| here(&r.at)).map(|r| r.reason.clone()).collect();
@@ -378,7 +391,7 @@ impl Scene {
 
     /// Puts the boxes moved by hand where they were put, their wires' ends with them, and
     /// routes every wire past the boxes where they are: laid out or moved, one way.
-    fn arrange(&mut self, layout: &Layout) {
+    fn arrange(&mut self, layout: &Layout, route: Route) {
         let shift: Vec<Option<[f32; 2]>> = self
             .nodes
             .iter()
@@ -397,7 +410,7 @@ impl Scene {
         }
         let boxes: Vec<layout::Rect> = self.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
         let wires: Vec<[[f32; 2]; 2]> = self.lines.iter().map(|l| [l.start, l.end]).collect();
-        for (l, way) in self.lines.iter_mut().zip(layout::route(&boxes, &wires)) {
+        for (l, way) in self.lines.iter_mut().zip(route(&boxes, &wires)) {
             l.way = way;
         }
     }

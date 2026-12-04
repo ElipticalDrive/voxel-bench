@@ -13,6 +13,7 @@ use crate::{
     editor::Editor,
     gesture::{self, Drag, Held, Loose, Target},
     layout,
+    routing::Router,
     scene::{BODY, BUILDING, CHIP, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
     session::State,
 };
@@ -65,6 +66,8 @@ pub struct Canvas {
     ports: Vec<PortAt>,
     /// Where it was drawn last.
     last: Option<Frame>,
+    /// The wires' ways, kept between frames.
+    router: Router,
     /// Where the open picker or menu is.
     asked: Option<Pos2>,
     /// Zoomed to another form, which lays the nodes out otherwise: the node nearest to the
@@ -266,7 +269,10 @@ impl Canvas {
         };
         let painter = ui.painter().clone();
         let mut measure = |text: &str, size: f32, width: f32| painter.layout(text.into(), FontId::proportional(size), TEXT, width).size().into();
-        let scene = Scene::of(&shown, &mut measure);
+        let scene = Scene::routed(&shown, &mut measure, &mut self.router);
+        if self.router.pending() {
+            ui.ctx().request_repaint();
+        }
         let (state, selected, camera, id) = (session.state(), open.selected.clone(), open.camera.clone(), open.id);
         let drag = editor.drag.clone();
         let menu = match &editor.asked {
