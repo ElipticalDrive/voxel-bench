@@ -39,10 +39,7 @@ const FUSING: usize = 10;
 const FURTHEST: u64 = 10 * SEEDS;
 
 /// Seeds left out of the default set, each with what it found (never silently).
-const LEFT_OUT: &[(u64, &str)] = &[(
-    5,
-    "octree_restart_walk in WGSL over a late sparse_octree: its hits compiled into pixel_rays differ from the unfused ones by wrong cell (431 of 1308)",
-)];
+const LEFT_OUT: &[(u64, &str)] = &[];
 
 /// Seeds whose graphs once found something, each with what it found: they stay tests.
 const REPLAY: &[(u64, &str)] = &[
@@ -92,6 +89,15 @@ fn sized(g: &Graph, seed: u64) -> Vec<Size> {
         .collect()
 }
 
+/// Of graph `g`, the sizes `steps` one after the other, each set on every input node whose
+/// type states a size.
+fn sized_as(g: &Graph, steps: &[[u32; 2]]) -> Vec<Size> {
+    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let stating = mr_parts::dimensioned(&inputs);
+    let port = |name: &str| input::stored_type(&mr_parts::library(), &g.inputs.iter().find(|i| i.name == name).unwrap().ty).unwrap();
+    steps.iter().map(|&size| stating.iter().map(|(name, d)| (name.clone(), port(name), d.set(size))).collect()).collect()
+}
+
 /// Runs `p` over `sizes`, its input nodes fed generated values of them: every frame, or the
 /// failure that stopped it.
 fn run(p: &mut Program, feeds: &mut Feeds, sizes: &[Size]) -> Result<Vec<Frame>, String> {
@@ -138,8 +144,15 @@ fn finding(t: &mut Tally, seed: u64, g: &Graph, what: String) {
 }
 
 fn one(t: &mut Tally, seed: u64) {
+    let g = sample(&mr_parts::library(), seed);
+    let sizes = sized(&g, seed);
+    one_graph(t, seed, g, sizes);
+}
+
+/// Graph `g` run unfused and fused over `sizes`, its inputs fed values of seed `seed`: tallied
+/// in `t`, what differs a finding.
+fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
     let lib = mr_parts::library();
-    let g = sample(&lib, seed);
     t.sampled += 1;
     for e in &g.edges {
         *t.timings.entry(e.timing()).or_default() += 1;
@@ -170,7 +183,6 @@ fn one(t: &mut Tally, seed: u64) {
         }
     };
     t.valid += 1;
-    let sizes = sized(&g, seed);
     let finding = |t: &mut Tally, what: String| {
         let shown: Vec<String> = sizes.iter().map(|step| step.iter().map(|(n, _, f)| format!("{n} {}x{}", f[0].1, f[1].1)).collect::<Vec<_>>().join(", ")).collect();
         finding(t, seed, &g, format!("{what}\nsizes: {}", shown.join("; ")));
@@ -363,6 +375,44 @@ fn stored_types_are_the_same_whichever_component_carries_one_first() {
     };
     assert_eq!(facts(&after), facts(&before));
     assert!(after.iter().all(|(_, p)| p.reads.is_empty()), "{:?}", facts(&after));
+}
+
+/// A graph once found by sampling: a walk in WGSL on the gpu, called by rays on the cpu, over an
+/// octree arriving by a late edge, itself fed changes by another late edge, its sizes changing
+/// between frames.
+const LATE_OCTREE_WALK: &str = "\
+input i0 : View
+input i1 : View
+input i2 : Arc<Vec<Change>>
+input i3 : View
+kernel k_gpu = gpu
+node n0 = pixel_rays api scalar
+node n1 = pinhole_reference
+node n2 = octree_restart_walk in k_gpu api wgsl
+node n3 = sparse_octree
+node n4 = volume_probe api scalar seed=25377
+edge n1.camera -> n0.camera
+edge n2.query -> n0.query
+edge i0.value -> n0.view
+edge i1.value -> n1.view
+edge n3.volume -> n2.volume late
+edge i2.value -> n3.changes late
+edge n3.volume -> n4.volume
+edge i3.value -> n4.view
+output n0_hits = n0.hits
+output n4_samples = n4.samples
+";
+
+/// [`LATE_OCTREE_WALK`] gives the same outputs fused as unfused, at the sizes it was found at.
+#[test]
+fn a_walk_in_wgsl_over_a_late_octree_gives_the_same_hits_fused_and_unfused() {
+    let _keep = mr_core::Keep::new();
+    let g = Graph::parse(LATE_OCTREE_WALK).unwrap();
+    let sizes = sized_as(&g, &[[27, 11], [11, 27], [2, 30]]);
+    let mut t = Tally::default();
+    one_graph(&mut t, 5, g, sizes);
+    assert_eq!(t.ran, 1, "it runs");
+    assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
 }
 
 #[test]

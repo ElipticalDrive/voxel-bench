@@ -180,13 +180,21 @@ fn refused(
 }
 
 /// The slots some reader reads stored (not fused: not in `inline`) or that are the system's
-/// outputs.
+/// outputs, with the sources of late ones: a late slot's, a shadow's original's.
 fn needed(
     plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
     outputs: impl Iterator<Item = usize>,
 ) -> HashSet<usize> {
     let mut needed: HashSet<usize> = outputs.collect();
+    // The slot of a shadow's original its own slot stands for (a late edge carrying open
+    // functions binds its input to a shadow: natively the original's value of the frame before).
+    let original = |slot: usize| {
+        let &(s, _) = plan.writer.get(&slot)?;
+        let o = *plan.shadow.get(&s).filter(|&&o| o != s)?;
+        let port = plan.nodes[s].slots.iter().position(|&x| x == slot)?;
+        Some(plan.nodes[o].slots[port])
+    };
     for (n, node) in plan.nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             for (i, slot) in node.bound.iter().enumerate() {
@@ -197,6 +205,11 @@ fn needed(
                     // A late read needs its source written the frame before.
                     needed.insert(*slot);
                     needed.insert(plan.late_source(*slot));
+                    let mut at = *slot;
+                    while let Some(o) = original(at) {
+                        needed.insert(o);
+                        at = o;
+                    }
                 }
             }
         }
