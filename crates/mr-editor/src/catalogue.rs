@@ -38,9 +38,10 @@ pub fn sections(library: &Described, filter: &str) -> Vec<Section> {
 pub struct Scores(Result<Records, String>);
 
 impl Scores {
-    /// As the repository's record has them.
+    /// As the repository's record has them, found as shipped files are (not by the directory
+    /// the editor was started in).
     pub fn load() -> Scores {
-        Scores(Records::load(std::path::Path::new(NODE_SCORES)))
+        Scores(Records::load(&mr_parts::pipeline::shipped(NODE_SCORES)))
     }
 
     pub fn parse(text: &str) -> Scores {

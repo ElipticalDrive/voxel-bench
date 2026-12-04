@@ -344,7 +344,8 @@ and each kind of difference; the corner cases). A node's or edge's name in a tab
 
 **Library.** What there is, filtered by words typed (each anywhere): components by node type
 with their form, ports, knobs (default, modes, documentation), APIs they have code for and
-recorded scores; the node types (what each takes and gives, optional functions, parts given
+recorded scores (`records/node-scores` found as the shipped graphs are, wherever the editor
+was started); the node types (what each takes and gives, optional functions, parts given
 on demand, the fields it states); edge types; APIs (with the device slots reached here and, for
 each, the device's name); worlds (what they feed, their settings). Dragging a component onto
 the canvas adds a node of it there.

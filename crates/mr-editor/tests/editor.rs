@@ -1574,3 +1574,16 @@ fn a_copy_never_writes_the_file_it_was_read_from() {
     let picked = choose::pick(&e.offer(""), &Choice::Copy, key).unwrap();
     assert!(matches!(&picked.commands[..], [Command::OpenCopy(p)] if p == key));
 }
+
+/// The scores recorded are read wherever the editor runs (here: in its crate, where no
+/// `records/` lies).
+#[test]
+fn the_scores_recorded_are_read_from_another_directory() {
+    assert!(!std::path::Path::new("records").exists());
+    let at = Instant::now();
+    let scores = mr_editor::catalogue::Scores::load();
+    println!("scores read in {:?}", at.elapsed());
+    let any = fs::read_dir(format!("{ROOT}/records/node-scores")).unwrap().flatten().find_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().into_owned()));
+    let component = any.expect("a component scored");
+    assert!(scores.of(&component).is_ok_and(|s| !s.is_empty()), "{component}");
+}
