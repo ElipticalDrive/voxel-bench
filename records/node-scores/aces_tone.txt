@@ -1,0 +1,4 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+aces_tone vs aces_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	664/12288	x=7868 largest 4 by 0,6764,1100,4	y=7852 largest 4 by 0,6628,1220,4	z=7572 largest 4 by 0,6416,1152,4
+aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	1232/12288	x=6460 largest 3 by 0,5424,1036	y=6668 largest 3 by 0,5556,1112	z=6608 largest 3 by 0,5512,1096

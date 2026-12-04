@@ -320,8 +320,9 @@ fn of_kind(c: &Component, value: &'static str) -> MakeComponent {
 /// Planted: a technique's type given a subtype, a copy of its reference stating the other value
 /// `b` (first in the library's order, then last), a copy of the technique stating `b`. Each
 /// technique is compared with the reference of its own subtype whatever the order; a copy
-/// stating `c`, which no reference states, is refused in plain words and has no reference. A
-/// type without a subtype is unchanged: the copy of the reference first wins the tie.
+/// stating `c`, which no reference states, is refused in plain words naming it (and any subtype
+/// the type states of its own) and has no reference. A type without the planted subtype is
+/// unchanged: the copy of the reference first wins the tie.
 #[test]
 fn a_technique_is_compared_only_with_references_of_its_subtype() {
     let lib = mr_parts::library();
@@ -346,7 +347,9 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
         let tc = planted.component("technique_c").unwrap();
         let why = mr_core::meta::refusal(&planted, "technique_c", &tc).expect("refused");
         println!("{why}");
-        assert!(why.contains("no reference of its type states its subtype (`kind` `c`)"), "{why}");
+        // Its own subtype's words, beside any the type states of its own (which the copy keeps).
+        let stated = why.split_once("no reference of its type states its subtype (").and_then(|(_, r)| r.split_once(')')).map(|(s, _)| s);
+        assert!(stated.is_some_and(|s| s.split(", ").any(|w| w == "`kind` `c`")), "{why}");
         assert!(mr_core::meta::refused(&planted).contains(&why));
         assert_eq!(policy(&planted, &tc, None).map(|q| q.reference), None);
     }
