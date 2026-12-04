@@ -78,10 +78,19 @@ pub(super) fn rounds_of(
             let (wn, wf) = plan.writer[&it.slot];
             let p = plan.nodes[wn].slots.iter().position(|&s| s == it.slot).expect("its writer's");
             let from = &it.from;
-            if !how_written(wn, wf, p).is_some_and(Out::emits) {
+            let how = how_written(wn, wf, p);
+            if !how.is_some_and(Out::emits) {
                 errors.push(invalid(
                     &it.at,
                     format!("mismatched types: an iterated edge carries a set of items, and {from} ({}) is not items emitted", crate::input::type_name(lib, port)),
+                ));
+            } else if how != Some(Out::Work) {
+                errors.push(invalid(
+                    &it.at,
+                    format!(
+                        "mismatched types: an iterated edge carries work that ends when fed back, and {from} ({}) is items emitted without that statement (Out::Work)",
+                        crate::input::type_name(lib, port)
+                    ),
                 ));
             } else if port.stored.is_none() {
                 errors.push(invalid(

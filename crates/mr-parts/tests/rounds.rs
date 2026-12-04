@@ -169,7 +169,7 @@ fn $self.total() -> u32 {
 fn tree_decls(nearest: bool) -> (Vec<Port>, Vec<FnDecl>) {
     let mut writes = vec![
         out(3, Out::One),
-        out(0, Out::Emit),
+        out(0, Out::Work),
         out(1, Out::Emit),
         out(2, Out::Scatter(Combine::Unique, flat(1))),
         Write::State,
@@ -241,7 +241,7 @@ fn step() -> Component {
         "step",
         Domain::Items { input: 0 },
         vec![at(0, Access::AtOwn), at(1, Access::AtAny)],
-        vec![out(3, Out::One), out(0, Out::Emit), out(1, Out::Emit), out(2, Out::Emit)],
+        vec![out(3, Out::One), out(0, Out::Work), out(1, Out::Work), out(2, Out::Emit)],
     );
     component(
         vec![list("in"), list("more").optional()],
@@ -313,9 +313,18 @@ fn $self.pass(i: u32, count: u32, area: vec2<u32>, v: u32) {
 }
 ";
 
+/// A filter stating its items as work that ends when fed back: it is fed back only in cycles
+/// whose work `tree` ends.
 fn pass() -> Component {
-    let f = decl("pass", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn), at(1, Access::AtAny)], vec![out(0, Out::Emit)]);
+    let f = decl("pass", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn), at(1, Access::AtAny)], vec![out(0, Out::Work)]);
     component(vec![list("in"), list("grid")], vec![list("out")], vec![f], |_| Box::new(Pass), PASS)
+}
+
+/// `pass` stating plainly emitted items: a filter whose output type equals its input's.
+fn filter() -> Component {
+    let mut c = pass();
+    c.functions[0].writes = vec![out(0, Out::Emit)];
+    c
 }
 
 /// Open functions of `tally`: its count of calls.
@@ -344,7 +353,7 @@ impl DynNode for Tally {
 }
 
 fn tally() -> Component {
-    let mut grow = decl("grow", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn), Read::State], vec![out(0, Out::Emit), Write::State]);
+    let mut grow = decl("grow", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn), Read::State], vec![out(0, Out::Work), Write::State]);
     let mut total = decl("total", Domain::Once, vec![Read::State], vec![out(1, Out::One)]);
     let mut count = decl("count", Domain::Open, vec![Read::State], vec![out(2, Out::Callable)]);
     for f in [&mut grow, &mut total, &mut count] {
@@ -373,7 +382,7 @@ fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.components.extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
+    lib.components.extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("filter", mr_core::component_maker(filter)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
     lib
 }
 
@@ -685,6 +694,22 @@ fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
         r,
         ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (Vec<u32>) is not items emitted"]
     );
+}
+
+#[test]
+fn an_iterated_edge_from_items_merely_emitted_is_a_type_mismatch() {
+    // `filter` emits its items without stating that they end when fed back: bound back to
+    // itself, it would never carry nothing.
+    let text = "node s = seed\nnode x = filter\nedge s.out -> x.in\nedge s.size -> x.grid\nedge x.out -> x.in iterated\n\
+                output out = x.out\n";
+    let r: Vec<String> = Program::compile(&graph(text, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
+    assert_eq!(
+        r,
+        ["x.out -> x.in: mismatched types: an iterated edge carries work that ends when fed back, and x.out (Vec<u32>) is items emitted without that statement (Out::Work)"]
+    );
+    // Wired between a writer and a reader, it runs.
+    let text = "node s = seed\nnode x = filter\nedge s.out -> x.in\nedge s.size -> x.grid\noutput out = x.out\n";
+    Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
 }
 
 #[test]

@@ -757,7 +757,7 @@ fn halve(c: Counts) -> Component {
     let new = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
         Box::new(Halve { counts: c.clone(), read: k.input_holds(0, "twice"), next: k.output_holds(0, "twice"), seen: k.output_holds(1, "twice") })
     };
-    component(vec![one("in")], vec![one("next").gives("twice"), one("seen").carries("in")], over_items("halve", vec![emit(0), emit(1)]), new, "", HALVE)
+    component(vec![one("in")], vec![one("next").gives("twice"), one("seen").carries("in")], over_items("halve", vec![Write::Output { port: 0, how: Out::Work }, emit(1)]), new, "", HALVE)
 }
 
 /// Its items again, carried.
@@ -782,7 +782,7 @@ $end
 
 fn again() -> Component {
     let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(Again(k.input_holds(0, "twice"), k.output_holds(0, "twice"))) };
-    component(vec![one("x")], vec![one("out").carries("x")], over_items("again", vec![Write::Output { port: 0, how: Out::Emit }]), new, "", AGAIN)
+    component(vec![one("x")], vec![one("out").carries("x")], over_items("again", vec![Write::Output { port: 0, how: Out::Work }]), new, "", AGAIN)
 }
 
 /// Per item v, or v + the part where that is read.

@@ -175,7 +175,7 @@ fn halve() -> Component {
             writes: vec![
                 Write::Output {
                     port: 0,
-                    how: Out::Emit,
+                    how: Out::Work,
                 },
                 Write::Output {
                     port: 1,
