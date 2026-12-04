@@ -5,6 +5,7 @@
 //! ```text
 //! open graphs/some.graph
 //! open-beside graphs/some.graph
+//! open-copy graphs/some.graph
 //! new
 //! select some
 //! save
@@ -66,6 +67,7 @@
 //! ask new-kernel k
 //! ask file filter some
 //! ask file-beside
+//! ask copy
 //! ask world i
 //! ask goes o
 //! ask reference filter some
@@ -172,7 +174,9 @@
 //! quit
 //! ```
 //!
-//! `open` shows the graph if it is open already, `open-beside` opens it another time.
+//! `open` shows the graph if it is open already, `open-beside` opens it another time,
+//! `open-copy` opens it as a copy: a graph of no file, which `save` refuses and `save-as` never
+//! writes over the file read.
 //! `hold` holds the worlds' values; `fly AHEAD RIGHT UP YAW PITCH` moves and turns the pose
 //! flown (lengths, radians). `bind A.out B.in` adds an edge (a bare name is an input node);
 //! `rebind` takes the edge between the first two ends to the last two; a timing is `in-frame`,
@@ -241,6 +245,7 @@ use crate::command::Command;
 pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("open", "PATH", "show the graph in that file, opening it if it is not open"),
     ("open-beside", "PATH", "open the file another time, beside the one open"),
+    ("open-copy", "PATH", "open the file as a copy: no file of its own, saving asks where and never writes that file"),
     ("new", "", "an empty graph"),
     ("select", "NAME", "show the open graph of that name"),
     ("save", "", "save the shown graph in its file"),

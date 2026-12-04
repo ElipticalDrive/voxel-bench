@@ -13,6 +13,8 @@ use mr_core::{
     graph::{EdgeSpec, End, GateSpec, InputSpec, NodeSpec},
 };
 
+use crate::editor::same_file;
+
 /// What a graph file holds: its leading comment lines (each with its line end, blank lines
 /// among them) and its graph.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -528,6 +530,8 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
 pub struct Document {
     /// Its file; `None`: not saved yet.
     pub path: Option<PathBuf>,
+    /// The file it was read from as a copy (never its file, never written).
+    pub from: Option<PathBuf>,
     pub layout: Layout,
     content: Content,
     /// Its text as the file has it (`None`: no file).
@@ -550,6 +554,13 @@ impl Document {
             n => Some(format!("{}: saving keeps the leading comment only, not the comments on {n} later lines", path.display())),
         };
         Ok((Document { saved: Some(content.text()), path: Some(path), content, ..Document::default() }, lost))
+    }
+
+    /// Read from a file as a copy: of no file, saving it as that file refused.
+    pub fn copy_of(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
+        let (mut doc, lost) = Document::open(path)?;
+        doc.from = doc.path.take();
+        Ok((doc, lost))
     }
 
     /// Of the file `path`, with `text` in place of its own as an edit.
@@ -584,9 +595,11 @@ impl Document {
 
     /// How a list of open graphs names it: its file's name, or that it has none.
     pub fn name(&self) -> String {
-        match self.path.as_ref().and_then(|p| p.file_stem()) {
-            Some(stem) => stem.to_string_lossy().into_owned(),
-            None => "new graph".into(),
+        let stem = |p: &PathBuf| p.file_stem().map(|s| s.to_string_lossy().into_owned());
+        match (self.path.as_ref().and_then(stem), self.from.as_ref().and_then(stem)) {
+            (Some(stem), _) => stem,
+            (None, Some(from)) => format!("{from} (copy)"),
+            (None, None) => "new graph".into(),
         }
     }
 
@@ -639,7 +652,13 @@ impl Document {
 
     /// Writes it to `path`, its file from then on.
     pub fn save_as(&mut self, path: impl Into<PathBuf>) -> Result<(), String> {
-        let was = self.path.replace(path.into());
-        self.save().inspect_err(|_| self.path = was)
+        let path = path.into();
+        if let Some(from) = self.from.as_ref().filter(|f| same_file(f, &path)) {
+            return Err(format!("{}: the file this copy was read from; a copy never writes it", from.display()));
+        }
+        let was = self.path.replace(path);
+        self.save().inspect_err(|_| self.path = was.clone())?;
+        self.from = None;
+        Ok(())
     }
 }

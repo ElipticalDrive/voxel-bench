@@ -80,6 +80,9 @@ pub enum Command {
     Redo,
     /// Opens a file; `beside`: another time even if it is open.
     Open { path: String, beside: bool },
+    /// Opens a file as a copy: a graph of no file, saving asks where and never writes the file
+    /// read.
+    OpenCopy(String),
     New,
     Save,
     SaveAs(String),
@@ -428,6 +431,7 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
         ["new-kernel", n] => Choice::NewKernel { name: s(n) },
         ["file"] => Choice::File { beside: false },
         ["file-beside"] => Choice::File { beside: true },
+        ["copy"] => Choice::Copy,
         ["world", n] => Choice::World { input: s(n) },
         ["goes", n] => Choice::Goes { output: named(n) },
         ["reference"] => Choice::Reference,
@@ -468,6 +472,7 @@ impl Command {
             ["redo"] => Command::Redo,
             ["open", _, ..] => Command::Open { path: rest.into(), beside: false },
             ["open-beside", _, ..] => Command::Open { path: rest.into(), beside: true },
+            ["open-copy", _, ..] => Command::OpenCopy(rest.into()),
             ["new"] => Command::New,
             ["save"] => Command::Save,
             ["save-as", _, ..] => Command::SaveAs(rest.into()),

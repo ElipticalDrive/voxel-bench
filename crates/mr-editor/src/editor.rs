@@ -517,6 +517,14 @@ impl Editor {
                 }
                 self.remember(&path);
             }
+            Command::OpenCopy(path) => {
+                let (doc, lost) = Document::copy_of(&path)?;
+                let name = doc.name();
+                self.add(doc, Around::default());
+                if let Some(lost) = lost {
+                    self.say(&name, lost);
+                }
+            }
             Command::New => self.add(Document::default(), Around::default()),
             Command::Save => {
                 let doc = &mut self.get(&Which::Shown)?.doc;

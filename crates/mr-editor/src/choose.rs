@@ -38,6 +38,8 @@ pub enum Choice {
     NewKernel { name: String },
     /// A graph file to open; `beside`: another time even if it is open.
     File { beside: bool },
+    /// A graph file to open as a copy (no file of its own).
+    Copy,
     /// The world feeding an input.
     World { input: String },
     /// Where an output goes.
@@ -116,6 +118,8 @@ pub struct Picked {
 /// The key of taking a value out, of opening an empty graph.
 const NONE: &str = "-";
 const NEW: &str = "New";
+/// Before a file's path, the key of opening it as a copy.
+pub const COPY: &str = "copy of ";
 
 /// The graph files shipped.
 fn shipped() -> Vec<PathBuf> {
@@ -180,17 +184,21 @@ fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
     out
 }
 
-/// The graph files: the one typed, those opened last, those shipped.
-fn files(o: &Offer) -> Vec<Group> {
+/// The graph files: the one typed, those opened last, those shipped. `copies`: the shipped
+/// ones, the basic graphs, are opened as copies (their keys say so), every one of them listed.
+fn files(o: &Offer, copies: bool) -> Vec<Group> {
     let mut out = vec![];
     let typed = Path::new(o.typed.trim());
     let shipped = shipped();
-    if typed.is_file() && !o.recent.iter().chain(&shipped).any(|p| same_file(p, typed)) {
+    let listed = |p: &Path| o.recent.iter().any(|r| same_file(r, p)) || !copies && shipped.iter().any(|s| same_file(s, p));
+    if typed.is_file() && !listed(typed) {
         out.push(Group { name: "the file typed".into(), entries: vec![file(typed)], ..Group::default() });
     }
     out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p)).collect() });
-    let rest = shipped.iter().filter(|p| !o.recent.iter().any(|r| same_file(r, p)));
-    out.push(Group { name: "graphs/".into(), doc: "the graphs shipped".into(), entries: rest.map(|p| file(p)).collect() });
+    let rest = shipped.iter().filter(|p| copies || !o.recent.iter().any(|r| same_file(r, p)));
+    let entries = rest.map(|p| file(p)).map(|e| if copies { Entry { key: format!("{COPY}{}", e.key), ..e } } else { e });
+    let doc = if copies { "the graphs shipped, each opened as a copy: saving never writes it" } else { "the graphs shipped" };
+    out.push(Group { name: "graphs/".into(), doc: doc.into(), entries: entries.collect() });
     out
 }
 
@@ -300,14 +308,15 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
         }
         Choice::File { .. } => {
             let mut out = one("", "", vec![plain(NEW, NEW.into(), "an empty graph".into())]);
-            out.extend(files(o));
+            out.extend(files(o, true));
             out
         }
+        Choice::Copy => files(o, false),
         Choice::Reference => {
             let now = o.around.reference();
             let default = Entry { now: o.around.reference.is_none(), ..plain(NONE, "the default".into(), mr_parts::pipeline::REFERENCE.into()) };
             let mut out = one("", "", vec![default]);
-            out.extend(files(o));
+            out.extend(files(o, false));
             out.iter_mut().skip(1).flat_map(|g| &mut g.entries).for_each(|e| e.now = e.key == now && o.around.reference.is_some());
             out
         }
@@ -429,7 +438,9 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         }
         Choice::NewKernel { name } => vec![edit(Edit::AddKernel { name: name.clone(), devices: vec![key.into()] })],
         Choice::File { .. } if key == NEW => vec![Command::New],
+        Choice::File { .. } if key.starts_with(COPY) => vec![Command::OpenCopy(key[COPY.len()..].into())],
         Choice::File { beside } => vec![Command::Open { path: key.into(), beside: *beside }],
+        Choice::Copy => vec![Command::OpenCopy(key.into())],
         Choice::World { input } => vec![around(Change::World { input: input.clone(), world: key.into() })],
         Choice::Goes { output } => vec![around(Change::Goes { output: output.clone(), to: boundary::parse_sink(key)? })],
         Choice::Reference => vec![around(Change::Reference(name))],

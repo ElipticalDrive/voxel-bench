@@ -1526,8 +1526,51 @@ fn the_shipped_graphs_are_chosen_from_another_directory() {
     let e = App::new(&[], None).editor;
     let groups = choose::groups(&e.offer(""), &Choice::File { beside: false });
     let listed: Vec<String> = groups.into_iter().find(|g| g.name == "graphs/").unwrap().entries.into_iter().map(|e| e.key).collect();
+    let listed: Vec<&str> = listed.iter().map(|k| k.strip_prefix(choose::COPY).unwrap()).collect();
     assert_eq!(listed.len(), shipped().len());
     for path in &listed {
         mr_editor::doc::Document::open(path).unwrap();
     }
+}
+
+/// A graph opened as a copy has no file: `save` is refused, `save-as` onto the file read too
+/// (the file stays as it was), another place is written and is its file from then on. In the
+/// chooser the shipped graphs open as copies, every one listed; 📄 Copy opens any as one.
+#[test]
+fn a_copy_never_writes_the_file_it_was_read_from() {
+    let ctx = egui::Context::default();
+    let dir = config("copy");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("some.graph");
+    fs::copy(format!("{ROOT}/graphs/spine.graph"), &file).unwrap();
+    let before = fs::read_to_string(&file).unwrap();
+    let mut app = App::kept(&[], None, dir.join("config"));
+    run(&mut app, &ctx, &[&format!("open-copy {}", file.display())]);
+    let doc = &app.editor.shown().unwrap().doc;
+    assert_eq!((doc.path.as_ref(), doc.name().as_str()), (None, "some (copy)"));
+    let other = fs::read_to_string(format!("{ROOT}/graphs/reference.graph")).unwrap();
+    app.editor.push(Command::Edit(Which::Shown, Edit::Replace(other)));
+    run(&mut app, &ctx, &["save"]);
+    assert!(app.editor.refused.is_some());
+    run(&mut app, &ctx, &[&format!("save-as {}", file.display())]);
+    assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains("never writes")), "{:?}", app.editor.refused);
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    let elsewhere = dir.join("elsewhere.graph");
+    run(&mut app, &ctx, &[&format!("save-as {}", elsewhere.display())]);
+    let doc = &app.editor.shown().unwrap().doc;
+    assert_eq!((doc.path.as_ref(), doc.from.as_ref(), doc.name().as_str()), (Some(&elsewhere), None, "elsewhere"));
+    assert!(elsewhere.exists() && !doc.dirty());
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    let e = &app.editor;
+    let groups = choose::groups(&e.offer(""), &Choice::File { beside: false });
+    let basic = groups.into_iter().find(|g| g.name == "graphs/").unwrap().entries;
+    assert_eq!(basic.len(), shipped().len());
+    for entry in &basic {
+        let picked = choose::pick(&e.offer(""), &Choice::File { beside: false }, &entry.key).unwrap();
+        assert!(matches!(&picked.commands[..], [Command::OpenCopy(p)] if Document::open(p).is_ok()), "{}", entry.key);
+    }
+    let copies = choose::groups(&e.offer(""), &Choice::Copy);
+    let key = &copies.iter().find(|g| g.name == "graphs/").unwrap().entries[0].key;
+    let picked = choose::pick(&e.offer(""), &Choice::Copy, key).unwrap();
+    assert!(matches!(&picked.commands[..], [Command::OpenCopy(p)] if p == key));
 }

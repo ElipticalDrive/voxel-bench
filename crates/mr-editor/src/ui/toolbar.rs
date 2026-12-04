@@ -90,6 +90,9 @@ impl Toolbar {
             if ui.button("📂 Open").on_hover_text("a graph file, or an empty graph").clicked() {
                 editor.push(Command::Ask(Ask::pick(Choice::File { beside: false }, None)));
             }
+            if ui.button("📄 Copy").on_hover_text("open a graph as a copy: of no file, saving asks where and never writes the file read").clicked() {
+                editor.push(Command::Ask(Ask::pick(Choice::Copy, None)));
+            }
             if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).on_hover_text(keys::SAVE.names()).clicked() {
                 editor.push(Command::Save);
             }
@@ -145,15 +148,16 @@ impl Toolbar {
         let tabs: Vec<_> = editor
             .graphs
             .iter()
-            .map(|o| (o.id, o.name(&editor.graphs), o.session.state(), o.doc.dirty(), o.doc.path.clone()))
+            .map(|o| (o.id, o.name(&editor.graphs), o.session.state(), o.doc.dirty(), o.doc.path.clone(), o.doc.from.clone()))
             .collect();
-        for (id, name, state, dirty, path) in tabs {
+        for (id, name, state, dirty, path, from) in tabs {
             dot(ui, &state).on_hover_text(state.to_string());
             let label = if dirty { format!("{name} *") } else { name };
             let tab = ui.selectable_label(Some(id) == shown, label);
-            let tab = match &path {
-                Some(p) => tab.on_hover_text(p.to_string_lossy()),
-                None => tab,
+            let tab = match (&path, &from) {
+                (Some(p), _) => tab.on_hover_text(p.to_string_lossy()),
+                (None, Some(f)) => tab.on_hover_text(format!("a copy of {}: no file, saving asks where", f.display())),
+                (None, None) => tab,
             };
             if tab.clicked() {
                 editor.push(Command::Select(Which::Id(id)));

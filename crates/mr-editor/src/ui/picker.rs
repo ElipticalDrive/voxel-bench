@@ -57,6 +57,7 @@ fn title(choice: &Choice) -> String {
         Choice::Reference => "the graph frames are checked against".into(),
         Choice::File { beside: false } => "open".into(),
         Choice::File { beside: true } => "open beside".into(),
+        Choice::Copy => "open a copy".into(),
     }
 }
 

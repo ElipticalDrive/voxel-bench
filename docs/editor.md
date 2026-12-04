@@ -67,8 +67,12 @@ Esc in a tile leaves it.
 **The toolbar,** left to right:
 
 - 📂 Open: a picker of an empty graph (`New`), the file typed if there is one, the recent files
-  and the graphs shipped (`graphs/` beside the executable, else in the source tree it was built
-  from). The picker grows to fit its entries' names, up to the window's width; a path too
+  and the graphs shipped, the basic graphs (`graphs/` beside the executable, else in the
+  source tree it was built from), every one of them listed there and opened as a copy. The
+  repository records no graph as verified correct (its scores are per component), so the list
+  marks none. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
+  `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
+  and the file read is refused there: a copy never writes it. The picker grows to fit its entries' names, up to the window's width; a path too
   long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
   where the editor was started) and says when it replaces a file; Esc or a click beside the
   question leaves it. ⟲ ⟳ undo and redo.
@@ -497,6 +501,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 |---|---|---|
 | `open` | `PATH` | show the graph in that file, opening it if it is not open |
 | `open-beside` | `PATH` | open the file another time, beside the one open |
+| `open-copy` | `PATH` | open the file as a copy: no file of its own, saving asks where and never writes that file |
 | `new` |  | an empty graph |
 | `select` | `NAME` | show the open graph of that name |
 | `save` |  | save the shown graph in its file |
