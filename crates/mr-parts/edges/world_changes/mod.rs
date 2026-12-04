@@ -3,7 +3,7 @@
 //! in one frame's set, so the items may be applied in any order, or all at once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Field, Number, Port, Stored};
+use mr_core::{ApiType, Field, Number, Port, Region, Stored, Takes};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -46,6 +46,23 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     Box::new(Arc::new(changes) as Value)
 }
 
+/// A region of world changes: every cell changed lies within 2^20 cells of the origin along
+/// each axis (`-2^20 <= c < 2^20`), so the cells of a world made of such changes span less than
+/// 2^21 a side.
+pub const NEAR_2_20: Region = near::<20>("cells within 2^20 of the origin");
+
+/// As [`NEAR_2_20`], within 2^29 cells of the origin (spans less than 2^30 a side).
+pub const NEAR_2_29: Region = near::<29>("cells within 2^29 of the origin");
+
+const fn near<const BITS: u32>(name: &'static str) -> Region {
+    Region { name, ty: std::any::TypeId::of::<Value>, takes: Takes::Nothing, test: is_near::<BITS> }
+}
+
+/// Whether every cell changed lies within 2^BITS of the origin along each axis.
+pub fn is_near<const BITS: u32>(v: &mr_core::Value, _: f64) -> bool {
+    let changes = v.downcast_ref::<Value>().expect("world changes");
+    changes.iter().all(|c| c.cell.iter().all(|&x| (-(1 << BITS)..1 << BITS).contains(&x)))
+}
 
 /// The contract's test: per item of one frame's changes, 0, or 1 when its cell appeared
 /// earlier in the set (a cell appears at most once).

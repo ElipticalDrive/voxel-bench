@@ -88,7 +88,12 @@ impl DynNode for Node {
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        outputs: vec![world_changes::port("changes")],
+        // A world of the default size lies near the origin.
+        outputs: vec![
+            world_changes::port("changes")
+                .within(world_changes::NEAR_2_20, &[("size", 16.0)])
+                .within(world_changes::NEAR_2_29, &[("size", 16.0)]),
+        ],
         knobs: vec![
             knob("seed", 1.0, "which sample"),
             knob("size", 16.0, "the world's box, cells a side, around the origin"),

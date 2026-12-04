@@ -1,6 +1,7 @@
 //! A storage: the non-empty cells as an array sorted by Morton code (the bits of a cell's offset
 //! from the lowest cell, interleaved, 21 per axis), looked up by binary search. Lossy by
-//! design: a cell 2^21 or more from the lowest cell along an axis is not held.
+//! design: a cell 2^21 or more from the lowest cell along an axis is not held, so it states
+//! that it accepts only changes within 2^20 of the origin (`world_changes::NEAR_2_20`).
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
@@ -152,7 +153,10 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        // It accepts only worlds spanning less than it holds.
+        inputs: vec![
+            world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_20, &[]),
+        ],
         outputs: vec![voxel_volume::port("volume")],
         functions: vec![
             FnDecl {
@@ -176,5 +180,35 @@ pub fn component() -> Component {
             "The non-empty cells sorted by Morton code, found by bisection.",
             mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edges::world_changes::Change;
+
+    /// At the bound of the region its input states: cells at both ends of it are held (the
+    /// widest span it accepts), a cell one past either end lies outside it.
+    #[test]
+    fn it_holds_the_ends_of_its_region() {
+        let region = component().inputs[0].within[0].region;
+        let (lo, hi) = (-(1 << 20), (1 << 20) - 1);
+        let ends = [[lo; 3], [hi; 3], [lo, hi, lo], [hi, lo, 0]];
+        let changes = |cells: &[[i32; 3]]| -> mr_core::Value {
+            let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
+            Box::new(Arc::new(changes) as world_changes::Value)
+        };
+        assert!(region.contains(&changes(&ends)));
+        assert!(!region.contains(&changes(&[[hi + 1, 0, 0]])));
+        assert!(!region.contains(&changes(&[[0, lo - 1, 0]])));
+        let mut t = Cells::default();
+        t.cells.extend(ends.iter().enumerate().map(|(i, &c)| (c, i as u16 + 1)));
+        t.rebuild();
+        for (i, &c) in ends.iter().enumerate() {
+            assert_eq!(t.material(c), i as u16 + 1, "end {i}");
+        }
+        assert_eq!(t.material([lo + 1, lo, lo]), 0);
+        assert_eq!(t.bounds(), ([lo; 3], [hi + 1; 3]));
     }
 }
