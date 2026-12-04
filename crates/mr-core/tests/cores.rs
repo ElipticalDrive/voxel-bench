@@ -1,0 +1,70 @@
+//! The machine's cores as tokens (`mr_core::cores`): several calls of `each_at_once` at once,
+//! from threads of their own, never do more pieces of work at the same moment than the pool has
+//! tokens, and give the results in their items' order; a call made inside a piece of work gives
+//! its token back while it waits, so it ends even where the pool holds one token. Each test
+//! takes its tokens from a directory of its own, so other processes do not disturb it.
+use mr_core::check::each_at_once_in;
+use mr_core::cores::Pool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+/// A pool of `size` tokens in a new directory of this test's own.
+fn own_pool(name: &str, size: usize) -> Arc<Pool> {
+    let dir = std::env::temp_dir().join(format!("mr-cores-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    Arc::new(Pool::at(&dir, size))
+}
+
+#[test]
+fn calls_at_once_from_many_threads_run_no_more_items_at_once_than_tokens() {
+    const TOKENS: usize = 3;
+    const CALLS: usize = 6;
+    let pool = own_pool("bound", TOKENS);
+    let running = AtomicUsize::new(0);
+    let most = AtomicUsize::new(0);
+    let items: Vec<usize> = (0..16).collect();
+    let results: Vec<Vec<usize>> = std::thread::scope(|s| {
+        let calls: Vec<_> = (0..CALLS)
+            .map(|c| {
+                let (pool, running, most, items) = (&pool, &running, &most, &items);
+                s.spawn(move || {
+                    each_at_once_in(pool, items, |&i| {
+                        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(3));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        i * CALLS + c
+                    })
+                })
+            })
+            .collect();
+        calls.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    for (c, r) in results.iter().enumerate() {
+        let wanted: Vec<usize> = items.iter().map(|i| i * CALLS + c).collect();
+        assert_eq!(*r, wanted, "call {c}'s results in order");
+    }
+    let most = most.into_inner();
+    assert!(most <= TOKENS, "{most} items ran at once with {TOKENS} tokens");
+    assert!(most >= 2, "the calls ran one item at a time ({most}): the tokens were not shared out");
+}
+
+#[test]
+fn a_call_inside_a_piece_of_work_gives_its_token_back_while_it_waits() {
+    let pool = own_pool("nested", 1);
+    let outer: Vec<usize> = (0..3).collect();
+    let sums = each_at_once_in(&pool, &outer, |&o| {
+        let inner: Vec<usize> = (0..4).map(|i| o * 10 + i).collect();
+        each_at_once_in(&pool, &inner, |&i| i).iter().sum::<usize>()
+    });
+    assert_eq!(sums, vec![6, 46, 86]);
+}
+
+#[test]
+fn a_test_body_holding_a_token_runs_a_call_inside_it() {
+    let pool = own_pool("body", 1);
+    let items: Vec<usize> = (0..5).collect();
+    let got = pool.run(|| each_at_once_in(&pool, &items, |&i| i * i));
+    assert_eq!(got, vec![0, 1, 4, 9, 16]);
+}

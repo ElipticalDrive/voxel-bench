@@ -102,9 +102,12 @@ ALONE = "builds"
 # The binaries that use every core for minutes. A run holding one of them (or the whole run)
 # takes one of `SLOTS` places shared by every checkout of this user, so several checkouts
 # (workers in worktrees) checking at once queue instead of each running at a fraction of the
-# machine; MR_CHECK_SLOTS sets the number (0: no queue).
+# machine; MR_CHECK_SLOTS sets the number (0: no queue). Their threads already share the
+# machine's cores as tokens (mr_core::cores), so the queue no longer bounds the threads; it lets
+# one checkout's run finish first: two full runs at once took 487 and 474 s without it, 209 s and
+# 441 s (210 s of it waiting) with one place.
 HEAVY = {"references", "cases", "spine"}
-SLOTS = int(os.environ.get("MR_CHECK_SLOTS", "2"))
+SLOTS = int(os.environ.get("MR_CHECK_SLOTS", "1"))
 _slot = None
 
 

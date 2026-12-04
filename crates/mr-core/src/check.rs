@@ -684,22 +684,38 @@ pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'stati
 /// `f` of each of `items`, in their order, computed at once on as many threads as the machine
 /// runs (each taking the next item not yet taken, so a slow one holds up no other), each
 /// holding a [`crate::Keep`] while it works: what is shown is what one thread doing them one
-/// after the other would show, sooner. A panic of `f` is raised again here.
+/// after the other would show, sooner. Each item is worked on holding a token of the machine's
+/// cores ([`crate::cores::Pool::machine`]), so all the calls of every process of the user do
+/// no more at once than the machine has cores; [`each_at_once_in`] takes them from another
+/// pool. A panic of `f` is raised again here.
 pub fn each_at_once<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    each_at_once_in(&crate::cores::Pool::machine(), items, f)
+}
+
+/// [`each_at_once`] with the tokens of `pool`: as many threads as it has tokens, each holding one
+/// while it works on an item and giving it back between items. The calling thread waits holding
+/// none: where it held one (a call made inside a piece of work), it gives it back meanwhile.
+pub fn each_at_once_in<T: Sync, R: Send>(
+    pool: &std::sync::Arc<crate::cores::Pool>,
+    items: &[T],
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(items.len());
-    let mut done: Vec<(usize, R)> = std::thread::scope(|s| {
-        let work = || {
-            let _keep = crate::Keep::new();
-            let mut mine = vec![];
-            loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(item) = items.get(i) else { return mine };
-                mine.push((i, f(item)));
-            }
-        };
-        let all: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
-        all.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    let threads = pool.size().min(items.len());
+    let mut done: Vec<(usize, R)> = crate::cores::Pool::waiting(|| {
+        std::thread::scope(|s| {
+            let work = || {
+                let _keep = crate::Keep::new();
+                let mut mine = vec![];
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { return mine };
+                    mine.push((i, pool.run(|| f(item))));
+                }
+            };
+            let all: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+            all.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        })
     });
     done.sort_by_key(|d| d.0);
     done.into_iter().map(|d| d.1).collect()

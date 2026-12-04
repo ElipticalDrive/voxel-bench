@@ -8,6 +8,7 @@ pub mod backend;
 pub mod check;
 pub mod sample;
 pub mod compile;
+pub mod cores;
 pub mod features;
 pub mod fuzz;
 pub mod gate;
