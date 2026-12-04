@@ -142,7 +142,7 @@ under the ports. Where a function of it is being built, `◔ building` is on its
 | a red hollow ring on an input port | it needs a connection and has none |
 | a grey hollow ring | it may go without one |
 | an orange hollow ring | one of its group (`one_of`) is needed, none bound |
-| a red outline, `⚠`, red text under the header | a reason names the node (its whole text) |
+| a red outline, `⚠`, red text under the header | a reason names the node (its whole text), or the library refuses its component's description (why) |
 | `failed at NODE: REASON` in white | the running program failed in the node |
 | a dim knob | it is at its default |
 | a bright knob | it differs from its default |
@@ -193,7 +193,8 @@ gestures](#keys-and-gestures)):
   APIs, devices, graph files, worlds, where an output goes, the reference graph): a filter field
   with the keyboard in it (words, each anywhere in an entry, any case), entries grouped (components
   by node type), an entry's documentation on hover, ✔ at what is chosen now. What cannot fit comes
-  last, dim, with the reason in words; picking it still makes the edit, and the compile says what
+  last, dim, with the reason in words, and so does a component whose description the library
+  refuses, with the library's reason; picking it still makes the edit, and the compile says what
   is wrong. Up, Down, PageUp, PageDown move, Enter or a click picks, Esc closes.
 - *A component changed.* Click a node's component: another of the same node type is picked, and
   the knobs it does not declare and the edges at ports it has not are dropped, which the log

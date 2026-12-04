@@ -1603,3 +1603,27 @@ fn the_scores_recorded_are_read_from_another_directory() {
     let component = any.expect("a component scored");
     assert!(scores.of(&component).is_ok_and(|s| !s.is_empty()), "{component}");
 }
+
+#[test]
+fn a_component_the_library_refuses_says_why_in_the_chooser_and_on_its_box() {
+    // A copy of the spine's walk whose metadata fits no form.
+    let g = graph("spine.graph");
+    let walk = mr_testing::walk(&g).clone();
+    let mut lib = mr_parts::library();
+    let make = lib.components.iter().find(|c| c.0 == walk.component).unwrap().1.clone();
+    lib.components.push(("misfit", mr_core::component_maker(move || mr_core::Component { meta: &[("no_such_field", "x")], ..make() })));
+    let why = mr_core::meta::refusal(&lib, "misfit", &lib.component("misfit").unwrap()).unwrap();
+    let described = Described::new(&lib);
+    assert_eq!(described.component("misfit").unwrap().refused.as_ref(), Some(&why));
+    assert_eq!(described.component(&walk.component).unwrap().refused, None);
+    let entries: Vec<_> = choose::components(&described, None, &|_| None).into_iter().flat_map(|g| g.entries).collect();
+    assert_eq!(entries.iter().find(|e| e.key == "misfit").unwrap().no.as_ref(), Some(&why));
+    assert!(entries.iter().find(|e| e.key == walk.component).unwrap().no.is_none());
+    // A node of it: the reason on its box, which is faulty.
+    let mut g = g.clone();
+    g.nodes.iter_mut().find(|n| n.id == walk.id).unwrap().component = "misfit".into();
+    let s = scene(&g, &Layout::default(), &described, &[]);
+    let node = s.nodes.iter().find(|n| n.item == Item::Node(walk.id.clone())).unwrap();
+    assert!(node.faulty && node.reasons.iter().any(|r| r.text.contains("metadata does not fit")), "{:?}", node.reasons);
+    assert!(s.nodes.iter().filter(|n| n.item != node.item).all(|n| n.reasons.is_empty()));
+}

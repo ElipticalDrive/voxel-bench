@@ -54,6 +54,8 @@ pub struct About {
     pub reference: bool,
     /// The APIs it has code in.
     pub apis: Vec<&'static str>,
+    /// Why the library refuses its description, if it does ([`meta::refusal`]).
+    pub refused: Option<String>,
 }
 
 /// A node type, as its part declares it.
@@ -302,7 +304,7 @@ impl Described {
     pub fn new(lib: &Library) -> Described {
         let types = input::stored_types(lib);
         let mut names: HashMap<TypeId, String> = types.iter().map(|(n, p)| (p.ty, n.clone())).collect();
-        let mut about = |c: Component| {
+        let mut about = |name: &str, c: Component| {
             let apis = lib.apis.iter().map(|a| a.0).filter(|a| lib.has_code(&c, a)).collect();
             let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| input::type_name(lib, p)).clone())).collect();
             About {
@@ -312,12 +314,13 @@ impl Described {
                 node_type: meta::type_of(lib, &c).map(|(n, t)| (n, t.doc)),
                 meta: c.meta,
                 reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
+                refused: meta::refusal(lib, name, &c),
                 knobs: c.knobs,
                 apis,
             }
         };
         let made = lib.made();
-        let components = made.parts.iter().map(|p| (p.name, about(p.component.clone()))).collect();
+        let components = made.parts.iter().map(|p| (p.name, about(p.name, p.component.clone()))).collect();
         let named = |ty: TypeId, else_: &str| names.get(&ty).cloned().unwrap_or_else(|| else_.into());
         let world = |(name, w): (_, mr_parts::World)| {
             let types: Vec<TypeId> = w.feeds.iter().map(|f| f.0).collect();

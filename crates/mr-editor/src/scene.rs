@@ -299,6 +299,7 @@ impl Scene {
                 kernel: n.kernel.clone(),
                 chips: chips(n, about.component.as_ref().is_some_and(|c| c.reference)),
                 known: about.component.is_some(),
+                refused: shown.library.component(&n.component).and_then(|c| c.refused.clone()),
                 inputs: about.inputs,
                 outputs: about.outputs,
                 knobs,
@@ -454,11 +455,13 @@ struct Contents {
     knobs: Vec<Knob>,
     lines: Vec<boundary::Line>,
     dropped: bool,
+    /// Why the library refuses its component's description.
+    refused: Option<String>,
 }
 
 impl Default for Contents {
     fn default() -> Contents {
-        Contents { doc: String::new(), kernel: None, chips: vec![], known: true, inputs: vec![], outputs: vec![], knobs: vec![], lines: vec![], dropped: false }
+        Contents { doc: String::new(), kernel: None, chips: vec![], known: true, inputs: vec![], outputs: vec![], knobs: vec![], lines: vec![], dropped: false, refused: None }
     }
 }
 
@@ -483,7 +486,7 @@ fn folds(knobs: &[Knob], lines: &[boundary::Line]) -> Option<(usize, &'static st
 
 /// A box with `contents`, sized to them.
 fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Contents, measure: &mut Measure) -> Node {
-    let Contents { doc, kernel, chips, known, inputs, outputs, mut knobs, mut lines, dropped } = contents;
+    let Contents { doc, kernel, chips, known, inputs, outputs, mut knobs, mut lines, dropped, refused } = contents;
     let here = |f: &String| describe::places(shown.graph, f).iter().any(|p| matches!(p, Place::Item(i, _) if *i == item));
     let building = matches!(item, Item::Node(_)) && shown.building.iter().any(here);
     let full = shown.form == Form::Full;
@@ -492,6 +495,7 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
     let foldable = folds(&knobs, &lines).filter(|_| full);
     let folded = shown.layout.is_folded(&item) && (foldable.is_some() || !full);
     let mut reasons = shown.at(&item);
+    reasons.extend(refused);
     let failures = shown.failed(&item);
     let faulty = !reasons.is_empty();
     // A reason naming a knob belongs to its row.

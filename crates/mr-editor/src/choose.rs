@@ -145,13 +145,14 @@ fn port<'a>(list: &'a [PortAbout], ty: Option<&String>) -> Option<&'a PortAbout>
     list.iter().find(|p| ty.is_none() || p.ty.as_ref() == ty)
 }
 
-/// Every component by node type, with why one does not fit.
+/// Every component by node type, with why one does not fit, or else why the library refuses
+/// its description.
 pub fn components(library: &Described, now: Option<&str>, no: &dyn Fn(&About) -> Option<String>) -> Vec<Group> {
     let mut out: Vec<Group> = vec![];
     for (name, about) in library.components() {
         let (ty, doc) = about.node_type.unwrap_or(("no node type declared", ""));
         let marks = about.reference.then(|| "reference".to_string()).into_iter().collect();
-        let entry = Entry { key: name.into(), text: name.into(), doc: about.doc.into(), marks, now: now == Some(name), no: no(about), tail: false };
+        let entry = Entry { key: name.into(), text: name.into(), doc: about.doc.into(), marks, now: now == Some(name), no: no(about).or_else(|| about.refused.clone()), tail: false };
         match out.iter_mut().find(|g| g.name == ty) {
             Some(g) => g.entries.push(entry),
             None => out.push(Group { name: ty.into(), doc: doc.into(), entries: vec![entry] }),
