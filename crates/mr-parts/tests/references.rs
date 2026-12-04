@@ -1831,25 +1831,61 @@ fn a_component_naming_an_api_wrongly_is_refused() {
     }
 }
 
-/// Planted: a technique whose code for an API not native does not build
-/// ([`mr_testing::unbuildable_where`]: one with a first input of a type it does not give), its
-/// first input fed besides by a planted provider running only in an API whose device cannot be
-/// opened ([`mr_testing::unopenable`]; a copy of a provider of that type). At the unbuilt API
+/// Planted ([`mr_testing::unbuildable_where`]): a technique whose code for an API not native does
+/// not build, its first input of a type a generator gives and it does not, with that generator: a
+/// copy of the generator differs from it only in where it runs, whichever technique is picked.
+fn fed_by_a_generator(lib: &Library) -> (&'static str, &'static str, Library, Library, Component) {
+    let made = lib.made();
+    let generator = |ty: TypeId| {
+        let gives = |p: &&mr_core::meta::Part| p.component.outputs.iter().any(|o| o.ty == ty);
+        made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).find(gives).map(|p| p.component.clone())
+    };
+    let fits = |c: &Component| {
+        c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.ty == i.ty) && generator(i.ty).is_some())
+    };
+    let (name, api, broken, mended) = mr_testing::unbuildable_where(lib, fits);
+    let provider = generator(lib.component(name).unwrap().inputs[0].ty).expect("a generator of its first input");
+    (name, api, broken, mended, provider)
+}
+
+/// The technique [`fed_by_a_generator`] picks is the same with a copy of a technique listed first
+/// whose first input no generator gives (one the rule of order alone would pick, its provider a
+/// part with inputs of its own).
+#[test]
+fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let generated = |ty: TypeId| made.parts.iter().any(|p| p.meaning == Some(Meaning::Generator) && p.component.outputs.iter().any(|o| o.ty == ty));
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let other = made
+        .parts
+        .iter()
+        .find(|p| {
+            let c = &p.component;
+            p.meaning == Some(Meaning::Compared)
+                && c.code.iter().any(|(a, _)| !native(a))
+                && c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.ty == i.ty) && !generated(i.ty))
+        })
+        .expect("a technique whose first input no generator gives")
+        .component
+        .clone();
+    let mut planted = lib.clone();
+    planted.components.insert(0, ("planted_first", mr_core::component_maker(move || other.clone())));
+    assert_eq!(fed_by_a_generator(&planted).0, fed_by_a_generator(&lib).0);
+}
+
+/// Planted: a technique whose code for an API not native does not build ([`fed_by_a_generator`]),
+/// its first input fed besides by a planted provider running only in an API whose device cannot
+/// be opened ([`mr_testing::unopenable`]; a copy of its generator). At the unbuilt API
 /// the check fails with the compiler's words, the unreachable way set aside, not hiding the
 /// fault; mended, it scores; mended and fed only by the planted provider, it is not checked.
 #[test]
 fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
     let lib = mr_parts::library();
-    let fits = |c: &Component| c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.ty == i.ty));
-    let (name, api, broken, mended) = mr_testing::unbuildable_where(&lib, fits);
+    let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
     let ty = lib.component(name).unwrap().inputs[0].ty;
-    let made = lib.made();
     let gives = |c: &Component| c.outputs.iter().any(|o| o.ty == ty);
-    let provider = [Meaning::Generator, Meaning::Reference, Meaning::Compared]
-        .iter()
-        .find_map(|m| made.parts.iter().find(|p| p.meaning == Some(*m) && gives(&p.component)))
-        .expect("a provider of its first input");
-    let mut planted = provider.component.clone();
+    let mut planted = provider.clone();
     for f in &mut planted.functions {
         f.apis = vec!["unopenable"];
     }
@@ -1892,17 +1928,11 @@ fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
 #[test]
 fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
     let lib = mr_parts::library();
-    let fits = |c: &Component| c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.ty == i.ty));
-    let (name, api, broken, mended) = mr_testing::unbuildable_where(&lib, fits);
+    let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
     let ty = lib.component(name).unwrap().inputs[0].ty;
-    let made = lib.made();
     let gives = |c: &Component| c.outputs.iter().any(|o| o.ty == ty);
-    let provider = [Meaning::Generator, Meaning::Reference, Meaning::Compared]
-        .iter()
-        .find_map(|m| made.parts.iter().find(|p| p.meaning == Some(*m) && gives(&p.component)))
-        .expect("a provider of its first input");
     let copy = |apis: Vec<&'static str>| {
-        let mut c = provider.component.clone();
+        let mut c = provider.clone();
         for f in &mut c.functions {
             f.apis = apis.clone();
         }
@@ -1982,14 +2012,17 @@ fn a_fault_in_code_one_provider_chooses_fails_in_either_order() {
     }
 }
 
-/// Each score of `broken` at a placement in `api` beside the score of `mended` of the same key:
-/// both run (else none); `mended` scoring at every key `broken` has.
-fn beside<'a>(broken: &'a [Score], mended: &'a [Score], api: &str) -> Vec<(&'a Score, f64, f64)> {
+/// Each score of `broken` at a placement in `api` beside the score of `mended` of the same key
+/// but the words `planted` (the choice planted in `broken`, which `mended` does not make, so a
+/// key of a technique making choices of its own names it in `broken` only): both run (else
+/// none); `mended` scoring at every key `broken` has.
+fn beside<'a>(broken: &'a [Score], mended: &'a [Score], api: &str, planted: &str) -> Vec<(&'a Score, f64, f64)> {
     let key = mr_core::guard::key;
     let there = |s: &&Score| s.placement.starts_with(&format!("{api} on "));
     let mut pairs = vec![];
     for b in broken.iter().filter(there) {
-        let m = mended.iter().find(|m| key(m) == key(b)).unwrap_or_else(|| panic!("no mended score of {}", key(b)));
+        let want = key(b).replace(&format!("; {planted}"), "");
+        let m = mended.iter().find(|m| key(m) == key(b) || key(m) == want).unwrap_or_else(|| panic!("no mended score of {}", key(b)));
         if let (Ok(bi), Ok(mi)) = (&b.outcome, &m.outcome) {
             pairs.push((b, bi.fraction(), mi.fraction()));
         }
@@ -2010,7 +2043,7 @@ fn a_wrong_value_in_code_a_provider_that_is_not_first_chooses_scores_lower() {
     let broken = check(&b.library(&lib, true, false), b.name, &sampling);
     let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
     let lacks = format!("{} offers no {}", b.input, b.offered);
-    let pairs = beside(&broken, &mended, b.api);
+    let pairs = beside(&broken, &mended, b.api, &lacks);
     let chosen = |s: &Score| !s.variant.contains(&lacks);
     assert!(pairs.iter().any(|(s, ..)| chosen(s)) && pairs.iter().any(|(s, ..)| !chosen(s)), "{:#?}", shown(&broken));
     for (s, bf, mf) in &pairs {
@@ -2033,7 +2066,7 @@ fn a_wrong_value_in_code_for_a_part_not_held_scores_lower() {
     let broken = check(&u.library(&lib, true), u.name, &sampling);
     let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
     let unheld = format!("{} gives no {}", u.output, u.part);
-    let pairs = beside(&broken, &mended, u.api);
+    let pairs = beside(&broken, &mended, u.api, &unheld);
     let chosen = |s: &Score| s.variant.contains(&unheld);
     assert!(pairs.iter().any(|(s, ..)| chosen(s)) && pairs.iter().any(|(s, ..)| !chosen(s)), "{:#?}", shown(&broken));
     for (s, bf, mf) in &pairs {
