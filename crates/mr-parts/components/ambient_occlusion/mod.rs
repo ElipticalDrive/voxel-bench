@@ -6,7 +6,8 @@
 //! `rays` of the eight cube diagonals, each turned to the face's side, reaching t = 2 (in units
 //! of the diagonal); a hit with no orientation is unoccluded. The hit point: the camera's ray
 //! at the hit's `t`, plus the orientation times 1/1024. Scalar by its node object (its query
-//! read as one of plain hits); WGSL calling the query as primary rays do.
+//! read as one of plain hits) and built together by its element function (per holding of its
+//! hits and of its query); WGSL calling the query as primary rays do.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -34,8 +35,9 @@ fn diagonal(i: u32) -> [f32; 3] {
     [0, 1, 2].map(|a| if i >> a & 1 == 1 { -1.0 } else { 1.0 })
 }
 
-/// The colour of hit `h`, met along `ray`, by `rays` occlusion rays.
-fn colour<S: Set, Q: RayQuery<Plain> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32) -> Rgb {
+/// The colour of hit `h`, met along `ray`, by `rays` occlusion rays of a query of hits holding
+/// `I` (none of its parts read).
+fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32) -> Rgb {
     if h.material == 0 {
         return l.sky;
     }
@@ -113,7 +115,28 @@ fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
 ";
 
 /// The node; its field: the parts its hits hold.
-struct Node(u32, u32);
+pub struct Node(u32, u32);
+
+/// `colour` per pixel, for scalar code built together (one function per holding of its hits
+/// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
+/// and the query, so either is compiled in where the build gives it as its provider's own value.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+    node: &Node,
+    px: [u32; 2],
+    extent: [u32; 2],
+    h: &Hit<O>,
+    list: &materials::Value,
+    l: &Lights,
+    sun: &Sunlight,
+    cam: &C,
+    query: &Q,
+) -> Rgb {
+    shade(h, &cam.ray(px, extent), list, l, sun, query, node.1)
+}
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+    h: &Hit<O>, list: &materials::Value, l: &Lights, sun: &Sunlight, cam: &C, query: &Q) -> Rgb);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -133,7 +156,7 @@ impl ray_query::Holding for Node {
         let (extent, rows, rays) = (io.extent, io.rows, self.1);
         let row = hits.rows(extent[0], rows);
         let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
-        let out = Field::from_fn(extent, rows, |px| colour(at(px), &cam.ray(px, extent), list, &l, &sun, &*query, rays));
+        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), list, &l, &sun, &*query, rays));
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
@@ -165,7 +188,10 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        code: vec![("wgsl", WGSL)],
+        code: vec![
+            ("wgsl", WGSL),
+            ("scalar", ray_query::holdings_code!("colour", "hits", "query")),
+        ],
         meta: &[("is", "technique"), ("light", "occluded")],
         ..Component::new(
             "The material's colour times the side's light times the share of free occlusion rays, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",

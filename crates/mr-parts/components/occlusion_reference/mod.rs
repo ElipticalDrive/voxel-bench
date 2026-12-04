@@ -38,8 +38,9 @@ fn diagonal(i: u32) -> [f32; 3] {
     [0, 1, 2].map(|a| if i >> a & 1 == 1 { -1.0 } else { 1.0 })
 }
 
-/// The colour of hit `h`, met along `ray`, by `rays` occlusion rays.
-fn colour<S: Set, Q: RayQuery<Plain> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32) -> Rgb {
+/// The colour of hit `h`, met along `ray`, by `rays` occlusion rays of a query of hits holding
+/// `I` (none of its parts read).
+fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32) -> Rgb {
     if h.material == 0 {
         return l.sky;
     }
@@ -68,7 +69,28 @@ fn colour<S: Set, Q: RayQuery<Plain> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &[ma
 }
 
 /// The node; its field: the parts its hits hold.
-struct Node(u32, u32);
+pub struct Node(u32, u32);
+
+/// `colour` per pixel, for scalar code built together (one function per holding of its hits
+/// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
+/// and the query, so either is compiled in where the build gives it as its provider's own value.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+    node: &Node,
+    px: [u32; 2],
+    extent: [u32; 2],
+    h: &Hit<O>,
+    list: &materials::Value,
+    l: &Lights,
+    sun: &Sunlight,
+    cam: &C,
+    query: &Q,
+) -> Rgb {
+    shade(h, &cam.ray(px, extent), list, l, sun, query, node.1)
+}
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+    h: &Hit<O>, list: &materials::Value, l: &Lights, sun: &Sunlight, cam: &C, query: &Q) -> Rgb);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -88,7 +110,7 @@ impl ray_query::Holding for Node {
         let (extent, rows, rays) = (io.extent, io.rows, self.1);
         let row = hits.rows(extent[0], rows);
         let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
-        let out = Field::from_fn(extent, rows, |px| colour(at(px), &cam.ray(px, extent), list, &l, &sun, &*query, rays));
+        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), list, &l, &sun, &*query, rays));
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
@@ -120,6 +142,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
+        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"))],
         meta: &[("is", "reference"), ("light", "occluded")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
