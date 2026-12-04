@@ -26,8 +26,38 @@ fn colour(ui: &Ui, cell: &Cell) -> Color32 {
     }
 }
 
+thread_local! {
+    /// How many cells this thread laid out.
+    static LAID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many cells this thread has laid out so far.
+pub fn laid_count() -> usize {
+    LAID.get()
+}
+
+/// What a table's rows measure, kept between frames: each row's by its text and font, so that
+/// only rows not seen before are laid out to be measured.
+#[derive(Clone, Default)]
+struct Measured {
+    /// Each row's natural cell widths, and its height at `widths` once known.
+    rows: std::collections::HashMap<u64, (Vec<f32>, Option<f32>)>,
+    /// The widths the heights are of.
+    widths: Vec<f32>,
+}
+
+/// A row's text and font, hashed.
+fn hashed(row: &[Cell], font: &FontId) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    font.size.to_bits().hash(&mut h);
+    row.iter().for_each(|c| c.text.hash(&mut h));
+    h.finish()
+}
+
 /// `text` laid out: in a line of at most `width`, or wrapped at it.
 fn laid(ui: &Ui, text: &str, font: &FontId, colour: Color32, width: f32, wraps: bool) -> Arc<Galley> {
+    LAID.set(LAID.get() + 1);
     let mut job = LayoutJob::simple(text.to_string(), font.clone(), colour, width);
     if !wraps {
         job.wrap = TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, ..TextWrapping::default() };
@@ -68,10 +98,25 @@ pub fn draw(ui: &mut Ui, salt: &str, columns: &[Column], rows: &[Vec<Cell>]) -> 
         return None;
     }
     let font = TextStyle::Body.resolve(ui.style());
-    let natural = |text: &str| laid(ui, text, &font, Color32::WHITE, f32::INFINITY, false).size().x.ceil();
-    let cells = |i: usize| rows.iter().filter_map(|r| r.get(i)).map(|c| natural(&c.text)).fold(0.0, f32::max);
+    let id = ui.id().with(("measured", salt));
+    let was = ui.data(|d| d.get_temp::<Arc<Measured>>(id)).unwrap_or_default();
+    let titles: Vec<Cell> = columns.iter().map(|c| Cell::weak(c.0)).collect();
+    let all_rows: Vec<&Vec<Cell>> = std::iter::once(&titles).chain(rows).collect();
+    let keys: Vec<u64> = all_rows.iter().map(|r| hashed(r, &font)).collect();
+    let mut kept: std::collections::HashMap<u64, (Vec<f32>, Option<f32>)> = std::collections::HashMap::with_capacity(keys.len());
+    for (k, row) in keys.iter().zip(&all_rows) {
+        if kept.contains_key(k) {
+            continue;
+        }
+        let natural = was.rows.get(k).cloned().unwrap_or_else(|| {
+            let widths = row.iter().map(|c| laid(ui, &c.text, &font, Color32::WHITE, f32::INFINITY, false).size().x.ceil()).collect();
+            (widths, None)
+        });
+        kept.insert(*k, natural);
+    }
+    let cells = |i: usize| keys[1..].iter().filter_map(|k| kept[k].0.get(i).copied()).fold(0.0, f32::max);
     let bare: Vec<f32> = (0..columns.len()).map(cells).collect();
-    let titled: Vec<f32> = bare.iter().zip(columns).map(|(w, c)| w.max(natural(c.0))).collect();
+    let titled: Vec<f32> = bare.iter().zip(&kept[&keys[0]].0).map(|(w, t)| w.max(*t)).collect();
     let all = ui.available_width() - 4.0;
     // Where there is not the room for the titles they are cut, the cells' numbers never.
     let mut needs: Vec<f32> = bare.iter().map(|w| w.max(LEAST)).collect();
@@ -82,27 +127,40 @@ pub fn draw(ui: &mut Ui, salt: &str, columns: &[Column], rows: &[Vec<Cell>]) -> 
         spare -= more;
     }
     let widths = fitted(columns, &needs, all);
+    // Heights are of widths: other widths, every row measured again.
+    if was.widths != widths {
+        kept.values_mut().for_each(|r| r.1 = None);
+    }
+    let last = widths.len() - 1;
+    let mut heights = Vec::with_capacity(keys.len());
+    for (n, (k, row)) in keys.iter().zip(&all_rows).enumerate() {
+        let entry = kept.get_mut(k).expect("kept above");
+        let height = *entry.1.get_or_insert_with(|| {
+            row.iter().enumerate().map(|(i, c)| laid(ui, &c.text, &font, Color32::WHITE, widths[i], n > 0 && i == last).size().y).fold(0.0, f32::max)
+        });
+        heights.push(height);
+    }
+    ui.data_mut(|d| d.insert_temp(id, Arc::new(Measured { rows: kept, widths: widths.clone() })));
     let wide = widths.iter().sum::<f32>() + GAP * columns.len() as f32 > all + GAP;
     if !wide {
-        return lay(ui, salt, columns, rows, &widths);
+        return lay(ui, salt, columns, (&titles, rows), &widths, &heights);
     }
-    ScrollArea::horizontal().id_salt(salt).show(ui, |ui| lay(ui, salt, columns, rows, &widths)).inner
+    ScrollArea::horizontal().id_salt(salt).show(ui, |ui| lay(ui, salt, columns, (&titles, rows), &widths, &heights)).inner
 }
 
-/// The rows, their columns so wide.
-fn lay(ui: &mut Ui, salt: &str, columns: &[Column], rows: &[Vec<Cell>], widths: &[f32]) -> Option<(Item, usize)> {
+/// The rows under their titles, their columns so wide, each row so high: only those seen laid
+/// out.
+fn lay(ui: &mut Ui, salt: &str, columns: &[Column], (titles, rows): (&Vec<Cell>, &[Vec<Cell>]), widths: &[f32], heights: &[f32]) -> Option<(Item, usize)> {
     let font = TextStyle::Body.resolve(ui.style());
     let last = widths.len() - 1;
     let total = widths.iter().sum::<f32>() + GAP * last as f32;
-    let titles: Vec<Cell> = columns.iter().map(|c| Cell::weak(c.0)).collect();
     let mut clicked = None;
-    for (n, row) in std::iter::once(&titles).chain(rows).enumerate() {
-        let cells: Vec<Arc<Galley>> = row.iter().enumerate().map(|(i, c)| laid(ui, &c.text, &font, colour(ui, c), widths[i], n > 0 && i == last)).collect();
-        let height = cells.iter().map(|g| g.size().y).fold(0.0, f32::max);
+    for ((n, row), height) in std::iter::once(titles).chain(rows).enumerate().zip(heights.iter().copied()) {
         let (_, rect) = ui.allocate_space(Vec2::new(total, height));
         if !ui.is_rect_visible(rect) {
             continue;
         }
+        let cells: Vec<Arc<Galley>> = row.iter().enumerate().map(|(i, c)| laid(ui, &c.text, &font, colour(ui, c), widths[i], n > 0 && i == last)).collect();
         let mut x = rect.left();
         for (i, (cell, galley)) in row.iter().zip(cells).enumerate() {
             let place = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(widths[i], height));

@@ -1,4 +1,6 @@
 //! The log: what happened, with its time, graph and kind.
+use std::sync::Arc;
+
 use egui::ScrollArea;
 
 use super::table;
@@ -9,6 +11,10 @@ use crate::{
     report::{Cell, Tone},
     said::Kind,
 };
+
+/// What the log's rows are made of: the lines said, the kinds hidden, each graph's (number,
+/// version, name).
+type LogKey = (u64, String, Vec<(u64, u64, String)>);
 
 /// The item a line names, if its graph is open and has it.
 fn named(editor: &Editor, l: &Line) -> Option<Item> {
@@ -44,12 +50,24 @@ pub fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
         }
     });
     ui.separator();
-    ScrollArea::vertical().id_salt("log").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+    // The rows are made again only when a line was said, kinds hidden or shown, or a graph
+    // changed (what a line names).
+    let id = ui.id().with("log rows");
+    let mut hidden: Vec<&str> = editor.hidden.iter().map(|k| k.name()).collect();
+    hidden.sort();
+    let graphs = editor.graphs.iter().map(|o| (o.id, o.doc.version(), o.name(&editor.graphs)));
+    let key = (editor.said, hidden.join(" "), graphs.collect::<Vec<_>>());
+    type Kept = Arc<(LogKey, Vec<String>, Vec<Vec<Cell>>)>;
+    let kept = ui.data(|d| d.get_temp::<Kept>(id)).filter(|k| k.0 == key).unwrap_or_else(|| {
         let lines: Vec<&Line> = editor.lines().collect();
-        let rows: Vec<Vec<Cell>> = lines.iter().map(|l| row(editor, l)).collect();
+        let rows = lines.iter().map(|l| row(editor, l)).collect();
+        Arc::new((key, lines.iter().map(|l| l.graph.clone()).collect(), rows))
+    });
+    ui.data_mut(|d| d.insert_temp(id, kept.clone()));
+    ScrollArea::vertical().id_salt("log").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
         const COLUMNS: &[(&str, bool)] = &[("seconds", true), ("graph", false), ("kind", false), ("what", false)];
-        if let Some((item, n)) = table::draw(ui, "log", COLUMNS, &rows) {
-            pushed.push(Command::PickIn(Which::Named(lines[n].graph.clone()), item));
+        if let Some((item, n)) = table::draw(ui, "log", COLUMNS, &kept.2) {
+            pushed.push(Command::PickIn(Which::Named(kept.1[n].clone()), item));
         }
     });
     pushed.into_iter().for_each(|c| editor.push(c));

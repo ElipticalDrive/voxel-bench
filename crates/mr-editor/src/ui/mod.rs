@@ -32,6 +32,7 @@ use crate::{
     session::State,
 };
 use panes::Pane;
+pub use table::laid_count;
 pub use viewport::PAUSED;
 
 /// What the UI keeps of its own.

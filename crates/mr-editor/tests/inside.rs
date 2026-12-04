@@ -705,3 +705,40 @@ fn every_window_carries_the_icon_drawn_in_code() {
     assert!(!builders.is_empty());
     assert!(builders.iter().all(|b| b.icon.as_ref().is_some_and(|i| Arc::ptr_eq(i, &icon::data()))));
 }
+
+#[test]
+fn a_long_log_is_laid_out_only_where_it_changed_or_is_seen() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[], None);
+    app.editor.push(Command::parse("dock log centre").unwrap());
+    let said = |app: &mut App, from: usize, n: usize| {
+        for i in from..from + n {
+            app.editor.say("", format!("line {i}, said at some length to wrap now and then {}", "x".repeat(i % 120)));
+        }
+    };
+    said(&mut app, 0, 3000);
+    let mut time = 0.0;
+    let mut laid = |app: &mut App| {
+        time += 0.1;
+        let before = mr_editor::ui::laid_count();
+        let texts = painted(app, &ctx, time, vec![]);
+        (mr_editor::ui::laid_count() - before, texts)
+    };
+    // The first frame measures every row; the next ones lay out only the rows seen.
+    let (first, _) = laid(&mut app);
+    assert!(first >= 3000 * 4, "{first}");
+    for _ in 0..5 {
+        let (n, texts) = laid(&mut app);
+        assert!(n < 400, "{n}");
+        // Held at the bottom: the last line is shown.
+        assert!(texts.iter().any(|t| t.0.starts_with("line 2999,")), "{texts:?}");
+    }
+    // A line more: that row measured, no other again.
+    said(&mut app, 3000, 1);
+    let (n, _) = laid(&mut app);
+    assert!(n < 400, "{n}");
+    // Held at the bottom, it goes down to it in the next frame.
+    let (n, texts) = laid(&mut app);
+    assert!(n < 400, "{n}");
+    assert!(texts.iter().any(|t| t.0.starts_with("line 3000,")), "{texts:?}");
+}

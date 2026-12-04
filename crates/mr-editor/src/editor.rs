@@ -140,6 +140,8 @@ pub struct Editor {
     /// What the editor has to say at its start.
     pub notice: Option<String>,
     pub log: Vec<Line>,
+    /// How many lines were ever said: what the log shows changed when this did.
+    pub said: u64,
     /// The kinds of lines the log does not show.
     pub hidden: BTreeSet<Kind>,
     /// The groups of panes opened or folded, by their keys.
@@ -197,6 +199,7 @@ impl Default for Editor {
             preferences: false,
             notice: None,
             log: vec![],
+            said: 0,
             hidden: BTreeSet::new(),
             sections: BTreeMap::new(),
             filter: String::new(),
@@ -261,6 +264,7 @@ impl Editor {
             self.log.drain(..LOG / 4);
         }
         self.log.push(Line { at: self.started.elapsed().as_secs_f64(), graph: graph.into(), kind: said.kind, place: said.at, text: said.text });
+        self.said += 1;
     }
 
     /// The log's lines of the kinds shown.
