@@ -894,7 +894,7 @@ fn spreads(lib: &Library, name: &'static str, f: usize) -> Vec<(String, f64)> {
 /// (a frame counter choosing a jitter or a checkerboard's phase) is no free pass: the technique
 /// checked with that state at several values scores alike, its shares of equal elements, and
 /// of elements differing otherwise than in steps, within the spread it states of each other, at every placement where each value scored (one at
-/// least).
+/// least). That the check catches a false statement: [`a_state_said_to_choose_among_samplings_that_shifts_the_image_is_caught`].
 #[test]
 fn a_state_choosing_among_samplings_scores_alike_for_its_values() {
     let lib = mr_parts::library();
@@ -904,6 +904,60 @@ fn a_state_choosing_among_samplings_scores_alike_for_its_values() {
         for (score, apart) in found {
             assert!(apart <= spread, "{name}: shares {apart} apart for values of its state, more than the {spread} it states: {score}");
         }
+    }
+}
+
+/// Planted: a node of a technique whose counter shifts the image, so that a statement that its
+/// state only chooses among equally good samplings is false: until its counter passes 1 it is
+/// the technique's node `a`, from then on another, `b`, made with every knob at zero.
+struct Shifting {
+    a: Box<dyn DynNode>,
+    b: Box<dyn DynNode>,
+    function: usize,
+    counter: usize,
+}
+
+impl DynNode for Shifting {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == self.function {
+            self.counter += 1;
+            self.a.call(f, io);
+            self.b.call(f, io);
+        } else if self.counter > 1 {
+            self.b.call(f, io);
+        } else {
+            self.a.call(f, io);
+        }
+    }
+}
+
+/// A false statement that a state only chooses among equally good samplings is caught: each
+/// technique stating it (one at least), its node replaced by one whose counter shifts the image
+/// ([`Shifting`]), scores apart for different values of its state, beyond the spread it states.
+#[test]
+fn a_state_said_to_choose_among_samplings_that_shifts_the_image_is_caught() {
+    let lib = mr_parts::library();
+    let choosing = choosing(&lib);
+    assert!(!choosing.is_empty(), "no technique states that a state of it chooses among samplings");
+    for (name, function, spread) in choosing {
+        let make = lib.listed(name).unwrap().1.clone();
+        let claimant = mr_core::component_maker(move || {
+            let c = make();
+            let new = c.new.clone();
+            Component {
+                new: mr_core::node_maker(move |k| {
+                    let mut zero = k.clone();
+                    zero.values.iter_mut().for_each(|v| v.1 = 0.0);
+                    Box::new(Shifting { a: new(k), b: new(&zero), function, counter: 0 })
+                }),
+                ..c
+            }
+        });
+        let mut lib = lib.clone();
+        lib.components.push(("claimant", claimant));
+        let found = spreads(&lib, "claimant", function);
+        assert!(!found.is_empty(), "{name}'s claimant was checked nowhere");
+        assert!(found.iter().any(|(_, apart)| *apart > spread), "{name}'s claimant's shares agree within {spread}: {found:?}");
     }
 }
 
