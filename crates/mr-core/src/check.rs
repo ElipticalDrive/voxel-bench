@@ -670,19 +670,39 @@ pub fn checked(lib: &Library) -> Vec<&'static str> {
 /// Checks every technique of the library whose type has a reference, and every source whose
 /// type declares what checks it (generators too: by each of [`policies`]), at every placement
 /// its code offers; and lists the techniques no reference covers.
+/// The scores in the library's order, as checked one after the other: the components are
+/// checked at once on [`each_at_once`]'s threads.
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
     let _keep = crate::Keep::new();
-    let mut scores = vec![];
-    let mut uncovered = vec![];
     let made = lib.made();
-    for p in made.parts.iter().filter(|p| checked_by_all(&made, p)) {
-        if !references_in(&made, &p.component).is_empty() {
-            scores.extend(check(lib, p.name, sampling));
-        } else {
-            uncovered.push(p.name);
-        }
-    }
-    (scores, uncovered)
+    let (covered, uncovered): (Vec<_>, Vec<_>) =
+        made.parts.iter().filter(|p| checked_by_all(&made, p)).partition(|p| !references_in(&made, &p.component).is_empty());
+    let scores = each_at_once(&covered, |p| check(lib, p.name, sampling)).into_iter().flatten().collect();
+    (scores, uncovered.iter().map(|p| p.name).collect())
+}
+
+/// `f` of each of `items`, in their order, computed at once on as many threads as the machine
+/// runs (each taking the next item not yet taken, so a slow one holds up no other), each
+/// holding a [`crate::Keep`] while it works: what is shown is what one thread doing them one
+/// after the other would show, sooner. A panic of `f` is raised again here.
+pub fn each_at_once<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(items.len());
+    let mut done: Vec<(usize, R)> = std::thread::scope(|s| {
+        let work = || {
+            let _keep = crate::Keep::new();
+            let mut mine = vec![];
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(item) = items.get(i) else { return mine };
+                mine.push((i, f(item)));
+            }
+        };
+        let all: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
 }
 
 /// The techniques (compared with a reference of their type) no reference of the library covers:

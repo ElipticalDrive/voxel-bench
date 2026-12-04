@@ -379,8 +379,9 @@ fn references_match_themselves() {
     let lib = mr_parts::library();
     let references = references(&lib);
     assert!(!references.is_empty());
-    for name in references {
-        for s in check(&lib, name, &Sampling::default()) {
+    let checked = mr_core::check::each_at_once(&references, |name| check(&lib, name, &Sampling::default()));
+    for (name, scores) in references.into_iter().zip(checked) {
+        for s in scores {
             println!("{s}");
             let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(ideal.total > 0 && ideal.equal == ideal.total, "{s}");
@@ -754,16 +755,18 @@ fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
 /// nowhere, for want of a device, are skipped; one at least is checked).
 #[test]
 fn a_planted_bug_is_caught() {
-    let mut lib = mr_parts::library();
+    let lib = mr_parts::library();
     let candidates = plantable(&lib);
     assert!(!candidates.is_empty(), "no technique with a state update to plant a bug in");
     let sampling = Sampling::default();
-    let mut checked = 0;
-    for (name, f) in candidates {
+    let both = mr_core::check::each_at_once(&candidates, |&(name, f)| {
+        let mut lib = lib.clone();
         let make = lib.listed(name).unwrap().1.clone();
-        lib.components.retain(|(n, _)| *n != "planted");
         lib.components.push(("planted", planted(&make, f)));
-        let (good, bad) = (check(&lib, name, &sampling), check(&lib, "planted", &sampling));
+        (check(&lib, name, &sampling), check(&lib, "planted", &sampling))
+    });
+    let mut checked = 0;
+    for ((name, f), (good, bad)) in candidates.into_iter().zip(both) {
         for s in good.iter().chain(&bad) {
             println!("{s}");
         }
@@ -1488,6 +1491,14 @@ type Numbered = (&'static str, usize, Region, f64, Option<f64>);
 /// of those lay outside the region at the knob's library default.
 type Fed = Arc<Mutex<(usize, usize)>>;
 
+/// How a technique whose region takes a knob's value is checked: as it is (`None`), or with
+/// the knob's value and, if any, the number the region is stated with in its place.
+type At = Option<(f64, Option<f64>)>;
+
+/// How a component is checked: as it is (`None`), or as a reference's case knob set to a mode
+/// and stated as another (the knob, the mode, the stated mode's name).
+type SetAs = Option<(&'static str, Mode, &'static str)>;
+
 /// That technique, the knob's default and the region's number as set; native code holds every
 /// value it is fed against the region at the knob's value, counting in `fed` those outside it
 /// at `own` (the knob's default in the library).
@@ -1543,38 +1554,53 @@ fn a_region_takes_its_number_from_a_knob() {
         .collect();
     assert!(!found.is_empty(), "no technique states a region taking a knob's value");
     let sampling = Sampling { seeds: vec![1, 2], frames: 2, ways: Sampling::WAYS };
-    for (name, input, region, default, _) in found {
+    // Of each technique, its own scores (`None`) and those at each value the knob is set to and
+    // the region is stated with: checked at once first, judged after in order.
+    let jobs: Vec<(usize, At)> = (0..found.len())
+        .flat_map(|i| {
+            let (default, wide) = (found[i].3, 1000.0 * found[i].3);
+            [None, Some((default, None)), Some((wide, None)), Some((default, Some(wide)))].map(|how| (i, how))
+        })
+        .collect();
+    let checked = mr_core::check::each_at_once(&jobs, |&(i, how)| {
+        let (name, input, region, default, _) = found[i];
         let inside = |s: &Score| s.regions.iter().any(|(_, r)| *r == region.name);
-        let wide = 1000.0 * default;
-        let at = |value, stated| {
-            let fed: Fed = Arc::default();
-            let mut lib = lib.clone();
-            let counted = fed.clone();
-            lib.components.push(("numbered", mr_core::component_maker(move || numbered((name, input, region, value, stated), default, counted.clone()))));
-            let scores: Vec<Score> = check(&lib, "numbered", &sampling).into_iter().filter(inside).collect();
-            let fed = *fed.lock().unwrap();
-            (scores, fed)
+        let Some((value, stated)) = how else {
+            return (check(&mr_parts::library(), name, &sampling).into_iter().filter(inside).collect::<Vec<_>>(), (0, 0));
         };
-        let own: Vec<Score> = check(&mr_parts::library(), name, &sampling).into_iter().filter(inside).collect();
+        let fed: Fed = Arc::default();
+        let mut lib = lib.clone();
+        let counted = fed.clone();
+        lib.components.push(("numbered", mr_core::component_maker(move || numbered((name, input, region, value, stated), default, counted.clone()))));
+        let scores: Vec<Score> = check(&lib, "numbered", &sampling).into_iter().filter(inside).collect();
+        let fed = *fed.lock().unwrap();
+        (scores, fed)
+    });
+    let mut checked = checked.into_iter();
+    for (name, _, region, default, _) in found {
+        let wide = 1000.0 * default;
+        // Its jobs above, in their order.
+        let mut next = || checked.next().expect("checked");
+        let (own, _) = next();
         let apis: Vec<&str> = own.iter().map(|s| s.placement.split(' ').next().unwrap()).collect();
         for api in lib.component(name).unwrap().functions.into_iter().flat_map(|f| f.apis) {
             assert!(apis.contains(&api), "{name}: not scored on {api}");
         }
-        let (same, fed) = at(default, None);
+        let (same, fed) = next();
         assert!(fed.0 > 0 && fed.1 == 0, "{name}: {fed:?}");
         assert_eq!(own.len(), same.len(), "{name}");
         for (a, b) in own.iter().zip(&same) {
             let [x, y] = [a, b].map(|s| s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")));
             assert_eq!((x.equal, x.total), (y.equal, y.total), "{b}");
         }
-        let (wider, fed) = at(wide, None);
+        let (wider, fed) = next();
         assert!(fed.1 > 0, "{name}: nothing outside the default's region sampled ({fed:?})");
         assert_eq!(own.len(), wider.len(), "{name}");
         for s in &wider {
             println!("{region:?} of {name} at {wide}: {s}");
             assert!(s.outcome.as_ref().is_ok_and(|i| i.total > 0), "{s}");
         }
-        let (refused, _) = at(default, Some(wide));
+        let (refused, _) = next();
         assert_eq!(own.len(), refused.len(), "{name}");
         for s in &refused {
             println!("{name}, its values from {wide}, its knob {default}: {s}");
@@ -2054,6 +2080,43 @@ fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str)
 fn values_made_for_a_case_meet_it() {
     let lib = mr_parts::library();
     let sampling = Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS };
+    // What the loops below check (a technique once, though several cases look at it), checked
+    // at once first, judged after in the loops' order.
+    let compares = |name: &'static str| {
+        let lib = &lib;
+        let compared = mr_core::meta::meanings(lib).into_iter().filter(move |(_, c, meaning)| {
+            *meaning == Some(Meaning::Compared) && mr_core::check::references_of(lib, c).contains(&name)
+        });
+        compared.map(|(technique, _, _)| technique)
+    };
+    let mut jobs: Vec<(&'static str, SetAs)> = vec![];
+    for name in references(&lib) {
+        let r = lib.component(name).unwrap();
+        for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
+            let knob = r.knobs.iter().find(|k| k.name == case.knob).expect("the case's knob");
+            let modes: Vec<Mode> =
+                knob.modes.iter().filter(|m| case.any.is_none_or(|a| a.name != m.name)).copied().collect();
+            for planted in &modes {
+                for stated in modes.iter().filter(|m| m.name != planted.name) {
+                    jobs.push((name, Some((case.knob, *planted, stated.name))));
+                }
+            }
+            for technique in compares(name) {
+                if !jobs.contains(&(technique, None)) {
+                    jobs.push((technique, None));
+                }
+            }
+        }
+    }
+    let checked = mr_core::check::each_at_once(&jobs, |&(name, set_as)| match set_as {
+        Some((knob, mode, said)) => {
+            let mut with = lib.clone();
+            with.components.push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
+            check(&with, "set", &sampling)
+        }
+        None => check(&lib, name, &sampling),
+    });
+    let scores_of = |job| checked[jobs.iter().position(|j| *j == job).expect("checked")].clone();
     let (mut tried, mut met_only_there, mut stated) = (0, 0, 0);
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
@@ -2067,10 +2130,7 @@ fn values_made_for_a_case_meet_it() {
             for planted in &modes {
                 let mut differs = false;
                 for stated in modes.iter().filter(|m| m.name != planted.name) {
-                    let (knob, mode, said) = (case.knob, *planted, stated.name);
-                    let mut with = lib.clone();
-                    with.components.push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
-                    let scores = check(&with, "set", &sampling);
+                    let scores = scores_of((name, Some((case.knob, *planted, stated.name))));
                     let both = scores.iter().any(on_made) && !scores.iter().all(on_made);
                     assert!(both, "{name}: {} not sampled both ways", case.knob);
                     for s in scores {
@@ -2091,12 +2151,8 @@ fn values_made_for_a_case_meet_it() {
             }
             tried += 1;
             met_only_there += usize::from(usual_alike);
-            for (technique, c, meaning) in mr_core::meta::meanings(&lib) {
-                let has = mr_core::check::references_of(&lib, &c).contains(&name);
-                if meaning != Some(Meaning::Compared) || !has {
-                    continue;
-                }
-                let mut scores = check(&lib, technique, &sampling);
+            for technique in compares(name) {
+                let mut scores = scores_of((technique, None));
                 scores.retain(|s| s.reference == name);
                 for s in &scores {
                     println!("{s}");
