@@ -79,7 +79,7 @@ gestures! {
     UNDO: Window [By::Key(COMMAND, Key::Z)] "undo";
     REDO: Window [By::Key(COMMAND.plus(SHIFT), Key::Z), By::Key(COMMAND, Key::Y)] "redo";
     RESTART: Window [By::Key(NONE, Key::F5)] "restart the shown graph's renderer";
-    FULLSCREEN: Window [By::Key(NONE, Key::F11)] "the centre pane fullscreen, or not";
+    FULLSCREEN: Window [By::Key(NONE, Key::F11)] "the active pane (pressed in last) fullscreen, or not";
     LARGER: Window [By::Key(COMMAND, Key::Plus), By::Key(COMMAND, Key::Equals)] "a larger interface";
     SMALLER: Window [By::Key(COMMAND, Key::Minus)] "a smaller interface";
     UNSCALED: Window [By::Key(COMMAND, Key::Num0)] "the interface at its own size";

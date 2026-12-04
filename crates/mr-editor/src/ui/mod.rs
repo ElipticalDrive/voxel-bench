@@ -128,10 +128,11 @@ impl Ui {
             egui::CentralPanel::no_frame().show(ui, |ui| self.alone(editor, ui));
         }
         self.windows(editor, &ctx, flying);
-        if editor.docks.place(Pane::GRAPH) != Place::Window {
-            let drawn = match self.fullscreen {
-                true => editor.docks.centre == Some(Pane::GRAPH),
-                false => editor.docks.visible(Pane::GRAPH),
+        let alone = editor.alone();
+        if editor.docks.place(Pane::GRAPH) != Place::Window || alone == Some(Pane::GRAPH) {
+            let drawn = match alone {
+                Some(p) => p == Pane::GRAPH,
+                None => editor.docks.visible(Pane::GRAPH),
             };
             self.asked(editor, ui, drawn);
         }

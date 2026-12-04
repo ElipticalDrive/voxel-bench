@@ -58,8 +58,10 @@ gap beside a dock sizes it (between 5 % and 85 % of the window); the gap between
 groups sizes the upper one.
 
 **Swapping.** ⇄ in the toolbar puts the View in the centre and the graph where the View was,
-or back. F11 shows the centre pane fullscreen on the display the window is on (the toolbar and
-the docks are hidden); F11 or Esc in a tile leaves it.
+or back. F11 shows the active pane fullscreen on the display the window is on (the toolbar and the docks
+are hidden; a pane in a window of its own leaves it meanwhile): the pane last pressed in,
+brought forward by its tab or shown by its button, else the centre's, wherever it is; F11 or
+Esc in a tile leaves it.
 
 **The toolbar,** left to right:
 
@@ -344,7 +346,7 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key.
 | Ctrl+Z | undo |
 | Ctrl+Shift+Z, Ctrl+Y | redo |
 | F5 | restart the shown graph's renderer |
-| F11 | the centre pane fullscreen, or not |
+| F11 | the active pane (pressed in last) fullscreen, or not |
 | Ctrl+Plus, Ctrl+Equals | a larger interface |
 | Ctrl+Minus | a smaller interface |
 | Ctrl+0 | the interface at its own size |
@@ -531,7 +533,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `fly` | `AHEAD RIGHT UP YAW PITCH` | move and turn the pose flown (lengths, radians) |
 | `speed` | `N` | the speed flown at |
 | `large` | `N or -` | show tile N large (`-`: all) |
-| `fullscreen` | `on/off` | the centre pane fullscreen, or not |
+| `fullscreen` | `on/off` | the active pane fullscreen, or not |
 | `exact` | `on/off` | one frame pixel per screen pixel, or scaled to fit |
 | `overlays` | `on/off` | the tiles' texts, or not |
 | `add-node` | `ID COMPONENT` | add a node |

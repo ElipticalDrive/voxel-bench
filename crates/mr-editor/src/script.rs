@@ -292,7 +292,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("fly", "AHEAD RIGHT UP YAW PITCH", "move and turn the pose flown (lengths, radians)"),
     ("speed", "N", "the speed flown at"),
     ("large", "N or -", "show tile N large (`-`: all)"),
-    ("fullscreen", "on/off", "the centre pane fullscreen, or not"),
+    ("fullscreen", "on/off", "the active pane fullscreen, or not"),
     ("exact", "on/off", "one frame pixel per screen pixel, or scaled to fit"),
     ("overlays", "on/off", "the tiles' texts, or not"),
     ("add-node", "ID COMPONENT", "add a node"),

@@ -96,6 +96,8 @@ pub struct View {
     /// The one shown large.
     pub large: Option<usize>,
     pub fullscreen: bool,
+    /// The pane pressed in last, brought forward or shown last: the one fullscreen shows.
+    pub active: Option<Pane>,
     pub exact: bool,
     pub overlays: bool,
     /// A tile and the pixel of its picture pointed at by command.
@@ -232,6 +234,11 @@ fn rate(fps: Option<f64>) -> Result<Option<f64>, String> {
 }
 
 impl Editor {
+    /// The pane shown fullscreen, if the view is: the active one, else the centre's.
+    pub fn alone(&self) -> Option<Pane> {
+        self.view.fullscreen.then_some(self.view.active.or(self.docks.centre)).flatten()
+    }
+
     /// The threads to wait for once it is gone: it does not wait itself (a renderer may be long
     /// in a frame or a compilation).
     pub fn hand_over(&mut self) -> Leaving {
@@ -566,8 +573,12 @@ impl Editor {
             Command::Show(p) => {
                 self.docks.show(p);
                 self.to_focus = Some(p);
+                self.view.active = Some(p);
             }
-            Command::Front(p) => self.docks.front(p),
+            Command::Front(p) => {
+                self.docks.front(p);
+                self.view.active = Some(p);
+            }
             Command::Dock(p, place) => self.docks.put(p, place),
             Command::Collapse(side, on) => self.docks.collapse(side, on),
             Command::DockSize(side, share) => self.docks.resize(side, share),

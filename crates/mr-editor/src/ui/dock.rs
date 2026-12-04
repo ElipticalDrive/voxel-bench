@@ -256,6 +256,11 @@ impl Ui {
         let mut child = ui.new_child(UiBuilder::new().id(Id::new(("pane", p.name()))).max_rect(inner).layout(Layout::top_down(Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         (about.draw)(self, editor, &mut child);
+        // Pressed in, where nothing lies over it, it is the active pane.
+        let pressed = ui.input(|i| i.pointer.any_pressed().then_some(i.pointer.press_origin()).flatten());
+        if pressed.is_some_and(|at| rect.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id())) {
+            editor.view.active = Some(p);
+        }
     }
 
     /// A collapsed dock, or an empty one while a tab is dragged.
@@ -354,7 +359,9 @@ impl Ui {
 
     /// The panes in windows of their own; closing one docks its pane.
     pub fn windows(&mut self, editor: &mut Editor, ctx: &Context, flying: bool) {
-        for t in editor.docks.windows.clone() {
+        // The pane shown fullscreen is shown there alone.
+        let alone = editor.alone();
+        for t in editor.docks.windows.clone().into_iter().filter(|t| alone != Some(t.pane)) {
             let id = pane_viewport(t.pane);
             let about = t.pane.about();
             let builder = egui::ViewportBuilder::default().with_title(format!("MultiRenderer: {}", about.title)).with_inner_size(about.window);
@@ -391,12 +398,12 @@ impl Ui {
         editor.to_focus = None;
     }
 
-    /// The centre's pane alone.
+    /// The active pane alone, else the centre's.
     pub fn alone(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         let all = ui.available_rect_before_wrap();
         ui.allocate_rect(all, Sense::hover());
         ui.painter().rect_filled(all, 0.0, ui.visuals().panel_fill);
-        if let Some(p) = editor.docks.centre {
+        if let Some(p) = editor.alone() {
             self.pane(editor, ui, p, all);
         }
     }

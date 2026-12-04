@@ -532,3 +532,37 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     assert_eq!(mr_editor::choose::shortened("abcdef", 4.0, false, chars), "abc…");
     assert_eq!(mr_editor::choose::shortened("abcdef", 6.0, true, chars), "abcdef");
 }
+
+#[test]
+fn fullscreen_shows_the_pane_pressed_in_last() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 1.0 / 60.0;
+        painted(app, &ctx, time, events)
+    };
+    app.editor.push(Command::parse("show keys").unwrap());
+    let mut texts = vec![];
+    for _ in 0..3 {
+        texts = frame(&mut app, vec![]);
+    }
+    // A press inside the Keys pane, away from its tab bar.
+    let tab = texts.iter().find(|t| t.0.contains("Keys")).unwrap_or_else(|| panic!("{texts:?}")).1;
+    let inside = tab.center() + egui::vec2(0.0, 60.0);
+    let click = |pressed| egui::Event::PointerButton { pos: inside, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    app.editor.push(Command::parse("show graph").unwrap());
+    frame(&mut app, vec![]);
+    assert_eq!(app.editor.view.active.map(|p| p.name()), Some("graph"));
+    frame(&mut app, vec![egui::Event::PointerMoved(inside)]);
+    frame(&mut app, vec![click(true)]);
+    frame(&mut app, vec![click(false)]);
+    assert_eq!(app.editor.view.active.map(|p| p.name()), Some("keys"));
+    app.editor.push(Command::parse("fullscreen on").unwrap());
+    frame(&mut app, vec![]);
+    let texts = frame(&mut app, vec![]);
+    let names: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
+    // Keys alone: no toolbar, no canvas; the keys' table.
+    assert!(!names.contains(&"📂 Open") && names.contains(&"F11"), "{names:?}");
+    assert_eq!(app.editor.alone().map(|p| p.name()), Some("keys"));
+}
