@@ -120,3 +120,54 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
         }
     }
 }
+
+/// Graph `name` with its world input replaced by a planted one: a pole one cell thick (x 0..1, y
+/// 0..12, z 0..1) and a strip far below it (x -40..41, y -20, z 0) widening the volume's bounds
+/// around the pole, seen from 60 cells away (eye x 2: the unshifted grid's corners pass beside
+/// the pole), `knobs` set.
+fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
+    let text = mr_testing::graph_text(name)
+        .replace("input world : Arc<Vec<Change>>", "node world = stated_cells")
+        .replace("edge world -> ", "edge world.changes -> ");
+    let mut g = Graph::parse(&text).unwrap();
+    let pole = [("a_x0", 0.0), ("a_y0", 0.0), ("a_z0", 0.0), ("a_x1", 1.0), ("a_y1", 12.0), ("a_z1", 1.0), ("a_material", 3.0)];
+    let strip = [("b_x0", -40.0), ("b_y0", -20.0), ("b_z0", 0.0), ("b_x1", 41.0), ("b_y1", -19.0), ("b_z1", 1.0), ("b_material", 5.0)];
+    let view = [("x", 2.0), ("y", 5.0), ("z", -60.0), ("tx", 2.0), ("ty", 5.0), ("tz", 0.0)];
+    let mut all: Vec<(&str, &str, f64)> = pole.iter().chain(&strip).map(|&(k, v)| ("world", k, v)).collect();
+    all.extend(view.iter().map(|&(k, v)| ("view", k, v)));
+    all.extend_from_slice(knobs);
+    g = set(&g, &all);
+    g
+}
+
+/// The pixels of each of `count` frames of `name` (planted, `knobs`) differing from the spine
+/// reference's.
+fn planted_differing(name: &str, knobs: &[(&str, &str, f64)], count: usize) -> Vec<usize> {
+    let mut a = program(&planted(name, knobs), &[]).unwrap();
+    let mut r = program(&planted("spine-reference.graph", &[]), &[]).unwrap();
+    (0..count)
+        .map(|_| {
+            let (f, want) = (run(&mut a), run(&mut r));
+            f.image.rgb.iter().zip(&want.image.rgb).filter(|(x, y)| x != y).count()
+        })
+        .collect()
+}
+
+/// A still camera, an all-miss tile accepted up to 4 pixels a side (`sky` = 4): without jitter
+/// the pole's pixels between the corners stay missed (the lossy case, counted); with jitter the
+/// grid moves each turn of 8 frames and the picture reaches the reference's.
+#[test]
+fn jitter_finds_a_thin_pole_between_corners() {
+    let _keep = mr_core::Keep::new();
+    let name = "discover-incremental.graph";
+    let fixed = planted_differing(name, &[("disc", "sky", 4.0), ("holes", "jitter", 0.0)], 48);
+    let moving = planted_differing(name, &[("disc", "sky", 4.0), ("holes", "jitter", 1.0)], 48);
+    println!("without jitter, pixels differing per frame: {fixed:?}");
+    println!("with jitter: {moving:?}");
+    let reached = moving.iter().position(|&d| d == 0);
+    println!("with jitter all equal from frame {reached:?}");
+    assert!(fixed.iter().all(|&d| d > 0), "without jitter the pole is found: {fixed:?}");
+    let k = reached.expect("with jitter the picture reaches the reference's");
+    assert!(k <= 24, "within three turns of the grid: frame {k}");
+    assert!(moving[k..].iter().all(|&d| d == 0), "{moving:?}");
+}
