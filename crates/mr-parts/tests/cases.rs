@@ -1056,8 +1056,38 @@ fn every_decided_case_the_library_states_is_exercised() {
         }
         out
     };
+    // Each technique as it states its cases, and each made to state a mode otherwise (the same
+    // at every API looking at it), checked once, at once first; judged after in the loops' order.
+    let meanings = mr_core::meta::meanings(&lib);
+    let mut jobs: Vec<(&'static str, Option<(&'static str, &'static str)>)> = vec![];
+    for (name, c, _) in &meanings {
+        for k in &c.cases.keeps {
+            let apis = lib.apis.iter().map(|(a, _)| *a).filter(|a| k.apis.is_empty() || k.apis.contains(a));
+            let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
+            for api in apis {
+                let r = lib.component(policy(&lib, c, Some(api)).expect("a reference").reference).expect("listed");
+                let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any.is_some_and(|a| a.name == k.mode));
+                for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
+                    for job in [(*name, None), (*name, Some((k.case, m.name)))] {
+                        if !jobs.contains(&job) {
+                            jobs.push(job);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let checked = mr_core::check::each_at_once(&jobs, |&(name, otherwise_as)| match otherwise_as {
+        Some((case, mode)) => {
+            let mut planted = lib.clone();
+            planted.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || otherwise(name, case, mode));
+            equal(&planted, name)
+        }
+        None => equal(&lib, name),
+    });
+    let equal_of = |job| &checked[jobs.iter().position(|j| *j == job).expect("checked")];
     let mut tried = 0;
-    for (name, c, _) in mr_core::meta::meanings(&lib) {
+    for (name, c, _) in meanings {
         for k in &c.cases.keeps {
             let apis = lib.apis.iter().map(|(a, _)| *a).filter(|a| k.apis.is_empty() || k.apis.contains(a));
             let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
@@ -1065,10 +1095,7 @@ fn every_decided_case_the_library_states_is_exercised() {
                 let r = lib.component(policy(&lib, &c, Some(api)).expect("a reference").reference).expect("listed");
                 let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any.is_some_and(|a| a.name == k.mode));
                 for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
-                    let (case, mode) = (k.case, m.name);
-                    let mut planted = lib.clone();
-                    planted.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || otherwise(name, case, mode));
-                    let (as_stated, other) = (equal(&lib, name), equal(&planted, name));
+                    let (as_stated, other) = (equal_of((name, None)), equal_of((name, Some((k.case, m.name)))));
                     for (placement, &stated) in as_stated.iter().filter(|(p, _)| p.starts_with(api)) {
                         let other = other[placement];
                         println!("{name} ({placement}): {} {} {stated} equal, stated {} {other}", k.case, k.mode, m.name);
