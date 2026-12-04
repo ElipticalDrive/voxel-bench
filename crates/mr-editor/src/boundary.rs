@@ -209,6 +209,20 @@ impl Change {
 }
 
 impl Around {
+    /// Makes `change` on `graph`: a world chosen for one input is chosen too for every other
+    /// input of the graph it feeds that has no world chosen (one world, one set of settings).
+    pub fn choose(&mut self, change: &Change, graph: &Graph, library: &Described) {
+        self.take(change);
+        if let Change::World { world, .. } = change {
+            for i in &graph.inputs {
+                let feeds = library.feeding(&i.ty).iter().any(|w| w.name == world);
+                if feeds && !self.worlds.iter().any(|w| w.0 == i.name) {
+                    self.worlds.push((i.name.clone(), world.clone()));
+                }
+            }
+        }
+    }
+
     /// Makes `change`.
     pub fn take(&mut self, change: &Change) {
         match change.clone() {
@@ -508,6 +522,12 @@ pub fn input(graph: &Graph, library: &Described, o: &Outside, i: &InputSpec) -> 
             out.push(Line::Row(Row::of(sets, name, set.map_or(default, |s| s.2), default, doc)));
         }
         out.push(Line::Row(Row::tick(Sets::Hold, "paused", o.held, false, "the worlds' values are held as they are (P in the view)")));
+        return out;
+    }
+    if !library.feeding(&i.ty).is_empty() {
+        // Several worlds could feed it and none is chosen: there is no default world.
+        out.push(Line::Pick { text: "world: none chosen".into(), choice: Choice::World { input: i.name.clone() } });
+        out.push(Line::Said("several worlds could feed it: choose one".into()));
         return out;
     }
     let fields = library.fields(i);

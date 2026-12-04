@@ -48,7 +48,8 @@ fn world_lines(g: &mr_core::Graph) -> Vec<String> {
     mr_testing::worlds_chosen(g).iter().map(|(i, w)| format!("world {i} {w}")).collect()
 }
 
-fn editor(text: &str) -> Editor {
+/// An editor on a new graph of `text`, no world chosen.
+fn unchosen(text: &str) -> Editor {
     let mut e = Editor::default();
     e.launch = Launch(|_| {
         let mut command = Process::new(env::current_exe().unwrap());
@@ -56,6 +57,12 @@ fn editor(text: &str) -> Editor {
         Ok(command)
     });
     make(&mut e, &["new", "check off", &format!("replace {}", text.replace('\n', "\\n"))]);
+    e
+}
+
+/// [`unchosen`], the tests' world chosen for its inputs.
+fn editor(text: &str) -> Editor {
+    let mut e = unchosen(text);
     let worlds = world_lines(&Graph::parse(text).unwrap());
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
@@ -183,6 +190,33 @@ fn fields_are_driven_until_typed() {
     for no in ["lock eye nothing", "lock nothing x", "drive eye fov", "world eye test_world", "goes nothing view"] {
         assert!(!refused(&mut e, no).is_empty());
     }
+}
+
+/// With several worlds and none chosen, each input a world could feed offers the choice; a world
+/// chosen for one input feeds every input of the graph it feeds that has none chosen; one chosen
+/// after for one of them changes that one only; the graph runs.
+#[test]
+fn a_world_chosen_for_one_input_feeds_the_others_it_can() {
+    let mut e = unchosen(&graph_text("spine.graph"));
+    let tests = mr_testing::tests_world();
+    let other = e.library.worlds.iter().map(|w| w.name).find(|w| *w != tests).expect("several worlds");
+    for i in ["world", "colours", "lighting"] {
+        assert!(says(&lines(&e, i), "world: none chosen"), "{i}: {:?}", lines(&e, i));
+    }
+    let chosen = |e: &Editor| {
+        let mut all = open(e).around.worlds.clone();
+        all.sort();
+        all
+    };
+    let these = |w: [&str; 3]| ["colours", "lighting", "world"].into_iter().zip(w).map(|(i, w)| (i.to_string(), w.to_string())).collect::<Vec<_>>();
+    // Chosen for one input: the others it feeds take it.
+    make(&mut e, &[&format!("world lighting {other}")]);
+    assert_eq!(chosen(&e), these([other, other, other]));
+    assert!(says(&lines(&e, "colours"), &format!("world: {other}")) && says(&lines(&e, "colours"), "fed by the same world"));
+    // Another for one of them: those chosen keep theirs.
+    make(&mut e, &[&format!("world world {tests}")]);
+    assert_eq!(chosen(&e), these([other, other, tests]));
+    settled(&mut e, SIZE);
 }
 
 #[test]

@@ -409,7 +409,8 @@ impl Editor {
             let edit = Edit::SetField { name: input.clone(), field: field.clone(), value: *value };
             self.graphs[at].doc.edit(&edit)?;
         }
-        self.graphs[at].around.take(&change);
+        let open = &mut self.graphs[at];
+        open.around.choose(&change, open.doc.graph(), &self.library);
         Ok(())
     }
 
