@@ -1,8 +1,9 @@
 //! The world's exposed faces: keeps the cells the world changes set and gives every side of a
 //! solid cell whose neighbour there is empty. Knob `update`: 1 (default) patches the faces
-//! around each changed cell (its own six and the six facing it); 0 finds them all afresh.
-//! Both give the same faces in the same order (by cell, then side).
-use std::collections::{BTreeMap, BTreeSet};
+//! around each changed cell (its own six and the six facing it) in the list it gives, a face
+//! gone filled by the last one (so in an order the changes made); 0 finds them all afresh, in
+//! order by cell, then side. Both give the same set of faces.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::edges::{
@@ -18,9 +19,14 @@ struct Node {
     patch: bool,
     /// Solid cells and their materials; ordered, so the faces come in the same order each run.
     cells: BTreeMap<[i32; 3], u16>,
-    /// The exposed faces by cell and side (an index into [`SIDES`]), with their materials.
+    /// Rebuilding: the exposed faces by cell and side (an index into [`SIDES`]), with their
+    /// materials.
     exposed: BTreeMap<([i32; 3], u8), u16>,
+    /// Patching: each exposed face's place in `faces`, by cell and side.
+    at: HashMap<([i32; 3], u8), usize>,
     faces: faces::Value,
+    /// Faces of the list written by patches.
+    touched: u64,
 }
 
 fn step(cell: [i32; 3], side: usize) -> [i32; 3] {
@@ -44,10 +50,37 @@ impl Node {
             self.refresh(cell);
         }
     }
+    /// The list made what the cells say around each changed cell, face by face: one added at
+    /// the end, one gone filled by the last.
     fn patch(&mut self, changed: impl Iterator<Item = [i32; 3]>) {
         let near: BTreeSet<_> = changed.flat_map(|c| std::iter::once(c).chain((0..SIDES.len()).map(move |s| step(c, s)))).collect();
+        let list = Arc::make_mut(&mut self.faces);
         for cell in near {
-            self.refresh(cell);
+            for (side, &normal) in SIDES.iter().enumerate() {
+                let key = (cell, side as u8);
+                let want = self.cells.get(&cell).filter(|_| !self.cells.contains_key(&step(cell, side)));
+                match (want, self.at.get(&key).copied()) {
+                    (Some(&m), Some(i)) if list[i].material != m => {
+                        list[i].material = m;
+                        self.touched += 1;
+                    }
+                    (Some(&material), None) => {
+                        self.at.insert(key, list.len());
+                        list.push(Face { cell, normal, material });
+                        self.touched += 1;
+                    }
+                    (None, Some(i)) => {
+                        self.at.remove(&key);
+                        list.swap_remove(i);
+                        if let Some(moved) = list.get(i) {
+                            let side = SIDES.iter().position(|&n| n == moved.normal).unwrap();
+                            self.at.insert((moved.cell, side as u8), i);
+                        }
+                        self.touched += 1;
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 }
@@ -66,9 +99,9 @@ impl DynNode for Node {
                 self.patch(changes.iter().map(|c| c.cell));
             } else {
                 self.rebuild();
+                let faces = self.exposed.iter().map(|(&(cell, side), &material)| Face { cell, normal: SIDES[side as usize], material });
+                self.faces = Arc::new(faces.collect());
             }
-            let faces = self.exposed.iter().map(|(&(cell, side), &material)| Face { cell, normal: SIDES[side as usize], material });
-            self.faces = Arc::new(faces.collect());
         }
         io.put::<faces::Value>(0, self.faces.clone());
     }
@@ -91,5 +124,49 @@ pub fn component() -> Component {
             "Every side of a solid cell facing an empty one, from the world's changes.",
             mr_core::node_maker(|k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() })),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn next(s: &mut u64) -> u32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u32
+    }
+
+    /// After random batches of changes the patched list holds the faces found afresh (as a
+    /// set), each once, and a change writes at most two faces of the list for each of the
+    /// twelve it can expose or hide (one written, one moved into a gap).
+    #[test]
+    fn patched_list_holds_the_faces_found_afresh() {
+        let mut s = 3u64;
+        for round in 0..100 {
+            let mut r = |m: u32| next(&mut s) % m;
+            let (mut kept, mut fresh) = (Node { patch: true, ..Node::default() }, Node::default());
+            let span = 2 + r(6) as i32;
+            for _ in 0..20 {
+                let mut batch = BTreeMap::new();
+                for _ in 0..r(30) {
+                    let c = [0, 0, 0].map(|_: i32| r(span as u32) as i32 - 1);
+                    batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(4) as u16 });
+                }
+                for (&c, &m) in &batch {
+                    for n in [&mut kept, &mut fresh] {
+                        if m == 0 { n.cells.remove(&c) } else { n.cells.insert(c, m) };
+                    }
+                }
+                let before = kept.touched;
+                kept.patch(batch.keys().copied());
+                assert!(kept.touched - before <= 24 * batch.len() as u64, "round {round}");
+                fresh.rebuild();
+                let mut list: Vec<_> = kept.faces.iter().map(|f| (f.cell, f.normal, f.material)).collect();
+                list.sort();
+                let mut want: Vec<_> = fresh.exposed.iter().map(|(&(c, side), &m)| (c, SIDES[side as usize], m)).collect();
+                want.sort();
+                assert_eq!(list, want, "round {round}");
+            }
+        }
     }
 }
