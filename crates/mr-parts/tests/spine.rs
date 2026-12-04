@@ -242,12 +242,12 @@ fn find_placements() -> Option<Placements> {
         base.kernels.push(("gpu".into(), vec!["gpu".into()]));
         let n = base.nodes.len();
         let at = most_varied(&made, &base);
-        let variants: Vec<Graph> = made
-            .of_type(slot_type(&made, &base.nodes[at].component))
-            .map(|p| {
+        let variants: Vec<Graph> = alternatives(&made, &base.nodes[at].component)
+            .into_iter()
+            .map(|name| {
                 candidates += 1;
                 let mut g = base.clone();
-                g.nodes[at].component = p.name.to_string();
+                g.nodes[at].component = name.to_string();
                 g
             })
             .filter(|g| {
@@ -279,20 +279,43 @@ fn find_placements() -> Option<Placements> {
     Some(Placements { all, candidates, compiled, made })
 }
 
-/// The node of `g` with the most alternatives: the one whose node type has the most components
-/// in the library (the first among equals), so that each of them in its place tries the most.
+/// The node of `g` with the most alternatives ([`alternatives`]; the first among equals), so
+/// that each of them in its place tries the most.
 fn most_varied(made: &mr_core::meta::Made, g: &Graph) -> usize {
-    let alternatives = |i: usize| {
-        made.part(&g.nodes[i].component)
-            .and_then(|p| made.type_name(p))
-            .map_or(0, |t| made.of_type(t).count())
-    };
-    (0..g.nodes.len()).rev().max_by_key(|&i| alternatives(i)).expect("a node")
+    (0..g.nodes.len()).rev().max_by_key(|&i| alternatives(made, &g.nodes[i].component).len()).expect("a node")
 }
 
-/// The node type of component `c`, which a node of a shipped graph is.
-fn slot_type(made: &mr_core::meta::Made, c: &str) -> &'static str {
-    made.part(c).and_then(|p| made.type_name(p)).unwrap_or_else(|| panic!("`{c}` has a node type"))
+/// The components that may stand in the place of component `c`, which a node of a shipped graph
+/// is, and give its answer: those of its node type stating its subtype
+/// ([`mr_core::meta::subtype`]; another subtype, such as a camera of another projection, gives
+/// another answer by design). `c` among them.
+fn alternatives(made: &mr_core::meta::Made, c: &str) -> Vec<&'static str> {
+    let p = made.part(c).unwrap_or_else(|| panic!("`{c}` in the library"));
+    let ty = p.ty.unwrap_or_else(|| panic!("`{c}` has a node type"));
+    let form = &made.types[ty].1;
+    let own = mr_core::meta::subtype(form, p.component.meta);
+    made.of_type(made.types[ty].0).filter(|q| mr_core::meta::subtype(form, q.component.meta) == own).map(|q| q.name).collect()
+}
+
+/// Only components of the slot's subtype stand in its place: a planted component of the
+/// camera's node type stating another projection is of its type but not among the alternatives
+/// of the camera of faces.graph, and one stating the camera's own projection is.
+#[test]
+fn alternatives_are_of_the_slot_s_subtype() {
+    let mut lib = mr_parts::library();
+    let cam = graph("faces.graph").nodes.iter().find(|n| n.id == "cam").expect("a camera node").component.clone();
+    let of = |meta: &'static [(&'static str, &'static str)], c: &str| -> MakeComponent {
+        let base = mr_parts::library().component(c).expect("the camera");
+        mr_core::component_maker(move || mr_core::Component { meta, ..base.clone() })
+    };
+    lib.components.push(("planted_other", of(&[("is", "technique"), ("projection", "panoramic")], &cam)));
+    lib.components.push(("planted_same", of(&[("is", "technique")], &cam)));
+    let made = lib.made();
+    let ty = made.type_name(made.part(&cam).expect("listed")).expect("typed");
+    assert!(made.of_type(ty).any(|p| p.name == "planted_other"), "the planted component is of the camera's type");
+    let alt = alternatives(&made, &cam);
+    assert!(alt.contains(&"planted_same") && alt.contains(&cam.as_str()), "{alt:?}");
+    assert!(!alt.contains(&"planted_other"), "{alt:?}");
 }
 
 /// The placements are found once and only components of the type of the node of the most
@@ -390,7 +413,7 @@ fn nodes_split_across_devices_match_reference() {
     let store = most_varied(&made, &spine);
     // Every split of every store, then each tried at once on all cores.
     let mut splits = vec![];
-    for c in made.of_type(slot_type(&made, &spine.nodes[store].component)).map(|p| p.name) {
+    for c in alternatives(&made, &spine.nodes[store].component) {
         let mut g = spine.clone();
         g.nodes[store].component = c.to_string();
         if Program::compile(&g, &lib).map(Fed::new).is_err() {
