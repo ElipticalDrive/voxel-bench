@@ -1,5 +1,5 @@
-//! Ray queries answered by the GPU's ray-query hardware (one box per non-empty cell): the
-//! whole graph against the reference graph over frames of world edits, its hits and image
+//! Ray queries answered by the GPU's ray-query hardware (one box per non-empty cell, or per
+//! block): the whole graph against the reference graph over frames of world edits, its hits and image
 //! compared element by element in their types' own measures. A smoke run: the query itself is
 //! checked against its type's reference over sampled changes and rays by the component checks
 //! (`tests/references.rs`). No tolerance: rays grazing a box's edge may differ in rounding
@@ -46,8 +46,8 @@ fn program(g: &Graph) -> Option<Fed> {
 
 /// Compares `count` frames of every stored output of the hardware graph with the reference's;
 /// prints the scores and asserts no hit is in a wrong cell.
-fn assert_matches(knobs: &[(&str, &str, f64)], screen: [u32; 2], count: usize, what: &str) {
-    let Some(mut ours) = program(&graph("cells-hardware.graph", knobs)) else {
+fn assert_matches(name: &str, knobs: &[(&str, &str, f64)], screen: [u32; 2], count: usize, what: &str) {
+    let Some(mut ours) = program(&graph(name, knobs)) else {
         return;
     };
     let mut theirs = program(&graph("spine-reference.graph", knobs)).unwrap();
@@ -80,6 +80,11 @@ fn assert_matches(knobs: &[(&str, &str, f64)], screen: [u32; 2], count: usize, w
 
 #[test]
 fn follows_edits() {
-    assert_matches(&[("world", "edits", 32.0)], [160, 100], 6, "edits");
+    assert_matches("cells-hardware.graph", &[("world", "edits", 32.0)], [160, 100], 6, "edits");
 }
 
+/// The same of blocks: the world's solid cells merged into blocks, one box per block.
+#[test]
+fn blocks_follow_edits() {
+    assert_matches("blocks-hardware.graph", &[("world", "edits", 32.0)], [160, 100], 6, "blocks, edits");
+}

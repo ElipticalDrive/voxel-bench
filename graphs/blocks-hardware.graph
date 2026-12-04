@@ -1,0 +1,23 @@
+# The world's solid cells merged into blocks, asked by the GPU's ray-query hardware over one
+# box per block. Its reference: spine-reference.graph.
+kernel gpu = gpu
+input view : View w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node boxes = box_list
+node bvh = hardware_box_query
+node prim = primary in gpu
+node shade = face_shade in gpu
+edge world -> boxes.changes
+edge boxes.blocks -> bvh.blocks
+edge bvh.query -> prim.query
+edge cam.camera -> prim.camera
+edge prim.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> prim.view
+edge view -> shade.view
+output image = shade.colour
