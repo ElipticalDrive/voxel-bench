@@ -192,6 +192,6 @@ mod tests {
         let out = clipped(&alt, [1, 1], [3, 3], &last, 0.0, 1.0);
         assert_eq!(out, last);
         // a 1x1 frame: its colour nine times.
-        assert_eq!(clipped(&[[0.5; 3]], [0, 0], [1, 1], &[1.0; 3], 0.0, 1.0)[0] > 0.499, true);
+        assert!(clipped(&[[0.5; 3]], [0, 0], [1, 1], &[1.0; 3], 0.0, 1.0)[0] > 0.499);
     }
 }
