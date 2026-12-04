@@ -1,0 +1,18 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+box_grid_query vs block_walk (scalar on cpu; case contact any; case crossing any; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (scalar on cpu; case contact any; case crossing any; query gives no mark; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (scalar on cpu; case contact any; case crossing any; query gives no mark; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (scalar on cpu; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (scalar on cpu; query contacts; case contact any; case crossing any; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (scalar on cpu; query contacts; case contact any; case crossing any; query gives no mark; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (scalar on cpu; query contacts; case contact any; case crossing any; query gives no mark; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (scalar on cpu; query contacts; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	12288/12288
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; fed by cell_boxes, random_changes)	query.hits	9791/12288	t=2497 largest 2 by 0,2493,4
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; query gives no mark; fed by cell_boxes, random_changes)	query.hits	9791/12288	t=2497 largest 2 by 0,2493,4
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; query gives no mark; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	9791/12288	t=2497 largest 2 by 0,2493,4
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	9791/12288	t=2497 largest 2 by 0,2493,4
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; fed by cell_boxes, random_changes)	query.hits	10228/12288	t=2060 largest 2 by 0,2056,4
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; query gives no mark; fed by cell_boxes, random_changes)	query.hits	10228/12288	t=2060 largest 2 by 0,2056,4
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; query gives no mark; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	10228/12288	t=2060 largest 2 by 0,2056,4
+box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)	query.hits	10228/12288	t=2060 largest 2 by 0,2056,4
