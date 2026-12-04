@@ -198,6 +198,37 @@ fn every_technique_scores_against_its_reference() {
     assert!(modes > 0, "no knob of a checked technique declares modes");
 }
 
+/// The component `MR_CHECK_ONE` names (`scripts/check.py one NAME`), for one adding it: what
+/// the whole run does for every component, for it alone. Its known answers pass (if it gives
+/// any); it is checked against its reference as [`every_technique_scores_against_its_reference`]
+/// checks it (the reference's known answers and the state it reads among it), its scores
+/// printed; none fails for more than what cannot be reached here, and none is worse than its
+/// record nor any recorded key of it gone. Ignored by the whole run, which does all of this.
+#[test]
+#[ignore = "run by `scripts/check.py one NAME`"]
+fn the_component_mr_check_one_names() {
+    let name = std::env::var("MR_CHECK_ONE").expect("MR_CHECK_ONE names a component");
+    let lib = mr_parts::library();
+    let c = lib.component(&name).unwrap_or_else(|| panic!("`{name}` is no component"));
+    if !(c.known)().is_empty() {
+        let n = trust(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
+        println!("{name}: {n} known answers passed");
+    }
+    let scores = check(&lib, &name, &Sampling::default());
+    for s in &scores {
+        println!("{s}");
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
+    let judged = mr_core::guard::Records::load(&path).unwrap().judge_of(&scores, &[&name]);
+    for j in &judged {
+        println!("guard: {j}");
+    }
+    let failed: Vec<String> = scores.iter().filter(|s| s.outcome.as_ref().is_err_and(|e| !e.unreachable)).map(ToString::to_string).collect();
+    assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
+    let worse = mr_core::guard::failures(&judged);
+    assert!(worse.is_empty(), "scores worse than recorded or gone:\n{}", worse.join("\n"));
+}
+
 /// The type of the library's first technique with inputs, its form allowing one more value in
 /// every field, carrying no meaning to the checks.
 fn allowing_unchecked() -> mr_core::NodeType {

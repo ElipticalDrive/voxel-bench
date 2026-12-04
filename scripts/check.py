@@ -3,6 +3,7 @@
 A test binary far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
 
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
+  scripts/check.py one NAME
 
 Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
@@ -13,7 +14,9 @@ clippy over the workspace, every warning a failure. `test`: the workspace's test
 carry its directory and `.rs` (dropped), one matching no test file of the workspace is an
 error before anything is built, and a run of names in which no test ran fails. `release`:
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
-`rust-toolchain.toml`). `all`: everything."""
+`rust-toolchain.toml`). `all`: everything. `one NAME`: component NAME alone, as the whole run
+checks every component (its known answers, its check against its reference, its scores
+printed and guarded against its record: references.rs `the_component_mr_check_one_names`)."""
 import collections
 import concurrent.futures
 import os
@@ -31,6 +34,8 @@ if {"-h", "--help"} & set(sys.argv[1:]):
 logs = ROOT / "target" / "logs"
 logs.mkdir(parents=True, exist_ok=True)
 what = sys.argv[1:] or ["spec", "build", "clippy", "test"]
+if what[0] == "one" and len(what) != 2:
+    sys.exit("one: name one component")
 if "all" in what:
     what = ["spec", "build", "clippy", "test", "release", "windows"]
 STEPS = {"spec", "build", "clippy", "test", "release", "windows"}
@@ -179,6 +184,18 @@ def compiled(name, s, t):
 
 
 rc = 0
+if what[0] == "one":
+    flags = ["--workspace", "--profile", "verify"]
+    s, t = cargo(["test", "-q", *flags, "--test", "references", "--", "--ignored", "--exact",
+                  "the_component_mr_check_one_names", "--nocapture"], logs / "test-one.log",
+                 {"MR_CHECK_ONE": what[1]})
+    # What the test printed (its scores and verdicts), then the totals and any failure.
+    printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
+    print(re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:])
+    rc = tests(f"one {what[1]}", s, t)
+    # As after a test run: the plain dylib left in `target/verify`.
+    cargo(["build", "-q", *flags], logs / "test-rebuild.log")
+    sys.exit(int(rc))
 for w in what:
     if w == "spec":
         r = subprocess.run([sys.executable, str(ROOT / "scripts/spec.py")], cwd=ROOT)
