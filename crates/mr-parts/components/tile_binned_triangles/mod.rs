@@ -194,8 +194,9 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         cases: mr_core::Cases {
             // Of triangles met at one distance the one whose computed t rounds lower is hit (of
-            // equal ones the first listed).
-            keeps: [("edge", "closed"), ("tie", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() }).to_vec(),
+            // equal ones the first listed). Edges are its own (closed), not stated as kept: camera
+            // rays meet edges too rarely for the check to tell closed from open.
+            keeps: [("tie", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() }).to_vec(),
             ..Default::default()
         },
         ..Component::new(

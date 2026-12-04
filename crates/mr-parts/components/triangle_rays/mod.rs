@@ -168,7 +168,9 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
             decides: vec![
-                mr_core::Case { knob: "edge", any: ray_query::any(2.0), made: &[triangles::TOUCHING, camera::BETWEEN] },
+                // No values are made for `edge`: no camera of the library is known to send its rays
+                // through triangles' edges (touching triangles and a camera between cells do not).
+                mr_core::Case { knob: "edge", any: ray_query::any(2.0), ..Default::default() },
                 mr_core::Case { knob: "tie", any: ray_query::any(2.0), ..Default::default() },
                 mr_core::Case { knob: "plane", ..Default::default() },
             ],
