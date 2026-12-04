@@ -175,12 +175,21 @@ fn ways_are_near_the_shortest() {
 #[test]
 fn routing_is_fast() {
     let (boxes, wires) = strewn(7, 40, 60);
-    let at = Instant::now();
-    let ways = route(&boxes, &wires);
-    let took = at.elapsed();
+    // The quickest of several runs: a machine busy with other work slows any one run many
+    // times over (a single run of 80 ms alone took over 500 ms beside four full checks), and
+    // the quickest is the one least disturbed.
+    let mut took = std::time::Duration::MAX;
+    for _ in 0..8 {
+        let at = Instant::now();
+        let ways = route(&boxes, &wires);
+        took = took.min(at.elapsed());
+        assert_eq!(ways.len(), 60);
+        if took.as_millis() < 500 {
+            break;
+        }
+    }
     println!("40 boxes, 60 wires: {took:?}");
-    assert_eq!(ways.len(), 60);
-    assert!(took.as_millis() < 500, "{took:?}");
+    assert!(took.as_millis() < 500, "the quickest of 8 runs: {took:?}");
 }
 
 #[test]
