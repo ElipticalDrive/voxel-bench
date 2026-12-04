@@ -1,0 +1,4 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+ambient_occlusion vs occlusion_reference (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights, random_sunlight, random_camera, brute_walk, cell_map, random_changes)	colour	12288/12288
+ambient_occlusion vs occlusion_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights, random_sunlight, random_camera, triangle_bvh, random_triangles)	colour	10997/12288	y=418 largest 1 by 0,418	x=584 largest 1 by 0,584	z=481 largest 2 by 0,479,2
