@@ -268,7 +268,8 @@ impl Ui {
         }
         let key = value.map(|(_, v)| (tile.graph, v.name.clone()));
         if let Some(asked) = editor.view.to_save.take_if(|s| Some((s.0, &s.1)) == value.map(|(_, v)| (tile.graph, &v.name))) {
-            let pictured = key.as_ref().and_then(|k| self.pictures.get(k)).and_then(|p| p.shown.as_ref());
+            // What is shown: a table shows the frame given, a picture the frame it was made of.
+            let pictured = key.as_ref().filter(|_| !tabled).and_then(|k| self.pictures.get(k)).and_then(|p| p.shown.as_ref());
             let outputs = pictured.map_or_else(|| session.given(), |d| d.outputs.clone());
             self.saving = Some(Saving { graph: asked.0, output: asked.1, outputs, path: asked.2, since: Instant::now(), drawn: false });
         }

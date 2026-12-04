@@ -346,6 +346,11 @@ fn a_tile_is_shown_as_its_menu_says() {
         app.editor.push(Command::parse(l).unwrap());
     }
     let texts = at(&mut app, egui::pos2(5.0, 790.0));
+    // Paused, the frame under way when it was told lands yet: no frame comes after it.
+    while app.editor.live() {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        at(&mut app, egui::pos2(5.0, 790.0));
+    }
     let names: Vec<&str> = texts.iter().map(|x| x.0.as_str()).collect();
     assert!(["5, 5", "cx", "cy", "cz", "nx", "ny", "nz"].iter().all(|n| names.contains(n)), "{names:?}");
     app.editor.push(Command::parse("show-as prim_hits_shade table").unwrap());
