@@ -20,10 +20,15 @@ checks every component (its known answers, its check against its reference, its 
 printed and guarded against its record: references.rs `the_component_mr_check_one_names`).
 `component NAME`: everything a new component meets, cheapest first, stopping at the first
 failure (the message leads with the component and the stage), the seconds of each stage
-said: (a) its own unit tests (`components::NAME::` of the library's tests); (b) the binding
+said: (0) clippy over the workspace, failing on a lint in the component's directory (its unit
+tests included; a lint elsewhere is said, not failed); (a) its own unit tests
+(`components::NAME::` of the library's tests); (b) the binding
 and metadata rules asked of its directory alone (tests/component.rs: the naming rule, the
 library's refusals, undeclared state reads); (c) its WGSL linted (directive lines, builtin
-names at module scope, WGSL's grammar); (d) `one NAME`; (e) its score records written by
+names at module scope, WGSL's grammar); (d) `one NAME`; (f) it stands in the place of every
+node of its type in the shipped graphs, at every placement its code offers (swaps.rs for the
+one name); (g) the sampled graphs drawing it among the first seeds (sampled.rs for the one
+name, at most a few graphs); (e) its score records written by
 `multirenderer scores record NAME` from the binary just built (`--no-record`: not), each new
 key below 100 % of a component whose doc does not say `lossy` printed loudly, last."""
 import collections
@@ -267,6 +272,13 @@ def recorded(path):
     return out
 
 
+def panicked(t):
+    """The panic of a test run with `--nocapture` (no `----` block holds it): its first lines."""
+    if m := re.search(r"^thread '.*?' \(\d+\) panicked at .*?(?=^note: run with|^\S+ --- FAILED|\Z)", t, re.M | re.S):
+        lines = [l for l in m[0].splitlines() if l.strip()]
+        print("  " + "\n  ".join(l[:400] for l in lines[:12]) + ("\n  ..." if len(lines) > 12 else ""))
+
+
 def component(name, record):
     """`component NAME` (see the doc); the exit status."""
     flags = ["--workspace", "--profile", "verify"]
@@ -283,6 +295,21 @@ def component(name, record):
             print(f"component {name}: FAILED at {label} (stages: {', '.join(stages)})")
             sys.exit(1)
 
+    # (0) Clippy, with the whole run's arguments (one cache for both): a lint in its directory
+    # fails; one elsewhere is said (a crate failing before mr-parts would hide its lints).
+    s, t = cargo(["clippy", "--workspace", "--all-targets", "--message-format=short", "--", "-D", "warnings"],
+                 logs / "clippy-component.log")
+    own = f"crates/mr-parts/components/{name}/"
+    lints = sorted(set(re.findall(r"^\S+:\d+:\d+: (?:warning|error).*$", t, re.M)))
+    mine = [l for l in lints if l.startswith(own)]
+    for l in mine[:40]:
+        print(l)
+    if s != 0 and not mine:
+        print(f"(0) {name}: clippy fails outside its directory ({len(lints)} lines, {logs / 'clippy-component.log'}):"
+              " not its finding, but a crate failing before mr-parts hides its lints")
+        for l in lints[:5]:
+            print(" " + l)
+    stage("(0) clippy", bool(mine))
     s, t = cargo(["test", "-q", *flags, "--no-run"], logs / "test-build.log")
     stage("build", compiled("build", s, t))
     # (a) Its own unit tests, by their module path in the library's tests.
@@ -301,6 +328,20 @@ def component(name, record):
                   "its_wgsl_is_well_formed"], logs / "test-component-wgsl.log", env)
     stage("(c) wgsl", tests(f"(c) {name}: its WGSL", s, t))
     stage("(d) one", one(name, rebuild=False, quiet=True))
+    s, t = cargo(["test", "-q", *flags, "--test", "swaps", "--", "--ignored", "--exact", "--nocapture",
+                  "one_component_stands_in_its_place"], logs / "test-component-swaps.log", env)
+    if m := re.search(r"^one component: .*$", t, re.M):
+        print(f"(f) {name}: {m[0].removeprefix('one component: ')}")
+    if s:
+        panicked(t)
+    stage("(f) shipped graphs", tests(f"(f) {name}: in the shipped graphs of its type", s, t))
+    s, t = cargo(["test", "-q", *flags, "--test", "sampled", "--", "--ignored", "--exact", "--nocapture",
+                  "sampled_graphs_drawing_one_component"], logs / "test-component-sampled.log", env)
+    if m := re.search(r"^one component: .*$", t, re.M):
+        print(f"(g) {name}: {m[0].removeprefix('one component: ')}")
+    if s:
+        panicked(t)
+    stage("(g) sampled graphs", tests(f"(g) {name}: in sampled graphs", s, t))
     # The plain library and binary built again: the tests' build (with the `planted` feature)
     # replaced the library, with which the binary does not start.
     s, t = cargo(["build", "-q", *flags], logs / "test-rebuild.log")

@@ -590,6 +590,41 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     assert!(!full || fusing >= FUSING, "{fusing} of {} graphs run fused an edge, seeds to {FURTHEST}", t.ran);
 }
 
+/// Sampled graphs drawing one component a check of it alone runs: at most so many.
+const DRAWING: usize = 4;
+
+/// The sampled graphs drawing the component `MR_CHECK_COMPONENT` names, the first [`DRAWING`]
+/// among seeds up to [`FURTHEST`], run as the whole run's test runs its seeds
+/// (`scripts/check.py component NAME`).
+#[test]
+#[ignore = "run by `scripts/check.py component NAME`"]
+fn sampled_graphs_drawing_one_component() {
+    let name = std::env::var("MR_CHECK_COMPONENT").expect("MR_CHECK_COMPONENT names a component");
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let mut t = Tally::default();
+    let mut seeds = vec![];
+    for seed in 0..FURTHEST {
+        let g = sample(&lib, seed);
+        if g.nodes.iter().any(|n| n.component == name) {
+            let sizes = sized(&g, seed);
+            one_graph(&mut t, seed, g, sizes);
+            seeds.push(seed);
+            if seeds.len() == DRAWING {
+                break;
+            }
+        }
+    }
+    println!(
+        "one component: drawn by seeds {seeds:?} (the first {DRAWING} below {FURTHEST}), valid {}, ran {}, \
+         {} findings",
+        t.valid,
+        t.ran,
+        t.findings.len()
+    );
+    assert!(t.findings.is_empty(), "{name}: {} findings:\n{}", t.findings.len(), t.findings.join("\n"));
+}
+
 /// Each graph [`REPLAY`] holds runs, at its sizes and fed values of its seed, with no finding.
 #[test]
 fn every_held_graph_gives_no_finding() {

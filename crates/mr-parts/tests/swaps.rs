@@ -171,17 +171,18 @@ fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> Tally 
     let mut t = Tally::default();
     for (file, g) in graphs {
         for at in 0..g.nodes.len() {
-            node_swaps(lib, &made, records, (file, g, at), &mut t);
+            node_swaps(lib, &made, records, (file, g, at), None, &mut t);
         }
     }
     t
 }
 
-/// The swaps of node `at` of `g` (graph file `file`) into `t`.
-fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): (&str, &Graph, usize), t: &mut Tally) {
+/// The swaps of node `at` of `g` (graph file `file`) into `t`: by every component of its type,
+/// or by `only`.
+fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): (&str, &Graph, usize), only: Option<&str>, t: &mut Tally) {
     let Some(was) = made.part(&g.nodes[at].component) else { return };
     let Some(ty) = made.type_name(was) else { return };
-    for q in made.of_type(ty) {
+    for q in made.of_type(ty).filter(|q| only.is_none_or(|o| o == q.name)) {
         let mut seen = vec![];
         one(lib, made, records, (file, g, at, &was.component), q, t, &mut seen);
         for place in mr_core::check::placements(lib, &q.component) {
@@ -196,7 +197,7 @@ fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): (&st
 fn swaps_of_node(lib: &Library, records: &Records, (file, g, at): (&str, &Graph, usize)) -> Tally {
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
-    node_swaps(lib, &lib.made(), records, (file, g, at), &mut t);
+    node_swaps(lib, &lib.made(), records, (file, g, at), None, &mut t);
     t
 }
 
@@ -272,6 +273,33 @@ fn every_component_of_a_nodes_type_stands_in_its_place() {
     println!("{} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
     assert!(t.failed.is_empty(), "{:#?}", t.failed);
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
+}
+
+/// The swaps of the one component `MR_CHECK_COMPONENT` names, in each shipped graph with a node
+/// of its type (`scripts/check.py component NAME`; the whole run's test above swaps every one).
+#[test]
+#[ignore = "run by `scripts/check.py component NAME`"]
+fn one_component_stands_in_its_place() {
+    let name = std::env::var("MR_CHECK_COMPONENT").expect("MR_CHECK_COMPONENT names a component");
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let records = records();
+    let _keep = mr_core::Keep::new();
+    let mut t = Tally::default();
+    let mut nodes = 0;
+    for (file, g) in &shipped() {
+        for at in 0..g.nodes.len() {
+            let before = (t.compared, t.ran, t.lacking, t.failed.len());
+            node_swaps(&lib, &made, &records, (file, g, at), Some(&name), &mut t);
+            nodes += usize::from(before != (t.compared, t.ran, t.lacking, t.failed.len()));
+        }
+    }
+    let (compared, exact, ran, lacking, failed) = (t.compared, t.exact, t.ran, t.lacking, t.failed.len());
+    println!(
+        "one component: {nodes} nodes of its type in the shipped graphs; {compared} compared ({exact} exact by \
+         their records), {ran} only run, {lacking} lacking code for their place, {failed} failed"
+    );
+    assert!(t.failed.is_empty(), "{name}: {:#?}", t.failed);
 }
 
 /// A node whose stored outputs are each word inverted after every call; everything else passed

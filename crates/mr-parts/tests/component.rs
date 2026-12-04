@@ -75,6 +75,64 @@ fn its_wgsl_is_well_formed() {
     assert!(found.is_empty(), "{name}:\n{}", found.join("\n"));
 }
 
+/// Per port of the node type of the component named, whose type states parts: the parts each
+/// component of the type gives on that port (an output's `gives`, and `carries` an input's
+/// parts) or reads (an input's `reads`), components giving the same set together. Printed for
+/// `scripts/new_component.py`, which shows them to the one writing a technique of the type.
+#[test]
+#[ignore = "run by `scripts/new_component.py NAME --like PATTERN`"]
+fn the_parts_of_its_type() {
+    let (kind, name) = asked();
+    if kind != "components" {
+        return;
+    }
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let part = made.part(&name).unwrap_or_else(|| panic!("`{name}` is in no library"));
+    let Some(ty) = made.type_name(part) else {
+        return println!("parts: `{name}` is of no node type");
+    };
+    // (input?, port name, the parts its type states, the set each component gives or reads).
+    type Ports<'a> = Vec<(bool, &'a str, Vec<&'a str>, Vec<(String, &'a str)>)>;
+    let mut ports: Ports = vec![];
+    for q in made.of_type(ty) {
+        let sides = [(true, &q.component.inputs), (false, &q.component.outputs)];
+        for (input, p) in sides.into_iter().flat_map(|(i, ps)| ps.iter().map(move |p| (i, p))) {
+            let Some(parts) = &p.parts else { continue };
+            let set: Vec<String> = if input {
+                p.reads.iter().map(|(r, f)| f.map_or(r.to_string(), |f| format!("{r} (with {})", f.name))).collect()
+            } else {
+                let carried = p.carries.iter().map(|c| format!("those `{c}` holds"));
+                p.gives.iter().map(|g| g.to_string()).chain(carried).collect()
+            };
+            let set = if set.is_empty() { "none".to_string() } else { set.join(", ") };
+            match ports.iter_mut().find(|(i, n, ..)| *i == input && *n == p.name) {
+                Some((.., by)) => by.push((set, q.name)),
+                None => {
+                    let stated = parts.parts.iter().map(|t| t.name).collect();
+                    ports.push((input, p.name, stated, vec![(set, q.name)]));
+                }
+            }
+        }
+    }
+    if ports.is_empty() {
+        println!("parts: no port of node type `{ty}` states parts");
+    }
+    for (input, port, stated, by) in ports {
+        let mut sets: Vec<(String, Vec<&str>)> = vec![];
+        for (set, who) in by {
+            match sets.iter_mut().find(|(s, _)| *s == set) {
+                Some((_, w)) => w.push(who),
+                None => sets.push((set, vec![who])),
+            }
+        }
+        let verb = if input { "reads" } else { "gives" };
+        let said: Vec<String> = sets.iter().map(|(s, w)| format!("{verb} {s}: {}", w.join(" "))).collect();
+        let side = if input { "input" } else { "output" };
+        println!("parts: {ty} {side} `{port}` (parts {}): {}", stated.join(", "), said.join("; "));
+    }
+}
+
 /// The library's API of code given as text (WGSL), by its facts (this file names no API).
 fn text_api(lib: &mr_core::Library) -> &'static str {
     lib.apis.iter().find(|(_, a)| !a.facts.native).expect("an API of text code").0
