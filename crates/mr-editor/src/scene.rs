@@ -6,7 +6,7 @@ use crate::{
     boundary::{self, Outside},
     describe::{self, Described, Place, PortAbout},
     doc::{EdgeId, Item, Layout, Timing},
-    layout::{self, Boxed, Laid, Side, Way, Wire},
+    layout::{self, Boxed, Laid, Side, Wire},
 };
 
 /// The size `text` takes at a font size, wrapped at a width.
@@ -179,7 +179,8 @@ pub struct Line {
     pub reasons: Vec<String>,
     pub start: [f32; 2],
     pub end: [f32; 2],
-    pub way: Way,
+    /// Its way from `start` to `end`, as `layout::route` leads it.
+    pub way: Vec<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -353,8 +354,7 @@ impl Scene {
             let how = shown.status.map_or(vec![], |s| s.edges_of(&name).cloned().collect());
             let ty = shown.library.edge_type(g, e);
             wires.push(Wire { from, to, ahead: timing == Timing::InFrame });
-            let none = Way::Across(vec![]);
-            self.lines.push(Line { item, ty, timing, ends: (from.0, to.0), marks, how, reasons, start: [0.0; 2], end: [0.0; 2], way: none });
+            self.lines.push(Line { item, ty, timing, ends: (from.0, to.0), marks, how, reasons, start: [0.0; 2], end: [0.0; 2], way: vec![] });
         }
         for (name, end) in &g.outputs {
             let item = Item::Output(name.clone());
@@ -362,23 +362,22 @@ impl Scene {
             let Some(to) = self.nodes.iter().position(|n| n.item == item) else { continue };
             let ty = shown.library.carried(g, end, true);
             wires.push(Wire { from, to: (to, self.nodes[to].inputs[0].y), ahead: true });
-            let none = Way::Across(vec![]);
-            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: vec![], reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: none });
+            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: vec![], reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: vec![] });
         }
         let boxes: Vec<Boxed> = self.nodes.iter().map(|n| Boxed { side: n.side(), size: n.size }).collect();
-        let Laid { at, ways, .. } = layout::lay(&boxes, &wires);
+        let Laid { at, .. } = layout::lay(&boxes, &wires);
         for (n, at) in self.nodes.iter_mut().zip(at) {
             n.at = at;
         }
-        for ((line, way), w) in self.lines.iter_mut().zip(ways).zip(wires) {
+        for (line, w) in self.lines.iter_mut().zip(wires) {
             let (a, b) = (&self.nodes[w.from.0], &self.nodes[w.to.0]);
             line.start = [a.at[0] + a.size[0], a.at[1] + w.from.1];
             line.end = [b.at[0], b.at[1] + w.to.1];
-            line.way = way;
         }
     }
 
-    /// Puts the boxes moved by hand where they were put, their wires with them.
+    /// Puts the boxes moved by hand where they were put, their wires' ends with them, and
+    /// routes every wire past the boxes where they are: laid out or moved, one way.
     fn arrange(&mut self, layout: &Layout) {
         let shift: Vec<Option<[f32; 2]>> = self
             .nodes
@@ -394,11 +393,12 @@ impl Scene {
                 continue;
             }
             let by = |p: [f32; 2], s: Option<[f32; 2]>| s.map_or(p, |s| [p[0] + s[0], p[1] + s[1]]);
-            let was = [l.start, l.end];
             (l.start, l.end) = (by(l.start, shift[a]), by(l.end, shift[b]));
-            let bottom = |n: &Node| n.at[1] + n.size[1];
-            let bottom = bottom(&self.nodes[a]).max(bottom(&self.nodes[b]));
-            l.way = layout::moved(&l.way, was, l.start, l.end, bottom);
+        }
+        let boxes: Vec<layout::Rect> = self.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
+        let wires: Vec<[[f32; 2]; 2]> = self.lines.iter().map(|l| [l.start, l.end]).collect();
+        for (l, way) in self.lines.iter_mut().zip(layout::route(&boxes, &wires)) {
+            l.way = way;
         }
     }
 
@@ -407,10 +407,8 @@ impl Scene {
         let mut all = self.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]);
         let first = all.next()?;
         let mut out = all.fold(first, |a, b| [[a[0][0].min(b[0][0]), a[0][1].min(b[0][1])], [a[1][0].max(b[1][0]), a[1][1].max(b[1][1])]]);
-        for l in &self.lines {
-            if let Way::Around { lane, .. } = l.way {
-                out[1][1] = out[1][1].max(lane);
-            }
+        for p in self.lines.iter().flat_map(|l| &l.way) {
+            out = [[out[0][0].min(p[0]), out[0][1].min(p[1])], [out[1][0].max(p[0]), out[1][1].max(p[1])]];
         }
         Some(out)
     }

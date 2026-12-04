@@ -12,7 +12,7 @@ use crate::{
     doc::{EdgeId, Edit, Item, Timing},
     editor::Editor,
     gesture::{self, Drag, Held, Loose, Target},
-    layout::Way,
+    layout,
     scene::{BODY, BUILDING, CHIP, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
     session::State,
 };
@@ -126,42 +126,9 @@ impl Done {
     }
 }
 
-/// A wire's points on the screen.
+/// A wire's points on the screen, its corners rounded.
 fn path(line: &Line, frame: &Frame) -> Vec<Pos2> {
-    let mut out = vec![frame.screen(line.start)];
-    let curve = |out: &mut Vec<Pos2>, to: Pos2| {
-        let from = out[out.len() - 1];
-        if (to.y - from.y).abs() < 0.5 || to.x - from.x < 0.5 {
-            return out.push(to);
-        }
-        let reach = Vec2::new(((to.x - from.x) * 0.5).max(1.0), 0.0);
-        let bezier = CubicBezierShape::from_points_stroke([from, from + reach, to - reach, to], false, Color32::TRANSPARENT, Stroke::NONE);
-        out.extend(bezier.flatten(Some(0.25)).into_iter().skip(1));
-    };
-    match &line.way {
-        Way::Across(points) => points.iter().skip(1).for_each(|p| curve(&mut out, frame.screen(*p))),
-        Way::Around { right, lane, left } => {
-            let corners = [[*right, line.start[1]], [*right, *lane], [*left, *lane], [*left, line.end[1]], line.end];
-            let corners: Vec<Pos2> = corners.iter().map(|p| frame.screen(*p)).collect();
-            for (k, c) in corners.iter().enumerate() {
-                let from = out[out.len() - 1];
-                let Some(next) = corners.get(k + 1) else {
-                    out.push(*c);
-                    break;
-                };
-                // The corner rounded.
-                let r = (8.0 * frame.zoom).min(from.distance(*c) / 2.0).min(c.distance(*next) / 2.0);
-                let (a, b) = (*c - (*c - from).normalized() * r, *c + (*next - *c).normalized() * r);
-                out.push(a);
-                out.extend((1..=6).map(|i| {
-                    let t = i as f32 / 6.0;
-                    let (p, q) = (a.lerp(*c, t), c.lerp(b, t));
-                    p.lerp(q, t)
-                }));
-            }
-        }
-    }
-    out
+    layout::rounded(&line.way, layout::RADIUS).into_iter().map(|p| frame.screen(p)).collect()
 }
 
 /// The point `t` (0 to 1) of the way along `path`.

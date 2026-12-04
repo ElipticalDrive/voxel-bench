@@ -22,7 +22,7 @@ use mr_editor::{
     doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
     docks::{Docks, Group, Place, Side},
     editor::Asking,
-    layout::Way,
+    layout,
     prefs::{self, Kept, Scales, Was},
     said::Said,
     scene::{self, Form, Node, Scene, Shown},
@@ -448,16 +448,8 @@ fn every_shipped_graph_is_laid_out() {
                 continue;
             }
             assert!(l.start[0] < l.end[0], "{name}: {:?}", l.item);
-            // It goes rightwards throughout, level where it crosses a column's boxes.
-            let Way::Across(points) = &l.way else { panic!("{name}: {:?}", l.item) };
-            assert!(points.windows(2).all(|w| w[0][0] <= w[1][0]), "{name}: {points:?}");
-            for w in points.windows(2).filter(|w| w[0][1] == w[1][1]) {
-                for n in s.nodes.iter().enumerate().filter(|(i, _)| *i != l.ends.0 && *i != l.ends.1).map(|(_, n)| n) {
-                    let through = w[0][0] < n.at[0] + n.size[0] && n.at[0] < w[1][0] && n.at[1] < w[0][1] && w[0][1] < n.at[1] + n.size[1];
-                    assert!(!through, "{name}: {:?} goes through {}", l.item, n.title);
-                }
-            }
         }
+        through_no_box(&s, &name.to_string());
         // Moved by hand, a node is where it was put, the others where they were.
         let first = s.nodes[0].item.clone();
         let mut moved = Layout::default();
@@ -468,37 +460,76 @@ fn every_shipped_graph_is_laid_out() {
     }
 }
 
+/// Every wire of `s` from its start to its end, through no box but its ends and those moved
+/// over one of its ports.
+fn through_no_box(s: &Scene, name: &str) {
+    for l in &s.lines {
+        assert_eq!((l.way[0], l.way[l.way.len() - 1]), (l.start, l.end), "{name}: {:?}", l.item);
+        let inside = |r: &layout::Rect, p: [f32; 2]| (0..2).all(|i| r[0][i] < p[i] && p[i] < r[1][i]);
+        for n in s.nodes.iter().enumerate().filter(|(i, _)| *i != l.ends.0 && *i != l.ends.1).map(|(_, n)| n) {
+            let r = [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]];
+            if inside(&r, l.start) || inside(&r, l.end) {
+                continue;
+            }
+            let through = l.way.windows(2).any(|w| layout::through(&r, w[0], w[1]));
+            assert!(!through, "{name}: {:?} goes through {}: {:?}\n{:?}", l.item, n.title, l.way, s.nodes.iter().map(|n| (&n.title, n.at, n.size)).collect::<Vec<_>>());
+        }
+    }
+}
+
 #[test]
-fn wires_of_a_moved_node_keep_their_steps() {
+fn wires_of_a_moved_node_are_routed_as_laid_out_ones() {
     let library = Described::new(&mr_parts::library());
     let none = Layout::default();
-    let mut long = 0;
+    let ways = |s: &Scene| {
+        let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
+        layout::route(&boxes, &s.lines.iter().map(|l| [l.start, l.end]).collect::<Vec<_>>())
+    };
     for path in shipped() {
         let g = Document::open(&path).unwrap().0.graph().clone();
         let s = scene(&g, &none, &library, &[]);
-        let name = path.display();
-        for (n, by) in (0..s.nodes.len()).flat_map(|n| [(n, [0.0, 37.0]), (n, [160.0, -23.0])]) {
+        let name = path.display().to_string();
+        assert!(s.lines.iter().map(|l| &l.way).eq(ways(&s).iter()), "{name}");
+        // Moved anywhere, onto other columns too: routed past the boxes where they are now,
+        // as if laid out there (while dragging and after alike).
+        let moves = (0..s.nodes.len()).flat_map(|n| [(n, [0.0, 37.0]), (n, [160.0, -23.0]), (n, [-110.0, 90.0])]);
+        for (n, by) in moves {
             let node = &s.nodes[n];
             let mut moved = Layout::default();
             moved.place(node.item.clone(), [node.at[0] + by[0], node.at[1] + by[1]]);
             let m = scene(&g, &moved, &library, &[]);
-            for (l, was) in m.lines.iter().zip(&s.lines) {
-                if l.ends.0 != n && l.ends.1 != n {
-                    assert_eq!(l.way, was.way, "{name}: {:?}", l.item);
-                    continue;
-                }
-                let Way::Across(points) = &l.way else { continue };
-                assert_eq!((points[0], points[points.len() - 1]), (l.start, l.end), "{name}");
-                assert!(points.windows(2).all(|w| w[0][0] <= w[1][0]), "{name}: {points:?}");
-                // A turn is no wider than between two columns, as the laid-out wires' are.
-                for w in points.windows(2).filter(|w| w[0][1] != w[1][1]) {
-                    assert!(w[1][0] - w[0][0] <= 75.0 + 1e-3, "{name}: {:?} {points:?}", l.item);
-                }
-                long += points.windows(2).filter(|w| w[0][1] == w[1][1] && w[1][0] - w[0][0] > 75.0).count();
-            }
+            assert!(m.lines.iter().map(|l| &l.way).eq(ways(&m).iter()), "{name}");
+            through_no_box(&m, &name);
         }
     }
-    assert!(long > 0);
+}
+
+#[test]
+fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
+    // The crossings of the wires as laid out before they were routed (levels between columns,
+    // back around below), per shipped graph.
+    let before = |name: &str| if ["discover-gpu", "discover", "reference-post", "spine-post"].contains(&name) { 3 } else { 1 };
+    let library = Described::new(&mr_parts::library());
+    let (mut total, mut was, mut slowest) = (0, 0, Duration::ZERO);
+    for path in shipped() {
+        let g = Document::open(&path).unwrap().0.graph().clone();
+        let s = scene(&g, &Layout::default(), &library, &[]);
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
+        let n = layout::crossings(&ways);
+        assert!(n <= before(&name), "{name}: {n}\n{:?}\n{ways:?}", s.nodes.iter().map(|n| (&n.title, n.at, n.size)).collect::<Vec<_>>());
+        (total, was) = (total + n, was + before(&name));
+        let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
+        let wires: Vec<[[f32; 2]; 2]> = s.lines.iter().map(|l| [l.start, l.end]).collect();
+        let at = Instant::now();
+        for _ in 0..20 {
+            assert_eq!(layout::route(&boxes, &wires), ways);
+        }
+        slowest = slowest.max(at.elapsed() / 20);
+    }
+    println!("crossings {total}, before {was}; slowest route {slowest:?}");
+    // Every frame while dragging: well inside one.
+    assert!(slowest < Duration::from_millis(4), "{slowest:?}");
 }
 
 #[test]

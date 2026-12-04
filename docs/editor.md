@@ -99,9 +99,14 @@ and in the View's tiles. It is one of:
 
 The graph is drawn from the input nodes on the left to the output nodes on the right: columns
 by the longest path from the inputs (edges marked late, async or iterated do not count), rows
-ordered to keep wires short and uncrossed. Wires run level past the columns they cross and
-turn between them. A node that was moved keeps its place, its wires keeping the levels they ran
-along between their ends and turning as soon as they leave one, while it is dragged and after;
+ordered to keep wires short and uncrossed. Wires are routed past the nodes wherever they are,
+laid out or moved, while a node is dragged and after alike: from an output port rightwards, into
+an input port from the left, through no node, keeping a margin from each; the cheapest way by
+length, corners and crossings, in level and upright sections, a step between two level ones
+made a 45° diagonal where that is shorter and free; wires along one channel run side by side,
+a fixed gap apart (less where the channel is narrower), in the order that crosses least, and a
+lone step sits midway between where it comes from and goes to; every corner is an arc of one
+radius, smaller only where a section is too short. A node that was moved keeps its place;
 `tidy` (under
 the canvas's top edge, and the script's `tidy`) puts every node back where the layout puts it.
 Under the top edge are also the graph's state and `fit`.
