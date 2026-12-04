@@ -91,6 +91,146 @@ fn holding<I: Set, O: Set>(hit: Hit<I>, face: Option<Face>) -> Hit<O> {
     hit.to::<O>().orientation(|| n)
 }
 
+/// The same in WGSL, `sight` once, `discover` one call per tile; children land in any order.
+const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.seen: array<u32, 4>;
+fn $self.sight() {
+    let view = $any.view(0u);
+    let lo = $volume.bounds_min();
+    let hi = $volume.bounds_max();
+    var seen = vec4<u32>(0u);
+    if (all(hi > lo)) { seen = $camera.bounds(vec3<f32>(lo), vec3<f32>(hi), vec2<u32>(view.w, view.h)); }
+    $self.seen[0] = seen.x;
+    $self.seen[1] = seen.y;
+    $self.seen[2] = seen.z;
+    $self.seen[3] = seen.w;
+}
+// The face of a hit at t in `cell` along `ray`: its normal and 1, or 0 for none.
+fn $self.face_of(ray: Ray, t: f32, cell: vec3<i32>) -> vec4<i32> {
+    var d = vec3<f32>(1e30);
+    for (var a = 0u; a < 3u; a++) {
+        if (ray.dir[a] != 0.0) {
+            let plane = f32(cell[a]) + select(0.0, 1.0, ray.dir[a] < 0.0);
+            d[a] = abs(ray.origin[a] + ray.dir[a] * t - plane);
+        }
+    }
+    var tried = vec3<bool>(false);
+    for (var k = 0u; k < 3u; k++) {
+        var best = 3u;
+        for (var a = 0u; a < 3u; a++) {
+            if (!tried[a] && ray.dir[a] != 0.0 && (best == 3u || d[a] < d[best])) { best = a; }
+        }
+        if (best == 3u) { break; }
+        tried[best] = true;
+        var n = vec3<i32>(0);
+        n[best] = select(-1, 1, ray.dir[best] < 0.0);
+        if ($volume.material(cell + n) == 0u) { return vec4<i32>(n, 1); }
+    }
+    return vec4<i32>(0);
+}
+// Where `ray` meets the face of `cell` with normal `n` from its front, within tmax: t, else -1.
+fn $self.meet(ray: Ray, cell: vec3<i32>, n: vec3<i32>) -> f32 {
+    var a = 0u;
+    if (n.y != 0) { a = 1u; } else if (n.z != 0) { a = 2u; }
+    let s = f32(n[a]);
+    let da = ray.dir[a];
+    if (da * s >= 0.0) { return -1.0; }
+    let plane = f32(cell[a] + select(0, 1, s > 0.0));
+    let t = (plane - ray.origin[a]) / da;
+    if (!(t >= 0.0 && t <= f32($knob.tmax))) { return -1.0; }
+    let w = plane - ray.origin[a];
+    let sg = sign(da);
+    for (var k = 1u; k < 3u; k++) {
+        let b = (a + k) % 3u;
+        let lo = f32(cell[b]) - ray.origin[b];
+        let hi = f32(cell[b]) + 1.0 - ray.origin[b];
+        let q = sg * (w * ray.dir[b]);
+        if (!(q >= sg * (lo * da) && q <= sg * (hi * da))) { return -1.0; }
+    }
+    return t;
+}
+fn $self.put(px: vec2<u32>, screen: vec2<u32>, t: f32, cell: vec3<i32>, material: u32, n: vec3<i32>) {
+    var h: $type.hits;
+    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = material;
+$holds hits.orientation
+    h.nx = f32(n.x); h.ny = f32(n.y); h.nz = f32(n.z);
+$end
+    $scatter.hits(px.y * screen.x + px.x, 0.0, h);
+}
+// A pixel cast: its hit, its face's normal and 1 in w (0 for none).
+fn $self.cast(px: vec2<u32>, screen: vec2<u32>, hit: ptr<function, $type.query>) -> vec4<i32> {
+    let ray = $camera.ray(px, screen);
+    *hit = $query.cast(ray, f32($knob.tmax));
+    if ((*hit).material == 0u) { return vec4<i32>(0); }
+    return $self.face_of(ray, (*hit).t, vec3<i32>((*hit).cx, (*hit).cy, (*hit).cz));
+}
+fn $self.quarter(q: Tile) {
+    if (q.x0 < q.x1 && q.y0 < q.y1) { $emit.children(q); }
+}
+fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
+    let seen = vec4<u32>($self.seen[0], $self.seen[1], $self.seen[2], $self.seen[3]);
+    let c = Tile(max(t.x0, seen.x), max(t.y0, seen.y), min(t.x1, seen.z), min(t.y1, seen.w));
+    if (c.x0 >= c.x1 || c.y0 >= c.y1) { return; }
+    var at = array<vec2<u32>, 4>(vec2<u32>(c.x0, c.y0), vec2<u32>(c.x1 - 1u, c.y0), vec2<u32>(c.x0, c.y1 - 1u), vec2<u32>(c.x1 - 1u, c.y1 - 1u));
+    var hits: array<$type.query, 4>;
+    var faces: array<vec4<i32>, 4>;
+    var cells: array<vec3<i32>, 4>;
+    let w = c.x1 - c.x0;
+    let h = c.y1 - c.y0;
+    var one = true;
+    var miss = true;
+    // Corners that are the same pixel (a tile one pixel wide or high) cast once: `same[k]`.
+    let same = array<u32, 4>(0u, select(1u, 0u, w == 1u), select(2u, 0u, h == 1u), select(select(3u, 1u, h == 1u), 2u, w == 1u));
+    for (var k = 0u; k < 4u; k++) {
+        var hit: $type.query;
+        if (same[k] == k) {
+            faces[k] = $self.cast(at[k], screen, &hit);
+        } else {
+            faces[k] = faces[same[k]];
+            hit = hits[same[k]];
+        }
+        hits[k] = hit;
+        cells[k] = vec3<i32>(hit.cx, hit.cy, hit.cz);
+        if (hit.material != 0u) { miss = false; }
+        if (faces[k].w == 0 || any(faces[k] != faces[0]) || any(cells[k] != cells[0]) || hit.material != hits[0].material) { one = false; }
+    }
+    if (w <= 2u && h <= 2u) {
+        for (var k = 0u; k < 4u; k++) {
+            if (same[k] != k) { continue; }
+            $self.put(at[k], screen, hits[k].t, cells[k], hits[k].material, faces[k].xyz);
+        }
+        return;
+    }
+    if (one) {
+        for (var y = c.y0; y < c.y1; y++) {
+            for (var x = c.x0; x < c.x1; x++) {
+                let ray = $camera.ray(vec2<u32>(x, y), screen);
+                let d = $self.meet(ray, cells[0], faces[0].xyz);
+                if (d >= 0.0) {
+                    $self.put(vec2<u32>(x, y), screen, d, cells[0], hits[0].material, faces[0].xyz);
+                } else {
+                    var hit: $type.query;
+                    let f = $self.cast(vec2<u32>(x, y), screen, &hit);
+                    $self.put(vec2<u32>(x, y), screen, hit.t, vec3<i32>(hit.cx, hit.cy, hit.cz), hit.material, f.xyz);
+                }
+            }
+        }
+    } else if (miss && max(w, h) <= u32($knob.sky)) {
+        for (var y = c.y0; y < c.y1; y++) {
+            for (var x = c.x0; x < c.x1; x++) {
+                $self.put(vec2<u32>(x, y), screen, 0.0, vec3<i32>(0), 0u, vec3<i32>(0));
+            }
+        }
+    } else {
+        let m = vec2<u32>((c.x0 + c.x1 + 1u) / 2u, (c.y0 + c.y1 + 1u) / 2u);
+        $self.quarter(Tile(c.x0, c.y0, m.x, m.y));
+        $self.quarter(Tile(c.x0, m.y, m.x, c.y1));
+        $self.quarter(Tile(m.x, c.y0, c.x1, m.y));
+        $self.quarter(Tile(m.x, m.y, c.x1, c.y1));
+    }
+}
+";
+
 /// What the camera sees of the volume's bounds on the output `view` gives the size of (nothing
 /// for an empty volume), set as its state from those alone; for scalar code built together
 /// and its node's own `call` alike.
@@ -250,7 +390,7 @@ pub fn component() -> Component {
             ],
             writes: vec![Write::State],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("sight", Domain::Once)
         }, FnDecl {
             reads: vec![
@@ -265,10 +405,10 @@ pub fn component() -> Component {
                 Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: camera_data::pixels }) },
             ],
             pure: true,
-            apis: vec!["scalar"],
+            apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("discover", Domain::Items { input: 3 })
         }],
-        code: vec![("scalar", ray_query::holdings_code!("discover, sight", "hits"))],
+        code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("discover, sight", "hits"))],
         meta: &[("is", "technique")],
         ..Component::new(
             "Lossy: tiles accepted where their corner rays meet one face (each pixel then meets that face's square) or all miss (small tiles), else split; small tiles cast.",
