@@ -150,8 +150,13 @@ def tests(name, s, t):
     print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
     if none:
         print(" no test ran")
-    for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n)", t, re.M | re.S):
-        print(" FAIL", m[1]); print("  " + "\n  ".join(m[2].splitlines()[:8]))
+    # A failure's captured output up to the next failure or the list of failures: its first
+    # lines and, where it is longer, the panic's (a blank line inside it ends nothing).
+    for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n---- |\n\nfailures:|\Z)", t, re.M | re.S):
+        lines = [l for l in m[2].splitlines() if l.strip()]
+        at = next((k for k, l in enumerate(lines) if "panicked at" in l), len(lines))
+        shown = lines[:8] if at < 8 else lines[:3] + ["..."] + lines[at:at + 6]
+        print(" FAIL", m[1]); print("  " + "\n  ".join(l[:600] for l in shown))
     for m in re.finditer(r"^devices opened anew: (.*)$", t, re.M):
         print(" OPENS", m[1])
     for m in re.finditer(r"^slow: (.*)$", t, re.M):
