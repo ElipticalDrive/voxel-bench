@@ -85,7 +85,7 @@ fn unique(all: &[&'static str], taken: &[String]) -> Vec<String> {
 }
 
 /// Every stored type the library's components carry, each once, by name ([`type_name`]), as
-/// the port of an input node of that type.
+/// the port of an input node of that type: the same whichever component carries it first.
 pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
     let mut seen: Vec<TypeId> = vec![];
     let mut out: Vec<(String, Port)> = vec![];
@@ -93,7 +93,21 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
         for p in c.inputs.iter().chain(&c.outputs) {
             if p.stored.is_some() && !seen.contains(&p.ty) {
                 seen.push(p.ty);
-                let port = Port { name: INPUT_PORT, need: Need::Always, asynchronous: false, within: vec![], offers: vec![], uses: vec![], ..p.clone() };
+                // The type's own facts and the features it exists only with: what one port of it
+                // states of its node (its regions, functions, parts read, given or carried) is no
+                // input's.
+                let port = Port {
+                    name: INPUT_PORT,
+                    need: Need::Always,
+                    asynchronous: false,
+                    within: vec![],
+                    offers: vec![],
+                    uses: vec![],
+                    carries: vec![],
+                    reads: vec![],
+                    gives: vec![],
+                    ..p.clone()
+                };
                 out.push((String::new(), port));
             }
         }

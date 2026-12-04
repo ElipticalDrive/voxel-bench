@@ -347,6 +347,24 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
     }
 }
 
+/// What an input of a stored type holds does not depend on which component carries the type
+/// first: a component listed first, reading every part of [`parted`]'s type, changes none of
+/// the stored types there were.
+#[test]
+fn stored_types_are_the_same_whichever_component_carries_one_first() {
+    const ALL: u32 = u32::MAX;
+    let before = input::stored_types(&mr_parts::library());
+    let mut lib = mr_parts::library();
+    lib.components.insert(0, ("planted_reads_every_part", mr_core::component_maker(reader::<ALL>)));
+    let after = input::stored_types(&lib);
+    let facts = |t: &[(String, Port)]| -> Vec<String> {
+        let known = t.iter().filter(|(_, p)| before.iter().any(|(_, b)| b.ty == p.ty));
+        known.map(|(n, p)| format!("{n} {:?} {:?} {:?}", p.reads, p.gives, p.carries)).collect()
+    };
+    assert_eq!(facts(&after), facts(&before));
+    assert!(after.iter().all(|(_, p)| p.reads.is_empty()), "{:?}", facts(&after));
+}
+
 #[test]
 fn sampled_valid_graphs_run_and_fused_is_measured() {
     // Its many programs find the devices open.
