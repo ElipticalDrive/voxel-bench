@@ -245,6 +245,89 @@ impl Element for Sample {
     });
 }
 
+/// What a volume's `empty` says of one box, as a probe stores it: the box `lo..hi` (max
+/// exclusive), and 1 in `wrong` if it was said empty while holding a non-empty cell by the
+/// volume's own `material` (saying "cannot say" of an empty box is always right: the default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxSample {
+    pub lo: [i32; 3],
+    pub hi: [i32; 3],
+    pub wrong: u32,
+}
+
+const BOX_SAMPLE_WGSL: &str = "struct VolumeBoxSample { lx: i32, ly: i32, lz: i32, hx: i32, hy: i32, hz: i32, wrong: u32 }\n";
+
+impl Element for BoxSample {
+    const WORDS: usize = 7;
+    const FIELDS: &'static [Field] = &[
+        Field { name: "lx", word: 0, number: Number::I32 },
+        Field { name: "ly", word: 1, number: Number::I32 },
+        Field { name: "lz", word: 2, number: Number::I32 },
+        Field { name: "hx", word: 3, number: Number::I32 },
+        Field { name: "hy", word: 4, number: Number::I32 },
+        Field { name: "hz", word: 5, number: Number::I32 },
+        Field { name: "wrong", word: 6, number: Number::U32 },
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "VolumeBoxSample", decls: BOX_SAMPLE_WGSL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.extend(self.lo.iter().chain(&self.hi).map(|&c| c as u32));
+        out.push(self.wrong);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        let c = |i: usize| w[i] as i32;
+        BoxSample { lo: [c(0), c(1), c(2)], hi: [c(3), c(4), c(5)], wrong: w[6] }
+    }
+    /// Another box asked, a wrong claim of empty told apart.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        [("wrong box", a.lo != b.lo || a.hi != b.hi), ("wrongly empty", a.wrong != b.wrong)]
+            .into_iter()
+            .filter(|(_, differ)| *differ)
+            .map(|(kind, _)| Difference { kind, steps: None })
+            .collect()
+    });
+}
+
+/// What a walk of lookups with a volume's cursor gave, as a probe stores it: the cell it
+/// started at, and how many of its lookups (`material_at`, `empty_at`) answered other than the
+/// same lookup without the cursor (`material`, `empty`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WalkSample {
+    pub cell: [i32; 3],
+    pub wrong: u32,
+}
+
+const WALK_SAMPLE_WGSL: &str = "struct VolumeWalkSample { cx: i32, cy: i32, cz: i32, wrong: u32 }\n";
+
+impl Element for WalkSample {
+    const WORDS: usize = 4;
+    const FIELDS: &'static [Field] = &[
+        Field { name: "cx", word: 0, number: Number::I32 },
+        Field { name: "cy", word: 1, number: Number::I32 },
+        Field { name: "cz", word: 2, number: Number::I32 },
+        Field { name: "wrong", word: 3, number: Number::U32 },
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "VolumeWalkSample", decls: WALK_SAMPLE_WGSL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.extend(self.cell.map(|c| c as u32));
+        out.push(self.wrong);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        WalkSample { cell: [w[0] as i32, w[1] as i32, w[2] as i32], wrong: w[3] }
+    }
+    /// Another walk, lookups with the cursor differing from those without told apart.
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        [("wrong place", a.cell != b.cell), ("cursor differs", a.wrong != b.wrong)]
+            .into_iter()
+            .filter(|(_, differ)| *differ)
+            .map(|(kind, _)| Difference { kind, steps: None })
+            .collect()
+    });
+}
+
 /// For known answers: a volume of given cells within given bounds.
 pub struct Given {
     pub bounds: ([i32; 3], [i32; 3]),
