@@ -1,0 +1,3 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+binary_greedy_faces vs quad_list (scalar on cpu; fed by random_changes)	quads.samples	12288/12288
