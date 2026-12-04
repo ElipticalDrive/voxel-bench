@@ -1,0 +1,65 @@
+//! Known answers, derived by hand. A ray meets a triangle's plane at
+//! `t = n . (a - o) / n . d` (`n = (b - a) x (c - a)`); the hit's orientation is `n / |n|`,
+//! turned back towards the ray's side; its cell is the cell holding the point 1/1024 past the
+//! hit along the ray. Each pixel holds the nearest triangle its camera ray meets, up to t =
+//! 1000, a miss where none.
+use std::sync::Arc;
+
+use crate::edges::{
+    camera::{self, Rays},
+    camera_data::View,
+    field::{self, Field},
+    ray_query::{Full, Hit},
+    triangles::{self, Triangle},
+};
+use mr_core::Ray;
+use mr_core::known::{Expect, Frame, Known, given};
+
+fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Triangle>, hits: Vec<Hit<Full>>) -> Known {
+    let cam: camera::Value = Arc::new(Rays(rays));
+    let set: triangles::Value = Arc::new(set);
+    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
+    Known { name, frames: vec![Frame { inputs: vec![given(set), given(cam), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
+}
+
+/// The right triangle (0,0), (4,0), (0,4) in the plane z: n = (4,0,0) x (0,4,0) = (0,0,16).
+fn flat(z: f32, material: u16) -> Triangle {
+    Triangle { corners: [[0.0, 0.0, z], [4.0, 0.0, z], [0.0, 4.0, z]], material }
+}
+
+fn up(x: f32, y: f32) -> Ray {
+    Ray { origin: [x, y, 0.0], dir: [0.0, 0.0, 1.0] }
+}
+
+/// Met from z below going up: n . d = 16 > 0, from behind n, so the orientation is -z; the
+/// point 1/1024 past z names the cell [x, y, z]. The orientation (0, 0, 16) / -16: its zeros
+/// negative.
+fn hit(t: f32, cell: [i32; 3], material: u16) -> Hit<Full> {
+    Hit::new(t, cell, material).orientation(|| [-0.0, -0.0, -1.0])
+}
+
+pub fn answers() -> Vec<Known> {
+    vec![
+        // T at z = 5. Pixel 0 up through (1, 1): t = 16 * 5 / 16 = 5. Pixel 1 through (3, 3):
+        // past the long edge x + y = 4, a miss. Pixel 2 through (2, 0): on the edge y = 0,
+        // edges included. Pixel 3 along +x in the plane z = 5 (n . d = 0): no hit.
+        case(
+            "a hit, a miss, an edge, a ray in the plane",
+            View { w: 4, h: 1, ..View::EMPTY },
+            vec![up(1.0, 1.0), up(3.0, 3.0), up(2.0, 0.0), Ray { origin: [-1.0, 1.0, 5.0], dir: [1.0, 0.0, 0.0] }],
+            vec![flat(5.0, 2)],
+            vec![hit(5.0, [1, 1, 5], 2), Hit::MISS, hit(5.0, [2, 0, 5], 2), Hit::MISS],
+        ),
+        // Listed: T at z = 7 (material 4), T at z = 3 (material 2), T at z = 3 again (material
+        // 3). Top pixel up through (1, 1): the nearer plane z = 3 at t = 3, of the two there
+        // the first listed (material 2). Bottom pixel up through (1, 1) from z = 1500: all
+        // behind, a miss; from z = -1000.5 the nearest lies at t = 1003.5 > 1000.
+        case(
+            "the nearest, of equally near the first listed; behind and beyond t = 1000",
+            View { w: 1, h: 3, ..View::EMPTY },
+            vec![up(1.0, 1.0), Ray { origin: [1.0, 1.0, 1500.0], dir: [0.0, 0.0, 1.0] }, Ray { origin: [1.0, 1.0, -1000.5], dir: [0.0, 0.0, 1.0] }],
+            vec![flat(7.0, 4), flat(3.0, 2), flat(3.0, 3)],
+            vec![hit(3.0, [1, 1, 3], 2), Hit::MISS, Hit::MISS],
+        ),
+    ]
+}
