@@ -301,7 +301,8 @@ def component(name, record):
                  logs / "clippy-component.log")
     own = f"crates/mr-parts/components/{name}/"
     lints = sorted(set(re.findall(r"^\S+:\d+:\d+: (?:warning|error).*$", t, re.M)))
-    mine = [l for l in lints if l.startswith(own)]
+    # Cargo gives the path from the workspace's root, or whole (in a worktree): either way.
+    mine = [l for l in lints if l.startswith(own) or f"/{own}" in l.split(":", 1)[0]]
     for l in mine[:40]:
         print(l)
     if s != 0 and not mine:
