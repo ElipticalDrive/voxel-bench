@@ -394,9 +394,11 @@ impl Scene {
                 continue;
             }
             let by = |p: [f32; 2], s: Option<[f32; 2]>| s.map_or(p, |s| [p[0] + s[0], p[1] + s[1]]);
+            let was = [l.start, l.end];
             (l.start, l.end) = (by(l.start, shift[a]), by(l.end, shift[b]));
             let bottom = |n: &Node| n.at[1] + n.size[1];
-            l.way = layout::direct(l.start, l.end, bottom(&self.nodes[a]).max(bottom(&self.nodes[b])));
+            let bottom = bottom(&self.nodes[a]).max(bottom(&self.nodes[b]));
+            l.way = layout::moved(&l.way, was, l.start, l.end, bottom);
         }
     }
 

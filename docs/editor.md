@@ -93,7 +93,10 @@ and in the View's tiles. It is one of:
 
 The graph is drawn from the input nodes on the left to the output nodes on the right: columns
 by the longest path from the inputs (edges marked late, async or iterated do not count), rows
-ordered to keep wires short and uncrossed. A node that was moved keeps its place; `tidy` (under
+ordered to keep wires short and uncrossed. Wires run level past the columns they cross and
+turn between them. A node that was moved keeps its place, its wires keeping the levels they ran
+along between their ends and turning as soon as they leave one, while it is dragged and after;
+`tidy` (under
 the canvas's top edge, and the script's `tidy`) puts every node back where the layout puts it.
 Under the top edge are also the graph's state and `fit`.
 

@@ -469,6 +469,39 @@ fn every_shipped_graph_is_laid_out() {
 }
 
 #[test]
+fn wires_of_a_moved_node_keep_their_steps() {
+    let library = Described::new(&mr_parts::library());
+    let none = Layout::default();
+    let mut long = 0;
+    for path in shipped() {
+        let g = Document::open(&path).unwrap().0.graph().clone();
+        let s = scene(&g, &none, &library, &[]);
+        let name = path.display();
+        for (n, by) in (0..s.nodes.len()).flat_map(|n| [(n, [0.0, 37.0]), (n, [160.0, -23.0])]) {
+            let node = &s.nodes[n];
+            let mut moved = Layout::default();
+            moved.place(node.item.clone(), [node.at[0] + by[0], node.at[1] + by[1]]);
+            let m = scene(&g, &moved, &library, &[]);
+            for (l, was) in m.lines.iter().zip(&s.lines) {
+                if l.ends.0 != n && l.ends.1 != n {
+                    assert_eq!(l.way, was.way, "{name}: {:?}", l.item);
+                    continue;
+                }
+                let Way::Across(points) = &l.way else { continue };
+                assert_eq!((points[0], points[points.len() - 1]), (l.start, l.end), "{name}");
+                assert!(points.windows(2).all(|w| w[0][0] <= w[1][0]), "{name}: {points:?}");
+                // A turn is no wider than between two columns, as the laid-out wires' are.
+                for w in points.windows(2).filter(|w| w[0][1] != w[1][1]) {
+                    assert!(w[1][0] - w[0][0] <= 75.0 + 1e-3, "{name}: {:?} {points:?}", l.item);
+                }
+                long += points.windows(2).filter(|w| w[0][1] == w[1][1] && w[1][0] - w[0][0] > 75.0).count();
+            }
+        }
+    }
+    assert!(long > 0);
+}
+
+#[test]
 fn every_form_is_laid_out_for_itself() {
     let library = Described::new(&mr_parts::library());
     let around = Around::default();

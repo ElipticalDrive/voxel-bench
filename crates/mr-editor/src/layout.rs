@@ -348,11 +348,36 @@ pub fn lay(boxes: &[Boxed], wires: &[Wire]) -> Laid {
     Laid { at, column, ways }
 }
 
-/// The way of a wire with an end at a box moved by hand: from `start` to `end`, around what
-/// reaches down to `bottom` if it goes back.
-pub fn direct(start: [f32; 2], end: [f32; 2], bottom: f32) -> Way {
-    match end[0] > start[0] + 8.0 {
-        true => Way::Across(vec![start, end]),
-        false => Way::Around { right: start[0] + AROUND, lane: bottom + AROUND, left: end[0] - AROUND },
+/// The way of a wire with an end at a box moved by hand, from its way as laid out (`laid`,
+/// between the ends `was`): from `start` to `end` through the levels it was led along that
+/// still lie between them (those level with an end move with it), turning to the next level
+/// as soon as it leaves one, as wide a turn as between columns; around what reaches down to
+/// `bottom` if it goes back.
+pub fn moved(laid: &Way, was: [[f32; 2]; 2], start: [f32; 2], end: [f32; 2], bottom: f32) -> Way {
+    if end[0] <= start[0] + 8.0 {
+        return Way::Around { right: start[0] + AROUND, lane: bottom + AROUND, left: end[0] - AROUND };
     }
+    let inner = match laid {
+        Way::Across(points) if points.len() > 2 => &points[1..points.len() - 1],
+        _ => &[][..],
+    };
+    let leading = inner.iter().take_while(|p| p[1] == was[0][1]).count();
+    let trailing = inner.len() - inner.iter().rev().take_while(|p| p[1] == was[1][1]).count();
+    let mut points = vec![start];
+    for (k, p) in inner.iter().enumerate() {
+        let level = if k < leading { start[1] } else if k >= trailing { end[1] } else { p[1] };
+        if start[0] < p[0] && p[0] < end[0] {
+            points.push([p[0], level]);
+        }
+    }
+    points.push(end);
+    let mut out = vec![start];
+    for p in &points[1..] {
+        let from = out[out.len() - 1];
+        if p[1] != from[1] && p[0] - from[0] > COLUMN_GAP {
+            out.push([from[0] + COLUMN_GAP, p[1]]);
+        }
+        out.push(*p);
+    }
+    Way::Across(out)
 }
