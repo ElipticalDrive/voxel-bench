@@ -2,6 +2,12 @@
 
 use std::process::Command;
 
+/// The option choosing the tests' world, which a command running a graph needs where several
+/// worlds could feed its inputs.
+fn world() -> String {
+    format!("--world={}", mr_testing::tests_world())
+}
+
 /// Asking for help prints the usage and opens nothing, wherever the word stands.
 #[test]
 fn help_prints_the_usage() {
@@ -18,6 +24,7 @@ fn help_prints_the_usage() {
 fn compare_names_the_corner_cases_set() {
     let out = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
         .args(["compare", "graphs/spine.graph", "graphs/reference.graph", "33x21"])
+        .arg(world())
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
@@ -33,6 +40,7 @@ fn run_to_a_file_ends() {
     let out = std::env::temp_dir().join(format!("mr-cli-run-{}.ppm", std::process::id()));
     let mut child = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
         .args(["run", "graphs/columns.graph", "320x200"])
+        .arg(world())
         .arg(format!("image=file:{}", out.display()))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdout(std::process::Stdio::null())
@@ -59,6 +67,7 @@ fn run_to_a_file_ends() {
 fn multirenderer(args: &[&str]) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
         .args(args)
+        .args(["run", "show", "compare", "fly", "time"].contains(&args[0]).then(world))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
@@ -164,6 +173,7 @@ fn the_default_reference_is_found_from_another_directory() {
     let out = std::env::temp_dir().join(format!("mr-cli-reference-{}.ppm", std::process::id()));
     let ran = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
         .args(["run", concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/spine.graph"), "32x20"])
+        .arg(world())
         .arg(format!("image=file:{}", out.display()))
         .current_dir(std::env::temp_dir())
         .output()
@@ -171,4 +181,18 @@ fn the_default_reference_is_found_from_another_directory() {
     let _ = std::fs::remove_file(&out);
     let (said, why) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
     assert!(ran.status.success() && said.contains("pipeline check against") && said.contains("reference.graph"), "{said}{why}");
+}
+
+/// Without `--world`, a graph whose inputs several worlds could feed is refused, naming the
+/// input and the worlds; a world that is none is refused naming those there are.
+#[test]
+fn a_graph_several_worlds_could_feed_needs_one_chosen() {
+    if mr_parts::worlds().len() < 2 {
+        return;
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_multirenderer")).args(["show", "graphs/spine.graph"]).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && why.contains("`world`") && why.contains(mr_testing::tests_world()) && why.contains("--world=NAME"), "{why}");
+    let (ok, _, why) = multirenderer(&["show", "graphs/spine.graph", "--world=none_such"]);
+    assert!(!ok && why.contains("no world `none_such`"), "{why}");
 }

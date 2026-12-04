@@ -1902,6 +1902,7 @@ dependencies = [
  "mr-core",
  "mr-editor",
  "mr-parts",
+ "mr-testing",
  "mr-yardsticks",
  "softbuffer",
  "winit",

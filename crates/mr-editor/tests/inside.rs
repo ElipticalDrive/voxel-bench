@@ -58,6 +58,11 @@ fn ways(library: &Described, v: &Output) -> Vec<Look> {
     of
 }
 
+
+/// The editor's lines choosing the tests' world for the inputs of graph `g`.
+fn world_lines(g: &mr_core::Graph) -> Vec<String> {
+    mr_testing::worlds_chosen(g).iter().map(|(i, w)| format!("world {i} {w}")).collect()
+}
 #[test]
 fn every_value_of_the_shipped_graphs_is_shown() {
     // Its many programs find the devices open.
@@ -199,6 +204,9 @@ fn named<'a>(e: &'a Editor, name: &str) -> Option<&'a Output> {
 fn every_edge_of_the_spine_is_seen() {
     let mut e = Editor::default();
     assert!(make(&mut e, &format!("open {ROOT}/graphs/spine.graph")).is_empty());
+    for l in world_lines(&mr_testing::graph("spine.graph")) {
+        assert!(make(&mut e, &l).is_empty(), "{l}");
+    }
     make(&mut e, "hold on");
     make(&mut e, "reference graphs/reference.graph");
     until(&mut e, "a frame", |e| e.compiled() && named(e, "image").is_some_and(|o| o.extent == Some(SIZE)));

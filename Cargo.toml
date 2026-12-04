@@ -40,6 +40,9 @@ mr-yardsticks.workspace = true
 softbuffer = "0.4"
 winit = "0.30"
 
+[dev-dependencies]
+mr-testing.workspace = true
+
 # What scripts/check.py builds and tests with: optimised (the tests render many frames on the
 # CPU; debug ran them ~15x slower), with debug assertions and overflow checks kept, and
 # incremental so a small change rebuilds little.

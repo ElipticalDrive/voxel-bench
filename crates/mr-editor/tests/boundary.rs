@@ -43,6 +43,11 @@ fn child() {
     worker::serve(|text| Program::compile_with(&Graph::parse(text)?, &mr_parts::library(), Options::default()).map_err(Unmade::from)).unwrap();
 }
 
+/// The editor's lines choosing the tests' world for the inputs of graph `g`.
+fn world_lines(g: &mr_core::Graph) -> Vec<String> {
+    mr_testing::worlds_chosen(g).iter().map(|(i, w)| format!("world {i} {w}")).collect()
+}
+
 fn editor(text: &str) -> Editor {
     let mut e = Editor::default();
     e.launch = Launch(|_| {
@@ -51,6 +56,8 @@ fn editor(text: &str) -> Editor {
         Ok(command)
     });
     make(&mut e, &["new", "check off", &format!("replace {}", text.replace('\n', "\\n"))]);
+    let worlds = world_lines(&Graph::parse(text).unwrap());
+    make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
 }
 
@@ -182,7 +189,7 @@ fn fields_are_driven_until_typed() {
 fn one_world_feeds_its_inputs() {
     let mut e = editor(&graph_text("spine.graph"));
     let before = settled(&mut e, SIZE);
-    let world = e.library.worlds[0].clone();
+    let world = e.library.worlds.iter().find(|w| w.name == mr_testing::tests_world()).unwrap().clone();
     let named = format!("world: {}", world.name);
     // Its settings once, on the first input it feeds; the others say so.
     let first = lines(&e, "world");
@@ -200,7 +207,10 @@ fn one_world_feeds_its_inputs() {
     e.push(Command::Ask(Ask::pick(choice.clone(), None)));
     e.push(Command::Choose(world.name.into()));
     assert!(e.frame().is_empty() && e.asked.is_none());
-    assert_eq!(open(&e).around.worlds, [("world".to_string(), world.name.to_string())]);
+    let (mut chosen, mut all) = (open(&e).around.worlds.clone(), mr_testing::worlds_chosen(&graph("spine.graph")));
+    chosen.sort();
+    all.sort();
+    assert_eq!(chosen, all);
     settled(&mut e, SIZE);
     // A setting changed: another world, the whole of it given again; and back.
     let set = format!("setting {} size", world.name);
@@ -441,7 +451,7 @@ fn a_frame_is_checked_against_the_reference() {
     until(&mut e, SIZE, "compiled", |e| e.compiled());
     assert_eq!(done(&mut e), [("image".into(), all, all)]);
     // A world edited all along: the reference is given every value.
-    let world = e.library.worlds[0].name;
+    let world = mr_testing::tests_world();
     make(&mut e, &[&format!("setting {world} edits 20"), "check off"]);
     settled(&mut e, SIZE);
     make(&mut e, &["check now"]);

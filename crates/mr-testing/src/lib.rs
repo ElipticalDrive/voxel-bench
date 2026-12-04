@@ -578,3 +578,10 @@ pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u
     };
     Some(run())
 }
+
+/// The tests' world chosen for every input of `g` it feeds: (input, world), as the program
+/// around a graph says which world feeds an input.
+pub fn worlds_chosen(g: &Graph) -> Vec<(String, String)> {
+    let fed = feeder(&mr_parts::inputs_of(g));
+    g.inputs.iter().filter(|i| fed.feeds(&i.name)).map(|i| (i.name.clone(), tests_world().to_string())).collect()
+}

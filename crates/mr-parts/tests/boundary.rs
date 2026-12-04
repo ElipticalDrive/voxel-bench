@@ -504,7 +504,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let out = |connection: &str, display: bool| {
         let mut c = Command::new(&bin);
         // Its own libraries, found beside it, not those cargo points this test at.
-        c.args(["run", &path, "64x40"]).arg(dir.join("bin")).arg(connection).env("MR_FLY_SECONDS", "1.5").env_remove("LD_LIBRARY_PATH");
+        c.args(["run", &path, "64x40"]).arg(dir.join("bin")).arg(connection).arg(format!("--world={}", mr_testing::tests_world())).env("MR_FLY_SECONDS", "1.5").env_remove("LD_LIBRARY_PATH");
         if !display {
             c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
         }
@@ -521,7 +521,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     // In a worker process: the caller connects the sink, the worker never sees it.
     let to_words = format!("image=file:{}", dir.join("bin/process.words").display());
     let mut c = Command::new(&bin);
-    c.args(["run", &path, "64x40", "--process"]).arg(dir.join("bin")).arg(&to_words).env_remove("LD_LIBRARY_PATH");
+    c.args(["run", &path, "64x40", "--process"]).arg(dir.join("bin")).arg(&to_words).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
     let process_out = c.output().unwrap();
     assert!(process_out.status.success(), "{}", String::from_utf8_lossy(&process_out.stderr));
     assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/process.words")).unwrap()), headless.words, "the words file from a worker process");

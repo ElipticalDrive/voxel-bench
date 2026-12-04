@@ -215,7 +215,7 @@ fn a_session_follows_its_graph() {
     let drive = Drive::default();
     let g = graph("spine.graph");
     let (prim, _, camera_edge, hits) = spine_ids();
-    let mut s = Session::start("spine", &g, &Around::default(), &drive, Leaving::default());
+    let mut s = Session::start("spine", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
     assert_eq!(s.state(), State::Compiling { runs: false });
     until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());
@@ -277,7 +277,7 @@ fn a_failure_is_kept_until_restart() {
     let level = mr_editor::boundary::pose(&g, &mr_parts::library()).unwrap();
     let level = Pose { pitch: 0.0, ..level };
     let drive = Drive { pose: Some(&level), ..Drive::default() };
-    let mut s = Session::start("columns", &g, &Around::default(), &drive, Leaving::default());
+    let mut s = Session::start("columns", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
     until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());
     // The march refuses a camera that is not level.
@@ -416,7 +416,7 @@ fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
 }
 
 fn scene(g: &Graph, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
-    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, status: None, building: &[], form: Form::Full, outside: Outside::of(&Around::default()) }, &mut measure)
+    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, status: None, building: &[], form: Form::Full, outside: Outside::of(&chosen(g)) }, &mut measure)
 }
 
 /// Whether two boxes are nearer than `gap`.
@@ -655,6 +655,16 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
 /// The spine's rays and camera and its edges between them, found by the graph's shape: the rays'
 /// id and component, the camera's edge into them (as `unbind` and `pick-also` give it) and the
 /// rays' hits.
+/// What the program around `g` says: the tests' world feeds its inputs.
+fn chosen(g: &Graph) -> Around {
+    Around { worlds: mr_testing::worlds_chosen(g), ..Around::default() }
+}
+
+/// The editor's lines choosing the tests' world for the inputs of the shipped graph `name`.
+fn world_lines(name: &str) -> String {
+    mr_testing::worlds_chosen(&graph(name)).iter().map(|(i, w)| format!("world {i} {w}\n")).collect()
+}
+
 fn spine_ids() -> (String, String, String, String) {
     let g = graph("spine.graph");
     let prim = rays(&g);
@@ -672,7 +682,7 @@ fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
 fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
     let (prim, component, ..) = spine_ids();
-    let steps = script::parse(&format!("zoom 1.5 node {prim}\nwait compiled")).unwrap();
+    let steps = script::parse(&format!("{}zoom 1.5 node {prim}\nwait compiled", world_lines("spine.graph"))).unwrap();
     let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
     let t = Instant::now();
     let mut time = 0.0;
@@ -716,7 +726,9 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let texts = typed(&mut app, "far", egui::Key::Enter);
     assert!(texts.iter().any(|t| t.0 == "`far` is not a number"), "{texts:?}");
     assert_eq!(text(&app), was);
-    // Set: in the graph's text, in the running frame, by the same program.
+    // Set: in the graph's text, in the running frame, by the same program (the world chosen
+    // after opening made one more).
+    let programs = app.editor.shown().unwrap().session.counts().0;
     typed(&mut app, "1", egui::Key::Enter);
     assert!(text(&app).contains(&format!("node {prim} = {component} tmax=1\n")), "{}", text(&app));
     while words(&app) == before {
@@ -724,7 +736,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
         std::thread::sleep(Duration::from_millis(1));
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
     }
-    assert_eq!(app.editor.shown().unwrap().session.counts().0, 1);
+    assert_eq!(app.editor.shown().unwrap().session.counts().0, programs);
     // One the program refuses: red on its node, the reason under its row, the graph as typed.
     app.editor.push(Command::parse(&format!("knob {prim} some_knob 3")).unwrap());
     let texts = loop {

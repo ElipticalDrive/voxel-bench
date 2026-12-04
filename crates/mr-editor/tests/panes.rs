@@ -37,10 +37,17 @@ fn open(e: &Editor) -> &Open {
     e.shown().unwrap()
 }
 
+/// The editor's lines choosing the tests' world for the inputs of graph `g`.
+fn world_lines(g: &mr_core::Graph) -> Vec<String> {
+    mr_testing::worlds_chosen(g).iter().map(|(i, w)| format!("world {i} {w}")).collect()
+}
+
 fn editor(name: &str, more: &[&str]) -> Editor {
     let mut e = Editor::default();
     let path = format!("open {ROOT}/graphs/{name}");
     make(&mut e, &["pause", &path, "check off"]);
+    let worlds = world_lines(&mr_testing::graph(name));
+    make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     make(&mut e, more);
     make(&mut e, &["run"]);
     e
