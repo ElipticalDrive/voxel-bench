@@ -50,10 +50,13 @@ fn landing(c: [i32; 3], o: [usize; 3], m: usize) -> usize {
     index([0, 1, 2].map(|a| (p[a] + o[a]) % m), m)
 }
 
+/// A cell and its material.
+type Slot = ([i32; 3], u16);
+
 impl Cells {
     /// Phi and H for `m` and `r`, or none where some group finds no offset.
-    fn attempt(&self, m: usize, r: usize) -> Option<(Vec<[u32; 3]>, Vec<([i32; 3], u16)>)> {
-        let mut groups: Vec<Vec<([i32; 3], u16)>> = vec![vec![]; r * r * r];
+    fn attempt(&self, m: usize, r: usize) -> Option<(Vec<[u32; 3]>, Vec<Slot>)> {
+        let mut groups: Vec<Vec<Slot>> = vec![vec![]; r * r * r];
         let mut sorted: Vec<_> = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
         sorted.sort_unstable();
         for (c, mat) in sorted {
