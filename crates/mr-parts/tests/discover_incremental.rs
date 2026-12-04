@@ -23,10 +23,11 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
     g
 }
 
-/// A frame's image, the tiles it asked (seeds and every round's children) and its faces kept.
+/// A frame's image, the rays it cast at most (its tiles' corners: seeds and every round's
+/// children) and its faces kept.
 struct Frame {
     image: Image,
-    tiles: usize,
+    rays: usize,
     faces: usize,
 }
 
@@ -41,8 +42,15 @@ fn program(g: &Graph, world: &[(&str, f64)]) -> Fed {
 fn run(p: &mut Fed) -> Frame {
     let out = outputs_at(p, SCREEN).unwrap();
     let items = |name: &str, words: usize| out.iter().find(|o| o.name == name).map_or(0, |o| o.words.len() / words);
+    // A tile's distinct corner pixels: the rays it casts at most (fewer where cut to what the
+    // camera sees of the volume; a pixel of an accepted tile beside its face's square would cast
+    // one more, which a pinhole camera never leaves).
+    let corners = |name: &str| {
+        let words = out.iter().find(|o| o.name == name).map_or(&[][..], |o| &o.words[..]);
+        words.chunks(4).map(|t| (t[2] - t[0]).min(2) as usize * (t[3] - t[1]).min(2) as usize).sum::<usize>()
+    };
     let image = mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1;
-    Frame { image, tiles: items("seeds", 4) + items("children", 4), faces: items("faces", 7) }
+    Frame { image, rays: corners("seeds") + corners("children"), faces: items("faces", 7) }
 }
 
 /// Frames of the incremental graph and of the reference side by side, `change` applied to both
@@ -57,7 +65,7 @@ fn compare(view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut 
             change(k, &mut r);
             let (f, want) = (run(&mut a), run(&mut r));
             let share = f.image.matching(&want.image);
-            let rays = 4 * f.tiles;
+            let rays = f.rays;
             println!("frame {k}: {:.4} of pixels equal, rays at most {rays} of {} pixels, {} faces kept", share, SCREEN[0] * SCREEN[1], f.faces);
             (share, rays, f.faces)
         })
@@ -90,9 +98,10 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
     for k in [0, 8, 16, 22] {
         assert!(share(k) > 0.3, "frame {k}: {}", share(k));
     }
-    // Still, after two frames: at most the share the period and the sky's corners bound.
+    // Still, after two frames: the blocks asked in turn (one in `period`, 8) bound it, about the
+    // first frame's share over the period.
     for k in (2..8).chain(10..16).chain(24..30) {
-        assert!(share(k) <= 0.1, "frame {k}: rays at most {} of the pixels", share(k));
+        assert!(share(k) <= 0.15, "frame {k}: rays at most {} of the pixels", share(k));
     }
     for (k, &(equal, _, _)) in frames.iter().enumerate() {
         assert!(equal >= 0.99, "frame {k}: {equal} of the pixels equal");

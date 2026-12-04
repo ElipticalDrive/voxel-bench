@@ -10,8 +10,8 @@ edge view -> cam.view
 input world : Arc<Vec<Change>>
 node store = dense_grid
 node walk = dda
-node holes = hole_tiles
-node disc = corner_discover
+node holes = hole_tiles jitter=1
+node disc = corner_discover sky=2
 node kept = kept_faces
 node raster = face_raster
 node shade = face_shade

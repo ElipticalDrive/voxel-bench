@@ -1,11 +1,13 @@
 //! The reference of the tiles still to ask (hits of the frame before + changes + camera + view
-//! -> tiles), pixel by pixel: the screen in blocks of `size` pixels (the last row and column
-//! cut), row by row. A pixel is known sky where its block was asked the frame before and the
+//! -> tiles), pixel by pixel: the screen in blocks of `size` pixels cut to it, row by row, the
+//! grid shifted left and up by (h(2f), h(2f + 1)) % `size` with `jitter` (f the count of frames
+//! before divided by `period` where not 0, h the integer hash `mix`), else not. A pixel is known sky where a tile given the frame
+//! before held it and the
 //! hits given (the frame before's) are empty there; where the view's words differ from the frame
 //! before's no pixel is sky and every block is asked; a changed cell's box, bounded through the
-//! camera, forgets the sky of its pixels and asks the blocks it touches; block b is asked where
-//! b % `period` equals the count of frames before % `period`; and a block holding a pixel empty
-//! and not sky is asked. Hits not of the view's size count as empty everywhere.
+//! camera, forgets the sky of its pixels and asks the blocks holding them; block b (of the
+//! shifted grid, row by row) is asked where b % `period` = the count of frames before % `period`; and a
+//! block holding a pixel empty and not sky is asked. Hits not of the view's size count as empty everywhere.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -24,9 +26,20 @@ struct Node {
     period: u32,
     held: u32,
     sky: Vec<bool>,
+    /// Per pixel: in a tile given the frame before.
     asked: Vec<bool>,
+    jitter: bool,
     view: Option<View>,
     frame: u32,
+}
+
+/// The hash the grid's offsets are drawn by from the count of frames.
+fn mix(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ x >> 16
 }
 
 fn same(a: &View, b: &View) -> bool {
@@ -41,61 +54,60 @@ impl ray_query::Holding for Node {
         let cam: &camera::Value = io.input(2);
         let view = *io.input::<View>(3);
         let (w, h, s) = (view.w, view.h, self.size.max(1));
-        let nbx = w.div_ceil(s);
-        let blocks = (nbx * h.div_ceil(s)) as usize;
         let n = (w * h) as usize;
-        let block_of = |p: usize| ((p as u32 / w) / s * nbx + (p as u32 % w) / s) as usize;
-        if self.sky.len() != n || self.asked.len() != blocks {
+        if self.sky.len() != n || self.asked.len() != n {
             self.sky = vec![false; n];
-            self.asked = vec![false; blocks];
+            self.asked = vec![false; n];
         }
         let empty: Vec<bool> = (0..n).map(|p| hits.values.len() != n || hits.values[p].material == 0).collect();
         for p in 0..n {
-            if self.asked[block_of(p)] {
+            if self.asked[p] {
                 self.sky[p] = empty[p];
             }
         }
         let moved = !self.view.is_some_and(|v| same(&v, &view));
         self.view = Some(view);
-        let mut ask = vec![moved; blocks];
         if moved {
             self.sky = vec![false; n];
         }
+        let mut want = vec![moved; n];
         for c in changes.iter() {
             let corners: Vec<[f32; 3]> = (0..8).map(|k| [0, 1, 2].map(|a| (c.cell[a] + (k >> a & 1)) as f32)).collect();
             let [x0, y0, x1, y1] = cam.bounds(&corners, [w, h]);
-            for (p, sky) in self.sky.iter_mut().enumerate() {
+            for p in 0..n {
                 let (x, y) = (p as u32 % w, p as u32 / w);
                 if x >= x0 && x < x1 && y >= y0 && y < y1 {
-                    *sky = false;
-                }
-            }
-            for (b, a) in ask.iter_mut().enumerate() {
-                let (bx, by) = (b as u32 % nbx, b as u32 / nbx);
-                if bx * s < x1 && x0 < (bx + 1) * s && by * s < y1 && y0 < (by + 1) * s && x0 < x1 && y0 < y1 {
-                    *a = true;
+                    self.sky[p] = false;
+                    want[p] = true;
                 }
             }
         }
-        for (b, a) in ask.iter_mut().enumerate() {
-            if self.period > 0 && b as u32 % self.period == self.frame % self.period {
-                *a = true;
-            }
-        }
+        let f = self.frame.checked_div(self.period).unwrap_or(self.frame);
+        let (ox, oy) = if self.jitter { (mix(2 * f) % s, mix(2 * f + 1) % s) } else { (0, 0) };
+        let nbx = (w + ox).div_ceil(s);
+        let blocks = (nbx * (h + oy).div_ceil(s)) as usize;
+        let mut ask = vec![false; blocks];
         for p in 0..n {
-            if empty[p] && !self.sky[p] {
-                ask[block_of(p)] = true;
+            let (x, y) = (p as u32 % w, p as u32 / w);
+            let b = (y + oy) / s * nbx + (x + ox) / s;
+            let in_turn = self.period > 0 && b % self.period == self.frame % self.period;
+            if want[p] || in_turn || (empty[p] && !self.sky[p]) {
+                ask[b as usize] = true;
             }
         }
         self.frame += 1;
-        self.asked = ask;
         let out: Vec<Tile> = (0..blocks)
-            .filter(|&b| self.asked[b])
+            .filter(|&b| ask[b])
             .map(|b| {
                 let (bx, by) = (b as u32 % nbx, b as u32 / nbx);
-                Tile { x0: bx * s, y0: by * s, x1: ((bx + 1) * s).min(w), y1: ((by + 1) * s).min(h) }
+                let lo = |k: u32, o: u32, end: u32| if k * s < o { 0 } else { (k * s - o).min(end) };
+                Tile { x0: lo(bx, ox, w), y0: lo(by, oy, h), x1: lo(bx + 1, ox, w), y1: lo(by + 1, oy, h) }
             })
             .collect();
+        for (p, asked) in self.asked.iter_mut().enumerate() {
+            let (x, y) = (p as u32 % w, p as u32 / w);
+            *asked = out.iter().any(|t| x >= t.x0 && x < t.x1 && y >= t.y0 && y < t.y1);
+        }
         io.put::<tiles::Value>(0, Arc::new(out));
     }
 }
@@ -114,6 +126,7 @@ pub fn component() -> Component {
         knobs: vec![
             KnobDecl { name: "size", default: 8.0, doc: "the side of a block, pixels", ..Default::default() },
             KnobDecl { name: "period", default: 8.0, doc: "one block in this many asked each frame in turn (0: none)", ..Default::default() },
+            KnobDecl { name: "jitter", default: 0.0, doc: "1: the grid of blocks shifted each frame by offsets drawn from the count of frames", ..Default::default() },
         ],
         functions: vec![FnDecl {
             reads: vec![
@@ -132,7 +145,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: blocks asked pixel by pixel where the frame before left a hole, the view changed, a changed cell is seen, or one in period in turn.",
-            mr_core::node_maker(|k| Box::new(Node { size: k.get("size") as u32, period: k.get("period") as u32, held: ray_query::held_in(k, 0), ..Node::default() })),
+            mr_core::node_maker(|k| Box::new(Node { size: k.get("size") as u32, period: k.get("period") as u32, jitter: k.get("jitter") != 0.0, held: ray_query::held_in(k, 0), ..Node::default() })),
         )
     }
 }
