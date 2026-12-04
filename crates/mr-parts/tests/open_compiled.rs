@@ -94,3 +94,54 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
     assert!(checked > 0, "no native component offers or calls open functions");
     assert!(lacking.is_empty(), "with open functions, no element function: {lacking:?}");
 }
+
+/// The spine shaded by shadow rays, its query `query` (`walk` the primary rays' own, its hits
+/// holding the orientation the shading reads; `plain` another, holding no part).
+fn shadowed(query: &str) -> Graph {
+    let text = format!(
+        "input view : View w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node store = dense_grid
+node walk = dda
+node plain = brute_walk
+node prim = primary
+node shade = shadow_rays
+node sun = random_sunlight
+edge world -> store.changes
+edge store.volume -> walk.volume
+edge store.volume -> plain.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge sun.sun -> shade.sun
+edge cam.camera -> shade.camera
+edge {query}.query -> shade.query
+edge view -> prim.view
+edge view -> shade.view
+output image = shade.colour
+"
+    );
+    Graph::parse(&text).unwrap()
+}
+
+/// A caller reading hits apart from the query it calls is built for each holding of both: its
+/// hits holding a part its query's do not (`widened`), and both holding it (`held`).
+#[test]
+fn a_caller_of_a_query_holding_fewer_parts_than_its_hits_is_built() {
+    let _keep = mr_core::Keep::new();
+    for query in ["plain", "walk"] {
+        let g = shadowed(query);
+        let (dynamic, through) = counted(&g, Options { fuse: false, ..Options::default() });
+        assert!(through > 0, "{query}: the shading calls its query through its dynamic form");
+        let built = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
+        let (compiled, left) = counted(&g, built);
+        assert_eq!(left, 0, "{query}: calls through dynamic forms in the built form");
+        assert!(dynamic == compiled, "{query}: the built form gives the dynamic form's image");
+    }
+}

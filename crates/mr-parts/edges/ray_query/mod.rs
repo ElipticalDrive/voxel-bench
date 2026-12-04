@@ -387,7 +387,8 @@ pub fn give<S: Set, Q: RayQuery<S> + Send + Sync + 'static>(io: &mut Io, port: u
 /// by the hits it writes (`O`), for scalar code built together, which names its types:
 /// `holdings!(NAME<GENERICS>(ARGS) -> R);` makes a module `holds` holding per declared part,
 /// in order, modules `held` (both hold it), `narrowed` (the query's hits hold it, its own do
-/// not) and `plain` (neither), the innermost each with a `NAME` calling the component's generic
+/// not), `widened` (its own hits hold it, the query's do not: hits it reads apart from the
+/// query it calls) and `plain` (neither), the innermost each with a `NAME` calling the component's generic
 /// `NAME` with `I` and `O` fixed (ARGS, R and the bounds of GENERICS name them; each generic may
 /// be unsized) and the component's other public functions. [`holdings_code`] names the one its
 /// ports' holdings choose. `holdings!(NAME<GENERICS>(ARGS) -> R; [FEATURES])`: the features it
@@ -431,6 +432,9 @@ macro_rules! holdings_tree {
         }
         pub mod narrowed {
             $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Has)] [$($o)* ($x, Not)] [$($up)* super::] $sig $($feat)?);
+        }
+        pub mod widened {
+            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Not)] [$($o)* ($x, Has)] [$($up)* super::] $sig $($feat)?);
         }
         pub mod plain {
             $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Not)] [$($o)* ($x, Not)] [$($up)* super::] $sig $($feat)?);
@@ -508,9 +512,11 @@ macro_rules! holdings_lines {
     };
     (@level [$n:literal $(, $rest:literal)*] [$($seg:tt)*] $f:literal, $hits:literal, $q:literal) => {
         concat!(
-            "$holds ", $hits, ".", $n, "\n",
+            "$holds ", $hits, ".", $n, "\n$holds ", $q, ".", $n, "\n",
             $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::held"] $f, $hits, $q),
-            "$else\n$holds ", $q, ".", $n, "\n",
+            "$else\n",
+            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::widened"] $f, $hits, $q),
+            "$end\n$else\n$holds ", $q, ".", $n, "\n",
             $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::narrowed"] $f, $hits, $q),
             "$else\n",
             $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::plain"] $f, $hits, $q),
