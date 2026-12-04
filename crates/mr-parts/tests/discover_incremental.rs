@@ -64,32 +64,37 @@ fn compare(view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut 
         .collect()
 }
 
-#[test]
-fn still_camera_reaches_the_reference_but_for_missed_faces() {
-    let _keep = mr_core::Keep::new();
-    let frames = compare(&[("seed", "size", 16.0)], &[], 4, |_, _| {});
-    for (k, &(share, rays, _)) in frames.iter().enumerate() {
-        assert!(share >= 0.99, "frame {k}: {share}");
-        assert!(rays < (SCREEN[0] * SCREEN[1]) as usize, "frame {k}: {rays} rays");
-    }
-    // A still camera: the same set every frame.
-    assert!(frames.windows(2).all(|w| w[0].2 == w[1].2));
-}
-
-#[test]
-fn the_set_follows_world_edits_and_a_camera_move() {
-    let _keep = mr_core::Keep::new();
-    let edits = compare(&[("seed", "size", 16.0)], &[("edits", 24.0)], 6, |_, _| {});
-    for (k, &(share, _, _)) in edits.iter().enumerate() {
-        assert!(share >= 0.99, "edits, frame {k}: {share}");
-    }
-    let moved = compare(&[("seed", "size", 16.0)], &[], 4, |k, p| {
-        if k == 2 {
+/// One run in phases, both graphs given the same: still (frames 0-7), the camera moved at frame
+/// 8 and still after, the world edited every frame from frame 16 (24 cells a frame; setting it
+/// restarts the world, whose whole is given again as changes), the edits stopped at frame 22 (a
+/// restart again) and still to frame 29.
+fn phases() -> Vec<(f64, usize, usize)> {
+    compare(&[], &[], 30, |k, p| match k {
+        8 => {
             p.program().set_input_field("view", "x", 40.0).unwrap();
             p.program().set_input_field("view", "z", 45.0).unwrap();
         }
-    });
-    for (k, &(share, _, _)) in moved.iter().enumerate() {
-        assert!(share >= 0.99, "moved, frame {k}: {share}");
+        16 => p.feeder.set("world", "edits", 24.0).unwrap(),
+        22 => p.feeder.set("world", "edits", 0.0).unwrap(),
+        _ => {}
+    })
+}
+
+#[test]
+fn rays_fall_to_a_small_share_and_the_picture_follows() {
+    let _keep = mr_core::Keep::new();
+    let frames = phases();
+    let pixels = (SCREEN[0] * SCREEN[1]) as f64;
+    let share = |k: usize| frames[k].1 as f64 / pixels;
+    // Each phase's first frame asks every block (a first view, a move, a restarted world).
+    for k in [0, 8, 16, 22] {
+        assert!(share(k) > 0.3, "frame {k}: {}", share(k));
+    }
+    // Still, after two frames: at most the share the period and the sky's corners bound.
+    for k in (2..8).chain(10..16).chain(24..30) {
+        assert!(share(k) <= 0.1, "frame {k}: rays at most {} of the pixels", share(k));
+    }
+    for (k, &(equal, _, _)) in frames.iter().enumerate() {
+        assert!(equal >= 0.99, "frame {k}: {equal} of the pixels equal");
     }
 }

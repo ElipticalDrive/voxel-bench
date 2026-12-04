@@ -1,4 +1,6 @@
-# Incremental discovery: screen tiles accepted where their corner rays meet one face (lossy:
+# Incremental discovery: the blocks of the screen still to ask (where the frame before drew a
+# hole that is not known sky, where the view changed or a changed cell is seen, one in `period`
+# in turn), as tiles accepted where their corner rays meet one face (lossy:
 # something small between agreeing corners is missed), the faces they meet joined with the set
 # kept from the frame before (a late edge; faces leave when no longer exposed or not met for
 # `keep` frames), the set rasterised and shaded.
@@ -8,7 +10,7 @@ edge view -> cam.view
 input world : Arc<Vec<Change>>
 node store = dense_grid
 node walk = dda
-node seed = screen_tiles
+node holes = hole_tiles
 node disc = corner_discover
 node kept = kept_faces
 node raster = face_raster
@@ -20,7 +22,10 @@ edge store.volume -> kept.volume
 edge cam.camera -> disc.camera
 edge cam.camera -> raster.camera
 edge walk.query -> disc.query
-edge seed.tiles -> disc.tiles
+edge holes.tiles -> disc.tiles
+edge raster.hits -> holes.hits late
+edge world -> holes.changes
+edge cam.camera -> holes.camera
 edge disc.children -> disc.tiles iterated
 edge disc.hits -> kept.hits
 edge kept.faces -> kept.last late
@@ -30,11 +35,11 @@ input colours : Arc<Vec<Material>>
 input lighting : Lights
 edge colours -> shade.materials
 edge lighting -> shade.lights
-edge view -> seed.view
+edge view -> holes.view
 edge view -> disc.view
 edge view -> raster.view
 edge view -> shade.view
 output image = shade.colour
 output children = disc.children
-output seeds = seed.tiles
+output seeds = holes.tiles
 output faces = kept.faces
