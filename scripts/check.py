@@ -99,6 +99,40 @@ def opened(path, binary):
 ALONE = "builds"
 
 
+# The binaries that use every core for minutes. A run holding one of them (or the whole run)
+# takes one of `SLOTS` places shared by every checkout of this user, so several checkouts
+# (workers in worktrees) checking at once queue instead of each running at a fraction of the
+# machine; MR_CHECK_SLOTS sets the number (0: no queue).
+HEAVY = {"references", "cases", "spine"}
+SLOTS = int(os.environ.get("MR_CHECK_SLOTS", "2"))
+_slot = None
+
+
+def slot():
+    """Waits for a free place among `SLOTS` (kept until this process ends) and says how long."""
+    global _slot
+    if SLOTS <= 0 or _slot is not None:
+        return
+    import fcntl
+    at = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mr-check-slots"
+    at.mkdir(exist_ok=True)
+    began = time.monotonic()
+    while True:
+        for k in range(SLOTS):
+            f = open(at / f"{k}.lock", "w")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                continue
+            _slot = f
+            waited = time.monotonic() - began
+            if waited >= 5:
+                print(f"waited {waited:.0f} s for one of {SLOTS} places among the checks running", flush=True)
+            return
+        time.sleep(2)
+
+
 def run_tests(files):
     """Runs the test binaries (every `tests/*.rs` of the workspace, or just `files`) and, for
     all, the libraries' and documentation's tests, concurrently; returns (status, logs). Each is
@@ -109,6 +143,8 @@ def run_tests(files):
     if s != 0:
         return s, t
     names = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]}
+    if not files or HEAVY & set(files):
+        slot()
     jobs = [(LONGEST.index(n) if n in LONGEST else len(LONGEST), ["--test", n])
             for n in sorted(names) if (not files or n in files) and n != ALONE]
     if not files:
