@@ -214,6 +214,11 @@ impl Queue {
         self.0.insert(0, c);
     }
 
+    /// Puts `held` back before what waits, in its order.
+    pub fn hold(&mut self, held: impl IntoIterator<Item = Command>) {
+        self.0.splice(0..0, held);
+    }
+
     pub fn drain(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.0)
     }
@@ -455,6 +460,11 @@ fn drag(words: &[&str]) -> Result<Drag, String> {
 }
 
 impl Command {
+    /// Whether it asks whether a graph is saved: it waits for a graph being written.
+    pub fn asks_saved(&self) -> bool {
+        matches!(self, Command::Close(_) | Command::Quit)
+    }
+
     /// Reads the text form of one command ([`crate::script`]).
     pub fn parse(line: &str) -> Result<Command, String> {
         let line = line.trim();

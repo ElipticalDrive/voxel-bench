@@ -6,7 +6,10 @@
 //! only where there is nothing to make it on (no such node or edge), where a name it gives is
 //! taken (two things of one name could not be told apart), or where the text form could not
 //! say the result.
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use mr_core::{
     Graph,
@@ -648,6 +651,31 @@ impl Document {
         fs::write(path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
         self.saved = Some(text);
         Ok(())
+    }
+
+    /// What writing it to `to` (`None`: its file) writes, and where; refused as saving is.
+    pub fn to_write(&self, to: Option<&Path>) -> Result<(PathBuf, String), String> {
+        let path = match to {
+            Some(to) => {
+                if let Some(from) = self.from.as_ref().filter(|f| same_file(f, to)) {
+                    return Err(format!("{}: the file this copy was read from; a copy never writes it", from.display()));
+                }
+                to.to_path_buf()
+            }
+            None => self.path.clone().ok_or("it has no file yet: save it as one")?,
+        };
+        Ok((path, self.content.text()))
+    }
+
+    /// `text` was written to `path` (`as_new`: saved as that file, its file from then on); it is
+    /// saved as of `text`, whatever was edited since.
+    pub fn written(&mut self, path: PathBuf, text: String, as_new: bool) {
+        if as_new {
+            (self.path, self.from) = (Some(path), None);
+        } else if self.path.as_ref() != Some(&path) {
+            return;
+        }
+        self.saved = Some(text);
     }
 
     /// Writes it to `path`, its file from then on.

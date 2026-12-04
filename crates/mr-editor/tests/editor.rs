@@ -21,7 +21,7 @@ use mr_editor::{
     gesture::{self, Drag, Held, Loose, Target},
     doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
     docks::{Docks, Group, Place, Side},
-    editor::Asking,
+    editor::{Asking, Editor},
     layout,
     prefs::{self, Kept, Scales, Was},
     said::Said,
@@ -343,6 +343,10 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
         ..Default::default()
     };
     app.logic(ctx);
+    // What a frame asked of a file is there by the next.
+    if app.editor.files.busy() {
+        app.editor.settle();
+    }
     let out = ctx.run_ui(input, |ui| app.draw(ui));
     let mut texts = vec![];
     fn gather(s: &egui::Shape, to: &mut Vec<(String, egui::Rect)>) {
@@ -1264,6 +1268,7 @@ fn killed(app: App, dir: &std::path::Path) {
 fn run(app: &mut App, ctx: &egui::Context, lines: &[&str]) {
     lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
     app.logic(ctx);
+    app.editor.settle();
 }
 
 #[test]
@@ -1718,4 +1723,92 @@ fn the_window_opens_at_a_share_of_its_screen_unless_a_size_is_kept() {
     };
     assert_eq!(sized(true), vec![egui::vec2(1600.0, 800.0)]);
     assert_eq!(sized(false), vec![]);
+}
+
+/// A named pipe at `path`, in a directory of its own made anew: opening it waits until its
+/// other end is opened, so a file read or written there is held until the test lets it go.
+#[cfg(unix)]
+fn pipe(dir: &str, name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
+    let held = pipe("read-held", "held.graph");
+    let mut e = Editor::default();
+    for line in [format!("open {}", held.display()), "new".into()] {
+        e.push(Command::parse(&line).unwrap());
+    }
+    // Frames go on while nobody writes the file; the command after the open waits for it.
+    let refused: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
+    let (opened, words) = (e.graphs.len(), e.files.words());
+    // Written before any assertion: a test that fails with the read held never ends.
+    fs::write(&held, fs::read_to_string(format!("{ROOT}/graphs/spine.graph")).unwrap()).unwrap();
+    assert!(refused.is_empty() && opened == 0, "{refused:?}");
+    assert_eq!(words, ["reading held.graph"]);
+    assert!(e.settle().is_empty());
+    assert_eq!(e.graphs.iter().map(|o| o.doc.name()).collect::<Vec<_>>(), ["held", "new graph"]);
+    assert!(e.files.words().is_empty() && e.files.given == 1);
+    // A file that does not read is refused once read, as a command is.
+    let bad = pipe("read-bad", "bad.graph");
+    e.push(Command::parse(&format!("open {}", bad.display())).unwrap());
+    let first = e.frame();
+    fs::write(&bad, "not a graph\n").unwrap();
+    assert!(first.is_empty());
+    let refused = e.settle();
+    assert!(refused.len() == 1 && refused[0].contains("bad.graph"), "{refused:?}");
+    assert_eq!(e.refused.as_ref(), Some(&refused[0]));
+    assert_eq!(e.graphs.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stays_unsaved() {
+    let file = pipe("save-held", "saved.graph");
+    let spine = fs::read_to_string(format!("{ROOT}/graphs/spine.graph")).unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, &spine).unwrap();
+    let mut e = Editor::default();
+    e.push(Command::parse(&format!("open {}", file.display())).unwrap());
+    assert!(e.settle().is_empty());
+    let asked = e.graphs[0].doc.text();
+    // The file becomes a pipe: the save is held until the test reads it.
+    fs::remove_file(&file).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&file).status().unwrap().success());
+    let prim = spine_ids().0;
+    for line in [format!("knob {prim} tmax 7"), "save".into()] {
+        e.push(Command::parse(&line).unwrap());
+    }
+    let first = e.frame();
+    let saved_at = e.graphs[0].doc.text();
+    // An edit while it is written is made at once; closing, which asks whether it is saved, waits.
+    for line in [format!("knob {prim} tmax 9"), "close".into()] {
+        e.push(Command::parse(&line).unwrap());
+    }
+    let later: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
+    let (edited, closed, words) = (e.graphs[0].doc.text(), e.asking.is_some() || e.graphs.len() != 1, e.files.words());
+    // The text written: the graph as it was when the save was made, whole. Read before any
+    // assertion: a test that fails with the save held never ends.
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(first.is_empty() && later.is_empty(), "{first:?} {later:?}");
+    assert!(edited != saved_at && saved_at != asked && !closed);
+    assert_eq!(words, ["writing saved.graph"]);
+    assert_eq!(written, saved_at);
+    assert!(e.settle().is_empty());
+    let doc = &e.graphs[0].doc;
+    assert!(doc.text() == edited && doc.dirty(), "the edit made while saving is kept and unsaved");
+    assert!(matches!(e.asking, Some(Asking::Close(_))), "closing asks: the graph has unsaved edits");
+    assert!(e.log.iter().any(|l| l.text == format!("saved {}", file.display())));
+    // A save that fails is refused once it failed.
+    e.asking = None;
+    e.push(Command::parse("save-as /nonexistent-dir/x.graph").unwrap());
+    let refused = e.settle();
+    assert!(refused.len() == 1 && refused[0].contains("/nonexistent-dir/x.graph"), "{refused:?}");
+    assert_eq!(e.graphs[0].doc.name(), "saved");
 }

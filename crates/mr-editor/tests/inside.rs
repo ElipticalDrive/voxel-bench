@@ -180,7 +180,7 @@ fn a_field_has_the_colours_of_its_values() {
 
 fn make(e: &mut Editor, line: &str) -> Vec<String> {
     e.push(Command::parse(line).unwrap());
-    e.frame()
+    e.settle()
 }
 
 fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {

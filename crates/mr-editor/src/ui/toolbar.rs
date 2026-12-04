@@ -137,6 +137,9 @@ impl Toolbar {
             if let Some(why) = &editor.refused {
                 ui.label(RichText::new(why).color(RED));
             }
+            for doing in editor.files.words() {
+                ui.label(RichText::new(format!("{doing}…")).color(super::ORANGE));
+            }
         });
         self.saving(editor, ui.ctx());
         ui.add_space(1.0);

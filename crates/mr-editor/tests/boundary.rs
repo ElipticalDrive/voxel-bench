@@ -72,14 +72,14 @@ fn editor(text: &str) -> Editor {
 fn make(e: &mut Editor, lines: &[&str]) {
     for l in lines {
         e.push(Command::parse(l).unwrap());
-        assert_eq!(e.frame(), Vec::<String>::new(), "{l}");
+        assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
     }
 }
 
 /// Why a command is refused.
 fn refused(e: &mut Editor, line: &str) -> String {
     e.push(Command::parse(line).unwrap());
-    let why = e.frame();
+    let why = e.settle();
     assert_eq!(why.len(), 1, "{line}: {why:?}");
     why.join("")
 }

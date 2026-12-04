@@ -24,13 +24,13 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 fn make(e: &mut Editor, lines: &[&str]) {
     for l in lines {
         e.push(Command::parse(l).unwrap());
-        assert_eq!(e.frame(), Vec::<String>::new(), "{l}");
+        assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
     }
 }
 
 fn refused(e: &mut Editor, line: &str) -> String {
     e.push(Command::parse(line).unwrap());
-    e.frame().join("")
+    e.settle().join("")
 }
 
 fn open(e: &Editor) -> &Open {

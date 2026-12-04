@@ -15,6 +15,7 @@ use crate::{
     command::{Ask, Asked, Camera, Command, Queue, Which},
     describe::Described,
     doc::{Document, Edit, EdgeId, Item, Layout},
+    files::{Files, Then, Way},
     docks::Docks,
     gesture::{self, Drag},
     kept::{self, Disk, Names},
@@ -174,12 +175,15 @@ pub struct Editor {
     pub leave: bool,
     started: Instant,
     pub(crate) leaving: Leaving,
+    /// The files being read and written.
+    pub files: Files,
     /// Another waits for the renderers' threads ([`Editor::hand_over`]).
     outlived: bool,
 }
 
 impl Default for Editor {
     fn default() -> Editor {
+        let leaving = Leaving::default();
         Editor {
             library: Described::new(&mr_parts::library()),
             graphs: vec![],
@@ -219,7 +223,8 @@ impl Default for Editor {
             to_clipboard: None,
             leave: false,
             started: Instant::now(),
-            leaving: Leaving::default(),
+            files: Files::new(leaving.clone()),
+            leaving,
             outlived: false,
         }
     }
@@ -321,24 +326,31 @@ impl Editor {
         self.graphs.iter().any(|o| o.doc.dirty())
     }
 
-    /// Every open graph's newest program gave a frame, failed, or does not compile.
+    /// No file is being read or written, and every open graph's newest program gave a frame,
+    /// failed, or does not compile.
     pub fn compiled(&self) -> bool {
-        !self.graphs.iter().any(|o| matches!(o.session.state(), State::Compiling { .. }))
+        !self.files.busy() && !self.graphs.iter().any(|o| matches!(o.session.state(), State::Compiling { .. }))
     }
 
     /// Makes every command waiting, then lets every session go on. The commands refused, why.
     pub fn frame(&mut self) -> Vec<String> {
         let mut refused = vec![];
-        let commands = self.queue.drain();
-        if !commands.is_empty() {
-            self.refused = None;
+        for then in self.files.ended() {
+            if let Err(e) = then(self) {
+                self.refuse(&mut refused, e);
+            }
         }
-        for c in commands {
+        let mut commands = self.queue.drain().into_iter();
+        while let Some(c) = commands.next() {
+            // What follows a graph being read waits for it, as does what asks whether a graph
+            // is saved while one is being written.
+            if self.files.reading() || (self.files.writing() && c.asks_saved()) {
+                self.queue.hold(std::iter::once(c).chain(commands));
+                break;
+            }
+            self.refused = None;
             if let Err(e) = self.make(c) {
-                let graph = self.shown().map_or(String::new(), |o| o.name(&self.graphs));
-                self.note(&graph, Said::new(Kind::Command, "", e.clone()));
-                refused.push(e.clone());
-                self.refused = Some(e);
+                self.refuse(&mut refused, e);
             }
         }
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
@@ -364,6 +376,71 @@ impl Editor {
         }
         self.look();
         refused
+    }
+
+    /// Says that something was refused, as the log and the toolbar show it.
+    fn refuse(&mut self, refused: &mut Vec<String>, e: String) {
+        let graph = self.shown().map_or(String::new(), |o| o.name(&self.graphs));
+        self.note(&graph, Said::new(Kind::Command, "", e.clone()));
+        refused.push(e.clone());
+        self.refused = Some(e);
+    }
+
+    /// Makes frames, waiting for the file work between them, until no file is being read or
+    /// written and no command waits for one; what was refused.
+    pub fn settle(&mut self) -> Vec<String> {
+        let mut refused = self.frame();
+        while self.files.busy() {
+            for then in self.files.wait() {
+                if let Err(e) = then(self) {
+                    self.refuse(&mut refused, e);
+                }
+            }
+            refused.extend(self.frame());
+        }
+        refused
+    }
+
+    /// Reads the graph at `path` on a thread; it is opened once read (`copy`: as a copy).
+    fn read(&mut self, path: PathBuf, copy: bool) {
+        let work = path.clone();
+        self.files.put(&path, Way::Read, move || {
+            let read = if copy { Document::copy_of(&work) } else { Document::open(&work) };
+            Box::new(move |e: &mut Editor| {
+                let (doc, lost) = read?;
+                let name = doc.name();
+                e.add(doc, Around::default());
+                if let Some(lost) = lost {
+                    e.say(&name, lost);
+                }
+                Ok(())
+            }) as Then
+        });
+    }
+
+    /// Writes the graph shown to `to` (`None`: its file) on a thread, as it is now: it is saved as
+    /// of this text once written, whatever was edited meanwhile.
+    fn write(&mut self, to: Option<PathBuf>) -> Result<(), String> {
+        let open = self.get(&Which::Shown)?;
+        let (path, text) = open.doc.to_write(to.as_deref())?;
+        let (id, work) = (open.id, path.clone());
+        self.files.put(&path, Way::Write, move || {
+            let done = std::fs::write(&work, &text).map_err(|e| format!("{}: {e}", work.display()));
+            Box::new(move |e: &mut Editor| {
+                done?;
+                let as_new = to.is_some();
+                if as_new {
+                    e.remember(&work);
+                }
+                if let Some(at) = e.graphs.iter().position(|o| o.id == id) {
+                    e.graphs[at].doc.written(work.clone(), text, as_new);
+                    let name = e.graphs[at].name(&e.graphs);
+                    e.note(&name, Said::new(Kind::File, "", format!("saved {}", work.display())));
+                }
+                Ok(())
+            }) as Then
+        });
+        Ok(())
     }
 
     /// Picks an entry of the open picker.
@@ -513,38 +590,14 @@ impl Editor {
                 if let Some(id) = open.filter(|_| !beside).map(|o| o.id) {
                     self.shown = Some(id);
                 } else {
-                    let (doc, lost) = Document::open(&path)?;
-                    let name = doc.name();
-                    self.add(doc, Around::default());
-                    if let Some(lost) = lost {
-                        self.say(&name, lost);
-                    }
+                    self.read(path.clone(), false);
                 }
                 self.remember(&path);
             }
-            Command::OpenCopy(path) => {
-                let (doc, lost) = Document::copy_of(&path)?;
-                let name = doc.name();
-                self.add(doc, Around::default());
-                if let Some(lost) = lost {
-                    self.say(&name, lost);
-                }
-            }
+            Command::OpenCopy(path) => self.read(PathBuf::from(path), true),
             Command::New => self.add(Document::default(), Around::default()),
-            Command::Save => {
-                let doc = &mut self.get(&Which::Shown)?.doc;
-                doc.save()?;
-                let path = doc.path.clone().expect("saved");
-                let name = doc.name();
-                self.note(&name, Said::new(Kind::File, "", format!("saved {}", path.display())));
-            }
-            Command::SaveAs(path) => {
-                let doc = &mut self.get(&Which::Shown)?.doc;
-                doc.save_as(&path)?;
-                let name = doc.name();
-                self.remember(Path::new(&path));
-                self.note(&name, Said::new(Kind::File, "", format!("saved {path}")));
-            }
+            Command::Save => self.write(None)?,
+            Command::SaveAs(path) => self.write(Some(PathBuf::from(path)))?,
             Command::Close(which) => {
                 let at = self.find(&which)?;
                 match self.graphs[at].doc.dirty() {

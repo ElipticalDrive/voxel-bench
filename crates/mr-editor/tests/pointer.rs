@@ -71,6 +71,10 @@ impl Hand {
             ..Default::default()
         };
         self.app.logic(&self.ctx);
+        // What a frame asked of a file is there by the next.
+        if self.app.editor.files.busy() {
+            self.app.editor.settle();
+        }
         let app = &mut self.app;
         let out = self.ctx.run_ui(input, |ui| app.draw(ui));
         self.texts.clear();

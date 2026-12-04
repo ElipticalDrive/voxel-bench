@@ -17,6 +17,7 @@ pub mod describe;
 pub mod doc;
 pub mod docks;
 pub mod editor;
+pub mod files;
 pub mod gesture;
 pub mod icon;
 pub mod kept;
@@ -72,6 +73,8 @@ impl App {
         for path in paths {
             editor.push(Command::Open { path: path.clone(), beside: false });
         }
+        // Before the window opens: its first frame has them.
+        editor.settle();
         App { editor, ui: ui::Ui::default(), script, store: None, close_at: None, sized_from_screen: false }
     }
 
