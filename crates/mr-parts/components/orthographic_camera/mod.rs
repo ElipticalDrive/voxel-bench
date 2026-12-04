@@ -32,10 +32,15 @@ impl Camera for Orthographic {
 
 impl Orthographic {
     /// Looking from `eye` at `target` (y up), the view `extent` high, moved up by `shift`.
+    /// The axes are found in `f64` and rounded once (once a frame; the rays stay `f32`).
     fn looking(eye: Vec3, target: Vec3, extent: f32, shift: f32) -> Orthographic {
-        let forward = math::normalize(math::sub(target, eye));
-        let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
-        Orthographic { eye, forward, right, up: math::cross(right, forward), half: extent / 2.0, shift }
+        type V = [f64; 3];
+        let unit = |a: V| a.map(|x| x / (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt());
+        let cross = |a: V, b: V| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let forward = unit([0, 1, 2].map(|i| f64::from(target[i]) - f64::from(eye[i])));
+        let right = unit(cross(forward, [0.0, 1.0, 0.0]));
+        let f32s = |v: V| v.map(|x| x as f32);
+        Orthographic { eye, forward: f32s(forward), right: f32s(right), up: f32s(cross(right, forward)), half: extent / 2.0, shift }
     }
     /// What its WGSL binding holds: eye, forward, right, up, half the height, the shift.
     fn words(&self) -> Vec<u32> {

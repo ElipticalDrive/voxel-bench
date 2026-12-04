@@ -30,10 +30,15 @@ impl Camera for Panoramic {
     }
 }
 
+/// The axes are found in `f64` and rounded once (once a frame; the rays stay `f32`).
 fn aimed(p: &View) -> Panoramic {
-    let forward = math::normalize(math::sub(p.target, p.eye));
-    let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
-    Panoramic { eye: p.eye, forward, right, up: math::cross(right, forward) }
+    type V = [f64; 3];
+    let unit = |a: V| a.map(|x| x / (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt());
+    let cross = |a: V, b: V| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let forward = unit([0, 1, 2].map(|i| f64::from(p.target[i]) - f64::from(p.eye[i])));
+    let right = unit(cross(forward, [0.0, 1.0, 0.0]));
+    let f32s = |v: V| v.map(|x| x as f32);
+    Panoramic { eye: p.eye, forward: f32s(forward), right: f32s(right), up: f32s(cross(right, forward)) }
 }
 
 impl Panoramic {
