@@ -18,13 +18,87 @@ pub struct Runs {
     size: [i32; 3],
     /// Per column (x fastest, then z): its first run and how many it has.
     columns: Vec<[u32; 2]>,
-    /// Every column's runs, each: the y it starts at and its material.
+    /// Every column's runs, each: the y it starts at and its material. A column whose runs
+    /// changed has them written again in place if they fit, else at the end; what no column
+    /// names any more is left until it is half of all, then the runs are made afresh.
     runs: Vec<[u32; 2]>,
+    /// Runs no column names.
+    unused: usize,
+    /// Runs and column entries written by changes kept without making all afresh.
+    touched: u64,
+    /// Times all were made afresh.
+    made: u64,
 }
 
 impl Runs {
+    /// The changes applied: the columns they touch written again alone where every non-empty
+    /// change is inside the bounds, else (or where unused runs grew to half of all) all made
+    /// afresh.
+    fn update(&mut self, changes: &[world_changes::Change]) {
+        for ch in changes {
+            if ch.material == 0 {
+                self.cells.remove(&ch.cell);
+            } else {
+                self.cells.insert(ch.cell, ch.material);
+            }
+        }
+        let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
+        if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
+            return self.rebuild();
+        }
+        let mut done = std::collections::HashSet::new();
+        for ch in changes.iter().filter(|ch| inside(ch.cell)) {
+            let col = ((ch.cell[2] - self.min[2]) * self.size[0] + (ch.cell[0] - self.min[0])) as usize;
+            if !done.insert(col) {
+                continue;
+            }
+            let runs = self.column(ch.cell[0], ch.cell[2]);
+            let [first, count] = self.columns[col];
+            // Unused: what the old place holds beyond the new runs, or all of it.
+            let first = if runs.len() <= count as usize {
+                self.runs[first as usize..first as usize + runs.len()].copy_from_slice(&runs);
+                self.unused += count as usize - runs.len();
+                first as usize
+            } else {
+                self.runs.extend_from_slice(&runs);
+                self.unused += count as usize;
+                self.runs.len() - runs.len()
+            };
+            self.columns[col] = [first as u32, runs.len() as u32];
+            self.touched += runs.len() as u64 + 1;
+        }
+        if 2 * self.unused > self.runs.len() {
+            self.rebuild();
+        }
+    }
+
+    /// The runs of column (x, z) from the cells, as [`Runs::rebuild`] makes them.
+    fn column(&self, x: i32, z: i32) -> Vec<[u32; 2]> {
+        let mut runs = vec![];
+        let mut open: Option<(i32, u16)> = None;
+        for y in self.min[1]..self.min[1] + self.size[1] {
+            let Some(&m) = self.cells.get(&[x, y, z]) else { continue };
+            match open {
+                Some((end, om)) if end == y && om == m => open = Some((end + 1, m)),
+                _ => {
+                    if let Some((end, _)) = open.filter(|&(end, _)| end != y) {
+                        runs.push([end as u32, 0]);
+                    }
+                    runs.push([y as u32, m as u32]);
+                    open = Some((y + 1, m));
+                }
+            }
+        }
+        if let Some((end, _)) = open {
+            runs.push([end as u32, 0]);
+        }
+        runs
+    }
+
     /// The runs made afresh from the cells.
     fn rebuild(&mut self) {
+        self.unused = 0;
+        self.made += 1;
         let mut cells: Vec<_> = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
         let lo = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
         let hi = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
@@ -127,15 +201,7 @@ impl DynNode for Node {
             0 => {
                 let changes: &world_changes::Value = io.input(0);
                 if !changes.is_empty() {
-                    let r = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        if ch.material == 0 {
-                            r.cells.remove(&ch.cell);
-                        } else {
-                            r.cells.insert(ch.cell, ch.material);
-                        }
-                    }
-                    r.rebuild();
+                    Arc::make_mut(&mut self.0).update(changes);
                     self.1 += 1;
                 }
             }
@@ -178,5 +244,52 @@ pub fn component() -> Component {
             "Per column, sorted runs of equal cells, found by bisection.",
             mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use world_changes::Change;
+
+    fn next(s: &mut u64) -> u32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u32
+    }
+
+    /// After random batches of changes inside a box set by the first, the runs kept by the
+    /// changes answer every lookup as runs made afresh; a batch writes at most one column's
+    /// runs and entry per column it touches, and all is made afresh in few batches.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 13u64;
+        for round in 0..40 {
+            let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
+            let n = [2 + r(8), 2 + r(8), 2 + r(8)];
+            let mut kept = Runs::default();
+            kept.update(&[Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);
+            let made = kept.made;
+            for _ in 0..30 {
+                let mut batch = HashMap::new();
+                for _ in 0..r(20) {
+                    batch.insert([r(n[0]), r(n[1]), r(n[2])], if r(3) == 0 { 0 } else { 1 + r(3) as u16 });
+                }
+                let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+                let columns: std::collections::HashSet<_> = batch.keys().map(|c| (c[0], c[2])).collect();
+                let before = kept.touched;
+                kept.update(&changes);
+                assert!(kept.touched - before <= columns.len() as u64 * (n[1] as u64 + 2), "round {round}");
+                let mut fresh = Runs { cells: kept.cells.clone(), ..Runs::default() };
+                fresh.rebuild();
+                for z in -1..=n[2] {
+                    for y in -1..=n[1] {
+                        for x in -1..=n[0] {
+                            assert_eq!(kept.material([x, y, z]), fresh.material([x, y, z]), "round {round}");
+                        }
+                    }
+                }
+            }
+            assert!(kept.made - made <= 10, "round {round}: made afresh {} times", kept.made - made);
+        }
     }
 }
