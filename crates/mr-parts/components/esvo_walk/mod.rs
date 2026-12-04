@@ -462,7 +462,7 @@ mod tests {
         let ray = Ray { origin, dir };
         let want = nearest_cell_in::<Full>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
         let [plain, skipping] = walks(([0; 3], [2; 3]), &cells, &ray);
-        assert_eq!(bits(plain.clone()), bits(want.clone()), "{ray:?}");
+        assert_eq!(bits(plain), bits(want), "{ray:?}");
         assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
         plain
     }
@@ -486,7 +486,7 @@ mod tests {
             |m, _| (m.cells([0; 3], [8; 3], 1, 4, 5), m.ray_at([0; 3], [8; 3])),
             |(cells, ray)| {
                 let [plain, skipping] = walks(([0; 3], [8; 3]), cells, ray);
-                assert_eq!(bits(plain.clone()), bits(skipping), "{ray:?}, skipping");
+                assert_eq!(bits(plain), bits(skipping), "{ray:?}, skipping");
                 bits(plain)
             },
             |(cells, ray)| {
