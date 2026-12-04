@@ -1,0 +1,4 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+tile_binned_triangles vs triangle_rays (scalar on cpu; case tie any; case plane miss; fed by random_triangles, random_camera, random_pose)	hits	7246/12288	orientation=4119 largest 3 by 0,4069,50	t=3761 largest 25 by 0,2543,1093,109,15,1
+tile_binned_triangles vs triangle_rays (scalar on cpu; case tie any; case plane miss; hits gives no orientation; fed by random_triangles, random_camera, random_pose)	hits	8527/12288	t=3761 largest 25 by 0,2543,1093,109,15,1

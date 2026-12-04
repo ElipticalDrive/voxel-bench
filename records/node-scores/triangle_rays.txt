@@ -1,0 +1,4 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+triangle_rays vs triangle_rays (scalar on cpu; fed by random_triangles, random_camera, random_pose)	hits	12288/12288
+triangle_rays vs triangle_rays (scalar on cpu; hits gives no orientation; fed by random_triangles, random_camera, random_pose)	hits	12288/12288
