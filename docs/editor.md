@@ -87,7 +87,8 @@ Esc in a tile leaves it.
 - ⇄ swaps the View and the graph; ⚙ opens the preferences (interface scale, text scale, and
   Reset); a notice and the reason a command was refused are written at the end.
 
-**A graph's state** is the dot on its tab, the line under the canvas's top edge, in the Status
+**A graph's state** is the dot on its tab, the line under the canvas's top edge (one row, cut
+where it is longer, whole on hover: the canvas does not move when it changes), in the Status
 and in the View's tiles. It is one of:
 
 | State | Colour | Says |

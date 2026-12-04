@@ -609,3 +609,29 @@ fn paused_an_edit_waits_until_it_runs_again() {
         assert!(t.elapsed() < Duration::from_secs(120), "not followed");
     }
 }
+
+#[test]
+fn the_canvas_stays_where_it_is_when_the_program_lands() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    // A narrow graph pane: a state said at length took more rows than a short one.
+    for c in ["dock graph left", "dock-size left 0.12"] {
+        app.editor.push(Command::parse(c).unwrap());
+    }
+    let t = Instant::now();
+    let mut time = 0.0;
+    let mut strip = |app: &mut App| {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        let texts = painted(app, &ctx, time, vec![]);
+        texts.iter().find(|x| x.0.starts_with("default kernel")).map(|x| x.1.min.y)
+    };
+    let mut ys = vec![];
+    while app.editor.shown().is_none() || !app.editor.compiled() {
+        ys.extend(strip(&mut app));
+    }
+    (0..3).for_each(|_| ys.extend(strip(&mut app)));
+    assert!(ys.len() > 3);
+    assert!(ys.iter().all(|y| *y == ys[0]), "{ys:?}");
+}

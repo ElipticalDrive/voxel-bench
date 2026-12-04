@@ -297,24 +297,27 @@ impl Canvas {
         done.0.into_iter().for_each(|c| editor.push(c));
     }
 
-    /// The graph's state, and what belongs to nothing drawn.
+    /// The graph's state, and what belongs to nothing drawn. The state is one row whatever it
+    /// says (cut, whole on hover): the canvas under it stays where it is when the state changes.
     fn state(&mut self, ui: &mut Ui, state: &State, scene: &Scene, done: &mut Done) {
         ui.add_space(3.0);
-        ui.horizontal_wrapped(|ui| {
+        let row = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.set_height(row);
             ui.add_space(4.0);
-            dot(ui, state);
-            ui.label(RichText::new(state.to_string()).color(colour(state)));
-            if matches!(state, State::Failed(_)) && ui.button("↻ restart").clicked() {
-                done.0.push(Command::Restart(Which::Shown));
+            if ui.small_button("tidy").on_hover_text("every node to where the layout puts it").clicked() {
+                done.0.extend([Command::Tidy, Command::Look(Camera::Fit)]);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("fit").on_hover_text("the whole graph (double click on the background)").clicked() {
+                done.0.push(Command::Look(Camera::Fit));
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
-                if ui.small_button("tidy").on_hover_text("every node to where the layout puts it").clicked() {
-                    done.0.extend([Command::Tidy, Command::Look(Camera::Fit)]);
+                dot(ui, state);
+                if matches!(state, State::Failed(_)) && ui.small_button("↻ restart").clicked() {
+                    done.0.push(Command::Restart(Which::Shown));
                 }
-                if ui.small_button("fit").on_hover_text("the whole graph (double click on the background)").clicked() {
-                    done.0.push(Command::Look(Camera::Fit));
-                }
+                ui.add(egui::Label::new(RichText::new(state.to_string()).color(colour(state))).truncate());
             });
         });
         for r in &scene.nowhere {
