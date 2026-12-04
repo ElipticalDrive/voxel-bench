@@ -4,6 +4,8 @@
 //! the faces' shared order. Back faces are skipped. Nothing hit: `Hit::MISS`. Scalar only: the
 //! bins are lists of a length known only after the faces are counted, and WGSL here has no
 //! storage that grows in a pass of its own to make them in.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -154,6 +156,7 @@ pub fn component() -> Component {
         }],
         code: vec![("scalar", ray_query::holdings_code!("hits, bin", "hits"))],
         meta: &[("is", "technique")],
+        known: mr_core::known_maker(known::answers),
         ..Component::new(
             "The nearest front face hit through each pixel, faces binned into screen tiles.",
             mr_core::node_maker(|k| {
