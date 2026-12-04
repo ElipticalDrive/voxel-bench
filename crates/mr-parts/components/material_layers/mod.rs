@@ -8,10 +8,7 @@
 //! layer), then edits two layers, so an update costs the changes alone, times the layers; the
 //! GPU's tables are laid out anew after each update. It offers no `empty` (nothing in it knows
 //! a box empty but by asking every cell of every layer).
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashSet, sync::Arc};
 
 use crate::edges::{
     voxel_volume::{self, VoxelVolume},
@@ -37,10 +34,10 @@ fn first_slot(cell: [i32; 3], room: usize) -> usize {
 
 impl Layers {
     fn apply(&mut self, ch: &Change) {
-        if let Some(i) = self.layers.iter_mut().position(|(_, cells)| cells.remove(&ch.cell)) {
-            if self.layers[i].1.is_empty() {
-                self.layers.remove(i);
-            }
+        if let Some(i) = self.layers.iter_mut().position(|(_, cells)| cells.remove(&ch.cell))
+            && self.layers[i].1.is_empty()
+        {
+            self.layers.remove(i);
         }
         if ch.material == 0 {
             if self.layers.is_empty() {
@@ -195,6 +192,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     /// Random changes over a few frames (cells set, set anew to another material and emptied)
     /// agree with a map of the cells: every material, one layer per material in use, the
