@@ -1485,8 +1485,11 @@ fn a_planted_region_is_respected() {
     let native = |api: &str| apis.iter().any(|(n, d)| *n == api && d.facts.native);
     let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(_, c)| {
         let c = c();
-        let at = |r: Region| r.at(|k| c.knobs.iter().find(|d| d.name == k).expect("declared").default);
-        c.outputs.iter().flat_map(|p| p.within.iter().map(|w| at(w.region))).collect::<Vec<_>>()
+        let default = |k: &str| c.knobs.iter().find(|d| d.name == k).expect("declared").default;
+        // Only regions it stays inside under a setting of its own: at its defaults it may leave
+        // them, so a technique not stating one is seen fed outside.
+        let own = |w: &&mr_core::Within| w.when.iter().any(|&(k, v)| default(k) != v);
+        c.outputs.iter().flat_map(|p| p.within.iter().filter(own).map(|w| w.region.at(default))).collect::<Vec<_>>()
     }).collect();
     assert!(!regions.is_empty(), "no generator states a region it can stay inside");
     let (name, input, region) = lib
