@@ -36,11 +36,62 @@ pub struct Mips {
     /// Levels 1.., and their bits.
     levels: Vec<Level>,
     bits: Vec<u32>,
+    /// Words of the grid and the bits written by changes kept without making all afresh.
+    touched: u64,
+    /// Times all were made afresh.
+    made: u64,
 }
 
 impl Mips {
+    /// The changes applied where every non-empty one is inside the bounds (else all made
+    /// afresh): each its cell's word, and a cube's bit at each level up to where it stays as it
+    /// was (set; cleared where its eight cells or cubes below are all clear).
+    fn update(&mut self, changes: &[world_changes::Change]) {
+        for ch in changes {
+            if ch.material == 0 {
+                self.cells.remove(&ch.cell);
+            } else {
+                self.cells.insert(ch.cell, ch.material);
+            }
+        }
+        let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
+        if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
+            return self.rebuild();
+        }
+        for ch in changes.iter().filter(|ch| inside(ch.cell)) {
+            let c = ch.cell;
+            let r = [0, 1, 2].map(|a| c[a] - self.min[a]);
+            self.grid[((r[2] * self.size[1] + r[1]) * self.size[0] + r[0]) as usize] = ch.material as u32;
+            self.touched += 1;
+            for l in 0..self.levels.len() {
+                let level = self.levels[l];
+                let q = [0, 1, 2].map(|i| (c[i] >> (l + 1)) - level.lo[i]);
+                // Set where any of the eight cells (or cubes) below is.
+                let set = ch.material != 0
+                    || (0..8).any(|k| {
+                        let d = [k & 1, (k >> 1) & 1, k >> 2];
+                        let below = [0, 1, 2].map(|i| ((c[i] >> (l + 1)) << 1) + d[i]);
+                        if l == 0 {
+                            self.material(below) != 0
+                        } else {
+                            let under = self.levels[l - 1];
+                            let p = [0, 1, 2].map(|i| below[i] - under.lo[i]);
+                            (0..3).all(|i| p[i] >= 0 && p[i] < under.size[i]) && self.bit(&under, p)
+                        }
+                    });
+                if self.bit(&level, q) == set {
+                    break;
+                }
+                let idx = ((q[2] * level.size[1] + q[1]) * level.size[0] + q[0]) as u32;
+                self.bits[(level.word + idx / 32) as usize] ^= 1 << (idx % 32);
+                self.touched += 1;
+            }
+        }
+    }
+
     /// The grid and the pyramid made afresh from the cells.
     fn rebuild(&mut self) {
+        self.made += 1;
         let lo = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
         let hi = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
         let (Some(lo), Some(hi)) = (lo, hi) else {
@@ -176,15 +227,7 @@ impl DynNode for Node {
             0 => {
                 let changes: &world_changes::Value = io.input(0);
                 if !changes.is_empty() {
-                    let m = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        if ch.material == 0 {
-                            m.cells.remove(&ch.cell);
-                        } else {
-                            m.cells.insert(ch.cell, ch.material);
-                        }
-                    }
-                    m.rebuild();
+                    Arc::make_mut(&mut self.0).update(changes);
                     self.1 += 1;
                 }
             }
@@ -232,5 +275,51 @@ pub fn component() -> Component {
             "A dense grid of materials under a pyramid of occupancy bits that answers `empty`.",
             mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use world_changes::Change;
+
+    fn next(s: &mut u64) -> u32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u32
+    }
+
+    /// After random batches of changes inside a box set by the first, the grid and pyramid
+    /// kept by the changes are word for word those made afresh over the same box (the box's
+    /// corners kept solid), and a change writes at most its cell's word and one bit per level.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 23u64;
+        for round in 0..40 {
+            let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
+            let n = [3 + r(14), 3 + r(14), 3 + r(14)];
+            let corners = [[-1; 3], n.map(|v| v - 2)];
+            let mut kept = Mips::default();
+            kept.update(&corners.map(|cell| Change { cell, material: 1 }));
+            let made = kept.made;
+            for _ in 0..30 {
+                let mut batch = HashMap::new();
+                for _ in 0..r(30) {
+                    let c = [r(n[0]) - 1, r(n[1]) - 1, r(n[2]) - 1];
+                    if !corners.contains(&c) {
+                        batch.insert(c, if r(2) == 0 { 0 } else { 1 + r(3) as u16 });
+                    }
+                }
+                let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+                let before = kept.touched;
+                kept.update(&changes);
+                assert!(kept.touched - before <= changes.len() as u64 * (1 + kept.levels.len() as u64), "round {round}");
+                let mut fresh = Mips { cells: kept.cells.clone(), ..Mips::default() };
+                fresh.rebuild();
+                assert_eq!((kept.min, kept.size), (fresh.min, fresh.size), "round {round}");
+                assert_eq!(kept.grid, fresh.grid, "round {round}");
+                assert_eq!(kept.bits, fresh.bits, "round {round}");
+            }
+            assert_eq!(kept.made, made, "round {round}");
+        }
     }
 }
