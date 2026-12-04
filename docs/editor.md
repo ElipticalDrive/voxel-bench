@@ -50,7 +50,8 @@ The left and bottom docks start collapsed to a strip.
 **Moving panes.** Drag a tab to another dock to move the pane there; drag it over the centre
 and it goes into a window of its own; right-click a tab for the same as a menu (show in the
 centre, open in a window of its own, move to a dock). A window of its own has ↙ to put the pane
-back where it came from.
+back where it came from; it carries the editor's icon (four voxels, drawn in code), as the main
+window does.
 
 **Docks.** A dock's top has ◀ ▶ ⏷ to collapse it to a strip, 📌 to keep it open while it is
 shown from a strip, and ↗ to put the pane in front into a window. Resting the pointer on a

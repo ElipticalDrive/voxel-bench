@@ -4,6 +4,7 @@
 use mr_testing::graph_text;
 use std::{
     fs,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -663,4 +664,44 @@ fn the_preferences_hold_what_the_kept_files_hold_that_the_user_sets() {
         assert_eq!(now, on, "{name}");
     }
     assert_eq!(app.editor.want, Some(30.0));
+}
+
+#[test]
+fn every_window_carries_the_icon_drawn_in_code() {
+    use mr_editor::icon;
+    let side = icon::SIDE as usize;
+    let rgba = icon::rgba(icon::SIDE);
+    assert_eq!(rgba.len(), side * side * 4);
+    let at = |x: usize, y: usize| &rgba[(y * side + x) * 4..][..4];
+    // Transparent around, opaque inside, each face's shade where a pixel is wholly on it.
+    assert!([(0, 0), (side - 1, 0), (0, side - 1), (side - 1, side - 1)].iter().all(|&(x, y)| at(x, y)[3] == 0));
+    assert_eq!(at(side / 2, side / 2)[3], 255);
+    for shade in icon::SHADES {
+        assert!(rgba.chunks(4).any(|p| p[..3] == shade && p[3] == 255), "{shade:?}");
+    }
+    assert!(rgba.chunks(4).any(|p| p[3] > 0 && p[3] < 255), "smooth edges");
+    assert_eq!(icon::rgba(16).len(), 16 * 16 * 4);
+    // The main window's and a popped-out pane's.
+    assert!(Arc::ptr_eq(icon::viewport("x").icon.as_ref().unwrap(), &icon::data()));
+    // As a backend of native windows takes a pane's window: its builder.
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(false);
+    let builders = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let seen = builders.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut v| {
+        seen.borrow_mut().push(v.builder.clone());
+        let mut input = egui::RawInput { viewport_id: v.ids.this, ..Default::default() };
+        input.viewports.insert(v.ids.this, Default::default());
+        ctx.run_ui(input, |ui| (v.viewport_ui_cb)(ui)).drop_without_applying_deltas();
+    });
+    let mut app = App::new(&[], None);
+    app.editor.push(Command::parse("dock keys window").unwrap());
+    for k in 0..3 {
+        let input = egui::RawInput { time: Some(k as f64 * 0.1), ..Default::default() };
+        app.logic(&ctx);
+        ctx.run_ui(input, |ui| app.draw(ui)).drop_without_applying_deltas();
+    }
+    let builders = builders.borrow();
+    assert!(!builders.is_empty());
+    assert!(builders.iter().all(|b| b.icon.as_ref().is_some_and(|i| Arc::ptr_eq(i, &icon::data()))));
 }

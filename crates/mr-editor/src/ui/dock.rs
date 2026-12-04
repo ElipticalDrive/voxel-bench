@@ -385,7 +385,7 @@ impl Ui {
         for t in editor.docks.windows.clone().into_iter().filter(|t| alone != Some(t.pane)) {
             let id = pane_viewport(t.pane);
             let about = t.pane.about();
-            let builder = egui::ViewportBuilder::default().with_title(format!("MultiRenderer: {}", about.title)).with_inner_size(about.window);
+            let builder = crate::icon::viewport(&format!("MultiRenderer: {}", about.title)).with_inner_size(about.window);
             if editor.to_focus == Some(t.pane) {
                 ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
             }

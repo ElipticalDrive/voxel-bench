@@ -18,6 +18,7 @@ pub mod doc;
 pub mod docks;
 pub mod editor;
 pub mod gesture;
+pub mod icon;
 pub mod kept;
 pub mod layout;
 pub mod prefs;
@@ -190,7 +191,7 @@ pub fn run(paths: &[String]) -> Result<(), String> {
     let named = std::env::var_os(prefs::CONFIG).is_some_and(|d| !d.is_empty());
     let dir = prefs::dir_of(|v| std::env::var_os(v)).filter(|_| script.is_none() || named);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("MultiRenderer").with_app_id("multirenderer").with_inner_size([1600.0, 950.0]),
+        viewport: icon::viewport("MultiRenderer").with_app_id("multirenderer").with_inner_size([1600.0, 950.0]),
         persist_window: dir.is_some(),
         persistence_path: dir.as_deref().map(prefs::eframe_file),
         ..Default::default()
