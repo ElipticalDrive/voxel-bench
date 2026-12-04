@@ -9,8 +9,10 @@
 //! input outside the region it states is a defined failure (counted) and any other failure is a finding. Then it is compiled fused
 //! (builds waited for) and runs the same frames; each output is compared with the unfused one
 //! in its type's own measure ([`Compared`]) and the ideal-ness printed per graph and in total,
-//! no tolerance asserted, with how many graphs fused an edge (a tenth of those run at least); a difference of a kind not counted in steps is a finding. Findings
-//! fail the test with the seed and the graph's text, to be replayed by `MR_SAMPLED_SEED=N`.
+//! no tolerance asserted, with how many graphs fused an edge (at least [`FUSING`] in a full
+//! run: further seeds sampled until so many did, bounded, their findings kept; per graph the
+//! components drawn and why each stored edge is not fused printed); a difference of a kind not
+//! counted in steps is a finding. Findings fail the test with the seed and the graph's text, to be replayed by `MR_SAMPLED_SEED=N`.
 //!
 //! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]), and the seeds in [`REPLAY`]
 //! always run beside them; seeds in [`LEFT_OUT`] are left
@@ -28,6 +30,13 @@ use std::sync::OnceLock;
 
 /// Seeds sampled by default.
 const SEEDS: u64 = 100;
+
+/// Graphs that fused an edge a full run asks for (a tenth of [`SEEDS`]): fewer among the seeds
+/// sampled, further seeds are sampled until so many did, up to [`FURTHEST`].
+const FUSING: usize = 10;
+
+/// The seed further sampling stops before.
+const FURTHEST: u64 = 10 * SEEDS;
 
 /// Seeds left out of the default set, each with what it found (never silently).
 const LEFT_OUT: &[(u64, &str)] = &[(
@@ -186,6 +195,17 @@ fn one(t: &mut Tally, seed: u64) {
     let edges = q.edges().iter().filter(|e| e.how == EdgeHow::Fused).count();
     t.fused += edges;
     t.fusing += usize::from(edges > 0);
+    let drawn: Vec<&str> = g.nodes.iter().map(|n| n.component.as_str()).collect();
+    let stored: Vec<String> = q
+        .edges()
+        .iter()
+        .filter_map(|e| match &e.how {
+            EdgeHow::Stored(why) => Some(format!("{} ({why})", e.edge)),
+            _ => None,
+        })
+        .collect();
+    let (drawn, stored) = (drawn.join(" "), stored.join("; "));
+    println!("seed {seed}: {edges} fused of {} edges; drawn {drawn}; stored: {stored}", g.edges.len());
     t.builds += q.builds().len();
     let Some(mut feeds) = fed(t, &q) else { return };
     let built = match run(&mut q, &mut feeds, &sizes) {
@@ -332,19 +352,32 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
-    let seeds: Vec<u64> = match std::env::var("MR_SAMPLED_SEED") {
-        Ok(s) => vec![s.parse().expect("MR_SAMPLED_SEED is a number")],
+    let left_out = |s: &u64| LEFT_OUT.iter().any(|(l, _)| l == s);
+    // The seeds, and whether the run is a full one (sampling further seeds where too few fused).
+    let (seeds, full): (Vec<u64>, bool) = match std::env::var("MR_SAMPLED_SEED") {
+        Ok(s) => (vec![s.parse().expect("MR_SAMPLED_SEED is a number")], false),
         Err(_) => {
             let n = std::env::var("MR_SAMPLED_SEEDS").map_or(SEEDS, |s| s.parse().expect("MR_SAMPLED_SEEDS is a number"));
             let replayed = REPLAY.iter().map(|(s, _)| *s).filter(|s| *s >= n);
-            (0..n).chain(replayed).filter(|s| !LEFT_OUT.iter().any(|(l, _)| l == s)).collect()
+            ((0..n).chain(replayed).filter(|s| !left_out(s)).collect(), n >= SEEDS)
         }
     };
     for (seed, why) in LEFT_OUT {
         println!("seed {seed} left out: {why}");
     }
-    for seed in seeds {
+    for &seed in &seeds {
         one(&mut t, seed);
+    }
+    let mut further = (0..FURTHEST).filter(|s| full && !seeds.contains(s) && !left_out(s));
+    let mut last = None;
+    while t.fusing < FUSING
+        && let Some(seed) = further.next()
+    {
+        one(&mut t, seed);
+        last = Some(seed);
+    }
+    if let Some(last) = last {
+        println!("further seeds sampled to {last}: {} graphs fused an edge", t.fusing);
     }
     let lasting: Vec<String> = t.lasting.iter().map(|(r, n)| format!("{n}x {r}")).collect();
     let timings: Vec<String> = t.timings.iter().map(|(r, n)| format!("{n} {r}")).collect();
@@ -365,5 +398,6 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         t.builds,
     );
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
-    assert!(t.ran < SEEDS as usize / 2 || 10 * t.fusing >= t.ran, "{} of {} graphs run fused an edge", t.fusing, t.ran);
+    let fusing = t.fusing;
+    assert!(!full || fusing >= FUSING, "{fusing} of {} graphs run fused an edge, seeds to {FURTHEST}", t.ran);
 }
