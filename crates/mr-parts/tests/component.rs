@@ -1,0 +1,275 @@
+//! The rules the library-walking tests ask of every part, asked of one part alone, in seconds,
+//! by `scripts/check.py component NAME` (`MR_CHECK_COMPONENT=NAME`; ignored by the whole run,
+//! whose binding, reference and state tests ask the same of every part):
+//! - its directory keeps the naming rule of `binding.rs` (its files name no part they may not
+//!   name; no file outside it names it);
+//! - the library takes it (no refusal of [`mr_core::meta`], no state read undeclared);
+//! - its WGSL is well formed: directive lines (`$if`, `$with`, `$holds`, `$else`, `$end`) alone
+//!   on their lines, known and balanced; no name it declares is a builtin function's or a
+//!   reserved word; it parses (WGSL's grammar, the `$` forms stood in for by names).
+//!
+//! The lint of the WGSL is tried on planted code too (the tests not ignored).
+mod naming;
+
+/// The part `MR_CHECK_COMPONENT` names, as (kind directory, name).
+fn asked() -> (&'static str, String) {
+    let name = std::env::var("MR_CHECK_COMPONENT").expect("MR_CHECK_COMPONENT names a part");
+    let root = naming::root();
+    let kind = ["components", "nodes", "edges", "apis", "worlds"]
+        .into_iter()
+        .find(|k| root.join(naming::PARTS).join(k).join(&name).join("mod.rs").is_file())
+        .unwrap_or_else(|| panic!("`{name}`: no directory crates/mr-parts/*/{name}/mod.rs"));
+    (kind, name)
+}
+
+#[test]
+#[ignore = "run by `scripts/check.py component NAME`"]
+fn its_directory_keeps_the_naming_rule() {
+    let (kind, name) = asked();
+    let v = naming::violations_of(&naming::root(), Some((kind, &name)));
+    assert!(v.is_empty(), "{kind}/{name}: the naming rule of binding.rs:\n{}", v.join("\n"));
+}
+
+#[test]
+#[ignore = "run by `scripts/check.py component NAME`"]
+fn the_library_takes_it() {
+    let (kind, name) = asked();
+    if kind != "components" {
+        return;
+    }
+    let lib = mr_parts::library();
+    let c = lib.component(&name).unwrap_or_else(|| panic!("`{name}` is in no library"));
+    // Read by check.py: whether its doc states it lossy, so a score below 100 % is expected.
+    println!("lossy: {}", c.doc.to_lowercase().contains("lossy"));
+    if let Some(why) = mr_core::meta::refusal(&lib, &name, &c) {
+        panic!("{name}: the library refuses it: {why}");
+    }
+    let mine = format!("`{name}`");
+    let refused: Vec<String> = mr_core::meta::refused(&lib).into_iter().filter(|r| r.contains(&mine)).collect();
+    assert!(refused.is_empty(), "{name}: the library refuses:\n{}", refused.join("\n"));
+    for (n, r) in mr_core::check::undeclared_state_reads(&lib) {
+        if n == name {
+            match r {
+                Err(why) => panic!("{name}: reads its state without declaring it: {why}"),
+                Ok(mr_core::known::StateReads::NotCovered(why)) => println!("{name}: state reads not covered: {why}"),
+                Ok(_) => {}
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "run by `scripts/check.py component NAME`"]
+fn its_wgsl_is_well_formed() {
+    let (kind, name) = asked();
+    if kind != "components" {
+        return;
+    }
+    let lib = mr_parts::library();
+    let c = lib.component(&name).unwrap_or_else(|| panic!("`{name}` is in no library"));
+    let mut found = vec![];
+    let text = text_api(&lib);
+    for (i, (_, code)) in c.code.iter().filter(|(api, _)| *api == text).enumerate() {
+        found.extend(lint(code).into_iter().map(|e| format!("its WGSL #{i}: {e}")));
+    }
+    assert!(found.is_empty(), "{name}:\n{}", found.join("\n"));
+}
+
+/// The library's API of code given as text (WGSL), by its facts (this file names no API).
+fn text_api(lib: &mr_core::Library) -> &'static str {
+    lib.apis.iter().find(|(_, a)| !a.facts.native).expect("an API of text code").0
+}
+
+/// What every shader starts with (the wgsl part's prelude, the core's shared values).
+const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n";
+
+/// WGSL's builtin functions and the words it reserves that a helper might take as a name.
+const BUILTINS: &[&str] = &[
+    "abs", "acos", "acosh", "all", "any", "arrayLength", "asin", "asinh", "atan", "atan2", "atanh", "bitcast",
+    "ceil", "clamp", "cos", "cosh", "countLeadingZeros", "countOneBits", "countTrailingZeros", "cross", "degrees",
+    "determinant", "distance", "dot", "dot4I8Packed", "dot4U8Packed", "exp", "exp2", "extractBits", "faceForward",
+    "firstLeadingBit", "firstTrailingBit", "floor", "fma", "fract", "frexp", "insertBits", "inverseSqrt", "ldexp",
+    "length", "log", "log2", "max", "min", "mix", "modf", "normalize", "pow", "quantizeToF16", "radians", "reflect",
+    "refract", "reverseBits", "round", "saturate", "select", "sign", "sin", "sinh", "smoothstep", "sqrt", "step",
+    "tan", "tanh", "transpose", "trunc", "pack4x8snorm", "pack4x8unorm", "pack2x16snorm", "pack2x16unorm",
+    "pack2x16float", "unpack4x8snorm", "unpack4x8unorm", "unpack2x16snorm", "unpack2x16unorm", "unpack2x16float",
+    "storageBarrier", "workgroupBarrier", "atomicLoad", "atomicStore", "atomicAdd", "atomicMin", "atomicMax",
+    "atomicOr", "atomicAnd", "atomicXor", "atomicExchange", "atomicCompareExchangeWeak", "atomicSub",
+    "textureLoad", "textureStore", "textureSample", "textureDimensions", "f32", "i32", "u32", "f16", "bool",
+    "vec2", "vec3", "vec4", "mat2x2", "mat3x3", "mat4x4", "array", "ptr", "atomic", "sampler", "texture",
+    "as", "async", "await", "become", "class", "do", "enum", "final", "goto", "impl", "in", "macro", "match",
+    "mod", "move", "mut", "new", "null", "of", "override", "priv", "pub", "ref", "self", "static", "super",
+    "this", "throw", "try", "type", "typedef", "union", "unsafe", "use", "virtual", "where", "yield",
+];
+
+/// The problems of one WGSL text of a component: malformed directive lines, declared names a
+/// builtin or reserved word has, and its first syntax error.
+fn lint(code: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut depth = 0i64;
+    for (n, line) in code.lines().enumerate() {
+        let t = line.trim();
+        let at = |what: String| format!("line {}: {what}: `{t}`", n + 1);
+        if let Some(rest) = t.strip_prefix('$') {
+            let word: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
+            let after = &rest[word.len()..];
+            let bare = after.is_empty() || after.starts_with(char::is_whitespace);
+            match word.as_str() {
+                "if" | "holds" if bare && !after.trim().contains('.') => out.push(at("not `$if PORT.NAME` / `$holds PORT.PART`".into())),
+                "with" if bare && after.trim().is_empty() => out.push(at("`$with` names no feature".into())),
+                "else" | "end" if !after.trim().is_empty() => out.push(at(format!("`${word}` stands alone on its line"))),
+                "if" | "holds" | "with" | "else" | "end" => {}
+                _ if bare => out.push(at(format!("`${word}` is no directive (`$if`, `$with`, `$holds`, `$else`, `$end`)"))),
+                _ => {}
+            }
+        } else if ["$if ", "$holds ", "$with "].iter().any(|d| t.contains(d)) || t.ends_with("$else") || t.ends_with("$end") {
+            out.push(at("a directive stands at the start of its own line".into()));
+        }
+        // At module scope a builtin's name is taken (a local may shadow one).
+        let plain = uncomment(line);
+        if depth == 0 {
+            for name in declared(&plain) {
+                if BUILTINS.contains(&name.as_str()) {
+                    out.push(at(format!("declares `{name}` at module scope, a builtin's or reserved name")));
+                }
+            }
+        }
+        depth += plain.matches('{').count() as i64 - plain.matches('}').count() as i64;
+    }
+    // Every combination is resolved by one function; all on and all off cover the nesting.
+    for on in [true, false] {
+        match mr_core::chosen(code, |_, _| on, |_| on, |_, _| on) {
+            Err(e) => out.push(format!("directives: {e}")),
+            Ok(resolved) => {
+                if let Some(e) = syntax_error(&resolved) {
+                    out.push(format!("{e} (with every choice {})", if on { "taken" } else { "left" }));
+                }
+            }
+        }
+        if !out.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+fn uncomment(line: &str) -> String {
+    line.split("//").next().unwrap_or_default().to_string()
+}
+
+/// The names `line` declares: after `fn`, `let`, `var` (`var<...>`), `const`, `struct`,
+/// `alias`. Names written with `$` are the system's.
+fn declared(line: &str) -> Vec<String> {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let words: Vec<&str> = line.split(|c: char| !ident(c) && c != '$' && c != '<' && c != '>').filter(|w| !w.is_empty()).collect();
+    let mut out = vec![];
+    for w in words.windows(2) {
+        let kw = w[0].split('<').next().unwrap_or_default();
+        if ["fn", "let", "var", "const", "struct", "alias"].contains(&kw) && !w[1].starts_with('$') {
+            out.push(w[1].trim_end_matches(['<', '>']).to_string());
+        }
+    }
+    out
+}
+
+/// The text's `$` forms stood in for: literals where WGSL needs one (`$knob.K` a float,
+/// `$len.K`, `$count.P` and `$boxes.K` an integer, `$bound.P` a bool), else a name made of the
+/// form's words (`$self.query.cast` → `S_self_query_cast`), which WGSL takes wherever a name of
+/// a function, variable or type stands.
+fn stood_in(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code;
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        let len = tail.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).unwrap_or(tail.len());
+        let form = tail[..len].trim_end_matches('.');
+        let first = form.split('.').next().unwrap_or_default();
+        out.push_str(&match first {
+            "knob" => "1.0".to_string(),
+            "len" | "count" | "boxes" => "1u".to_string(),
+            "bound" => "true".to_string(),
+            _ => format!("S_{}", form.replace('.', "_")),
+        });
+        rest = &tail[form.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// naga's parser of a text language, its module given as a bare word: the binding rule reads
+/// `::NAME` as naming the part `NAME`, and naga's module is not the API part of that name.
+macro_rules! front_end {
+    ($language:ident) => {
+        naga::front::$language::parse_str
+    };
+}
+
+/// The first error of WGSL's grammar in `resolved` (directives resolved), if any. naga parses
+/// the whole text before it resolves names, so a name not found (a stand-in, or one the
+/// system declares) means the grammar held; any other error is said.
+fn syntax_error(resolved: &str) -> Option<String> {
+    let text = format!("{PRELUDE}{}", stood_in(resolved));
+    let e = front_end!(wgsl)(&text).err()?;
+    let message = e.message().to_string();
+    let unresolved = ["no definition in scope for identifier", "unknown type", "unknown scalar type"];
+    if unresolved.iter().any(|u| message.starts_with(u)) {
+        return None;
+    }
+    let line = e.location(&text).map_or(0, |l| l.line_number as usize).saturating_sub(PRELUDE.lines().count());
+    let shown = resolved.lines().nth(line.saturating_sub(1)).unwrap_or_default().trim();
+    Some(format!("does not parse: {message} (resolved line {line}: `{shown}`)"))
+}
+
+/// Code that a planted mistake breaks, one each.
+const PLANTED: &str = "
+fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
+    var miss: $type.query;
+    let lo = $volume.bounds_min();
+$if volume.empty
+    if ($volume.empty(lo, lo + vec3<i32>(4))) { return miss; }
+$end
+    let k = $knob.step * f32($len.0);
+    if ($bound.volume && k > 0.0) { return miss; }
+    return miss;
+}
+";
+
+#[test]
+fn well_formed_wgsl_passes_the_lint() {
+    assert_eq!(lint(PLANTED), Vec::<String>::new());
+}
+
+#[test]
+fn each_planted_mistake_is_found() {
+    let cases = [
+        ("$if volume.empty", "$if volume", "not `$if PORT.NAME`"),
+        ("$end\n", "$end x\n", "stands alone"),
+        ("$end\n", "", "`$if` without `$end`"),
+        ("\nfn $self", "\nfn abs(x: f32) -> f32 { return x; }\nfn $self", "builtin"),
+        ("    let lo = $volume.bounds_min();", "    let lo = ;", "does not parse"),
+        ("$if volume.empty\n", "    let x = 1; $holds volume.empty\n", "stands at the start"),
+        ("    return miss;\n}", "    return miss;\n", "does not parse"),
+        ("$if volume.empty", "$iff volume.empty", "no directive"),
+    ];
+    for (from, to, said) in cases {
+        let code = PLANTED.replacen(from, to, 1);
+        let found = lint(&code);
+        assert!(found.iter().any(|f| f.contains(said)), "`{to}` planted: {found:?}, not `{said}`");
+    }
+}
+
+/// The lint holds for every component of the library (so a new one's finding is its own).
+#[test]
+fn every_components_wgsl_passes_the_lint() {
+    let lib = mr_parts::library();
+    let mut found = vec![];
+    let text = text_api(&lib);
+    for &(name, _) in &lib.components {
+        let c = lib.component(name).unwrap();
+        for (_, code) in c.code.iter().filter(|(api, _)| *api == text) {
+            found.extend(lint(code).into_iter().map(|e| format!("{name}: {e}")));
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}

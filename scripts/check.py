@@ -4,6 +4,7 @@ A test binary far over its usual time gets a SLOW line (the history: scripts/che
 
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
   scripts/check.py one NAME
+  scripts/check.py component NAME [--no-record]
 
 Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
@@ -16,7 +17,15 @@ error before anything is built, and a run of names in which no test ran fails. `
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
 `rust-toolchain.toml`). `all`: everything. `one NAME`: component NAME alone, as the whole run
 checks every component (its known answers, its check against its reference, its scores
-printed and guarded against its record: references.rs `the_component_mr_check_one_names`)."""
+printed and guarded against its record: references.rs `the_component_mr_check_one_names`).
+`component NAME`: everything a new component meets, cheapest first, stopping at the first
+failure (the message leads with the component and the stage), the seconds of each stage
+said: (a) its own unit tests (`components::NAME::` of the library's tests); (b) the binding
+and metadata rules asked of its directory alone (tests/component.rs: the naming rule, the
+library's refusals, undeclared state reads); (c) its WGSL linted (directive lines, builtin
+names at module scope, WGSL's grammar); (d) `one NAME`; (e) its score records written by
+`multirenderer scores record NAME` from the binary just built (`--no-record`: not), each new
+key below 100 % of a component whose doc does not say `lossy` printed loudly, last."""
 import collections
 import concurrent.futures
 import os
@@ -36,6 +45,8 @@ logs.mkdir(parents=True, exist_ok=True)
 what = sys.argv[1:] or ["spec", "build", "clippy", "test"]
 if what[0] == "one" and len(what) != 2:
     sys.exit("one: name one component")
+if what[0] == "component" and len(what) not in (2, 3) or what[0] == "component" and what[2:] not in ([], ["--no-record"]):
+    sys.exit("component: name one component (and perhaps --no-record)")
 if "all" in what:
     what = ["spec", "build", "clippy", "test", "release", "windows"]
 STEPS = {"spec", "build", "clippy", "test", "release", "windows"}
@@ -222,19 +233,105 @@ def compiled(name, s, t):
     return s != 0 or bool(warn)
 
 
-rc = 0
-if what[0] == "one":
+def one(name, rebuild=True):
+    """`one NAME` (see the doc): prints what the test printed and the totals; True if it failed.
+    `rebuild`: the plain library built again after (what the binary needs)."""
     flags = ["--workspace", "--profile", "verify"]
     s, t = cargo(["test", "-q", *flags, "--test", "references", "--", "--ignored", "--exact",
                   "the_component_mr_check_one_names", "--nocapture"], logs / "test-one.log",
-                 {"MR_CHECK_ONE": what[1]})
+                 {"MR_CHECK_ONE": name})
     # What the test printed (its scores and verdicts), then the totals and any failure.
     printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
     print(re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:])
-    rc = tests(f"one {what[1]}", s, t)
+    failed = tests(f"one {name}", s, t)
     # As after a test run: the plain dylib left in `target/verify`.
-    cargo(["build", "-q", *flags], logs / "test-rebuild.log")
-    sys.exit(int(rc))
+    if rebuild:
+        cargo(["build", "-q", *flags], logs / "test-rebuild.log")
+    return failed
+
+
+def recorded(path):
+    """A record file's lines as {(key, output): (equal, total)}."""
+    out = {}
+    for l in path.read_text().splitlines() if path.exists() else []:
+        f = l.split("\t")
+        if len(f) >= 3 and not l.startswith("#") and (m := re.match(r"(\d+)/(\d+)$", f[2])):
+            out[(f[0], f[1])] = (int(m[1]), int(m[2]))
+    return out
+
+
+def component(name, record):
+    """`component NAME` (see the doc); the exit status."""
+    flags = ["--workspace", "--profile", "verify"]
+    if not (ROOT / "crates/mr-parts/components" / name / "mod.rs").is_file():
+        sys.exit(f"component {name}: no crates/mr-parts/components/{name}/mod.rs")
+    stages = []
+    began = [time.monotonic()]
+
+    def stage(label, failed):
+        now = time.monotonic()
+        stages.append(f"{label} {now - began[0]:.0f} s")
+        began[0] = now
+        if failed:
+            print(f"component {name}: FAILED at {label} (stages: {', '.join(stages)})")
+            sys.exit(1)
+
+    s, t = cargo(["test", "-q", *flags, "--no-run"], logs / "test-build.log")
+    stage("build", compiled("build", s, t))
+    # (a) Its own unit tests, by their module path in the library's tests.
+    s, t = cargo(["test", "-q", *flags, "--lib", "--", f"components::{name}::"], logs / "test-component-unit.log")
+    ran = sum(int(m[1]) + int(m[2]) for m in re.finditer(r"test result: \w+\. (\d+) passed; (\d+) failed", t))
+    stage("(a) unit tests", tests(f"(a) {name}: its unit tests", s, t))
+    if not ran:
+        print(f" {name}: no unit test of its own: write one first (its scalar code against its type's"
+              " reference on made inputs with ties, `mr_testing::same_bits`): seconds, where (d) takes minutes")
+    env = {"MR_CHECK_COMPONENT": name}
+    s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact", "--nocapture",
+                  "its_directory_keeps_the_naming_rule", "the_library_takes_it"], logs / "test-component-rules.log", env)
+    lossy = "lossy: true" in t
+    stage("(b) rules", tests(f"(b) {name}: binding and metadata rules", s, t))
+    s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact",
+                  "its_wgsl_is_well_formed"], logs / "test-component-wgsl.log", env)
+    stage("(c) wgsl", tests(f"(c) {name}: its WGSL", s, t))
+    stage("(d) one", one(name, rebuild=False))
+    # The plain library and binary built again: the tests' build (with the `planted` feature)
+    # replaced the library, with which the binary does not start.
+    s, t = cargo(["build", "-q", *flags], logs / "test-rebuild.log")
+    stage("rebuild", s != 0 and compiled("rebuild", s, t))
+    if not record:
+        print(f"component {name}: ok (stages: {', '.join(stages)}; scores not recorded)")
+        return 0
+    # (e) The records, by the binary just built; refused if older than the sources (a stale
+    # one writes keys of another library).
+    binary = ROOT / "target/verify/multirenderer"
+    newest = max(f.stat().st_mtime for d in ("src", "crates") for f in (ROOT / d).rglob("*.rs")
+                 if "tests" not in f.relative_to(ROOT).parts)
+    if not binary.exists() or binary.stat().st_mtime < newest:
+        print(f"(e) {name}: {binary.relative_to(ROOT)} is older than the sources: nothing recorded")
+        stage("(e) records", True)
+    path = ROOT / "records/node-scores" / f"{name}.txt"
+    before = recorded(path)
+    r = subprocess.run([str(binary), "scores", "record", name], cwd=ROOT, capture_output=True, text=True)
+    (logs / "scores-record.log").write_text(r.stdout + r.stderr)
+    if r.returncode != 0:
+        print(f"(e) {name}: scores record FAILED\n" + "\n".join((r.stdout + r.stderr).splitlines()[-20:]))
+    stage("(e) records", r.returncode != 0)
+    after = recorded(path)
+    new = {k: v for k, v in after.items() if k not in before}
+    low = [f"{k[0]}\t{k[1]}\t{e}/{n}" for k, (e, n) in sorted(new.items()) if e < n]
+    print(f"(e) {name}: {len(new)} keys recorded anew, {len(after)} in {path.relative_to(ROOT)}")
+    print(f"component {name}: ok (stages: {', '.join(stages)})")
+    if low and not lossy:
+        print(f"!!! {name}: {len(low)} NEW KEYS BELOW 100 % and its doc does not say `lossy`:")
+        print("!!! " + "\n!!! ".join(low))
+    return 0
+
+
+rc = 0
+if what[0] == "one":
+    sys.exit(int(one(what[1])))
+if what[0] == "component":
+    sys.exit(component(what[1], "--no-record" not in what))
 for w in what:
     if w == "spec":
         r = subprocess.run([sys.executable, str(ROOT / "scripts/spec.py")], cwd=ROOT)

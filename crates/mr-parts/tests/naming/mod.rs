@@ -1,0 +1,119 @@
+//! The naming rule of the binding tests, shared by `binding.rs` (over the whole tree) and
+//! `component.rs` (for one part): code outside a part's directory never names it (an edge type
+//! may be named by components, node types and worlds, an API by components and edge types).
+//! "Names" means, outside comments: the string `"name"`, or `name` joined to a path by `::`.
+// Each test binary including this module uses a part of it.
+#![allow(dead_code)]
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+pub const PARTS: &str = "crates/mr-parts";
+/// Not code of the tree: build output, local notes, editor state, run data.
+pub const SKIP: &[&str] = &[
+    ".git", "target", "notes", ".agent", ".claude", ".idea", "runs", "plans",
+];
+/// Code of the tree that is not ours: third-party crates, patched copies (vendor/README.md).
+/// Copied with the tree (it builds from them), never scanned.
+pub const THIRD_PARTY: &[&str] = &["vendor"];
+/// Not code: documentation, graphs (which may name components), lock files, licences, images.
+pub const NOT_CODE: &[&str] = &["md", "graph", "lock", "ppm", "png", "txt"];
+
+pub fn root() -> PathBuf {
+    fs::canonicalize(ROOT).unwrap()
+}
+
+/// The parts under `root`: (kind directory, name, part directory).
+pub fn parts(root: &Path) -> Vec<(&'static str, String, PathBuf)> {
+    let mut out = vec![];
+    for kind in ["components", "nodes", "edges", "apis", "worlds"] {
+        let Ok(entries) = fs::read_dir(root.join(PARTS).join(kind)) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            if e.path().join("mod.rs").is_file() {
+                out.push((kind, e.file_name().into_string().unwrap(), e.path()));
+            }
+        }
+    }
+    out
+}
+
+pub fn files(dir: &Path, top: bool, out: &mut Vec<PathBuf>) {
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let (path, name) = (e.path(), e.file_name().into_string().unwrap_or_default());
+        if top && (SKIP.contains(&name.as_str()) || THIRD_PARTY.contains(&name.as_str())) || path.ends_with("tests/fixtures") {
+            continue;
+        }
+        if path.is_dir() {
+            files(&path, false, out);
+        } else if !name.starts_with("LICENSE")
+            && !NOT_CODE.iter().any(|x| name.ends_with(&format!(".{x}")))
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// Code with `//` comments removed (line and doc comments; enough for the tree's languages).
+pub fn uncommented(text: &str) -> String {
+    text.lines()
+        .map(|l| l.split("//").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn names(code: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    code.match_indices(name).any(|(i, _)| {
+        let before = code[..i].chars().next_back();
+        let after = &code[i + name.len()..];
+        if before.is_some_and(ident) || after.starts_with(ident) {
+            return false;
+        }
+        before == Some('"') && after.starts_with('"')
+            || code[..i].ends_with("::")
+            || after.starts_with("::")
+    })
+}
+
+/// Every file under `root` that names a part it may not name.
+pub fn violations(root: &Path) -> Vec<String> {
+    violations_of(root, None)
+}
+
+/// [`violations`] that concern the part `only` (kind directory, name) alone, if given: its own
+/// files naming another part, and other files naming it. Only the files of the tree are read,
+/// no part built, so it takes a fraction of a second.
+pub fn violations_of(root: &Path, only: Option<(&str, &str)>) -> Vec<String> {
+    let parts = parts(root);
+    let mine = only.map(|(k, n)| root.join(PARTS).join(k).join(n));
+    let mut all = vec![];
+    files(root, true, &mut all);
+    let mut out = vec![];
+    for file in &all {
+        let own = mine.as_ref().is_none_or(|d| file.starts_with(d));
+        let code = uncommented(&fs::read_to_string(file).unwrap_or_default());
+        for (kind, name, dir) in &parts {
+            if !own && only.is_some_and(|o| o != (*kind, name.as_str())) {
+                continue;
+            }
+            let under = |k: &str| file.starts_with(root.join(PARTS).join(k));
+            let user = match *kind {
+                "edges" => under("components") || under("nodes") || under("worlds"),
+                "apis" => under("components") || under("edges"),
+                _ => false,
+            };
+            if !file.starts_with(dir) && !user && names(&code, name) {
+                out.push(format!(
+                    "{} names {kind}/{name}",
+                    file.strip_prefix(root).unwrap().display()
+                ));
+            }
+        }
+    }
+    out
+}
+
