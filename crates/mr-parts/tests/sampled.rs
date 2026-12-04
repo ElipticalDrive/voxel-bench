@@ -12,11 +12,14 @@
 //! no tolerance asserted, with how many graphs fused an edge (at least [`FUSING`] in a full
 //! run: further seeds sampled until so many did, bounded, their findings kept; per graph the
 //! components drawn and why each stored edge is not fused printed); a difference of a kind not
-//! counted in steps is a finding. Findings fail the test with the seed and the graph's text, to be replayed by `MR_SAMPLED_SEED=N`.
+//! counted in steps is a finding. Findings fail the test, each with its graph held as text (its
+//! seed, the sizes it ran at and the graph's text, [`Held`]) in a raw string to paste into
+//! [`REPLAY`] or [`LEFT_OUT`]; `MR_SAMPLED_SEED=N` samples seed N alone.
 //!
-//! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]), and the seeds in [`REPLAY`]
-//! always run beside them; seeds in [`LEFT_OUT`] are left
-//! out of the default set, each with its finding written beside it.
+//! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]). A seed's graph changes as the
+//! library grows, so a finding holds its graph, never its seed alone: the graphs in [`REPLAY`]
+//! run as their own test; the seeds of the graphs in [`LEFT_OUT`] are left out of the default
+//! set, each with its finding said, and an entry whose seed draws another graph now is a finding.
 
 use std::collections::BTreeMap;
 
@@ -38,16 +41,116 @@ const FUSING: usize = 10;
 /// The seed further sampling stops before.
 const FURTHEST: u64 = 10 * SEEDS;
 
-/// Seeds left out of the default set, each with what it found (never silently).
-const LEFT_OUT: &[(u64, &str)] = &[];
+/// A graph a finding was about, held as text (a seed draws another graph whenever the library
+/// grows, so an entry never holds a seed alone), as a finding prints it: a line `found: WHAT`,
+/// a line `seed: N` (the seed its inputs are fed values of, and that drew it), a line `sizes:`
+/// (the sizes it runs at one after the other, `; ` between them, each its inputs stating a size
+/// as `NAME WxH`, `, ` between them, `-` for none), then the graph's text.
+type Held = &'static str;
 
-/// Seeds whose graphs once found something, each with what it found: they stay tests.
-const REPLAY: &[(u64, &str)] = &[
-    (153, "a GPU node bound to an empty state buffer smaller than one element the shader declares"),
-    (205, "the same as seed 153, through another world"),
-    (1161, "a march by screen columns panicked at an output of columns without rows"),
-    (3557, "a late value not fitted to its grid, read by a writer compiled into its reader"),
+/// Graphs whose seeds are left out of the default set, each with what it found (never
+/// silently); an entry whose seed no longer draws its graph is a finding.
+const LEFT_OUT: &[Held] = &[];
+
+/// Graphs that once found something: they stay tests.
+const REPLAY: &[Held] = &[
+    r#"found: a GPU node bound to an empty state buffer smaller than one element the shader declares
+seed: 153
+sizes: i0 13x25; i0 19x24; i0 25x8
+input i0 : View
+kernel k_gpu = gpu
+node n0 = query_probe in k_gpu api wgsl seed=47341
+node n1 = hardware_cell_query api scalar
+node n2 = random_changes seed=48070
+edge n1.query -> n0.query
+edge i0.value -> n0.view
+edge n2.changes -> n1.changes async
+output n0_hits = n0.hits"#,
+    r#"found: the same as seed 153 through another world (then the node test_world, now an input)
+seed: 205
+sizes: i1 32x3; i1 10x1; i1 5x26
+input i0 : Arc<Vec<Change>>
+input i1 : View
+input i2 : Arc<Vec<Material>>
+input i3 : Lights
+kernel k_gpu = gpu
+node n0 = query_probe in k_gpu api wgsl seed=61660
+node n1 = hardware_cell_query api scalar
+node n3 = material_shade api scalar
+edge n1.query -> n0.query
+edge i0.value -> n1.changes async
+edge i1.value -> n0.view
+edge n0.hits -> n3.hits
+edge i1.value -> n3.view
+edge i2.value -> n3.materials
+edge i3.value -> n3.lights
+output n3_colour = n3.colour
+output n0_hits = n0.hits"#,
+    r#"found: a march by screen columns panicked at an output of columns without rows
+seed: 1161
+sizes: i0 7x0, i1 7x0; i0 9x16, i1 15x15; i0 5x5, i1 5x5
+input i0 : View
+input i1 : View
+input i2 : Arc<Vec<Change>>
+kernel k_gpu = gpu
+node n0 = column_march tilt=1
+node n1 = pinhole_camera in k_gpu api wgsl
+node n2 = top_surface update=0
+edge n1.camera -> n0.camera
+edge n2.heightfield -> n0.heightfield
+edge i0.value -> n0.view
+edge i1.value -> n1.view
+edge i2.value -> n2.changes late
+output n0_hits = n0.hits"#,
+    LATE_TONE,
+    r#"found: a walk in WGSL over a late octree, called by rays on the cpu: 431 of 1308 hits differed fused
+seed: 5
+sizes: i0 27x11, i1 27x11, i3 27x11; i0 11x27, i1 11x27, i3 11x27; i0 2x30, i1 2x30, i3 2x30
+input i0 : View
+input i1 : View
+input i2 : Arc<Vec<Change>>
+input i3 : View
+kernel k_gpu = gpu
+node n0 = pixel_rays api scalar
+node n1 = pinhole_reference
+node n2 = octree_restart_walk in k_gpu api wgsl
+node n3 = sparse_octree
+node n4 = volume_probe api scalar seed=25377
+edge n1.camera -> n0.camera
+edge n2.query -> n0.query
+edge i0.value -> n0.view
+edge i1.value -> n1.view
+edge n3.volume -> n2.volume late
+edge i2.value -> n3.changes late
+edge n3.volume -> n4.volume
+edge i3.value -> n4.view
+output n0_hits = n0.hits
+output n4_samples = n4.samples"#,
 ];
+
+/// A graph [`REPLAY`] holds, on the host alone: the planted finding's.
+const LATE_TONE: Held = r#"found: a late value not fitted to its grid, read by a writer compiled into its reader
+seed: 3557
+sizes: i0 20x24, i1 5x12; i0 12x5, i1 12x5; i0 5x12, i1 5x12
+input i0 : View
+input i1 : View
+node n0 = random_pose seed=36550
+node n1 = tone_curve api scalar
+node n2 = tone_reference api scalar
+node n3 = tone_reference
+node n4 = tone_curve api scalar
+node n5 = tone_curve api scalar
+edge n0.view -> n1.view
+edge n2.toned -> n1.colour
+edge n3.toned -> n2.colour
+edge i0.value -> n2.view
+edge n4.toned -> n3.colour
+edge i1.value -> n3.view
+edge n5.toned -> n4.colour
+edge n0.view -> n4.view
+edge n4.toned -> n5.colour late
+edge n0.view -> n5.view
+output n1_toned = n1.toned"#;
 
 /// How many sizes each valid graph runs at, the longest side of one, frames per size.
 const SIZES: usize = 3;
@@ -89,13 +192,55 @@ fn sized(g: &Graph, seed: u64) -> Vec<Size> {
         .collect()
 }
 
-/// Of graph `g`, the sizes `steps` one after the other, each set on every input node whose
-/// type states a size.
-fn sized_as(g: &Graph, steps: &[[u32; 2]]) -> Vec<Size> {
+/// Of graph `g`, the sizes `text` writes (as [`Held`] does), or why it does not.
+fn sizes_of(g: &Graph, text: &str) -> Result<Vec<Size>, String> {
     let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let stating = mr_parts::dimensioned(&inputs);
-    let port = |name: &str| input::stored_type(&mr_parts::library(), &g.inputs.iter().find(|i| i.name == name).unwrap().ty).unwrap();
-    steps.iter().map(|&size| stating.iter().map(|(name, d)| (name.clone(), port(name), d.set(size))).collect()).collect()
+    let lib = mr_parts::library();
+    let step = |step: &str| -> Result<Size, String> {
+        let step = step.trim();
+        if step == "-" {
+            return Ok(vec![]);
+        }
+        step.split(", ")
+            .map(|one| {
+                let bad = || format!("`{one}` is no `NAME WxH`");
+                let (name, size) = one.split_once(' ').ok_or_else(bad)?;
+                let (w, h) = size.split_once('x').ok_or_else(bad)?;
+                let size = [w.parse().map_err(|_| bad())?, h.parse().map_err(|_| bad())?];
+                let (_, d) = stating.iter().find(|(n, _)| n == name).ok_or(format!("no input `{name}` states a size"))?;
+                let ty = &g.inputs.iter().find(|i| i.name == name).expect("a stating input").ty;
+                Ok((name.to_string(), input::stored_type(&lib, ty)?, d.set(size)))
+            })
+            .collect()
+    };
+    text.split("; ").map(step).collect()
+}
+
+/// `sizes` as [`Held`] writes them.
+fn shown(sizes: &[Size]) -> String {
+    let step = |step: &Size| {
+        let one: Vec<String> = step.iter().map(|(n, _, f)| format!("{n} {}x{}", f[0].1, f[1].1)).collect();
+        if one.is_empty() { "-".into() } else { one.join(", ") }
+    };
+    sizes.iter().map(step).collect::<Vec<_>>().join("; ")
+}
+
+/// Graph `g` of seed `seed` run over `sizes` held as [`Held`] text: found `what` (its first
+/// line).
+fn held(what: &str, seed: u64, g: &Graph, sizes: &[Size]) -> String {
+    format!("found: {}\nseed: {seed}\nsizes: {}\n{g}", what.lines().next().unwrap_or(""), shown(sizes))
+}
+
+/// What [`Held`] text holds: what it found, its seed, graph and sizes; or why it holds none.
+fn unheld(text: &str) -> Result<(String, u64, Graph, Vec<Size>), String> {
+    let mut lines = text.splitn(4, '\n');
+    let mut line = |head: &str| lines.next().and_then(|l| l.strip_prefix(head)).map(str::to_string).ok_or(format!("no line `{head}`"));
+    let (found, seed, sizes) = (line("found: ")?, line("seed: ")?, line("sizes: ")?);
+    let seed = seed.parse().map_err(|_| format!("seed `{seed}` is no number"))?;
+    let g = Graph::parse(lines.next().unwrap_or("")).map_err(|e| format!("its graph does not read: {e}"))?;
+    let sizes = sizes_of(&g, &sizes)?;
+    Ok((found, seed, g, sizes))
 }
 
 /// Runs `p` over `sizes`, its input nodes fed generated values of them: every frame, or the
@@ -139,8 +284,12 @@ struct Tally {
     findings: Vec<String>,
 }
 
-fn finding(t: &mut Tally, seed: u64, g: &Graph, what: String) {
-    t.findings.push(format!("seed {seed}: {what}\n{g}"));
+/// A finding `what` of graph `g` of seed `seed` run over `sizes`: said with the graph held as
+/// text to paste into [`REPLAY`] or [`LEFT_OUT`].
+fn finding(t: &mut Tally, seed: u64, g: &Graph, sizes: &[Size], what: String) {
+    let text = held(&what, seed, g, sizes);
+    assert!(!text.contains("\"#"), "a graph's text holds no `\"#`, so a raw string holds it");
+    t.findings.push(format!("seed {seed}: {what}\nheld (into REPLAY or LEFT_OUT):\nr#\"{text}\"#,"));
 }
 
 fn one(t: &mut Tally, seed: u64) {
@@ -159,13 +308,13 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
     }
     match Graph::parse(&g.to_string()) {
         Ok(back) if back == g => {}
-        _ => return finding(t, seed, &g, "its text does not read back as the same graph".into()),
+        _ => return finding(t, seed, &g, &sizes, "its text does not read back as the same graph".into()),
     }
     let unfused = Options { fuse: false, ..Options::default() };
     let fed = |t: &mut Tally, p: &Program| match Feeds::new(&lib, p, seed) {
         Ok(f) => Some(f),
         Err(e) => {
-            finding(t, seed, &g, format!("its inputs cannot be fed: {e}"));
+            finding(t, seed, &g, &sizes, format!("its inputs cannot be fed: {e}"));
             None
         }
     };
@@ -175,7 +324,7 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
             for i in &invalid {
                 match classify(&i.reason) {
                     Some(r) => *t.lasting.entry(r).or_default() += 1,
-                    None => finding(t, seed, &g, format!("refused for a reason the document does not list (a gap stated as \"not yet\" is a finding): {i}")),
+                    None => finding(t, seed, &g, &sizes, format!("refused for a reason the document does not list (a gap stated as \"not yet\" is a finding): {i}")),
                 }
             }
             println!("seed {seed}: invalid: {}", invalid.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "));
@@ -183,10 +332,7 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
         }
     };
     t.valid += 1;
-    let finding = |t: &mut Tally, what: String| {
-        let shown: Vec<String> = sizes.iter().map(|step| step.iter().map(|(n, _, f)| format!("{n} {}x{}", f[0].1, f[1].1)).collect::<Vec<_>>().join(", ")).collect();
-        finding(t, seed, &g, format!("{what}\nsizes: {}", shown.join("; ")));
-    };
+    let finding = |t: &mut Tally, what: String| finding(t, seed, &g, &sizes, what);
     let Some(mut feeds) = fed(t, &p) else { return };
     let plain = match run(&mut p, &mut feeds, &sizes) {
         Ok(frames) => frames,
@@ -377,42 +523,20 @@ fn stored_types_are_the_same_whichever_component_carries_one_first() {
     assert!(after.iter().all(|(_, p)| p.reads.is_empty()), "{:?}", facts(&after));
 }
 
-/// A graph once found by sampling: a walk in WGSL on the gpu, called by rays on the cpu, over an
-/// octree arriving by a late edge, itself fed changes by another late edge, its sizes changing
-/// between frames.
-const LATE_OCTREE_WALK: &str = "\
-input i0 : View
-input i1 : View
-input i2 : Arc<Vec<Change>>
-input i3 : View
-kernel k_gpu = gpu
-node n0 = pixel_rays api scalar
-node n1 = pinhole_reference
-node n2 = octree_restart_walk in k_gpu api wgsl
-node n3 = sparse_octree
-node n4 = volume_probe api scalar seed=25377
-edge n1.camera -> n0.camera
-edge n2.query -> n0.query
-edge i0.value -> n0.view
-edge i1.value -> n1.view
-edge n3.volume -> n2.volume late
-edge i2.value -> n3.changes late
-edge n3.volume -> n4.volume
-edge i3.value -> n4.view
-output n0_hits = n0.hits
-output n4_samples = n4.samples
-";
-
-/// [`LATE_OCTREE_WALK`] gives the same outputs fused as unfused, at the sizes it was found at.
-#[test]
-fn a_walk_in_wgsl_over_a_late_octree_gives_the_same_hits_fused_and_unfused() {
-    let _keep = mr_core::Keep::new();
-    let g = Graph::parse(LATE_OCTREE_WALK).unwrap();
-    let sizes = sized_as(&g, &[[27, 11], [11, 27], [2, 30]]);
-    let mut t = Tally::default();
-    one_graph(&mut t, 5, g, sizes);
-    assert_eq!(t.ran, 1, "it runs");
-    assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
+/// The seeds `entries` (as [`LEFT_OUT`]) leave out, each said with what it found; a finding of
+/// each entry whose seed no longer draws its graph.
+fn left_out(t: &mut Tally, entries: &[&str]) -> Vec<u64> {
+    let lib = mr_parts::library();
+    let mut seeds = vec![];
+    for h in entries {
+        let (found, seed, g, _) = unheld(h).unwrap_or_else(|e| panic!("a LEFT_OUT entry holds no graph ({e}):\n{h}"));
+        println!("seed {seed} left out: {found}");
+        if sample(&lib, seed) != g {
+            t.findings.push(format!("seed {seed} no longer draws the graph this entry is about (left out for: {found}); the entry goes, or holds what the seed draws now:\n{h}"));
+        }
+        seeds.push(seed);
+    }
+    seeds
 }
 
 #[test]
@@ -420,23 +544,19 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
-    let left_out = |s: &u64| LEFT_OUT.iter().any(|(l, _)| l == s);
+    let left_out = left_out(&mut t, LEFT_OUT);
     // The seeds, and whether the run is a full one (sampling further seeds where too few fused).
     let (seeds, full): (Vec<u64>, bool) = match std::env::var("MR_SAMPLED_SEED") {
         Ok(s) => (vec![s.parse().expect("MR_SAMPLED_SEED is a number")], false),
         Err(_) => {
             let n = std::env::var("MR_SAMPLED_SEEDS").map_or(SEEDS, |s| s.parse().expect("MR_SAMPLED_SEEDS is a number"));
-            let replayed = REPLAY.iter().map(|(s, _)| *s).filter(|s| *s >= n);
-            ((0..n).chain(replayed).filter(|s| !left_out(s)).collect(), n >= SEEDS)
+            ((0..n).filter(|s| !left_out.contains(s)).collect(), n >= SEEDS)
         }
     };
-    for (seed, why) in LEFT_OUT {
-        println!("seed {seed} left out: {why}");
-    }
     for &seed in &seeds {
         one(&mut t, seed);
     }
-    let mut further = (0..FURTHEST).filter(|s| full && !seeds.contains(s) && !left_out(s));
+    let mut further = (0..FURTHEST).filter(|s| full && !seeds.contains(s) && !left_out.contains(s));
     let mut last = None;
     while t.fusing < FUSING
         && let Some(seed) = further.next()
@@ -468,4 +588,53 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
     let fusing = t.fusing;
     assert!(!full || fusing >= FUSING, "{fusing} of {} graphs run fused an edge, seeds to {FURTHEST}", t.ran);
+}
+
+/// Each graph [`REPLAY`] holds runs, at its sizes and fed values of its seed, with no finding.
+#[test]
+fn every_held_graph_gives_no_finding() {
+    let _keep = mr_core::Keep::new();
+    let mut t = Tally::default();
+    for h in REPLAY {
+        let (found, seed, g, sizes) = unheld(h).unwrap_or_else(|e| panic!("a REPLAY entry holds no graph ({e}):\n{h}"));
+        println!("held graph of seed {seed}, found: {found}");
+        one_graph(&mut t, seed, g, sizes);
+    }
+    println!("{} held, valid {}, ran {}, refused in a region {}", REPLAY.len(), t.valid, t.ran, t.refused_in_region);
+    assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
+}
+
+/// A finding says its graph as held text in a raw string: pasted back, the text reads as the
+/// same graph, seed and sizes, and runs.
+#[test]
+fn a_finding_pasted_back_holds_its_graph_and_runs() {
+    let _keep = mr_core::Keep::new();
+    let (_, seed, g, sizes) = unheld(LATE_TONE).unwrap();
+    let mut t = Tally::default();
+    finding(&mut t, seed, &g, &sizes, "planted: a difference\nsaid on a second line".into());
+    let said = &t.findings[0];
+    let pasted = said.split_once("r#\"").and_then(|(_, r)| r.rsplit_once("\"#")).map(|(h, _)| h).expect("a raw string");
+    let (found, again, back, back_sizes) = unheld(pasted).unwrap();
+    assert_eq!((found.as_str(), again, &back, shown(&back_sizes)), ("planted: a difference", seed, &g, shown(&sizes)));
+    let mut t = Tally::default();
+    one_graph(&mut t, again, back, back_sizes);
+    assert_eq!(t.ran, 1, "it runs");
+    assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
+}
+
+
+/// An entry of [`LEFT_OUT`] leaves its seed out while the seed draws its graph, and is a finding
+/// once the seed draws another.
+#[test]
+fn a_seed_left_out_for_a_graph_it_no_longer_draws_is_a_finding() {
+    let lib = mr_parts::library();
+    let g = sample(&lib, 0);
+    let entry = |seed: u64| held("planted", seed, &g, &sized(&g, seed));
+    let mut t = Tally::default();
+    assert_eq!(left_out(&mut t, &[&entry(0)]), [0]);
+    assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
+    assert_ne!(sample(&lib, 1), g, "seeds 0 and 1 draw different graphs");
+    assert_eq!(left_out(&mut t, &[&entry(1)]), [1]);
+    assert_eq!(t.findings.len(), 1);
+    assert!(t.findings[0].starts_with("seed 1 no longer draws the graph this entry is about"), "{}", t.findings[0]);
 }
