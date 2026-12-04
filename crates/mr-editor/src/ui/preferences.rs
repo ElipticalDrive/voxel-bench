@@ -1,4 +1,5 @@
-//! The preferences: the interface's scale and the text's beside it.
+//! The preferences: what the kept files hold that the user sets (the interface's scale, the
+//! text's beside it, the speed flown, the frame cap and the rate wanted).
 use egui::{Context, Grid, Slider, Window};
 
 use crate::{command::Command, editor::Editor, prefs::Scales};
@@ -61,8 +62,30 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
             ui.label("text scale").on_hover_text("the text, beside the interface's scale");
             ui.add(slider(&mut to.text));
             ui.end_row();
+            ui.label("fly speed").on_hover_text("how fast the camera flies (the wheel over the view)");
+            let mut speed = editor.speed;
+            if ui.add(egui::DragValue::new(&mut speed).range(0.1..=10_000.0).speed(0.05).max_decimals(2)).changed() {
+                editor.push(Command::Speed(speed));
+            }
+            ui.end_row();
+            type Rate = fn(Option<f64>) -> Command;
+            let rates: [(&str, &str, Option<f64>, f64, Rate); 2] = [
+                ("frame cap", "frames per second at most", editor.cap, 60.0, Command::Cap),
+                ("rate wanted", "the frames per second wanted, the pace slowed to it", editor.want, 30.0, Command::Want),
+            ];
+            for (name, about, now, usual, command) in rates {
+                let mut on = now.is_some();
+                ui.checkbox(&mut on, name).on_hover_text(about);
+                let mut fps = now.unwrap_or(usual);
+                let r = ui.add_enabled(on, egui::DragValue::new(&mut fps).range(1.0..=10_000.0).speed(0.5).max_decimals(1));
+                let to = on.then_some(fps);
+                if to != now && (r.changed() || on != now.is_some()) {
+                    editor.push(command(to));
+                }
+                ui.end_row();
+            }
         });
-        if ui.button("Reset").on_hover_text("both back to 1").clicked() {
+        if ui.button("Reset").on_hover_text("both scales back to 1").clicked() {
             to = Scales::default();
         }
     });

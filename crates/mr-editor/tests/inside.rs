@@ -635,3 +635,32 @@ fn the_canvas_stays_where_it_is_when_the_program_lands() {
     assert!(ys.len() > 3);
     assert!(ys.iter().all(|y| *y == ys[0]), "{ys:?}");
 }
+
+#[test]
+fn the_preferences_hold_what_the_kept_files_hold_that_the_user_sets() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[], None);
+    app.editor.push(Command::parse("preferences on").unwrap());
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 0.1;
+        painted(app, &ctx, time, events)
+    };
+    (0..3).for_each(|_| drop(frame(&mut app, vec![])));
+    let texts = frame(&mut app, vec![]);
+    for name in ["interface scale", "text scale", "fly speed", "frame cap", "rate wanted"] {
+        assert!(texts.iter().any(|t| t.0 == name), "{name}: {texts:?}");
+    }
+    let click = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    // A rate turned on takes its usual value, and off again none.
+    for (name, on) in [("frame cap", Some(60.0)), ("rate wanted", Some(30.0)), ("frame cap", None)] {
+        let at = texts.iter().find(|t| t.0 == name).unwrap().1.center();
+        for e in [egui::Event::PointerMoved(at), click(at, true), click(at, false)] {
+            frame(&mut app, vec![e]);
+        }
+        frame(&mut app, vec![]);
+        let now = if name == "frame cap" { app.editor.cap } else { app.editor.want };
+        assert_eq!(now, on, "{name}");
+    }
+    assert_eq!(app.editor.want, Some(30.0));
+}

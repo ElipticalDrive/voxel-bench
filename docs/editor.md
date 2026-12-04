@@ -84,8 +84,8 @@ Esc in a tile leaves it.
   again applies each graph as it then stands. ↻ restarts the shown graph's renderer (F5); `cap fps`
   and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; applied
   on Enter or when the field loses focus, Esc takes the typing back, a refused value is red).
-- ⇄ swaps the View and the graph; ⚙ opens the preferences (interface scale, text scale, and
-  Reset); a notice and the reason a command was refused are written at the end.
+- ⇄ swaps the View and the graph; ⚙ opens the preferences (interface scale, text scale, fly
+  speed, frame cap, rate wanted); a notice and the reason a command was refused are written at the end.
 
 **A graph's state** is the dot on its tab, the line under the canvas's top edge (one row, cut
 where it is longer, whole on hover: the canvas does not move when it changes), in the Status
@@ -469,8 +469,10 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key.
 
 ## Preferences and what is kept
 
-⚙ in the toolbar (or Ctrl+Plus, Ctrl+Minus, Ctrl+0) sets the interface scale and, apart from
-it, the text scale, each from 0.5 to 3; `Reset` sets both to 1.
+⚙ in the toolbar opens the preferences: what the kept files hold that the user sets. The
+interface scale (also Ctrl+Plus, Ctrl+Minus, Ctrl+0) and, apart from it, the text scale (text
+styles only), each from 0.5 to 3, `Reset` setting both to 1; the fly speed; the frame cap and the
+rate wanted, each turned on (at 60 and 30 at first) or off.
 
 What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set, else
 `multirenderer/` in `$XDG_CONFIG_HOME` (or `$HOME/.config`), on Windows in `%APPDATA%`.

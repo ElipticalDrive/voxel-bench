@@ -125,7 +125,7 @@ impl Toolbar {
             if swap(ui).on_hover_text("the view in the centre and the graph where it was, or back").clicked() {
                 editor.push(Command::Swap);
             }
-            if ui.button("⚙").on_hover_text("preferences: the interface's and the text's scale").clicked() {
+            if ui.button("⚙").on_hover_text("preferences: the scales, the fly speed, the frame cap and rate").clicked() {
                 editor.push(Command::Preferences(!editor.preferences));
             }
             if let Some(notice) = &editor.notice {
