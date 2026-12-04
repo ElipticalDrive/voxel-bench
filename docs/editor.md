@@ -483,7 +483,7 @@ What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set
 | `sections` | the groups of the Status and Library opened and folded |
 | `session` | the open graphs and how each is arranged, fed, run, checked; the camera, speed, cap, rate |
 | `drafts/` | per running editor: the text of graphs with unsaved edits, and a lock |
-| `editor.ron` | the window's place and how far panes are scrolled |
+| `editor.ron` | the window's place and size (with none kept, the window opens at 80 % of its screen) and how far panes are scrolled |
 
 Each file is lines of text; one that does not read is ignored and the log says so. A file is
 written when what it says has changed, at most once a second. A draft whose editor's lock is

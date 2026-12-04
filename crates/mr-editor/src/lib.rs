@@ -38,6 +38,8 @@ use script::{Act, Script};
 
 /// The variable naming a script to play.
 const SCRIPT: &str = "MR_EDITOR_SCRIPT";
+/// Where eframe keeps the window's size and place.
+const KEPT_WINDOW: &str = "window";
 /// The variable saying after how many seconds to close.
 const SECONDS: &str = "MR_EDITOR_SECONDS";
 
@@ -48,6 +50,18 @@ pub struct App {
     script: Option<Script>,
     store: Option<Store>,
     close_at: Option<Instant>,
+    /// The window is to be sized from its screen once the screen's size is known (no size of it
+    /// is kept).
+    pub sized_from_screen: bool,
+}
+
+/// The share of the screen a window opens at when no size of it is kept.
+pub const SCREEN_SHARE: f32 = 0.8;
+
+/// The size a window opens at on a screen of `monitor` points: a share of it, never larger than
+/// it.
+pub fn starting_size(monitor: egui::Vec2) -> egui::Vec2 {
+    (monitor * SCREEN_SHARE).floor().min(monitor).max(egui::Vec2::ZERO)
 }
 
 impl App {
@@ -57,7 +71,7 @@ impl App {
         for path in paths {
             editor.push(Command::Open { path: path.clone(), beside: false });
         }
-        App { editor, ui: ui::Ui::default(), script, store: None, close_at: None }
+        App { editor, ui: ui::Ui::default(), script, store: None, close_at: None, sized_from_screen: false }
     }
 
     /// As it was left, with the graphs at `paths` open in place of those that were, if any are
@@ -91,6 +105,12 @@ impl App {
                     Act::Shot(path) => ui::shoot(ctx, path),
                 }
             }
+        }
+        if self.sized_from_screen
+            && let Some(monitor) = ctx.input(|i| i.viewport().monitor_size).filter(|m| m.min_elem() > 0.0)
+        {
+            self.sized_from_screen = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(starting_size(monitor)));
         }
         if self.close_at.is_some_and(|t| Instant::now() >= t) {
             self.editor.push(Command::Leave);
@@ -182,7 +202,11 @@ pub fn run(paths: &[String]) -> Result<(), String> {
     let mut app = App { close_at, ..app };
     // The window goes at once, whatever its renderers are at.
     let leaving = app.editor.hand_over();
-    let made = Box::new(move |_: &eframe::CreationContext| Ok(Box::new(app) as Box<dyn eframe::App>));
+    let made = Box::new(move |cc: &eframe::CreationContext| {
+        // A size kept wins; a script sizes its window itself.
+        app.sized_from_screen = app.script.is_none() && cc.storage.is_none_or(|s| s.get_string(KEPT_WINDOW).is_none());
+        Ok(Box::new(app) as Box<dyn eframe::App>)
+    });
     let ran = eframe::run_native("multirenderer", options, made).map_err(|e| format!("cannot open a window: {e}"));
     leaving.wait();
     ran

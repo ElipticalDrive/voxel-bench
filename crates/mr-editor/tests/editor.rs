@@ -1665,3 +1665,36 @@ fn a_scene_is_made_again_only_when_what_it_is_made_of_changed() {
     frames(&mut kept, &layout, Form::Full, false, 5);
     assert_eq!(kept.made, 8);
 }
+
+#[test]
+fn the_window_opens_at_a_share_of_its_screen_unless_a_size_is_kept() {
+    use mr_editor::{SCREEN_SHARE, starting_size};
+    for m in [egui::vec2(1920.0, 1080.0), egui::vec2(1280.0, 720.0), egui::vec2(3840.0, 2160.0), egui::vec2(801.5, 600.0)] {
+        let s = starting_size(m);
+        assert!(s.x <= m.x && s.y <= m.y && (m * SCREEN_SHARE - s).max_elem() < 1.0, "{m:?} {s:?}");
+    }
+    assert_eq!(starting_size(egui::vec2(1920.0, 1080.0)), egui::vec2(1536.0, 864.0));
+    // Told once the screen's size is known; never when a size is kept.
+    let sized = |from_screen: bool| {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&[], None);
+        app.sized_from_screen = from_screen;
+        let mut told = vec![];
+        for monitor in [None, Some(egui::vec2(2000.0, 1000.0)), Some(egui::vec2(2000.0, 1000.0))] {
+            let mut input = egui::RawInput::default();
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().monitor_size = monitor;
+            ctx.begin_pass(input);
+            app.logic(&ctx);
+            let out = ctx.end_pass();
+            let commands = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(vec![], |v| v.commands.clone());
+            told.extend(commands.into_iter().filter_map(|c| match c {
+                egui::ViewportCommand::InnerSize(s) => Some(s),
+                _ => None,
+            }));
+            out.drop_without_applying_deltas();
+        }
+        told
+    };
+    assert_eq!(sized(true), vec![egui::vec2(1600.0, 800.0)]);
+    assert_eq!(sized(false), vec![]);
+}
