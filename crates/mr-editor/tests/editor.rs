@@ -1223,6 +1223,22 @@ fn config(name: &str) -> PathBuf {
     dir
 }
 
+/// `app` killed: never told to leave. Its drafts' lock is free once the descriptor is closed,
+/// but a child process forked by another thread of this process (a build's compiler) holds a
+/// copy of it until it starts its program: waits for that, as a killed process's lock is free.
+fn killed(app: App, dir: &std::path::Path) {
+    drop(app);
+    let held = || {
+        let locks = fs::read_dir(dir.join("drafts")).into_iter().flatten().flatten();
+        locks.filter_map(|d| fs::File::open(d.path().join("lock")).ok()).any(|l| l.try_lock().is_err())
+    };
+    let began = Instant::now();
+    while held() {
+        assert!(began.elapsed() < Duration::from_secs(10), "a dropped editor's lock stays held");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Makes `lines` in a frame of `app`.
 fn run(app: &mut App, ctx: &egui::Context, lines: &[&str]) {
     lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
@@ -1327,7 +1343,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     assert!(other.editor.notice.is_none() && !texts(&other).contains(&edited[0]));
     drop(other);
     // Killed: never told to leave.
-    drop(app);
+    killed(app, &dir);
     let mut app = start(&[]);
     assert!(app.editor.notice.is_some() && app.editor.log.iter().any(|l| Some(&l.text) == app.editor.notice.as_ref()));
     assert_eq!(texts(&app), edited);
@@ -1339,7 +1355,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     assert!(!app.editor.graphs[0].doc.dirty());
     run(&mut app, &ctx, &["redo"]);
     // And killed again: what was taken over is this one's.
-    drop(app);
+    killed(app, &dir);
     let mut app = start(&[]);
     assert_eq!(texts(&app), edited);
     assert_eq!(drafts(), 1);
