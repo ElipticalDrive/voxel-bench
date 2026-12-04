@@ -2,9 +2,9 @@
 //! of an acceleration structure the device traverses; each box the ray reaches is met exactly
 //! (its entry, as a cell walk finds it, to the device's rounding), and the nearest is kept, of equally near ones the
 //! first in (z, y, x) order. The cells are kept on the
-//! host, changed by each change, and given to the device as boxes (all of them after any
-//! change).
-use std::collections::BTreeMap;
+//! host as boxes, each change writing one cell's place (a cell gone has its place filled by
+//! the last); the device's structure is built anew over all boxes after any change.
+use std::collections::HashMap;
 
 use crate::edges::{ray_query, world_changes};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
@@ -82,12 +82,46 @@ fn $self.before(a: vec3<i32>, b: vec3<i32>) -> bool {
 }
 ";
 
+/// The cells as words kept by the changes: per cell a box (six `f32`) and its cell and
+/// material (four words), at one place in both; a cell gone has its place filled by the last.
 #[derive(Default)]
 struct Node {
-    /// The non-empty cells, their boxes given in this order.
-    cells: BTreeMap<[i32; 3], u16>,
-    /// How many times the cells changed.
+    /// Each solid cell's place.
+    at: HashMap<[i32; 3], usize>,
+    boxes: Vec<u32>,
+    cells: Vec<u32>,
+    /// Places written by changes.
+    touched: u64,
     version: u64,
+}
+
+impl Node {
+    /// One change applied: the cell's place written, taken at the end or freed.
+    fn apply(&mut self, cell: [i32; 3], m: u16) {
+        match (self.at.get(&cell).copied(), m) {
+            (None, 0) => return,
+            (Some(i), 0) => {
+                self.at.remove(&cell);
+                let last = self.at.len();
+                if i != last {
+                    self.boxes.copy_within(6 * last..6 * last + 6, 6 * i);
+                    self.cells.copy_within(4 * last..4 * last + 4, 4 * i);
+                    let moved = [0, 1, 2].map(|a| self.cells[4 * i + a] as i32);
+                    self.at.insert(moved, i);
+                }
+                self.boxes.truncate(6 * last);
+                self.cells.truncate(4 * last);
+            }
+            (Some(i), m) => self.cells[4 * i + 3] = m as u32,
+            (None, m) => {
+                self.at.insert(cell, self.at.len());
+                let lo = cell.map(|v| v as f32);
+                self.boxes.extend([lo[0], lo[1], lo[2], lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0].map(f32::to_bits));
+                self.cells.extend([cell[0] as u32, cell[1] as u32, cell[2] as u32, m as u32]);
+            }
+        }
+        self.touched += 1;
+    }
 }
 
 impl DynNode for Node {
@@ -95,11 +129,7 @@ impl DynNode for Node {
         assert_eq!(f, 0, "its query's only API is wgsl");
         let changes: &world_changes::Value = io.input(0);
         for c in changes.iter() {
-            if c.material == 0 {
-                self.cells.remove(&c.cell);
-            } else {
-                self.cells.insert(c.cell, c.material);
-            }
+            self.apply(c.cell, c.material);
         }
         if !changes.is_empty() {
             self.version += 1;
@@ -109,20 +139,7 @@ impl DynNode for Node {
         self.version
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let boxes = self
-            .cells
-            .keys()
-            .flat_map(|c| {
-                let lo = c.map(|v| v as f32);
-                [lo[0], lo[1], lo[2], lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0].map(f32::to_bits)
-            })
-            .collect();
-        let cells = self
-            .cells
-            .iter()
-            .flat_map(|(c, m)| [c[0] as u32, c[1] as u32, c[2] as u32, *m as u32])
-            .collect();
-        vec![boxes, cells]
+        vec![self.boxes.clone(), self.cells.clone()]
     }
 }
 
@@ -158,5 +175,55 @@ pub fn component() -> Component {
             "Ray queries answered by the GPU's hardware over one box per non-empty cell.",
             mr_core::node_maker(|_| Box::new(Node::default())),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn next(s: &mut u64) -> u32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u32
+    }
+
+    /// After random changes the kept words hold every solid cell once, its box and material
+    /// at one place (as words made afresh from the cells, up to the order of places), and each
+    /// change writes at most one place besides moving the last into a gap.
+    #[test]
+    fn kept_words_are_the_cells_made_afresh() {
+        let mut s = 9u64;
+        for round in 0..100 {
+            let mut r = |m: u32| next(&mut s) % m;
+            let mut node = Node::default();
+            let mut cells = BTreeMap::new();
+            for _ in 0..20 {
+                let mut batch = BTreeMap::new();
+                for _ in 0..r(30) {
+                    batch.insert([r(5) as i32 - 2, r(5) as i32, -(r(5) as i32)], if r(3) == 0 { 0 } else { 1 + r(4) as u16 });
+                }
+                let before = node.touched;
+                for (&c, &m) in &batch {
+                    node.apply(c, m);
+                    if m == 0 { cells.remove(&c) } else { cells.insert(c, m) };
+                }
+                assert!(node.touched - before <= batch.len() as u64, "round {round}");
+                let mut kept: Vec<_> = (0..node.at.len()).map(|i| (node.boxes[6 * i..6 * i + 6].to_vec(), node.cells[4 * i..4 * i + 4].to_vec())).collect();
+                kept.sort();
+                let mut fresh: Vec<_> = cells
+                    .iter()
+                    .map(|(c, &m)| {
+                        let lo = c.map(|v| v as f32);
+                        let b = [lo[0], lo[1], lo[2], lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0].map(f32::to_bits).to_vec();
+                        (b, vec![c[0] as u32, c[1] as u32, c[2] as u32, m as u32])
+                    })
+                    .collect();
+                fresh.sort();
+                assert_eq!(kept, fresh, "round {round}");
+                assert_eq!((node.boxes.len(), node.cells.len()), (6 * cells.len(), 4 * cells.len()));
+                assert!(node.at.iter().all(|(c, &i)| node.cells[4 * i..4 * i + 3] == c.map(|v| v as u32)));
+            }
+        }
     }
 }
