@@ -155,6 +155,10 @@ hostile to other instruction sets or platforms without a technical reason.
 - Camera, time, lights, the world and its changes enter through the boundary, and nothing
   reaches a node by another route. A graph cannot and should not generate its own world: the
   world and the camera data are inputs to the renderer (owner, 2026-11-30).
+- **◇** Which world feeds an input is chosen by the program around the graph (the editor, a
+  command, a test), never by the graph. There is no default world: where several worlds could
+  feed an input and none is chosen, the input is refused, naming it and those worlds; where
+  one could, it does.
 - The world keeps the data of what it ideally looks like (the colours of its materials, its
   sky, its lights), itself or in an entity it owns; it is a shading node's contract to
   render that accurately. A world may hold whatever kinds of data it wants; where it lacks

@@ -215,6 +215,7 @@ G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of
 G8  o:11-30 must   all x | x in "camera, time, lights, the world and its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
+G8e p  must   "which world feeds an input is chosen by the program around the graph (the editor, a command, a test), never by the graph; there is no default world: where several worlds could feed an input and none is chosen, the input is refused, naming it and those worlds; where one could, it does"
 G8c o:11-30 must "the world keeps the data of what it ideally looks like (material colours, sky, lights), itself or in an entity it owns; a shading node's contract is to render that accurately"
 G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes that need it: nothing provides their inputs"
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
