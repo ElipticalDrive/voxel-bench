@@ -785,7 +785,9 @@ fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
 }
 
 /// A planted bug is caught: each technique whose node drops one frame's state update scores
-/// below the technique itself at some placement where both are checked (techniques checked
+/// worse than the technique itself ([`mr_core::check::Ideal::worse_than`]: fewer elements equal,
+/// or as many and farther, so a technique rarely exact is not blind) at some placement where
+/// both are checked (techniques checked
 /// nowhere, for want of a device, are skipped; one at least is checked).
 #[test]
 fn a_planted_bug_is_caught() {
@@ -810,7 +812,7 @@ fn a_planted_bug_is_caught() {
         }
         checked += 1;
         let caught = pairs.iter().any(|(g, b)| match (&g.outcome, &b.outcome) {
-            (Ok(g), Ok(b)) => b.fraction() < g.fraction(),
+            (Ok(g), Ok(b)) => b.worse_than(g),
             _ => true,
         });
         assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught");

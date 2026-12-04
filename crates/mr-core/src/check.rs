@@ -174,6 +174,24 @@ impl Ideal {
     pub fn fraction(&self) -> f64 {
         if self.total == 0 { 1.0 } else { self.equal as f64 / self.total as f64 }
     }
+
+    /// How far its unequal elements are from the reference's, as the measures of their types
+    /// say: how many differ otherwise than in steps, then the steps the others differ by, each
+    /// counted by its number of significant bits (1 step 1, 2 to 3 steps 2, and so on).
+    pub fn distance(&self) -> (usize, usize) {
+        let kinds = || self.outputs.iter().flat_map(|o| &o.kinds);
+        let otherwise = kinds().filter(|k| k.largest.is_none()).map(|k| k.count).sum();
+        let steps = kinds().flat_map(|k| k.steps.iter().enumerate()).map(|(bits, n)| bits * n).sum();
+        (otherwise, steps)
+    }
+
+    /// Whether it is worse than `other`: a smaller share of elements equal, or the same share
+    /// and farther ([`Ideal::distance`]), so that a technique rarely exact is told worse too.
+    pub fn worse_than(&self, other: &Ideal) -> bool {
+        let share = |i: &Ideal| if i.total == 0 { (1, 1) } else { (i.equal as u128, i.total as u128) };
+        let ((a, b), (c, d)) = (share(self), share(other));
+        a * d < c * b || a * d == c * b && self.distance() > other.distance()
+    }
 }
 
 /// The kind of difference of an element one side has and the other has not.
@@ -1766,4 +1784,37 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         next = seeds.next();
     }
     Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A score of `equal` of 100 elements equal, the others differing by `steps` steps each
+    /// (by nothing counted in steps where `None`).
+    fn score(equal: usize, steps: Option<u64>) -> Ideal {
+        let stored = Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let mut out = Compared::new("out", &stored);
+        let bits = steps.map_or(0, |s| 64 - s.leading_zeros() as usize);
+        let mut by = vec![0; bits + 1];
+        by[bits] = 100 - equal;
+        let kind = match steps {
+            Some(s) => Kind { name: "t", count: 100 - equal, steps: by, largest: Some(s) },
+            None => Kind { name: "unequal", count: 100 - equal, steps: vec![], largest: None },
+        };
+        (out.equal, out.total, out.kinds) = (equal, 100, vec![kind]);
+        Ideal { equal, total: 100, outputs: vec![out], ..Default::default() }
+    }
+
+    #[test]
+    fn a_score_as_often_exact_but_farther_is_worse() {
+        // Planted: a technique never exact, its elements one step off, and the same with a bug
+        // putting them four steps off, or off otherwise than in steps.
+        let (good, far, other) = (score(0, Some(1)), score(0, Some(4)), score(0, None));
+        assert!(far.worse_than(&good) && other.worse_than(&good) && other.worse_than(&far));
+        assert!(!good.worse_than(&far) && !good.worse_than(&good));
+        // A smaller share equal is worse however near the others are.
+        assert!(score(10, Some(1)).worse_than(&score(11, None)));
+        assert!(!score(11, None).worse_than(&score(10, Some(1))));
+    }
 }
