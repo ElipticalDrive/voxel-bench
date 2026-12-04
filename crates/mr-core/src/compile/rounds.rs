@@ -78,7 +78,7 @@ pub(super) fn rounds_of(
             let (wn, wf) = plan.writer[&it.slot];
             let p = plan.nodes[wn].slots.iter().position(|&s| s == it.slot).expect("its writer's");
             let from = &it.from;
-            if how_written(wn, wf, p) != Some(Out::Emit) {
+            if !how_written(wn, wf, p).is_some_and(Out::emits) {
                 errors.push(invalid(
                     &it.at,
                     format!("mismatched types: an iterated edge carries a set of items, and {from} ({}) is not items emitted", crate::input::type_name(lib, port)),
@@ -125,11 +125,11 @@ pub(super) fn rounds_of(
                     // The last round's value is the one the slot holds; open functions run
                     // over their node's state, which is the last round's.
                     Out::One | Out::Callable => continue,
-                    Out::Emit | Out::Scatter(..) if plan.ports[slot].stored.is_some() => {
+                    Out::Emit | Out::Work | Out::Scatter(..) if plan.ports[slot].stored.is_some() => {
                         collect.push((slot, how));
                         continue;
                     }
-                    Out::Emit | Out::Scatter(..) => crate::input::type_name(lib, &plan.ports[slot]),
+                    Out::Emit | Out::Work | Out::Scatter(..) => crate::input::type_name(lib, &plan.ports[slot]),
                 };
                 errors.push(invalid(
                     format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),
@@ -191,7 +191,7 @@ impl Program {
                     continue;
                 }
                 match (how, joined.entry(slot)) {
-                    (Out::Emit, entry) => entry.or_default().extend(words),
+                    (Out::Emit | Out::Work, entry) => entry.or_default().extend(words),
                     (_, std::collections::hash_map::Entry::Vacant(v)) => {
                         v.insert(words);
                     }
@@ -252,7 +252,7 @@ impl Program {
         let Some(d) = on_device.get_mut(&slot) else {
             let d = match how {
                 // Room for the items of rounds to come, beside this round's.
-                Out::Emit => {
+                Out::Emit | Out::Work => {
                     let buf = backend.alloc(count.max(1) * words);
                     if count > 0 {
                         backend.join(Join::Append { from: &from, into: &buf, at: 0, count }, words);
@@ -267,8 +267,8 @@ impl Program {
         };
         assert_eq!(d.e, e, "a value joined over rounds moved between engines");
         match how {
-            Out::Emit if count == 0 => {}
-            Out::Emit => {
+            Out::Emit | Out::Work if count == 0 => {}
+            Out::Emit | Out::Work => {
                 if d.len + count > d.room {
                     d.room = (d.len + count).max(2 * d.room);
                     let buf = backend.alloc(d.room * words);

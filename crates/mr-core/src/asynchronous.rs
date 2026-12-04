@@ -1318,7 +1318,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             // A value handed on whole: emitted items stay emitted, open functions open,
             // anything else is one value.
             outs.push(match how {
-                Some(Out::Emit) => Out::Emit,
+                Some(o) if o.emits() => o,
                 Some(Out::Callable) => Out::Callable,
                 _ => Out::One,
             });

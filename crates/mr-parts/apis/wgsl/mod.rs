@@ -926,10 +926,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     // What this function emits goes to a buffer of the room it is given, with a counter; the
     // emitters other code in the shader names (functions not run here) discard.
     for w in &decl.writes {
-        if let Write::Output {
-            port,
-            how: Out::Emit,
-        } = *w
+        if let Write::Output { port, how } = *w
+            && how.emits()
         {
             let slot = node.slots[port];
             let element = element(&ports[slot]);
@@ -947,7 +945,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         }
     }
     for &(m, p) in &emit_names {
-        let emitted_here = m == n && decl.writes.contains(&Write::Output { port: p, how: Out::Emit });
+        let emitted_here = m == n && decl.writes.iter().any(|w| matches!(*w, Write::Output { port, how } if port == p && how.emits()));
         if !emitted_here {
             let element = element(&nodes[m].decl.outputs[p]);
             entry += &format!("fn n{m}_emit_{p}(e: {element}) {{}}\n");

@@ -418,7 +418,7 @@ fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
 /// end of the rounds: such an output is the node's own choice of each round's work and is not
 /// compared, its other outputs are compared as the rounds leave them.
 fn iterations(c: &Component) -> Vec<(usize, usize)> {
-    let emitted = |o: usize| c.functions.iter().any(|f| f.writes.iter().any(|w| matches!(w, Write::Output { port, how: Out::Emit } if *port == o)));
+    let emitted = |o: usize| c.functions.iter().any(|f| f.writes.iter().any(|w| matches!(w, Write::Output { port, how: Out::Work } if *port == o)));
     let over = |i: usize| c.functions.iter().any(|f| f.domain == Domain::Items { input: i });
     let mut used = vec![];
     let mut pairs = vec![];

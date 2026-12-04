@@ -420,10 +420,9 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             out.gates.push(Gate {
                 node: node.clone(),
                 port: port.clone(),
-                how: if how == Some(Out::Emit) {
-                    Out::Emit
-                } else {
-                    Out::One
+                how: match how {
+                    Some(o) if o.emits() => o,
+                    _ => Out::One,
                 },
                 setting: *setting,
                 open: how == Some(Out::Callable),

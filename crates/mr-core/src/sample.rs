@@ -69,9 +69,11 @@ struct Made {
 /// An input to bind (node, input) and the output (node, port) it must be bound to, if any.
 type Pending = (usize, usize, Option<(usize, usize)>);
 
-/// Whether output `port` of `c` carries emitted items.
-fn items(c: &Component, port: usize) -> bool {
-    c.functions.iter().any(|f| f.writes.contains(&Write::Output { port, how: Out::Emit }))
+/// Whether output `port` of `c` carries emitted work that ends when fed back ([`Out::Work`]):
+/// the only output an iterated edge is bound from. Items merely emitted (a filter whose output
+/// type equals its input's) are wired between a writer and a reader, never fed back.
+fn work(c: &Component, port: usize) -> bool {
+    c.functions.iter().any(|f| f.writes.contains(&Write::Output { port, how: Out::Work }))
 }
 
 /// Whether `c` has code for an API that compiles code together.
@@ -313,7 +315,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 .iter()
                 .enumerate()
                 .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == input.ty).map(move |(o, _)| (n, o)))
-                .filter(|&(n, o)| items(&parts[made[n].part].1, o) && leads_in_frame(&g, &dst, &format!("n{n}")))
+                .filter(|&(n, o)| work(&parts[made[n].part].1, o) && leads_in_frame(&g, &dst, &format!("n{n}")))
                 .collect();
             if let Some(&(n, o)) = rng.pick(&back) {
                 let mut e = edge((&format!("n{n}"), parts[made[n].part].1.outputs[o].name), (&dst, input.name));

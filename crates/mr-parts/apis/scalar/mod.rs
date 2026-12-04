@@ -177,7 +177,7 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         let Write::Output { port, how } = *w else { continue };
         let slot = node.slots[port];
         match how {
-            Out::One | Out::Emit => port_fn(plan, slot, "collect")?,
+            Out::One | Out::Emit | Out::Work => port_fn(plan, slot, "collect")?,
             Out::Scatter(..) => port_fn(plan, slot, "scattered")?,
             Out::Callable => {
                 return Err(format!(
@@ -375,10 +375,10 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         let b = w.binds.len() - 1;
         let name = &node.decl.outputs[port].name;
         let value = match how {
-            Out::One | Out::Emit => {
+            Out::One | Out::Emit | Out::Work => {
                 let collect = port_fn(plan, slot, "collect")?;
                 let (grid, range) = match how {
-                    Out::Emit => (format!("[o{k}.len() as u32, 1]"), "[0, 1]".to_string()),
+                    Out::Emit | Out::Work => (format!("[o{k}.len() as u32, 1]"), "[0, 1]".to_string()),
                     _ => (own.0.to_string(), own.1.to_string()),
                 };
                 format!(

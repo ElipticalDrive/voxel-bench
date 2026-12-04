@@ -213,7 +213,7 @@ pub fn component() -> Component {
                 Read::Input { input: 3, how: Access::AtOwn },
             ],
             writes: vec![
-                Write::Output { port: 0, how: Out::Emit },
+                Write::Output { port: 0, how: Out::Work },
                 Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: camera_data::pixels }) },
             ],
             pure: true,
