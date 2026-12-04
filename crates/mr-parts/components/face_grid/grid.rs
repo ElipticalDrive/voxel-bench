@@ -66,11 +66,6 @@ pub fn build(boxes: &[[[f32; 3]; 2]], density: f32) -> Grid {
 }
 
 impl Grid {
-    /// The stored form of the grid's shape: `lo`, `size` (as `f32` bits), `res`.
-    pub fn shape_words(&self) -> Vec<u32> {
-        self.lo.iter().chain(&self.size).map(|x| x.to_bits()).chain(self.res).collect()
-    }
-
     /// Calls `visit(item, leave)` with the items of every cell the ray from `o` along `d`
     /// passes within `[0, tmax]`, in order, `leave` where it leaves the cell (taken a little
     /// longer, past its rounding); stops after a cell once `visit` returned (the nearest hit so

@@ -102,9 +102,9 @@ mod tests {
             let mut cells = BTreeMap::new();
             let fill = 1 + next(&mut s) % 4;
             for _ in 0..next(&mut s) % 1500 {
-                let mut r = |s: &mut u64, lo: i32, n: u32| lo + (next(s) % n) as i32;
+                let r = |s: &mut u64, lo: i32, n: u32| lo + (next(s) % n) as i32;
                 let c = [r(&mut s, -70, 140), r(&mut s, -3, 7), r(&mut s, -3, 7)];
-                if next(&mut s) % fill != 0 {
+                if !next(&mut s).is_multiple_of(fill) {
                     cells.insert(c, 1 + r(&mut s, 0, 3) as u16);
                 }
             }
