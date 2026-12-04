@@ -7,7 +7,7 @@ use crate::{
     boundary::Change,
     choose::Choice,
     doc::{Edit, EdgeId, Item, Timing},
-    docks::{Place, Side},
+    docks::{Group, Place, Side},
     gesture::{Drag, Held, Loose},
     said::Kind,
     ui::panes::Pane,
@@ -105,6 +105,8 @@ pub enum Command {
     Front(Pane),
     /// Takes a pane to a place.
     Dock(Pane, Place),
+    /// Takes a pane's tab into a group, before the tab now at a place there.
+    Tab(Pane, Group, usize),
     /// A dock as a strip, or open.
     Collapse(Side, bool),
     /// The share of the window a dock has.
@@ -491,6 +493,11 @@ impl Command {
             ["dock", p, to] => {
                 let all = || Place::ALL.map(Place::name).join(", ");
                 Command::Dock(pane(p)?, Place::named(to).ok_or_else(|| format!("`{to}` is none of {}", all()))?)
+            }
+            ["tab", p, g, at] => {
+                let all = || Group::ALL.map(|g| g.1).join(", ");
+                let g = Group::named(g).ok_or_else(|| format!("`{g}` is none of {}", all()))?;
+                Command::Tab(pane(p)?, g, at.parse().map_err(|_| format!("`{at}` is no place among tabs"))?)
             }
             ["collapse", s, w] => Command::Collapse(side(s)?, on_off(w)?),
             ["dock-size", s, v] => Command::DockSize(side(s)?, given(v)? as f32),

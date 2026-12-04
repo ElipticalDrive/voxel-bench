@@ -31,6 +31,9 @@ pub struct Docks {
     resting: Option<(Side, f64)>,
     /// Where a tab dragged can be dropped, the topmost last.
     drops: Vec<(Rect, Place)>,
+    /// Where a tab dragged goes among a group's: before the tab it is over the left half of,
+    /// after the one it is over the right half of.
+    tabs: Vec<(Rect, Group, usize, f32)>,
 }
 
 /// What is drawn of a pane's place.
@@ -83,6 +86,7 @@ impl Ui {
         ui.painter().rect_filled(all, 0.0, ui.visuals().extreme_bg_color);
         let dragging = DragAndDrop::has_payload_of_type::<Pane>(ui.ctx());
         self.docks.drops.clear();
+        self.docks.tabs.clear();
         let mut rest = all;
         let mut strips = vec![];
         // The bottom dock spans the width.
@@ -198,10 +202,12 @@ impl Ui {
         let mut bar = ui.new_child(builder);
         bar.set_clip_rect(rect.intersect(ui.clip_rect()));
         self.buttons(editor, &mut bar, at, shown);
+        let mut tabs = vec![];
         bar.with_layout(Layout::left_to_right(Align::Center), |ui| {
             egui::ScrollArea::horizontal().id_salt("tabs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 for (i, p) in panes.iter().enumerate() {
-                    tab(editor, ui, *p, i == front);
+                    let r = tab(editor, ui, *p, i == front).intersect(ui.clip_rect());
+                    tabs.push(r);
                 }
             });
         });
@@ -216,6 +222,12 @@ impl Ui {
             self.docks.drops.push((body, place));
         } else {
             self.docks.drops.push((rect, place));
+        }
+        if let At::Group(g) | At::Peek(g) = at {
+            for (i, r) in tabs.into_iter().enumerate() {
+                let (left, right) = r.split_left_right_at_fraction(0.5);
+                self.docks.tabs.extend([(left, g, i, r.min.x), (right, g, i + 1, r.max.x)]);
+            }
         }
         self.pane(editor, ui, shown, body);
     }
@@ -332,10 +344,19 @@ impl Ui {
     fn drop(&mut self, editor: &mut Editor, ctx: &Context, all: Rect) {
         let Some(p) = DragAndDrop::payload::<Pane>(ctx).map(|p| *p) else { return };
         let Some(at) = ctx.pointer_latest_pos() else { return };
+        let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("tab dragged")));
+        // Over a tab bar: a place among its tabs, marked by a bar where it goes.
+        if let Some(&(r, g, i, x)) = self.docks.tabs.iter().find(|t| t.0.contains(at)) {
+            painter.vline(x, r.y_range(), Stroke::new(3.0, DROP));
+            if ctx.input(|i| i.pointer.any_released()) {
+                DragAndDrop::clear_payload(ctx);
+                editor.push(Command::Tab(p, g, i));
+            }
+            return;
+        }
         let to = self.docks.drops.iter().rev().find(|d| d.0.contains(at)).copied();
         // Out of the window is a window of its own too.
         let to = to.or_else(|| (!ctx.content_rect().contains(at)).then_some((all, Place::Window)));
-        let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("tab dragged")));
         if let Some((rect, place)) = to.filter(|t| t.1 != editor.docks.place(p)) {
             painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(2.0, DROP), StrokeKind::Inside);
             let text = match place {
@@ -448,7 +469,8 @@ fn sizer(ui: &egui::Ui, rect: Rect, id: Id, sideways: bool) -> (Response, Option
 }
 
 /// A pane's tab.
-fn tab(editor: &mut Editor, ui: &mut egui::Ui, p: Pane, front: bool) {
+/// A pane's tab; where it is.
+fn tab(editor: &mut Editor, ui: &mut egui::Ui, p: Pane, front: bool) -> Rect {
     let r = ui.add(egui::Button::selectable(front, p.label()).sense(Sense::click_and_drag()));
     if r.clicked() && !front {
         editor.push(Command::Front(p));
@@ -457,7 +479,9 @@ fn tab(editor: &mut Editor, ui: &mut egui::Ui, p: Pane, front: bool) {
         DragAndDrop::set_payload(ui.ctx(), p);
     }
     menu(editor, &r, p);
+    let rect = r.rect;
     if !DragAndDrop::has_any_payload(ui.ctx()) {
-        r.on_hover_text(format!("{}\n\nDrag it to another dock, or over the centre for a window of its own; right click for more.", p.about().doc));
+        r.on_hover_text(format!("{}\n\nDrag it among tabs, to another dock, or over the centre for a window of its own; right click for more.", p.about().doc));
     }
+    rect
 }

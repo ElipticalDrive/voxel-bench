@@ -583,6 +583,7 @@ impl Editor {
                 self.view.active = Some(p);
             }
             Command::Dock(p, place) => self.docks.put(p, place),
+            Command::Tab(p, g, at) => self.docks.put_at(p, g, at),
             Command::Collapse(side, on) => self.docks.collapse(side, on),
             Command::DockSize(side, share) => self.docks.resize(side, share),
             Command::Split(share) => self.docks.set_split(share),

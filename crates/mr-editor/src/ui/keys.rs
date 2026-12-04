@@ -85,7 +85,7 @@ gestures! {
     SMALLER: Window [By::Key(COMMAND, Key::Minus)] "a smaller interface";
     UNSCALED: Window [By::Key(COMMAND, Key::Num0)] "the interface at its own size";
 
-    MOVE_PANE: Panes [By::Drag(NONE, LEFT)] "a tab: to another dock; over the centre, into a window of its own";
+    MOVE_PANE: Panes [By::Drag(NONE, LEFT)] "a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own";
     PANE_MENU: Panes [By::Click(NONE, RIGHT)] "a tab: where its pane can go";
     PEEK: Panes [By::Rest] "a dock's strip: shows the dock until the pointer leaves";
     OPEN_DOCK: Panes [By::Click(NONE, LEFT)] "a dock's strip: opens the dock";

@@ -1168,3 +1168,28 @@ fn every_knob_is_in_the_knobs_pane() {
     h.write("nothing-has-this");
     assert!(!has(&h, &prim_id()) && has(&h, "No knob is as the filter says."));
 }
+
+/// A tab dragged onto another's left half goes before it, onto its right half after it, in its
+/// own group or another.
+#[test]
+fn tabs_are_dragged_into_another_order() {
+    let mut h = Hand::new("spine.graph", "wait compiled");
+    h.settle();
+    let pane = |n: &str| Pane::named(n).unwrap();
+    let names = |h: &Hand, g| h.app.editor.docks.tabs(g).panes.iter().map(|p| p.name()).collect::<Vec<_>>();
+    let tab = |h: &Hand, n: &str| h.find(pane(n).label().as_str());
+    let first = names(&h, Group::RightLower)[0];
+    let keys = tab(&h, "keys").center();
+    let onto = tab(&h, first);
+    h.drag(keys, pos2(onto.min.x + 3.0, onto.center().y), LEFT);
+    assert_eq!(names(&h, Group::RightLower)[..2], ["keys", first]);
+    let keys = tab(&h, "keys").center();
+    let onto = tab(&h, first);
+    h.drag(keys, pos2(onto.max.x - 3.0, onto.center().y), LEFT);
+    assert_eq!(names(&h, Group::RightLower)[..2], [first, "keys"]);
+    // Into the upper group, before its tab.
+    let keys = tab(&h, "keys").center();
+    let onto = tab(&h, "view");
+    h.drag(keys, pos2(onto.min.x + 3.0, onto.center().y), LEFT);
+    assert_eq!(names(&h, Group::Right), ["keys", "view"]);
+}

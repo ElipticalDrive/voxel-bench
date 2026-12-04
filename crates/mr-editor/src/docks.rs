@@ -242,6 +242,17 @@ impl Docks {
         }
     }
 
+    /// Takes `p`'s tab into `g` before the tab now `at`-th there (counted with `p` where it is),
+    /// in front.
+    pub fn put_at(&mut self, p: Pane, g: Group, at: usize) {
+        let mut at = at;
+        if let Some(i) = self.tabs(g).panes.iter().position(|q| *q == p) {
+            at -= usize::from(i < at);
+        }
+        self.remove(p);
+        self.insert(p, g, at);
+    }
+
     /// Brings `p` in front, its dock opened.
     pub fn show(&mut self, p: Pane) {
         if let Place::Group(g) = self.place(p) {

@@ -22,6 +22,7 @@
 //! dock text right-lower
 //! dock view centre
 //! dock log window
+//! tab keys right-lower 0
 //! collapse left on
 //! dock-size right 0.4
 //! split 0.5
@@ -191,7 +192,8 @@
 //!
 //! The panes are graph, view, inspector, keys, status, library, text and log; their places the groups of tabs
 //! left, right, right-lower and bottom, the centre and a window. `show` brings a pane in front
-//! and opens its dock (`front`: its tab alone); `dock` takes it to a place, `collapse` makes a
+//! and opens its dock (`front`: its tab alone); `dock` takes it to a place (`tab`: among a group's
+//! tabs, before the one now N-th there), `collapse` makes a
 //! dock a strip, `dock-size` gives it a share of the window, `split` the upper right tabs theirs
 //! of the right dock; `swap` is the toolbar's ⇄. `heard` takes the notice of a start away.
 //!
@@ -254,6 +256,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("show", "PANE", "bring a pane in front, opening its dock"),
     ("front", "PANE", "bring a pane in front of its tabs"),
     ("dock", "PANE PLACE", "take a pane to left, right, right-lower, bottom, centre or window"),
+    ("tab", "PANE GROUP N", "put a pane's tab in a group of tabs, before its N-th (from 0)"),
     ("collapse", "SIDE on/off", "make a dock (left, right, bottom) a strip, or open it"),
     ("dock-size", "SIDE SHARE", "a dock's share of the window"),
     ("split", "SHARE", "the upper right tabs' share of the right dock"),

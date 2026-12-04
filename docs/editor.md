@@ -363,7 +363,7 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key.
 
 | Key or gesture | Does |
 |---|---|
-| left drag | a tab: to another dock; over the centre, into a window of its own |
+| left drag | a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own |
 | right click | a tab: where its pane can go |
 | rest | a dock's strip: shows the dock until the pointer leaves |
 | left click | a dock's strip: opens the dock |
@@ -503,6 +503,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `show` | `PANE` | bring a pane in front, opening its dock |
 | `front` | `PANE` | bring a pane in front of its tabs |
 | `dock` | `PANE PLACE` | take a pane to left, right, right-lower, bottom, centre or window |
+| `tab` | `PANE GROUP N` | put a pane's tab in a group of tabs, before its N-th (from 0) |
 | `collapse` | `SIDE on/off` | make a dock (left, right, bottom) a strip, or open it |
 | `dock-size` | `SIDE SHARE` | a dock's share of the window |
 | `split` | `SHARE` | the upper right tabs' share of the right dock |

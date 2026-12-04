@@ -1165,6 +1165,19 @@ fn every_pane_goes_everywhere_and_is_in_one_place() {
     d.front(keys);
     d.put(Pane::named("inspector").unwrap(), Place::Window);
     assert!(d.visible(keys) && d.windows[0].back == Group::RightLower);
+    // Tabs in another order, in their group and another; kept so by the text form.
+    let mut d = Docks::default();
+    let names = |d: &Docks, g| d.tabs(g).panes.iter().map(|p| p.name()).collect::<Vec<_>>();
+    let was = names(&d, Group::RightLower);
+    let last = Pane::named(was[was.len() - 1]).unwrap();
+    d.put_at(last, Group::RightLower, 0);
+    assert_eq!(names(&d, Group::RightLower)[0], last.name());
+    d.put_at(last, Group::RightLower, was.len());
+    assert_eq!(names(&d, Group::RightLower), was);
+    d.put_at(last, Group::Left, 1);
+    assert_eq!((names(&d, Group::Left)[1], d.place(last)), (last.name(), Place::Group(Group::Left)));
+    sound(&d);
+    assert_eq!(Docks::parse(&d.text()).unwrap(), d);
     // Read: what is not known left out, what is said twice or not at all where it is or starts.
     let d = Docks::parse("tabs left text gone text\nfront left text\ncentre view\nwindow view left\ncollapsed bottom\n").unwrap();
     sound(&d);
