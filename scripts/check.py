@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Quiet verification: prints only problems and one-line totals; full logs in target/logs/.
+A test binary far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
 
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
 
@@ -21,6 +22,8 @@ import re
 import subprocess
 import sys
 import time
+
+import checktimes
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if {"-h", "--help"} & set(sys.argv[1:]):
@@ -110,8 +113,12 @@ def run_tests(files):
         name = re.sub(r"[^\w]+", "-", " ".join(job[1])).strip("-")
         opens = logs / f"opens-{name}.txt"
         opens.unlink(missing_ok=True)
+        began = time.monotonic()
         s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log",
                      {"MR_OPENS": str(opens)})
+        # A binary far over its usual time is said (scripts/checktimes.py keeps the history).
+        if line := checktimes.note(job[1][-1].lstrip("-"), time.monotonic() - began, s == 0, t):
+            t += f"\nslow: {line}\n"
         if s != 0 and not re.search(r"test result: FAILED", t):
             # The binary died (a signal, a build error; perhaps at exit, its tests passed): count it
             # as one failure. Cargo says the signal.
@@ -147,6 +154,8 @@ def tests(name, s, t):
         print(" FAIL", m[1]); print("  " + "\n  ".join(m[2].splitlines()[:8]))
     for m in re.finditer(r"^devices opened anew: (.*)$", t, re.M):
         print(" OPENS", m[1])
+    for m in re.finditer(r"^slow: (.*)$", t, re.M):
+        print(" SLOW", m[1])
     for m in re.finditer(r"^test result: FAILED\. 0 passed; 1 failed; 0 ignored \((.*) died(?:: (.*))?\)$", t, re.M):
         print(" DIED", m[1], *([f"({m[2]})"] if m[2] else []))
     if s != 0 and p + f == 0:
