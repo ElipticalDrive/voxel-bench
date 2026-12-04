@@ -502,3 +502,33 @@ fn how_an_edge_made_once_per_way_came_out_is_shown() {
         assert!(matches!(&row[0].item, Some(Item::Edge(id)) if id.to_string() == edge), "{:?}", row[0].item);
     }
 }
+
+#[test]
+fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[], None);
+    // One path wider than the least width, one wider than the window, both graphs.
+    let tmp = env!("CARGO_TARGET_TMPDIR");
+    let wide = format!("{tmp}/{}useful-end.graph", "a-start/".repeat(3));
+    let wider = format!("{tmp}/{}far-end.graph", "a-very-long-common-start/".repeat(40));
+    for p in [&wide, &wider] {
+        fs::create_dir_all(std::path::Path::new(p).parent().unwrap()).unwrap();
+        fs::copy(format!("{ROOT}/graphs/spine.graph"), p).unwrap();
+    }
+    let mut texts = painted(&mut app, &ctx, 0.0, vec![]);
+    app.editor.recent = vec![wide.clone().into(), wider.into()];
+    app.editor.push(Command::parse("ask file").unwrap());
+    for k in 1..4 {
+        texts = painted(&mut app, &ctx, k as f64 / 60.0, vec![]);
+    }
+    let whole = texts.iter().find(|t| t.0 == wide).unwrap_or_else(|| panic!("{texts:?}"));
+    let unwrapped = ctx.fonts_mut(|f| f.layout_no_wrap(wide.clone(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x);
+    assert!(whole.1.width() > 460.0 && whole.1.width() >= unwrapped - 1.0, "{whole:?} {unwrapped}");
+    let cut = texts.iter().find(|t| t.0.ends_with("far-end.graph")).unwrap_or_else(|| panic!("{texts:?}"));
+    assert!(cut.0.starts_with('…') && cut.1.max.x <= 1200.0, "{cut:?}");
+    // Measured by characters: cut where asked, as much kept as fits.
+    let chars = |s: &str| s.chars().count() as f32;
+    assert_eq!(mr_editor::choose::shortened("abcdef", 4.0, true, chars), "…def");
+    assert_eq!(mr_editor::choose::shortened("abcdef", 4.0, false, chars), "abc…");
+    assert_eq!(mr_editor::choose::shortened("abcdef", 6.0, true, chars), "abcdef");
+}

@@ -65,7 +65,8 @@ the docks are hidden); F11 or Esc in a tile leaves it.
 
 - 📂 Open: a picker of an empty graph (`New`), the file typed if there is one, the recent files
   and the graphs shipped (`graphs/` beside the executable, else in the source tree it was built
-  from). 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
+  from). The picker grows to fit its entries' names, up to the window's width; a path too
+  long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
   where the editor was started) and says when it replaces a file; Esc or a click beside the
   question leaves it. ⟲ ⟳ undo and redo.
 - The open graphs as tabs: a dot with the graph's state (below), its name, `*` when it has

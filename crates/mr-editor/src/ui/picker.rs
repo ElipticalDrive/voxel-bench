@@ -9,6 +9,7 @@ use crate::{
     editor::Editor,
 };
 
+/// The least width; it grows to fit its entries, up to the window's.
 const WIDTH: f32 = 460.0;
 const HEIGHT: f32 = 430.0;
 const ROW: f32 = 20.0;
@@ -25,6 +26,8 @@ pub struct Picker {
     /// What it lists, as of a filter and a change of the graph.
     groups: Vec<Group>,
     listed: Option<(String, u64)>,
+    /// The width its entries ask for.
+    width: f32,
 }
 
 /// A row of the list.
@@ -76,14 +79,17 @@ impl Picker {
             }
             self.groups = choose::filtered(&choose::groups(&editor.offer(&self.filter), &choice), &self.filter);
             self.listed = Some(now);
+            let entries = self.groups.iter().flat_map(|g| &g.entries);
+            self.width = entries.map(|e| wanted(ui, e)).fold(WIDTH, f32::max);
         }
+        let width = self.width.min(ui.ctx().content_rect().width() - 2.0 * MARGIN);
         let mut open = true;
         let mut picked = None;
         Popup::new(ui.id().with(("picker", count)), ui.ctx().clone(), pos, ui.layer_id())
             .open_bool(&mut open)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .width(WIDTH)
-            .show(|ui| picked = self.inside(ui, &choice));
+            .width(width)
+            .show(|ui| picked = self.inside(ui, &choice, width));
         if let Some(key) = picked {
             editor.push(Command::Choose(key));
         } else if !open {
@@ -92,8 +98,8 @@ impl Picker {
         }
     }
 
-    fn inside(&mut self, ui: &mut Ui, choice: &Choice) -> Option<String> {
-        ui.set_width(WIDTH);
+    fn inside(&mut self, ui: &mut Ui, choice: &Choice, width: f32) -> Option<String> {
+        ui.set_width(width);
         let tall = ROW * super::text_scale(ui);
         let key = |g: keys::Gesture| g.taken(ui.ctx());
         let step = key(keys::NEXT_ENTRY) as isize - key(keys::LAST_ENTRY) as isize + 12 * (key(keys::PAGE_DOWN) as isize - key(keys::PAGE_UP) as isize);
@@ -176,6 +182,21 @@ impl Picker {
     }
 }
 
+/// Kept free between the picker and the window's edges, and beside the scroll bar.
+const MARGIN: f32 = 16.0;
+/// Room left for what an entry says of itself, where it says something.
+const SAID: f32 = 140.0;
+
+/// The width an entry is drawn whole in: its name and marks, some of what it says.
+fn wanted(ui: &Ui, e: &Entry) -> f32 {
+    let s = super::text_scale(ui);
+    let wide = |text: &str, size: f32| ui.painter().layout_no_wrap(text.into(), FontId::proportional(size * s), Color32::WHITE).size().x;
+    let marks: f32 = e.marks.iter().map(|m| wide(m, 11.0) + 13.0).sum();
+    let said = if e.no.is_some() || !e.doc.is_empty() { SAID } else { 0.0 };
+    // As `entry` places them, and the scroll bar.
+    24.0 + wide(e.text.lines().next().unwrap_or(""), 13.0) + 8.0 + marks + said + MARGIN
+}
+
 /// An entry: its name, its marks, then why it cannot fit or the start of what it says of itself.
 fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
     let painter = ui.painter_at(rect);
@@ -199,7 +220,9 @@ fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
         job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(1.0));
         painter.layout_job(job)
     };
-    let g = row(&e.text, &font, colour, rect.max.x - x - 4.0);
+    let wide = |text: &str| painter.layout_no_wrap(text.into(), font.clone(), colour).size().x;
+    let text = choose::shortened(e.text.lines().next().unwrap_or(""), rect.max.x - x - 4.0, e.tail, wide);
+    let g = painter.layout_no_wrap(text, font.clone(), colour);
     painter.galley(middle(x, &g), g.clone(), colour);
     x += g.size().x + 8.0;
     for mark in &e.marks {

@@ -64,6 +64,29 @@ pub struct Entry {
     pub now: bool,
     /// Why it cannot fit.
     pub no: Option<String>,
+    /// Whether the end of its text says most (a path's does): where the text is cut, its
+    /// beginning gives way.
+    pub tail: bool,
+}
+
+/// `text` cut to `room` as `wide` measures it: whole if it fits, else as much of its end
+/// (`tail`) or beginning as fits beside an ellipsis.
+pub fn shortened(text: &str, room: f32, tail: bool, wide: impl Fn(&str) -> f32) -> String {
+    if wide(text) <= room {
+        return text.into();
+    }
+    let at: Vec<usize> = text.char_indices().map(|c| c.0).chain([text.len()]).collect();
+    let n = at.len() - 1;
+    let kept = |k: usize| match tail {
+        true => format!("…{}", &text[at[n - k]..]),
+        false => format!("{}…", &text[..at[k]]),
+    };
+    let (mut fits, mut not) = (0, n);
+    while fits + 1 < not {
+        let k = (fits + not) / 2;
+        if wide(&kept(k)) <= room { fits = k } else { not = k }
+    }
+    kept(fits)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -110,7 +133,7 @@ fn file(path: &Path) -> Entry {
         Err(e) => (String::new(), Some(e)),
     };
     let text = path.to_string_lossy().into_owned();
-    Entry { key: text.clone(), text, doc, no, ..Entry::default() }
+    Entry { key: text.clone(), text, doc, no, tail: true, ..Entry::default() }
 }
 
 /// The first of `list` carrying `ty` (any, where it is not known).
@@ -124,7 +147,7 @@ pub fn components(library: &Described, now: Option<&str>, no: &dyn Fn(&About) ->
     for (name, about) in library.components() {
         let (ty, doc) = about.node_type.unwrap_or(("no node type declared", ""));
         let marks = about.reference.then(|| "reference".to_string()).into_iter().collect();
-        let entry = Entry { key: name.into(), text: name.into(), doc: about.doc.into(), marks, now: now == Some(name), no: no(about) };
+        let entry = Entry { key: name.into(), text: name.into(), doc: about.doc.into(), marks, now: now == Some(name), no: no(about), tail: false };
         match out.iter_mut().find(|g| g.name == ty) {
             Some(g) => g.entries.push(entry),
             None => out.push(Group { name: ty.into(), doc: doc.into(), entries: vec![entry] }),
