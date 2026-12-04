@@ -1,0 +1,3 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+octree_blocks vs cell_boxes (scalar on cpu; changes cells within 2^29 of the origin; fed by random_changes)	blocks.samples	12288/12288
