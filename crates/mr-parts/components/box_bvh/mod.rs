@@ -95,17 +95,12 @@ pub fn enter(b: &Block, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Fac
         .min_by_key(|(_, f)| faces::tie_key(f))
 }
 
-/// The nearest block along pixel `px`'s ray, for scalar code built together (the camera
-/// compiled in where the build gives it as its provider's own value) and its node's own `call`
-/// alike.
+/// The nearest block along pixel `px`'s ray, of the blocks the tree was built over (its leaves
+/// index them), for scalar code built together (the camera compiled in where the build gives
+/// it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(
-    node: &Node,
-    px: [u32; 2],
-    screen: [u32; 2],
-    cam: &C,
-    set: &blocks::Value,
-) -> Hit<O> {
+pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C) -> Hit<O> {
+    let set: &[Block] = node.blocks.as_deref().map_or(&[], |b| &b[..]);
     let ray = cam.ray(px, screen);
     let mut best: Option<(f32, Face)> = None;
     node.tree.walk(ray.origin, ray.dir, node.tmax, |i| {
@@ -118,8 +113,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     });
     best.map_or(Hit::MISS, |(t, f)| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from)))
 }
-ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
-    set: &blocks::Value) -> Hit<O>);
+ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C) -> Hit<O>);
 
 impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
@@ -142,9 +136,8 @@ impl DynNode for Node {
 impl Node {
     fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
-        let set: &blocks::Value = io.input(1);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam, set));
+        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam));
         io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
     }
 }
@@ -163,11 +156,7 @@ pub fn component() -> Component {
                 ..FnDecl::new("build", Domain::Once)
             },
             FnDecl {
-                reads: vec![
-                    Read::State,
-                    Read::Input { input: 0, how: Access::Calls },
-                    Read::Input { input: 1, how: Access::AtAny },
-                ],
+                reads: vec![Read::State, Read::Input { input: 0, how: Access::Calls }],
                 writes: vec![Write::Output { port: 0, how: Out::One }],
                 pure: true,
                 apis: vec!["scalar"],
@@ -231,7 +220,7 @@ mod tests {
             build(&mut node, &set);
             for y in 0..view.h {
                 for x in 0..view.w {
-                    let got: Hit = hits(&node, [x, y], [view.w, view.h], &cam, &set);
+                    let got: Hit = hits(&node, [x, y], [view.w, view.h], &cam);
                     let ray = cam.ray([x, y], [view.w, view.h]);
                     let want = set
                         .iter()
