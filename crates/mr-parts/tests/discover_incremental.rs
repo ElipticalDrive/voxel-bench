@@ -3,7 +3,7 @@
 //! the pixels left differing are the faces no corner ray met: lossy by design), the rays a frame
 //! casts at most (four per tile asked, every round's tiles counted) against its pixels, and
 //! after edits of the world and a move of the camera the picture following the reference's.
-use mr_testing::{Framed, graph, outputs_at};
+use mr_testing::{Framed, graph, outputs_at, unopened};
 
 use mr_parts::{Fed, image::Image};
 use mr_core::{Graph, Program};
@@ -31,12 +31,19 @@ struct Frame {
     faces: usize,
 }
 
-fn program(g: &Graph, world: &[(&str, f64)]) -> Fed {
-    let mut p = Program::compile(g, &mr_parts::library()).map(Fed::new).unwrap();
+fn program(g: &Graph, world: &[(&str, f64)]) -> Option<Fed> {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
+        Ok(p) => p,
+        Err(e) if unopened(&e) => {
+            eprintln!("SKIPPED: {e:?}");
+            return None;
+        }
+        Err(e) => panic!("{e:?}"),
+    };
     for &(setting, value) in world {
         p.feeder.set("world", setting, value).unwrap();
     }
-    p
+    Some(p)
 }
 
 fn run(p: &mut Fed) -> Frame {
@@ -56,9 +63,10 @@ fn run(p: &mut Fed) -> Frame {
 /// Frames of the incremental graph and of the reference side by side, `change` applied to both
 /// graphs' programs before each frame: per frame the share of pixels equal, the rays at most and
 /// the faces kept.
-fn compare(view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut change: impl FnMut(usize, &mut Fed)) -> Vec<(f64, usize, usize)> {
-    let mut a = program(&set(&graph("discover-incremental.graph"), view), world);
-    let mut r = program(&set(&graph("spine-reference.graph"), view), world);
+fn compare(name: &str, view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut change: impl FnMut(usize, &mut Fed)) -> Vec<(f64, usize, usize)> {
+    let Some(mut a) = program(&set(&graph(name), view), world) else { return vec![] };
+    let mut r = program(&set(&graph("spine-reference.graph"), view), world).unwrap();
+    println!("{name}:");
     (0..count)
         .map(|k| {
             change(k, &mut a);
@@ -76,8 +84,8 @@ fn compare(view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut 
 /// 8 and still after, the world edited every frame from frame 16 (24 cells a frame; setting it
 /// restarts the world, whose whole is given again as changes), the edits stopped at frame 22 (a
 /// restart again) and still to frame 29.
-fn phases() -> Vec<(f64, usize, usize)> {
-    compare(&[], &[], 30, |k, p| match k {
+fn phases(name: &str) -> Vec<(f64, usize, usize)> {
+    compare(name, &[], &[], 30, |k, p| match k {
         8 => {
             p.program().set_input_field("view", "x", 40.0).unwrap();
             p.program().set_input_field("view", "z", 45.0).unwrap();
@@ -91,19 +99,24 @@ fn phases() -> Vec<(f64, usize, usize)> {
 #[test]
 fn rays_fall_to_a_small_share_and_the_picture_follows() {
     let _keep = mr_core::Keep::new();
-    let frames = phases();
-    let pixels = (SCREEN[0] * SCREEN[1]) as f64;
-    let share = |k: usize| frames[k].1 as f64 / pixels;
-    // Each phase's first frame asks every block (a first view, a move, a restarted world).
-    for k in [0, 8, 16, 22] {
-        assert!(share(k) > 0.3, "frame {k}: {}", share(k));
-    }
-    // Still, after two frames: the blocks asked in turn (one in `period`, 8) bound it, about the
-    // first frame's share over the period.
-    for k in (2..8).chain(10..16).chain(24..30) {
-        assert!(share(k) <= 0.15, "frame {k}: rays at most {} of the pixels", share(k));
-    }
-    for (k, &(equal, _, _)) in frames.iter().enumerate() {
-        assert!(equal >= 0.99, "frame {k}: {equal} of the pixels equal");
+    for name in ["discover-incremental.graph", "discover-incremental-gpu.graph"] {
+        let frames = phases(name);
+        if frames.is_empty() {
+            continue;
+        }
+        let pixels = (SCREEN[0] * SCREEN[1]) as f64;
+        let share = |k: usize| frames[k].1 as f64 / pixels;
+        // Each phase's first frame asks every block (a first view, a move, a restarted world).
+        for k in [0, 8, 16, 22] {
+            assert!(share(k) > 0.3, "{name}, frame {k}: {}", share(k));
+        }
+        // Still, after two frames: the blocks asked in turn (one in `period`, 8) bound it, about
+        // the first frame's share over the period.
+        for k in (2..8).chain(10..16).chain(24..30) {
+            assert!(share(k) <= 0.15, "{name}, frame {k}: rays at most {} of the pixels", share(k));
+        }
+        for (k, &(equal, _, _)) in frames.iter().enumerate() {
+            assert!(equal >= 0.99, "{name}, frame {k}: {equal} of the pixels equal");
+        }
     }
 }

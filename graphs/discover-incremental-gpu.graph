@@ -1,0 +1,45 @@
+# Incremental discovery with the volume, its walk, the discoverer, the raster and the shading on
+# the GPU; the blocks still to ask and the kept face set on the host (each a once-a-frame set
+# built from state of their own: hole_tiles' sky and blocks asked, kept_faces' counts by face).
+# Crossing each frame: the discoverer's hits to the host, the kept faces to the device, the
+# raster's hits to the host (late), the blocks to the device.
+kernel g = gpu
+input view : View w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node store = dense_grid in g
+node walk = dda in g
+node holes = hole_tiles jitter=1
+node disc = corner_discover in g sky=2
+node kept = kept_faces
+node raster = face_raster in g
+node shade = face_shade in g
+edge world -> store.changes
+edge store.volume -> walk.volume
+edge store.volume -> disc.volume
+edge store.volume -> kept.volume
+edge cam.camera -> disc.camera
+edge cam.camera -> raster.camera
+edge walk.query -> disc.query
+edge holes.tiles -> disc.tiles
+edge raster.hits -> holes.hits late
+edge world -> holes.changes
+edge cam.camera -> holes.camera
+edge disc.children -> disc.tiles iterated
+edge disc.hits -> kept.hits
+edge kept.faces -> kept.last late
+edge kept.faces -> raster.faces
+edge raster.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> holes.view
+edge view -> disc.view
+edge view -> raster.view
+edge view -> shade.view
+output image = shade.colour
+output children = disc.children
+output seeds = holes.tiles
+output faces = kept.faces
