@@ -11,7 +11,7 @@ const TMAX: f32 = 1000.0;
 /// world of floor edge `size` fed to its world input.
 fn graph_image(name: &str, size: i32, screen: Screen) -> Vec<[u8; 3]> {
     let g = graph(name);
-    let mut p = mr_parts::Fed::new(Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}")));
+    let mut p = mr_testing::fed(Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}")));
     p.feeder.set("world", "size", size as f64).unwrap();
     mr_parts::set_size(&mut p, [screen.w, screen.h]).unwrap();
     p.frame().unwrap();

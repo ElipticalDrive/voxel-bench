@@ -246,7 +246,7 @@ edge view -> shade.view
         match Program::compile_with(&g, &library(), Options { builds: mr_core::Builds::Wait, ..Options::default() }) {
             Err(e) if mr_testing::unopened(&e) => None,
             Err(e) => Some(Err(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
-            Ok(p) => Some(Ok(Fed::new(p))),
+            Ok(p) => Some(Ok(Fed::with(p, mr_testing::tests_world()).unwrap_or_else(|e| panic!("{e}")))),
         }
     }
 

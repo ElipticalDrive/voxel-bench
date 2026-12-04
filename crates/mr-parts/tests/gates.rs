@@ -71,7 +71,7 @@ fn options() -> Options {
 
 /// `g` compiled; `None` where its devices cannot be opened here.
 fn compile_with(g: &Graph, lib: &Library, o: Options) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
-    compiled(g, lib, o).map(|made| made.map(Fed::new).map(edited))
+    compiled(g, lib, o).map(|made| made.map(mr_testing::fed).map(edited))
 }
 
 fn compile(g: &Graph, lib: &Library) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
@@ -461,7 +461,7 @@ fn gates_are_written_on_edges() {
     assert_eq!(e.gates, [gate(&[("latency", 5.0)]), gate(&[("bandwidth", 3.0), ("piece", 500.0)])]);
     assert_eq!(e.gates[0].knob("bandwidth"), Some(0.0), "the default");
     let lib = mr_parts::library();
-    let p = Program::compile_with(&g, &lib, options()).map(Fed::new).unwrap();
+    let p = Program::compile_with(&g, &lib, options()).map(mr_testing::fed).unwrap();
     let report = p.edges().iter().find(|r| r.edge == shown(e)).unwrap().to_string();
     assert!(
         report.contains("waiting=2")
@@ -479,7 +479,7 @@ fn gates_are_written_on_edges() {
         ("fuse gate", "a gated edge is never fused"),
     ] {
         let g = Graph::parse(&text.replace(" async waiting=inf", &format!(" {bad}"))).unwrap();
-        let e = Program::compile_with(&g, &lib, options()).map(Fed::new).err().unwrap();
+        let e = Program::compile_with(&g, &lib, options()).map(mr_testing::fed).err().unwrap();
         assert!(e.iter().any(|e| e.reason.contains(why)), "{bad}: {e:?}");
     }
 }

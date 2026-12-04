@@ -127,7 +127,7 @@ fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
         skip_unchanged: false,
         ..Options::default()
     };
-    match Program::compile_with(g, lib, options).map(Fed::new) {
+    match Program::compile_with(g, lib, options).map(mr_testing::fed) {
         Ok(p) => Some(p),
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
@@ -239,7 +239,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
     let mut skipped = false;
     for name in GRAPH_NAMES {
         let g = graph(name);
-        let Ok(mut clean) = Program::compile(&g, &mr_parts::library()).map(Fed::new) else {
+        let Ok(mut clean) = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed) else {
             skipped = true;
             continue;
         };
@@ -255,7 +255,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
                 let mut with = g.clone();
                 with.nodes[n].component = "broken".into();
                 let api = make().code[i].0;
-                let mut p = match Program::compile(&with, &lib).map(Fed::new) {
+                let mut p = match Program::compile(&with, &lib).map(mr_testing::fed) {
                     Err(e) => {
                         println!("{name}, {} {api} code broken: refused: {}", node.id, e[0].at);
                         assert!(e.iter().all(|e| !e.reason.contains("panicked")), "{e:?}");
@@ -448,7 +448,7 @@ fn injected_failures_leave_the_program_running() {
 
             // A crash in the compiler: compilation refused, naming it.
             inj.set_mode(Mode::OffersPanics);
-            let crashed = Program::compile(&g, &lib).map(Fed::new);
+            let crashed = Program::compile(&g, &lib).map(mr_testing::fed);
             inj.set_mode(Mode::Nothing);
             if let Err(e) = crashed {
                 println!("{name}, {api}: compiler crash: {}", e[0]);
@@ -459,7 +459,7 @@ fn injected_failures_leave_the_program_running() {
             // A fused build failing or crashing: shown, the dynamic form running on.
             for m in [Mode::FusedBuildFails, Mode::FusedBuildPanics] {
                 inj.set_mode(m);
-                let mut p = Program::compile(&g, &lib).map(Fed::new).unwrap_or_else(|e| panic!("{name}, {api}, {m:?}: {e:?}"));
+                let mut p = Program::compile(&g, &lib).map(mr_testing::fed).unwrap_or_else(|e| panic!("{name}, {api}, {m:?}: {e:?}"));
                 p.finish_builds();
                 let image = frame(&mut p, SCREEN).unwrap_or_else(|f| panic!("{name}, {api}, {m:?}: {f}"));
                 inj.set_mode(Mode::Nothing);
@@ -614,7 +614,7 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
             inj.set_mode(Mode::BuiltPutsAnother);
             inj.misput.store(0, Ordering::SeqCst);
             let options = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
-            let got = Program::compile_with(&g, &lib, options).map(Fed::new).map(|mut p| frame(&mut p, SCREEN));
+            let got = Program::compile_with(&g, &lib, options).map(mr_testing::fed).map(|mut p| frame(&mut p, SCREEN));
             inj.set_mode(Mode::Nothing);
             if inj.misput.load(Ordering::SeqCst) > 0 {
                 let f = got.expect("compiled").expect_err("built code's value of another type gave a frame");
@@ -662,7 +662,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                     inj.set_mode(if differs { Mode::FusedBuildDiffers } else { Mode::Nothing });
                     inj.differing.store(0, Ordering::SeqCst);
                     let options = Options { builds, swap_checks: checks, ..Options::default() };
-                    let mut p = match Program::compile_with(&g, &lib, options).map(Fed::new) {
+                    let mut p = match Program::compile_with(&g, &lib, options).map(mr_testing::fed) {
                         Ok(p) => p,
                         Err(e) if unopened(&e) => continue,
                         Err(e) => panic!("{what}: {e:?}"),
@@ -796,7 +796,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
     let inputs = p.inputs();
     let (_, world) = inputs.iter().find(|(n, _)| p.feeder.feeds(n)).unwrap();
     let (name, ty) = inputs.iter().find(|(n, _)| !p.feeder.feeds(n)).unwrap();
-    p.feeder = mr_parts::Feeder::new(&[(name.clone(), world.clone())]);
+    p.feeder = mr_testing::feeder(&[(name.clone(), world.clone())]);
     let f = p.frame().expect_err("a value of another element gave a frame");
     assert_eq!(f.reason, format!("input node `{name}` holds `{ty}`, given `{world}`"));
 }
@@ -812,9 +812,9 @@ fn a_value_the_reference_refuses_ends_the_check_saying_why() {
     let (name, ty) = inputs.iter().find(|(n, _)| !p.feeder.feeds(n)).unwrap();
     let ours = p.frame().unwrap();
     let mut check = mr_parts::pipeline::Check::beside(&g, &p.stated(), &g).unwrap();
-    check.compare(mr_parts::Feeder::of(&p.program).values(), &ours).unwrap();
+    check.compare(mr_testing::feeder(&p.program.inputs()).values(), &ours).unwrap();
     assert_eq!(check.frames, 1);
-    let other = mr_parts::Feeder::new(&[(name.clone(), world.clone())]).values();
+    let other = mr_testing::feeder(&[(name.clone(), world.clone())]).values();
     let why = check.compare(other, &ours).expect_err("a value of another element was taken");
     assert!(why.starts_with("not checked: ") && why.ends_with(&format!("input node `{name}` holds `{ty}`, given `{world}`")), "{why}");
     assert_eq!(check.frames, 1, "compared with nothing after");

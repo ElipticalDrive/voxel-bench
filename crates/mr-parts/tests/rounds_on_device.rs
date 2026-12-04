@@ -31,7 +31,7 @@ fn rounds_on_one_device_wait_once_each_and_cross_only_their_count() {
     let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
     // Built code in place from the first frame: no build swapped in between frames.
     let wait = Options { builds: Builds::Wait, ..Options::default() };
-    let mut p = match Program::compile_with(&g, &mr_parts::library(), wait).map(mr_parts::Fed::new) {
+    let mut p = match Program::compile_with(&g, &mr_parts::library(), wait).map(mr_testing::fed) {
         Ok(p) => p,
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
@@ -67,7 +67,7 @@ fn rounds_joined_on_the_host_read_more_back_and_give_the_same_image() {
     let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
     let steady = |join_on_device: bool| {
         let options = Options { builds: Builds::Wait, join_on_device, ..Options::default() };
-        let mut p = match Program::compile_with(&g, &mr_parts::library(), options).map(mr_parts::Fed::new) {
+        let mut p = match Program::compile_with(&g, &mr_parts::library(), options).map(mr_testing::fed) {
             Ok(p) => p,
             Err(e) if unopened(&e) => return None,
             Err(e) => panic!("{e:?}"),

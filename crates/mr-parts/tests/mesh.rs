@@ -36,7 +36,7 @@ fn graph(name: &str, gpu: bool) -> Graph {
 
 /// The program of `g`, or `None` where its devices cannot be opened. Its world input, if any, fed the test world.
 fn program(g: &Graph) -> Option<Fed> {
-    match Program::compile(g, &mr_parts::library()).map(Fed::new) {
+    match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
         Ok(p) => Some(p),
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");

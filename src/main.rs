@@ -114,6 +114,8 @@ const USAGE: &str = "usage:
                                                this program feeds an input node of world changes
                                                with (the test world: size, edits per frame, seed;
                                                e.g. world.size=48 world.edits=24)
+  --world=NAME                                 the world fed to every input node of a type it
+                                               feeds; needed where several worlds could feed one
   WxH                                          the frame's size, given to each input node of a
                                                type that gives a width and height (default: the
                                                graph's own)
@@ -191,6 +193,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--run-unchanged", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--join-on-host", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--write-whole", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--world=NAME", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
     ("--stretch=SECONDS", &["fly", "worker"]),
@@ -463,7 +466,7 @@ fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
     })?;
     let mut program = program;
     let inputs: Vec<String> = program.inputs().into_iter().map(|(name, _)| name).collect();
-    let fed = Feeder::of(&program);
+    let fed = feeder(&program.inputs())?;
     for (node, knob, v) in knobs()? {
         match (fed.feeds(&node), inputs.contains(&node)) {
             // The world's settings are the feeder's (see `feeder`).
@@ -480,8 +483,20 @@ fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
 
 /// The worlds fed to the input nodes `inputs` (name, type), with the settings given
 /// (`INPUT.SETTING=VALUE`).
+/// The world is the one `--world=NAME` names; without it, an input several worlds could feed is
+/// refused (there is no default world).
 fn feeder(inputs: &[(String, String)]) -> Result<Feeder, String> {
-    let mut fed = Feeder::new(inputs);
+    let named = std::env::args().find_map(|a| a.strip_prefix("--world=").map(str::to_string));
+    let mut fed = match named {
+        Some(w) => {
+            let all: Vec<&str> = mr_parts::worlds().iter().map(|w| w.0).collect();
+            if !all.contains(&w.as_str()) {
+                return Err(format!("no world `{w}` (there are: {})", all.join(", ")));
+            }
+            Feeder::of_world(inputs, &w)?
+        }
+        None => Feeder::new(inputs).map_err(|e| format!("{e}: choose one with --world=NAME"))?,
+    };
     for (node, setting, v) in knobs()? {
         if fed.feeds(&node) {
             fed.set(&node, &setting, number(&node, &setting, &v)?)?;

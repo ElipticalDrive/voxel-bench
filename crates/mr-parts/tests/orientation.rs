@@ -144,7 +144,7 @@ fn compiled(text: &str) -> Option<(Fed, Vec<String>)> {
     match Program::compile_with(&g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
         Err(e) if unopened(&e) => None,
         Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
-        Ok(p) => Some((Fed::new(p), std::mem::take(&mut *sources.lock().unwrap()))),
+        Ok(p) => Some((mr_testing::fed(p), std::mem::take(&mut *sources.lock().unwrap()))),
     }
 }
 
@@ -323,7 +323,7 @@ fn voxel_hits_give_the_axis_of_the_face_entered() {
         let text = std::fs::read_to_string(format!("{graphs}/{name}")).unwrap() + "output hits = prim.hits\n";
         let g = Graph::parse(&text).unwrap();
         let mut prog = match Program::compile(&g, &mr_parts::library()) {
-            Ok(p) => Fed::new(p),
+            Ok(p) => mr_testing::fed(p),
             Err(e) if unopened(&e) => continue,
             Err(e) => panic!("{name}: {e:?}"),
         };

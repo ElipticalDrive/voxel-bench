@@ -325,12 +325,13 @@ impl Around {
         }
     }
 
-    /// The world feeding input `i`, if one does.
+    /// The world feeding input `i`: the one chosen, else the one feeding its type; none where
+    /// several could and none is chosen (there is no default world).
     pub fn world<'a>(&self, library: &'a Described, i: &InputSpec) -> Option<&'a WorldAbout> {
         let feeding = library.feeding(&i.ty);
         let named = self.worlds.iter().find(|w| w.0 == i.name);
         let chosen = feeding.iter().find(|w| named.is_some_and(|n| n.1 == w.name));
-        chosen.or(feeding.first()).copied()
+        chosen.copied().or_else(|| (feeding.len() == 1).then(|| feeding[0]))
     }
 
     /// Where `output` goes: to the view, where nothing is said.
@@ -653,7 +654,7 @@ pub fn place(lines: &mut [Line], reasons: Vec<String>) -> Vec<String> {
 /// The feeder of the worlds `around` says for the inputs `graph` reads.
 fn feeder(graph: &Graph, around: &Around) -> Result<Feeder, String> {
     let inputs: Vec<_> = mr_parts::inputs_of(graph).into_iter().filter(|i| is_read(graph, &i.0)).collect();
-    let mut feeder = Feeder::choosing(&inputs, &around.worlds);
+    let mut feeder = Feeder::choosing(&inputs, &around.worlds)?;
     for (world, setting, value) in &around.settings {
         let Some((input, _)) = inputs.iter().find(|i| feeder.world(&i.0) == Some(world)) else { continue };
         feeder.set(input, setting, *value)?;

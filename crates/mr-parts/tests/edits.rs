@@ -6,7 +6,7 @@
 //! (`tests/references.rs`); a graph is configured only by its nodes' knobs, as a user would.
 use mr_testing::{frame, graph, unopened};
 
-use mr_parts::{Fed, image::Image};
+use mr_parts::image::Image;
 use mr_core::{Graph, Program};
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -26,7 +26,7 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
 /// `FRAMES` frames of the image with `EDITS` edits a frame of the world fed to it, or `None`
 /// where the graph's devices cannot be opened.
 fn frames(g: &Graph) -> Option<Vec<Image>> {
-    let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
         Ok(p) => p,
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");

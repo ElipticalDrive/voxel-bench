@@ -44,7 +44,7 @@ fn options(fuse: bool) -> Options {
 
 /// `g` compiled; `None` where its devices cannot be opened here.
 fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
-    compiled(g, &mr_parts::library(), options(fuse)).map(|made| made.map(Fed::new).map(|p| edited(p, mr_testing::world(g))))
+    compiled(g, &mr_parts::library(), options(fuse)).map(|made| made.map(mr_testing::fed).map(|p| edited(p, mr_testing::world(g))))
 }
 
 fn frames(p: &mut Fed, screen: [u32; 2], n: usize) -> Vec<Image> {
@@ -432,7 +432,7 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
         let mut plain = late.clone();
         plain.edges.iter_mut().for_each(|e| e.late = false);
         let run = |g: &Graph| -> Option<Vec<Frame>> {
-            let mut p = match Program::compile_with(g, &lib, options(true)).map(Fed::new).map(|p| edited(p, mr_testing::world(g))) {
+            let mut p = match Program::compile_with(g, &lib, options(true)).map(mr_testing::fed).map(|p| edited(p, mr_testing::world(g))) {
                 Err(e) if unopened(&e) => return None,
                 made => made.unwrap_or_else(|e| panic!("{name}: {e:?}")),
             };

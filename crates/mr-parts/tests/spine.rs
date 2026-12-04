@@ -7,7 +7,7 @@
 use mr_testing::{unfed, edge_between, frame, graph, rays, shown, storage, unopened, walk};
 use std::sync::OnceLock;
 
-use mr_parts::{Fed, image::Image};
+use mr_parts::image::Image;
 use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program};
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -60,7 +60,7 @@ fn frames_with(g: &Graph, options: Options) -> Vec<Image> {
 }
 
 fn frames_in(lib: &Library, g: &Graph, options: Options) -> Vec<Image> {
-    let mut p = Program::compile_with(g, lib, options).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = Program::compile_with(g, lib, options).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
     (0..2)
         .map(|_| {
             frame(&mut p, SCREEN).unwrap()
@@ -153,7 +153,7 @@ fn scattered_faces_on_the_gpu_match_reference() {
     let _keep = mr_core::Keep::new();
     for name in ["faces-gpu.graph", "faces-hardware.graph"] {
         let g = graph(name);
-        if let Err(e) = Program::compile(&g, &mr_parts::library()).map(Fed::new) {
+        if let Err(e) = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed) {
             assert!(
                 unopened(&e),
                 "{e:?}"
@@ -233,7 +233,7 @@ fn gpu_placements() -> Option<(Library, &'static [(&'static str, Graph)])> {
 
 fn find_placements() -> Option<Placements> {
     let lib = mr_parts::library();
-    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(mr_testing::fed) {
         assert!(
             unopened(&e),
             "{e:?}"
@@ -262,9 +262,9 @@ fn find_placements() -> Option<Placements> {
                 let mut on_gpu = g.clone();
                 on_gpu.nodes[at].kernel = Some("gpu".into());
                 compiled += 1;
-                let Err(host) = Program::compile(g, &lib).map(Fed::new) else { return true };
+                let Err(host) = Program::compile(g, &lib).map(mr_testing::fed) else { return true };
                 compiled += 1;
-                let Err(gpu) = Program::compile(&on_gpu, &lib).map(Fed::new) else { return true };
+                let Err(gpu) = Program::compile(&on_gpu, &lib).map(mr_testing::fed) else { return true };
                 // Refused in both kernels: left out where one cannot be reached here, else wrong.
                 if !unopened(&host) && !unopened(&gpu) {
                     wrong.push(format!("{name} with {}: {host:?}; in the gpu kernel: {gpu:?}", g.nodes[at].component));
@@ -358,7 +358,7 @@ fn every_placement_matches_reference(chunk: usize) {
             .filter(|n| n.kernel.is_some())
             .map(|n| format!("{} ({})", n.id, n.component))
             .collect();
-        match Program::compile(g, &lib).map(Fed::new) {
+        match Program::compile(g, &lib).map(mr_testing::fed) {
             Ok(_) => {
                 assert_matches(g, &format!("{name} on the GPU: {on_gpu:?}"));
                 true
@@ -389,7 +389,7 @@ fn at_least_two_placements_of_each_graph_are_valid() {
     let _keep = mr_core::Keep::new();
     let Some((lib, all)) = gpu_placements() else { return };
     for name in ["spine.graph", "faces.graph"] {
-        let valid = all.iter().filter(|(n, g)| *n == name && Program::compile(g, &lib).map(Fed::new).is_ok()).count();
+        let valid = all.iter().filter(|(n, g)| *n == name && Program::compile(g, &lib).map(mr_testing::fed).is_ok()).count();
         assert!(valid >= 2, "{name}");
     }
 }
@@ -404,7 +404,7 @@ fn nodes_split_across_devices_match_reference() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(mr_testing::fed) {
         assert!(
             unopened(&e),
             "{e:?}"
@@ -424,7 +424,7 @@ fn nodes_split_across_devices_match_reference() {
     for c in alternatives(&made, &spine.nodes[store].component) {
         let mut g = spine.clone();
         g.nodes[store].component = c.to_string();
-        if Program::compile(&g, &lib).map(Fed::new).is_err() {
+        if Program::compile(&g, &lib).map(mr_testing::fed).is_err() {
             continue;
         }
         for (split, rest) in (0..1u32 << n).flat_map(|m| [(m, "cpu"), (m, "gpu")]) {
@@ -445,7 +445,7 @@ fn nodes_split_across_devices_match_reference() {
             .iter()
             .map(|n| format!("{} on {:?}", n.id, n.on))
             .collect();
-        match Program::compile(g, &lib).map(Fed::new) {
+        match Program::compile(g, &lib).map(mr_testing::fed) {
             Ok(_) => {
                 assert_matches(g, &format!("{c} as store: {what:?}"));
                 true
@@ -579,7 +579,7 @@ fn two_engines() -> Option<(Library, &'static str, &'static str, &'static [Graph
 
 /// Every graph [`two_engines`] gives; `None` where `gpu` cannot be opened.
 fn find_two_engines() -> Option<Vec<Graph>> {
-    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &mr_parts::library()).map(Fed::new) {
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &mr_parts::library()).map(mr_testing::fed) {
         assert!(
             unopened(&e),
             "{e:?}"
@@ -595,7 +595,7 @@ fn find_two_engines() -> Option<Vec<Graph>> {
     for (c, _) in &lib.components {
         let mut base = spine.clone();
         base.nodes[store].component = c.to_string();
-        if Program::compile(&base, &lib).map(Fed::new).is_err() {
+        if Program::compile(&base, &lib).map(mr_testing::fed).is_err() {
             continue;
         }
         let held: Vec<bool> = base
@@ -641,7 +641,7 @@ fn every_placement_over_two_engines_holding_words_matches_reference(chunk: usize
             .iter()
             .map(|n| format!("{} ({}) in {:?}", n.id, n.component, n.api))
             .collect();
-        match Program::compile(g, &lib).map(Fed::new) {
+        match Program::compile(g, &lib).map(mr_testing::fed) {
             Ok(_) => {
                 assert_matches_in(&lib, g, &format!("{what:?}"), Options::default());
                 (true, across_engines(g))
@@ -670,7 +670,7 @@ fn some_placement_over_two_engines_has_the_store_and_the_rays_apart() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let Some((lib, _, _, all)) = two_engines() else { return };
-    let across = all.iter().filter(|g| Program::compile(g, &lib).map(Fed::new).is_ok() && across_engines(g)).count();
+    let across = all.iter().filter(|g| Program::compile(g, &lib).map(mr_testing::fed).is_ok() && across_engines(g)).count();
     assert!(across >= 1);
 }
 
@@ -680,7 +680,7 @@ fn some_placement_over_two_engines_has_the_store_and_the_rays_apart() {
 /// `gpu` cannot be opened.
 #[test]
 fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
-    if Program::compile(&graph("spine-all-gpu.graph"), &mr_parts::library()).map(Fed::new).is_err() {
+    if Program::compile(&graph("spine-all-gpu.graph"), &mr_parts::library()).map(mr_testing::fed).is_err() {
         eprintln!("SKIPPED: `gpu` cannot be opened");
         return;
     }
@@ -691,7 +691,7 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
         n.api = Some(if n.id == prim { again } else { from }.into());
     }
     let run = |g: &Graph, lib: &Library| {
-        let mut p = Program::compile(g, lib).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut p = Program::compile(g, lib).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
         p.feeder.set("world", "edits", 24.0).unwrap();
         (0..4)
             .map(|_| frame(&mut p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
@@ -714,7 +714,7 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
     for (api, _) in &lib.apis {
         let mut g = spine.clone();
         g.nodes.iter_mut().find(|n| n.id == walk).unwrap().api = Some(api.to_string());
-        match Program::compile(&g, &lib).map(Fed::new) {
+        match Program::compile(&g, &lib).map(mr_testing::fed) {
             Ok(_) => assert_matches(&g, &format!("walk in {api}")),
             Err(e) => {
                 assert_eq!(e.len(), 1, "{e:?}");
@@ -739,7 +739,7 @@ fn a_kernel_on_one_device_drives_itself() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
+    if let Err(e) = Program::compile(&graph("spine-gpu.graph"), &lib).map(mr_testing::fed) {
         assert!(
             unopened(&e),
             "{e:?}"
@@ -763,7 +763,7 @@ fn a_kernel_on_one_device_drives_itself() {
             builds: Builds::Wait,
             ..Options::default()
         };
-        let Ok(mut p) = Program::compile_with(&g, &lib, wait).map(Fed::new) else {
+        let Ok(mut p) = Program::compile_with(&g, &lib, wait).map(mr_testing::fed) else {
             continue;
         };
         tried += 1;
@@ -793,7 +793,7 @@ fn knobs_change_live() {
         ("spine.graph", graph("spine.graph")),
         ("all on the GPU", all_gpu),
     ] {
-        let mut p = match Program::compile(&g, &lib).map(Fed::new) {
+        let mut p = match Program::compile(&g, &lib).map(mr_testing::fed) {
             Ok(p) => p,
             Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED {what}: {e:?}");
@@ -854,8 +854,8 @@ fn fusion_off_and_on_agree() {
             ..Options::default()
         };
         let (fused, unfused) = match (
-            Program::compile_with(&g, &lib, wait).map(Fed::new),
-            Program::compile_with(&g, &lib, off).map(Fed::new),
+            Program::compile_with(&g, &lib, wait).map(mr_testing::fed),
+            Program::compile_with(&g, &lib, off).map(mr_testing::fed),
         ) {
             (Ok(a), Ok(b)) => (a.calls(), b.calls()),
             (Err(e), _) if unopened(&e) => {
@@ -884,7 +884,7 @@ fn fusion_off_and_on_agree() {
                 swap_checks: checks,
                 ..Options::default()
             };
-            let mut p = Program::compile_with(&g, &lib, options).map(Fed::new).unwrap();
+            let mut p = Program::compile_with(&g, &lib, options).map(mr_testing::fed).unwrap();
             assert_eq!(
                 (p.calls(), !p.building().is_empty()),
                 (unfused.clone(), fuses),
@@ -992,14 +992,14 @@ fn the_graph_marks_fusion_per_edge() {
             .clone()
     };
     // On the CPU the rule fuses (built together); `apart` keeps it stored.
-    let p = Program::compile(&graph("spine.graph"), &lib).map(Fed::new).unwrap();
+    let p = Program::compile(&graph("spine.graph"), &lib).map(mr_testing::fed).unwrap();
     assert_eq!(how(&p, &s.hits_in), EdgeHow::Fused);
-    let p = Program::compile(&marked("spine.graph", &s.hits_in, false), &lib).map(Fed::new).unwrap();
+    let p = Program::compile(&marked("spine.graph", &s.hits_in, false), &lib).map(mr_testing::fed).unwrap();
     assert_eq!(
         how(&p, &s.hits_in),
         EdgeHow::Stored("marked `apart`".into())
     );
-    let refused = Program::compile(&marked("spine.graph", &s.camera_in, false), &lib).map(Fed::new)
+    let refused = Program::compile(&marked("spine.graph", &s.camera_in, false), &lib).map(mr_testing::fed)
         .err()
         .unwrap();
     assert!(
@@ -1008,21 +1008,21 @@ fn the_graph_marks_fusion_per_edge() {
     );
     // On the CPU an open function is compiled into its caller where the build can hold both;
     // with fusion off it is called through its value.
-    let p = Program::compile(&graph("spine.graph"), &lib).map(Fed::new).unwrap();
+    let p = Program::compile(&graph("spine.graph"), &lib).map(mr_testing::fed).unwrap();
     assert_eq!(how(&p, &s.camera_in), EdgeHow::CompiledIn);
     let off = Options {
         fuse: false,
         ..Options::default()
     };
-    let p = Program::compile_with(&graph("spine.graph"), &lib, off).map(Fed::new).unwrap();
+    let p = Program::compile_with(&graph("spine.graph"), &lib, off).map(mr_testing::fed).unwrap();
     assert_eq!(how(&p, &s.camera_in), EdgeHow::Called);
-    let p = Program::compile_with(&marked("spine.graph", &s.hits_in, true), &lib, off).map(Fed::new).unwrap();
+    let p = Program::compile_with(&marked("spine.graph", &s.hits_in, true), &lib, off).map(mr_testing::fed).unwrap();
     assert_eq!(
         how(&p, &s.hits_in),
         EdgeHow::Stored("fusion is off".into())
     );
     // On the GPU the rule fuses; `apart` keeps it stored, `fuse` agrees.
-    let p = match Program::compile(&graph("spine-gpu.graph"), &lib).map(Fed::new) {
+    let p = match Program::compile(&graph("spine-gpu.graph"), &lib).map(mr_testing::fed) {
         Ok(p) => p,
         Err(e) if unopened(&e) => {
             return eprintln!("SKIPPED: {e:?}");
@@ -1033,9 +1033,9 @@ fn the_graph_marks_fusion_per_edge() {
         (how(&p, &s.hits_in), how(&p, &s.camera_in)),
         (EdgeHow::Fused, EdgeHow::CompiledIn)
     );
-    let p = Program::compile(&marked("spine-gpu.graph", &s.hits_in, true), &lib).map(Fed::new).unwrap();
+    let p = Program::compile(&marked("spine-gpu.graph", &s.hits_in, true), &lib).map(mr_testing::fed).unwrap();
     assert_eq!(how(&p, &s.hits_in), EdgeHow::Fused);
-    let p = Program::compile(&marked("spine-gpu.graph", &s.hits_in, false), &lib).map(Fed::new).unwrap();
+    let p = Program::compile(&marked("spine-gpu.graph", &s.hits_in, false), &lib).map(mr_testing::fed).unwrap();
     assert_eq!(
         how(&p, &s.hits_in),
         EdgeHow::Stored("marked `apart`".into())
@@ -1053,7 +1053,7 @@ fn the_graph_marks_fusion_per_edge() {
         .find(|n| n.id == s.shade)
         .unwrap()
         .kernel = None;
-    let refused = Program::compile(&split, &lib).map(Fed::new).err().unwrap();
+    let refused = Program::compile(&split, &lib).map(mr_testing::fed).err().unwrap();
     assert!(
         refused
             .iter()

@@ -4,7 +4,7 @@
 //! rounds on the GPU (skipped where `gpu` cannot be opened).
 use mr_testing::{frame, graph, unopened};
 
-use mr_parts::{Fed, image::Image};
+use mr_parts::image::Image;
 use mr_core::{Graph, Program};
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -25,7 +25,7 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
 /// `count` frames of `g`, with the settings among `knobs` of the world fed to its input, or none
 /// where a device it needs cannot be opened.
 fn frames(g: &Graph, knobs: &[(&str, &str, f64)], count: usize) -> Vec<Image> {
-    let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
         Ok(p) => p,
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");

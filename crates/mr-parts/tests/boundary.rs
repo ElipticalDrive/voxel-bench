@@ -2,7 +2,7 @@
 //! planted pass-through component is made for each stored type of the library; the graphs
 //! with a pose are read from `graphs/` and their input found by what the program says of it.
 use mr_testing::{frame, graph, graph_text};
-use mr_parts::{Fed, Feeder, image::Image};
+use mr_parts::{Fed, image::Image};
 use std::{
     env,
     process::{Command, Stdio},
@@ -166,8 +166,8 @@ fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
     let mut text = g.clone();
     let f = input::stored_type(&lib, &g.inputs[0].ty).unwrap().stored.unwrap().fields[0];
     text.inputs[0].fields.push((f.name.into(), 3.0));
-    let mut given = Fed::new(Program::compile_with(&text, &lib, wait).unwrap());
-    let mut set = Fed::new(Program::compile_with(&g, &lib, wait).unwrap());
+    let mut given = mr_testing::fed(Program::compile_with(&text, &lib, wait).unwrap());
+    let mut set = mr_testing::fed(Program::compile_with(&g, &lib, wait).unwrap());
     let before = set.builds().len();
     let unmoved = frame(&mut set, SCREEN).unwrap();
     set.set_input(&name, &element, words.clone()).unwrap();
@@ -210,7 +210,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     let g = Graph::parse(&text).unwrap();
     let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     // The worlds fed to each, alike.
-    let (mut fed_thread, mut fed_process) = (Feeder::new(&inputs), Feeder::new(&inputs));
+    let (mut fed_thread, mut fed_process) = (mr_testing::feeder(&inputs), mr_testing::feeder(&inputs));
     let mut size = mr_parts::sized(&g, SCREEN).unwrap();
     size.extend(fed_thread.values());
     let unmoved = thread.shoot_with(vec![], size.clone(), true).wait().unwrap().outputs.unwrap();
@@ -248,7 +248,7 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
                 input colours : Arc<Vec<Material>>\ninput lighting : Lights\nedge colours -> shade_big.materials\nedge lighting -> shade_big.lights\n\
                 edge colours -> shade_small.materials\nedge lighting -> shade_small.lights\n\
                 output big_image = shade_big.colour\noutput small_image = shade_small.colour\n";
-    let mut p = Fed::new(Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    let mut p = mr_testing::fed(Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}")));
     for fused in p.edges().iter().filter(|e| e.edge.contains(".hits")) {
         assert_eq!(fused.how, mr_core::EdgeHow::Fused, "{fused}");
     }
@@ -258,7 +258,7 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
             let o = out.iter().find(|o| o.name == name).unwrap();
             assert_eq!(o.extent, Some([w, h]), "{name}");
             assert_eq!(o.words.len(), (w * h * 3) as usize, "{name}");
-            let mut alone = Fed::new(Program::compile(&Graph::parse(&spine).unwrap(), &lib).unwrap());
+            let mut alone = mr_testing::fed(Program::compile(&Graph::parse(&spine).unwrap(), &lib).unwrap());
             mr_parts::set_size(&mut alone, [w, h]).unwrap();
             alone.frame().unwrap();
             let theirs = alone.frame().unwrap().into_iter().find(|o| o.name == "image").unwrap();
@@ -293,7 +293,7 @@ fn kept(name: &str) -> (u32, u32, Vec<[u8; 3]>) {
 /// (`tests/fixtures/world/`); the edits change the image.
 #[test]
 fn a_world_given_through_the_input_equals_the_node_it_replaced() {
-    let mut p = Fed::new(Program::compile(&graph("spine.graph"), &mr_parts::library()).unwrap());
+    let mut p = mr_testing::fed(Program::compile(&graph("spine.graph"), &mr_parts::library()).unwrap());
     p.feeder.set("world", "edits", 24.0).unwrap();
     let mut images = vec![];
     for k in 0..4 {
@@ -311,11 +311,11 @@ fn a_world_given_through_the_input_equals_the_node_it_replaced() {
 #[test]
 fn the_size_changes_between_frames() {
     let lib = mr_parts::library();
-    let mut p = Fed::new(Program::compile(&graph("spine.graph"), &lib).unwrap());
+    let mut p = mr_testing::fed(Program::compile(&graph("spine.graph"), &lib).unwrap());
     for s in [[40, 30], [16, 8], [16, 8], [40, 30], [7, 5]] {
         let got = frame(&mut p, s).unwrap().remove(0).1;
         assert_eq!([got.w, got.h], s);
-        let mut fresh = Fed::new(Program::compile(&graph("spine.graph"), &lib).unwrap());
+        let mut fresh = mr_testing::fed(Program::compile(&graph("spine.graph"), &lib).unwrap());
         assert!(frame(&mut fresh, s).unwrap().remove(0).1 == got, "at {s:?}");
     }
 }
@@ -330,7 +330,7 @@ fn the_look_the_world_feeds_shades_the_frame() {
     let s = [64, 40];
     let changed: &[(&str, &str, f64)] = &[("colours", "r", 0.0), ("colours", "b", 1.0), ("lighting", "r", 1.0), ("lighting", "yp", 0.5)];
     let shot = |name: &str, set: &[(&str, &str, f64)]| {
-        let mut p = Fed::new(Program::compile(&graph(name), &lib).unwrap());
+        let mut p = mr_testing::fed(Program::compile(&graph(name), &lib).unwrap());
         mr_parts::set_size(&mut p, s).unwrap();
         p.feeder.feed(&mut p.program).unwrap();
         for (input, field, v) in set {
@@ -402,7 +402,7 @@ fn post_processing_inside_the_graph_equals_the_plain_output_through_the_curve() 
     twice += &format!("node again = {component}\nedge {id}.toned -> again.colour\nedge view -> again.view\noutput image = again.toned\n");
     let twice = Graph::parse(&twice).unwrap();
     let compiled = |g: &Graph, fuse: bool| {
-        let mut p = Fed::new(Program::compile_with(g, &lib, Options { fuse, builds: Builds::Wait, ..Options::default() }).unwrap_or_else(|e| panic!("{e:?}")));
+        let mut p = mr_testing::fed(Program::compile_with(g, &lib, Options { fuse, builds: Builds::Wait, ..Options::default() }).unwrap_or_else(|e| panic!("{e:?}")));
         mr_parts::set_size(&mut p, [64, 40]).unwrap();
         p.feeder.set("world", "edits", 24.0).unwrap();
         p
@@ -460,7 +460,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let g = Graph::parse(&text).unwrap();
     let size = [64, 40];
     let run = || {
-        let mut p = Fed::new(Program::compile(&g, &lib).unwrap());
+        let mut p = mr_testing::fed(Program::compile(&g, &lib).unwrap());
         mr_parts::set_size(&mut p, size).unwrap();
         p.frame().unwrap()
     };
@@ -493,7 +493,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let source = text.clone();
     let thread = Renderer::start("window", move || Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}")));
     let mut inputs = mr_parts::sized(&g, size).unwrap();
-    inputs.extend(Feeder::new(&g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect::<Vec<_>>()).values());
+    inputs.extend(mr_testing::feeder(&g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect::<Vec<_>>()).values());
     let shot = thread.shoot_with(vec![], inputs, true).wait().unwrap().outputs.unwrap();
     assert_eq!(shot[0].words, headless.words, "the window's renderer");
 

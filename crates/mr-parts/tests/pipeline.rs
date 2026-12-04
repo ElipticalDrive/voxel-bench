@@ -12,7 +12,6 @@ use std::{env, process::Command, process::Stdio};
 
 use mr_core::{Component, Graph, InputValue, Isolated, Keeps, Library, Options, Program, Renderer, Worker, worker};
 use mr_parts::{
-    Fed, Feeder,
     pipeline::{Check, Checked, side_by_side, side_by_side_each},
     planted::Dropping,
 };
@@ -39,7 +38,7 @@ fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
 /// `g` compiled with `lib` and checked against the reference (when `on`), at [`SIZE`].
 fn checked(g: &Graph, lib: &Library, on: bool) -> Result<Checked, String> {
     let reference = reference();
-    let mut c = Checked::new(Fed::new(compiled(g, lib)?), g, on.then_some(&reference));
+    let mut c = Checked::new(mr_testing::fed(compiled(g, lib)?), g, on.then_some(&reference));
     c.set_size(SIZE)?;
     Ok(c)
 }
@@ -109,7 +108,7 @@ fn every_graph_with_the_same_ends_is_checked() {
 fn planted(g: &Graph) -> Library {
     let mut lib = mr_parts::library();
     let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
-    let fed = Feeder::new(&inputs);
+    let fed = mr_testing::feeder(&inputs);
     let (name, function) = g
         .edges
         .iter()
@@ -156,7 +155,7 @@ fn turned_off_nothing_is_run() {
     let lib = mr_parts::library();
     let g = graph("spine.graph");
     let mut off = checked(&g, &lib, false).unwrap();
-    let mut plain = Fed::new(compiled(&g, &lib).unwrap());
+    let mut plain = mr_testing::fed(compiled(&g, &lib).unwrap());
     mr_parts::set_size(&mut plain, SIZE).unwrap();
     for _ in 0..FRAMES {
         let (a, b) = (off.frame().unwrap(), plain.frame().unwrap());
@@ -174,7 +173,7 @@ fn sized(g: &Graph) -> Vec<InputValue> {
 fn first_inputs(g: &Graph) -> Vec<InputValue> {
     let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let mut given = sized(g);
-    given.extend(Feeder::new(&inputs).values());
+    given.extend(mr_testing::feeder(&inputs).values());
     given
 }
 
@@ -266,7 +265,7 @@ fn fly_checks_each_compile_and_restart() {
 /// Frames of `name` checked against `reference`, at [`SIZE`].
 fn scored(name: &str, reference: &Graph) -> Checked {
     let g = graph(name);
-    let mut c = Checked::new(Fed::new(compiled(&g, &mr_parts::library()).unwrap()), &g, Some(reference));
+    let mut c = Checked::new(mr_testing::fed(compiled(&g, &mr_parts::library()).unwrap()), &g, Some(reference));
     c.set_size(SIZE).unwrap();
     assert_eq!(c.not_checked, None, "{name}");
     for _ in 0..FRAMES {
@@ -357,7 +356,7 @@ const ODD: [u32; 2] = [33, 21];
 
 /// One frame of `g`, compiled with `lib` and at [`ODD`], checked against the reference.
 fn odd(g: &Graph, lib: &Library) -> Checked {
-    let mut c = Checked::new(Fed::new(compiled(g, lib).unwrap()), g, Some(&reference()));
+    let mut c = Checked::new(mr_testing::fed(compiled(g, lib).unwrap()), g, Some(&reference()));
     c.set_size(ODD).unwrap();
     assert_eq!(c.not_checked, None);
     c.frame().unwrap();
@@ -425,7 +424,7 @@ fn a_mesh_pipelines_cases_are_decided_by_the_reference_named_for_it() {
         assert!(checked(&g, &lib, true).unwrap().not_checked.is_some_and(|why| why.contains("node `mesh")), "{name}");
         let plain = mr_core::check::adopt(&lib, &stated, &reference()).1;
         assert!(!plain.undeclared.is_empty(), "{name}: {plain}");
-        let mut c = Checked::new(Fed::new(compiled(&g, &lib).unwrap()), &g, Some(&graph(named)));
+        let mut c = Checked::new(mr_testing::fed(compiled(&g, &lib).unwrap()), &g, Some(&graph(named)));
         c.set_size(SIZE).unwrap();
         for _ in 0..FRAMES {
             c.frame().unwrap_or_else(|e| panic!("{name}: {e:?}"));

@@ -13,7 +13,6 @@ use mr_core::check::{Compared, Place};
 use mr_core::guard::Records;
 use mr_core::meta::Made;
 use mr_core::{Component, DynNode, Graph, Io, Library, Meaning, Options, Program};
-use mr_parts::Fed;
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
@@ -97,7 +96,7 @@ type Frame = Vec<(String, Vec<u32>, mr_core::Stored)>;
 fn frames(g: &Graph, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), Vec<Why>> {
     let p = Program::compile_with(g, lib, Options { fuse: false, ..Options::default() }).map_err(|e| e.iter().map(|e| Why { unreachable: e.unreachable, unfit: e.unfit, text: e.to_string() }).collect::<Vec<_>>())?;
     let place = p.placement().into_iter().find(|(id, _)| id == node).map_or("nowhere".into(), |(_, on)| on.join(", "));
-    let mut p = Fed::new(p);
+    let mut p = mr_testing::fed(p);
     mr_parts::set_size(&mut p, SIZE).map_err(|e| vec![Why::failed(e)])?;
     Ok((place, (0..FRAMES).map(|_| p.frame_stored().map_err(|f| vec![Why::failed(f.to_string())])).collect::<Result<_, _>>()?))
 }

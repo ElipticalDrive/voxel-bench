@@ -21,8 +21,39 @@ pub fn graph(name: &str) -> Graph {
     Graph::parse(&graph_text(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+/// The settings by which the tests know their world, in its order, with their defaults: they
+/// name no world (no part is named outside itself), and a program feeds no world unless one is
+/// chosen where several could feed an input.
+pub const TEST_WORLD_SETTINGS: [(&str, f64); 3] = [("size", 32.0), ("edits", 0.0), ("seed", 0.0)];
+
+/// The name of the world the tests feed: the one of `all` whose settings and their defaults are
+/// [`TEST_WORLD_SETTINGS`].
+pub fn tests_world_among(all: &[(&'static str, mr_parts::World)]) -> &'static str {
+    let same = |w: &mr_parts::World| w.settings.iter().map(|s| (s.0, s.1)).eq(TEST_WORLD_SETTINGS);
+    let found: Vec<&str> = all.iter().filter(|w| same(&w.1)).map(|w| w.0).collect();
+    match found[..] {
+        [one] => one,
+        _ => panic!("one world has the settings {TEST_WORLD_SETTINGS:?}; these do: {found:?}"),
+    }
+}
+
+/// The name of the world the tests feed ([`tests_world_among`] the program's worlds).
+pub fn tests_world() -> &'static str {
+    tests_world_among(&mr_parts::worlds())
+}
+
+/// The feeder of the tests' world (at its default settings) for `inputs` (name, type).
+pub fn feeder(inputs: &[(String, String)]) -> Feeder {
+    Feeder::of_world(inputs, tests_world()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `program` fed the tests' world at its default settings.
+pub fn fed(program: Program) -> Fed {
+    Fed::with(program, tests_world()).unwrap_or_else(|e| panic!("{e}"))
+}
+
 /// A program whose frames feed the worlds of its input nodes first: a [`Fed`] by its feeder,
-/// a bare [`Program`] by one at the default settings, a value refused ignored (a failed
+/// a bare [`Program`] by the tests' world at its default settings, a value refused ignored (a failed
 /// program refuses every value; its frame says why).
 pub trait Framed {
     /// The program.
@@ -50,11 +81,11 @@ impl Framed for Program {
         self
     }
     fn outputs(&mut self) -> Result<Vec<Output>, Failure> {
-        let _ = Feeder::of(self).feed(self);
+        let _ = feeder(&self.inputs()).feed(self);
         self.frame()
     }
     fn stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
-        let _ = Feeder::of(self).feed(self);
+        let _ = feeder(&self.inputs()).feed(self);
         self.frame_stored()
     }
 }
@@ -83,7 +114,7 @@ pub fn frame_stored(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<(String, Vec
 pub fn sized(g: &Graph, s: [u32; 2]) -> Vec<InputValue> {
     let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let mut all = mr_parts::sized(g, s).unwrap();
-    all.extend(Feeder::new(&inputs).values());
+    all.extend(feeder(&inputs).values());
     all
 }
 
@@ -515,4 +546,35 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
         l
     };
     ("planted_formless", "planted_unformed", with(ty, component(&[])), with(stated, component(&[("is", "unchecked")])))
+}
+
+/// The shipped graph `name` fed world `world` (its `settings` set, the others at their
+/// defaults) and checked against the reference renderer (`graphs/reference.graph`) for
+/// `frames` frames at the frame size `s`: `None` where its devices cannot be opened here, else
+/// whether every output was the reference's in every frame, or why not.
+pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
+    let g = graph(name);
+    let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    let program = match compiled(&g, &mr_parts::library(), options)? {
+        Ok(p) => p,
+        Err(e) => return Some(Err(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
+    };
+    let run = || -> Result<(), String> {
+        let mut fed = Fed::with(program, world)?;
+        let input = mr_parts::inputs_of(&g).into_iter().find(|i| fed.feeder.world(&i.0) == Some(world));
+        let input = input.ok_or(format!("{world} feeds no input of {name}"))?.0;
+        for (setting, value) in settings {
+            fed.feeder.set(&input, setting, *value)?;
+        }
+        let reference = graph("reference.graph");
+        let mut c = mr_parts::pipeline::Checked::new(fed, &g, Some(&reference));
+        c.set_size(s)?;
+        for _ in 0..frames {
+            c.frame().map_err(|f| f.to_string())?;
+        }
+        let check = c.check().ok_or(format!("{name}: not checked: {:?}", c.not_checked))?;
+        let equal = check.frames == frames && check.compared.iter().all(|o| o.total > 0 && o.equal == o.total);
+        equal.then_some(()).ok_or(check.said())
+    };
+    Some(run())
 }

@@ -7,7 +7,7 @@
 //! component checks.
 use mr_testing::{frame, graph, unopened};
 
-use mr_parts::{Fed, image::Image};
+use mr_parts::image::Image;
 use mr_core::{Builds, Graph, Options, Program};
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -27,7 +27,7 @@ fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
 /// Two frames of the image (the world arrives on the first), or `None` where the graph's
 /// devices cannot be opened.
 fn frames(g: &Graph) -> Option<Vec<Image>> {
-    let mut p = match Program::compile(g, &mr_parts::library()).map(Fed::new) {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
         Ok(p) => p,
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
@@ -118,7 +118,7 @@ fn an_output_of_no_pixels_is_an_image_of_none() {
         for tilt in [0.0, 1.0] {
             let g = set(&graph(name), &[("march", "tilt", tilt)]);
             let Some(whole) = frames(&g) else { break };
-            let mut p = Program::compile(&g, &mr_parts::library()).map(Fed::new).unwrap();
+            let mut p = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed).unwrap();
             for size in [[5, 0], [0, 5], [0, 0]] {
                 let out = frame(&mut p, size).unwrap_or_else(|f| panic!("{name}, tilt {tilt}, {size:?}: {f}"));
                 assert!(out.iter().all(|(_, i)| i.rgb.is_empty()), "{name}, tilt {tilt}, {size:?}: pixels");
@@ -180,7 +180,7 @@ fn tilted_camera_refused_when_exact() {
         let mut first = None;
         for options in [unfused, fused] {
             let tilted = set(&graph(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
-            let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options).map(Fed::new) {
+            let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options).map(mr_testing::fed) {
                 Ok(p) => p,
                 Err(e) if unopened(&e) => {
                     eprintln!("SKIPPED: {e:?}");
@@ -203,7 +203,7 @@ fn tilted_camera_refused_when_exact() {
             assert_eq!(first.get_or_insert_with(|| said.clone()), &said, "{name}: fused refuses differently");
             reasons.push(said.1);
 
-            let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).map(Fed::new).unwrap();
+            let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).map(mr_testing::fed).unwrap();
             frame(&mut level, SCREEN).unwrap_or_else(|f| panic!("{name}, level camera: {f}"));
         }
     }
@@ -221,7 +221,7 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
         let tilted = |by: f64, knobs: &[(&str, &str, f64)]| {
             let view = [("view", "ty", 20.0 - by), ("view", "shift", 0.0)];
             let g = set(&graph(name), &[&view, knobs].concat());
-            match Program::compile(&g, &mr_parts::library()).map(Fed::new) {
+            match Program::compile(&g, &mr_parts::library()).map(mr_testing::fed) {
                 Ok(mut p) => Some(frame(&mut p, SCREEN).map(|_| ()).map_err(|f| f.reason)),
                 Err(e) if unopened(&e) => None,
                 Err(e) => panic!("{e:?}"),

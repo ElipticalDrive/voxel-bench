@@ -25,7 +25,7 @@ use mr_core::{
     Access, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Group,
     Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Stored, Value, Write,
 };
-use mr_parts::{Fed, pipeline::Checked};
+use mr_parts::pipeline::Checked;
 
 const SHINE: Feature = Feature { name: "shine", doc: "planted" };
 const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
@@ -821,7 +821,7 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
     };
     let sources = seen.recorded();
     let reference = parse(&graph_text("reference.graph"));
-    let mut c = Checked::new(Fed::new(program), &g, Some(&reference));
+    let mut c = Checked::new(mr_testing::fed(program), &g, Some(&reference));
     assert!(c.not_checked.is_none(), "{name}: {:?}", c.not_checked);
     c.set_size(SIZE).unwrap();
     let mut words = vec![];
@@ -869,7 +869,7 @@ fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
             Err(Some(e)) => panic!("{name}: {e}"),
         };
         mr_parts::set_size(&mut program, SIZE).unwrap();
-        let mut fed = Fed::new(program);
+        let mut fed = mr_testing::fed(program);
         let mut out = vec![];
         for _ in 0..2 {
             out = fed.frame().unwrap();
@@ -939,7 +939,7 @@ fn isolated_renderers_lit_and_unlit_are_checked_beside() {
     let given = |g: &Graph| {
         let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
         let mut v = mr_parts::sized(g, SIZE).unwrap();
-        v.extend(mr_parts::Feeder::new(&inputs).values());
+        v.extend(mr_testing::feeder(&inputs).values());
         v
     };
     let asked: Vec<(&dyn mr_core::Isolated, &Graph, Vec<mr_core::InputValue>)> =

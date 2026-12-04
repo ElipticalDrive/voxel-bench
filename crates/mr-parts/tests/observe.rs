@@ -37,7 +37,7 @@ fn compile(g: &Graph, fuse: bool, edits: f64) -> Option<Result<Fed, Vec<Invalid>
         p.feeder.set("world", "edits", edits).unwrap();
         p
     };
-    compiled(g, &mr_parts::library(), options).map(|made| made.map(Fed::new).map(edited))
+    compiled(g, &mr_parts::library(), options).map(|made| made.map(mr_testing::fed).map(edited))
 }
 
 fn frame(p: &mut Fed) -> Vec<Output> {

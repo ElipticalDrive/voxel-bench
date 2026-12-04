@@ -29,24 +29,51 @@ pub struct Feeder {
 
 impl Feeder {
     /// For each of `inputs` (name, type as [`mr_core::input::type_name`] names it) whose type a
-    /// world feeds, the first such world, at its default settings.
-    pub fn new(inputs: &[(String, String)]) -> Feeder {
+    /// world feeds, that world at its default settings; refused, naming the input and the
+    /// worlds, where several feed its type: there is no default world (choose one:
+    /// [`Feeder::choosing`]).
+    pub fn new(inputs: &[(String, String)]) -> Result<Feeder, String> {
         Feeder::choosing(inputs, &[])
+    }
+
+    /// [`Feeder::choosing`] world `world` for every input of a type it feeds.
+    pub fn of_world(inputs: &[(String, String)], world: &str) -> Result<Feeder, String> {
+        let chosen: Vec<(String, String)> = inputs.iter().map(|i| (i.0.clone(), world.to_string())).collect();
+        Feeder::choosing(inputs, &chosen)
     }
 
     /// [`Feeder::new`], an input `chosen` names (input, world) being fed by that world where it
     /// feeds the input's type.
-    pub fn choosing(inputs: &[(String, String)], chosen: &[(String, String)]) -> Feeder {
+    pub fn choosing(inputs: &[(String, String)], chosen: &[(String, String)]) -> Result<Feeder, String> {
+        Feeder::among(&crate::worlds(), inputs, chosen)
+    }
+
+    /// [`Feeder::choosing`] among the worlds `all` (name, world) only.
+    pub fn among(all: &[(&'static str, World)], inputs: &[(String, String)], chosen: &[(String, String)]) -> Result<Feeder, String> {
         let lib = crate::library();
-        let all = crate::worlds();
         // The worlds used, by their place in `all`.
         let (mut used, mut worlds, mut fed) = (vec![], vec![], vec![]);
         for (name, ty) in inputs {
             let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
-            let feeding = || all.iter().enumerate().filter_map(|(w, (_, world))| world.feeds.iter().find(|f| f.0 == port.ty).map(|f| (w, f.1)));
+            let feeding: Vec<(usize, crate::NewFeed)> = all
+                .iter()
+                .enumerate()
+                .filter_map(|(w, (_, world))| world.feeds.iter().find(|f| f.0 == port.ty).map(|f| (w, f.1)))
+                .collect();
             let named = chosen.iter().find(|c| c.0 == *name).map(|c| c.1.as_str());
-            let Some((w, new)) = feeding().find(|f| Some(all[f.0].0) == named).or_else(|| feeding().next()) else {
-                continue;
+            let (w, new) = match feeding.iter().find(|f| Some(all[f.0].0) == named) {
+                Some(&f) => f,
+                None => match feeding[..] {
+                    [] => continue,
+                    [f] => f,
+                    _ => {
+                        let names: Vec<&str> = feeding.iter().map(|f| all[f.0].0).collect();
+                        return Err(format!(
+                            "input node `{name}` of type {ty} may be fed by several worlds ({}) and none is chosen",
+                            names.join(", ")
+                        ));
+                    }
+                },
             };
             let world = used.iter().position(|&u| u == w).unwrap_or_else(|| {
                 used.push(w);
@@ -56,12 +83,7 @@ impl Feeder {
             });
             fed.push(Fed1 { input: name.clone(), element: InputElement::of(ty, &[]), world, new, feed: None });
         }
-        Feeder { worlds, fed }
-    }
-
-    /// For the input nodes of `program`.
-    pub fn of(program: &Program) -> Feeder {
-        Feeder::new(&program.inputs())
+        Ok(Feeder { worlds, fed })
     }
 
     /// Whether input `input` is fed by a world.
@@ -137,9 +159,10 @@ pub struct Fed {
 }
 
 impl Fed {
-    /// `program` fed the worlds of its input nodes at their default settings.
-    pub fn new(program: Program) -> Fed {
-        Fed { feeder: Feeder::of(&program), program }
+    /// `program` fed world `world` (at its default settings) at each input node of a type it
+    /// feeds, any other input by the one world feeding its type ([`Feeder::of_world`]).
+    pub fn with(program: Program, world: &str) -> Result<Fed, String> {
+        Ok(Fed { feeder: Feeder::of_world(&program.inputs(), world)?, program })
     }
 
     /// [`Program::frame`], the worlds fed first; a value an input refuses fails the frame.

@@ -14,7 +14,6 @@ use mr_core::compile::{BuildCost, BuildWhen};
 use mr_core::requested::{Circumstance, Clock, Pacer};
 use mr_core::speed::{self, Entry, Record, Under, Verdict, What};
 use mr_core::{Component, DynNode, Graph, Io, Library, Options, Program};
-use mr_parts::Fed;
 
 const GRAPH: &str = "spine.graph";
 /// The fewest runs a pool needs here.
@@ -163,7 +162,7 @@ fn under(machine: &str) -> Under {
 fn frame_times(planting: &Planting, cost: u64, r: Rest) -> (Vec<f64>, u64) {
     let Planting { lib, ticks } = planting;
     let g = Graph::parse(&text()).unwrap();
-    let mut fed = Program::compile_with(&g, lib, Options { fuse: false, skip_unchanged: false, ..Options::default() }).map(Fed::new).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut fed = Program::compile_with(&g, lib, Options { fuse: false, skip_unchanged: false, ..Options::default() }).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
     ticks.cost.store(cost, SeqCst);
     let circumstance = Circumstance { graph: GRAPH.into(), size: "own".into(), name: "planted".into() };
     let mut pacer = Pacer::new(None, None, circumstance).unwrap();

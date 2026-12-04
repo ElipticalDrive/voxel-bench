@@ -17,7 +17,7 @@ use mr_testing::unopened;
 use std::{collections::BTreeMap, fs};
 
 use mr_core::{Builds, Graph, InputElement, Options, Program};
-use mr_parts::{Feeder, image::Image};
+use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [160, 100];
 
@@ -54,7 +54,7 @@ impl Run {
             Err(e) => panic!("{graph}: {e:?}"),
         };
         let mut element = None;
-        for (name, el, w) in Feeder::of(&p).values() {
+        for (name, el, w) in mr_testing::feeder(&p.inputs()).values() {
             if name == "world" {
                 element = Some(el);
             } else {
@@ -79,7 +79,7 @@ impl Run {
 fn first_world(graph: &str) -> World {
     let g = Graph::parse(&fs::read_to_string(path(graph)).unwrap()).unwrap();
     let inputs = mr_parts::inputs_of(&g);
-    let (_, _, w) = Feeder::new(&inputs).values().into_iter().find(|v| v.0 == "world").unwrap();
+    let (_, _, w) = mr_testing::feeder(&inputs).values().into_iter().find(|v| v.0 == "world").unwrap();
     w.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect()
 }
 

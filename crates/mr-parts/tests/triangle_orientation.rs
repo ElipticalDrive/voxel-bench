@@ -8,7 +8,6 @@
 //! component's own steps apart.
 use mr_core::math::rounding_steps;
 use mr_core::{Builds, Graph, Options};
-use mr_parts::Fed;
 
 const TRI: [[f32; 3]; 3] = [
     [-2.778_094_3, 6.880_267, -0.090_505_6],
@@ -39,7 +38,7 @@ fn orientation(gpu: bool) -> Option<[f32; 3]> {
     let g = Graph::parse(&graph(gpu)).unwrap();
     let options = Options { builds: Builds::Wait, ..Options::default() };
     let p = mr_testing::compiled(&g, &mr_parts::library(), options)?;
-    let mut p = Fed::new(p.unwrap_or_else(|e| panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))));
+    let mut p = mr_testing::fed(p.unwrap_or_else(|e| panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))));
     let out = mr_testing::outputs_at(&mut p, [1, 1]).unwrap_or_else(|e| panic!("{e}"));
     let w = mr_testing::hits8(&out.iter().find(|o| o.name == "hits").unwrap().words, 1)[0];
     assert_eq!(w[7], 6, "gpu {gpu}: the triangle is met");

@@ -130,7 +130,7 @@ fn stream(ty: String, port: Port) -> Component {
         ..Component::new(
             "The test world's values, one a run.",
             mr_core::node_maker(move |k: &Knobs| {
-                let mut feeder = mr_parts::Feeder::new(&[("world".into(), ty.clone())]);
+                let mut feeder = mr_testing::feeder(&[("world".into(), ty.clone())]);
                 feeder.set("world", "edits", k.get("edits")).unwrap();
                 Box::new(Stream { feeder, stored: port.stored.expect("a stored form") })
             }),
@@ -194,7 +194,7 @@ fn arrived(p: &Program) -> u64 {
 /// edits a frame.
 fn fed(g: &Graph, lib: &Library) -> Option<Result<mr_parts::Fed, Vec<mr_core::Invalid>>> {
     Some(compile(g, lib)?.map(|p| {
-        let mut p = mr_parts::Fed::new(p);
+        let mut p = mr_testing::fed(p);
         p.feeder.set(mr_testing::world(g), "edits", 24.0).unwrap();
         p
     }))

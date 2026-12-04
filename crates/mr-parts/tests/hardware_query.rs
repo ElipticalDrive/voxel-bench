@@ -30,7 +30,7 @@ fn graph(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
 /// The program of `g`, or `None` where the GPU cannot be opened or offers no hardware ray
 /// queries.
 fn program(g: &Graph) -> Option<Fed> {
-    match Program::compile(g, &mr_parts::library()).map(Fed::new) {
+    match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
         Ok(p) => Some(p),
         Err(e)
             if e.iter().all(|e| {

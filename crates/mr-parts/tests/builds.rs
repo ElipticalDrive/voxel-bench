@@ -86,7 +86,7 @@ fn library() -> Library {
 
 fn compile(text: &str, options: Options) -> Result<Fed, String> {
     let graph = Graph::parse(text).unwrap();
-    Program::compile_with(&graph, &library(), options).map(Fed::new).map_err(|e| format!("{e:?}"))
+    Program::compile_with(&graph, &library(), options).map(mr_testing::fed).map_err(|e| format!("{e:?}"))
 }
 
 fn options(fuse: bool, builds: Builds) -> Options {

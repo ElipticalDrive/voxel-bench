@@ -4,7 +4,6 @@
 //! `tmax` within them may be missed, as the computed t rounds). Rounded barycentric coordinates
 //! put such points outside (before: 7 rays of 12288 on the CPU, 11 on the GPU).
 use mr_core::Graph;
-use mr_parts::Fed;
 use mr_testing::exact::{compare, met};
 
 const SIZE: [u32; 2] = [32, 32];
@@ -27,7 +26,7 @@ fn run(gpu: bool) -> Option<Vec<Frame>> {
         );
         let g = Graph::parse(&text).unwrap();
         let p = mr_testing::compiled(&g, &mr_parts::library(), Default::default())?;
-        let mut p = Fed::new(p.unwrap_or_else(|e| panic!("{e:?}")));
+        let mut p = mr_testing::fed(p.unwrap_or_else(|e| panic!("{e:?}")));
         for _ in 0..4 {
             let frame = mr_testing::outputs_at(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}"));
             let words = |n: &str| frame.iter().find(|o| o.name == n).unwrap().words.clone();

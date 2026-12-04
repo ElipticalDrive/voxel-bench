@@ -30,7 +30,7 @@ fn a_first_frame_of_rounds_runs_each_unit_at_most_once_more() {
     // Built code in place from the first frame: no build swapped in between frames.
     let wait = Options { builds: Builds::Wait, ..Options::default() };
     for size in [1.0, 8.0, 64.0] {
-        let made = Program::compile_with(&g, &mr_parts::library(), wait).map(mr_parts::Fed::new);
+        let made = Program::compile_with(&g, &mr_parts::library(), wait).map(mr_testing::fed);
         let mut p = match made {
             Ok(p) => p,
             Err(e) if unopened(&e) => {

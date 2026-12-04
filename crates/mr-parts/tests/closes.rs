@@ -7,7 +7,6 @@ use mr_testing::{graph, unopened};
 use std::{collections::BTreeSet, fs, time::Duration, time::Instant};
 
 use mr_core::Program;
-use mr_parts::Fed;
 
 
 /// The threads of this process, by id and name.
@@ -25,7 +24,7 @@ fn no_thread_is_left_once_a_program_is_dropped() {
     for name in ["spine.graph", "spine-all-gpu.graph", "faces-gpu.graph"] {
         let graph = graph(name);
         let before = threads();
-        let mut p = match Program::compile(&graph, &lib).map(Fed::new) {
+        let mut p = match Program::compile(&graph, &lib).map(mr_testing::fed) {
             Ok(p) => p,
             Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED {name}: {e:?}");

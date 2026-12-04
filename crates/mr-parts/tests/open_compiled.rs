@@ -7,7 +7,7 @@ use mr_testing::graph;
 use std::fs;
 
 use mr_core::{Access, Builds, Domain, Graph, Options, Program, Read};
-use mr_parts::{Fed, image::Image};
+use mr_parts::image::Image;
 
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 40];
@@ -16,7 +16,7 @@ const SCREEN: [u32; 2] = [64, 40];
 /// any frame that checks a build), and the calls made through dynamic forms in it.
 fn counted(g: &Graph, options: Options) -> (Vec<(String, Image)>, u64) {
     let mut p = Program::compile_with(g, &mr_parts::library(), options)
-        .map(Fed::new)
+        .map(mr_testing::fed)
         .unwrap_or_else(|e| panic!("{e:?}"));
     mr_parts::set_size(&mut p, SCREEN).unwrap();
     p.frame().unwrap();
