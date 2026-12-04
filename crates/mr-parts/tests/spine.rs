@@ -121,6 +121,14 @@ fn spine_matches_reference() {
     }
 }
 
+/// Another shape with the spine's answer: the world's solid cells merged into blocks, asked as
+/// an open ray query through a bounding volume hierarchy over them, by the spine's primary
+/// rays and shading.
+#[test]
+fn blocks_through_a_tree_match_reference() {
+    assert_matches(&graph("blocks.graph"), "blocks.graph");
+}
+
 /// Another shape with the spine's answer: the world's faces scattered into the screen, the
 /// nearest winning per pixel, fused (as the rules decide) and with fusion off.
 #[test]

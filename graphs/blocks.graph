@@ -1,0 +1,22 @@
+# The world's solid cells merged into blocks, asked through a bounding volume hierarchy over
+# them. Its reference: spine-reference.graph.
+input view : View w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node boxes = box_list
+node bvh = box_bvh_query
+node prim = primary
+node shade = face_shade
+edge world -> boxes.changes
+edge boxes.blocks -> bvh.blocks
+edge bvh.query -> prim.query
+edge cam.camera -> prim.camera
+edge prim.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> prim.view
+edge view -> shade.view
+output image = shade.colour
