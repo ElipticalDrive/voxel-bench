@@ -1,9 +1,10 @@
 //! A graph's canvas as boxes and wires: what is in each, how large, where. No UI: what draws
 //! it gives how large text comes out.
 use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, Status, graph::End};
+use mr_parts::flown::Pose;
 
 use crate::{
-    boundary::{self, Outside},
+    boundary::{self, Around, Checked, Outside},
     describe::{self, Described, Place, PortAbout},
     doc::{EdgeId, Item, Layout, Timing},
     layout::{self, Boxed, Laid, Side, Wire},
@@ -197,6 +198,95 @@ pub struct Scene {
     pub host: Option<String>,
     /// The reasons and failures that belong to nothing drawn.
     pub nowhere: Vec<String>,
+}
+
+/// Everything a scene is made of, owned: a scene made of the same is the same.
+#[derive(Clone, PartialEq)]
+struct Key {
+    graph: Graph,
+    layout: Layout,
+    library: usize,
+    reasons: Vec<Invalid>,
+    failure: Option<Failure>,
+    status: Option<Status>,
+    building: Vec<String>,
+    form: Form,
+    around: Around,
+    pose: Option<Pose>,
+    size: Option<[u32; 2]>,
+    held: bool,
+    features: Vec<mr_core::features::Supported>,
+    written: Vec<(String, String)>,
+    checked: Option<Checked>,
+    measured: u32,
+}
+
+impl Key {
+    fn of(s: &Shown, measured: u32) -> Key {
+        let o = &s.outside;
+        Key {
+            graph: s.graph.clone(),
+            layout: s.layout.clone(),
+            library: std::ptr::from_ref(s.library) as usize,
+            reasons: s.reasons.to_vec(),
+            failure: s.failure.cloned(),
+            status: s.status.cloned(),
+            building: s.building.to_vec(),
+            form: s.form,
+            around: o.around.clone(),
+            pose: o.pose.copied(),
+            size: o.size,
+            held: o.held,
+            features: o.features.to_vec(),
+            written: o.written.to_vec(),
+            checked: o.checked.cloned(),
+            measured,
+        }
+    }
+
+    /// Whether `s` is what this is of, compared without copying it.
+    fn is(&self, s: &Shown, measured: u32) -> bool {
+        let o = &s.outside;
+        self.measured == measured
+            && self.library == std::ptr::from_ref(s.library) as usize
+            && self.form == s.form
+            && (self.size, self.held, self.pose.as_ref()) == (o.size, o.held, o.pose)
+            && self.graph == *s.graph
+            && self.layout == *s.layout
+            && self.reasons == s.reasons
+            && self.failure.as_ref() == s.failure
+            && self.status.as_ref() == s.status
+            && self.building == s.building
+            && self.around == *o.around
+            && self.features == o.features
+            && self.written == o.written
+            && self.checked.as_ref() == o.checked
+    }
+}
+
+/// The scene made last, made again only when what it is made of changed.
+#[derive(Default)]
+pub struct Kept {
+    of: Option<Key>,
+    scene: std::sync::Arc<Scene>,
+    /// How many scenes it made.
+    pub made: usize,
+}
+
+impl Kept {
+    /// The scene of `shown`, as `make` makes it (the scene, and whether it is final: one whose
+    /// wires are still being routed is made again next time). `measured`: what the measure
+    /// depends on beside the text and its size (the pixels per point, say).
+    pub fn scene(&mut self, shown: &Shown, measured: u32, make: impl FnOnce() -> (Scene, bool)) -> std::sync::Arc<Scene> {
+        if self.of.as_ref().is_some_and(|k| k.is(shown, measured)) {
+            return self.scene.clone();
+        }
+        let (scene, done) = make();
+        self.made += 1;
+        self.scene = std::sync::Arc::new(scene);
+        self.of = done.then(|| Key::of(shown, measured));
+        self.scene.clone()
+    }
 }
 
 /// What a scene is of.

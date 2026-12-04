@@ -14,7 +14,7 @@ use crate::{
     gesture::{self, Drag, Held, Loose, Target},
     layout,
     routing::Router,
-    scene::{BODY, BUILDING, CHIP, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
+    scene::{self, BODY, BUILDING, CHIP, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
     session::State,
 };
 
@@ -68,6 +68,8 @@ pub struct Canvas {
     last: Option<Frame>,
     /// The wires' ways, kept between frames.
     router: Router,
+    /// The scene drawn last, made again only when what it is made of changed.
+    kept: scene::Kept,
     /// Where the open picker or menu is.
     asked: Option<Pos2>,
     /// Zoomed to another form, which lays the nodes out otherwise: the node nearest to the
@@ -269,7 +271,12 @@ impl Canvas {
         };
         let painter = ui.painter().clone();
         let mut measure = |text: &str, size: f32, width: f32| painter.layout(text.into(), FontId::proportional(size), TEXT, width).size().into();
-        let scene = Scene::routed(&shown, &mut measure, &mut self.router);
+        let router = &mut self.router;
+        let ppp = ui.ctx().pixels_per_point().to_bits();
+        let scene = self.kept.scene(&shown, ppp, || {
+            let scene = Scene::routed(&shown, &mut measure, router);
+            (scene, !router.pending())
+        });
         if self.router.pending() {
             ui.ctx().request_repaint();
         }

@@ -1627,3 +1627,41 @@ fn a_component_the_library_refuses_says_why_in_the_chooser_and_on_its_box() {
     assert!(node.faulty && node.reasons.iter().any(|r| r.text.contains("metadata does not fit")), "{:?}", node.reasons);
     assert!(s.nodes.iter().filter(|n| n.item != node.item).all(|n| n.reasons.is_empty()));
 }
+
+#[test]
+fn a_scene_is_made_again_only_when_what_it_is_made_of_changed() {
+    let g = graph("spine.graph");
+    let library = Described::new(&mr_parts::library());
+    let around = Around::default();
+    let mut layout = Layout::default();
+    let mut kept = scene::Kept::default();
+    // A measure slowed on purpose: it is called only when a scene is made.
+    let measured = std::cell::Cell::new(0);
+    let frames = |kept: &mut scene::Kept, layout: &Layout, form: Form, done: bool, n: usize| {
+        for _ in 0..n {
+            let shown = Shown { graph: &g, layout, library: &library, reasons: &[], failure: None, status: None, building: &[], form, outside: Outside::of(&around) };
+            let mut slow = |t: &str, s: f32, w: f32| {
+                measured.set(measured.get() + 1);
+                std::thread::sleep(Duration::from_micros(20));
+                measure(t, s, w)
+            };
+            let scene = kept.scene(&shown, 1, || (Scene::of(&shown, &mut slow), done));
+            assert_eq!(scene.nodes.len(), g.nodes.len() + g.inputs.len() + g.outputs.len());
+        }
+    };
+    frames(&mut kept, &layout, Form::Full, true, 30);
+    assert_eq!(kept.made, 1);
+    let once = measured.get();
+    assert!(once > 0);
+    frames(&mut kept, &layout, Form::Full, true, 30);
+    assert_eq!((kept.made, measured.get()), (1, once));
+    // Each change of what it is made of makes it again, once.
+    layout.place(Item::Node(g.nodes[0].id.clone()), [40.0, 50.0]);
+    frames(&mut kept, &layout, Form::Full, true, 30);
+    assert_eq!(kept.made, 2);
+    frames(&mut kept, &layout, Form::Header, true, 30);
+    assert_eq!(kept.made, 3);
+    // One not final (its wires still being routed) is made every time.
+    frames(&mut kept, &layout, Form::Full, false, 5);
+    assert_eq!(kept.made, 8);
+}
