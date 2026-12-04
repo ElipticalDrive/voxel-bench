@@ -128,7 +128,7 @@ impl VoxelVolume for Octree {
                 if m >> d & 1 == 0 {
                     continue;
                 }
-                let c = [0, 1, 2].map(|a| 2 * p[a] + ((d >> a) & 1) as i32);
+                let c = [0, 1, 2].map(|a| 2 * p[a] + ((d >> a) & 1));
                 let at = [0, 1, 2].map(|a| self.min[a] as i64 + c[a] as i64 * side);
                 if (0..3).any(|a| at[a] >= hi[a] as i64 || at[a] + side <= lo[a] as i64) {
                     continue;
