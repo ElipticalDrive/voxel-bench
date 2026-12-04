@@ -1136,3 +1136,35 @@ fn a_place_read_after_an_edit_is_where_the_box_stays() {
     h.settle();
     assert_eq!(h.find(&walk_id()), read);
 }
+
+/// The Knobs pane lists every node with its knobs; a value typed there is the same edit as on
+/// the canvas (undone alike), and the filter keeps what has its words.
+#[test]
+fn every_knob_is_in_the_knobs_pane() {
+    let mut h = Hand::new("spine.graph", "wait compiled\nshow knobs");
+    h.settle();
+    // The texts painted together under the pane's filter: the pane.
+    let f = h.find("filter: node, component or knob");
+    let pane = |h: &Hand| -> Vec<(String, Rect)> {
+        let inside = |t: &&(String, Rect)| t.1.min.y > f.max.y && t.1.min.x >= f.min.x - 10.0;
+        h.texts.iter().skip_while(|t| !inside(t)).take_while(inside).cloned().collect()
+    };
+    let has = |h: &Hand, text: &str| pane(h).iter().any(|t| t.0 == text);
+    let g = h.graph();
+    for n in &g.nodes {
+        let knobs = h.app.editor.library.node(&g, n).component.map_or(0, |c| c.knobs.len());
+        assert_eq!(has(&h, &n.id) && has(&h, &n.component), knobs > 0, "{}", n.id);
+    }
+    let knobs = |h: &Hand| h.graph().nodes.iter().find(|n| n.id == prim_id()).unwrap().knobs.clone();
+    let name = pane(&h).into_iter().find(|t| t.0 == "tmax").unwrap().1;
+    h.click(pos2(name.min.x - 40.0, name.center().y));
+    h.write("7");
+    h.key(Key::Enter);
+    assert_eq!(knobs(&h), [("tmax".to_string(), 7.0)]);
+    h.ctrl(Key::Z);
+    assert!(knobs(&h).is_empty(), "{}", h.text());
+    // A filter none has: nothing; the knob's name: it alone.
+    h.click(f.center());
+    h.write("nothing-has-this");
+    assert!(!has(&h, &prim_id()) && has(&h, "No knob is as the filter says."));
+}

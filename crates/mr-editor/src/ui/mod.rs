@@ -16,6 +16,7 @@ mod menu;
 pub mod panes;
 mod picker;
 mod preferences;
+mod settings;
 mod status;
 mod table;
 mod text;
@@ -40,6 +41,7 @@ pub struct Ui {
     preferences: preferences::Preferences,
     canvas: canvas::Canvas,
     inspector: inspector::Inspector,
+    settings: settings::Settings,
     picker: picker::Picker,
     library: library::Library,
     menu: menu::Menu,

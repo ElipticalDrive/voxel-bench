@@ -23,7 +23,7 @@ pub struct About {
     pub draw: fn(&mut Ui, &mut Editor, &mut egui::Ui),
 }
 
-pub static PANES: [About; 8] = [
+pub static PANES: [About; 9] = [
     About {
         pane: Pane::GRAPH,
         icon: "✏",
@@ -53,6 +53,16 @@ pub static PANES: [About; 8] = [
         bare: false,
         window: [520.0, 760.0],
         draw: |u, e, ui| u.inspector.draw(e, ui),
+    },
+    About {
+        pane: Pane("knobs"),
+        icon: "🎛",
+        title: "Knobs",
+        doc: "every knob of the shown graph, by node, with a filter",
+        home: Place::Group(Group::RightLower),
+        bare: false,
+        window: [520.0, 760.0],
+        draw: |u, e, ui| u.settings.draw(e, ui),
     },
     About {
         pane: Pane("status"),

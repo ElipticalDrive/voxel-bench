@@ -38,6 +38,7 @@ place: the centre, a group of tabs, or a window of its own.
 | Graph | the centre | the shown graph's canvas |
 | View | the right dock, upper | what the open graphs give, flown through |
 | Inspector | the right dock, lower | what is selected, in full |
+| Knobs | the right dock, lower | every knob of the shown graph, by node, with a filter |
 | Status | the right dock, lower | how every open graph runs: speed, placement, builds, checks |
 | Keys | the right dock, lower | every key and mouse gesture |
 | Library | the left dock | what there is: components, edge types, APIs, worlds |
@@ -207,6 +208,10 @@ gestures](#keys-and-gestures)):
   devices and API asked for, what it runs in), ports with what is bound, knobs; an edge's type,
   timing, fusion, whether observed, knobs, gates and how it came out; nothing selected: the
   graph's own page (below).
+- *The Knobs pane.* Every knob of the shown graph without searching the canvas: a heading per
+  node (its name and component), per edge and per gate that has knobs, the rows under it as the
+  inspector draws them (below). A change there is the same edit as on the canvas, undone alike.
+  The filter on top keeps the headings and knob names that have each of its words.
 
 ## Knobs
 

@@ -20,12 +20,12 @@ pub struct Inspector {
 }
 
 /// The rows of `declared` knobs as `set` gives them, and those it sets that are not declared;
-/// the one changed.
-pub fn rows(ui: &mut Ui, id: Id, declared: &[KnobDecl], set: &[(String, f64)], reasons: &[String]) -> Option<(String, Option<f64>)> {
+/// the one changed; those whose names `keep` says.
+pub fn rows(ui: &mut Ui, id: Id, declared: &[KnobDecl], set: &[(String, f64)], reasons: &[String], keep: &dyn Fn(&str) -> bool) -> Option<(String, Option<f64>)> {
     let mut out = None;
     let value = |name: &str| set.iter().rev().find(|k| k.0 == name).map(|k| k.1);
     let undeclared = set.iter().filter(|k| !declared.iter().any(|d| d.name == k.0)).map(|k| (k.0.as_str(), None));
-    for (name, decl) in declared.iter().map(|d| (d.name, Some(d))).chain(undeclared) {
+    for (name, decl) in declared.iter().map(|d| (d.name, Some(d))).chain(undeclared).filter(|(n, _)| keep(n)) {
         let mine = format!("`{name}`");
         let refused: Vec<String> = reasons.iter().filter(|r| r.contains("knob") && r.contains(&mine)).cloned().collect();
         let row = knobs::Row {
@@ -60,7 +60,7 @@ fn head(ui: &mut Ui, title: &str) {
 }
 
 /// The reasons that name `item`.
-fn reasons(open: &Open, item: &Item) -> Vec<String> {
+pub fn reasons(open: &Open, item: &Item) -> Vec<String> {
     let here = |at: &str| describe::places(open.doc.graph(), at).iter().any(|p| matches!(p, Place::Item(i, _) if i == item));
     let failure = open.session.failure().filter(|f| here(&f.at)).map(|f| f.to_string());
     let reasons = open.session.reasons().iter().filter(|r| here(&r.at)).map(|r| r.to_string());
@@ -210,7 +210,7 @@ impl Inspector {
                 if !declared.is_empty() || !n.knobs.is_empty() {
                     head(ui, "knobs");
                 }
-                if let Some((knob, value)) = rows(ui, ui.id().with(("node", open.id, id)), declared, &n.knobs, &why) {
+                if let Some((knob, value)) = rows(ui, ui.id().with(("node", open.id, id)), declared, &n.knobs, &why, &|_| true) {
                     edits.push(Edit::SetKnob { id: id.clone(), knob, value });
                 }
             }
@@ -236,13 +236,13 @@ impl Inspector {
         let salt = ui.id().with(("edge", open.id, id.to_string()));
         if !e.declared_knobs().is_empty() || !e.knobs.is_empty() {
             head(ui, "knobs");
-            if let Some((knob, value)) = rows(ui, salt, e.declared_knobs(), &e.knobs, &why) {
+            if let Some((knob, value)) = rows(ui, salt, e.declared_knobs(), &e.knobs, &why, &|_| true) {
                 edits.push(Edit::SetEdgeKnob { edge: id.clone(), knob, value });
             }
         }
         for (i, gate) in e.gates.iter().enumerate() {
             head(ui, &format!("gate {i}"));
-            if let Some((knob, value)) = rows(ui, salt.with(i), mr_core::gate::KNOBS, &gate.knobs, &why) {
+            if let Some((knob, value)) = rows(ui, salt.with(i), mr_core::gate::KNOBS, &gate.knobs, &why, &|_| true) {
                 edits.push(Edit::SetGateKnob { edge: id.clone(), gate: i, knob, value });
             }
         }

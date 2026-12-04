@@ -133,7 +133,7 @@ impl Menu {
         let salt = Id::new(("edge menu", id.to_string()));
         if !e.declared_knobs().is_empty() || !e.knobs.is_empty() {
             ui.separator();
-            if let Some((knob, value)) = inspector::rows(ui, salt, e.declared_knobs(), &e.knobs, &[]) {
+            if let Some((knob, value)) = inspector::rows(ui, salt, e.declared_knobs(), &e.knobs, &[], &|_| true) {
                 given.edit(Edit::SetEdgeKnob { edge: id.clone(), knob, value });
             }
         }
@@ -145,7 +145,7 @@ impl Menu {
                     given.edit(Edit::RemoveGate { edge: id.clone(), gate: i });
                 }
             });
-            if let Some((knob, value)) = inspector::rows(ui, salt.with(i), mr_core::gate::KNOBS, &gate.knobs, &[]) {
+            if let Some((knob, value)) = inspector::rows(ui, salt.with(i), mr_core::gate::KNOBS, &gate.knobs, &[], &|_| true) {
                 given.edit(Edit::SetGateKnob { edge: id.clone(), gate: i, knob, value });
             }
         }
