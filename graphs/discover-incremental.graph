@@ -3,7 +3,7 @@
 # in turn), as tiles accepted where their corner rays meet one face (lossy:
 # something small between agreeing corners is missed), the faces they meet joined with the set
 # kept from the frame before (a late edge; faces leave when no longer exposed or not met for
-# `keep` frames), the set rasterised and shaded.
+# `keep` frames, a face still drawn counting as met), the set rasterised and shaded.
 input view : View w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
@@ -29,6 +29,7 @@ edge cam.camera -> holes.camera
 edge disc.children -> disc.tiles iterated
 edge disc.hits -> kept.hits
 edge kept.faces -> kept.last late
+edge raster.hits -> kept.drawn late
 edge kept.faces -> raster.faces
 edge raster.hits -> shade.hits
 input colours : Arc<Vec<Material>>

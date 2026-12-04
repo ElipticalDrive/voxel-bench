@@ -3,7 +3,8 @@
 //! axis of its orientation where its component is largest in size, signed; ties to the lower
 //! axis), each once, each kept where the volume has it exposed (its cell solid, the cell its
 //! normal points to empty), with the volume's material. In order: `last`'s, then the hits' by
-//! pixel.
+//! pixel. The hits `drawn` (the frame before's picture, for what keeps a count) are not read
+//! beyond their presence: with no count, every face given is kept.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -67,6 +68,7 @@ pub fn component() -> Component {
             field::parted::<ray_query::Hits>("hits").reads(ray_query::ORIENTATION),
             faces::port("last"),
             voxel_volume::port("volume"),
+            field::parted::<ray_query::Hits>("drawn").reads(ray_query::ORIENTATION),
         ],
         outputs: vec![faces::port("faces")],
         functions: vec![FnDecl {
@@ -74,6 +76,7 @@ pub fn component() -> Component {
                 Read::Input { input: 0, how: Access::AtAny },
                 Read::Input { input: 1, how: Access::AtAny },
                 Read::Input { input: 2, how: Access::Calls },
+                Read::Input { input: 3, how: Access::AtAny },
             ],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
             pure: true,
@@ -97,7 +100,7 @@ fn answers() -> Vec<mr_core::known::Known> {
     let hit = |cell, n: [f32; 3]| Hit::<Full>::new(1.0, cell, 1).orientation(|| n);
     let volume: voxel_volume::Value = Arc::new(Given { bounds: ([-4; 3], [4; 3]), cells: vec![([0, 0, 0], 1), ([1, 0, 0], 2)] });
     let frame = |hits: Vec<Hit<Full>>, last: Vec<Face>, want: Vec<Face>| Frame {
-        inputs: vec![given(Arc::new(field::Field { values: hits })), given(Arc::new(last) as faces::Value), given(volume.clone())],
+        inputs: vec![given(Arc::new(field::Field { values: hits })), given(Arc::new(last) as faces::Value), given(volume.clone()), given(Arc::new(field::Field::<Hit<Full>> { values: vec![] }))],
         expect: vec![Some(faces::answers(want))],
     };
     vec![Known {

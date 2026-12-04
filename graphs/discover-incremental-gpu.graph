@@ -29,6 +29,7 @@ edge cam.camera -> holes.camera
 edge disc.children -> disc.tiles iterated
 edge disc.hits -> kept.hits
 edge kept.faces -> kept.last late
+edge raster.hits -> kept.drawn late
 edge kept.faces -> raster.faces
 edge raster.hits -> shade.hits
 input colours : Arc<Vec<Material>>
