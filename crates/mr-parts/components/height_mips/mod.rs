@@ -1,0 +1,333 @@
+//! A storage keeping the world's top surface with max-height mipmaps: every (x, z) column of the
+//! world becomes one solid column from its lowest to its highest non-empty cell, of the highest
+//! cell's material, given as a heightfield and as the voxel volume it fills; above the columns
+//! a pyramid: level l holds per aligned square of 2^l columns a side (x and z shifted right by
+//! l) the lowest bottom and the highest top of its columns, up to the level of at most 2
+//! squares a side. The volume offers its type's `empty` from the pyramid: from the top level
+//! down, every square the box meets lies wholly above or below the box's heights at some level
+//! (level 0 is the columns themselves, exact), or the box meets more than 64 squares there and
+//! the answer is "cannot say". Overhangs and holes are filled: a world without them is kept
+//! exactly. Every change rebuilds the columns and the pyramid (no patching).
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::edges::{
+    heightfield::{self, Column, Heightfield},
+    voxel_volume::{self, VoxelVolume},
+    world_changes,
+};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+
+/// The most squares a box is asked of at one level.
+const MOST: i64 = 64;
+
+/// One level of the pyramid: its lowest square (a column's x and z shifted right by the
+/// level), squares a side, and its first square in `heights`.
+#[derive(Clone, Copy)]
+struct Level {
+    lo: [i32; 2],
+    size: [i32; 2],
+    first: usize,
+}
+
+/// The columns over a dense (x, z) box, and their pyramid.
+#[derive(Clone, Default)]
+pub struct Mips {
+    min: [i32; 2],
+    size: [i32; 2],
+    columns: Vec<Option<Column>>,
+    /// Lowest bottom and highest top + 1 of all columns.
+    ys: [i32; 2],
+    levels: Vec<Level>,
+    /// Per square of every level: its lowest bottom and highest top (no column: `i32::MAX`,
+    /// `i32::MIN`).
+    heights: Vec<[i32; 2]>,
+}
+
+impl Mips {
+    /// Made from the non-empty cells per (x, z).
+    fn from_cells(cells: &BTreeMap<[i32; 2], BTreeMap<i32, u16>>) -> Mips {
+        let mut s = Mips::default();
+        let Some(x0) = cells.keys().map(|k| k[0]).min() else { return s };
+        let x1 = cells.keys().map(|k| k[0]).max().unwrap();
+        let z0 = cells.keys().map(|k| k[1]).min().unwrap();
+        let z1 = cells.keys().map(|k| k[1]).max().unwrap();
+        s.min = [x0, z0];
+        s.size = [x1 - x0 + 1, z1 - z0 + 1];
+        s.columns = vec![None; (s.size[0] * s.size[1]) as usize];
+        s.ys = [i32::MAX, i32::MIN];
+        for l in 0.. {
+            let (lo, hi) = ([x0 >> l, z0 >> l], [x1 >> l, z1 >> l]);
+            let size = [hi[0] - lo[0] + 1, hi[1] - lo[1] + 1];
+            let first = s.heights.len();
+            s.levels.push(Level { lo, size, first });
+            s.heights.resize(first + (size[0] * size[1]) as usize, [i32::MAX, i32::MIN]);
+            if size.iter().all(|&n| n <= 2) {
+                break;
+            }
+        }
+        for (k, ys) in cells {
+            let (&bottom, _) = ys.first_key_value().unwrap();
+            let (&top, &material) = ys.last_key_value().unwrap();
+            s.ys = [s.ys[0].min(bottom), s.ys[1].max(top + 1)];
+            s.columns[((k[1] - z0) * s.size[0] + k[0] - x0) as usize] = Some(Column { bottom, top, material });
+            for (l, level) in s.levels.iter().enumerate() {
+                let q = [(k[0] >> l) - level.lo[0], (k[1] >> l) - level.lo[1]];
+                let h = &mut s.heights[level.first + (q[1] * level.size[0] + q[0]) as usize];
+                *h = [h[0].min(bottom), h[1].max(top)];
+            }
+        }
+        s
+    }
+}
+
+impl Heightfield for Mips {
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        (self.min, [self.min[0] + self.size[0], self.min[1] + self.size[1]])
+    }
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        let (lx, lz) = (x.wrapping_sub(self.min[0]), z.wrapping_sub(self.min[1]));
+        if lx < 0 || lz < 0 || lx >= self.size[0] || lz >= self.size[1] {
+            return None;
+        }
+        self.columns[(lz * self.size[0] + lx) as usize]
+    }
+}
+
+impl VoxelVolume for Mips {
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        let (lo, hi) = Heightfield::bounds(self);
+        ([lo[0], self.ys[0], lo[1]], [hi[0], self.ys[1], hi[1]])
+    }
+    fn material(&self, cell: [i32; 3]) -> u16 {
+        match self.column(cell[0], cell[2]) {
+            Some(c) if (c.bottom..=c.top).contains(&cell[1]) => c.material,
+            _ => 0,
+        }
+    }
+    /// The squares the box meets all lie above or below its heights at some level.
+    fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        let (blo, bhi) = VoxelVolume::bounds(self);
+        let (a, b) = ([0, 1, 2].map(|i| lo[i].max(blo[i])), [0, 1, 2].map(|i| hi[i].min(bhi[i])));
+        if (0..3).any(|i| b[i] <= a[i]) {
+            return true;
+        }
+        for (l, level) in self.levels.iter().enumerate().rev() {
+            let p = [(a[0] >> l) - level.lo[0], (a[2] >> l) - level.lo[1]];
+            let q = [((b[0] - 1) >> l) - level.lo[0], ((b[2] - 1) >> l) - level.lo[1]];
+            if (q[0] - p[0] + 1) as i64 * (q[1] - p[1] + 1) as i64 > MOST {
+                return false;
+            }
+            let clear = |x: i32, z: i32| {
+                let h = self.heights[level.first + (z * level.size[0] + x) as usize];
+                h[1] < a[1] || h[0] >= b[1]
+            };
+            if (p[1]..=q[1]).all(|z| (p[0]..=q[0]).all(|x| clear(x, z))) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The heightfield's and the filled volume's functions in WGSL from the words [`Node::words`]
+/// gives. Bindings: the header (min x, min z, size x, size z, lowest bottom, highest top + 1,
+/// the number of levels, a spare word, then per level its lowest square x and z, squares a
+/// side x and z, its first square and three spare words); per column (x fastest) its bottom,
+/// top and material (0: none); per square its lowest bottom and highest top.
+const WGSL: &str = "
+@group(0) @binding($bind.0) var<storage, read_write> $self.head: array<i32>;
+@group(0) @binding($bind.1) var<storage, read_write> $self.columns: array<u32>;
+@group(0) @binding($bind.2) var<storage, read_write> $self.heights: array<i32>;
+fn $self.heightfield.bounds_min() -> vec2<i32> {
+    return vec2<i32>($self.head[0], $self.head[1]);
+}
+fn $self.heightfield.bounds_max() -> vec2<i32> {
+    return vec2<i32>($self.head[0] + $self.head[2], $self.head[1] + $self.head[3]);
+}
+fn $self.heightfield.column(x: i32, z: i32) -> Column {
+    let l = vec2<i32>(x, z) - $self.heightfield.bounds_min();
+    if (any(l < vec2<i32>(0)) || l.x >= $self.head[2] || l.y >= $self.head[3]) { return Column(0, 0, 0u); }
+    let k = 3u * u32(l.y * $self.head[2] + l.x);
+    return Column(i32($self.columns[k]), i32($self.columns[k + 1u]), $self.columns[k + 2u]);
+}
+fn $self.filled.bounds_min() -> vec3<i32> {
+    return vec3<i32>($self.head[0], $self.head[4], $self.head[1]);
+}
+fn $self.filled.bounds_max() -> vec3<i32> {
+    return vec3<i32>($self.head[0] + $self.head[2], $self.head[5], $self.head[1] + $self.head[3]);
+}
+fn $self.filled.material(cell: vec3<i32>) -> u32 {
+    let c = $self.heightfield.column(cell.x, cell.z);
+    if (c.material == 0u || cell.y < c.bottom || cell.y > c.top) { return 0u; }
+    return c.material;
+}
+fn $self.filled.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
+    let a = max(lo, $self.filled.bounds_min());
+    let b = min(hi, $self.filled.bounds_max());
+    if (any(b <= a)) { return true; }
+    for (var l = $self.head[6] - 1; l >= 0; l--) {
+        let k = 8 + 8 * l;
+        let llo = vec2<i32>($self.head[k], $self.head[k + 1]);
+        let sx = $self.head[k + 2];
+        let first = $self.head[k + 4];
+        let s = u32(l);
+        let p = (vec2<i32>(a.x, a.z) >> vec2<u32>(s)) - llo;
+        let q = (vec2<i32>(b.x - 1, b.z - 1) >> vec2<u32>(s)) - llo;
+        if ((q.x - p.x + 1) * (q.y - p.y + 1) > 64) { return false; }
+        var clear = true;
+        for (var z = p.y; z <= q.y && clear; z++) {
+            for (var x = p.x; x <= q.x; x++) {
+                let i = 2 * (first + z * sx + x);
+                if (!($self.heights[i + 1] < a.y || $self.heights[i] >= b.y)) { clear = false; break; }
+            }
+        }
+        if (clear) { return true; }
+    }
+    return false;
+}
+";
+
+#[derive(Default)]
+pub struct Node {
+    /// Non-empty cells per (x, z), by height.
+    cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
+    mips: Arc<Mips>,
+    /// How many times the columns were rebuilt.
+    version: u64,
+}
+
+/// Its heightfield, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn heightfield(node: &Node) -> Arc<Mips> {
+    node.mips.clone()
+}
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn filled(node: &Node) -> Arc<Mips> {
+    node.mips.clone()
+}
+
+impl DynNode for Node {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        match f {
+            0 => {
+                let changes: &world_changes::Value = io.input(0);
+                for c in changes.iter() {
+                    let key = [c.cell[0], c.cell[2]];
+                    if c.material == 0 {
+                        if let Some(ys) = self.cells.get_mut(&key) {
+                            ys.remove(&c.cell[1]);
+                            if ys.is_empty() {
+                                self.cells.remove(&key);
+                            }
+                        }
+                    } else {
+                        self.cells.entry(key).or_default().insert(c.cell[1], c.material);
+                    }
+                }
+                if !changes.is_empty() {
+                    self.mips = Arc::new(Mips::from_cells(&self.cells));
+                    self.version += 1;
+                }
+            }
+            1 => heightfield::give(io, 0, heightfield(self)),
+            _ => voxel_volume::give(io, 1, filled(self)),
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.version
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let s = &self.mips;
+        let mut head = vec![s.min[0], s.min[1], s.size[0], s.size[1], s.ys[0], s.ys[1], s.levels.len() as i32, 0];
+        for l in &s.levels {
+            head.extend([l.lo[0], l.lo[1], l.size[0], l.size[1], l.first as i32, 0, 0, 0]);
+        }
+        let columns = s
+            .columns
+            .iter()
+            .flat_map(|c| c.map_or([0; 3], |c| [c.bottom as u32, c.top as u32, c.material as u32]))
+            .collect();
+        let mut heights: Vec<u32> = s.heights.iter().flat_map(|h| h.map(|v| v as u32)).collect();
+        if heights.is_empty() {
+            heights.push(0);
+        }
+        vec![head.into_iter().map(|v| v as u32).collect(), columns, heights]
+    }
+}
+
+pub fn component() -> Component {
+    let open = |name, port, apis| FnDecl {
+        reads: vec![Read::State],
+        writes: vec![Write::Output { port, how: Out::Callable }],
+        pure: true,
+        apis,
+        ..FnDecl::new(name, Domain::Open)
+    };
+    Component {
+        inputs: vec![world_changes::port("changes").asynchronous()],
+        outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled").offers("empty")],
+        functions: vec![
+            FnDecl {
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+                writes: vec![Write::State],
+                pure: true,
+                apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
+            },
+            open("heightfield", 0, vec!["scalar", "wgsl"]),
+            open("filled", 1, vec!["scalar", "wgsl"]),
+        ],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
+        meta: &[("is", "technique")],
+        ..Component::new(
+            "The world's top surface with max-height mipmaps: one solid column per (x, z), and per square of 2^l columns their lowest bottom and highest top, answering whether a box is empty.",
+            mr_core::node_maker(|_| Box::new(Node::default())),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Over a few thousand random boxes on random surfaces, `empty` is never wrong (true only
+    /// where every cell is empty), and says empty of most boxes the columns leave empty
+    /// (the ones the columns alone decide: at least a box of one column).
+    #[test]
+    fn empty_is_never_wrong() {
+        let mut s = 0x2545_f491_u32;
+        let mut next = |n: i32| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            (s % n as u32) as i32
+        };
+        let (mut said, mut truly) = (0, 0);
+        for _ in 0..40 {
+            let mut cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>> = BTreeMap::new();
+            let (ox, oz) = (next(64) - 32, next(64) - 32);
+            for _ in 0..next(60) {
+                let (x, z, y) = (ox + next(24), oz + next(24), next(20) - 6);
+                cells.entry([x, z]).or_default().insert(y, 1 + next(5) as u16);
+            }
+            let m = Mips::from_cells(&cells);
+            for _ in 0..200 {
+                let lo = [ox + next(30) - 3, next(30) - 10, oz + next(30) - 3];
+                let hi = [0, 1, 2].map(|i| lo[i] + 1 + next(if i == 1 { 8 } else { 12 }));
+                let empty = (lo[2]..hi[2])
+                    .all(|z| (lo[1]..hi[1]).all(|y| (lo[0]..hi[0]).all(|x| m.material([x, y, z]) == 0)));
+                let says = m.empty(lo, hi);
+                assert!(!says || empty, "box {lo:?}..{hi:?} said empty but holds a cell");
+                said += says as u32;
+                truly += empty as u32;
+                if hi[0] - lo[0] == 1 && hi[2] - lo[2] == 1 {
+                    assert_eq!(says, empty, "one column is decided exactly");
+                }
+            }
+        }
+        assert!(said * 10 >= truly * 7, "said {said} of {truly} empty boxes");
+    }
+}
