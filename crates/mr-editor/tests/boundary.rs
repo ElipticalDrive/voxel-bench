@@ -524,6 +524,7 @@ fn a_frame_is_checked_against_the_reference() {
     make(&mut e, &["reference nothing.graph", "check now"]);
     until(&mut e, SIZE, "why not", |e| matches!(open(e).session.checked(), Some(Checked::Not(_))));
     assert_eq!((boundary::percent(99_999, 100_000).as_str(), boundary::percent(5, 5).as_str()), ("99.99 %", "100 %"));
+    assert_eq!(boundary::percent(0, 0), "no score (none compared)");
 }
 
 #[cfg(unix)]

@@ -170,6 +170,12 @@ pub struct Ideal {
 }
 
 impl Ideal {
+    /// Whether it compared no element: no score, neither passing nor failing (as the fuzz
+    /// counts it).
+    pub fn compared_none(&self) -> bool {
+        self.total == 0
+    }
+
     /// The share of elements equal to the reference's, 1 when nothing was compared.
     pub fn fraction(&self) -> f64 {
         if self.total == 0 { 1.0 } else { self.equal as f64 / self.total as f64 }
@@ -193,6 +199,9 @@ impl Ideal {
         a * d < c * b || a * d == c * b && self.distance() > other.distance()
     }
 }
+
+/// What a score that compared no element is said to be.
+pub const NO_SCORE: &str = "no score: no element compared";
 
 /// The kind of difference of an element one side has and the other has not.
 pub const MISSING: &str = "missing";
@@ -368,7 +377,11 @@ impl std::fmt::Display for Score {
                 if i.open_only {
                     write!(f, "open functions only, ")?;
                 }
-                write!(f, "{:.4} % ({} of {})", 100.0 * i.fraction(), i.equal, i.total)?;
+                if i.compared_none() {
+                    write!(f, "{NO_SCORE}")?;
+                } else {
+                    write!(f, "{:.4} % ({} of {})", 100.0 * i.fraction(), i.equal, i.total)?;
+                }
                 for c in i.outputs.iter().filter(|c| c.equal < c.total || !c.measured()) {
                     write!(f, "; {c}")?;
                 }

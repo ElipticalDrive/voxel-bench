@@ -772,8 +772,12 @@ pub enum Checked {
     Not(String),
 }
 
-/// The share of elements equal to the reference's: 100 % only where all are.
+/// The share of elements equal to the reference's: 100 % only where all are; none compared is
+/// no score.
 pub fn percent(equal: usize, total: usize) -> String {
+    if total == 0 {
+        return "no score (none compared)".into();
+    }
     if equal == total {
         return "100 %".into();
     }

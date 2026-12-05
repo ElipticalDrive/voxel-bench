@@ -285,6 +285,21 @@ impl Checked {
     }
 }
 
+/// A score's outcome as recorded, if it is recorded, and judged against the record `was`: one
+/// that compared no element is no score, not checked (as the fuzz counts it), never recorded.
+pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>) -> (Option<Recorded>, Verdict) {
+    match outcome {
+        Err(e) if e.unreachable => (None, Verdict::Unchecked(e.why.clone())),
+        Err(e) => (None, Verdict::Failed(e.why.clone())),
+        Ok(i) if i.compared_none() => (None, Verdict::Unchecked(crate::check::NO_SCORE.into())),
+        Ok(i) => {
+            let now = recorded(i);
+            let verdict = judge(was, &now);
+            (Some(now), verdict)
+        }
+    }
+}
+
 /// An ideal-ness as recorded.
 pub fn recorded(i: &Ideal) -> Recorded {
     i.outputs
@@ -507,15 +522,8 @@ impl Records {
             .map(|s| {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
-                match &s.outcome {
-                    Err(e) if e.unreachable => Judged { key, now: None, was, verdict: Verdict::Unchecked(e.why.clone()) },
-                    Err(e) => Judged { key, now: None, was, verdict: Verdict::Failed(e.why.clone()) },
-                    Ok(i) => {
-                        let now = recorded(i);
-                        let verdict = judge(was.as_ref(), &now);
-                        Judged { key, now: Some(now), was, verdict }
-                    }
-                }
+                let (now, verdict) = verdict(was.as_ref(), &s.outcome);
+                Judged { key, now, was, verdict }
             })
             .collect();
         let mut checked = Checked::of(scores).knowing(lib);
@@ -575,4 +583,26 @@ pub fn unrecordable(judged: &[Judged]) -> Vec<String> {
 /// The failures among scores judged: each worse, failed or gone one, shown.
 pub fn failures(judged: &[Judged]) -> Vec<String> {
     judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone)).map(ToString::to_string).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::{Compared, Ideal, NO_SCORE};
+
+    /// A score that compared no element is no score: not checked, not recorded, not 100 %.
+    #[test]
+    fn a_score_that_compared_nothing_is_no_score() {
+        let stored = crate::Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let none = Ideal { outputs: vec![Compared::new("out", &stored)], ..Default::default() };
+        let was = vec![Output { name: "out".into(), equal: 3, total: 3, kinds: vec![] }];
+        for w in [None, Some(&was)] {
+            let (now, v) = verdict(w, &Ok(none.clone()));
+            assert!(now.is_none() && matches!(&v, Verdict::Unchecked(why) if why == NO_SCORE), "{v:?}");
+        }
+        let mut one = Compared::new("out", &stored);
+        one.add_any(&[1], &[&[1]]);
+        let (now, v) = verdict(None, &Ok(Ideal { equal: 1, total: 1, outputs: vec![one], ..Default::default() }));
+        assert!(now.is_some() && matches!(v, Verdict::New), "{v:?}");
+    }
 }

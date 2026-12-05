@@ -296,7 +296,7 @@ fn check(checked: Option<&Checked>, graph: &Graph) -> Group {
         None => "not made".to_string(),
         Some(Checked::Done { outputs, kinds, cases, .. }) => {
             for (o, equal, total) in outputs {
-                let share = Cell { tone: if equal == total { Tone::Good } else { Tone::Bad }, ..Cell::new(percent(*equal, *total)) };
+                let share = Cell { tone: if *total == 0 { Tone::Weak } else if equal == total { Tone::Good } else { Tone::Bad }, ..Cell::new(percent(*equal, *total)) };
                 let head = vec![Cell::at(graph, o), Cell::new(equal.to_string()), Cell::new(total.to_string()), share];
                 let mine = kinds.iter().find(|k| k.0 == *o).map_or(&[][..], |k| &k.1);
                 let none = [Cell::weak("none"), Cell::weak("-"), Cell::weak("-")];
