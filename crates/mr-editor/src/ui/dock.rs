@@ -481,7 +481,8 @@ fn tab(editor: &mut Editor, ui: &mut egui::Ui, p: Pane, front: bool) -> Rect {
     menu(editor, &r, p);
     let rect = r.rect;
     if !DragAndDrop::has_any_payload(ui.ctx()) {
-        r.on_hover_text(format!("{}\n\nDrag it among tabs, to another dock, or over the centre for a window of its own; right click for more.", p.about().doc));
+        let (said, _) = keys::here(keys::On::Panes, &[keys::At::Tab], egui::Modifiers::NONE);
+        r.on_hover_text(format!("{}\n\n{}", p.about().doc, said.join("\n")));
     }
     rect
 }

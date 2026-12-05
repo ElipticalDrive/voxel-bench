@@ -1308,6 +1308,10 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     assert!(flying.contains(keys::AHEAD.doc) && flying.contains(keys::LEAVE.doc), "{flying}");
     h.key(Key::Escape);
     h.run("collapse right on");
+    // A tab, resting under the pointer, lists the table's gestures of a tab.
+    h.at(h.find("✏ Graph").center());
+    h.frames(60);
+    assert!(h.texts.iter().any(|t| t.0.contains(&format!("{}: {}", keys::MOVE_PANE.names(), keys::MOVE_PANE.doc))), "{:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
     // Hidden by the preference.
     h.run("hints off");
     h.at(EMPTY);

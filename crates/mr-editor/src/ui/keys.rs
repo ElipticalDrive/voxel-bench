@@ -47,6 +47,10 @@ pub enum At {
     Dragged,
     /// While it has the keyboard.
     Keyboard,
+    /// A pane's tab, a dock's strip, the gap beside a dock.
+    Tab,
+    Strip,
+    Gap,
 }
 
 /// One way to make a gesture.
@@ -103,11 +107,11 @@ gestures! {
     UNSCALED: Window [By::Key(COMMAND, Key::Num0)] "the interface at its own size";
     PALETTE: Window [By::Key(COMMAND, Key::K)] "the palette: every command, found by words typed";
 
-    MOVE_PANE: Panes [By::Drag(NONE, LEFT)] "a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own";
-    PANE_MENU: Panes [By::Click(NONE, RIGHT)] "a tab: where its pane can go";
-    PEEK: Panes [By::Rest] "a dock's strip: shows the dock until the pointer leaves";
-    OPEN_DOCK: Panes [By::Click(NONE, LEFT)] "a dock's strip: opens the dock";
-    SIZE_DOCK: Panes [By::Drag(NONE, LEFT)] "the gap beside a dock: its size";
+    MOVE_PANE: Panes (Tab) [By::Drag(NONE, LEFT)] "a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own";
+    PANE_MENU: Panes (Tab) [By::Click(NONE, RIGHT)] "a tab: where its pane can go";
+    PEEK: Panes (Strip) [By::Rest] "a dock's strip: shows the dock until the pointer leaves";
+    OPEN_DOCK: Panes (Strip) [By::Click(NONE, LEFT)] "a dock's strip: opens the dock";
+    SIZE_DOCK: Panes (Gap) [By::Drag(NONE, LEFT)] "the gap beside a dock: its size";
 
     PICK: Canvas (Node, Wire, Background) [By::Click(NONE, LEFT)] "select a node or wire; on the background, none";
     PICK_ALSO: Canvas (Node, Wire) [By::Click(SHIFT, LEFT)] "select it too, or not any more";
