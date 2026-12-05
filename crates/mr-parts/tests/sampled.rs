@@ -14,7 +14,8 @@
 //! components drawn and why each stored edge is not fused printed); a difference of a kind not
 //! counted in steps is a finding. Findings fail the test, each with its graph held as text (its
 //! seed, the sizes it ran at and the graph's text, [`Held`]) in a raw string to paste into
-//! [`REPLAY`] or [`LEFT_OUT`]; `MR_SAMPLED_SEED=N` samples seed N alone.
+//! [`REPLAY`] or [`LEFT_OUT`]; `MR_SAMPLED_SEED=N` samples seed N alone, its graph's text
+//! printed before it runs.
 //!
 //! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]). A seed's graph changes as the
 //! library grows, so a finding holds its graph, never its seed alone: the graphs in [`REPLAY`]
@@ -553,8 +554,17 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
             ((0..n).filter(|s| !left_out.contains(s)).collect(), n >= SEEDS)
         }
     };
+    let alone = std::env::var("MR_SAMPLED_SEED").is_ok();
     for &seed in &seeds {
-        one(&mut t, seed);
+        if !alone {
+            one(&mut t, seed);
+        } else {
+            // A seed asked alone: its graph shown before it runs, as a finding would hold it.
+            let g = sample(&mr_parts::library(), seed);
+            let sizes = sized(&g, seed);
+            println!("seed {seed}, sizes {}:\n{g}", shown(&sizes));
+            one_graph(&mut t, seed, g, sizes);
+        }
     }
     let mut further = (0..FURTHEST).filter(|s| full && !seeds.contains(s) && !left_out.contains(s));
     let mut last = None;
