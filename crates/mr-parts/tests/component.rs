@@ -12,8 +12,11 @@
 //!
 //! Not ignored, over the whole library: the lint; every top-level WGSL name of the edge types
 //! and the prelude declared once, none a builtin's or a keyword; every top-level name of a
-//! component's WGSL written `$self.NAME`.
+//! component's WGSL written `$self.NAME`; a new value of a subtype taken with its reference
+//! (a planted reference and technique of it, no type touched), one no reference states refused.
 mod naming;
+
+use std::collections::BTreeSet;
 
 /// The part `MR_CHECK_COMPONENT` names, as (kind directory, name).
 fn asked() -> (&'static str, String) {
@@ -459,4 +462,68 @@ fn top_level_names_are_found_as_written() {
                 fn $self.step(x: f32) -> f32 {\n    var y = x;\n    let z = y;\n    return z;\n}\n\
                 $if input.cast\nfn helper() -> f32 { return 1.0; }\n$else\nalias Other = f32;\n$end\n";
     assert_eq!(top_level(code), ["$self.cells", "Pair", "LIMIT", "$self.step", "helper", "Other"]);
+}
+
+/// `c` stating `value` in its metadata field `field`, the rest of it as it is.
+fn stating(c: &mr_core::Component, field: &'static str, value: &'static str) -> mr_core::MakeComponent {
+    let kept = c.meta.iter().copied().filter(|(f, _)| *f != field);
+    let meta: &'static [(&'static str, &'static str)] = Box::leak(kept.chain([(field, value)]).collect::<Vec<_>>().into_boxed_slice());
+    let c = mr_core::Component { meta, ..c.clone() };
+    mr_core::component_maker(move || c.clone())
+}
+
+/// A new value of a subtype arrives with its reference and touches no file of its type: of the
+/// first technique with inputs whose type has a subtype field and has references of more than
+/// one value of it, planted beside the library (no type changed) a copy of its reference
+/// stating a value no part states (first in the library's order) and a copy of the technique
+/// stating it. Both are taken, and the copy is checked against the planted reference only,
+/// scoring as the technique does against its own; a copy stating a value no reference states
+/// is refused naming the value.
+#[test]
+fn a_new_subtype_value_arrives_with_its_reference() {
+    use mr_core::Meaning;
+    const NEW: &str = "planted_new";
+    const UNDECLARED: &str = "planted_undeclared";
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let subtype_of = |p: &mr_core::meta::Part| made.types[p.ty?].1.form.iter().find(|f| f.subtype).map(|f| f.name);
+    let values = |p: &mr_core::meta::Part, field: &str| -> BTreeSet<&'static str> {
+        made.parts
+            .iter()
+            .filter(|q| q.ty == p.ty && q.meaning == Some(Meaning::Reference))
+            .filter_map(|q| q.component.meta.iter().find(|(f, _)| *f == field).map(|(_, v)| *v))
+            .collect()
+    };
+    let p = made
+        .parts
+        .iter()
+        .filter(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty())
+        .find(|p| subtype_of(p).is_some_and(|f| values(p, f).len() > 1))
+        .expect("a technique of a type with references of several values of a subtype");
+    let field = subtype_of(p).unwrap();
+    let reference = mr_core::check::policy(&lib, &p.component, None).expect("referenced").reference;
+    let r = lib.component(reference).unwrap();
+    println!("{}: `{field}` of {:?}, reference {reference}", p.name, values(p, field));
+    let mut planted = lib.clone();
+    planted.components.insert(0, ("reference_b", stating(&r, field, NEW)));
+    planted.components.push(("technique_b", stating(&p.component, field, NEW)));
+    let types = |l: &mr_core::Library| l.types.iter().map(|(n, f)| (*n, *f as usize)).collect::<Vec<_>>();
+    assert_eq!(types(&planted), types(&lib), "no node type changed");
+    assert_eq!(mr_core::meta::refused(&planted), Vec::<String>::new());
+    let sampling = mr_core::check::Sampling { seeds: vec![1], frames: 1, ways: 1 };
+    let (own, b) = (mr_core::check::check(&planted, p.name, &sampling), mr_core::check::check(&planted, "technique_b", &sampling));
+    assert!(!b.is_empty() && b.len() == own.len(), "{} scores against {}", b.len(), own.len());
+    for (own, b) in own.iter().zip(&b) {
+        println!("{own}\n{b}");
+        assert_eq!((own.reference.as_str(), b.reference.as_str()), (reference, "reference_b"));
+        let ideal = |s: &mr_core::check::Score| s.outcome.as_ref().ok().map(|i| (i.equal, i.total));
+        assert_eq!(ideal(b), ideal(own), "{b} against {own}");
+    }
+    let compared = |s: &mr_core::check::Score| s.outcome.as_ref().is_ok_and(|i| i.total > 0);
+    assert!(b.iter().any(compared), "technique_b compared nothing");
+    planted.components.push(("technique_c", stating(&p.component, field, UNDECLARED)));
+    let c = planted.component("technique_c").unwrap();
+    let why = mr_core::meta::refusal(&planted, "technique_c", &c).expect("refused");
+    println!("{why}");
+    assert!(why.contains(&format!("`{field}` states `{UNDECLARED}`")) && why.contains(NEW), "{why}");
 }
