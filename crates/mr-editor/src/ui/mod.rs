@@ -23,6 +23,7 @@ mod text;
 mod tile;
 mod toolbar;
 mod viewport;
+mod cost;
 
 use crate::{
     command::{Command, Which},

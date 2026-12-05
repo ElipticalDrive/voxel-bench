@@ -176,6 +176,8 @@ pub struct Editor {
     /// The editor is to close.
     pub leave: bool,
     started: Instant,
+    /// The graph whose frames are measured because the Cost pane is shown.
+    cost_measures: Option<u64>,
     pub(crate) leaving: Leaving,
     /// The files being read and written.
     pub files: Files,
@@ -234,6 +236,7 @@ impl Default for Editor {
             to_clipboard: None,
             leave: false,
             started: Instant::now(),
+            cost_measures: None,
             files: Files::new(leaving.clone()),
             heads: Default::default(),
             heads_of: 0,
@@ -375,6 +378,7 @@ impl Editor {
             let typed = ask.filter.clone();
             self.read_heads(&typed);
         }
+        self.measure_for_cost();
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
         let mut said = vec![];
         for i in 0..self.graphs.len() {
@@ -398,6 +402,31 @@ impl Editor {
         }
         self.look();
         refused
+    }
+
+    /// The Cost pane shown has the frames of the shown graph measured (the option
+    /// `time_functions`); hidden again, or another graph shown, what it turned on is turned off
+    /// again: measuring the 🔥 heat map turned on itself stays.
+    fn measure_for_cost(&mut self) {
+        let wanted = Pane::named("cost").is_some_and(|p| self.docks.visible(p));
+        let shown = self.shown().map(|o| (o.id, o.around.options.time_functions));
+        let timed = |id: u64, on: bool| {
+            let value = on.then_some(1.0);
+            Command::Around(Which::Id(id), Change::Option { name: "time_functions".into(), value })
+        };
+        match (wanted, shown, self.cost_measures) {
+            (true, Some((id, false)), None) => {
+                self.cost_measures = Some(id);
+                self.push(timed(id, true));
+            }
+            (_, _, Some(id)) if !wanted || shown.is_none_or(|s| s.0 != id) => {
+                self.cost_measures = None;
+                if self.graphs.iter().any(|o| o.id == id && o.around.options.time_functions) {
+                    self.push(timed(id, false));
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Says that something was refused, as the log and the toolbar show it.

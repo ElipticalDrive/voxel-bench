@@ -129,6 +129,19 @@ struct Given {
     knobs_refused: Vec<(String, String)>,
     /// What the frame took.
     seconds: f64,
+    /// What setting the knobs took, before the frame.
+    knobs_took: Duration,
+}
+
+/// What one frame of a driver cost, measured where its program measures its own (the option
+/// `time_functions`): the whole of the driver's turn giving it, each part of it the driver ran
+/// outside the renderer's shot by name, and the program's status of that frame (its functions'
+/// times, its shot's parts and its shot's own time).
+#[derive(Clone, Debug)]
+pub struct Cost {
+    pub whole: Duration,
+    pub parts: Vec<(&'static str, Duration)>,
+    pub status: Arc<Status>,
 }
 
 /// What a program's driver is told, and what it got since it was last looked at.
@@ -170,6 +183,7 @@ struct Got {
     building: bool,
     left_out: Vec<String>,
     status: Option<Arc<Status>>,
+    cost: Option<Arc<Cost>>,
 }
 
 /// A program's renderer is driven on a thread of its own: its next frame is asked for as soon
@@ -220,6 +234,7 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
 
 /// Sets `knobs`, then makes a frame of inputs `values`; what the frame took.
 fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, values: Values) -> Result<Given, Failure> {
+    let k = Instant::now();
     let mut knobs_refused = vec![];
     for knob in knobs {
         let node = knob.0.clone();
@@ -229,7 +244,7 @@ fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, values: Values) -> Result<Giv
     let t = Instant::now();
     let inputs = values.driven.into_iter().chain(values.worlds).collect();
     let shot = renderer.shoot_with(vec![], inputs, true).wait()?;
-    Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64() })
+    Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k })
 }
 
 /// Drives `renderer`, running `graph`, until told to stop.
@@ -240,10 +255,14 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
         let mut given = None;
         let mut frame = None;
         let (mut driven, mut asks) = (vec![], false);
+        // The driver's turn giving a frame, and each part of it the driver ran itself.
+        let (mut turn, mut parts) = (None, vec![]);
         match next(shared, first, told) {
             Next::Stop => return,
             Next::Status => {}
             Next::Frame { pose, size, held, around, knobs } => {
+                let fed = Instant::now();
+                turn = Some(fed);
                 let values = match &mut boundary {
                     Ok(b) => {
                         b.follow(&around);
@@ -256,15 +275,20 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                     shared.lock().got.said.push(e);
                     Values::default()
                 });
+                parts.push(("inputs: the worlds' and the driven values", fed.elapsed()));
                 driven.clone_from(&values.driven);
                 asks = first || !knobs.is_empty();
                 shared.lock().pace.asked();
                 given = Some(shot(renderer, knobs, values));
+                if let Some(Ok(g)) = &given {
+                    parts.push(("set changed knobs", g.knobs_took));
+                }
                 shared.lock().pace.given();
                 frame = Some((around, size));
             }
         }
         let mut written = vec![];
+        let wrote = Instant::now();
         if let (Some((around, size)), Some(Ok(Given { shot: Shot { outputs: Ok(outputs), .. }, .. }))) = (&frame, &given) {
             for output in outputs.iter().filter(|o| around.write.contains(&o.name)) {
                 if let Some(to) = around.file(&output.name) {
@@ -272,12 +296,17 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                 }
             }
         }
+        parts.push(("write outputs to files", wrote.elapsed()));
         let failed = given.as_ref().is_some_and(|g| g.as_ref().map_or(true, |g| g.shot.outputs.is_err()));
         let mut status = None;
+        let measured = frame.as_ref().is_some_and(|f| f.0.options.time_functions);
         if failed || asks || told.is_none_or(|t| t.elapsed() >= TOLD) {
+            let asked = Instant::now();
             status = Some(renderer.status().wait());
+            parts.push(("ask the renderer's status", asked.elapsed()));
             told = Some(Instant::now());
         }
+        let seconds = given.as_ref().and_then(|g| g.as_ref().ok()).map(|g| g.seconds);
         let mut spent = std::mem::take(&mut shared.lock().got.spent);
         let mut s = shared.lock();
         s.asking &= given.is_none();
@@ -303,12 +332,21 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
             Some(Err(f)) => got.failure = Some(f),
             None => {}
         }
+        let status = status.map(|s| s.map(Arc::new));
+        // A program compiled before the measuring was asked for measures nothing.
+        let shot = status.as_ref().and_then(|s| s.as_ref().ok()).and_then(|s| s.shot);
+        if let (true, Some(turn), Some(seconds), Some(shot), Some(Ok(status))) = (measured, turn, seconds, shot, &status) {
+            // The renderer's shot is measured inside the frame asked of it: the rest of that is
+            // the hand-over between the threads (or processes).
+            parts.push(("hand the frame to the renderer and back", Duration::from_secs_f64(seconds).saturating_sub(shot)));
+            got.cost = Some(Arc::new(Cost { whole: turn.elapsed(), parts, status: status.clone() }));
+        }
         match status {
             Some(Ok(status)) => {
                 got.building = !status.building.is_empty();
                 got.left_out = status.features.iter().flat_map(|f| f.left_out.iter().map(|l| format!("{l} ({})", f.output))).collect();
                 got.failure = got.failure.take().or(status.failure.clone());
-                got.status = Some(Arc::new(status));
+                got.status = Some(status);
             }
             Some(Err(f)) => got.failure = got.failure.take().or(Some(f)),
             None => {}
@@ -364,6 +402,8 @@ struct Run {
     building: bool,
     left_out: Vec<String>,
     status: Option<Arc<Status>>,
+    /// With times measured, what the last frame measured cost.
+    cost: Option<Arc<Cost>>,
     /// When each of the last frames was given, and what it took.
     times: VecDeque<(Instant, f64)>,
     told: Told,
@@ -418,6 +458,7 @@ impl Run {
             building: false,
             left_out: vec![],
             status: None,
+            cost: None,
             times: VecDeque::new(),
             told: Told::default(),
         }
@@ -441,6 +482,10 @@ impl Run {
         self.building = got.building;
         self.left_out.clone_from(&got.left_out);
         self.status.clone_from(&got.status);
+        if !self.around.options.time_functions {
+            got.cost = None;
+        }
+        self.cost.clone_from(&got.cost);
         self.times.extend(got.times.drain(..));
         let now = Instant::now();
         while self.times.front().is_some_and(|(t, _)| now - *t > SEEN) {
@@ -938,6 +983,12 @@ impl Session {
     /// What the program shown last told of itself.
     pub fn status(&self) -> Option<&Status> {
         self.current.as_ref()?.status.as_deref()
+    }
+
+    /// With the times of its frames measured (the option `time_functions`), what the last
+    /// frame measured cost; none before one was measured, or off.
+    pub fn cost(&self) -> Option<&Cost> {
+        self.current.as_ref()?.cost.as_deref()
     }
 
     /// What it says it observes: the name, and the edge of its graph ([`Status::observed`]).

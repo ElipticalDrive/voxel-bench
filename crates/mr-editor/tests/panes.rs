@@ -15,7 +15,7 @@ use mr_editor::{
     prefs,
     report::{self, Cell, Group},
     said::Kind,
-    boundary, scene,
+    boundary, cost, scene,
     session::State,
 };
 use mr_parts::flown::Pose;
@@ -367,4 +367,34 @@ fn the_heat_map_asks_the_run_for_times_only_while_on() {
     assert!(measured.is_zero() || (shares - 1.0).abs() < 1e-4, "{costs:?}");
     e.push(boundary::timed(false));
     until(&mut e, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
+}
+
+/// The Cost pane: shown, the shown graph's frames are measured and the last one comes as rows,
+/// one per function it ran (each run counted), each part outside them, and `unaccounted`, their
+/// times summing to the frame's; hidden again, the measuring it turned on stops.
+#[test]
+fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
+    let mut e = editor("spine.graph", &[]);
+    let times = |e: &Editor| open(e).session.status().map(|s| s.times.clone());
+    until(&mut e, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
+    assert!(open(&e).session.cost().is_none() && times(&e).unwrap().is_empty(), "off by default");
+    make(&mut e, &["show cost"]);
+    until(&mut e, "a frame measured", |e| open(e).session.cost().is_some_and(|c| !c.status.ran.is_empty()));
+    let c = open(&e).session.cost().unwrap().clone();
+    let rows = cost::rows(&c);
+    for f in &c.status.ran {
+        let row = rows.iter().find(|r| r.what == *f).unwrap_or_else(|| panic!("{f}: {rows:?}"));
+        assert_eq!(row.runs, Some(c.status.ran.iter().filter(|r| *r == f).count()), "{f}");
+    }
+    let parts = ["set knobs and inputs", "inputs: the worlds' and the driven values", "ask the renderer's status"];
+    assert!(parts.iter().all(|p| rows.iter().any(|r| r.what == *p)), "{rows:?}");
+    assert!(rows.iter().any(|r| r.what == cost::UNACCOUNTED), "never hidden");
+    let sum: Duration = rows.iter().filter_map(|r| r.took).sum();
+    assert_eq!(sum, c.whole, "{rows:?}");
+    assert!(rows.windows(2).all(|w| w[0].took >= w[1].took), "largest first");
+    let cells = cost::cells(&c, open(&e).doc.graph());
+    assert!(cells.iter().any(|r| matches!(r[0].item, Some(Item::Node(_)))), "a function's row names its node: {:?}", c.status.times);
+    make(&mut e, &["show status"]);
+    until(&mut e, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
+    assert!(open(&e).session.cost().is_none());
 }

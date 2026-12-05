@@ -44,6 +44,7 @@ place: the centre, a group of tabs, or a window of its own.
 | Library | the left dock | what there is: components, edge types, APIs, worlds |
 | Text | the left dock | the shown graph's text, and why it does not compile |
 | Log | the bottom dock | what happened, with its time and graph |
+| Cost | the right dock, lower | what the shown graph's frame costs, row by row: functions, the rest, unaccounted |
 
 The left and bottom docks start collapsed to a strip.
 
@@ -173,6 +174,24 @@ one ramp, violet through red to amber, by its share of the frame's measured time
 it its milliseconds and share; a node of several functions shows their sum. The times are
 averaged over the last 8 frames measured. A box run on a device says `not measured`, untinted:
 its time is not known, never shown as cheap.
+
+**The Cost pane** (🔥 Cost, `show cost`) is the same measuring as a table. Shown, it turns the
+measuring on for the shown graph (the run starts again measuring); hidden again (another tab in
+front, its dock collapsed) it turns off what it turned on, unless 🔥 had turned it on before.
+Its header says the last measured frame's milliseconds (the driver's turn giving it: inputs,
+knobs, the renderer's frame, files written, the status asked), the frames per second over the
+last second and the share of the frame its rows hold. Its rows, largest first: each function
+the frame ran (its milliseconds, its share as a bar, how many times it ran, its node's sum); each
+part of the frame outside the functions, each measured: in the program, `set knobs and inputs`,
+`feed the producers`, `take finished builds`, `carry values over`, `compare built code` (swap
+checks), `give to the producers`, `read the outputs back`; in the driver, `inputs: the worlds'
+and the driven values`, `set changed knobs`, `write outputs to files`, `ask the renderer's
+status`, `hand the frame to the renderer and back` (the renderer's frame less its own measured
+shot); and `unaccounted`, the frame's time no row holds (scheduling, waits for devices), never
+hidden. The rows sum to the frame. A function run on a device says `not measured`; its wait is
+in `unaccounted`. A click on a function's row selects its node. The window's own drawing (the
+view, the panes) runs beside the frames, on its own thread, and is not a row. A frame in which
+nothing changed runs no function: its rows are the parts alone.
 
 **What the marks mean.**
 
@@ -682,7 +701,6 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 - It does not try every choice before offering it: a choice that fits by type may still not
   compile, and the compile after the edit says so.
 - It has no fix-it buttons.
-- It shows no per-node cost on the canvas.
 - It shows no preview of a choice on hover.
 - It has no HDR output and no game controller input.
 - It has no plan, benchmark or tuner panes: `time --judge`, `scores` and `fuzz` stay on the

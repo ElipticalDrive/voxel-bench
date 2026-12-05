@@ -173,8 +173,10 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         waits,
         ran,
         units,
-        // Shown on the canvas's boxes (the heat map), not in the report.
+        // Shown on the canvas's boxes (the heat map) and in the Cost pane, not in the report.
         times: _,
+        parts: _,
+        shot: _,
         knobs_set: _,
         inputs: _,
         outputs: _,
