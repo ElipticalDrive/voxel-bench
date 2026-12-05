@@ -142,6 +142,13 @@ What the last frame ran is marked at the upper left: a box none of whose functio
 they read being as before) is dimmed with `◌ unchanged`; one whose function ran in rounds says
 `↻ ×N`, N the most times one of them ran. Run once, a box says nothing.
 
+`🔥 cost` beside `fit` is the heat map: while it is on, the run measures the wall time of each
+function a frame runs (the option `time functions`, off by default), and each box is tinted on
+one ramp, violet through red to amber, by its share of the frame's measured time, saying below
+it its milliseconds and share; a node of several functions shows their sum. The times are
+averaged over the last 8 frames measured. A box run on a device says `not measured`, untinted:
+its time is not known, never shown as cheap.
+
 **What the marks mean.**
 
 | Mark | Means |

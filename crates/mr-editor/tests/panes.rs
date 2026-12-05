@@ -15,7 +15,7 @@ use mr_editor::{
     prefs,
     report::{self, Cell, Group},
     said::Kind,
-    scene,
+    boundary, scene,
     session::State,
 };
 use mr_parts::flown::Pose;
@@ -305,4 +305,66 @@ fn the_canvas_marks_what_the_last_frame_ran() {
         assert!(*most <= theirs && (*most > 0) == (theirs > 0), "{id}: {most} of {ran:?}");
     }
     until(&mut e, "a node unchanged", |e| listed(e).is_some_and(|(nodes, _)| nodes.iter().any(|n| n.1 == 0)));
+}
+
+/// The heat map of the canvas from the times the run measured: per node (input, output), its
+/// functions' time summed (a node of several functions shows their sum), averaged over the frames
+/// kept (a status seen again is not another frame), its share of all; a node run on a device is
+/// not measured, neither shown as costing nothing nor shared in; with no times, nothing.
+#[test]
+fn the_heat_map_shows_each_nodes_share_of_the_frames_measured_time() {
+    let ms = |m: u64| Some(Duration::from_millis(m));
+    let frame = |h: u64| {
+        let mut s = mr_core::Status::unmade(None, vec![]);
+        s.times = [("h.f", ms(h)), ("l.f", ms(1)), ("d.f", None), ("m.a", ms(2)), ("m.b", ms(3))].map(|(f, t)| (f.to_string(), t)).to_vec();
+        s
+    };
+    let mut heat = scene::Heat::default();
+    heat.feed(Some(&frame(30)));
+    heat.feed(Some(&frame(30)));
+    heat.feed(Some(&frame(50)));
+    let costs = heat.costs();
+    let cost = |id: &str| costs.iter().find(|c| c.0 == id).unwrap().1;
+    assert_eq!(cost("h").took, Duration::from_millis(40), "the mean of two frames: {costs:?}");
+    assert_eq!(cost("m").took, Duration::from_millis(5), "the sum of its functions: {costs:?}");
+    assert!(cost("h").share > cost("m").share && cost("m").share > cost("l").share, "{costs:?}");
+    assert_eq!((cost("d").took, cost("d").share, cost("d").unmeasured), (Duration::ZERO, 0.0, 1), "not measured");
+    assert_eq!(cost("d").said(), "not measured (1 on a device)");
+    assert_eq!(cost("h").said(), "40.00 ms · 87 %");
+    let shares: f32 = costs.iter().map(|c| c.1.share).sum();
+    let took: Duration = costs.iter().map(|c| c.1.took).sum();
+    assert!((shares - 1.0).abs() < 1e-5 && took == Duration::from_millis(46), "{costs:?}");
+    for _ in 0..scene::WINDOW {
+        heat.feed(Some(&frame(10)));
+        heat.feed(Some(&frame(12)));
+    }
+    assert_eq!(heat.costs().iter().find(|c| c.0 == "h").unwrap().1.took, Duration::from_millis(11), "the last frames only");
+    heat.feed(None);
+    assert!(heat.costs().is_empty());
+}
+
+/// The heat map's toggle: off, as by default, the run is not asked to measure and gives no
+/// times; on, it measures every function a frame runs and each node of the graph gets its time,
+/// their shares summing to the whole and their times to at most the frame's measured time; off
+/// again, the times stop.
+#[test]
+fn the_heat_map_asks_the_run_for_times_only_while_on() {
+    let mut e = editor("spine.graph", &[]);
+    let times = |e: &Editor| open(e).session.status().map(|s| s.times.clone());
+    until(&mut e, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
+    assert!(!open(&e).around.options.time_functions && times(&e).unwrap().is_empty(), "off by default");
+    e.push(boundary::timed(true));
+    until(&mut e, "times measured", |e| times(e).is_some_and(|t| !t.is_empty()));
+    let status = open(&e).session.status().unwrap().clone();
+    let mut heat = scene::Heat::default();
+    heat.feed(Some(&status));
+    let costs = heat.costs();
+    let measured: Duration = status.times.iter().filter_map(|t| t.1).sum();
+    let ids: BTreeSet<_> = status.node_times().into_iter().map(|n| n.0).collect();
+    assert_eq!(costs.iter().map(|c| c.0.clone()).collect::<BTreeSet<_>>(), ids, "every node timed");
+    assert!(costs.iter().map(|c| c.1.took).sum::<Duration>() <= measured, "{costs:?}");
+    let shares: f32 = costs.iter().map(|c| c.1.share).sum();
+    assert!(measured.is_zero() || (shares - 1.0).abs() < 1e-4, "{costs:?}");
+    e.push(boundary::timed(false));
+    until(&mut e, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
 }

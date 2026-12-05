@@ -1,6 +1,8 @@
 //! A graph's canvas as boxes and wires: what is in each, how large, where. No UI: what draws
 //! it gives how large text comes out.
-use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, Status, graph::End};
+use std::{collections::VecDeque, time::Duration};
+
+use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, NodeTime, Status, graph::End};
 use mr_parts::flown::Pose;
 
 use crate::{
@@ -575,6 +577,83 @@ fn folds(knobs: &[Knob], lines: &[boundary::Line]) -> Option<(usize, &'static st
         (lines.iter().filter(|l| !matches!(l, Line::Said(_))).count(), "rows"),
     ];
     of.into_iter().find(|o| o.0 > 0)
+}
+
+/// Over how many frames measured the heat map's times are averaged: a node's time from one
+/// frame to the next jitters by more than the eye can read.
+pub const WINDOW: usize = 8;
+
+/// What a node cost of the frames, as the heat map shows it ([`Heat::costs`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cost {
+    /// Its measured functions' wall time, averaged over the frames kept.
+    pub took: Duration,
+    /// That time's share of all the nodes' measured time, from 0 to 1.
+    pub share: f32,
+    /// How many of its functions ran where they are not measured (on a device) last frame: then
+    /// what it cost is not known, and it is not shown as cheap.
+    pub unmeasured: usize,
+}
+
+impl Cost {
+    /// What its box says of it: its milliseconds and share, or that it is not measured.
+    pub fn said(&self) -> String {
+        let ms = format!("{:.2} ms", self.took.as_secs_f64() * 1e3);
+        match self.unmeasured {
+            0 => format!("{ms} · {:.0} %", self.share * 100.0),
+            k if self.took.is_zero() => format!("not measured ({k} on a device)"),
+            k => format!("{ms} + {k} not measured (on a device)"),
+        }
+    }
+}
+
+/// The time per node of the last [`WINDOW`] frames measured, fed the status once a frame.
+#[derive(Clone, Debug, Default)]
+pub struct Heat {
+    /// The times last fed: a status seen again is not another frame.
+    last: Vec<(String, Option<Duration>)>,
+    /// Per frame kept, oldest first, each node's time ([`Status::node_times`]).
+    frames: VecDeque<Vec<(String, NodeTime)>>,
+}
+
+impl Heat {
+    /// Keeps the frame `status` says of, if it measured one not kept yet; with no times (the
+    /// run measures none), forgets them all.
+    pub fn feed(&mut self, status: Option<&Status>) {
+        let times = status.map_or(&[][..], |s| &s.times[..]);
+        if times.is_empty() {
+            *self = Heat::default();
+        } else if times != self.last {
+            self.last = times.to_vec();
+            self.frames.push_back(status.expect("times").node_times());
+            if self.frames.len() > WINDOW {
+                self.frames.pop_front();
+            }
+        }
+    }
+
+    /// Per node the frames kept have a time of (an input or output too: its functions run as
+    /// well), what it cost, in the order of the newest frame.
+    pub fn costs(&self) -> Vec<(String, Cost)> {
+        let Some(newest) = self.frames.back() else { return vec![] };
+        let mean = |id: &str| {
+            let of: Vec<Duration> = self.frames.iter().filter_map(|f| f.iter().find(|n| n.0 == id)).map(|n| n.1.took).collect();
+            of.iter().sum::<Duration>() / of.len().max(1) as u32
+        };
+        let unmeasured = |id: &str| newest.iter().find(|n| n.0 == id).map_or(0, |n| n.1.unmeasured);
+        let mut ids: Vec<&str> = newest.iter().map(|n| n.0.as_str()).collect();
+        for id in self.frames.iter().flatten().map(|n| n.0.as_str()) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let mut costs: Vec<(String, Cost)> = ids.iter().map(|id| (id.to_string(), Cost { took: mean(id), share: 0.0, unmeasured: unmeasured(id) })).collect();
+        let all: Duration = costs.iter().map(|c| c.1.took).sum();
+        for c in &mut costs {
+            c.1.share = if all.is_zero() { 0.0 } else { c.1.took.as_secs_f32() / all.as_secs_f32() };
+        }
+        costs
+    }
 }
 
 /// Per node of `graph` the program places, what the last frame ran of it: the most times one

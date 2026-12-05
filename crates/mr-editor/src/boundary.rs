@@ -470,6 +470,12 @@ fn change(c: Change) -> Command {
     Command::Around(Which::Shown, c)
 }
 
+/// The run of the graph shown measures the time of each function its frames run, or no longer
+/// does (the option `time_functions`, back to its default): what the canvas's heat map shows.
+pub fn timed(on: bool) -> Command {
+    change(Change::Option { name: "time_functions".into(), value: on.then_some(1.0) })
+}
+
 impl Row {
     fn of(sets: Sets, name: &str, value: f64, default: f64, doc: &str) -> Row {
         Row { by: None, other: None, name: name.into(), value, default: Some(default), doc: doc.into(), modes: &[], sets, refused: vec![] }

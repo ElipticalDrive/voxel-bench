@@ -44,6 +44,14 @@ pub fn type_colour(ty: Option<&str>) -> Color32 {
 }
 
 /// A kernel's colour, not a type's of the same name.
+/// The heat map's one ramp, from a share of 0 (a cool violet) through red to 1 (amber): its
+/// steps differ in lightness as well as hue, read on the canvas's dark ground.
+fn heat_colour(share: f32) -> Color32 {
+    let (cool, mid, hot) = (Color32::from_rgb(84, 64, 170), Color32::from_rgb(214, 64, 84), Color32::from_rgb(252, 186, 56));
+    let t = share.clamp(0.0, 1.0);
+    if t < 0.5 { cool.lerp_to_gamma(mid, 2.0 * t) } else { mid.lerp_to_gamma(hot, 2.0 * t - 1.0) }
+}
+
 fn kernel_colour(name: &str) -> Color32 {
     rgb(describe::colour(&format!("kernel {name}")))
 }
@@ -75,6 +83,8 @@ pub struct Canvas {
     /// Zoomed to another form, which lays the nodes out otherwise: the node nearest to the
     /// pointer, how far the pointer is from its middle, and where the pointer is.
     anchor: Option<(Item, Vec2, Pos2)>,
+    /// The times per node of the last frames, while the run measures them.
+    heat: scene::Heat,
 }
 
 /// A port drawn: what a wire dropped on it is dropped on.
@@ -231,6 +241,8 @@ struct Drawn<'a> {
     menu: Option<&'a Of>,
     /// Per node, what the last frame ran of it ([`scene::ran`]).
     ran: &'a [(String, usize)],
+    /// Per node, what it cost of the last frames, when they are measured ([`scene::Heat`]).
+    costs: &'a [(String, scene::Cost)],
 }
 
 impl Canvas {
@@ -295,21 +307,24 @@ impl Canvas {
             _ => None,
         };
         let ran = shown.status.map_or(vec![], |s| scene::ran(graph, s));
+        let timed = shown.outside.around.options.time_functions;
+        self.heat.feed(shown.status.filter(|_| timed));
+        let costs = self.heat.costs();
         let fits = |t: &Target| drag.as_ref().map(|d| gesture::fits(&editor.library, graph, &d.held, t));
         let mut done = Done::default();
-        self.state(ui, &state, editor.paused, &scene, &mut done);
+        self.state(ui, (&state, timed), editor.paused, &scene, &mut done);
         self.kernels(ui, &scene, &mut done);
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
         self.asked = None;
-        ui.push_id(("canvas", id), |ui| self.graph(ui, rect, &scene, &Drawn { selected: &selected, camera: &camera, drag: drag.as_ref(), fits: &fits, menu: menu.as_ref(), ran: &ran }, &mut done));
+        ui.push_id(("canvas", id), |ui| self.graph(ui, rect, &scene, &Drawn { selected: &selected, camera: &camera, drag: drag.as_ref(), fits: &fits, menu: menu.as_ref(), ran: &ran, costs: &costs }, &mut done));
         self.wire(ui, &editor.library, graph, &scene, drag.as_ref(), &mut done);
         done.0.into_iter().for_each(|c| editor.push(c));
     }
 
     /// The graph's state, and what belongs to nothing drawn. The state is one row whatever it
     /// says (cut, whole on hover): the canvas under it stays where it is when the state changes.
-    fn state(&mut self, ui: &mut Ui, state: &State, paused: bool, scene: &Scene, done: &mut Done) {
+    fn state(&mut self, ui: &mut Ui, (state, timed): (&State, bool), paused: bool, scene: &Scene, done: &mut Done) {
         ui.add_space(3.0);
         let row = ui.spacing().interact_size.y;
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row), egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -317,6 +332,10 @@ impl Canvas {
             ui.add_space(4.0);
             if ui.small_button("tidy").on_hover_text("every node to where the layout puts it").clicked() {
                 done.0.extend([Command::Tidy, Command::Look(Camera::Fit)]);
+            }
+            let about = format!("each box tinted by its share of the frame's measured time, with its milliseconds, averaged over the last {} frames; while on, the run measures the time of each function (the option time functions)", scene::WINDOW);
+            if ui.selectable_label(timed, "🔥 cost").on_hover_text(about).clicked() {
+                done.0.push(boundary::timed(!timed));
             }
             if ui.small_button("fit").on_hover_text("the whole graph (double click on the background)").clicked() {
                 done.0.push(Command::Look(Camera::Fit));
@@ -690,8 +709,15 @@ impl Canvas {
             _ => CornerRadius::same(round),
         };
         let failed = !node.failures.is_empty();
+        let cost = match &node.item {
+            Item::Node(id) | Item::Input(id) | Item::Output(id) => drawn.costs.iter().find(|c| c.0 == *id).map(|c| c.1),
+            _ => None,
+        };
+        // Tinted by its share of the measured time; one not measured whole is not tinted.
+        let heat = cost.filter(|c| c.unmeasured == 0).map(|c| (heat_colour(c.share), c.share));
         let (fill, header) = match node.item {
             _ if failed => (Color32::from_rgb(96, 24, 22), Color32::from_rgb(122, 30, 27)),
+            _ if let Some((hot, share)) = heat => (BOX.lerp_to_gamma(hot, 0.2 + 0.45 * share), HEADER.lerp_to_gamma(hot, 0.3 + 0.5 * share)),
             Item::Node(_) => (BOX, HEADER),
             // An input or output in its type's colour.
             _ => {
@@ -741,6 +767,14 @@ impl Canvas {
         if let Some((text, colour)) = said {
             let g = painter.layout_no_wrap(text, frame.font(CHIP * Form::at(z).scale()), colour);
             let chip = Rect::from_center_size(Pos2::new(r.min.x + PAD * z + g.size().x / 2.0, r.min.y - 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
+            painter.rect(chip, 3.0 * z, BACK, Stroke::new(1.0, colour.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.galley(chip.center() - g.size() / 2.0, g, colour);
+        }
+        if let Some(c) = cost {
+            let colour = if c.unmeasured == 0 { heat_colour(c.share).lerp_to_gamma(Color32::WHITE, 0.35) } else { NONE };
+            let text = c.said();
+            let g = painter.layout_no_wrap(text, frame.font(CHIP * Form::at(z).scale()), colour);
+            let chip = Rect::from_center_size(Pos2::new(r.min.x + PAD * z + g.size().x / 2.0, r.max.y + 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
             painter.rect(chip, 3.0 * z, BACK, Stroke::new(1.0, colour.gamma_multiply(0.6)), StrokeKind::Inside);
             painter.galley(chip.center() - g.size() / 2.0, g, colour);
         }
