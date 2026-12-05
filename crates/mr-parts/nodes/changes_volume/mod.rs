@@ -11,3 +11,10 @@ pub fn node_type() -> NodeType {
         ..Default::default()
     }
 }
+
+/// The world's changes are what a storage of this type is kept by.
+impl voxel_volume::kept::Changes for world_changes::Value {
+    fn each(&self) -> impl Iterator<Item = ([i32; 3], u16)> + '_ {
+        self.iter().map(|c| (c.cell, c.material))
+    }
+}

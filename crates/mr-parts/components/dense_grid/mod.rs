@@ -4,10 +4,13 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
-    world_changes::{self, Change},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
+    world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 /// The side of a brick, in cells; bricks are aligned to multiples of it.
 const BRICK: i32 = 4;
@@ -96,19 +99,6 @@ impl Grid {
         }
         grown.count_bricks();
         *self = grown;
-    }
-
-    fn apply(&mut self, ch: &Change) {
-        if ch.material != 0 {
-            self.reach(ch.cell);
-        }
-        if let Some(i) = self.index(ch.cell) {
-            let old = std::mem::replace(&mut self.cells[i], ch.material);
-            if (old == 0) != (ch.material == 0) {
-                let b = self.brick(ch.cell);
-                if ch.material == 0 { self.bricks[b] -= 1 } else { self.bricks[b] += 1 }
-            }
-        }
     }
 }
 
@@ -203,100 +193,66 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
+impl Layout for Grid {
+    type By = world_changes::Value;
+    fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
+        self.reach(lo);
+        self.reach(hi);
+    }
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material != 0 {
+            self.reach(cell);
+        }
+        if let Some(i) = self.index(cell) {
+            let old = std::mem::replace(&mut self.cells[i], material);
+            if (old == 0) != (material == 0) {
+                let b = self.brick(cell);
+                if material == 0 { self.bricks[b] -= 1 } else { self.bricks[b] += 1 }
+            }
+        }
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let header = [self.min, self.size, self.bmin, self.bsize].concat().into_iter().map(|v| v as u32).collect();
+        let nothing = [i32::MAX; 3].into_iter().chain([i32::MIN; 3]).map(|v| v as u32).collect();
+        vec![header, self.cells.iter().map(|&m| m as u32).collect(), nothing, self.bricks.clone()]
+    }
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> bool {
+        let need: Vec<i32> = read(2).into_iter().map(|w| w as i32).collect();
+        if (0..3).any(|a| need[a] >= need[a + 3]) {
+            return false;
+        }
+        // The cells as the GPU has them, in a grid grown to hold what the update needed.
+        *self = Grid::of_words(&read(0), read(1));
+        self.reach([need[0], need[1], need[2]]);
+        self.reach([need[3] - 1, need[4] - 1, need[5] - 1]);
+        true
+    }
+    fn grow_reads() -> Vec<usize> {
+        vec![2]
+    }
+    const TAKES_WORDS: bool = true;
+    fn of_words(words: Vec<Vec<u32>>) -> Grid {
+        let mut words = words.into_iter();
+        let (header, cells) = (words.next().unwrap(), words.next().unwrap());
+        Grid::of_words(&header, cells)
+    }
+}
+
 /// The grid and a count of the updates that changed it.
-pub struct Node(Arc<Grid>, u64);
+pub type Node = Kept<Grid>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Grid> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    self.1 += 1;
-                    let grid = Arc::make_mut(&mut self.0);
-                    // Grow once to hold the whole batch, not once per new extreme.
-                    let solid = changes.iter().filter(|c| c.material != 0).map(|c| c.cell);
-                    let lo = solid.clone().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
-                    let hi = solid.reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
-                    if let (Some(lo), Some(hi)) = (lo, hi) {
-                        grid.reach(lo);
-                        grid.reach(hi);
-                    }
-                    for ch in changes.iter() {
-                        grid.apply(ch);
-                    }
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let g = &self.0;
-        let header = [g.min, g.size, g.bmin, g.bsize].concat().into_iter().map(|v| v as u32).collect();
-        let nothing = [i32::MAX; 3].into_iter().chain([i32::MIN; 3]).map(|v| v as u32).collect();
-        vec![header, g.cells.iter().map(|&m| m as u32).collect(), nothing, g.bricks.clone()]
-    }
-    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
-        let need: Vec<i32> = read(2).into_iter().map(|w| w as i32).collect();
-        if (0..3).any(|a| need[a] >= need[a + 3]) {
-            return None;
-        }
-        // The cells as the GPU has them, in a grid grown to hold what the update needed.
-        let mut grid = Grid::of_words(&read(0), read(1));
-        grid.reach([need[0], need[1], need[2]]);
-        grid.reach([need[3] - 1, need[4] - 1, need[5] - 1]);
-        self.0 = Arc::new(grid);
-        self.1 += 1;
-        Some(self.words())
-    }
-    fn grow_reads(&self) -> Vec<usize> {
-        vec![2]
-    }
-    fn takes_words(&self) -> bool {
-        true
-    }
-    fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        let mut words = words.into_iter();
-        let (header, cells) = (words.next().unwrap(), words.next().unwrap());
-        self.0 = Arc::new(Grid::of_words(&header, cells));
-        self.1 += 1;
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("update", Domain::Items { input: 0 })
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "A dense box of cells, grown to hold every non-empty change.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Grid>(
+        "A dense box of cells, grown to hold every non-empty change.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume").offers("empty"),
+        Update::PerChange,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }

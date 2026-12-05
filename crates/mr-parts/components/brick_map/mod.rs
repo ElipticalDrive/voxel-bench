@@ -6,10 +6,13 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Cursor, CursorValue, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, Cursor, CursorValue};
 
 #[derive(Clone, Default)]
 pub struct Bricks {
@@ -245,75 +248,37 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 }
 ";
 
+impl Layout for Bricks {
+    type By = world_changes::Value;
+    fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
+        self.reach(lo, hi);
+    }
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        self.apply(cell, material);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let header = [self.min, self.size, self.bmin, self.bsize].concat().into_iter().map(|v| v as u32).collect();
+        vec![header, self.top.clone(), self.pool.clone()]
+    }
+}
+
 /// The levels and a count of the updates that changed them.
-pub struct Node(Arc<Bricks>, u64);
+pub type Node = Kept<Bricks>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Bricks> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let b = Arc::make_mut(&mut self.0);
-                    // Grow once to hold the whole batch, not once per new extreme.
-                    let solid = changes.iter().filter(|c| c.material != 0).map(|c| c.cell);
-                    let lo = solid.clone().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
-                    let hi = solid.reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
-                    if let (Some(lo), Some(hi)) = (lo, hi) {
-                        b.reach(lo, hi);
-                    }
-                    for ch in changes.iter() {
-                        b.apply(ch.cell, ch.material);
-                    }
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let b = &self.0;
-        let header = [b.min, b.size, b.bmin, b.bsize].concat().into_iter().map(|v| v as u32).collect();
-        vec![header, b.top.clone(), b.pool.clone()]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume").offers("empty").offers("cursor")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "Two levels: a top grid of 4x4x4 bricks, each empty or one of a pool; lookups resume from a cursor.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Bricks>(
+        "Two levels: a top grid of 4x4x4 bricks, each empty or one of a pool; lookups resume from a cursor.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume").offers("empty").offers("cursor"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
@@ -353,7 +318,7 @@ mod tests {
         let mut s = 11u64;
         for round in 0..20 {
             let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
-            let mut node = Node(Arc::default(), 0);
+            let mut node = Node::default();
             let mut cells: HashMap<[i32; 3], u16> = HashMap::new();
             let span = 4 + r(20);
             let mut most = 0;
@@ -364,8 +329,8 @@ mod tests {
                     batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(5) as u16 });
                 }
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| world_changes::Change { cell, material }).collect();
-                let before = node.0.touched;
-                let b = Arc::make_mut(&mut node.0);
+                let before = node.volume().touched;
+                let b = node.layout();
                 if let (Some(lo), Some(hi)) = (
                     changes.iter().filter(|c| c.material != 0).map(|c| c.cell).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i]))),
                     changes.iter().filter(|c| c.material != 0).map(|c| c.cell).reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i]))),
@@ -375,7 +340,7 @@ mod tests {
                 for ch in &changes {
                     b.apply(ch.cell, ch.material);
                 }
-                assert!(node.0.touched - before <= 2 * changes.len() as u64, "round {round}");
+                assert!(node.volume().touched - before <= 2 * changes.len() as u64, "round {round}");
                 // Within a batch at most the bricks non-empty before or after it are at once.
                 let mut bricks: std::collections::HashSet<_> = cells.keys().map(|c| c.map(|v| v >> 2)).collect();
                 for (c, m) in batch {
@@ -385,7 +350,7 @@ mod tests {
                 most = most.max(bricks.len());
                 let bricks: std::collections::HashSet<_> = cells.keys().map(|c| c.map(|v| v >> 2)).collect();
                 let fresh = rebuilt(&cells);
-                let kept = &node.0;
+                let kept = &node.volume();
                 assert!(kept.counts.len() <= most, "round {round}: pool of {} places", kept.counts.len());
                 let (lo, hi) = kept.bounds();
                 for z in lo[2] - 4..hi[2] + 4 {

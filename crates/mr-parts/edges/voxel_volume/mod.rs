@@ -6,6 +6,7 @@ use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
+pub mod kept;
 #[cfg(test)]
 mod ranks;
 
