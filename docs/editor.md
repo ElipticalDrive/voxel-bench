@@ -273,6 +273,8 @@ nothing feeds, with no fields, says `empty value`; one the graph does not read s
 dropped when compiled` and is dim.
 The toolbar's 🌍 menu lists the worlds that feed an input of the shown graph (✔ beside those
 chosen, a world's description on hover); one click makes that world feed every input it can.
+The 📥 inputs menu beside it lists each input some world feeds (`lighting ← WORLD`), each
+with the worlds that feed it: one click makes that world feed that input alone.
 
 **An output node** shows its name, its type, where it goes (`to view`, `to file PATH`, `to
 nowhere`: a picker; `view` where a tile can show the value), and the graph's features as rows,

@@ -248,6 +248,33 @@ fn one_world_picked_feeds_every_input_it_can() {
     settled(&mut e, SIZE);
 }
 
+/// The toolbar's inputs menu: every input some world feeds, each with exactly the worlds feeding
+/// it; a world picked for one input (the lighting) feeds that input alone, the others keeping
+/// theirs; the graph runs with its inputs from two worlds.
+#[test]
+fn a_world_picked_for_one_input_feeds_that_input_alone() {
+    let mut e = editor(&graph_text("spine.graph"));
+    let tests = mr_testing::tests_world();
+    let graph = open(&e).doc.graph().clone();
+    let listed = boundary::sources(&graph, &e.library);
+    let mut names: Vec<_> = listed.iter().map(|(i, _)| i.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["colours", "lighting", "world"]);
+    for (input, worlds) in &listed {
+        let ty = &graph.inputs.iter().find(|i| &i.name == input).unwrap().ty;
+        let feeding: Vec<_> = e.library.feeding(ty).iter().map(|w| w.name).collect();
+        assert_eq!(worlds.iter().map(|w| w.name).collect::<Vec<_>>(), feeding, "{input}");
+    }
+    let lighting = &listed.iter().find(|(i, _)| i == "lighting").unwrap().1;
+    let other = lighting.iter().map(|w| w.name).find(|w| *w != tests).expect("another world lights");
+    make(&mut e, &[&format!("world lighting {other}")]);
+    let mut chosen = open(&e).around.worlds.clone();
+    chosen.sort();
+    let want = [("colours", tests), ("lighting", other), ("world", tests)].map(|(i, w)| (i.to_string(), w.to_string()));
+    assert_eq!(chosen, want.to_vec());
+    settled(&mut e, SIZE);
+}
+
 #[test]
 fn one_world_feeds_its_inputs() {
     let mut e = editor(&graph_text("spine.graph"));

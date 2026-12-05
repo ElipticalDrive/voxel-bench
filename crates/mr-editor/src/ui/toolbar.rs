@@ -5,7 +5,7 @@ use egui::{RichText, TextEdit};
 
 use super::{RED, dot, keys};
 use crate::{
-    boundary,
+    boundary::{self, Change},
     choose::Choice,
     command::{Ask, Command, Which},
     editor::Editor,
@@ -102,6 +102,33 @@ fn swap(ui: &mut egui::Ui) -> egui::Response {
     r
 }
 
+/// Each input of the shown graph some world feeds, as a menu of those worlds: a click makes one
+/// feed that input alone (its lighting from one world, its geometry from another).
+fn sources(editor: &mut Editor, ui: &mut egui::Ui) {
+    let Some(open) = editor.shown() else { return };
+    let all = boundary::sources(open.doc.graph(), &editor.library);
+    let chosen = |i: &str| open.around.worlds.iter().find(|c| c.0 == i).map(|c| c.1.as_str());
+    let mut picked = None;
+    let menu = ui.add_enabled_ui(!all.is_empty(), |ui| {
+        ui.menu_button("📥 inputs", |ui| {
+            for (input, worlds) in &all {
+                ui.menu_button(format!("{input} ← {}", chosen(input).unwrap_or("none")), |ui| {
+                    for w in worlds {
+                        let text = format!("{} {}", if chosen(input) == Some(w.name) { "✔" } else { "  " }, w.name);
+                        if ui.button(text).on_hover_text(w.doc).clicked() {
+                            picked = Some(Change::World { input: input.clone(), world: w.name.to_string() });
+                        }
+                    }
+                });
+            }
+        })
+    });
+    menu.inner.response.on_hover_text("what feeds each input of the shown graph: one click feeds that input alone");
+    if let Some(change) = picked {
+        editor.push(Command::Around(Which::Shown, change));
+    }
+}
+
 impl Toolbar {
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         let asked = ui.data_mut(|d| d.remove_temp::<bool>(SAVE_AS.into()));
@@ -135,6 +162,7 @@ impl Toolbar {
             self.tabs(editor, ui);
             ui.separator();
             worlds(editor, ui);
+            sources(editor, ui);
             let (mark, said) = if editor.paused { ("▶", "run") } else { ("⏸", "pause") };
             if ui.button(mark).on_hover_text(format!("{said} every renderer (Ctrl+P)")).clicked() {
                 editor.push(Command::Pause(!editor.paused));
