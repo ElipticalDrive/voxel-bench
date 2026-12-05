@@ -3,14 +3,11 @@
 //! `c (2.51 c + 0.03) / (c (2.43 c + 0.59) + 0.14)` and taken into [0, 1]: 0 stays 0, the curve
 //! reaches 1 near c = 10.4 and stays there. Worked in f32 in this order; it differs from its
 //! reference's once-rounded f64 by rounding steps.
-use std::sync::Arc;
-
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 /// One channel through the curve.
 #[inline]
@@ -19,15 +16,15 @@ fn channel(c: f32) -> f32 {
     (c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14)).clamp(0.0, 1.0)
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 fn $self.channel(c0: f32) -> f32 {
     let c = max(c0, 0.0);
     return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
 }
-fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
-    return Rgb($self.channel(c.x), $self.channel(c.y), $self.channel(c.z));
-}
-";
+",
+    field::map::channels!("toned")
+);
 
 pub struct Node;
 
@@ -39,23 +36,15 @@ pub fn toned(_: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let out = Field { values: colours.rows(io.extent[0], io.rows).iter().map(|c| c.map(channel)).collect() };
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::map::run(io, |_, c: &Rgb| c.map(channel));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: field::map::inputs(),
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![field::map::function("toned")],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "aces")],
         ..Component::new(

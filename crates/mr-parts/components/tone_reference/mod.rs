@@ -3,14 +3,11 @@
 //! rounded to f32 once.
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Component, DynNode, FnDecl, Io, KnobDecl};
 
 struct Node {
     white: f64,
@@ -25,24 +22,16 @@ impl Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let out = Field { values: colours.rows(io.extent[0], io.rows).iter().map(|c| c.map(|c| self.channel(c))).collect() };
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::map::run(io, |_, c: &Rgb| c.map(|c| self.channel(c)));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: field::map::inputs(),
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", ..Default::default() }],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar"],
-            ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned") }],
         meta: &[("is", "reference"), ("effect", "curve")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

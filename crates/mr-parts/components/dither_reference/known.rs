@@ -2,18 +2,13 @@
 //! (M + 1/2) / 16 is below 1), out of range is taken into [0, 1]; 1/2 is 127.5 levels, so it
 //! becomes 128 where the offset is at least 1/2 (M >= 8) and 127 elsewhere. The first row's
 //! entries are 0, 8, 2, 10; the first column's are 0, 12, 3, 15.
-use std::sync::Arc;
-
-use crate::edges::camera_data::View;
 use crate::edges::colour8::Rgb8;
-use crate::edges::field::{self, Field};
+use crate::edges::field;
 use crate::image::Rgb;
-use mr_core::known::{Expect, Frame, Known, given};
+use mr_core::known::Known;
 
 fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, levels: Vec<[u8; 3]>) -> Known {
-    let colours: field::Value<Rgb> = Arc::new(Field { values: colours });
-    let want: field::Value<Rgb8> = Arc::new(Field { values: levels.into_iter().map(Rgb8::of).collect() });
-    Known { name, frames: vec![Frame { inputs: vec![given(colours), given(View { w, h, ..View::EMPTY })], expect: vec![Some(Expect::stored(want))] }] }
+    field::map::case(name, w, h, colours, levels.into_iter().map(Rgb8::of).collect())
 }
 
 pub fn answers() -> Vec<Known> {

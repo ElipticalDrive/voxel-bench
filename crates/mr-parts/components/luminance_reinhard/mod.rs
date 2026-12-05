@@ -5,14 +5,11 @@
 //! `white`) maps it to `Ld`, and the colour is scaled by `Ld / L`, so hues keep their
 //! proportions where the per-channel curve desaturates bright colours. Black stays black.
 //! Lossy: equal to the per-channel reference only for grey pixels, and then to rounding.
-use std::sync::Arc;
-
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Component, DynNode, Io, KnobDecl};
 
 /// One colour through the operator whose white is `w2` squared.
 #[inline]
@@ -55,25 +52,16 @@ pub fn toned(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let rows = colours.rows(io.extent[0], io.rows);
-        let out = Field { values: rows.iter().map(|c| pixel(c, self.w2)).collect() };
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::map::run(io, |_, c: &Rgb| pixel(c, self.w2));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: field::map::inputs(),
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the luminance mapped to 1", ..Default::default() }],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![field::map::function("toned")],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
         ..Component::new(

@@ -4,14 +4,11 @@
 //! [0, `range`] once when the node is made and rounded to f32; each channel (negative ones
 //! taken as 0) then takes two reads and a lerp, and one at or above `range` the formula itself
 //! in f32. Lossy by design: interpolation between table points.
-use std::sync::Arc;
-
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Component, DynNode, FnDecl, Io, KnobDecl};
 
 /// The curve whose white is `w2` squared, in f32 (for channels at or above the table's range).
 #[inline]
@@ -59,29 +56,20 @@ pub fn toned(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let rows = colours.rows(io.extent[0], io.rows);
-        let out = Field { values: rows.iter().map(|c| c.map(|c| channel(c, &self.t, self.range, self.w2))).collect() };
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::map::run(io, |_, c: &Rgb| c.map(|c| channel(c, &self.t, self.range, self.w2)));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: field::map::inputs(),
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![
             KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", ..Default::default() },
             KnobDecl { name: "size", default: 256.0, doc: "the table's points (2 to 4096)", ..Default::default() },
             KnobDecl { name: "range", default: 16.0, doc: "the brightness the table reaches", ..Default::default() },
         ],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar"],
-            ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned") }],
         code: vec![("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
         ..Component::new(

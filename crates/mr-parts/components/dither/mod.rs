@@ -6,15 +6,12 @@
 //! table. Worked in f32 (255 c rounded, then the sum): where 255 c + t falls within a rounding
 //! of a whole number the level may differ from the f64 reference's by one. A NaN channel is
 //! outside the accepted inputs.
-use std::sync::Arc;
-
 use crate::edges::{
-    camera_data,
     colour8::Rgb8,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 /// The 4x4 Bayer matrix's entry at pixel `px`, from the bits of x ^ y and y.
 #[inline]
@@ -56,24 +53,15 @@ pub fn dithered(_: &Node, px: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb8 {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let (w, rows) = (io.extent[0], io.rows);
-        let out = Field::from_fn(io.extent, rows, |px| level(px, &colours.values[(px[1] * w + px[0]) as usize]));
-        io.put::<field::Value<Rgb8>>(0, Arc::new(out));
+        field::map::run(io, |px, c: &Rgb| level(px, c));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: field::map::inputs(),
         outputs: vec![field::port::<Rgb8>("dithered")],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("dithered", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![field::map::function("dithered")],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{dithered}"))],
         meta: &[("is", "technique")],
         ..Component::new(

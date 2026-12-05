@@ -3,14 +3,11 @@
 //! worked in f64 and rounded to f32 once.
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, FnDecl, Io};
 
 struct Node;
 
@@ -21,23 +18,15 @@ fn channel(c: f32) -> f32 {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let out = Field { values: colours.rows(io.extent[0], io.rows).iter().map(|c| c.map(channel)).collect() };
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::map::run(io, |_, c: &Rgb| c.map(channel));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: field::map::inputs(),
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar"],
-            ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned") }],
         meta: &[("is", "reference"), ("effect", "aces")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

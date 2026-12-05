@@ -3,6 +3,8 @@
 //! values. One generic type: each value type makes a distinct edge type (`Field<Rgb>` and
 //! `Field<u32>` never bind to each other), and what is written here is written once for all
 //! of them.
+pub mod map;
+
 use std::sync::Arc;
 
 use crate::image::{Image, Rgb};
