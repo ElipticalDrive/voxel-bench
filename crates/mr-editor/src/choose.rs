@@ -2,7 +2,7 @@
 //! kernels, APIs, devices, graph files. Entries that cannot fit come last, with why; they may
 //! be picked all the same, the compile saying what is wrong.
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -81,6 +81,8 @@ pub struct Entry {
     pub facts: Vec<(String, String)>,
     /// A graph file's leading comment; a world's doc and settings.
     pub description: String,
+    /// A graph file's kind at each of [`RANKS`], as [`kinds`] derives it.
+    pub kinds: Vec<String>,
     /// A world's picture.
     pub picture: Option<crate::describe::Picture>,
 }
@@ -255,6 +257,10 @@ pub fn facets_of(library: &Described, graph: &Graph) -> Vec<(&'static str, Vec<S
 /// A graph file, once read: its leading comment, else what it is made of, first; then what it is
 /// made of (nothing shown before).
 fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
+    let kinds = match heads.get(path) {
+        Some(Ok(head)) => kinds(library, &head.graph),
+        _ => vec![],
+    };
     let (doc, no, sketch, facts, description) = match heads.get(path) {
         Some(Ok(head)) => {
             let said = facts(library, &head.graph);
@@ -272,7 +278,162 @@ fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
         None => (String::new(), None, None, vec![], String::new()),
     };
     let text = path.to_string_lossy().into_owned();
-    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, description, ..Entry::default() }
+    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, description, kinds, ..Entry::default() }
+}
+
+/// The ranks graph files are classed by, the most telling first: how the image comes about
+/// (the node type of what feeds the first node every input reaches, from where two inputs
+/// meet), what stands between the inputs that reach it only through that and it (their nodes
+/// fed by them alone, by component), where those run (devices, APIs), and the variant (a
+/// reference among them, nodes after the image's, edges asynchronous, late or iterated).
+pub const RANKS: [&str; 4] = ["image by", "storage", "runs on", "variant"];
+
+/// A graph's kind at each of [`RANKS`], derived from the graph and what its components
+/// declare.
+pub fn kinds(library: &Described, graph: &Graph) -> Vec<String> {
+    let now: Vec<_> = graph.edges.iter().filter(|e| !e.late && !e.iterated).collect();
+    fn reached_from<'g>(now: &[&'g mr_core::graph::EdgeSpec], from: &'g str) -> BTreeSet<&'g str> {
+        let mut seen: BTreeSet<&str> = [from].into();
+        loop {
+            let n = seen.len();
+            for e in now {
+                if seen.contains(e.from.node.as_str()) {
+                    seen.insert(&e.to.node);
+                }
+            }
+            if seen.len() == n {
+                return seen;
+            }
+        }
+    }
+    let reached: Vec<(&str, BTreeSet<&str>)> = graph.inputs.iter().map(|i| (i.name.as_str(), reached_from(&now, &i.name))).collect();
+    let fed = |id: &str| reached.iter().filter(|r| r.1.contains(id)).map(|r| r.0).collect::<BTreeSet<_>>();
+    // The nodes the outputs show, in an order where each comes after what feeds it now.
+    let mut needed: BTreeSet<&str> = graph.outputs.iter().map(|o| o.1.node.as_str()).collect();
+    loop {
+        let n = needed.len();
+        for e in &now {
+            if needed.contains(e.to.node.as_str()) {
+                needed.insert(&e.from.node);
+            }
+        }
+        if needed.len() == n {
+            break;
+        }
+    }
+    let mut order: Vec<&str> = vec![];
+    let nodes: Vec<&str> = graph.nodes.iter().map(|n| n.id.as_str()).filter(|n| needed.contains(n)).collect();
+    while order.len() < nodes.len() {
+        let ready = nodes.iter().find(|n| !order.contains(n) && now.iter().all(|e| e.to.node != **n || !nodes.contains(&e.from.node.as_str()) || order.contains(&e.from.node.as_str())));
+        match ready {
+            Some(n) => order.push(n),
+            None => {
+                let rest: Vec<&str> = nodes.iter().copied().filter(|n| !order.contains(n)).collect();
+                order.extend(rest);
+            }
+        }
+    }
+    let used: BTreeSet<&str> = graph.outputs.iter().flat_map(|o| fed(&o.1.node)).collect();
+    let Some(&meet) = order.iter().find(|n| fed(n).is_superset(&used)).or(order.last()) else { return vec![] };
+    let feeds = |a: &str, b: &str| now.iter().any(|e| e.from.node == a && e.to.node == b);
+    let seen = order.iter().copied().find(|n| feeds(n, meet) && fed(n).len() >= 2).unwrap_or(meet);
+    let spec = |id: &str| graph.nodes.iter().find(|n| n.id == id);
+    let about = |id: &str| spec(id).and_then(|n| library.component(&n.component));
+    let image = about(seen).and_then(|a| a.node_type).map_or_else(|| spec(seen).map_or(String::new(), |n| n.component.clone()), |t| t.0.to_string());
+    let mut through: BTreeSet<&str> = fed(seen).into_iter().filter(|i| !feeds(i, meet)).collect();
+    if through.is_empty() {
+        through = fed(seen);
+    }
+    let words = |list: Vec<String>, none: &str| if list.is_empty() { none.to_string() } else { list.join(" + ") };
+    let once = |mut list: Vec<String>| {
+        let mut out = vec![];
+        list.retain(|x| if out.contains(x) { false } else { out.push(x.clone()); true });
+        out
+    };
+    let chains = graph.inputs.iter().filter(|i| through.contains(i.name.as_str())).map(|i| {
+        let alone = order.iter().filter(|n| fed(n) == [i.name.as_str()].into());
+        once(alone.filter_map(|n| spec(n)).map(|n| n.component.clone()).collect()).join(" → ")
+    });
+    let storage = words(chains.filter(|c| !c.is_empty()).collect(), "none");
+    let behind: Vec<&str> = order.iter().copied().filter(|n| fed(n).iter().any(|i| through.contains(i))).collect();
+    let mut devices = BTreeSet::new();
+    let mut apis = BTreeSet::new();
+    for n in behind.iter().filter_map(|n| spec(n)) {
+        let kernel = n.kernel.as_ref().map(|k| graph.kernels.iter().find(|g| g.0 == *k).map_or(vec![k.clone()], |g| g.1.clone()));
+        let on: Vec<String> = kernel.unwrap_or_default().into_iter().chain(n.on.iter().cloned()).collect();
+        devices.extend(if on.is_empty() { vec!["default kernel".to_string()] } else { on });
+        apis.extend(n.api.clone());
+    }
+    let mut runs = words(devices.into_iter().collect(), "default kernel");
+    if !apis.is_empty() {
+        runs += &format!(" ({})", apis.into_iter().collect::<Vec<_>>().join(", "));
+    }
+    let after = reached_from(&now, meet);
+    let flags = [
+        ("reference", behind.iter().any(|n| about(n).is_some_and(|a| a.reference))),
+        ("post", order.iter().any(|n| *n != meet && after.contains(n))),
+        ("asynchronous", graph.edges.iter().any(|e| e.asynchronous)),
+        ("late", graph.edges.iter().any(|e| e.late)),
+        ("iterated", graph.edges.iter().any(|e| e.iterated)),
+    ];
+    let variant = flags.iter().filter(|f| f.1).map(|f| f.0).collect::<Vec<_>>().join(", ");
+    vec![image, storage, runs, if variant.is_empty() { "plain".into() } else { variant }]
+}
+
+/// A line of the tree of kinds: a branch (its path, its name, how many entries are under it,
+/// whether it is open) or an entry.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Twig<'a> {
+    Branch { depth: usize, path: String, name: String, count: usize, open: bool },
+    Leaf { depth: usize, entry: &'a Entry },
+}
+
+/// The entries of `groups` (each key once) as a tree of their kinds, rank by rank, branches by
+/// name; a branch whose entries share their kind at the next rank takes it into its line.
+/// Entries of no kind come first, at the top. A branch is open where its path is in `toggled`
+/// unless `narrowed` (a filter typed or chips chosen), where it is open unless it is in it.
+pub fn tree<'a>(groups: &'a [Group], toggled: &[String], narrowed: bool) -> Vec<Twig<'a>> {
+    let mut entries: Vec<&Entry> = vec![];
+    for e in groups.iter().flat_map(|g| &g.entries) {
+        if !entries.iter().any(|x| x.key == e.key) {
+            entries.push(e);
+        }
+    }
+    let mut out = vec![];
+    twigs(&entries, 0, 0, "", toggled, narrowed, &mut out);
+    out
+}
+
+fn twigs<'a>(entries: &[&'a Entry], rank: usize, depth: usize, path: &str, toggled: &[String], narrowed: bool, out: &mut Vec<Twig<'a>>) {
+    let (leaves, classed): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(|e| e.kinds.len() <= rank);
+    out.extend(leaves.into_iter().map(|entry| Twig::Leaf { depth, entry }));
+    let names: BTreeSet<&str> = classed.iter().map(|e| e.kinds[rank].as_str()).collect();
+    for name in names {
+        let under: Vec<&Entry> = classed.iter().copied().filter(|e| e.kinds[rank] == name).collect();
+        let (mut line, mut next) = (name.to_string(), rank + 1);
+        while let Some(first) = under.first().and_then(|e| e.kinds.get(next)) {
+            if !under.iter().all(|e| e.kinds.get(next) == Some(first)) {
+                break;
+            }
+            line += &format!(" · {first}");
+            next += 1;
+        }
+        let path = format!("{path}/{line}");
+        let open = toggled.contains(&path) != narrowed;
+        out.push(Twig::Branch { depth, path: path.clone(), name: line, count: under.len(), open });
+        if open {
+            twigs(&under, next, depth + 1, &path, toggled, narrowed, out);
+        }
+    }
+}
+
+/// The tree as text, a line each, indented by depth: a branch's name and count, an entry's text.
+pub fn tree_text(twigs: &[Twig]) -> String {
+    let line = |t: &Twig| match t {
+        Twig::Branch { depth, name, count, open, .. } => format!("{}{} {name} ({count})", "  ".repeat(*depth), if *open { "▾" } else { "▸" }),
+        Twig::Leaf { depth, entry } => format!("{}{}", "  ".repeat(*depth), entry.text),
+    };
+    twigs.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The first of `list` carrying `ty` (any, where it is not known).

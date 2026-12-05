@@ -2253,3 +2253,45 @@ fn the_world_picker_lists_each_world_with_its_doc_and_card_and_picking_one_feeds
         assert!(chosen.contains(&(i.clone(), w.to_string())), "{i}: {chosen:?}");
     }
 }
+
+#[test]
+fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_search_narrows_it() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("spine.graph");
+    let (_, groups) = open_picker(&library, &g);
+    let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
+    assert_eq!(files.len(), shipped().len());
+    for e in &files {
+        assert_eq!(e.kinds.len(), choose::RANKS.len(), "{} is unclassified", e.key);
+        assert!(e.kinds.iter().all(|k| !k.is_empty()), "{}: {:?}", e.key, e.kinds);
+    }
+    let all: Vec<String> = groups.iter().map(|g| g.name.clone()).collect();
+    let opened: Vec<String> = vec![];
+    let twigs = choose::tree(&groups, &opened, true);
+    let short = choose::tree_text(&twigs).replace(&format!("{}/", mr_parts::pipeline::shipped("graphs").display()), "");
+    println!("{short}");
+    // The first rank parts the files: no branch at it holds them all; every file is a leaf.
+    let top: Vec<usize> = twigs.iter().filter_map(|t| match t {
+        choose::Twig::Branch { depth: 0, count, .. } => Some(*count),
+        _ => None,
+    }).collect();
+    assert!(top.len() > 1 && top.iter().all(|c| *c < files.len()), "{top:?} over {all:?}");
+    assert_eq!(top.iter().sum::<usize>(), files.len());
+    let leaves = twigs.iter().filter(|t| matches!(t, choose::Twig::Leaf { entry, .. } if entry.key != "New")).count();
+    assert_eq!(leaves, files.len());
+    // The same files give the same tree, read again; folded, only the first rank shows.
+    let (_, again) = open_picker(&library, &g);
+    assert_eq!(choose::tree(&again, &opened, true), twigs);
+    let folded = choose::tree(&groups, &opened, false);
+    assert!(folded.iter().all(|t| matches!(t, choose::Twig::Branch { depth: 0, open: false, .. }) || matches!(t, choose::Twig::Leaf { depth: 0, .. })));
+    // Typed words narrow it: branches of no match are gone, those of a match open.
+    let narrowed = choose::filtered(&groups, "discover");
+    let some = choose::tree(&narrowed, &opened, true);
+    let shown: Vec<&choose::Entry> = some.iter().filter_map(|t| match t {
+        choose::Twig::Leaf { entry, .. } => Some(*entry),
+        _ => None,
+    }).collect();
+    assert!(!shown.is_empty() && shown.len() < files.len());
+    assert!(shown.iter().all(|e| e.key.contains("discover")), "{:?}", shown.iter().map(|e| &e.key).collect::<Vec<_>>());
+    assert!(some.iter().all(|t| !matches!(t, choose::Twig::Branch { open: false, .. })));
+}
