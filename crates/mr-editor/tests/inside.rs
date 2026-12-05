@@ -196,6 +196,16 @@ fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
     }
 }
 
+/// A directory of this process's own under the tests' scratch directory: test runs side by side
+/// (two `check.py` in one tree) share `CARGO_TARGET_TMPDIR`, and a file of a fixed name there
+/// is removed or written over by the other run between a save and its reading.
+fn scratch() -> std::path::PathBuf {
+    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let dir = tmp.join(format!("inside-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 fn named<'a>(e: &'a Editor, name: &str) -> Option<&'a Output> {
     e.shown().unwrap().session.outputs().iter().find(|o| o.name == name)
 }
@@ -378,7 +388,7 @@ fn a_tile_is_shown_as_its_menu_says() {
     let texts = at(&mut app, egui::pos2(5.0, 790.0));
     assert!(texts.iter().any(|x| x.0.contains(" elements, ")) && texts.iter().any(|x| x.0 == "1,0"), "{texts:?}");
     // Saved: its words at once, as a words file has them (a window's picture never comes here).
-    let file = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tile.png");
+    let file = scratch().join("tile.png");
     let words = file.with_extension("words");
     let _ = fs::remove_file(&words);
     app.editor.push(Command::parse(&format!("save-picture prim_hits_shade {}", file.display())).unwrap());
@@ -445,7 +455,7 @@ fn an_edge_observed_once_per_way_is_a_tile_per_way() {
 
 #[test]
 fn a_tile_of_an_edge_observed_once_per_way_stops_observing() {
-    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("both-ways.graph");
+    let path = scratch().join("both-ways.graph");
     fs::write(&path, both_ways()).unwrap();
     let ctx = egui::Context::default();
     let mut app = App::new(&[path.display().to_string()], None);
@@ -482,7 +492,7 @@ fn a_tile_of_an_edge_observed_once_per_way_stops_observing() {
 
 #[test]
 fn how_an_edge_made_once_per_way_came_out_is_shown() {
-    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("both-ways-made.graph");
+    let path = scratch().join("both-ways-made.graph");
     fs::write(&path, both_ways()).unwrap();
     let ctx = egui::Context::default();
     let mut app = App::new(&[path.display().to_string()], None);
@@ -534,7 +544,7 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     let ctx = egui::Context::default();
     let mut app = App::new(&[], None);
     // One path wider than the least width, one wider than the window, both graphs.
-    let tmp = env!("CARGO_TARGET_TMPDIR");
+    let tmp = scratch().display().to_string();
     let wide = format!("{tmp}/{}useful-end.graph", "a-start/".repeat(3));
     let wider = format!("{tmp}/{}far-end.graph", "a-very-long-common-start/".repeat(40));
     for p in [&wide, &wider] {
@@ -824,7 +834,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         let paused = mark(&state(&app), true).unwrap();
         assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: false }, "{place}");
         let output = app.editor.shown().unwrap().session.outputs()[0].name.clone();
-        let file = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("marked-{place}.png"));
+        let file = scratch().join(format!("marked-{place}.png"));
         let words = file.with_extension("words");
         let saved = |app: &mut App, frame: &mut dyn FnMut(&mut App) -> Vec<egui::Shape>| {
             let _ = fs::remove_file(&words);
