@@ -77,6 +77,48 @@ pub struct Entry {
     pub sketch: Option<(Sketch, Vec<Option<String>>)>,
     /// A graph file's facts: each facet with a value it has.
     pub facts: Vec<(String, String)>,
+    /// A graph file's leading comment.
+    pub description: String,
+}
+
+/// What hovering a graph file shows: its whole description, its facts by facet, its graph drawn
+/// larger with its boxes' names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub description: String,
+    /// Each facet with its values, in the order the file's facts give them.
+    pub facets: Vec<(String, Vec<String>)>,
+    pub sketch: Option<(Sketch, Vec<Option<String>>)>,
+}
+
+/// A card's sketch placed: its rectangle (left, top, right, bottom), each box's rectangle and
+/// name, the wires.
+pub type CardSketch = ([f32; 4], Vec<([f32; 4], String)>, Vec<[[f32; 2]; 2]>);
+
+impl Card {
+    /// The card of `e`, if it is a graph file read.
+    pub fn of(e: &Entry) -> Option<Card> {
+        e.sketch.as_ref()?;
+        let mut facets: Vec<(String, Vec<String>)> = vec![];
+        for (facet, value) in &e.facts {
+            match facets.iter_mut().find(|f| f.0 == *facet) {
+                Some(f) => f.1.push(value.clone()),
+                None => facets.push((facet.clone(), vec![value.clone()])),
+            }
+        }
+        Some(Card { description: e.description.clone(), facets, sketch: e.sketch.clone() })
+    }
+
+    /// Its sketch placed at `[left, top]`, `width` wide, as tall as its shape asks up to
+    /// `high`.
+    pub fn placed(&self, left: [f32; 2], width: f32, high: f32) -> Option<CardSketch> {
+        let (sketch, _) = self.sketch.as_ref()?;
+        let tall = (width * sketch.size[1] / sketch.size[0].max(1.0)).clamp(high / 3.0, high);
+        let rect = [left[0], left[1], left[0] + width, left[1] + tall];
+        let (boxes, wires) = sketch.placed(rect);
+        let named = boxes.into_iter().zip(&sketch.boxes).map(|(r, b)| (r, b.name.clone())).collect();
+        Some((rect, named, wires))
+    }
 }
 
 /// `text` cut to `room` as `wide` measures it: whole if it fits, else as much of its end
@@ -187,7 +229,7 @@ pub fn facets_of(library: &Described, graph: &Graph) -> Vec<(&'static str, Vec<S
 /// A graph file, once read: its leading comment, else what it is made of, first; then what it is
 /// made of (nothing shown before).
 fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
-    let (doc, no, sketch, facts) = match heads.get(path) {
+    let (doc, no, sketch, facts, description) = match heads.get(path) {
         Some(Ok(head)) => {
             let said = facts(library, &head.graph);
             let doc = [head.description.as_str(), said.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
@@ -198,13 +240,13 @@ fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
                 Kind::Output(end) => library.carried(&head.graph, end, true),
             });
             let facets = facets_of(library, &head.graph).into_iter().flat_map(|(what, names)| names.into_iter().map(move |n| (what.to_string(), n)));
-            (doc.join("\n"), None, Some((head.sketch.clone(), tints.collect())), facets.collect())
+            (doc.join("\n"), None, Some((head.sketch.clone(), tints.collect())), facets.collect(), head.description.clone())
         }
-        Some(Err(e)) => (String::new(), Some(e.clone()), None, vec![]),
-        None => (String::new(), None, None, vec![]),
+        Some(Err(e)) => (String::new(), Some(e.clone()), None, vec![], String::new()),
+        None => (String::new(), None, None, vec![], String::new()),
     };
     let text = path.to_string_lossy().into_owned();
-    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, ..Entry::default() }
+    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, description, ..Entry::default() }
 }
 
 /// The first of `list` carrying `ty` (any, where it is not known).

@@ -76,7 +76,9 @@ Esc in a tile leaves it.
   that first); the words typed narrow the list over the path, the comment and what it is made
   of, and Enter opens the first left. Beside each file its graph is drawn small, without text:
   its boxes and wires laid out as the canvas lays them, inputs and outputs tinted by their type
-  (laid out once, when the file is read). Above the list, chips: every value of what the files
+  (laid out once, when the file is read). Hovering a file shows its card beside the picker (to
+  its right, else its left; the list stays as it is): the file's whole leading comment, what it
+  is made of by facet, and its graph drawn larger, each box with its name where it fits. Above the list, chips: every value of what the files
   listed are made of, by facet (node types, components, inputs, devices, APIs: nothing named by
   hand), each with how many files left have it, dimmed at none; a click keeps only the files
   having it, another click lets it go, several keep the files having every one, and the words

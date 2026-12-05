@@ -24,6 +24,8 @@ pub enum Kind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sketched {
+    /// The node's id, the input's or output's name.
+    pub name: String,
     pub kind: Kind,
     /// Left, top, right, bottom.
     pub rect: [f32; 4],
@@ -74,7 +76,7 @@ impl Sketch {
         let sketched: Vec<Sketched> = kinds.into_iter().enumerate().map(|(b, k)| {
             let r = rect(b);
             let ([l, t], [r, d]) = (moved([r[0], r[1]]), moved([r[2], r[3]]));
-            Sketched { kind: k.1, rect: [l, t, r, d] }
+            Sketched { name: k.0, kind: k.1, rect: [l, t, r, d] }
         }).collect();
         let size = sketched.iter().fold([0f32; 2], |m, b| [m[0].max(b.rect[2]), m[1].max(b.rect[3])]);
         let wires = wires.iter().map(|w| {

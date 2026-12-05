@@ -2073,3 +2073,39 @@ fn the_open_pickers_chips_are_the_facts_values_counted_and_filter() {
     // A file of no fact (New) has no chip and is kept by none.
     assert!(!entries(&kept).contains(&"New".to_string()));
 }
+
+#[test]
+fn hovering_a_graph_file_shows_a_card_of_its_description_facts_and_a_larger_sketch() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("spine.graph");
+    let (heads, groups) = open_picker(&library, &g);
+    let mut described = 0;
+    for e in groups.iter().flat_map(|g| &g.entries) {
+        let Some(card) = choose::Card::of(e) else {
+            assert!(e.sketch.is_none(), "{}", e.key);
+            continue;
+        };
+        let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
+        // The whole description, every fact by facet.
+        assert_eq!(card.description, head.description);
+        described += !card.description.is_empty() as usize;
+        let facts: Vec<(String, String)> = card.facets.iter().flat_map(|(f, vs)| vs.iter().map(move |v| (f.clone(), v.clone()))).collect();
+        assert_eq!(facts, e.facts, "{}", e.key);
+        let wanted: Vec<(String, Vec<String>)> = choose::facets_of(&library, &head.graph).into_iter().map(|(f, vs)| (f.to_string(), vs)).collect();
+        assert_eq!(card.facets, wanted, "{}", e.key);
+        // A sketch with a box per node, input and output, each named, inside its rectangle,
+        // larger than the row's.
+        let (rect, boxes, wires) = card.placed([500.0, 40.0], 380.0, 240.0).unwrap();
+        let graph = &head.graph;
+        assert_eq!(boxes.len(), graph.nodes.len() + graph.inputs.len() + graph.outputs.len(), "{}", e.key);
+        let names: Vec<&String> = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name)).chain(graph.outputs.iter().map(|o| &o.0)).collect();
+        assert_eq!(boxes.iter().map(|b| &b.1).collect::<Vec<_>>(), names);
+        assert!(rect[2] - rect[0] == 380.0 && rect[3] - rect[1] >= 80.0 && rect[3] - rect[1] <= 240.0, "{rect:?}");
+        let inside = |p: [f32; 2]| (rect[0] - 0.01..=rect[2] + 0.01).contains(&p[0]) && (rect[1] - 0.01..=rect[3] + 0.01).contains(&p[1]);
+        for (b, _) in &boxes {
+            assert!(inside([b[0], b[1]]) && inside([b[2], b[3]]) && b[0] < b[2] && b[1] < b[3], "{} {b:?}", e.key);
+        }
+        assert!(wires.iter().flatten().all(|p| inside(*p)), "{}", e.key);
+    }
+    assert!(described > 0, "some shipped graph has a leading comment");
+}

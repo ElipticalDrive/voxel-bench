@@ -4,7 +4,7 @@ use egui::{Color32, FontId, Popup, PopupCloseBehavior, Pos2, Rect, RichText, Scr
 
 use super::{ORANGE, keys, knobs};
 use crate::{
-    choose::{self, Chip, Choice, Entry, Group},
+    choose::{self, Card, Chip, Choice, Entry, Group},
     command::{Ask, Asked, Command},
     editor::Editor,
 };
@@ -36,6 +36,8 @@ pub struct Picker {
     chips: Vec<Chip>,
     /// The width its entries ask for.
     width: f32,
+    /// The card of the graph file hovered, shown beside the list.
+    card: Option<Card>,
 }
 
 /// A facet and a value of it.
@@ -100,11 +102,14 @@ impl Picker {
         let width = self.width.min(ui.ctx().content_rect().width() - 2.0 * MARGIN);
         let mut open = true;
         let mut picked = None;
-        Popup::new(ui.id().with(("picker", count)), ui.ctx().clone(), pos, ui.layer_id())
+        let shown = Popup::new(ui.id().with(("picker", count)), ui.ctx().clone(), pos, ui.layer_id())
             .open_bool(&mut open)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(width)
             .show(|ui| picked = self.inside(ui, &choice, width));
+        if let (Some(shown), Some(card)) = (shown, &self.card) {
+            card_beside(ui, shown.response.rect, card);
+        }
         if let Some(key) = picked {
             editor.push(Command::Choose(key));
         } else if !open {
@@ -145,6 +150,7 @@ impl Picker {
             }
         }
         let mut picked = None;
+        self.card = None;
         if count == 0 {
             ui.weak("nothing has these words");
         } else {
@@ -173,6 +179,11 @@ impl Picker {
                             entry(ui, e, rect, *k == self.at, response.hovered());
                             if response.clicked() {
                                 picked = Some(e.key.clone());
+                            }
+                            if let Some(card) = Card::of(e).filter(|_| response.hovered()) {
+                                // Beside the list, which stays as it is.
+                                self.card = Some(card);
+                                continue;
                             }
                             response.on_hover_ui(|ui| {
                                 ui.strong(&e.text);
@@ -235,19 +246,68 @@ fn chips(ui: &mut Ui, chips: &[Chip], chosen: &[Fact]) -> Option<Fact> {
     clicked
 }
 
+/// A card's width and its sketch's most height.
+const CARD: f32 = 380.0;
+const CARD_SKETCH: f32 = 240.0;
+
+/// The card of a graph file beside the picker at `beside` (right of it, else left): its whole
+/// description, its facts by facet, its graph drawn larger with its boxes' names.
+fn card_beside(ui: &Ui, beside: Rect, card: &Card) {
+    let room = ui.ctx().content_rect();
+    let x = if beside.max.x + 8.0 + CARD + MARGIN <= room.max.x { beside.max.x + 8.0 } else { (beside.min.x - 8.0 - CARD - MARGIN).max(room.min.x) };
+    egui::Area::new(ui.id().with("picker card")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(x, beside.min.y)).interactable(false).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_width(CARD);
+            if !card.description.is_empty() {
+                ui.label(&card.description);
+                ui.add_space(4.0);
+            }
+            let small = 12.0 * super::text_scale(ui);
+            for (facet, values) in &card.facets {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(RichText::new(facet).size(small).color(super::BLUE));
+                    ui.label(RichText::new(values.join(", ")).size(small).color(knobs::BRIGHT));
+                });
+            }
+            let left = ui.cursor().min + Vec2::new(0.0, 6.0);
+            if let Some((rect, boxes, wires)) = card.placed([left.x, left.y], CARD, CARD_SKETCH) {
+                let tints = card.sketch.as_ref().map_or(&[][..], |s| &s.1[..]);
+                let rect = Rect::from_min_max(Pos2::new(rect[0], rect[1]), Pos2::new(rect[2], rect[3]));
+                ui.allocate_rect(rect.expand2(Vec2::new(0.0, 3.0)), Sense::hover());
+                draw(ui, rect, &boxes, &wires, tints, true);
+            }
+        });
+    });
+}
+
 /// A graph drawn small in `rect`: its boxes, tinted as on the canvas, and its wires.
 fn sketch(ui: &Ui, rect: Rect, (sketch, tints): &(crate::sketch::Sketch, Vec<Option<String>>)) {
-    let painter = ui.painter_at(rect);
     let (boxes, wires) = sketch.placed([rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
+    let boxes: Vec<([f32; 4], String)> = boxes.into_iter().map(|b| (b, String::new())).collect();
+    draw(ui, rect, &boxes, &wires, tints, false);
+}
+
+/// Boxes (each with its name, written where it fits when `named`) and wires, clipped to `rect`.
+fn draw(ui: &Ui, rect: Rect, boxes: &[([f32; 4], String)], wires: &[[[f32; 2]; 2]], tints: &[Option<String>], named: bool) {
+    let painter = ui.painter_at(rect);
     for w in wires {
         painter.line_segment([Pos2::new(w[0][0], w[0][1]), Pos2::new(w[1][0], w[1][1])], Stroke::new(1.0, Color32::from_gray(120)));
     }
-    for (b, tint) in boxes.iter().zip(tints) {
+    let font = FontId::proportional(10.0 * super::text_scale(ui));
+    for ((b, name), tint) in boxes.iter().zip(tints) {
         let fill = match tint {
             None => Color32::from_gray(110),
             Some(ty) => Color32::from_gray(110).lerp_to_gamma(super::canvas::type_colour(Some(ty)), 0.6),
         };
-        painter.rect_filled(Rect::from_min_max(Pos2::new(b[0], b[1]), Pos2::new(b[2], b[3])), 1.0, fill);
+        let r = Rect::from_min_max(Pos2::new(b[0], b[1]), Pos2::new(b[2], b[3]));
+        painter.rect_filled(r, 1.0, fill);
+        if named && !name.is_empty() {
+            let g = painter.layout_no_wrap(name.clone(), font.clone(), Color32::from_gray(20));
+            if g.size().x + 4.0 <= r.width() && g.size().y <= r.height() {
+                painter.galley(Pos2::new(r.center().x - g.size().x / 2.0, r.min.y + (r.height().min(20.0) - g.size().y) / 2.0), g, Color32::from_gray(20));
+            }
+        }
     }
 }
 
