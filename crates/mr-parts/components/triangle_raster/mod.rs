@@ -13,9 +13,9 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     ray_query::{self, Hit, Set},
-    triangles::{self, Triangle},
+    triangles::{self, Triangle, meet::{self, meet}},
 };
-use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
+use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
@@ -23,88 +23,12 @@ pub struct Node {
     held: u32,
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// The rounding `u`, `v` and `det - u - v` computed in `f32` may carry (16 rounding steps over
-/// the sum of the products' sizes, and 2^-120 more for numbers too small for the normal range).
-fn bounds(d: [f32; 3], e1: [f32; 3], e2: [f32; 3], s: [f32; 3]) -> [f32; 3] {
-    let abs = |v: [f32; 3]| v.map(f32::abs);
-    let perm = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] + a[2] * b[1], a[2] * b[0] + a[0] * b[2], a[0] * b[1] + a[1] * b[0]];
-    let (p, q) = (perm(abs(d), abs(e2)), perm(abs(s), abs(e1)));
-    let (u, v, det) = (dot(abs(s), p), dot(abs(d), q), dot(abs(e1), p));
-    let k = |m: f32| m * (16.0 * f32::EPSILON / 2.0) + f32::from_bits(7 << 23);
-    [k(u), k(v), k(det + u + v)]
-}
-
-/// Where `ray` meets `tri` within `[0, tmax]`: the computed t and whether from the side its
-/// normal points to.
-fn meet(tri: &Triangle, ray: &Ray, tmax: f32) -> Option<(f32, bool)> {
-    let (o, d) = (ray.origin, ray.dir);
-    let [a, b, c] = tri.corners;
-    let (e1, e2) = (sub(b, a), sub(c, a));
-    let p = cross(d, e2);
-    let det = dot(e1, p);
-    let s = sub(o, a);
-    let u = dot(s, p);
-    let q = cross(s, e1);
-    let v = dot(d, q);
-    let (x, bound) = ([u, v, det - u - v], bounds(d, e1, e2, s));
-    let (pos, neg) = (|k: usize| x[k] > bound[k], |k: usize| x[k] < -bound[k]);
-    let sign = match ((0..3).any(pos), (0..3).any(neg)) {
-        (true, true) => return None,
-        _ if (0..3).all(pos) => 1,
-        _ if (0..3).all(neg) => -1,
-        _ => triangles::within(triangles::sides(o, d, tri.corners), true)?,
-    };
-    if det == 0.0 {
-        return None;
-    }
-    let t = dot(e2, q) * (1.0 / det);
-    (t >= 0.0 && t <= tmax).then_some((t, sign > 0))
-}
-
 /// The same in WGSL, one call per triangle.
 const WGSL: &str = "
-fn $self.cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
-}
-
-fn $self.dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-fn $self.perm(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(a.y * b.z + a.z * b.y, a.z * b.x + a.x * b.z, a.x * b.y + a.y * b.x);
-}
-
-// The rounding u, v and det - u - v may carry (bounds in the scalar code).
-fn $self.bounds(d: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
-    let p = $self.perm(abs(d), abs(e2));
-    let q = $self.perm(abs(s), abs(e1));
-    let u = $self.dot(abs(s), p);
-    let v = $self.dot(abs(d), q);
-    let det = $self.dot(abs(e1), p);
-    let k = 16.0 * 5.9604645e-8;
-    let tiny = bitcast<f32>(7u << 23u);
-    return vec3<f32>(u * k + tiny, v * k + tiny, (det + u + v) * k + tiny);
-}
-
 fn $self.hits(i: u32, count: u32, screen: vec2<u32>, tri: Triangle) {
     let a = vec3<f32>(tri.ax, tri.ay, tri.az);
     let b = vec3<f32>(tri.bx, tri.by, tri.bz);
     let c = vec3<f32>(tri.cx, tri.cy, tri.cz);
-    let e1 = b - a;
-    let e2 = c - a;
     let tmax = f32($knob.tmax);
     let r = $camera.bounds(min(a, min(b, c)), max(a, max(b, c)), screen);
     for (var y = r.y; y < r.w; y++) {
@@ -112,45 +36,18 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, tri: Triangle) {
             let ray = $camera.ray(vec2<u32>(x, y), screen);
             let o = ray.origin;
             let d = ray.dir;
-            let p = $self.cross(d, e2);
-            let det = $self.dot(e1, p);
-            let s = o - a;
-            let u = $self.dot(s, p);
-            let q = $self.cross(s, e1);
-            let v = $self.dot(d, q);
-            // As the scalar code: the signs where clear of their rounding, else exact.
-            let xs = vec3<f32>(u, v, det - u - v);
-            let bound = $self.bounds(d, e1, e2, s);
-            let pos = xs > bound;
-            let neg = xs < -bound;
-            if (any(pos) && any(neg)) { continue; }
-            var sign = 0;
-            if (all(pos)) {
-                sign = 1;
-            } else if (all(neg)) {
-                sign = -1;
-            } else {
-                let sides = triangle_sides(o, d, a, b, c);
-                if (all(sides >= vec3<i32>(0)) && any(sides > vec3<i32>(0))) {
-                    sign = 1;
-                } else if (all(sides <= vec3<i32>(0)) && any(sides < vec3<i32>(0))) {
-                    sign = -1;
-                } else {
-                    continue;
-                }
-            }
-            if (det == 0.0) { continue; }
-            let t = $self.dot(e2, q) * (1.0 / det);
-            if (!(t >= 0.0 && t <= tmax)) { continue; }
+            let met = triangle_meet(a, b, c, o, d, tmax);
+            if (met.x < 0.0) { continue; }
+            let t = met.x;
             // The edge type's cell of a hit: the point 1/1024 past it.
             let behind = (1.0 / 1024.0) / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
             let cell = vec3<i32>(floor(o + d * t + d * behind));
             var h: $type.hits;
             h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = tri.material;
 $holds hits.orientation
-            let n = $self.cross(e1, e2);
+            let n = triangle_cross(b - a, c - a);
             let l = sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
-            let m = n / select(-l, l, sign > 0);
+            let m = n / select(-l, l, met.y > 0.0);
             h.nx = m.x; h.ny = m.y; h.nz = m.z;
 $end
             $scatter.hits(y * screen.x + x, t, h);
@@ -176,10 +73,9 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     for y in y0..y1 {
         for x in x0..x1 {
             let ray = cam.ray([x, y], screen);
-            if let Some((t, facing)) = meet(tri, &ray, node.tmax) {
+            if let Some((t, facing)) = meet(tri, ray.origin, ray.dir, node.tmax) {
                 let hit = Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tri.material).orientation(|| {
-                    let [a, b, c] = tri.corners;
-                    triangles::orientation32(cross(sub(b, a), sub(c, a)), facing)
+                    triangles::orientation32(meet::normal(tri), facing)
                 });
                 hits.push((y * screen[0] + x, t, hit));
             }

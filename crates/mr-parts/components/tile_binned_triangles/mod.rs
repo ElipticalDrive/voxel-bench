@@ -15,9 +15,9 @@ use crate::edges::{
     camera_data::{self, View},
     field::{self, Field},
     ray_query::{self, Hit, Set},
-    triangles::{self, Triangle},
+    triangles::{self, Triangle, meet::{self, meet}},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
@@ -28,56 +28,6 @@ pub struct Node {
     across: u32,
     /// Per tile (row by row), the indices of the triangles bounded into it (`bin`).
     bins: Vec<Vec<u32>>,
-}
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// The rounding `u`, `v` and `det - u - v` computed in `f32` may carry (16 rounding steps over
-/// the sum of the products' sizes, and 2^-120 more for numbers too small for the normal range).
-fn bounds(d: [f32; 3], e1: [f32; 3], e2: [f32; 3], s: [f32; 3]) -> [f32; 3] {
-    let abs = |v: [f32; 3]| v.map(f32::abs);
-    let perm = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] + a[2] * b[1], a[2] * b[0] + a[0] * b[2], a[0] * b[1] + a[1] * b[0]];
-    let (p, q) = (perm(abs(d), abs(e2)), perm(abs(s), abs(e1)));
-    let (u, v, det) = (dot(abs(s), p), dot(abs(d), q), dot(abs(e1), p));
-    let k = |m: f32| m * (16.0 * f32::EPSILON / 2.0) + f32::from_bits(7 << 23);
-    [k(u), k(v), k(det + u + v)]
-}
-
-/// Where `ray` meets `tri` within `[0, tmax]`: the computed t and whether from the side its
-/// normal points to.
-fn meet(tri: &Triangle, ray: &Ray, tmax: f32) -> Option<(f32, bool)> {
-    let (o, d) = (ray.origin, ray.dir);
-    let [a, b, c] = tri.corners;
-    let (e1, e2) = (sub(b, a), sub(c, a));
-    let p = cross(d, e2);
-    let det = dot(e1, p);
-    let s = sub(o, a);
-    let u = dot(s, p);
-    let q = cross(s, e1);
-    let v = dot(d, q);
-    let (x, bound) = ([u, v, det - u - v], bounds(d, e1, e2, s));
-    let (pos, neg) = (|k: usize| x[k] > bound[k], |k: usize| x[k] < -bound[k]);
-    let sign = match ((0..3).any(pos), (0..3).any(neg)) {
-        (true, true) => return None,
-        _ if (0..3).all(pos) => 1,
-        _ if (0..3).all(neg) => -1,
-        _ => triangles::within(triangles::sides(o, d, tri.corners), true)?,
-    };
-    if det == 0.0 {
-        return None;
-    }
-    let t = dot(e2, q) * (1.0 / det);
-    (t >= 0.0 && t <= tmax).then_some((t, sign > 0))
 }
 
 /// The triangles binned into the tiles of the screen `view` gives the size of, from the
@@ -122,15 +72,14 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     let Some(bin) = node.bins.get(((px[1] / size) * node.across + px[0] / size) as usize) else { return Hit::MISS };
     for &i in bin {
         let tri = &set[i as usize];
-        let Some((t, facing)) = meet(tri, &ray, node.tmax) else { continue };
+        let Some((t, facing)) = meet(tri, ray.origin, ray.dir, node.tmax) else { continue };
         if best.is_none_or(|(bt, ..)| t < bt) {
             best = Some((t, tri, facing));
         }
     }
     best.map_or(Hit::MISS, |(t, tri, facing)| {
         Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tri.material).orientation(|| {
-            let [a, b, c] = tri.corners;
-            triangles::orientation32(cross(sub(b, a), sub(c, a)), facing)
+            triangles::orientation32(meet::normal(tri), facing)
         })
     })
 }
@@ -254,7 +203,7 @@ mod tests {
                     let ray = cam.ray([x, y], screen);
                     let mut want: Option<(f32, u16)> = None;
                     for tri in set.iter() {
-                        if let Some((t, _)) = meet(tri, &ray, 1000.0)
+                        if let Some((t, _)) = meet(tri, ray.origin, ray.dir, 1000.0)
                             && want.is_none_or(|(bt, _)| t < bt)
                         {
                             want = Some((t, tri.material));
