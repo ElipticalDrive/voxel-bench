@@ -4,6 +4,7 @@
 //! a technique states otherwise (the corner case `overlap` of its reference).
 #[cfg(test)]
 mod exact;
+pub mod meet;
 
 use std::sync::Arc;
 
@@ -120,7 +121,9 @@ fn side(o: [f32; 3], d: [f32; 3], x: [f32; 3], y: [f32; 3]) -> i32 {
 }
 
 /// What WGSL code sees of a triangle, and [`sides`] in WGSL (`triangle_sides(o, d, a, b, c) ->
-/// vec3<i32>`, the same digits).
+/// vec3<i32>`, the same digits), and [`meet::meet`] in WGSL (`triangle_meet(a, b, c, o, d, tmax)
+/// -> vec2<f32>`: (t, 1 facing or -1 not), or t < 0: missed; with `triangle_cross`,
+/// `triangle_dot`).
 const WGSL: &str = "struct Triangle {
     ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, cx: f32, cy: f32, cz: f32, material: u32
 }
@@ -206,6 +209,69 @@ fn triangle_sides(o: vec3<f32>, d: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec
     -> vec3<i32> {
     let ac = triangle_side(o, d, a, c);
     return vec3<i32>(ac, triangle_side(o, d, b, a), triangle_side(o, d, c, b));
+}
+
+fn triangle_cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+fn triangle_dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+fn triangle_perm(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(a.y * b.z + a.z * b.y, a.z * b.x + a.x * b.z, a.x * b.y + a.y * b.x);
+}
+
+// The rounding u, v and det - u - v may carry (meet::bounds).
+fn triangle_bounds(d: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
+    let p = triangle_perm(abs(d), abs(e2));
+    let q = triangle_perm(abs(s), abs(e1));
+    let u = triangle_dot(abs(s), p);
+    let v = triangle_dot(abs(d), q);
+    let det = triangle_dot(abs(e1), p);
+    let k = 16.0 * 5.9604645e-8;
+    let tiny = bitcast<f32>(7u << 23u);
+    return vec3<f32>(u * k + tiny, v * k + tiny, (det + u + v) * k + tiny);
+}
+
+// Where the ray meets the triangle (a, b, c) within [0, tmax]: (t, 1 facing or -1 not), or t < 0:
+// missed (meet::meet).
+fn triangle_meet(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, o: vec3<f32>, d: vec3<f32>, tmax: f32)
+    -> vec2<f32> {
+    let none = vec2<f32>(-1.0, 0.0);
+    let e1 = b - a;
+    let e2 = c - a;
+    let p = triangle_cross(d, e2);
+    let det = triangle_dot(e1, p);
+    let s = o - a;
+    let u = triangle_dot(s, p);
+    let q = triangle_cross(s, e1);
+    let v = triangle_dot(d, q);
+    let x = vec3<f32>(u, v, det - u - v);
+    let bound = triangle_bounds(d, e1, e2, s);
+    let pos = x > bound;
+    let neg = x < -bound;
+    if (any(pos) && any(neg)) { return none; }
+    var sign = 0.0;
+    if (all(pos)) {
+        sign = 1.0;
+    } else if (all(neg)) {
+        sign = -1.0;
+    } else {
+        let sides = triangle_sides(o, d, a, b, c);
+        if (all(sides >= vec3<i32>(0)) && any(sides > vec3<i32>(0))) {
+            sign = 1.0;
+        } else if (all(sides <= vec3<i32>(0)) && any(sides < vec3<i32>(0))) {
+            sign = -1.0;
+        } else {
+            return none;
+        }
+    }
+    if (det == 0.0) { return none; }
+    let t = triangle_dot(e2, q) * (1.0 / det);
+    if (!(t >= 0.0 && t <= tmax)) { return none; }
+    return vec2<f32>(t, sign);
 }
 ";
 

@@ -14,65 +14,9 @@ mod tree;
 
 use crate::edges::{
     ray_query::{self, Hit, RayQuery, Set},
-    triangles::{self, Triangle},
+    triangles::{self, Triangle, meet::{self, meet}},
 };
 use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// The rounding Möller and Trumbore's `u`, `v` and `det - u - v` computed in `f32` may carry at
-/// most, from the edges `e1`, `e2` and `s` (`o - a`) as computed: each a sum of products of three
-/// numbers each rounded at most a few times (16 rounding steps of `f32` over the sum of the
-/// products' sizes: twice what the operations can give), and 2^-120 more for the rounding of
-/// numbers too small for `f32`'s normal range.
-fn bounds(d: [f32; 3], e1: [f32; 3], e2: [f32; 3], s: [f32; 3]) -> [f32; 3] {
-    let abs = |v: [f32; 3]| v.map(f32::abs);
-    let perm = |a: [f32; 3], b: [f32; 3]| {
-        [a[1] * b[2] + a[2] * b[1], a[2] * b[0] + a[0] * b[2], a[0] * b[1] + a[1] * b[0]]
-    };
-    let (p, q) = (perm(abs(d), abs(e2)), perm(abs(s), abs(e1)));
-    let (u, v, det) = (dot(abs(s), p), dot(abs(d), q), dot(abs(e1), p));
-    let k = |m: f32| m * (16.0 * f32::EPSILON / 2.0) + f32::from_bits(7 << 23);
-    [k(u), k(v), k(det + u + v)]
-}
-
-/// Where the ray from `o` along `d` meets `tri` within `[0, tmax]`: t, and whether from the
-/// side its normal points to.
-fn meet(tri: &Triangle, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
-    let [a, b, c] = tri.corners;
-    let (e1, e2) = (sub(b, a), sub(c, a));
-    let p = cross(d, e2);
-    let det = dot(e1, p);
-    let s = sub(o, a);
-    let u = dot(s, p);
-    let q = cross(s, e1);
-    let v = dot(d, q);
-    // Inside by the signs of u, v and det - u - v where each is clear of its rounding, else
-    // decided exactly.
-    let (x, bound) = ([u, v, det - u - v], bounds(d, e1, e2, s));
-    let (pos, neg) = (|k: usize| x[k] > bound[k], |k: usize| x[k] < -bound[k]);
-    let sign = match ((0..3).any(pos), (0..3).any(neg)) {
-        (true, true) => return None,
-        _ if (0..3).all(pos) => 1,
-        _ if (0..3).all(neg) => -1,
-        _ => triangles::within(triangles::sides(o, d, tri.corners), true)?,
-    };
-    if det == 0.0 {
-        return None;
-    }
-    let t = dot(e2, q) * (1.0 / det);
-    (t >= 0.0 && t <= tmax).then_some((t, sign > 0))
-}
 
 /// The triangles, the tree over them, and how far past a hit the point naming its cell is taken.
 pub struct Mesh(triangles::Value, std::sync::Arc<tree::Tree>, f32);
@@ -93,8 +37,7 @@ impl<O: Set> RayQuery<O> for Mesh {
         best.map(|(t, i, facing)| {
             let tri = &self.0[i as usize];
             Hit::new(t, ray_query::cell_behind(ray, t, self.2), tri.material).orientation(|| {
-                let [a, b, c] = tri.corners;
-                triangles::orientation32(cross(sub(b, a), sub(c, a)), facing)
+                triangles::orientation32(meet::normal(tri), facing)
             })
         })
     }
@@ -113,66 +56,9 @@ fn $self.corner(k: u32, c: u32) -> vec3<f32> {
     return vec3<f32>(bitcast<f32>($self.tris[w]), bitcast<f32>($self.tris[w + 1u]), bitcast<f32>($self.tris[w + 2u]));
 }
 
-fn $self.cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
-}
-
-fn $self.dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-fn $self.perm(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(a.y * b.z + a.z * b.y, a.z * b.x + a.x * b.z, a.x * b.y + a.y * b.x);
-}
-
-// The rounding u, v and det - u - v may carry (bounds in the scalar code).
-fn $self.bounds(d: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
-    let p = $self.perm(abs(d), abs(e2));
-    let q = $self.perm(abs(s), abs(e1));
-    let u = $self.dot(abs(s), p);
-    let v = $self.dot(abs(d), q);
-    let det = $self.dot(abs(e1), p);
-    let k = 16.0 * 5.9604645e-8;
-    let tiny = bitcast<f32>(7u << 23u);
-    return vec3<f32>(u * k + tiny, v * k + tiny, (det + u + v) * k + tiny);
-}
-
-// Where the ray meets triangle k within [0, tmax]: (t, 1 facing or -1 not), or t < 0: missed.
+// Where the ray meets triangle k within [0, tmax] (triangle_meet).
 fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
-    let none = vec2<f32>(-1.0, 0.0);
-    let a = $self.corner(k, 0u);
-    let e1 = $self.corner(k, 1u) - a;
-    let e2 = $self.corner(k, 2u) - a;
-    let p = $self.cross(d, e2);
-    let det = $self.dot(e1, p);
-    let s = o - a;
-    let u = $self.dot(s, p);
-    let q = $self.cross(s, e1);
-    let v = $self.dot(d, q);
-    let x = vec3<f32>(u, v, det - u - v);
-    let bound = $self.bounds(d, e1, e2, s);
-    let pos = x > bound;
-    let neg = x < -bound;
-    if (any(pos) && any(neg)) { return none; }
-    var sign = 0.0;
-    if (all(pos)) {
-        sign = 1.0;
-    } else if (all(neg)) {
-        sign = -1.0;
-    } else {
-        let sides = triangle_sides(o, d, a, $self.corner(k, 1u), $self.corner(k, 2u));
-        if (all(sides >= vec3<i32>(0)) && any(sides > vec3<i32>(0))) {
-            sign = 1.0;
-        } else if (all(sides <= vec3<i32>(0)) && any(sides < vec3<i32>(0))) {
-            sign = -1.0;
-        } else {
-            return none;
-        }
-    }
-    if (det == 0.0) { return none; }
-    let t = $self.dot(e2, q) * (1.0 / det);
-    if (!(t >= 0.0 && t <= tmax)) { return none; }
-    return vec2<f32>(t, sign);
+    return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
 }
 
 // Whether the ray passes through node n's box within [0, limit] (tree::enters).
@@ -243,7 +129,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     h.t = bt; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * k + 9u];
 $holds query.orientation
     let a = $self.corner(k, 0u);
-    let n = $self.cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);
+    let n = triangle_cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);
     let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);
     h.nx = m.x; h.ny = m.y; h.nz = m.z;
 $end
@@ -402,9 +288,8 @@ mod tests {
                     }
                 }
                 let want: Option<Hit<Full>> = want.map(|(t, i, facing)| {
-                    let [a, b, c] = tris[i].corners;
                     Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tris[i].material)
-                        .orientation(|| triangles::orientation32(cross(sub(b, a), sub(c, a)), facing))
+                        .orientation(|| triangles::orientation32(meet::normal(&tris[i]), facing))
                 });
                 met += want.is_some() as u32;
                 assert_eq!(got, want, "round {round}, ray {ray:?}");
