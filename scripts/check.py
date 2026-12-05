@@ -17,7 +17,9 @@ error before anything is built, and a run of names in which no test ran fails. `
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
 `rust-toolchain.toml`). `all`: everything. `one NAME`: component NAME alone, as the whole run
 checks every component (its known answers, its check against its reference, its scores
-printed and guarded against its record: references.rs `the_component_mr_check_one_names`).
+printed and guarded against its record: references.rs `the_component_mr_check_one_names`; a
+probe, having no reference of its type, through the first technique whose output it probes,
+said so).
 `component NAME`: everything a new component meets, cheapest first, stopping at the first
 failure (the message leads with the component and the stage), the seconds of each stage
 said: (0) clippy over the workspace, failing on a lint in the component's directory (its unit

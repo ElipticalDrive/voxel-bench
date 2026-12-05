@@ -215,6 +215,15 @@ fn the_component_mr_check_one_names() {
         let n = trust(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
         println!("{name}: {n} known answers passed");
     }
+    // A probe has no reference of its type: checked through the first technique whose output
+    // its check turns into stored values by this probe.
+    let name = match through_a_technique(&lib, &name) {
+        Some(t) => {
+            println!("{name}: a probe, checked through `{t}`, whose output it probes");
+            t.to_string()
+        }
+        None => name,
+    };
     let scores = check(&lib, &name, &Sampling::default());
     for s in &scores {
         println!("{s}");
@@ -228,6 +237,19 @@ fn the_component_mr_check_one_names() {
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded or gone:\n{}", worse.join("\n"));
+}
+
+/// Where `name` is a probe: the library's first technique with an output its check probes by
+/// `name` (the first probe taking exactly one value of the output's type, as the check picks it).
+/// None for any other part; a probe no technique's check draws on panics.
+fn through_a_technique(lib: &Library, name: &str) -> Option<&'static str> {
+    let made = lib.made();
+    let probe = made.parts.iter().find(|p| p.name == name && p.meaning == Some(Meaning::Probe))?;
+    let picked = |ty| made.parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.ty == ty).count() == 1).map(|p| p.name);
+    let t = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Compared)).find(|p| {
+        p.component.outputs.iter().any(|o| probe.component.inputs.iter().any(|i| i.ty == o.ty) && picked(o.ty) == Some(name))
+    });
+    Some(t.unwrap_or_else(|| panic!("{name}: a probe no technique's check draws on: nothing checks it")).name)
 }
 
 /// The type of the library's first technique with inputs, its form allowing one more value in
