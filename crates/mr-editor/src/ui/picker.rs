@@ -38,8 +38,11 @@ pub struct Picker {
     open: Vec<String>,
     /// The width its entries ask for.
     width: f32,
-    /// The card of the graph file hovered, shown beside the list.
+    /// The card of the graph file hovered, else of the one the keys are at once they moved,
+    /// shown beside the list.
     card: Option<Card>,
+    /// Whether the keys moved since the pointer last moved.
+    keyed: bool,
 }
 
 /// A facet and a value of it.
@@ -155,6 +158,12 @@ impl Picker {
         }
         let mut picked = None;
         self.card = None;
+        if step != 0 {
+            self.keyed = true;
+        } else if ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
+            self.keyed = false;
+        }
+        let mut hovered = None;
         if count == 0 {
             ui.weak("nothing has these words");
         } else {
@@ -184,9 +193,11 @@ impl Picker {
                             if response.clicked() {
                                 picked = Some(e.key.clone());
                             }
-                            if let Some(card) = Card::of(e).filter(|_| response.hovered()) {
+                            if response.hovered() {
+                                hovered = Some(*k);
+                            }
+                            if Card::of(e).is_some() && response.hovered() {
                                 // Beside the list, which stays as it is.
-                                self.card = Some(card);
                                 continue;
                             }
                             response.on_hover_ui(|ui| {
@@ -203,6 +214,12 @@ impl Picker {
                 }
             });
             self.offset = out.state.offset.y;
+            if let Some(k) = choose::carded(hovered, self.at, self.keyed) {
+                self.card = rows.iter().find_map(|r| match r {
+                    Row::Entry(j, e) if *j == k => Card::of(e),
+                    _ => None,
+                });
+            }
             if enter {
                 picked = rows.iter().find_map(|r| match r {
                     Row::Entry(k, e) if *k == self.at => Some(e.key.clone()),

@@ -2207,3 +2207,13 @@ fn the_open_pickers_chips_put_the_telling_facets_first_and_fold_a_long_one() {
         assert_eq!(of(&choose::shown(&chips, &[], &[]), f).len(), cs.len());
     }
 }
+
+#[test]
+fn the_open_pickers_card_follows_the_keys_once_they_move_else_the_pointer() {
+    // The pointer still: the card is of the entry hovered, or none.
+    assert_eq!(choose::carded(Some(3), 0, false), Some(3));
+    assert_eq!(choose::carded(None, 0, false), None);
+    // The keys moved: the card is of the entry they are at, whatever the pointer rests on.
+    assert_eq!(choose::carded(Some(3), 5, true), Some(5));
+    assert_eq!(choose::carded(None, 2, true), Some(2));
+}

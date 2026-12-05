@@ -537,6 +537,15 @@ pub fn chips(all: &[Group], left: &[Group]) -> Vec<Chip> {
     out
 }
 
+/// Which entry's card the picker shows: once the keys moved since the pointer last did
+/// (`keyed`), the one they are `at`; else the one `hovered`.
+pub fn carded(hovered: Option<usize>, at: usize, keyed: bool) -> Option<usize> {
+    match keyed {
+        true => Some(at),
+        false => hovered,
+    }
+}
+
 /// The most values a facet shows folded.
 pub const FOLDED: usize = 6;
 

@@ -79,7 +79,8 @@ Esc in a tile leaves it.
   (laid out once, when the file is read; what was read is kept across openings of the picker,
   and a file is read again only when its modification time or size changed). Hovering a file shows its card beside the picker (to
   its right, else its left; the list stays as it is): the file's whole leading comment, what it
-  is made of by facet, and its graph drawn larger, each box with its name where it fits. Above the list, chips: every value of what the files
+  is made of by facet, and its graph drawn larger, each box with its name where it fits. Once
+  the arrows move, the card is of the file they are at, until the pointer moves again. Above the list, chips: every value of what the files
   listed are made of, by facet (node types, components, inputs, devices, APIs: nothing named by
   hand), each with how many files left have it, dimmed at none. The telling facets come first,
   and in each its telling values: those splitting the files most evenly (half having a value,
