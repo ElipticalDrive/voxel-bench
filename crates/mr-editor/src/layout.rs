@@ -622,12 +622,22 @@ fn turns(points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
 struct Sections([Vec<(f32, f32, f32, usize)>; 2], Vec<([[f32; 2]; 2], usize)>);
 
 impl Sections {
-    /// The sections of the ways `of` meeting `about`.
-    fn cut(ways: &[Vec<[f32; 2]>], of: &[usize], about: &Rect) -> Sections {
-        let mut out = Sections([vec![], vec![]], vec![]);
-        for &w in of {
+    /// Per way of `of`, its sections meeting `about` (each by the index of its first point).
+    fn meeting(ways: &[Vec<[f32; 2]>], of: &[usize], about: &Rect) -> Vec<(usize, Vec<usize>)> {
+        let near = |w: usize| {
             count(ways[w].len());
-            for s in ways[w].windows(2).filter(|s| !apart(&bounds(s), about)) {
+            (0..ways[w].len().saturating_sub(1)).filter(|k| !apart(&bounds(&ways[w][*k..*k + 2]), about)).collect()
+        };
+        of.iter().map(|&w| (w, near(w))).collect()
+    }
+
+    /// The sections listed (as `meeting` gives them), as they stand in `ways`.
+    fn cut(ways: &[Vec<[f32; 2]>], listed: &[(usize, Vec<usize>)]) -> Sections {
+        let mut out = Sections([vec![], vec![]], vec![]);
+        for (w, ks) in listed {
+            let w = *w;
+            count(ks.len());
+            for s in ks.iter().map(|k| &ways[w][*k..*k + 2]) {
                 match (0..2).find(|c| s[0][*c] == s[1][*c] && s[0][1 - c] != s[1][1 - c]) {
                     Some(c) => out.0[c].push((s[0][c], s[0][1 - c].min(s[1][1 - c]), s[0][1 - c].max(s[1][1 - c]), w)),
                     None => out.1.push(([s[0], s[1]], w)),
@@ -780,28 +790,29 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
         let moving = inflated(&moving, 1e-3);
         // Two wires' ways can cross: not the same, not from one port or to one port.
         let distinct = |a: usize, b: usize, ways: &[Vec<[f32; 2]>]| a != b && ways[a].first() != ways[b].first() && ways[a].last() != ways[b].last();
-        let count = |ways: &[Vec<[f32; 2]>]| -> usize {
-            Sections::cut(ways, &wires, &moving).within(&|a, b| distinct(a, b, ways))
-        };
+        // The sections meeting where things move stay the same in a run, whichever moves: a
+        // section moved or touching one moved stays within it; so they are cut once.
+        let listed = Sections::meeting(ways, &wires, &moving);
+        let count = |ways: &[Vec<[f32; 2]>]| -> usize { Sections::cut(ways, &listed).within(&|a, b| distinct(a, b, ways)) };
         // The crossings among the run's wires of pairs with a wire of the tracks `two`.
         let involving = |ways: &[Vec<[f32; 2]>], two: [usize; 2]| -> usize {
-            let (mine, rest): (Vec<usize>, Vec<usize>) = wires.iter().partition(|w| two.contains(&nets[**w]));
+            let (mine, rest): (Vec<_>, Vec<_>) = listed.iter().cloned().partition(|(w, _)| two.contains(&nets[*w]));
             let keep = |a: usize, b: usize| distinct(a, b, ways);
-            let mine = Sections::cut(ways, &mine, &moving);
-            mine.within(&keep) + mine.between(&Sections::cut(ways, &rest, &moving), &keep)
+            let mine = Sections::cut(ways, &mine);
+            mine.within(&keep) + mine.between(&Sections::cut(ways, &rest), &keep)
         };
         // Of the other wires only those near can cross: about them nothing changes in a run.
-        let others = |ways: &[Vec<[f32; 2]>], about: &[Rect]| -> usize {
-            let close: Vec<usize> = (0..ways.len()).filter(|b| !apart(&moving, &about[*b]) && !wires.contains(b)).collect();
-            self::count(ways.len());
-            let mine = Sections::cut(ways, &wires, &moving);
-            mine.between(&Sections::cut(ways, &close, &moving), &|a, b| distinct(a, b, ways))
+        let close: Vec<usize> = (0..ways.len()).filter(|b| !apart(&moving, &about[*b]) && !wires.contains(b)).collect();
+        self::count(ways.len());
+        let close = Sections::meeting(ways, &close, &moving);
+        let others = |ways: &[Vec<[f32; 2]>]| -> usize {
+            Sections::cut(ways, &listed).between(&Sections::cut(ways, &close), &|a, b| distinct(a, b, ways))
         };
         // Moved to the middle only where that crosses no more of the other wires.
-        let before = others(ways, &about);
+        let before = others(ways);
         let mut start = first(middle);
         place(ways, &order, start);
-        if middle != line && others(ways, &about) > before {
+        if middle != line && others(ways) > before {
             start = first(line);
             place(ways, &order, start);
         }
