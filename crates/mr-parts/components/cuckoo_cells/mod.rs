@@ -4,10 +4,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 const MULTIPLIERS: [u32; 3] = [73_856_093, 19_349_663, 83_492_791];
 const SEEDS: [u32; 2] = [0x5bd1_e995, 0x27d4_eb2f];
@@ -154,41 +157,20 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 }
 ";
 
-/// The array and a count of the updates that changed it.
-pub struct Node(Arc<Cells>, u64);
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Cells> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let c = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        if ch.material == 0 {
-                            c.cells.remove(&ch.cell);
-                        } else {
-                            c.cells.insert(ch.cell, ch.material);
-                        }
-                    }
-                    c.rebuild();
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
+impl Layout for Cells {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
         }
     }
-    fn words_version(&self) -> u64 {
-        self.1
+    fn settle(&mut self) {
+        self.rebuild();
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let c = &self.0;
+        let c = self;
         let mut head: Vec<u32> = [c.min, c.size].concat().into_iter().map(|v| v as u32).collect();
         head.extend([c.m as u32, c.seed]);
         let slots = c.slots.iter().flat_map(|&(c, m)| [c[0] as u32, c[1] as u32, c[2] as u32, m as u32]);
@@ -196,33 +178,23 @@ impl DynNode for Node {
     }
 }
 
+/// The array and a count of the updates that changed it.
+pub type Node = Kept<Cells>;
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn volume(node: &Node) -> Arc<Cells> {
+    node.volume()
+}
+
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "The non-empty cells in two cuckoo hash tables: a lookup reads at most two slots.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Cells>(
+        "The non-empty cells in two cuckoo hash tables: a lookup reads at most two slots.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]

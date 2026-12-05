@@ -9,10 +9,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 /// A cell's offset and material.
 type Held = ([i32; 3], u16);
@@ -186,77 +189,44 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
     return true;
 }
 ";
-/// The nodes and a count of the updates that changed them.
-pub struct Node(Arc<Dag>, u64);
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Dag> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let s = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        if ch.material == 0 {
-                            s.cells.remove(&ch.cell);
-                        } else {
-                            s.cells.insert(ch.cell, ch.material);
-                        }
-                    }
-                    s.rebuild();
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
+impl Layout for Dag {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
         }
     }
-    fn words_version(&self) -> u64 {
-        self.1
+    fn settle(&mut self) {
+        self.rebuild();
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let s = &self.0;
-let mut head: Vec<u32> = [s.min, s.size].concat().into_iter().map(|v| v as u32).collect();
+        let s = self;
+    let mut head: Vec<u32> = [s.min, s.size].concat().into_iter().map(|v| v as u32).collect();
         head.extend([s.levels, s.root]);
         vec![head, s.nodes.clone()]
     }
 }
 
+/// The nodes and a count of the updates that changed them.
+pub type Node = Kept<Dag>;
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn volume(node: &Node) -> Arc<Dag> {
+    node.volume()
+}
+
 pub fn component() -> Component {
-    Component {
-        // It accepts only worlds spanning less than it holds.
-        inputs: vec![
-            world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
-        ],
-        outputs: vec![voxel_volume::port("volume").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "An octree whose equal subtrees are stored once (a directed acyclic graph).",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    // It accepts only worlds spanning less than it holds.
+    kept::component::<Dag>(
+        "An octree whose equal subtrees are stored once (a directed acyclic graph).",
+        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        voxel_volume::port("volume").offers("empty"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]

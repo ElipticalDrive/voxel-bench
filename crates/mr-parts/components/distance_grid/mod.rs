@@ -6,10 +6,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 #[derive(Clone, Default)]
 pub struct Grid {
@@ -124,71 +127,40 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
     return (w & 0xffffu) == 0u && i32(w >> 16u) > reach;
 }
 ";
-/// The grid and a count of the updates that changed it.
-pub struct Node(Arc<Grid>, u64);
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Grid> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let s = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        if ch.material == 0 {
-                            s.cells.remove(&ch.cell);
-                        } else {
-                            s.cells.insert(ch.cell, ch.material);
-                        }
-                    }
-                    s.rebuild();
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
+impl Layout for Grid {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
         }
     }
-    fn words_version(&self) -> u64 {
-        self.1
+    fn settle(&mut self) {
+        self.rebuild();
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let s = &self.0;
-let head = [s.min, s.size].concat().into_iter().map(|v| v as u32).collect();
+        let s = self;
+    let head = [s.min, s.size].concat().into_iter().map(|v| v as u32).collect();
         vec![head, s.words.clone()]
     }
 }
 
+/// The grid and a count of the updates that changed it.
+pub type Node = Kept<Grid>;
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn volume(node: &Node) -> Arc<Grid> {
+    node.volume()
+}
+
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "A dense grid keeping per empty cell its Chebyshev distance to the nearest non-empty cell.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Grid>(
+        "A dense grid keeping per empty cell its Chebyshev distance to the nearest non-empty cell.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume").offers("empty"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }

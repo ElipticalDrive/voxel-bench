@@ -12,10 +12,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 /// The corner's distance from the origin along each axis; the cube is twice as wide.
 const HALF: i32 = 1 << 20;
@@ -200,41 +203,20 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-/// The leaves and a count of the updates that changed them.
-pub struct Node(Arc<Octree>, u64);
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Octree> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let t = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        if ch.material == 0 {
-                            t.cells.remove(&ch.cell);
-                        } else {
-                            t.cells.insert(ch.cell, ch.material);
-                        }
-                    }
-                    t.rebuild();
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
+impl Layout for Octree {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
         }
     }
-    fn words_version(&self) -> u64 {
-        self.1
+    fn settle(&mut self) {
+        self.rebuild();
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let t = &self.0;
+        let t = self;
         let mut head: Vec<u32> = [t.min, t.max].concat().into_iter().map(|v| v as u32).collect();
         head.extend([t.leaves.len() as u32, 0]);
         let mut leaves: Vec<u32> =
@@ -246,36 +228,24 @@ impl DynNode for Node {
     }
 }
 
+/// The leaves and a count of the updates that changed them.
+pub type Node = Kept<Octree>;
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn volume(node: &Node) -> Arc<Octree> {
+    node.volume()
+}
+
 pub fn component() -> Component {
-    Component {
-        // It accepts only worlds inside the cube it holds.
-        inputs: vec![
-            world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_20, &[]),
-        ],
-        outputs: vec![voxel_volume::port("volume").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "A linear octree: leaves of one material sorted by Morton code with their level, found by bisection.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    // It accepts only worlds inside the cube it holds.
+    kept::component::<Octree>(
+        "A linear octree: leaves of one material sorted by Morton code with their level, found by bisection.",
+        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_20, &[]),
+        voxel_volume::port("volume").offers("empty"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
