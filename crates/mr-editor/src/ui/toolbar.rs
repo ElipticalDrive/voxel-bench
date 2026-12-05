@@ -158,6 +158,9 @@ impl Toolbar {
             ui.separator();
             worlds(editor, ui);
             sources(editor, ui);
+            if ui.button("⌨ commands").on_hover_text(format!("the palette: every command, found by words typed ({})", keys::PALETTE.names())).clicked() {
+                editor.push(crate::palette::open());
+            }
             let (mark, said) = if editor.paused { ("▶", "run") } else { ("⏸", "pause") };
             if ui.button(mark).on_hover_text(format!("{said} every renderer (Ctrl+P)")).clicked() {
                 editor.push(Command::Pause(!editor.paused));

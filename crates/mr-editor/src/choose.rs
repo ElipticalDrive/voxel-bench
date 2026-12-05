@@ -52,6 +52,9 @@ pub enum Choice {
     Goes { output: String },
     /// The graph file frames are checked against.
     Reference,
+    /// The palette: a command of the script's table, `line` its words chosen so far, `args` the
+    /// argument asked for next.
+    Palette { line: String, args: usize },
 }
 
 impl Choice {
@@ -529,6 +532,7 @@ fn one(name: &str, doc: &str, entries: Vec<Entry>) -> Vec<Group> {
 pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
     let plain = |key: &str, text: String, doc: String| Entry { key: key.into(), text, doc, ..Entry::default() };
     let all = match choice {
+        Choice::Palette { line, args } => crate::palette::groups(o, line, *args),
         Choice::Node { wire, .. } => {
             let no = |about: &About| {
                 let (list, end, output, what) = match wire.as_ref()? {
@@ -784,7 +788,8 @@ pub fn toggled<T: Clone + PartialEq>(list: &[T], x: &T) -> Vec<T> {
 
 /// What picking `key` makes.
 pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
-    if !groups(o, choice).iter().any(|g| g.entries.iter().any(|e| e.key == key)) {
+    // The palette's arguments are any words: the command made of them says what is wrong.
+    if !matches!(choice, Choice::Palette { .. }) && !groups(o, choice).iter().any(|g| g.entries.iter().any(|e| e.key == key)) {
         return Err(format!("the picker has no `{key}`"));
     }
     let name = (key != NONE).then(|| key.to_string());
@@ -854,6 +859,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         Choice::Worlds => vec![Command::Worlds(Which::Shown, key.into())],
         Choice::Goes { output } => vec![around(Change::Goes { output: output.clone(), to: boundary::parse_sink(key)? })],
         Choice::Reference => vec![around(Change::Reference(name))],
+        Choice::Palette { line, args } => crate::palette::pick(line, *args, key)?,
     };
     Ok(Picked { commands, said })
 }

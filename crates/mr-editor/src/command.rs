@@ -560,6 +560,7 @@ impl Command {
             ["menu", "background", x, y] => Command::Ask(Ask::menu(Of::Background(place(x, y)?), Some(place(x, y)?))),
             ["menu", w @ ..] => Command::Ask(Ask::menu(Of::Item(item(w)?), None)),
             ["dismiss"] => Command::Dismiss,
+            ["palette", w @ ..] => Command::Ask(Ask::pick(Choice::Palette { line: w.join(" "), args: w.len().saturating_sub(1) }, None)),
             ["choose", _, ..] => Command::Choose(rest.into()),
             ["connect", a, b] => Command::Connect(edge(a, b)?),
             ["rewire", a, b, c, d] => Command::Rewire { edge: edge(a, b)?, to: edge(c, d)? },

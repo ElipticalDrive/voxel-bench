@@ -1,0 +1,168 @@
+//! The palette: every command of the script's table ([`COMMANDS`]) with what it does and its
+//! key, listed by the picker and narrowed by the words typed there as any picker's entries are.
+//! A command with arguments asks for each in turn, offering the choices the editor knows (the
+//! panes, places, sides, groups of tabs, the words a command takes, the shown graph's nodes,
+//! inputs, outputs and a node's knobs, the library's components and worlds) and what is typed;
+//! whole, the line is made as the script makes it.
+use crate::{
+    choose::{Choice, Entry, Group, Offer},
+    command::{Ask, Command},
+    docks::{self, Place, Side},
+    script::{COMMANDS, Step},
+    ui::{keys, panes::Pane},
+};
+
+/// The key of the entry that makes the command without its optional arguments left.
+pub const AS_IT_IS: &str = "⏎";
+
+/// The keys running a command of the table: the palette names them beside it.
+pub const KEYS: &[(&str, keys::Gesture)] = &[
+    ("save", keys::SAVE),
+    ("undo", keys::UNDO),
+    ("redo", keys::REDO),
+    ("restart", keys::RESTART),
+    ("pause", keys::PAUSE),
+    ("run", keys::PAUSE),
+    ("worlds", keys::WORLDS),
+    ("fullscreen", keys::FULLSCREEN),
+    ("scale", keys::LARGER),
+    ("pick", keys::PICK),
+    ("pick-also", keys::PICK_ALSO),
+    ("fit", keys::FIT),
+    ("zoom", keys::ZOOM),
+    ("menu", keys::MENU),
+    ("delete", keys::DELETE),
+    ("copy", keys::COPY),
+    ("paste", keys::PASTE),
+    ("duplicate", keys::DUPLICATE),
+    ("speed", keys::SPEED),
+    ("large", keys::LARGE),
+    ("exact", keys::EXACT),
+    ("overlays", keys::OVERLAYS),
+    ("hold", keys::HOLD),
+    ("check", keys::CHECK),
+    ("dismiss", keys::LEAVE),
+    ("choose", keys::CHOOSE),
+    ("palette", keys::PALETTE),
+];
+
+/// The palette opened, nothing chosen yet.
+pub fn open() -> Command {
+    Command::Ask(Ask::pick(Choice::Palette { line: String::new(), args: 0 }, None))
+}
+
+/// An argument of a command as its table states it: its word, the words it may be instead
+/// (`on/off`, `or -`), whether it may be left out (`[X]`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub word: String,
+    pub words: Vec<String>,
+    pub optional: bool,
+}
+
+/// The arguments of a command's table entry.
+pub fn args(spec: &str) -> Vec<Arg> {
+    let mut out: Vec<Arg> = vec![];
+    let (mut optional, mut or) = (false, false);
+    for t in spec.split_whitespace() {
+        if t == "or" {
+            or = true;
+            continue;
+        }
+        let opens = t.starts_with('[');
+        let word = t.trim_matches(['[', ']']).to_string();
+        if or && let Some(last) = out.last_mut() {
+            last.words.push(word);
+            or = false;
+            continue;
+        }
+        optional |= opens;
+        let words = match word.chars().all(|c| c.is_ascii_lowercase() || c == '/' || c == '-') && word.contains('/') {
+            true => word.split('/').map(str::to_string).collect(),
+            false => vec![],
+        };
+        out.push(Arg { word, words, optional });
+        optional &= !t.ends_with(']');
+    }
+    out
+}
+
+/// The table's entry of the command `line` begins with.
+fn command(line: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    let name = line.split_whitespace().next()?;
+    COMMANDS.iter().find(|c| c.0 == name)
+}
+
+/// The entry listing a command of the table.
+fn listed((name, spec, does): &(&str, &str, &str)) -> Entry {
+    let marks = KEYS.iter().filter(|k| k.0 == *name).map(|k| k.1.names()).collect();
+    Entry { key: name.to_string(), text: format!("{name} {spec}").trim_end().into(), doc: does.to_string(), marks, ..Entry::default() }
+}
+
+/// What the palette lists: with nothing chosen every command; else the choices of its argument
+/// at `at`.
+pub fn groups(o: &Offer, line: &str, at: usize) -> Vec<Group> {
+    let Some(c @ (_, spec, does)) = command(line) else {
+        return vec![Group { name: "commands".into(), doc: "every command of the editor".into(), entries: COMMANDS.iter().map(listed).collect() }];
+    };
+    let Some(arg) = args(spec).into_iter().nth(at) else { return vec![] };
+    let plain = |key: &str, doc: &str| Entry { key: key.into(), text: key.into(), doc: doc.into(), ..Entry::default() };
+    let mut entries: Vec<Entry> = choices(o, line, &arg).into_iter().map(|(k, d)| plain(&k, &d)).collect();
+    let typed = o.typed.trim();
+    if !typed.is_empty() && !entries.iter().any(|e| e.key == typed) {
+        entries.insert(0, plain(typed, "as typed"));
+    }
+    if arg.optional {
+        entries.push(Entry { text: "without it".into(), ..plain(AS_IT_IS, &format!("{} as it is", c.0)) });
+    }
+    vec![Group { name: format!("{line} {}", arg.word), doc: does.to_string(), entries }]
+}
+
+/// The choices the editor knows for an argument, each with what it is.
+fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
+    let named = |names: &mut dyn Iterator<Item = String>, doc: &str| names.map(|n| (n, doc.to_string())).collect::<Vec<_>>();
+    let taken_out = || ("-".to_string(), "the value taken out: its declared default, or none".to_string());
+    let mut out: Vec<(String, String)> = match arg.word.as_str() {
+        w if w.contains('/') => arg.words.iter().map(|w| (w.clone(), String::new())).collect(),
+        "PANE" => Pane::all().map(|p| (p.name().to_string(), p.about().title.to_string())).collect(),
+        "PLACE" => named(&mut Place::ALL.iter().map(|p| p.name().to_string()), ""),
+        "SIDE" => named(&mut Side::ALL.iter().map(|s| s.1.to_string()), "a dock"),
+        "GROUP" => named(&mut docks::Group::ALL.iter().map(|g| g.1.to_string()), "a group of tabs"),
+        "ID" => o.graph.nodes.iter().map(|n| (n.id.clone(), n.component.clone())).collect(),
+        "INPUT" => o.graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect(),
+        "OUTPUT" => named(&mut o.graph.outputs.iter().map(|p| p.0.clone()), "an output node"),
+        "COMPONENT" => o.library.components().into_iter().map(|(n, a)| (n.to_string(), a.doc.to_string())).collect(),
+        "WORLD" => o.library.worlds.iter().map(|w| (w.name.to_string(), w.doc.to_string())).collect(),
+        "ITEM" => {
+            let nodes = o.graph.nodes.iter().map(|n| (format!("node {}", n.id), n.component.clone()));
+            let inputs = o.graph.inputs.iter().map(|i| (format!("input {}", i.name), i.ty.clone()));
+            let outputs = o.graph.outputs.iter().map(|p| (format!("output {}", p.0), String::new()));
+            nodes.chain(inputs).chain(outputs).collect()
+        }
+        // A name after a node's id is one of its knobs.
+        "NAME" if args(command(line).map_or("", |c| c.1)).iter().any(|a| a.word == "ID") => {
+            let id = line.split_whitespace().last().unwrap_or("");
+            let node = o.graph.nodes.iter().find(|n| n.id == id);
+            let about = node.and_then(|n| o.library.component(&n.component));
+            about.map_or(vec![], |a| a.knobs.iter().map(|k| (k.name.to_string(), k.doc.to_string())).collect())
+        }
+        _ => vec![],
+    };
+    out.extend((!arg.word.contains('/') && arg.words.iter().any(|w| w == "-")).then(taken_out));
+    out
+}
+
+/// What picking `key` makes: the next argument asked for, or, the command whole, the command.
+pub fn pick(line: &str, at: usize, key: &str) -> Result<Vec<Command>, String> {
+    let whole = key == AS_IT_IS;
+    let line = if whole { line.to_string() } else { format!("{line} {key}").trim().to_string() };
+    let (name, spec, _) = command(&line).ok_or_else(|| format!("no such command: `{key}`"))?;
+    let next = if line == *name { 0 } else { at + 1 };
+    if !whole && next < args(spec).len() {
+        return Ok(vec![Command::Ask(Ask::pick(Choice::Palette { line, args: next }, None))]);
+    }
+    match Step::parse(&line)? {
+        Step::Command(c) => Ok(vec![c]),
+        _ => Err(format!("`{name}` is a step of a script, not a command of the window")),
+    }
+}

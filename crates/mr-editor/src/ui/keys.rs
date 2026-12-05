@@ -85,6 +85,7 @@ gestures! {
     LARGER: Window [By::Key(COMMAND, Key::Plus), By::Key(COMMAND, Key::Equals)] "a larger interface";
     SMALLER: Window [By::Key(COMMAND, Key::Minus)] "a smaller interface";
     UNSCALED: Window [By::Key(COMMAND, Key::Num0)] "the interface at its own size";
+    PALETTE: Window [By::Key(COMMAND, Key::K)] "the palette: every command, found by words typed";
 
     MOVE_PANE: Panes [By::Drag(NONE, LEFT)] "a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own";
     PANE_MENU: Panes [By::Click(NONE, RIGHT)] "a tab: where its pane can go";
@@ -307,6 +308,7 @@ pub fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
     if !flying && WORLDS.taken(ctx) && editor.shown().is_some() {
         editor.push(Command::Ask(crate::command::Ask::pick(crate::choose::Choice::Worlds, None)));
     }
+    if !flying && PALETTE.taken(ctx) { editor.push(crate::palette::open()); }
     if PAUSE.taken(ctx) {
         editor.push(Command::Pause(!editor.paused));
     }

@@ -68,6 +68,18 @@ are hidden; a pane in a window of its own leaves it meanwhile): the pane last pr
 brought forward by its tab or shown by its button, else the centre's, wherever it is; F11 or
 Esc in a tile leaves it.
 
+**The palette.** Ctrl+K, `⌨ commands` in the toolbar or the script's `palette` lists every
+command of the script's table (below), each with its arguments, what it does and the keys that
+make it; the words typed narrow it as in the Open picker, and Enter or a click picks one. A
+command with arguments then lists the choices for each in turn: the panes, the places and sides
+of the docks, groups of tabs, the words it takes (`on`/`off` and the like), the shown graph's
+nodes, inputs and outputs, a node's knobs, the library's components and worlds, `-` where it
+takes a value out, `without it` where the rest may be left out, and what is typed (any other
+argument, a number or a path, is typed). Whole, the command is made as its script line is;
+Escape leaves. A command that cannot be made now is dim and says why: nothing to undo or redo,
+nothing selected, nothing copied, no graph shown, or a step only a script takes (`wait`,
+`window`, `shot`).
+
 **The toolbar,** left to right:
 
 - 📂 Open: a picker of an empty graph (`New`), the file typed if there is one, the recent files
@@ -462,6 +474,7 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key.
 | Ctrl+Plus, Ctrl+Equals | a larger interface |
 | Ctrl+Minus | a smaller interface |
 | Ctrl+0 | the interface at its own size |
+| Ctrl+K | the palette: every command, found by words typed |
 
 **Panes**
 
@@ -641,6 +654,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `choose` | `KEY` | pick an entry of the open picker by its key (`-`: none stated) |
 | `menu` | `WHERE` | open a menu: background X Y, node, input, output, edge, out A.out, in B.in |
 | `dismiss` |  | close the open picker or menu |
+| `palette` | `[COMMAND ...]` | the palette: every command with what it does and its key; the words of one asked for in turn |
 | `connect` | `A.out B.in` | bind as a wire dropped on an input does (what is there gives way) |
 | `rewire` | `A.out B.in C.out D.in` | take an edge to other ends likewise |
 | `drag` | `WHAT X Y or -` | hold a wire at a place of the canvas (`-`: let it go, nothing done) |

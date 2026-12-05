@@ -98,6 +98,7 @@ fn title(choice: &Choice) -> String {
         Choice::File { beside: false } => "open".into(),
         Choice::File { beside: true } => "open beside".into(),
         Choice::Copy => "open a copy".into(),
+        Choice::Palette { line, .. } => if line.is_empty() { "a command".into() } else { line.clone() },
     }
 }
 
@@ -120,7 +121,7 @@ impl Picker {
             if self.listed.as_ref().is_none_or(|l| l.0 != self.filter) {
                 (self.at, self.offset, self.first) = (0, 0.0, true);
             }
-            let all = choose::groups(&editor.offer(&self.filter), &choice);
+            let all = editor.groups(&self.filter, &choice);
             self.groups = choose::having(&choose::filtered(&all, &self.filter), &self.chosen);
             self.chips = choose::chips(&all, &self.groups);
             self.listed = Some(now);

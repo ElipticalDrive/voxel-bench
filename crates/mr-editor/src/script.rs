@@ -81,6 +81,7 @@
 //! menu out a.out
 //! menu in b.in
 //! dismiss
+//! palette dock text
 //! connect a.out b.in
 //! rewire a.out b.in a.out c.in
 //! drag from a.out 120 -40
@@ -292,6 +293,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("choose", "KEY", "pick an entry of the open picker by its key (`-`: none stated)"),
     ("menu", "WHERE", "open a menu: background X Y, node, input, output, edge, out A.out, in B.in"),
     ("dismiss", "", "close the open picker or menu"),
+    ("palette", "[COMMAND ...]", "the palette: every command with what it does and its key; the words of one asked for in turn"),
     ("connect", "A.out B.in", "bind as a wire dropped on an input does (what is there gives way)"),
     ("rewire", "A.out B.in C.out D.in", "take an edge to other ends likewise"),
     ("drag", "WHAT X Y or -", "hold a wire at a place of the canvas (`-`: let it go, nothing done)"),

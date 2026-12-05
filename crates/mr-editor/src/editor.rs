@@ -562,6 +562,38 @@ impl Editor {
         Offer { library: &self.library, graph, recent: &self.recent, around, typed, heads: &self.heads }
     }
 
+    /// What a picker lists, `typed` in its filter: [`choose::groups`], the palette's commands
+    /// that cannot be made now saying why.
+    pub fn groups(&self, typed: &str, choice: &Choice) -> Vec<choose::Group> {
+        let mut all = choose::groups(&self.offer(typed), choice);
+        if matches!(choice, Choice::Palette { line, .. } if line.is_empty()) {
+            all.iter_mut().flat_map(|g| &mut g.entries).for_each(|e| e.no = self.unable(&e.key));
+        }
+        all
+    }
+
+    /// Why the command of a word cannot be made now (one with arguments: none known).
+    pub fn unable(&self, word: &str) -> Option<String> {
+        let shown = self.shown();
+        let why = match crate::script::Step::parse(word) {
+            Ok(crate::script::Step::Command(c)) => match c {
+                Command::Undo if !shown.is_some_and(|o| o.doc.can_undo()) => "nothing to undo",
+                Command::Redo if !shown.is_some_and(|o| o.doc.can_redo()) => "nothing to redo",
+                Command::Delete | Command::Copy | Command::Duplicate if shown.is_none_or(|o| o.selected.is_empty()) => "nothing is selected",
+                Command::Paste { .. } if self.copied.is_empty() => "nothing was copied",
+                Command::Save | Command::Close(_) | Command::Discard(_) | Command::Restart(_) | Command::Look(_) | Command::Tidy
+                    if shown.is_none() =>
+                {
+                    "no graph is shown"
+                }
+                _ => return None,
+            },
+            Ok(_) => "a step of a script, not a command of the window",
+            Err(_) => return None,
+        };
+        Some(why.into())
+    }
+
     /// What the boundary of `open` is drawn from.
     pub fn outside<'a>(&'a self, open: &'a Open) -> Outside<'a> {
         let s = &open.session;
