@@ -110,6 +110,25 @@ impl Dda {
         self.within(a)
     }
 
+    /// The same step as [`Dda::step`], the axis chosen with no branch: the distances to the
+    /// three faces compared into masks (the lowest axis on a tie) by which the cell and the
+    /// distance are moved and selected.
+    #[inline]
+    pub fn step_masked(&mut self) -> bool {
+        let n = self.exits();
+        let x = (n[0] <= n[1]) & (n[0] <= n[2]);
+        let y = !x & (n[1] <= n[2]);
+        let z = !x & !y;
+        let a = y as usize + 2 * z as usize;
+        self.t = n[a];
+        let mask = [x as i32, y as i32, z as i32];
+        for (c, (s, m)) in self.cell.iter_mut().zip(self.step.iter().zip(mask)) {
+            *c += s * m;
+        }
+        self.axis = Some(a);
+        self.within(a)
+    }
+
     /// The jump over the empty box `[clo, chi)` holding the cell to where the stepping would
     /// leave it or the bounds, crossing the same faces; false when it leaves the bounds or
     /// passes `t_out`.
@@ -162,7 +181,8 @@ pub fn port(name: &'static str) -> Port {
 /// The same stepping in WGSL: `volume_dda_enter(ray, lo, hi, tmax)` gives the walk
 /// (`inside` false when the ray misses the bounds), `volume_dda_step(w, ray)` and
 /// `volume_dda_jump(w, ray, clo, chi)` the walk one step or one jump on (`inside` false when it
-/// leaves), `volume_dda_normal(w)` the face last crossed.
+/// leaves; `volume_dda_step_masked(w, ray)` the step choosing its axis by masks, with no
+/// branch), `volume_dda_normal(w)` the face last crossed.
 pub const WGSL: &str = "
 struct VolumeDda { t: f32, t_out: f32, cell: vec3<i32>, axis: i32, step: vec3<i32>, lo: vec3<i32>, hi: vec3<i32>, inside: bool }
 fn volume_dda_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> VolumeDda {
@@ -230,6 +250,21 @@ fn volume_dda_step(w0: VolumeDda, ray: Ray) -> VolumeDda {
     w.cell[best] += w.step[best];
     w.axis = best;
     w.inside = !(w.t > w.t_out || w.cell[best] < w.lo[best] || w.cell[best] >= w.hi[best]);
+    return w;
+}
+fn volume_dda_step_masked(w0: VolumeDda, ray: Ray) -> VolumeDda {
+    var w = w0;
+    let o = ray.origin;
+    let d = ray.dir;
+    let n = select(vec3<f32>(3.0e38), (vec3<f32>(w.cell + select(vec3<i32>(0), vec3<i32>(1), w.step > vec3<i32>(0))) - o) / d, d != vec3<f32>(0.0));
+    let x = (n.x <= n.y) & (n.x <= n.z);
+    let y = !x & (n.y <= n.z);
+    let z = !x & !y;
+    let mask = vec3<i32>(i32(x), i32(y), i32(z));
+    w.t = select(select(n.x, n.y, y), n.z, z);
+    w.cell += w.step * mask;
+    w.axis = i32(y) + 2 * i32(z);
+    w.inside = !(w.t > w.t_out || any(w.cell < w.lo) || any(w.cell >= w.hi));
     return w;
 }
 fn volume_dda_jump(w0: VolumeDda, ray: Ray, clo: vec3<i32>, chi: vec3<i32>) -> VolumeDda {
