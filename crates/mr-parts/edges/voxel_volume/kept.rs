@@ -4,7 +4,7 @@
 //! A storage states only its layout ([`Layout`]): how one change applies, what it needs to
 //! grow first and to finish a batch, its words and, if its code updates on the GPU, how it
 //! grows and is made from its words there.
-use std::{any::Any, sync::Arc};
+use std::{any::Any, collections::BTreeMap, sync::Arc};
 
 use super::VoxelVolume;
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Port, Read, Write};
@@ -51,6 +51,36 @@ pub trait Layout: VoxelVolume + Clone + Default + Send + Sync + 'static {
     fn of_words(words: Vec<Vec<u32>>) -> Self {
         let _ = words;
         unreachable!("a layout not made from its words")
+    }
+}
+
+/// The bounds of a set of cells kept by the changes: per axis, the cells at each coordinate.
+#[derive(Clone, Default)]
+pub struct Extent([BTreeMap<i32, u32>; 3]);
+
+impl Extent {
+    /// `cell` gained (`true`) or lost by the set.
+    pub fn count(&mut self, cell: [i32; 3], gained: bool) {
+        for (a, at) in self.0.iter_mut().enumerate() {
+            let n = at.entry(cell[a]).or_insert(0);
+            if gained {
+                *n += 1;
+            } else {
+                *n -= 1;
+                if *n == 0 {
+                    at.remove(&cell[a]);
+                }
+            }
+        }
+    }
+    /// The lowest cell and the cells a side (none: zeros).
+    pub fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        let ends = self.0.each_ref().map(|c| c.first_key_value().zip(c.last_key_value()));
+        if ends.iter().any(|e| e.is_none()) {
+            return ([0; 3], [0; 3]);
+        }
+        let ends = ends.map(|e| e.map(|(lo, hi)| (*lo.0, *hi.0)).unwrap());
+        (ends.map(|e| e.0), ends.map(|e| e.1 - e.0 + 1))
     }
 }
 
