@@ -67,7 +67,15 @@ pub fn reasons(open: &Open, item: &Item) -> Vec<String> {
     reasons.chain(failure).collect()
 }
 
-fn said(ui: &mut Ui, reasons: &[String]) {
+/// The lines of input node `i` of the shown graph, the reasons naming a row placed under it;
+/// the other reasons of `why`. The inspector and the Inputs pane draw them alike.
+pub fn input(editor: &Editor, open: &Open, i: &mr_core::graph::InputSpec, why: Vec<String>) -> (Vec<boundary::Line>, Vec<String>) {
+    let mut lines = boundary::input(open.doc.graph(), &editor.library, &editor.outside(open), i);
+    let rest = boundary::place(&mut lines, why);
+    (lines, rest)
+}
+
+pub fn said(ui: &mut Ui, reasons: &[String]) {
     for r in reasons {
         ui.add(egui::Label::new(RichText::new(r).color(RED)).wrap());
     }
@@ -143,8 +151,8 @@ impl Inspector {
                 let Some(i) = g.inputs.iter().find(|i| i.name == *name) else { return };
                 ui.heading(RichText::new(name).strong());
                 line(ui, "input of type", RichText::new(&i.ty).color(type_colour(Some(&i.ty))));
-                let mut lines = boundary::input(g, &editor.library, &editor.outside(open), i);
-                said(ui, &boundary::place(&mut lines, why));
+                let (lines, rest) = input(editor, open, i, why);
+                said(ui, &rest);
                 head(ui, "read by");
                 outgoing(name, None).iter().for_each(|l| {
                     ui.label(l);

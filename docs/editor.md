@@ -45,6 +45,7 @@ place: the centre, a group of tabs, or a window of its own.
 | Text | the left dock | the shown graph's text, and why it does not compile |
 | Log | the bottom dock | what happened, with its time and graph |
 | Cost | the right dock, lower | what the shown graph's frame costs, row by row: functions, the rest, unaccounted |
+| Inputs | the right dock, lower | every input node of the shown graph, its fields, world and settings, with a filter |
 
 The left and bottom docks start collapsed to a strip.
 
@@ -289,6 +290,12 @@ gestures](#keys-and-gestures)):
   node (its name and component), per edge and per gate that has knobs, the rows under it as the
   inspector draws them (below). A change there is the same edit as on the canvas, undone alike.
   The filter on top keeps the headings and knob names that have each of its words.
+- *The Inputs pane.* Every input node of the shown graph without searching the canvas: a
+  heading per input (its name, type and what feeds it, as a folded node says it), its lines
+  under it as the inspector draws them (the boundary, below): each field with its mark, the
+  world, the world's settings, paused, `empty value`, `not read`. A change there is the same
+  command as on the node, undone alike. The filter on top keeps the headings and the lines
+  that have each of its words. `show inputs` brings it in front.
 
 ## Knobs
 

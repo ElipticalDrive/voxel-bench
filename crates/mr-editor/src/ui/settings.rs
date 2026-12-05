@@ -18,7 +18,7 @@ pub struct Settings {
 }
 
 /// Whether `text` has every one of `words`, letter case aside.
-fn has(text: &str, words: &str) -> bool {
+pub fn has(text: &str, words: &str) -> bool {
     let text = text.to_lowercase();
     words.to_lowercase().split_whitespace().all(|w| text.contains(w))
 }

@@ -23,7 +23,7 @@ pub struct About {
     pub draw: fn(&mut Ui, &mut Editor, &mut egui::Ui),
 }
 
-pub static PANES: [About; 10] = [
+pub static PANES: &[About] = &[
     About {
         pane: Pane::GRAPH,
         icon: "✏",
@@ -115,6 +115,7 @@ pub static PANES: [About; 10] = [
         draw: |_, e, ui| super::log::draw(e, ui),
     },
     About { pane: Pane("cost"), icon: "🔥", title: "Cost", doc: "what the shown graph's frame costs, row by row: functions, the rest, unaccounted", home: Place::Group(Group::RightLower), bare: false, window: [640.0, 760.0], draw: |_, e, ui| super::cost::pane(e, ui) },
+    About { pane: Pane("inputs"), icon: "📥", title: "Inputs", doc: "every input node of the shown graph, its fields, world and settings, with a filter", home: Place::Group(Group::RightLower), bare: false, window: [520.0, 760.0], draw: |u, e, ui| u.inputs.draw(e, ui) },
 ];
 
 impl Pane {

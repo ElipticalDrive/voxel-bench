@@ -2294,4 +2294,63 @@ fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_se
     assert!(!shown.is_empty() && shown.len() < files.len());
     assert!(shown.iter().all(|e| e.key.contains("discover")), "{:?}", shown.iter().map(|e| &e.key).collect::<Vec<_>>());
     assert!(some.iter().all(|t| !matches!(t, choose::Twig::Branch { open: false, .. })));
+fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
+    let ctx = egui::Context::default();
+    let steps = script::parse(&format!("{}fold input view on\ndock inputs centre\nwait compiled", world_lines("spine.graph"))).unwrap();
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], Some(Script::new(steps)));
+    let t = Instant::now();
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, &ctx, time, events)
+    };
+    let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
+    // The value left of a row's name, on its line.
+    let field = |texts: &[(String, egui::Rect)], name: &str| {
+        let at = find(texts, name).expect("the row drawn");
+        let left = texts.iter().filter(|t| (t.1.center().y - at.center().y).abs() < 2.0 && t.1.max.x < at.min.x);
+        left.max_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x)).expect("its value").1.center()
+    };
+    let texts = loop {
+        let texts = frame(&mut app, vec![]);
+        if app.editor.compiled() && find(&texts, "fov").is_some() {
+            break texts;
+        }
+        
+    };
+    // A heading per input, in the pane (left of the docks, under its filter).
+    let top = find(&texts, "filter: input, type, world or field").unwrap();
+    let docks = find(&texts, "👁 View").unwrap().min.x;
+    let pane: Vec<&str> = texts.iter().filter(|t| t.1.min.x < docks && t.1.min.y > top.max.y).map(|t| t.0.as_str()).collect();
+    for name in ["view", "world", "colours", "lighting"] {
+        assert_eq!(pane.iter().filter(|t| **t == name).count(), 1, "{name}: {pane:?}");
+    }
+    let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+    let mut typed = |app: &mut App, text: &str| {
+        let texts = frame(app, vec![]);
+        let value = field(&texts, "fov");
+        frame(app, vec![egui::Event::PointerMoved(value)]);
+        frame(app, vec![click(value, true)]);
+        frame(app, vec![click(value, false)]);
+        frame(app, vec![]);
+        frame(app, vec![egui::Event::Text(text.into())]);
+        frame(app, vec![key(egui::Key::Enter, true), key(egui::Key::Enter, false)]);
+        frame(app, vec![]);
+    };
+    let text = |app: &App| app.editor.shown().unwrap().doc.text();
+    let was = text(&app);
+    typed(&mut app, "45");
+    let by_pane = text(&app);
+    assert!(by_pane.contains("fov=45"), "{by_pane}");
+    app.editor.push(Command::parse("undo").unwrap());
+    app.editor.settle();
+    assert_eq!(text(&app), was);
+    // The same through the inspector: the same text.
+    app.editor.push(Command::parse("pick input view").unwrap());
+    app.editor.push(Command::parse("dock inspector centre").unwrap());
+    app.editor.settle();
+    typed(&mut app, "45");
+    assert_eq!(text(&app), by_pane);
 }

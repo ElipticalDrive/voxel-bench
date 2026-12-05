@@ -24,6 +24,7 @@ mod tile;
 mod toolbar;
 mod viewport;
 mod cost;
+mod inputs;
 
 use crate::{
     command::{Command, Which},
@@ -58,6 +59,7 @@ pub struct Ui {
     /// Whether a tile has the keyboard.
     flying: bool,
     fullscreen: bool,
+    inputs: inputs::Inputs,
 }
 
 pub const GREEN: Color32 = Color32::from_rgb(90, 190, 100);

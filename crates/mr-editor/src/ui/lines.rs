@@ -88,11 +88,15 @@ pub fn flow(ui: &mut Ui, id: Id, line: &Line) -> Vec<Command> {
     did.commands
 }
 
+/// A line's name: its row's, else its words.
+pub fn name(line: &Line) -> &str {
+    match line {
+        Line::Row(r) => &r.name,
+        Line::Said(t) | Line::Pick { text: t, .. } | Line::Act { text: t, .. } => t,
+    }
+}
+
 /// The lines under each other.
-pub fn all(ui: &mut Ui, id: Id, lines: &[Line]) -> Vec<Command> {
-    let name = |l: &Line| match l {
-        Line::Row(r) => r.name.clone(),
-        Line::Said(t) | Line::Pick { text: t, .. } | Line::Act { text: t, .. } => t.clone(),
-    };
-    lines.iter().flat_map(|l| flow(ui, id.with(name(l)), l)).collect()
+pub fn all<'a>(ui: &mut Ui, id: Id, lines: impl IntoIterator<Item = &'a Line>) -> Vec<Command> {
+    lines.into_iter().flat_map(|l| flow(ui, id.with(name(l)), l)).collect()
 }
