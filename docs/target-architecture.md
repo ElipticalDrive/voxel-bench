@@ -67,7 +67,9 @@ hostile to other instruction sets or platforms without a technical reason.
   expected to lose.
 - **Creative freedom.** What is wired to what is the user's business. Powerful tools are
   preferred to safeguards: state what a choice costs, and let it run.
-- **Generality.** The next thousand techniques arrive without special cases.
+- **Generality.** The next thousand techniques arrive without special cases. Components are
+  generic as graphs are: what several of them share is written once and drawn on, never
+  copied from one into the next (owner, 2026-12-04).
 - **Speed.** Half the point, and pursued by general means.
 - **No opinion on hardware.** The user controls the use of system resources. Defaults may be
   chosen; arbitrary thresholds are never built into rules.

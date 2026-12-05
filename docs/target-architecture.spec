@@ -82,6 +82,7 @@ A1  o  never  some t: Technique | not in_scope(t) and "it is expected to lose"  
 A2  o  must   decides(User, "what is wired to what")                                     -- creative freedom
 A3  o  must   all x | safeguard(x) => "a powerful tool that states the cost and lets it run is preferred"
 A4  o  must   "the next thousand techniques arrive without special cases"                -- generality; see [P3]
+A4a o:12-04 must "components are generic as graphs are: what several share is written once and drawn on, never copied from one into the next"
 A5  o  must   goal(Project, "speed") and "speed is pursued by general means"             -- see [S2]
 A6  o  must   decides(User, "the use of system resources")
 A7  o  never  some x | threshold(x) and builtin(x)                                       -- defaults may be chosen [K5]
