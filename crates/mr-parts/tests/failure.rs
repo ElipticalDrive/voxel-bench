@@ -11,6 +11,7 @@
 use mr_testing::{frame, frame_stored, graph, unopened};
 use mr_parts::Fed;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
@@ -639,7 +640,12 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
 /// first frame, built in the background, rebuilt for a knob change (the wrapped API saying
 /// its code holds knob values). Each built function is checked, equal when the build is
 /// honest; a build that differs is shown as different and the program runs on; with no
-/// checks asked, none is made. Each API of the library wrapped in turn, in each graph.
+/// checks asked, none is made. Each API of the library wrapped in turn, in each graph. The
+/// knob changed first is one of a node whose code a function with fused reads computes in
+/// place (its own, or a writer fused into it); the one changed next one of a node outside it (in the spine
+/// the storage, its state starting over empty): the check is again made against the build
+/// now running, and says equal exactly where the frame cannot show the differing build (one
+/// colour, however tall the grid it runs over).
 #[test]
 fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
     // Its many programs find the devices open.
@@ -652,10 +658,14 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
         for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
             let api = lib.apis()[a].0;
-            let knob = g.nodes.iter().find_map(|n| {
-                let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
-                decls.first().map(|d| (n.id.clone(), d.name, d.default + 1.0))
-            });
+            // The first knob of a node of the graph among `held` (or outside it): the node, the
+            // knob, a value other than its default.
+            let first_knob = |held: &HashSet<String>, inside: bool| {
+                g.nodes.iter().filter(|n| held.contains(&n.id) == inside).find_map(|n| {
+                    let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
+                    decls.first().map(|d| (n.id.clone(), d.name, d.default + 1.0))
+                })
+            };
             for (differs, checks) in [(false, 1), (true, 1), (false, 0)] {
                 for builds in [Builds::Wait, Builds::Background] {
                     let what = format!("{name}, {api}, {builds:?}, differing {differs}, {checks} checks");
@@ -669,10 +679,14 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                     };
                     p.finish_builds();
                     let built = inj.differing.load(Ordering::SeqCst);
-                    let mut assert_checked = |p: &mut Fed, when: &str| {
+                    let held = computed_in_place(&p);
+                    // `seen`: a frame of one colour hides a differing build.
+                    let mut assert_checked = |p: &mut Fed, when: &str, seen: bool| {
+                        let mut images = vec![];
                         for _ in 0..2 {
-                            frame(p, SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
+                            images = frame(p, SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
                         }
+                        let one_colour = images.iter().all(|(_, i)| i.rgb.iter().all(|c| *c == i.rgb[0]));
                         let got: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.frames, c.equal.clone())).collect();
                         println!("{what}, {when}: {got:?}");
                         if checks == 0 {
@@ -683,7 +697,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                         for (f, frames, equal) in got {
                             assert!(p.builds().iter().any(|b| b.function == f), "{what}, {when}: {f} not built");
                             assert_eq!(frames, 1, "{what}, {when}: {f}");
-                            match (differs && built > 0, equal) {
+                            match (differs && built > 0 && (seen || !one_colour), equal) {
                                 (false, Ok(e)) => assert_eq!(e, 1.0, "{what}, {when}: {f}"),
                                 (true, Ok(e)) => {
                                     assert!(e < 1.0, "{what}, {when}: {f} differs, shown {e}");
@@ -696,10 +710,15 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                     if built == 0 && differs {
                         continue;
                     }
-                    assert_checked(&mut p, "built");
-                    let Some((node, knob, value)) = &knob else { continue };
-                    p.set_knob(node, knob, *value).unwrap_or_else(|e| panic!("{what}: {e}"));
-                    assert_checked(&mut p, "after a knob change");
+                    assert_checked(&mut p, "built", true);
+                    for (inside, when) in [(true, "after a knob change in the built code"), (false, "after a knob change outside it")] {
+                        let Some((node, knob, value)) = first_knob(&held, inside) else { continue };
+                        let before = inj.differing.load(Ordering::SeqCst);
+                        p.set_knob(&node, knob, value).unwrap_or_else(|e| panic!("{what}: {e}"));
+                        let rebuilt = inj.differing.load(Ordering::SeqCst) > before;
+                        assert_eq!(rebuilt, differs, "{what}, {when} ({node}.{knob}): not rebuilt as injected");
+                        assert_checked(&mut p, when, inside);
+                    }
                 }
             }
         }
@@ -707,6 +726,14 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
     inj.set_mode(Mode::Nothing);
     inj.bakes.store(false, Ordering::SeqCst);
     assert!(shown >= 3, "a differing build shown {shown} times");
+}
+
+/// The nodes whose code the functions with fused reads compute in place: theirs, and the
+/// writers fused into them (the two ends of each fused edge).
+fn computed_in_place(p: &Fed) -> HashSet<String> {
+    let node = |end: &str| end.trim().split('.').next().unwrap_or_default().to_string();
+    let fused = p.edges().iter().filter(|e| e.how == mr_core::EdgeHow::Fused);
+    fused.filter_map(|e| e.edge.split_once("->")).flat_map(|(from, to)| [node(from), node(to)]).collect()
 }
 
 /// A planted node whose code may mark a refusal, in bindings 0 and 1: the second is not among
