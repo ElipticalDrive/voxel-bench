@@ -318,7 +318,8 @@ fn less(a: usize, n: usize, b: usize, m: usize) -> bool {
     (a as u128) * (m.max(1) as u128) < (b as u128) * (n.max(1) as u128)
 }
 
-/// Judges score `now` against `was`, the record of its key.
+/// Judges score `now` against `was`, the record of its key: fewer elements compared than
+/// recorded is worse whatever their shares (lost coverage is not equal).
 pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
     let Some(was) = was else { return Verdict::New };
     let (mut worse, mut better) = (vec![], vec![]);
@@ -327,6 +328,9 @@ pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
             worse.push(format!("{}: no longer compared", w.name));
             continue;
         };
+        if n.total < w.total {
+            worse.push(format!("{}: {} elements compared, was {}", w.name, n.total, w.total));
+        }
         if less(n.equal, n.total, w.equal, w.total) {
             worse.push(format!("{}: {} of {} equal, was {} of {}", w.name, n.equal, n.total, w.equal, w.total));
         } else if less(w.equal, w.total, n.equal, n.total) {
@@ -604,5 +608,16 @@ mod tests {
         one.add_any(&[1], &[&[1]]);
         let (now, v) = verdict(None, &Ok(Ideal { equal: 1, total: 1, outputs: vec![one], ..Default::default() }));
         assert!(now.is_some() && matches!(v, Verdict::New), "{v:?}");
+    }
+
+    /// A sample with fewer elements, all of them equal, is worse than the record: lost coverage
+    /// is seen; more elements, all equal, are equal to it.
+    #[test]
+    fn fewer_elements_compared_than_recorded_is_worse() {
+        let out = |equal, total| vec![Output { name: "out".into(), equal, total, kinds: vec![] }];
+        let v = judge(Some(&out(4, 4)), &out(2, 2));
+        assert!(matches!(&v, Verdict::Worse(why) if why.contains("2 elements compared, was 4")), "{v:?}");
+        assert_eq!(judge(Some(&out(4, 4)), &out(4, 4)), Verdict::Equal);
+        assert_eq!(judge(Some(&out(4, 4)), &out(8, 8)), Verdict::Equal);
     }
 }
