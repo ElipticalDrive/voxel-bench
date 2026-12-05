@@ -1365,6 +1365,9 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     scores
 }
 
+/// One piece of a check's work: the modes, placement and policy it is scored at.
+type Judged = (Vec<(&'static str, Mode)>, Place, Policy);
+
 fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     // Made anew: a test may plant what its function gives between checks.
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
@@ -1386,8 +1389,11 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     }
     let probes = lib.made();
     let mut scores = vec![];
-    // Nothing is scored against a reference before its known answers passed in this run.
+    // Nothing is scored against a reference before its known answers passed in this run: each
+    // reference is trusted or not where first met, in order; the scores of what it judges are
+    // then made at once (each modes, placement and policy a piece of work), kept in order.
     let mut trusted: Vec<(&'static str, bool)> = vec![];
+    let mut work: Vec<Result<Score, Judged>> = vec![];
     for modes in mode_sets(&c) {
         for (place, policy) in places.iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
             let r = decl(lib, policy.reference).expect("listed");
@@ -1399,16 +1405,26 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         None => crate::known::trust(&r).map_err(|e| format!("its reference is untrusted: {e}")),
                     };
                     if let Err(e) = &t {
-                        scores.push(unscored(policy.reference, e.clone()));
+                        work.push(Ok(unscored(policy.reference, e.clone())));
                     }
                     trusted.push((policy.reference, t.is_ok()));
                     t.is_ok()
                 }
             };
-            if !ok {
-                continue;
+            if ok {
+                work.push(Err((modes.clone(), place, policy)));
             }
-            let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, &modes, i).into_iter().map(|r| (p.name, r.name))).collect();
+        }
+    }
+    let scored = |w: &Result<Score, Judged>| -> Vec<Score> {
+        let (modes, place, policy) = match w {
+            Ok(s) => return vec![s.clone()],
+            Err(w) => w,
+        };
+        let r = decl(lib, policy.reference).expect("listed");
+        let mut scores = vec![];
+        {
+            let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, modes, i).into_iter().map(|r| (p.name, r.name))).collect();
             // The regions of its made values, their numbers the reference's own.
             let numbered = |m: &[Region]| m.iter().map(|m| m.at(|k| default(&r, k))).collect::<Vec<_>>();
             let made = std::iter::once(vec![]).chain(r.cases.decides.iter().filter(|d| !d.made.is_empty()).map(|d| numbered(d.made)));
@@ -1425,13 +1441,13 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 // Those of what an input is made from, at each input made from it.
                 let deep = deep(&c, &made);
                 for p in c.inputs.iter().filter(|_| !deep.is_empty()) {
-                    let ways = providers(lib, p.ty, &[], &deep, &place, 3, 0, sampling.ways);
+                    let ways = providers(lib, p.ty, &[], &deep, place, 3, 0, sampling.ways);
                     if ways.iter().any(|w| makes(lib, w, &deep)) {
                         regions.extend(deep.iter().map(|m| (p.name, m.name)));
                     }
                 }
                 let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &made };
-                for (variant, outcome) in check_at(lib, name, &c, policy.reference, &r, &place, sampling, &modes, &setup) {
+                for (variant, outcome) in check_at(lib, name, &c, policy.reference, &r, place, sampling, modes, &setup) {
                     scores.push(Score {
                         component: name.into(),
                         reference: policy.reference.into(),
@@ -1447,7 +1463,9 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 }
             }
         }
-    }
+        scores
+    };
+    scores.extend(each_at_once(&work, scored).into_iter().flatten());
     if scores.is_empty() {
         scores.push(unscored("-", format!("component `{name}`: no reference was set to judge it at any of its placements")));
     }
