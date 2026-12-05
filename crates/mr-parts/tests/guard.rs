@@ -385,3 +385,79 @@ fn a_reference_asked_to_be_recorded_gets_no_record() {
     assert_eq!(kept, [technique]);
     assert!(said.len() == 1 && said[0].starts_with(&format!("{reference}: not recorded: ")) && said[0].contains("Reference"), "{said:?}");
 }
+
+/// Set for a child run of [`a_device_that_cannot_be_opened_is_unchecked_unless_required`]: how
+/// [`mr_core::compile::REQUIRE_GPU`] was set for it ("with" or "without").
+const REQUIRED_CHILD: &str = "MR_GUARD_REQUIRED_CHILD";
+
+/// Planted: an API whose one device cannot be opened, and a technique running natively given it
+/// besides its own, checked in a run of this binary of its own without and with
+/// [`mr_core::compile::REQUIRE_GPU`]=1. Without: its scores there are not checked (not
+/// reachable here, the opener's words said), never failed; a recorded key there is not judged
+/// gone; its other scores are judged. With: the device is tried still, and its scores there
+/// fail, naming the device and the opener's words (a key recorded there fails or is gone);
+/// the others are as without.
+#[test]
+fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
+    let this = "a_device_that_cannot_be_opened_is_unchecked_unless_required";
+    let Ok(how) = std::env::var(REQUIRED_CHILD) else {
+        for how in ["without", "with"] {
+            let mut run = std::process::Command::new(std::env::current_exe().unwrap());
+            run.args(["--exact", this, "--nocapture", "--test-threads=1"]).env(REQUIRED_CHILD, how);
+            match how {
+                "with" => run.env(mr_core::compile::REQUIRE_GPU, "1"),
+                _ => run.env_remove(mr_core::compile::REQUIRE_GPU),
+            };
+            let out = run.output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{how}: {said}{}", String::from_utf8_lossy(&out.stderr));
+        }
+        return;
+    };
+    let mut lib = mr_parts::library();
+    let made = lib.made();
+    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let (name, mut c) = made
+        .parts
+        .iter()
+        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared))
+        .find(|p| p.component.functions.iter().all(|f| f.apis.iter().any(|a| native(a))))
+        .map(|p| (p.name, p.component.clone()))
+        .expect("a technique running natively");
+    let facts = lib.apis.iter().find(|(n, _)| native(n)).expect("a native API").1.facts;
+    lib.apis.push((
+        "unopenable",
+        mr_core::ApiDecl {
+            facts: mr_core::ApiFacts { fuses: false, ..facts },
+            reaches: || vec![mr_core::Reach { device: "nowhere", host: false }],
+            open: mr_core::opener(|_| Err("planted: no such device".into())),
+            cache: mr_core::Cache::None("it opens nothing"),
+        },
+    ));
+    for f in &mut c.functions {
+        f.apis.push("unopenable");
+    }
+    lib.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+    let scores = check(&lib, name, &Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS });
+    let there = |s: &mr_core::check::Score| s.placement == "unopenable on nowhere";
+    for s in &scores {
+        println!("{s}");
+    }
+    assert!(scores.iter().any(there), "no score on the device not opened");
+    assert!(scores.iter().filter(|s| !there(s)).all(|s| s.outcome.is_ok()));
+    let mut record = Records::default();
+    let gone = format!("{name} vs {} (unopenable on nowhere; a device of another run)", scores[0].reference);
+    record.scores.insert(gone.clone(), vec![]);
+    let judged = record.judge(&lib, &scores);
+    let opener = |s: &mr_core::check::Score| s.outcome.as_ref().is_err_and(|e| e.why.contains("planted: no such device") && e.why.contains("nowhere"));
+    if how == "with" {
+        assert!(scores.iter().filter(|s| there(s)).all(|s| opener(s) && !s.outcome.as_ref().unwrap_err().unreachable));
+        let failed = failures(&judged);
+        assert!(!failed.is_empty() && judged.iter().filter(|j| j.key.contains("unopenable")).all(|j| matches!(j.verdict, Verdict::Failed(_) | Verdict::Gone)), "{failed:?}");
+        return;
+    }
+    assert!(scores.iter().filter(|s| there(s)).all(|s| opener(s) && s.outcome.as_ref().unwrap_err().unreachable));
+    assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
+    assert!(judged.iter().filter(|j| j.key.contains("unopenable")).all(|j| matches!(j.verdict, Verdict::Unchecked(_))));
+    assert!(!judged.iter().any(|j| j.key == gone), "a key on the device not opened judged");
+}

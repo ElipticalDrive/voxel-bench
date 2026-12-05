@@ -37,6 +37,21 @@ impl Invalid {
     }
 }
 
+/// Set to 1 (as CI does where it installs a GPU), a device that cannot be opened is a fault, not
+/// what cannot be reached here: the checks on it fail instead of staying unchecked. A capability
+/// a device lacks stays unreachable.
+pub const REQUIRE_GPU: &str = "MR_REQUIRE_GPU";
+
+/// The refusal of `device`, which could not be opened for API `api` with error `err`: what
+/// cannot be reached here, or a fault where [`REQUIRE_GPU`] is 1.
+pub fn not_opened(device: &str, api: &str, err: impl std::fmt::Display) -> Invalid {
+    let why = format!("cannot be opened for `{api}`: {err}");
+    match std::env::var(REQUIRE_GPU).is_ok_and(|v| v == "1") {
+        true => Invalid::new(device, format!("{why} ({REQUIRE_GPU}=1: every device is to be opened)")),
+        false => Invalid::unreachable(device, why),
+    }
+}
+
 /// Whether a graph refused with `errors` was refused only for what cannot be reached here: at
 /// least one error, and every one [`Invalid::unreachable`].
 pub fn unreachable(errors: &[Invalid]) -> bool {

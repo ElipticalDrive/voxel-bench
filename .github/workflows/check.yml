@@ -14,7 +14,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
+      # The GPU installed above is to be reached: a device that cannot be opened fails the
+      # checks instead of leaving them unchecked.
       - run: python3 scripts/check.py all
+        env:
+          MR_REQUIRE_GPU: "1"
       - if: always()
         uses: actions/upload-artifact@v7
         with:

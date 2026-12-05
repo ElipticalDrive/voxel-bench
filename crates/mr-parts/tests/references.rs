@@ -2223,52 +2223,6 @@ fn a_wrong_value_in_code_for_a_part_not_held_scores_lower() {
     }
 }
 
-/// Planted: an API whose one device cannot be opened, and a technique running natively given it
-/// besides its own: its scores there are not checked (not reachable here, the opener's words
-/// said), never failed; a recorded key there is not judged gone; its other scores are judged.
-#[test]
-fn a_placement_on_a_device_that_cannot_be_opened_stays_unchecked() {
-    let mut lib = mr_parts::library();
-    let made = lib.made();
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
-    let (name, mut c) = made
-        .parts
-        .iter()
-        .filter(|p| p.meaning == Some(Meaning::Compared))
-        .find(|p| p.component.functions.iter().all(|f| f.apis.iter().any(|a| native(a))))
-        .map(|p| (p.name, p.component.clone()))
-        .expect("a technique running natively");
-    let facts = lib.apis.iter().find(|(n, _)| native(n)).expect("a native API").1.facts;
-    lib.apis.push((
-        "unopenable",
-        mr_core::ApiDecl {
-            facts: mr_core::ApiFacts { fuses: false, ..facts },
-            reaches: || vec![mr_core::Reach { device: "nowhere", host: false }],
-            open: mr_core::opener(|_| Err("planted: no such device".into())),
-            cache: mr_core::Cache::None("it opens nothing"),
-        },
-    ));
-    for f in &mut c.functions {
-        f.apis.push("unopenable");
-    }
-    lib.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
-    let scores = check(&lib, name, &Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS });
-    let there = |s: &Score| s.placement == "unopenable on nowhere";
-    for s in &scores {
-        println!("{s}");
-    }
-    assert!(scores.iter().any(there), "no score on the device not opened");
-    assert!(scores.iter().filter(|s| there(s)).all(|s| s.outcome.as_ref().is_err_and(|e| e.unreachable && e.why.contains("planted: no such device"))));
-    assert!(scores.iter().filter(|s| !there(s)).all(|s| s.outcome.is_ok()));
-    let mut record = mr_core::guard::Records::default();
-    let gone = format!("{name} vs {} (unopenable on nowhere; a device of another run)", scores[0].reference);
-    record.scores.insert(gone.clone(), vec![]);
-    let judged = record.judge(&lib, &scores);
-    assert!(mr_core::guard::failures(&judged).is_empty(), "{:?}", mr_core::guard::failures(&judged));
-    assert!(judged.iter().filter(|j| j.key.contains("unopenable")).all(|j| matches!(j.verdict, mr_core::guard::Verdict::Unchecked(_))));
-    assert!(!judged.iter().any(|j| j.key == gone), "a key on the device not opened judged");
-}
-
 /// Reference `name` planted as a technique: its case `case` decided in mode `mode` (a knob set
 /// so, none of its knobs swept), stated to be kept in mode `stated`.
 fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str) -> Component {
