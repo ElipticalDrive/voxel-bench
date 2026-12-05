@@ -2109,3 +2109,41 @@ fn hovering_a_graph_file_shows_a_card_of_its_description_facts_and_a_larger_sket
     }
     assert!(described > 0, "some shipped graph has a leading comment");
 }
+
+#[test]
+fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("picker-kept");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let spine = fs::read_to_string(format!("{ROOT}/graphs/spine.graph")).unwrap();
+    let (kept, changed) = (dir.join("kept.graph"), dir.join("changed.graph"));
+    fs::write(&kept, &spine).unwrap();
+    fs::write(&changed, &spine).unwrap();
+    let mut e = Editor::default();
+    e.recent = vec![kept.clone(), changed.clone()];
+    let open = |e: &mut Editor| {
+        let start = std::time::Instant::now();
+        let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() };
+        e.push(Command::Ask(ask));
+        assert!(e.settle().is_empty());
+        let took = start.elapsed();
+        e.push(Command::Dismiss);
+        assert!(e.settle().is_empty());
+        took
+    };
+    let first = open(&mut e);
+    let read = e.files.given;
+    assert_eq!(read as usize, 2 + shipped().len(), "every file listed is read once");
+    assert_eq!(e.heads[&changed].as_ref().unwrap().description, Content::parse(&spine).unwrap().description());
+    // Opened again: no file unchanged is read again, what was read is still there.
+    let second = open(&mut e);
+    assert_eq!(e.files.given, read);
+    assert_eq!(e.heads.len(), 2 + shipped().len());
+    eprintln!("opening the picker over graphs/: {first:?} first, {second:?} again");
+    // A file changed (here its size) is read again, alone.
+    fs::write(&changed, format!("# Changed since.\n{spine}")).unwrap();
+    open(&mut e);
+    assert_eq!(e.files.given, read + 1);
+    assert!(e.heads[&changed].as_ref().unwrap().description.starts_with("Changed since.\n"));
+    assert_eq!(e.heads[&kept].as_ref().unwrap().description, Content::parse(&spine).unwrap().description());
+}

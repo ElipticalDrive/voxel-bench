@@ -192,6 +192,15 @@ fn shipped() -> Vec<PathBuf> {
     all
 }
 
+/// A file's modification time and size.
+pub type Stamp = (std::time::SystemTime, u64);
+
+/// The modification time and size of the file at `path`, if it has them.
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
 /// What the graph file at `path` says of itself, or why it does not read; reads the file.
 pub fn head(path: &Path) -> Result<Head, String> {
     let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Content::parse(&t));

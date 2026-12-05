@@ -177,11 +177,14 @@ pub struct Editor {
     pub(crate) leaving: Leaving,
     /// The files being read and written.
     pub files: Files,
-    /// What was read of the graph files the picker open lists ([`Editor::read_heads`]), and the
-    /// picker it was read for; the files asked to be read.
+    /// What was read of the graph files the picker lists ([`Editor::read_heads`]), kept across
+    /// openings; the picker opened the files were last looked at for, those looked at.
     pub heads: choose::Heads,
     heads_of: u64,
     looked: BTreeSet<PathBuf>,
+    /// Each graph file's modification time and size when its head was last read: kept across
+    /// openings of the picker, a file is read again only when they change.
+    stamps: BTreeMap<PathBuf, choose::Stamp>,
     /// Another waits for the renderers' threads ([`Editor::hand_over`]).
     outlived: bool,
 }
@@ -232,6 +235,7 @@ impl Default for Editor {
             heads: Default::default(),
             heads_of: 0,
             looked: Default::default(),
+            stamps: Default::default(),
             leaving,
             outlived: false,
         }
@@ -417,23 +421,30 @@ impl Editor {
     }
 
     /// Reads on threads, once per picker opened, the graph files the picker open lists with
-    /// `typed` in its filter that are not read yet; each shows what was read once it is.
+    /// `typed` in its filter that are not read yet or changed (modification time or size) since
+    /// they were; each shows what was read once it is. What was read is kept across openings.
     pub fn read_heads(&mut self, typed: &str) {
         let Some((count, Ask { asked: Asked::Pick(choice), .. })) = &self.asked else { return };
         let (count, choice) = (*count, choice.clone());
         if self.heads_of != count {
-            (self.heads_of, self.heads, self.looked) = (count, Default::default(), Default::default());
+            (self.heads_of, self.looked) = (count, Default::default());
         }
         for path in choose::listed(&self.offer(typed), &choice) {
             if !self.looked.insert(path.clone()) {
                 continue;
             }
+            let stamp = choose::stamp(&path);
+            if stamp.is_some() && self.stamps.get(&path) == stamp.as_ref() {
+                continue;
+            }
+            match stamp {
+                Some(s) => self.stamps.insert(path.clone(), s),
+                None => self.stamps.remove(&path),
+            };
             self.files.put(&path.clone(), Way::Aside, move || {
                 let head = choose::head(&path);
                 Box::new(move |e: &mut Editor| {
-                    if e.heads_of == count {
-                        e.heads.insert(path, head);
-                    }
+                    e.heads.insert(path, head);
                     Ok(())
                 }) as Then
             });
