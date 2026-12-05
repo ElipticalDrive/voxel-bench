@@ -2,7 +2,8 @@
 //! fed by the generators with seeds beyond the fixed ones ([`Sampling::default`]), every declared
 //! mode and region at every placement. A round is one component checked at one seed; each round
 //! takes the component asked whose next seed is lowest (the first asked among equals), so
-//! components advance together. The rounds of a run make one new set of scores per key, judged
+//! components advance together; one of which the record holds no key counts as at the first seed
+//! plus its rounds in the run ([`pick`]). The rounds of a run make one new set of scores per key, judged
 //! when the run ends ([`judge`]) against the distribution recorded for the key
 //! ([`scores::Distributions`]) and then counted into it, unless judged worse; an output judged
 //! better (the same test, the other way, at the same level) has what was recorded of it replaced
@@ -388,6 +389,16 @@ pub fn hold(say: &mut dyn FnMut(&str)) {
     say("resumed");
 }
 
+/// The component of the next round: the lowest place, the first among equals. A component's
+/// place is its next seed; or, when the record holds no key of it (`bare`: none recorded yet, or
+/// its lines removed to be recorded anew), the first seed plus its rounds in this run (`done`),
+/// so that it advances from the start with the components fuzzed as long, whatever seed it is
+/// checked at.
+fn pick(next: &[u32], bare: &[bool], done: &[u32]) -> usize {
+    let place = |i: usize| if bare[i] { first_seed().saturating_add(done[i]) } else { next[i] };
+    (0..next.len()).min_by_key(|&i| (place(i), i)).expect("components")
+}
+
 /// Runs rounds until `limit`, then judges and records their scores, saying each round, what is
 /// reported, each finding and each key's distribution by `say`.
 pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, String> {
@@ -404,6 +415,8 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
     let start = Instant::now();
     let mut record = Distributions::load(&f.scores)?;
     let mut next: Vec<u32> = f.components.iter().map(|c| f.seed.unwrap_or_else(|| record.next.get(*c).copied().unwrap_or(first_seed()))).collect();
+    let bare: Vec<bool> = f.components.iter().map(|c| !record.keys.keys().any(|k| component_of(k) == *c)).collect();
+    let mut done = vec![0u32; f.components.len()];
     let mut ran = Ran::default();
     let mut set = Set::new();
     let mut checked = Checked::default().knowing(f.lib);
@@ -411,7 +424,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
     let mut failed: BTreeMap<String, Finding> = BTreeMap::new();
     while limit.rounds.is_none_or(|r| (ran.rounds.len() as u64) < r) && limit.seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s) {
         hold(say);
-        let i = (0..next.len()).min_by_key(|&i| (next[i], i)).expect("components");
+        let i = pick(&next, &bare, &done);
         let (component, seed) = (f.components[i], next[i]);
         let scores = check(f.lib, component, &Sampling { seeds: vec![seed], frames: f.frames, ways: Sampling::WAYS });
         checked.add(&scores);
@@ -435,6 +448,7 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
         }
         ran.rounds.push((component.into(), seed));
         next[i] = seed.saturating_add(1);
+        done[i] += 1;
         say(&format!("round {}: {component} seed {seed}: {} scores", ran.rounds.len(), scores.len()));
     }
     let Judgement { findings: mut found, reported, better } = judge(&record, f.fixed, &set, &checked, f.level, f.frames);
@@ -518,4 +532,28 @@ pub fn replay(lib: &Library, record: &Distributions, fixed: &Records, found: &[F
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Components whose lines were removed keep a high next seed: they are fuzzed first, as from
+    /// the first seed, not after every other component has reached that seed; once fuzzed as
+    /// long as the others, they advance with them.
+    #[test]
+    fn a_component_with_no_recorded_key_is_fuzzed_from_the_start() {
+        let f = first_seed();
+        let mut next = vec![f + 2, f + 366, f + 2, f + 366];
+        let bare = [false, true, false, false];
+        let mut done = vec![0; 4];
+        let mut order = Vec::new();
+        for _ in 0..8 {
+            let i = pick(&next, &bare, &done);
+            order.push(i);
+            next[i] += 1;
+            done[i] += 1;
+        }
+        assert_eq!(order, vec![1, 1, 0, 1, 2, 0, 1, 2]);
+    }
 }
