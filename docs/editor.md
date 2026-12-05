@@ -81,7 +81,10 @@ Esc in a tile leaves it.
   its right, else its left; the list stays as it is): the file's whole leading comment, what it
   is made of by facet, and its graph drawn larger, each box with its name where it fits. Above the list, chips: every value of what the files
   listed are made of, by facet (node types, components, inputs, devices, APIs: nothing named by
-  hand), each with how many files left have it, dimmed at none; a click keeps only the files
+  hand), each with how many files left have it, dimmed at none. The telling facets come first,
+  and in each its telling values: those splitting the files most evenly (half having a value,
+  best). A facet of more than six values shows six (and any chosen), then `+N`, a chip that opens
+  it; `−` folds it again. A click keeps only the files
   having it, another click lets it go, several keep the files having every one, and the words
   typed narrow the list as well. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,

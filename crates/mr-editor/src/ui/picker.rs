@@ -34,6 +34,8 @@ pub struct Picker {
     chosen: Vec<Fact>,
     /// Every facet value of what it lists, each counted over what is left.
     chips: Vec<Chip>,
+    /// The facets opened past their folded values.
+    open: Vec<String>,
     /// The width its entries ask for.
     width: f32,
     /// The card of the graph file hovered, shown beside the list.
@@ -131,8 +133,10 @@ impl Picker {
         if !field.has_focus() {
             field.request_focus();
         }
-        if let Some(chip) = chips(ui, &self.chips, &self.chosen) {
-            self.chosen = choose::toggled(&self.chosen, &chip);
+        match chips(ui, &self.chips, &self.open, &self.chosen) {
+            Some(Clicked::Chip(chip)) => self.chosen = choose::toggled(&self.chosen, &chip),
+            Some(Clicked::Facet(facet)) => self.open = choose::toggled(&self.open, &facet),
+            None => {}
         }
         let groups = std::mem::take(&mut self.groups);
         let mut rows = vec![];
@@ -212,34 +216,64 @@ impl Picker {
     }
 }
 
-/// The facet values as chips, by facet, each with how many entries left have it (dimmed at
-/// none); the one clicked.
-fn chips(ui: &mut Ui, chips: &[Chip], chosen: &[Fact]) -> Option<Fact> {
+/// What a click on the chips did.
+enum Clicked {
+    Chip(Fact),
+    /// Opened or folded a facet.
+    Facet(String),
+}
+
+/// The facet values as chips, by facet (the telling first, a facet of many values folded
+/// behind a chip of how many more), each with how many entries left have it (dimmed at none);
+/// what was clicked.
+fn chips(ui: &mut Ui, chips: &[Chip], open: &[String], chosen: &[Fact]) -> Option<Clicked> {
     if chips.is_empty() {
         return None;
     }
     let mut clicked = None;
     let small = 11.0 * super::text_scale(ui);
+    let shown = choose::shown(chips, open, chosen);
     ScrollArea::vertical().id_salt("chips").max_height(CHIPS).auto_shrink([false, true]).show(ui, |ui| {
-        let facets = chips.iter().map(|c| &c.facet).fold(vec![], |mut o: Vec<&String>, f| {
-            if !o.contains(&f) {
-                o.push(f);
-            }
-            o
-        });
-        for f in facets {
+        let mut k = 0;
+        while k < shown.len() {
+            let facet = match &shown[k] {
+                choose::Shown::Chip(c) => c.facet.clone(),
+                choose::Shown::More(f, _) | choose::Shown::Fold(f) => f.clone(),
+            };
+            let of = |s: &choose::Shown| match s {
+                choose::Shown::Chip(c) => c.facet == facet,
+                choose::Shown::More(f, _) | choose::Shown::Fold(f) => *f == facet,
+            };
+            let n = shown[k..].iter().take_while(|s| of(s)).count();
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
-                ui.label(RichText::new(f.as_str()).size(small).color(super::BLUE));
-                for c in chips.iter().filter(|c| c.facet == *f) {
-                    let on = chosen.iter().any(|x| x.0 == c.facet && x.1 == c.value);
-                    let colour = if c.count == 0 && !on { Color32::from_gray(90) } else { knobs::BRIGHT };
-                    let text = RichText::new(format!("{} {}", c.value, c.count)).size(small).color(colour);
-                    if ui.add(egui::Button::selectable(on, text)).clicked() {
-                        clicked = Some((c.facet.clone(), c.value.clone()));
+                ui.label(RichText::new(facet.as_str()).size(small).color(super::BLUE));
+                for s in &shown[k..k + n] {
+                    match s {
+                        choose::Shown::Chip(c) => {
+                            let on = chosen.iter().any(|x| x.0 == c.facet && x.1 == c.value);
+                            let colour = if c.count == 0 && !on { Color32::from_gray(90) } else { knobs::BRIGHT };
+                            let text = RichText::new(format!("{} {}", c.value, c.count)).size(small).color(colour);
+                            if ui.add(egui::Button::selectable(on, text)).clicked() {
+                                clicked = Some(Clicked::Chip((c.facet.clone(), c.value.clone())));
+                            }
+                        }
+                        choose::Shown::More(f, more) => {
+                            let text = RichText::new(format!("+{more}")).size(small).color(knobs::DIM);
+                            if ui.add(egui::Button::new(text)).on_hover_text(format!("every {f}")).clicked() {
+                                clicked = Some(Clicked::Facet(f.clone()));
+                            }
+                        }
+                        choose::Shown::Fold(f) => {
+                            let text = RichText::new("−").size(small).color(knobs::DIM);
+                            if ui.add(egui::Button::new(text)).on_hover_text("fold").clicked() {
+                                clicked = Some(Clicked::Facet(f.clone()));
+                            }
+                        }
                     }
                 }
             });
+            k += n;
         }
     });
     ui.separator();

@@ -502,31 +502,77 @@ pub fn filtered(groups: &[Group], filter: &str) -> Vec<Group> {
     groups.iter().map(of).filter(|g| !g.entries.is_empty()).collect()
 }
 
-/// A value of a facet the entries listed have, and how many of those left have it.
+/// A value of a facet the entries listed have, how many of those left have it, how many of all.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chip {
     pub facet: String,
     pub value: String,
     pub count: usize,
+    pub all: usize,
 }
 
-/// Every facet value of `all`'s entries, by facet in the order first met, values sorted; each
-/// counted over `left`'s entries.
+/// Every facet value of `all`'s entries, each counted over `left`'s entries; the telling facets
+/// first, and in each facet its telling values first, then by name: a value tells the more the
+/// more evenly it splits the entries having facts (half of them having it, best), a facet by the
+/// mean of its values; facets alike stay in the order first met.
 pub fn chips(all: &[Group], left: &[Group]) -> Vec<Chip> {
+    let having = |gs: &[Group], f: &(String, String)| gs.iter().flat_map(|g| &g.entries).filter(|e| e.facts.contains(f)).count();
     let mut out: Vec<Chip> = vec![];
-    for (facet, value) in all.iter().flat_map(|g| &g.entries).flat_map(|e| &e.facts) {
-        if !out.iter().any(|c| c.facet == *facet && c.value == *value) {
-            let count = left.iter().flat_map(|g| &g.entries).filter(|e| e.facts.iter().any(|f| f.0 == *facet && f.1 == *value)).count();
-            out.push(Chip { facet: facet.clone(), value: value.clone(), count });
+    for f in all.iter().flat_map(|g| &g.entries).flat_map(|e| &e.facts) {
+        if !out.iter().any(|c| c.facet == f.0 && c.value == f.1) {
+            out.push(Chip { facet: f.0.clone(), value: f.1.clone(), count: having(left, f), all: having(all, f) });
         }
     }
-    let facets: Vec<String> = out.iter().map(|c| c.facet.clone()).fold(vec![], |mut o, f| {
-        if !o.contains(&f) {
-            o.push(f);
+    let n = all.iter().flat_map(|g| &g.entries).filter(|e| !e.facts.is_empty()).count();
+    let off = |c: &Chip| (2 * c.all).abs_diff(n);
+    let mut facets: Vec<(String, f32)> = vec![];
+    for c in &out {
+        if !facets.iter().any(|f| f.0 == c.facet) {
+            let of: Vec<usize> = out.iter().filter(|d| d.facet == c.facet).map(off).collect();
+            facets.push((c.facet.clone(), of.iter().sum::<usize>() as f32 / of.len() as f32));
         }
-        o
-    });
-    out.sort_by_key(|c| (facets.iter().position(|f| *f == c.facet), c.value.clone()));
+    }
+    facets.sort_by(|a, b| a.1.total_cmp(&b.1));
+    out.sort_by_key(|c| (facets.iter().position(|f| f.0 == c.facet), off(c), c.value.clone()));
+    out
+}
+
+/// The most values a facet shows folded.
+pub const FOLDED: usize = 6;
+
+/// What the chips row shows of a facet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown<'a> {
+    Chip(&'a Chip),
+    /// The facet's values not shown, by how many: a click opens the facet.
+    More(String, usize),
+    /// An opened facet: a click folds it again.
+    Fold(String),
+}
+
+/// `chips` as shown: a facet of more than `FOLDED` values folded to its first `FOLDED` and any
+/// chosen, then a chip of how many more, unless it is in `open`.
+pub fn shown<'a>(chips: &'a [Chip], open: &[String], chosen: &[(String, String)]) -> Vec<Shown<'a>> {
+    let mut out = vec![];
+    let mut k = 0;
+    while k < chips.len() {
+        let facet = &chips[k].facet;
+        let n = chips[k..].iter().take_while(|c| c.facet == *facet).count();
+        let of = &chips[k..k + n];
+        if n <= FOLDED {
+            out.extend(of.iter().map(Shown::Chip));
+        } else if open.contains(facet) {
+            out.extend(of.iter().map(Shown::Chip));
+            out.push(Shown::Fold(facet.clone()));
+        } else {
+            let on = |c: &Chip| chosen.iter().any(|x| x.0 == c.facet && x.1 == c.value);
+            let kept: Vec<&Chip> = of.iter().enumerate().filter(|(j, c)| *j < FOLDED || on(c)).map(|(_, c)| c).collect();
+            let more = n - kept.len();
+            out.extend(kept.into_iter().map(Shown::Chip));
+            out.push(Shown::More(facet.clone(), more));
+        }
+        k += n;
+    }
     out
 }
 

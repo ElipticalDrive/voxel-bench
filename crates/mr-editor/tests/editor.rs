@@ -2147,3 +2147,63 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     assert!(e.heads[&changed].as_ref().unwrap().description.starts_with("Changed since.\n"));
     assert_eq!(e.heads[&kept].as_ref().unwrap().description, Content::parse(&spine).unwrap().description());
 }
+
+#[test]
+fn the_open_pickers_chips_put_the_telling_facets_first_and_fold_a_long_one() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("spine.graph");
+    let (_, groups) = open_picker(&library, &g);
+    let chips = choose::chips(&groups, &groups);
+    let n = groups.iter().flat_map(|g| &g.entries).filter(|e| !e.facts.is_empty()).count();
+    let off = |c: &choose::Chip| (2 * c.all).abs_diff(n);
+    // Facets together, by the mean of how unevenly their values split the files; in a facet,
+    // its values by the same, then by name.
+    let mut facets: Vec<(&String, Vec<&choose::Chip>)> = vec![];
+    for c in &chips {
+        match facets.last_mut() {
+            Some(f) if *f.0 == c.facet => f.1.push(c),
+            _ => {
+                assert!(facets.iter().all(|f| *f.0 != c.facet), "{} apart", c.facet);
+                facets.push((&c.facet, vec![c]));
+            }
+        }
+        assert_eq!(c.all, c.count, "left is all");
+    }
+    let mean = |cs: &[&choose::Chip]| cs.iter().map(|c| off(c)).sum::<usize>() as f32 / cs.len() as f32;
+    for w in facets.windows(2) {
+        assert!(mean(&w[0].1) <= mean(&w[1].1), "{} before {}", w[0].0, w[1].0);
+    }
+    for (_, cs) in &facets {
+        for w in cs.windows(2) {
+            assert!((off(w[0]), &w[0].value) < (off(w[1]), &w[1].value), "{:?} {:?}", w[0], w[1]);
+        }
+    }
+    // A facet of more values than shown folded shows its first ones and a chip of how many
+    // more; a chosen value stays shown; opened, it shows every value and a chip to fold it.
+    let (long, cs) = facets.iter().find(|f| f.1.len() > choose::FOLDED).expect("a facet of many values");
+    fn of<'a>(s: &[choose::Shown<'a>], facet: &str) -> Vec<choose::Shown<'a>> {
+        let mine = |s: &&choose::Shown| match s {
+            choose::Shown::Chip(c) => c.facet == facet,
+            choose::Shown::More(f, _) | choose::Shown::Fold(f) => f == facet,
+        };
+        s.iter().filter(mine).cloned().collect()
+    }
+    let folded = of(&choose::shown(&chips, &[], &[]), long);
+    let mut wanted: Vec<choose::Shown> = cs[..choose::FOLDED].iter().map(|c| choose::Shown::Chip(c)).collect();
+    wanted.push(choose::Shown::More(long.to_string(), cs.len() - choose::FOLDED));
+    assert_eq!(folded, wanted);
+    let last = cs.last().unwrap();
+    let chosen = [(last.facet.clone(), last.value.clone())];
+    let with = of(&choose::shown(&chips, &[], &chosen), long);
+    assert_eq!(with.len(), choose::FOLDED + 2);
+    assert_eq!(with[choose::FOLDED], choose::Shown::Chip(last));
+    assert_eq!(with[choose::FOLDED + 1], choose::Shown::More(long.to_string(), cs.len() - choose::FOLDED - 1));
+    let opened = of(&choose::shown(&chips, &[long.to_string()], &[]), long);
+    let mut wanted: Vec<choose::Shown> = cs.iter().map(|c| choose::Shown::Chip(c)).collect();
+    wanted.push(choose::Shown::Fold(long.to_string()));
+    assert_eq!(opened, wanted);
+    // A short facet is never folded.
+    for (f, cs) in facets.iter().filter(|f| f.1.len() <= choose::FOLDED) {
+        assert_eq!(of(&choose::shown(&chips, &[], &[]), f).len(), cs.len());
+    }
+}
