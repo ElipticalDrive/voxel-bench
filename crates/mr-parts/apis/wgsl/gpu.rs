@@ -21,8 +21,9 @@ pub struct Gpu {
     /// The adapter's name.
     pub name: String,
     /// Every pipeline built on the device, by what it is built from (shader text, bindings,
-    /// raster or not): one asked for again is the same, its handles shared.
-    built: Mutex<HashMap<Made, Pipeline>>,
+    /// raster or not): one asked for again is the same, its handles shared. Each has its own
+    /// lock, held while it is built: a second thread asking for it waits for the first's.
+    built: Mutex<HashMap<Made, Arc<Mutex<Option<Pipeline>>>>>,
 }
 
 /// What a pipeline is built from: shader text, bindings, raster or not.
@@ -306,11 +307,13 @@ impl Gpu {
     /// failed one is built again: its error is told each time).
     fn build(&self, src: &str, bindings: &[Binding], render: bool) -> Result<Pipeline, String> {
         let key = (src.to_owned(), bindings.to_vec(), render);
-        if let Some(p) = self.built.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+        let slot = self.built.lock().unwrap_or_else(PoisonError::into_inner).entry(key).or_default().clone();
+        let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(p) = &*slot {
             return Ok(p.clone());
         }
         let made = mr_core::tally::time("gpu.pipeline", Some(mr_core::tally::key(src)), || self.build_anew(src, bindings, render))?;
-        self.built.lock().unwrap_or_else(PoisonError::into_inner).insert(key, made.clone());
+        *slot = Some(made.clone());
         Ok(made)
     }
 
