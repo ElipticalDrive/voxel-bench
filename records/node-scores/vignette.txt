@@ -1,0 +1,4 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+vignette vs vignette_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	vignetted	7264/12276	x=2444 largest 1 by 0,2444	z=2324 largest 1 by 0,2324	y=2388 largest 1 by 0,2388
+vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	vignetted	6208/12276	x=3432 largest 2 by 0,3356,76	y=3316 largest 2 by 0,3232,84	z=3308 largest 2 by 0,3224,84
