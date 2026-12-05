@@ -1,6 +1,7 @@
 //! A storage: one material per cell in a dense box that grows to hold every change, and per
-//! brick (an aligned cube of [`BRICK`] cells a side) the number of its non-empty cells, by
-//! which it offers its type's `empty` (is this whole box empty?).
+//! brick (an aligned cube, its side the knob `brick`) the number of its non-empty cells, by
+//! which it offers its type's `empty` (is this whole box empty?) and states the side it
+//! answers best at (`empty_side`).
 use std::sync::Arc;
 
 use crate::edges::{
@@ -10,33 +11,48 @@ use crate::edges::{
     },
     world_changes,
 };
-use mr_core::Component;
+use mr_core::{Component, KnobDecl};
 
-/// The side of a brick, in cells; bricks are aligned to multiples of it.
-const BRICK: i32 = 4;
+/// The knob `brick`'s default: the side of a brick, in cells.
+const BRICK: f64 = 4.0;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Grid {
     min: [i32; 3],
     size: [i32; 3],
     cells: Vec<u16>,
-    /// The bricks the box touches: the lowest brick's coordinates (a cell's divided by
-    /// [`BRICK`], rounded down) and how many a side.
+    /// The side of a brick as a shift (the side `1 << shift` cells); bricks are aligned to
+    /// multiples of it.
+    shift: u32,
+    /// The bricks the box touches: the lowest brick's coordinates (a cell's divided by the
+    /// side, rounded down) and how many a side.
     bmin: [i32; 3],
     bsize: [i32; 3],
     /// Per brick, row by row, its non-empty cells.
     bricks: Vec<u32>,
 }
 
+impl Default for Grid {
+    fn default() -> Grid {
+        Grid::empty(BRICK as i32)
+    }
+}
+
 impl Grid {
-    /// The grid from its first two bindings (min and size; one material per cell, perhaps
-    /// with room to spare).
+    /// No cell, its bricks `side` cells a side (rounded down to a power of two, at least 1).
+    fn empty(side: i32) -> Grid {
+        let shift = side.max(1).ilog2();
+        Grid { min: [0; 3], size: [0; 3], cells: vec![], shift, bmin: [0; 3], bsize: [0; 3], bricks: vec![] }
+    }
+
+    /// The grid from its first two bindings (min and size, the lowest brick and the bricks a
+    /// side, the bricks' shift; one material per cell, perhaps with room to spare).
     fn of_words(header: &[u32], cells: Vec<u32>) -> Grid {
         let h: Vec<i32> = header.iter().map(|&w| w as i32).collect();
         let (min, size) = ([h[0], h[1], h[2]], [h[3], h[4], h[5]]);
         let mut cells: Vec<u16> = cells.into_iter().map(|w| w as u16).collect();
         cells.truncate((size[0] * size[1] * size[2]) as usize);
-        let mut grid = Grid { min, size, cells, ..Grid::default() };
+        let mut grid = Grid { min, size, cells, ..Grid::empty(1 << h[12]) };
         grid.count_bricks();
         grid
     }
@@ -48,8 +64,9 @@ impl Grid {
             (self.bmin, self.bsize, self.bricks) = ([0; 3], [0; 3], vec![]);
             return;
         }
-        self.bmin = min.map(|v| v.div_euclid(BRICK));
-        self.bsize = [0, 1, 2].map(|a| (min[a] + size[a] - 1).div_euclid(BRICK) - self.bmin[a] + 1);
+        let s = self.shift;
+        self.bmin = min.map(|v| v >> s);
+        self.bsize = [0, 1, 2].map(|a| ((min[a] + size[a] - 1) >> s) - self.bmin[a] + 1);
         self.bricks = vec![0; (self.bsize[0] * self.bsize[1] * self.bsize[2]) as usize];
         for z in 0..size[2] {
             for y in 0..size[1] {
@@ -66,7 +83,7 @@ impl Grid {
 
     /// The index of the brick holding `c`, a cell inside the box.
     fn brick(&self, c: [i32; 3]) -> usize {
-        let b = [0, 1, 2].map(|a| c[a].div_euclid(BRICK) - self.bmin[a]);
+        let b = [0, 1, 2].map(|a| (c[a] >> self.shift) - self.bmin[a]);
         ((b[2] * self.bsize[1] + b[1]) * self.bsize[0] + b[0]) as usize
     }
 
@@ -86,7 +103,7 @@ impl Grid {
             let max = [self.min[0] + self.size[0], self.min[1] + self.size[1], self.min[2] + self.size[2]];
             ([0, 1, 2].map(|a| self.min[a].min(c[a])), [0, 1, 2].map(|a| max[a].max(c[a] + 1)))
         };
-        let mut grown = Grid { min, size: [0, 1, 2].map(|a| max[a] - min[a]), ..Grid::default() };
+        let mut grown = Grid { min, size: [0, 1, 2].map(|a| max[a] - min[a]), ..Grid::empty(1 << self.shift) };
         grown.cells = vec![0; (grown.size[0] * grown.size[1] * grown.size[2]) as usize];
         for z in 0..self.size[2] {
             for y in 0..self.size[1] {
@@ -116,23 +133,27 @@ impl VoxelVolume for Grid {
         if (0..3).any(|i| b[i] <= a[i]) {
             return true;
         }
-        let (p, q) = (self.brick(a), [0, 1, 2].map(|i| (b[i] - 1).div_euclid(BRICK) - a[i].div_euclid(BRICK)));
+        let (p, q) = (self.brick(a), [0, 1, 2].map(|i| ((b[i] - 1) >> self.shift) - (a[i] >> self.shift)));
         let (sx, sy) = (self.bsize[0] as usize, (self.bsize[0] * self.bsize[1]) as usize);
         (0..=q[2] as usize).all(|z| (0..=q[1] as usize).all(|y| (0..=q[0] as usize).all(|x| self.bricks[p + z * sy + y * sx + x] == 0)))
+    }
+    /// Its bricks' side.
+    fn empty_side(&self) -> i32 {
+        1 << self.shift
     }
 }
 
 /// The volume's functions and the update in WGSL. Bindings: min and size, the lowest brick
-/// and the bricks a side; one material per cell (as `u32`); the box the update needs beyond
+/// and the bricks a side, the bricks' shift; one material per cell (as `u32`); the box the update needs beyond
 /// the grid's (min, max; empty when nothing fell outside), which [`Node::grow`] reads; per
 /// brick its non-empty cells.
 const WGSL: &str = "
-@group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 12>;
+@group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 13>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.cells: array<u32>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.need: array<atomic<i32>, 6>;
 @group(0) @binding($bind.3) var<storage, read_write> $self.bricks: array<atomic<u32>>;
 fn $self.brick(c: vec3<i32>) -> u32 {
-    let b = (c >> vec3<u32>(2u)) - vec3<i32>($self.box[6], $self.box[7], $self.box[8]);
+    let b = (c >> vec3<u32>(u32($self.box[12]))) - vec3<i32>($self.box[6], $self.box[7], $self.box[8]);
     return u32((b.z * $self.box[10] + b.y) * $self.box[9] + b.x);
 }
 fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
@@ -179,7 +200,8 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
     let b = min(hi, $self.volume.bounds_max());
     if (any(b <= a)) { return true; }
     let p = $self.brick(a);
-    let q = ((b - vec3<i32>(1)) >> vec3<u32>(2u)) - (a >> vec3<u32>(2u));
+    let s = vec3<u32>(u32($self.box[12]));
+    let q = ((b - vec3<i32>(1)) >> s) - (a >> s);
     let sx = u32($self.box[9]);
     let sy = sx * u32($self.box[10]);
     for (var z = 0u; z <= u32(q.z); z++) {
@@ -190,6 +212,9 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
         }
     }
     return true;
+}
+fn $self.volume.empty_side() -> i32 {
+    return 1 << u32($self.box[12]);
 }
 ";
 
@@ -212,7 +237,9 @@ impl Layout for Grid {
         }
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let header = [self.min, self.size, self.bmin, self.bsize].concat().into_iter().map(|v| v as u32).collect();
+        let mut header = [self.min, self.size, self.bmin, self.bsize].concat();
+        header.push(self.shift as i32);
+        let header = header.into_iter().map(|v| v as u32).collect();
         let nothing = [i32::MAX; 3].into_iter().chain([i32::MIN; 3]).map(|v| v as u32).collect();
         vec![header, self.cells.iter().map(|&m| m as u32).collect(), nothing, self.bricks.clone()]
     }
@@ -248,11 +275,21 @@ pub fn volume(node: &Node) -> Arc<Grid> {
 }
 
 pub fn component() -> Component {
-    kept::component::<Grid>(
+    let kept = kept::component::<Grid>(
         "A dense box of cells, grown to hold every non-empty change.",
         world_changes::port("changes").asynchronous(),
-        voxel_volume::port("volume").offers("empty"),
+        voxel_volume::port("volume").offers("empty").offers("empty_side"),
         Update::PerChange,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-    )
+    );
+    Component {
+        knobs: vec![KnobDecl {
+            name: "brick",
+            default: BRICK,
+            doc: "the side of a brick, in cells (rounded down to a power of two, at least 1)",
+            ..Default::default()
+        }],
+        new: mr_core::node_maker(|k| Box::new(Kept::new(Grid::empty(k.get("brick") as i32)))),
+        ..kept
+    }
 }

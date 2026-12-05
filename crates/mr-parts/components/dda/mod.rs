@@ -1,6 +1,7 @@
 //! A walk: steps a ray cell by cell through a voxel volume's bounds (Amanatides and Woo) and
 //! stops at the first non-empty cell. Where its volume offers `empty` (is this whole box
-//! empty?), its code asks it of each aligned cube of [`CUBE`] cells a side the walk enters and
+//! empty?), its code asks it of each aligned cube the walk enters, of the side the volume states
+//! (its `empty_side`, read once when the walk is made), and
 //! jumps over an empty one to where the stepping would leave it, crossing the same faces at the
 //! same distances (so it hits exactly what the plain walk hits); else its plain code is built.
 //! Where its volume offers a cursor, the walk keeps it from one lookup to the next along the
@@ -15,10 +16,6 @@ use mr_core::{
 };
 use std::marker::PhantomData;
 
-/// The side of the cubes asked `empty`, in cells (`1 << SHIFT`); cubes are aligned to it.
-const SHIFT: u32 = 2;
-const CUBE: i32 = 1 << SHIFT;
-
 /// The optional functions of its volume its code chooses by, in the order of its choices
 /// ([`Choices`]): choice [`EMPTY`] the code asking `empty`, [`CURSOR`] the code keeping a cursor.
 const CHOICES: [&str; 2] = ["empty", "cursor"];
@@ -26,29 +23,31 @@ const EMPTY: u32 = 0;
 const CURSOR: u32 = 1;
 
 /// The walk over volume `V`, its code chosen by `C` (when its node is made), with the volume's
-/// bounds asked once when it is made (once a frame), not per ray.
-pub struct Walk<V, C>(V, ([i32; 3], [i32; 3]), PhantomData<C>);
+/// bounds and, where it skips, the side of the cubes it asks `empty` of (as a shift: the side
+/// is a power of two) asked once when it is made (once a frame), not per ray.
+pub struct Walk<V, C>(V, ([i32; 3], [i32; 3]), u32, PhantomData<C>);
 
-impl<V: VoxelVolume, C> Walk<V, C> {
+impl<V: VoxelVolume, C: Choices> Walk<V, C> {
     fn over(volume: V) -> Walk<V, C> {
         let bounds = volume.bounds();
-        Walk(volume, bounds, PhantomData)
+        let shift = if is_on::<C>(EMPTY) { volume.empty_side().trailing_zeros() } else { 0 };
+        Walk(volume, bounds, shift, PhantomData)
     }
 }
 
 impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
-        let (lo, hi) = self.1;
+        let ((lo, hi), shift) = (self.1, self.2);
         let mut w = Dda::enter(ray, lo, hi, tmax)?;
         // The cube last asked.
         let mut asked = [i32::MIN; 3];
         let mut at = Cursor::default();
         for _ in 0..w.limit() {
-            if skip && w.cell.map(|v| v >> SHIFT) != asked {
-                asked = w.cell.map(|v| v >> SHIFT);
-                let clo = asked.map(|v| v << SHIFT);
-                let chi = clo.map(|v| v + CUBE);
+            if skip && w.cell.map(|v| v >> shift) != asked {
+                asked = w.cell.map(|v| v >> shift);
+                let clo = asked.map(|v| v << shift);
+                let chi = clo.map(|v| v + (1 << shift));
                 if if cursor { self.0.empty_at(clo, chi, &mut at) } else { self.0.empty(clo, chi) } {
                     if !w.jump(clo, chi) {
                         return None;
@@ -78,21 +77,23 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     let limit = (w.hi.x - w.lo.x) + (w.hi.y - w.lo.y) + (w.hi.z - w.lo.z) + 1;
 $if volume.empty
     var asked = vec3<i32>(-2147483647 - 1);
+    let shift = vec3<u32>(countTrailingZeros(u32($volume.empty_side())));
+    let side = vec3<i32>(1) << shift;
 $end
 $if volume.cursor
     var at: $volume.cursor;
 $end
     for (var i = 0; i < limit; i++) {
 $if volume.empty
-        if (any((w.cell >> vec3<u32>(2u)) != asked)) {
-            asked = w.cell >> vec3<u32>(2u);
-            let clo = asked << vec3<u32>(2u);
+        if (any((w.cell >> shift) != asked)) {
+            asked = w.cell >> shift;
+            let clo = asked << shift;
 $if volume.cursor
-            if ($volume.empty_at(clo, clo + vec3<i32>(4), &at)) {
+            if ($volume.empty_at(clo, clo + side, &at)) {
 $else
-            if ($volume.empty(clo, clo + vec3<i32>(4))) {
+            if ($volume.empty(clo, clo + side)) {
 $end
-                w = volume_dda_jump(w, ray, clo, clo + vec3<i32>(4));
+                w = volume_dda_jump(w, ray, clo, clo + side);
                 if (!w.inside) { return miss; }
                 continue;
             }
@@ -239,5 +240,46 @@ mod tests {
     fn a_ray_entering_the_bounds_through_an_edge() {
         assert_eq!(cast([3.0, 3.0, 0.5], [-1.0, -1.0, 0.0]), Some(axis_hit(1.0, [1, 1, 0], [0, 1, 0], 1)));
         assert_eq!(cast([1.0, -1.0, 1.5], [-1.0, 1.0, 0.0]), None);
+    }
+
+    /// A volume stating its own side: every box asked `empty` (answering "cannot say").
+    struct Sided(i32, std::sync::Mutex<Vec<([i32; 3], [i32; 3])>>);
+
+    impl VoxelVolume for Sided {
+        fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+            ([-20; 3], [20; 3])
+        }
+        fn material(&self, cell: [i32; 3]) -> u16 {
+            (cell == [17, 3, -9]) as u16
+        }
+        fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+            self.1.lock().unwrap().push((lo, hi));
+            false
+        }
+        fn empty_side(&self) -> i32 {
+            self.0
+        }
+    }
+
+    /// The skipping walk asks `empty` of aligned cubes of the side its volume states, each once
+    /// as the ray enters it, and hits what the plain walk hits.
+    #[test]
+    fn it_asks_empty_of_cubes_of_the_side_its_volume_states() {
+        let ray = Ray { origin: [-30.0, -1.3, 2.2], dir: [47.0, 4.3, -11.2] };
+        for side in [1, 2, 8, 16] {
+            let volume = Sided(side, Default::default());
+            let plain: Option<Hit<Full>> = Walk::<_, Off<Off<No>>>::over(&volume).cast(&ray, 1000.0);
+            let skipping: Option<Hit<Full>> = Walk::<_, mr_core::On<Off<No>>>::over(&volume).cast(&ray, 1000.0);
+            assert_eq!(skipping.map(|h| h.cell), Some([17, 3, -9]), "side {side}");
+            assert_eq!(skipping.map(|h| h.cell), plain.map(|h| h.cell));
+            let asked = volume.1.into_inner().unwrap();
+            assert!(asked.len() > 1);
+            for (lo, hi) in asked.iter() {
+                assert!((0..3).all(|a| hi[a] - lo[a] == side && lo[a].rem_euclid(side) == 0), "{lo:?} {hi:?}");
+            }
+            let mut distinct = asked.clone();
+            distinct.dedup();
+            assert_eq!(distinct, asked, "each cube asked once");
+        }
     }
 }

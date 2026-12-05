@@ -24,6 +24,12 @@ pub trait VoxelVolume {
         let _ = (lo, hi);
         false
     }
+    /// The side, in cells, of the aligned cubes [`VoxelVolume::empty`] answers best at
+    /// ([`EMPTY_SIDE`]): a power of two, its own brick's where it has one. A reader asking
+    /// `empty` of aligned cubes asks them of this side; the default is [`DEFAULT_SIDE`].
+    fn empty_side(&self) -> i32 {
+        DEFAULT_SIDE
+    }
     /// With a cursor ([`CURSOR`]): [`VoxelVolume::material`], resuming from where the last
     /// call with `at` left it. A provider not offering a cursor restarts every time.
     fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
@@ -45,6 +51,25 @@ pub trait VoxelVolume {
 /// $self.PORT.cursor>) -> bool`. A reader chooses its code with it or without; there is no
 /// adapter (without a cursor, the reader's code without it is the one that costs nothing).
 pub const CURSOR: TypeFn = TypeFn { name: "cursor", ..TypeFn::NONE };
+
+/// [`DEFAULT_SIDE`], as a macro, so that the WGSL default says the same number.
+macro_rules! default_side {
+    () => {
+        4
+    };
+}
+/// The side a storage stating none answers `empty` at ([`VoxelVolume::empty_side`]).
+pub const DEFAULT_SIDE: i32 = default_side!();
+
+/// The optional function `empty_side`: the side of the aligned cubes `empty` answers best at
+/// ([`VoxelVolume::empty_side`]); a provider offers it (`.offers("empty_side")`) where it has a
+/// size of its own; the default says [`DEFAULT_SIDE`]. In WGSL `fn $self.PORT.empty_side() ->
+/// i32`.
+pub const EMPTY_SIDE: TypeFn = TypeFn {
+    name: "empty_side",
+    default: &[("wgsl", concat!("fn $self.PORT.empty_side() -> i32 { return ", default_side!(), "; }\n"))],
+    ..TypeFn::NONE
+};
 
 /// The optional function `empty` (is this whole box empty?): a provider offers it
 /// (`.offers("empty")` on its output) when it answers better than "cannot say"; the default
@@ -104,6 +129,10 @@ impl<T: VoxelVolume + ?Sized> VoxelVolume for &T {
         (**self).empty(lo, hi)
     }
     #[inline]
+    fn empty_side(&self) -> i32 {
+        (**self).empty_side()
+    }
+    #[inline]
     fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
         (**self).material_at(cell, at)
     }
@@ -128,6 +157,10 @@ impl<T: VoxelVolume + ?Sized> VoxelVolume for Arc<T> {
         (**self).empty(lo, hi)
     }
     #[inline]
+    fn empty_side(&self) -> i32 {
+        (**self).empty_side()
+    }
+    #[inline]
     fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
         (**self).material_at(cell, at)
     }
@@ -150,6 +183,10 @@ impl<T: VoxelVolume> VoxelVolume for Indirect<T> {
     fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
         self.tick();
         self.0.empty(lo, hi)
+    }
+    fn empty_side(&self) -> i32 {
+        self.tick();
+        self.0.empty_side()
     }
     fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
         self.tick();
@@ -177,11 +214,12 @@ pub fn open(v: &Value) -> &(dyn VoxelVolume + Send + Sync) {
 /// A port carrying a voxel volume. Its empty value: no cell (empty bounds, material 0
 /// everywhere).
 pub fn port(name: &'static str) -> Port {
-    let port = Port::of::<Value>(name).type_fn(EMPTY).type_fn(CURSOR);
+    let port = Port::of::<Value>(name).type_fn(EMPTY).type_fn(EMPTY_SIDE).type_fn(CURSOR);
     port.code("scalar", concat!(module_path!(), "::{open}")).code("wgsl", 
         "// A voxel volume provides: fn $self.PORT.bounds_min() -> vec3<i32>, fn $self.PORT.bounds_max() -> vec3<i32>\n\
          // (max exclusive; empty when any max <= min), fn $self.PORT.material(cell: vec3<i32>) -> u32\n\
-         // and, if it offers `empty`, fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool;\n\
+         // and, if it offers `empty`, fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool\n\
+         // and fn $self.PORT.empty_side() -> i32 (see EMPTY_SIDE);\n\
          // if it offers `cursor`, its type $self.PORT.cursor and the functions taking it (see CURSOR)\n",
     )
     .empty(mr_core::Empty {

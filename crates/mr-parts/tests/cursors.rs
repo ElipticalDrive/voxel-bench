@@ -615,3 +615,39 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
         }
     }
 }
+
+/// The walk asks `empty` of cubes of the side the storage states (`empty_side`): the spine's
+/// storage with bricks of other sides than its default (its knob `brick`), on the CPU and on
+/// the GPU, gives images equal to the reference's; the walk's shader asks the grid's own side.
+#[test]
+fn the_walk_asks_empty_of_cubes_of_the_side_the_storage_states() {
+    let _keep = mr_core::Keep::new();
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
+    let (_, reference) = images(&lib, &graph("spine-reference.graph"));
+    for name in ["spine.graph", "spine-gpu.graph"] {
+        for side in [1.0, 2.0, 8.0, 16.0] {
+            let mut g = graph(name);
+            let store_id = mr_testing::storage(&g).id.clone();
+            let store = g.nodes.iter_mut().find(|n| n.id == store_id).unwrap();
+            let make = &lib.components().iter().find(|(c, _)| *c == store.component).unwrap().1;
+            assert!(make().outputs[0].offers.contains(&"empty_side"), "the spine's storage states its side");
+            store.knobs.push(("brick".into(), side));
+            let what = format!("{name}, bricks of {side}");
+            if name.contains("gpu") && !gpu_opens(&lib) {
+                eprintln!("SKIPPED {what}: no GPU");
+                continue;
+            }
+            seen.recorded();
+            let (_, got) = images(&lib, &g);
+            for (f, image) in got.iter().enumerate() {
+                assert_eq!(image.matching(&reference[f]), 1.0, "{what}, frame {f}");
+            }
+            let walks: Vec<String> = seen.recorded().into_iter().filter(|s| s.contains("_query__cast(")).collect();
+            assert_eq!(walks.is_empty(), !name.contains("gpu"), "{what}: the walk's shader recorded");
+            // The grid's own side, not the type's default.
+            let asks = |s: &String| s.contains("_volume__empty_side()") && !s.contains("-> i32 { return 4; }");
+            assert!(walks.iter().all(asks), "{what}");
+        }
+    }
+}

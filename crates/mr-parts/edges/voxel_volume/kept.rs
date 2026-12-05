@@ -96,6 +96,10 @@ impl Extent {
 pub struct Kept<T>(Arc<T>, u64);
 
 impl<T: Layout> Kept<T> {
+    /// The node holding `layout` (one made by its knobs), no update yet.
+    pub fn new(layout: T) -> Kept<T> {
+        Kept(Arc::new(layout), 0)
+    }
     /// Its volume, for scalar code built together and its node's own `call` alike.
     #[inline]
     pub fn volume(&self) -> Arc<T> {
