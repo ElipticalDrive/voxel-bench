@@ -61,7 +61,9 @@ pub fn key<H: std::hash::Hash + ?Sized>(v: &H) -> u64 {
 }
 
 /// Appends `text` as one line to the file `MR_TALLY` names with `.lines` added, when it names
-/// one: a record of single events (each check asked, say) beside the summed phases.
+/// one: a record of single events (each check asked, say) beside the summed phases. The line
+/// leads with the clock's seconds (since 1970) when it is written, the event's end: a check's
+/// start is that less its own seconds, so what ran last, and alone, is seen.
 pub fn line(text: &str) {
     static FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
     let file = FILE.get_or_init(|| {
@@ -71,7 +73,9 @@ pub fn line(text: &str) {
     });
     if let Some(f) = file {
         use std::io::Write;
-        let _ = writeln!(f.lock().unwrap(), "{text}");
+        let now = std::time::SystemTime::now();
+        let now = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let _ = writeln!(f.lock().unwrap(), "{:.2}\t{text}", now.as_secs_f64());
     }
 }
 
