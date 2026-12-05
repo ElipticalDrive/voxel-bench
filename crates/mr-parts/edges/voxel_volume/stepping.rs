@@ -178,17 +178,20 @@ pub fn port(name: &'static str) -> Port {
     super::port(name).code("wgsl", WGSL)
 }
 
-/// The same stepping in WGSL: `volume_dda_enter(ray, lo, hi, tmax)` gives the walk
+/// The same stepping in WGSL: `volume_enter(ray, lo, hi, tmax)` where the ray enters the bounds
+/// (as [`enter`]; `inside` false when it misses them or they hold no cell),
+/// `volume_dda_enter(ray, lo, hi, tmax)` the walk
 /// (`inside` false when the ray misses the bounds), `volume_dda_step(w, ray)` and
 /// `volume_dda_jump(w, ray, clo, chi)` the walk one step or one jump on (`inside` false when it
 /// leaves; `volume_dda_step_masked(w, ray)` the step choosing its axis by masks, with no
 /// branch), `volume_dda_normal(w)` the face last crossed.
 pub const WGSL: &str = "
 struct VolumeDda { t: f32, t_out: f32, cell: vec3<i32>, axis: i32, step: vec3<i32>, lo: vec3<i32>, hi: vec3<i32>, inside: bool }
-fn volume_dda_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> VolumeDda {
-    var w: VolumeDda;
-    w.inside = false;
-    if (any(hi <= lo)) { return w; }
+struct VolumeEntry { t_in: f32, t_out: f32, axis: i32, inside: bool }
+fn volume_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> VolumeEntry {
+    var e: VolumeEntry;
+    e.inside = false;
+    if (any(hi <= lo)) { return e; }
     let lof = vec3<f32>(lo);
     let hif = vec3<f32>(hi);
     let o = ray.origin;
@@ -199,15 +202,27 @@ fn volume_dda_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> Volume
     for (var a = 0; a < 3; a++) {
         let under = o[a] < lof[a];
         let over = o[a] >= hif[a];
-        if (select(under, over, d[a] > 0.0) || (d[a] == 0.0 && over)) { return w; }
+        if (select(under, over, d[a] > 0.0) || (d[a] == 0.0 && over)) { return e; }
         if (d[a] == 0.0) { continue; }
         let near = (select(hif[a], lof[a], d[a] > 0.0) - o[a]) / d[a];
         let far = (select(lof[a], hif[a], d[a] > 0.0) - o[a]) / d[a];
         if (select(over, under, d[a] > 0.0) && near >= t0) { t0 = near; axis = a; }
         t1 = min(t1, far);
     }
-    if (!(t0 <= t1)) { return w; }
-    let t = t0;
+    e.t_in = t0; e.t_out = t1; e.axis = axis;
+    e.inside = t0 <= t1;
+    return e;
+}
+fn volume_dda_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> VolumeDda {
+    var w: VolumeDda;
+    w.inside = false;
+    let e = volume_enter(ray, lo, hi, tmax);
+    if (!e.inside) { return w; }
+    let o = ray.origin;
+    let d = ray.dir;
+    let t1 = e.t_out;
+    let axis = e.axis;
+    let t = e.t_in;
     let step = select(vec3<i32>(-1), vec3<i32>(1), d > vec3<f32>(0.0));
     var cell: vec3<i32>;
     for (var a = 0; a < 3; a++) {

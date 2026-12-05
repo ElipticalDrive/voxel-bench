@@ -7,34 +7,9 @@
 //! references, by the cells it misses; a step far below the cells' size scores nearer to it.
 use crate::edges::{
     ray_query::{self, Hit, Set, RayQuery},
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{self, VoxelVolume, stepping},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
-
-/// Where a ray enters the box `[lo, hi)` within `[0, tmax]`: `(t_in, t_out, axis entered)`, the
-/// axis `None` when it starts inside (each axis `[lo, hi)`: from `hi` a ray going down enters
-/// across it at once), of axes entered at once the highest (crossed last).
-fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, Option<usize>)> {
-    let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
-    for a in 0..3 {
-        let (o, d) = (ray.origin[a], ray.dir[a]);
-        let (before, past) = if d > 0.0 { (o < lo[a], o >= hi[a]) } else { (o >= hi[a], o < lo[a]) };
-        if past || (d == 0.0 && before) {
-            return None;
-        }
-        if d == 0.0 {
-            continue;
-        }
-        let (near, far) = if d > 0.0 { (lo[a], hi[a]) } else { (hi[a], lo[a]) };
-        let (near, far) = ((near - o) / d, (far - o) / d);
-        if before && near >= t0 {
-            (t0, axis) = (near, Some(a));
-        }
-        t1 = t1.min(far);
-    }
-    (t0 <= t1).then_some((t0, t1, axis))
-}
-
 
 /// The step between samples, in units of the ray's direction; a step below [`LEAST`] is [`LEAST`].
 const STEP: f64 = 0.5;
@@ -51,7 +26,7 @@ impl<V: VoxelVolume, O: Set> RayQuery<O> for March<V> {
         if (0..3).any(|a| hi[a] <= lo[a]) {
             return None;
         }
-        let (t_in, t_out, axis) = enter(ray, lo.map(|v| v as f32), hi.map(|v| v as f32), tmax)?;
+        let (t_in, t_out, axis) = stepping::enter(ray, lo.map(|v| v as f32), hi.map(|v| v as f32), tmax)?;
         let (o, d) = (ray.origin, ray.dir);
         let step = self.2.max(LEAST);
         let samples = (((t_out - t_in) / step) as u32).min(MOST);
@@ -88,25 +63,13 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var miss: $type.query;
     let lo = $volume.bounds_min();
     let hi = $volume.bounds_max();
-    if (any(hi <= lo)) { return miss; }
-    let lof = vec3<f32>(lo);
-    let hif = vec3<f32>(hi);
+    let e = volume_enter(ray, lo, hi, tmax);
+    if (!e.inside) { return miss; }
     let o = ray.origin;
     let d = ray.dir;
-    var t0 = 0.0;
-    var t1 = tmax;
-    var axis = -1;
-    for (var a = 0; a < 3; a++) {
-        let under = o[a] < lof[a];
-        let over = o[a] >= hif[a];
-        if (select(under, over, d[a] > 0.0) || (d[a] == 0.0 && over)) { return miss; }
-        if (d[a] == 0.0) { continue; }
-        let near = (select(hif[a], lof[a], d[a] > 0.0) - o[a]) / d[a];
-        let far = (select(lof[a], hif[a], d[a] > 0.0) - o[a]) / d[a];
-        if (select(over, under, d[a] > 0.0) && near >= t0) { t0 = near; axis = a; }
-        t1 = min(t1, far);
-    }
-    if (!(t0 <= t1)) { return miss; }
+    let t0 = e.t_in;
+    let t1 = e.t_out;
+    let axis = e.axis;
     let step = max(f32($knob.step), 0.015625);
     let samples = min(u32((t1 - t0) / step), 16384u);
     var before = vec3<i32>(0);
@@ -168,7 +131,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![voxel_volume::port("volume")],
+        inputs: vec![stepping::port("volume")],
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![KnobDecl {
             name: "step",
