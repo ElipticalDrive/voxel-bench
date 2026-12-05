@@ -11,7 +11,8 @@
 //! The lint of the WGSL is tried on planted code too (the tests not ignored).
 //!
 //! Not ignored, over the whole library: the lint; every top-level WGSL name of the edge types
-//! and the prelude declared once, none a builtin's or a keyword.
+//! and the prelude declared once, none a builtin's or a keyword; every top-level name of a
+//! component's WGSL written `$self.NAME`.
 mod naming;
 
 /// The part `MR_CHECK_COMPONENT` names, as (kind directory, name).
@@ -428,6 +429,24 @@ fn every_top_level_wgsl_name_of_the_edge_types_and_the_prelude_is_declared_once(
     }
     assert!(names.len() > 3, "the walk found only {} names", names.len());
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Every top-level name of a component's WGSL is written `$self.NAME` (rewritten per node, so
+/// two nodes of one component, or two components, never collide).
+#[test]
+fn every_top_level_name_of_a_components_wgsl_is_its_own() {
+    let lib = mr_parts::library();
+    let text = text_api(&lib);
+    let mut found = vec![];
+    for &(name, _) in &lib.components {
+        let c = lib.component(name).unwrap();
+        for (i, (_, code)) in c.code.iter().filter(|(api, _)| *api == text).enumerate() {
+            for n in top_level(code).into_iter().filter(|n| !n.starts_with("$self.")) {
+                found.push(format!("{name}: its WGSL #{i} declares `{n}` at module scope, not `$self.{n}`"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{} names:\n{}", found.len(), found.join("\n"));
 }
 
 /// The top-level names are found as written, those inside braces not, with each choice of a
