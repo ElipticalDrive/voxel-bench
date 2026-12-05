@@ -145,6 +145,8 @@ gestures! {
     LAST_ENTRY: Picker [By::Key(NONE, Key::ArrowUp)] "the one before";
     PAGE_DOWN: Picker [By::Key(NONE, Key::PageDown)] "a page on";
     PAGE_UP: Picker [By::Key(NONE, Key::PageUp)] "a page back";
+    FOLD: Picker [By::Key(NONE, Key::ArrowLeft)] "in the tree of graph files: fold the branch (at a file, its branch)";
+    UNFOLD: Picker [By::Key(NONE, Key::ArrowRight)] "in the tree of graph files: open the branch";
     CHOOSE: Picker [By::Key(NONE, Key::Enter), By::Click(NONE, LEFT)] "pick the entry";
     CLOSE: Picker [By::Key(NONE, Key::Escape)] "close it";
 

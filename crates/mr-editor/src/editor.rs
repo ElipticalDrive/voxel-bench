@@ -129,6 +129,8 @@ pub struct Editor {
     pub held: bool,
     pub cap: Option<f64>,
     pub want: Option<f64>,
+    /// The graph files listed, not shown as a tree of their kinds.
+    pub picker_list: bool,
     /// What starts a worker process.
     pub launch: Launch,
     pub view: View,
@@ -202,6 +204,7 @@ impl Default for Editor {
             paused: false,
             held: false,
             cap: None,
+            picker_list: false,
             want: None,
             launch: Launch::default(),
             view: View { overlays: true, ..View::default() },
@@ -737,6 +740,7 @@ impl Editor {
             Command::Split(share) => self.docks.set_split(share),
             Command::Swap => self.docks.swap(),
             Command::Scale(s) => self.scales.interface = Scales::one(s)?,
+            Command::PickerList(list) => self.picker_list = list,
             Command::TextScale(s) => self.scales.text = Scales::one(s)?,
             Command::Preferences(on) => self.preferences = on,
             Command::Heard => self.notice = None,

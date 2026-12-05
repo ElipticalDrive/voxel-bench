@@ -200,6 +200,8 @@ pub enum Command {
     Leave,
     /// Takes back a question asked before closing.
     Stay,
+    /// The graph files listed (true) or as a tree of their kinds (false).
+    PickerList(bool),
 }
 
 /// Commands waiting for the editor.
@@ -523,6 +525,7 @@ impl Command {
             ["split", v] => Command::Split(given(v)? as f32),
             ["swap"] => Command::Swap,
             ["scale", v] => Command::Scale(given(v)? as f32),
+            ["picker", w @ ("tree" | "list")] => Command::PickerList(*w == "list"),
             ["text-scale", v] => Command::TextScale(given(v)? as f32),
             ["preferences", w] => Command::Preferences(on_off(w)?),
             ["heard"] => Command::Heard,

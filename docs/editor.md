@@ -87,7 +87,19 @@ Esc in a tile leaves it.
   best). A facet of more than six values shows six (and any chosen), then `+N`, a chip that opens
   it; `−` folds it again. A click keeps only the files
   having it, another click lets it go, several keep the files having every one, and the words
-  typed narrow the list as well. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
+  typed narrow the list as well. Above the files, `tree | list` (kept with the session): as a
+  tree (the default), the files are classed by kinds derived from each graph, nothing named by
+  hand, rank by rank: how the image comes about (the node type of what feeds the first node
+  every input reaches, from where two inputs meet: `query_hits`, `face_hits`, `height_hits`,
+  `tiled_hits`), what stands between it and the inputs that reach that node only through it
+  (the components fed by those inputs alone, `dense_grid → dda`), where those run (devices,
+  APIs stated) and the variant (a reference among them, `post`: nodes after that first node,
+  edges `asynchronous`, `late`, `iterated`; else `plain`). Each branch shows its name and how
+  many files are under it; kinds all its files share are joined into its line. A click or Enter
+  opens or folds a branch, Right opens and Left folds it (at a file, its branch). The words
+  typed and the chips narrow the tree: branches of no match are gone, the rest open. A file of
+  no kind (not read, or `New`) stands at the top. As a list, the files are in their groups as
+  before. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
   and the file read is refused there: a copy never writes it. The picker grows to fit its entries' names, up to the window's width; a path too
   long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
@@ -222,7 +234,8 @@ gestures](#keys-and-gestures)):
   by node type), an entry's documentation on hover, ✔ at what is chosen now. What cannot fit comes
   last, dim, with the reason in words, and so does a component whose description the library
   refuses, with the library's reason; picking it still makes the edit, and the compile says what
-  is wrong. Up, Down, PageUp, PageDown move, Enter or a click picks, Esc closes.
+  is wrong. Up, Down, PageUp, PageDown move (in the tree of graph files Left and Right fold and
+  open), Enter or a click picks, Esc closes.
 - *A component changed.* Click a node's component: another of the same node type is picked, and
   the knobs it does not declare and the edges at ports it has not are dropped, which the log
   says; an output node at a port it has not stays and says so.
@@ -488,6 +501,8 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key.
 | Up | the one before |
 | PageDown | a page on |
 | PageUp | a page back |
+| Left | in the tree of graph files: fold the branch (at a file, its branch) |
+| Right | in the tree of graph files: open the branch |
 | Enter, left click | pick the entry |
 | Escape | close it |
 
@@ -520,7 +535,7 @@ What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set
 | `docks` | each pane's place, the tabs in front, collapsed docks, sizes |
 | `recent` | the recent graph files |
 | `sections` | the groups of the Status and Library opened and folded |
-| `session` | the open graphs and how each is arranged, fed, run, checked; the camera, speed, cap, rate |
+| `session` | the open graphs and how each is arranged, fed, run, checked; the camera, speed, cap, rate; the graph files listed or as a tree |
 | `drafts/` | per running editor: the text of graphs with unsaved edits, and a lock |
 | `editor.ron` | the window's place and size (with none kept, the window opens at 80 % of its screen) and how far panes are scrolled |
 
@@ -567,6 +582,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `swap` |  | the view and the graph change places (the toolbar's arrows) |
 | `scale` | `N` | the interface scale (0.5 to 3) |
 | `text-scale` | `N` | the text scale beside it (0.5 to 3) |
+| `picker` | `tree/list` | graph files shown as a tree of their kinds, or listed |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
 | `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of GRAPH` shows that graph |

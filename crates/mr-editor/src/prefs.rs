@@ -206,6 +206,8 @@ pub struct Kept {
     pub speed: Option<f64>,
     pub cap: Option<f64>,
     pub want: Option<f64>,
+    /// The graph files listed, not shown as a tree.
+    pub list: bool,
 }
 
 impl Kept {
@@ -218,6 +220,7 @@ impl Kept {
             speed: Some(editor.speed),
             cap: editor.cap,
             want: editor.want,
+            list: editor.picker_list,
         }
     }
 
@@ -230,6 +233,9 @@ impl Kept {
             if let Some(v) = v {
                 out += &format!("{name} {v}\n");
             }
+        }
+        if self.list {
+            out += "picker list\n";
         }
         out + &self.graphs.iter().map(Was::lines).collect::<String>()
     }
@@ -254,6 +260,7 @@ impl Kept {
                 ["speed", v] => k.speed = rate(v)?,
                 ["cap", v] => k.cap = rate(v)?,
                 ["want", v] => k.want = rate(v)?,
+                ["picker", "list"] => k.list = true,
                 _ => return Err(format!("`{line}` says nothing of a session")),
             }
         }
@@ -350,7 +357,7 @@ impl Store {
         }
         let kept = self.read(editor, SESSION, Kept::parse).unwrap_or_default();
         editor.speed = kept.speed.unwrap_or(editor.speed);
-        (editor.cap, editor.want) = (kept.cap, kept.want);
+        (editor.cap, editor.want, editor.picker_list) = (kept.cap, kept.want, kept.list);
         let mut graphs = kept.graphs;
         if paths.is_empty() {
             editor.pose = kept.pose;

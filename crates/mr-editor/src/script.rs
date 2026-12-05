@@ -30,6 +30,7 @@
 //! swap
 //! scale 1.25
 //! text-scale 1.1
+//! picker list
 //! preferences on
 //! heard
 //! pick node n
@@ -269,6 +270,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("swap", "", "the view and the graph change places (the toolbar's arrows)"),
     ("scale", "N", "the interface scale (0.5 to 3)"),
     ("text-scale", "N", "the text scale beside it (0.5 to 3)"),
+    ("picker", "tree/list", "graph files shown as a tree of their kinds, or listed"),
     ("preferences", "on/off", "the preferences window"),
     ("heard", "", "take the notice of a start away"),
     ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of GRAPH` shows that graph"),

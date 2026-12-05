@@ -4,7 +4,7 @@ use egui::{Color32, FontId, Popup, PopupCloseBehavior, Pos2, Rect, RichText, Scr
 
 use super::{ORANGE, keys, knobs};
 use crate::{
-    choose::{self, Card, Chip, Choice, Entry, Group},
+    choose::{self, Card, Chip, Choice, Entry, Group, Twig},
     command::{Ask, Asked, Command},
     editor::Editor,
 };
@@ -43,16 +43,35 @@ pub struct Picker {
     card: Option<Card>,
     /// Whether the keys moved since the pointer last moved.
     keyed: bool,
+    /// The branches of the tree of kinds folded or opened against their default.
+    toggled: Vec<String>,
+    /// Whether the graph files are listed, as the editor keeps it; and a click on `tree | list`.
+    list: bool,
+    flip: Option<bool>,
 }
 
 /// A facet and a value of it.
 type Fact = (String, String);
 
-/// A row of the list.
+/// A row of the list: a group's name, an entry (its index among the rows the keys go to, its
+/// depth in the tree), a branch of the tree of kinds (its index).
 enum Row<'a> {
     Group(&'a Group),
-    Entry(usize, &'a Entry),
+    Entry(usize, usize, &'a Entry),
+    Branch(usize, Twig<'a>),
 }
+
+impl Row<'_> {
+    fn at(&self) -> Option<usize> {
+        match self {
+            Row::Group(_) => None,
+            Row::Entry(k, ..) | Row::Branch(k, _) => Some(*k),
+        }
+    }
+}
+
+/// How far in a row of depth one is drawn.
+const INDENT: f32 = 14.0;
 
 /// What the choice is of, in words.
 fn title(choice: &Choice) -> String {
@@ -90,6 +109,7 @@ impl Picker {
         if self.of != count {
             *self = Picker { of: count, filter, ..Picker::default() };
         }
+        self.list = editor.picker_list;
         let version = editor.shown().map_or(0, |o| o.doc.version());
         let now = (self.filter.clone(), version, editor.heads.len(), self.chosen.clone());
         if self.listed.as_ref() != Some(&now) {
@@ -116,6 +136,9 @@ impl Picker {
         if let (Some(shown), Some(card)) = (shown, &self.card) {
             card_beside(ui, shown.response.rect, card);
         }
+        if let Some(list) = self.flip.take() {
+            editor.push(Command::PickerList(list));
+        }
         if let Some(key) = picked {
             editor.push(Command::Choose(key));
         } else if !open {
@@ -131,6 +154,10 @@ impl Picker {
         let key = |g: keys::Gesture| g.taken(ui.ctx());
         let step = key(keys::NEXT_ENTRY) as isize - key(keys::LAST_ENTRY) as isize + 12 * (key(keys::PAGE_DOWN) as isize - key(keys::PAGE_UP) as isize);
         let enter = key(keys::CHOOSE);
+        // Taken before the filter is drawn, which would move its cursor by them.
+        let kinds = self.groups.iter().flat_map(|g| &g.entries).any(|e| !e.kinds.is_empty());
+        let tree = kinds && !self.list;
+        let (fold, unfold) = if tree { (key(keys::FOLD), key(keys::UNFOLD)) } else { (false, false) };
         ui.label(RichText::new(title(choice)).color(knobs::DIM));
         let edit = TextEdit::singleline(&mut self.filter).hint_text("filter").desired_width(f32::INFINITY);
         let field = ui.add(edit);
@@ -143,18 +170,61 @@ impl Picker {
             None => {}
         }
         let groups = std::mem::take(&mut self.groups);
+        if kinds {
+            ui.horizontal(|ui| {
+                for (list, name) in [(false, "tree"), (true, "list")] {
+                    if ui.selectable_label(self.list == list, name).clicked() && self.list != list {
+                        self.flip = Some(list);
+                    }
+                }
+            });
+        }
         let mut rows = vec![];
-        for g in &groups {
-            if !g.name.is_empty() {
-                rows.push(Row::Group(g));
+        if tree {
+            let narrowed = !self.filter.trim().is_empty() || !self.chosen.is_empty();
+            for t in choose::tree(&groups, &self.toggled, narrowed) {
+                rows.push(match t {
+                    Twig::Leaf { depth, entry } => Row::Entry(0, depth, entry),
+                    branch => Row::Branch(0, branch),
+                });
             }
-            rows.extend(g.entries.iter().map(|e| Row::Entry(0, e)));
+        } else {
+            for g in &groups {
+                if !g.name.is_empty() {
+                    rows.push(Row::Group(g));
+                }
+                rows.extend(g.entries.iter().map(|e| Row::Entry(0, 0, e)));
+            }
         }
         let mut count = 0;
         for r in &mut rows {
-            if let Row::Entry(k, _) = r {
+            if let Row::Entry(k, ..) | Row::Branch(k, _) = r {
                 *k = count;
                 count += 1;
+            }
+        }
+        if tree && count > 0 {
+            let at = self.at.min(count - 1);
+            let place = rows.iter().position(|r| r.at() == Some(at)).unwrap_or(0);
+            // At a file, folding folds its branch and goes to it.
+            let (place, path, open) = match &rows[place] {
+                Row::Entry(_, depth, _) => {
+                    let parent = rows[..place].iter().rposition(|r| matches!(r, Row::Branch(_, Twig::Branch { depth: d, .. }) if d < depth));
+                    match parent.map(|p| (p, &rows[p])) {
+                        Some((p, Row::Branch(_, Twig::Branch { path, open, .. }))) => (p, Some(path.clone()), *open),
+                        _ => (place, None, false),
+                    }
+                }
+                Row::Branch(_, Twig::Branch { path, open, .. }) => (place, Some(path.clone()), *open),
+                _ => (place, None, false),
+            };
+            if let Some(path) = path.filter(|_| (fold && open) || (unfold && !open) || (enter && matches!(rows[place], Row::Branch(..)) && rows[place].at() == Some(at))) {
+                self.toggled = choose::toggled(&self.toggled, &path);
+                self.at = rows[place].at().unwrap_or(at);
+                drop(rows);
+                self.groups = groups;
+                ui.ctx().request_repaint();
+                return None;
             }
         }
         let mut picked = None;
@@ -170,7 +240,7 @@ impl Picker {
         } else {
             self.at = self.at.saturating_add_signed(step).min(count - 1);
             // What the keys are at stays in view.
-            let place = rows.iter().position(|r| matches!(r, Row::Entry(k, _) if *k == self.at)).unwrap_or(0) as f32 * tall;
+            let place = rows.iter().position(|r| r.at() == Some(self.at)).unwrap_or(0) as f32 * tall;
             let high = HEIGHT.min(tall * rows.len() as f32);
             let mut list = ScrollArea::vertical().id_salt("list").max_height(HEIGHT).auto_shrink([false, true]);
             if step != 0 {
@@ -189,8 +259,16 @@ impl Picker {
                                 response.on_hover_text(&g.doc);
                             }
                         }
-                        Row::Entry(k, e) => {
-                            entry(ui, e, rect, *k == self.at, response.hovered());
+                        Row::Branch(k, Twig::Branch { depth, path, name, count, open }) => {
+                            branch(ui, rect.with_min_x(rect.min.x + *depth as f32 * INDENT), (name, *count, *open), *k == self.at, response.hovered());
+                            if response.clicked() {
+                                self.toggled = choose::toggled(&self.toggled, path);
+                                self.at = *k;
+                            }
+                        }
+                        Row::Branch(..) => {}
+                        Row::Entry(k, depth, e) => {
+                            entry(ui, e, rect.with_min_x(rect.min.x + *depth as f32 * INDENT), *k == self.at, response.hovered());
                             if response.clicked() {
                                 picked = Some(e.key.clone());
                             }
@@ -217,13 +295,13 @@ impl Picker {
             self.offset = out.state.offset.y;
             if let Some(k) = choose::carded(hovered, self.at, self.keyed) {
                 self.card = rows.iter().find_map(|r| match r {
-                    Row::Entry(j, e) if *j == k => Card::of(e),
+                    Row::Entry(j, _, e) if *j == k => Card::of(e),
                     _ => None,
                 });
             }
             if enter {
                 picked = rows.iter().find_map(|r| match r {
-                    Row::Entry(k, e) if *k == self.at => Some(e.key.clone()),
+                    Row::Entry(k, _, e) if *k == self.at => Some(e.key.clone()),
                     _ => None,
                 });
             }
@@ -461,4 +539,18 @@ fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
         let g = row(said, &small, colour, room);
         painter.galley(middle(x + 2.0, &g), g, colour);
     }
+}
+
+/// A branch of the tree of kinds: folded or open, its name, how many files are under it.
+fn branch(ui: &Ui, rect: Rect, (name, count, open): (&str, usize, bool), at: bool, hovered: bool) {
+    let painter = ui.painter_at(rect);
+    if at || hovered {
+        painter.rect_filled(rect, 3.0, if at { Color32::from_rgb(44, 66, 104) } else { Color32::from_gray(50) });
+    }
+    let s = super::text_scale(ui);
+    let text = format!("{} {name}  ({count})", if open { "▾" } else { "▸" });
+    let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(13.0 * s), super::BLUE);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 12.0).max(1.0));
+    let g = painter.layout_job(job);
+    painter.galley(egui::pos2(rect.min.x + 6.0, rect.center().y - g.size().y / 2.0), g, super::BLUE);
 }

@@ -553,6 +553,8 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     }
     let mut texts = painted(&mut app, &ctx, 0.0, vec![]);
     app.editor.recent = vec![wide.clone().into(), wider.into()];
+    // Listed: in the tree, both would be folded into their kind.
+    app.editor.push(Command::parse("picker list").unwrap());
     app.editor.push(Command::parse("ask file").unwrap());
     for k in 1..4 {
         texts = painted(&mut app, &ctx, k as f64 / 60.0, vec![]);
@@ -885,4 +887,42 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         assert_eq!(seen(&drawn, &failed), Seen { tile: false, canvas: false }, "{place}");
         assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: false }, "{place}");
     }
+}
+
+#[test]
+fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_listed() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[], None);
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events| {
+        time += 1.0 / 60.0;
+        painted(app, &ctx, time, events)
+    };
+    let key = |k| vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let has = |texts: &[(String, egui::Rect)], what: &str| texts.iter().any(|t| t.0.contains(what));
+    app.editor.push(Command::parse("ask file").unwrap());
+    let mut texts = vec![];
+    for _ in 0..4 {
+        texts = frame(&mut app, vec![]);
+    }
+    // Folded: the first rank's branches with their counts, no file of them.
+    assert!(has(&texts, "▸ query_hits  (19)") && has(&texts, "tree") && !has(&texts, "spine.graph"), "{texts:?}");
+    // From New down to the first branch; the right arrow opens it, the left folds it again.
+    frame(&mut app, key(egui::Key::ArrowDown));
+    frame(&mut app, key(egui::Key::ArrowRight));
+    let texts = frame(&mut app, vec![]);
+    assert!(has(&texts, "▾ face_hits  (5)") && has(&texts, "▸ dense_grid → dda  (2)"), "{texts:?}");
+    frame(&mut app, key(egui::Key::ArrowLeft));
+    let texts = frame(&mut app, vec![]);
+    assert!(has(&texts, "▸ face_hits  (5)") && !has(&texts, "dense_grid → dda"), "{texts:?}");
+    // Typed words open every branch of a match and hide the others.
+    frame(&mut app, vec![egui::Event::Text("async".into())]);
+    frame(&mut app, vec![]);
+    let texts = frame(&mut app, vec![]);
+    assert!(has(&texts, "spine-async.graph") && !has(&texts, "face_hits  ("), "{texts:?}");
+    // Listed, as it was, and kept so.
+    app.editor.push(Command::parse("picker list").unwrap());
+    frame(&mut app, vec![]);
+    let texts = frame(&mut app, vec![]);
+    assert!(app.editor.picker_list && has(&texts, "graphs/") && !has(&texts, "query_hits  ("), "{texts:?}");
 }
