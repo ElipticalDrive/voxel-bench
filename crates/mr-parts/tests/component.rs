@@ -460,7 +460,7 @@ fn every_top_level_name_of_a_components_wgsl_is_its_own() {
 fn every_directive_of_a_components_code_names_what_it_declares() {
     let lib = mr_parts::library();
     let mut found = vec![];
-    for &(name, _) in &lib.components {
+    for &(name, _) in lib.components() {
         let c = lib.component(name).unwrap();
         let ports = || c.inputs.iter().chain(&c.outputs);
         let features: BTreeSet<&str> =
