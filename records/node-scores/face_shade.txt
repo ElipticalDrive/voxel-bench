@@ -1,10 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-face_shade vs material_shade (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-face_shade vs material_shade (scalar on cpu; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-face_shade vs material_shade (scalar on cpu; lighting without; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-face_shade vs material_shade (scalar on cpu; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without; fed by face_rays, random_camera, face_list, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12288/12288
+face_shade vs material_shade (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12276/12276
+face_shade vs material_shade (scalar on cpu; lighting without; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12276/12276
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12276/12276
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)	colour	12276/12276

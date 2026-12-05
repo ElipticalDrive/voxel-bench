@@ -1,4 +1,3 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-bounce_rays vs bounce_reference (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights, random_sunlight, random_camera, block_walk, cell_boxes, random_changes)	colour	12288/12288
-bounce_rays vs bounce_reference (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights, random_sunlight, random_camera, brute_walk, cell_map, random_changes)	colour	12288/12288
+bounce_rays vs bounce_reference (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights, random_sunlight, random_camera, block_walk, cell_boxes, random_changes)	colour	12276/12276

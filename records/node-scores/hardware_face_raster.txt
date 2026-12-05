@@ -2,5 +2,5 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	9165/13068	t=3903 largest 8 by 0,3128,743,31,1
 hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	9165/13068	t=3903 largest 8 by 0,3128,743,31,1
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	7598/12288	t=4690 largest 17 by 0,3865,813,10,1,1
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	7598/12288	t=4690 largest 17 by 0,3865,813,10,1,1
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; fed by random_camera, face_list, random_changes, random_pose)	hits	7210/12276	t=5066 largest 44 by 0,3881,1093,79,9,3,1
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	7210/12276	t=5066 largest 44 by 0,3881,1093,79,9,3,1

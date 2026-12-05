@@ -4,7 +4,7 @@ tile_binned_faces vs face_rays (scalar on cpu; camera between; view odd; fed by 
 tile_binned_faces vs face_rays (scalar on cpu; camera between; view odd; hits gives no mark; fed by random_camera, face_list, random_changes, random_pose)	hits	13068/13068
 tile_binned_faces vs face_rays (scalar on cpu; camera between; view odd; hits gives no mark; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	13068/13068
 tile_binned_faces vs face_rays (scalar on cpu; camera between; view odd; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	13068/13068
-tile_binned_faces vs face_rays (scalar on cpu; fed by random_camera, face_list, random_changes, random_pose)	hits	12288/12288
-tile_binned_faces vs face_rays (scalar on cpu; hits gives no mark; fed by random_camera, face_list, random_changes, random_pose)	hits	12288/12288
-tile_binned_faces vs face_rays (scalar on cpu; hits gives no mark; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	12288/12288
-tile_binned_faces vs face_rays (scalar on cpu; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	12288/12288
+tile_binned_faces vs face_rays (scalar on cpu; fed by random_camera, face_list, random_changes, random_pose)	hits	12276/12276
+tile_binned_faces vs face_rays (scalar on cpu; hits gives no mark; fed by random_camera, face_list, random_changes, random_pose)	hits	12276/12276
+tile_binned_faces vs face_rays (scalar on cpu; hits gives no mark; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	12276/12276
+tile_binned_faces vs face_rays (scalar on cpu; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)	hits	12276/12276

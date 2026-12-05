@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-exposed_faces vs face_list (scalar on cpu; update patch; fed by random_changes)	faces.samples	12288/12288
-exposed_faces vs face_list (scalar on cpu; update rebuild; fed by random_changes)	faces.samples	12288/12288
+exposed_faces vs face_list (scalar on cpu; update patch; fed by random_changes)	faces.samples	12276/12276
+exposed_faces vs face_list (scalar on cpu; update rebuild; fed by random_changes)	faces.samples	12276/12276

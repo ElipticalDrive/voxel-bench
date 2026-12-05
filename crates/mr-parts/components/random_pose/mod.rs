@@ -52,8 +52,8 @@ pub fn component() -> Component {
         knobs: vec![
             knob("seed", 1.0, "which poses and lenses"),
             knob("distance", 30.0, "eyes within this many cells of the origin"),
-            knob("w", 32.0, "the output's width"),
-            knob("h", 32.0, "the output's height"),
+            knob("w", 33.0, "the output's width"),
+            knob("h", 31.0, "the output's height"),
         ],
         functions: vec![FnDecl {
             reads: vec![Read::State],
