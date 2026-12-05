@@ -26,6 +26,7 @@ use crate::{
     doc::{Item, Layout},
     docks::Docks,
     editor::{Editor, Open, same_file},
+    files::{Then, Way},
     said::{Kind, Said},
 };
 
@@ -475,7 +476,7 @@ impl Store {
             return;
         }
         let now = now || self.looked.is_none_or(|t| t.elapsed() >= EVERY);
-        let mut failed = self.draft(editor, now);
+        let failed = self.draft(editor, now);
         if now {
             self.looked = Some(Instant::now());
             let recent = editor.recent.iter().map(|p| format!("{}\n", std::path::absolute(p).unwrap_or(p.clone()).display()));
@@ -484,10 +485,14 @@ impl Store {
                 if self.written.get(file) == Some(&text) {
                     continue;
                 }
-                match write(&self.dir.join(file), &text) {
-                    Ok(()) => drop(self.written.insert(file, text)),
-                    Err(e) => failed.push(e),
-                }
+                // Written on a thread; what is asked is taken as written: a write that fails is
+                // refused once it failed, and asked again once what the file is to hold changes.
+                let path = self.dir.join(file);
+                self.written.insert(file, text.clone());
+                editor.files.put(&path.clone(), Way::Aside, move || {
+                    let done = write(&path, &text);
+                    Box::new(move |_: &mut Editor| done) as Then
+                });
             }
         }
         for e in failed {
@@ -497,9 +502,10 @@ impl Store {
         }
     }
 
-    /// The editor closes: no draft stays.
+    /// The editor closes: what is kept is written before it returns, and no draft stays.
     pub fn end(&mut self, editor: &mut Editor) {
         self.keep(editor, true);
+        editor.finish_files();
         self.ended = true;
         if let Some((dir, lock)) = self.drafts.take() {
             drop(lock);

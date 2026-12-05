@@ -428,7 +428,7 @@ impl Editor {
             if !self.looked.insert(path.clone()) {
                 continue;
             }
-            self.files.put(&path.clone(), Way::Look, move || {
+            self.files.put(&path.clone(), Way::Aside, move || {
                 let head = choose::head(&path);
                 Box::new(move |e: &mut Editor| {
                     if e.heads_of == count {
@@ -438,6 +438,19 @@ impl Editor {
                 }) as Then
             });
         }
+    }
+
+    /// Waits for every file's work to end, making what each found; what was refused.
+    pub fn finish_files(&mut self) -> Vec<String> {
+        let mut refused = vec![];
+        while self.files.busy() {
+            for then in self.files.wait() {
+                if let Err(e) = then(self) {
+                    self.refuse(&mut refused, e);
+                }
+            }
+        }
+        refused
     }
 
     /// Reads the graph at `path` on a thread; it is opened once read (`copy`: as a copy).

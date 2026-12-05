@@ -1853,6 +1853,54 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
 
 #[cfg(unix)]
 #[test]
+fn what_is_kept_is_written_off_the_ui_thread_and_whole_before_the_end() {
+    let ctx = egui::Context::default();
+    let dir = config("kept-held");
+    let mut app = App::kept(&[], None, dir.clone());
+    fs::create_dir_all(&dir).unwrap();
+    // A file is written whole or not at all: beside it first, then put in its place.
+    let (beside, scales) = (dir.join("scales.new"), dir.join("scales"));
+    let fifo = |p: &PathBuf| assert!(std::process::Command::new("mkfifo").arg(p).status().unwrap().success());
+    fifo(&beside);
+    app.editor.push(Command::parse("scale 1.5").unwrap());
+    // Frames go on while nobody reads the file.
+    for _ in 0..20 {
+        app.logic(&ctx);
+    }
+    let (held, refused, words) = (beside.exists() && !scales.exists(), app.editor.refused.clone(), app.editor.files.words());
+    // Read before any assertion: a test that fails with the write held never ends.
+    let written = fs::read_to_string(&beside).unwrap();
+    assert!(held && refused.is_none(), "{refused:?}");
+    assert!(words.is_empty(), "what is kept is not said: {words:?}");
+    assert!(written.contains("1.5"), "{written}");
+    assert!(app.editor.settle().is_empty());
+    assert!(!beside.exists() && scales.exists());
+    // Ending, the editor waits until what is kept is written.
+    fs::remove_file(&scales).unwrap();
+    fifo(&beside);
+    let reader = std::thread::spawn({
+        let beside = beside.clone();
+        move || fs::read_to_string(&beside).unwrap()
+    });
+    app.editor.push(Command::parse("scale 1.25").unwrap());
+    app.editor.push(Command::Leave);
+    app.logic(&ctx);
+    let ended = (!beside.exists(), scales.exists());
+    assert!(reader.join().unwrap().contains("1.25"));
+    assert_eq!(ended, (true, true), "written and put in its place before the end returned");
+    // One that cannot be written is refused once it failed (the pipe put in place is taken
+    // out first: the next editor reads what is kept).
+    fs::remove_file(&scales).unwrap();
+    let mut app = App::kept(&[], None, dir.clone());
+    fs::create_dir_all(dir.join("docks.new")).unwrap();
+    app.editor.push(Command::parse("dock keys window").unwrap());
+    app.logic(&ctx);
+    let refused = app.editor.settle();
+    assert!(refused.len() == 1 && refused[0].contains("docks: "), "{refused:?}");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_picture_is_encoded_and_written_off_the_ui_thread() {
     let file = pipe("picture-held", "shot.png");
     let mut e = Editor::default();
