@@ -81,10 +81,22 @@ def took():
     return f"{s:.0f} s"
 
 
+# The NVIDIA driver's shader cache for the runs, of their own and larger than the shared one
+# (~/.cache/nvidia, 1 GB, kept full by everything else, so the tests' ~1800 pipelines of one
+# binary were compiled anew each run): references.rs values_made_for_a_case_meet_it spent 717
+# CPU-s, 421 s of them building pipelines, then 377 CPU-s, 14 s building, its cache warm. Kept
+# across worktrees; the driver drops the oldest beyond the size. Set by hand, they are kept.
+SHADERS = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache")
+SHADERS = SHADERS / "mr-shaders"
+
+
 def cargo(args, log, env=None):
+    SHADERS.mkdir(parents=True, exist_ok=True)
+    cache = {"__GL_SHADER_DISK_CACHE_PATH": str(SHADERS),
+             "__GL_SHADER_DISK_CACHE_SIZE": str(4 << 30)}
     with open(log, "w") as f:
         s = subprocess.run(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                           env={**os.environ, **(env or {})}).returncode
+                           env={**cache, **os.environ, **(env or {})}).returncode
     return s, log.read_text(errors="replace")
 
 
