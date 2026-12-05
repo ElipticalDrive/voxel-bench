@@ -12,8 +12,6 @@ use std::{
 };
 
 use mr_core::{Graph, Invalid, Need, Program, graph::{EdgeSpec, End}};
-/// What only the tests holding a file by a named pipe use.
-#[cfg(unix)]
 use mr_editor::{command::Ask, editor::Editor};
 use mr_editor::{
     App,
