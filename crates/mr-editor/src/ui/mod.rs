@@ -24,6 +24,7 @@ mod tile;
 mod toolbar;
 mod viewport;
 mod cost;
+mod explain;
 mod inputs;
 
 use crate::{

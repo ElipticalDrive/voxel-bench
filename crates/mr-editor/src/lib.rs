@@ -33,6 +33,7 @@ pub mod sketch;
 pub mod ui;
 pub mod values;
 pub mod cost;
+pub mod explain;
 
 use command::Command;
 use editor::Editor;

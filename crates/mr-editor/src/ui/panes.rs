@@ -116,6 +116,7 @@ pub static PANES: &[About] = &[
     },
     About { pane: Pane("cost"), icon: "🔥", title: "Cost", doc: "what the shown graph's frame costs, row by row: functions, the rest, unaccounted", home: Place::Group(Group::RightLower), bare: false, window: [640.0, 760.0], draw: |_, e, ui| super::cost::pane(e, ui) },
     About { pane: Pane("inputs"), icon: "📥", title: "Inputs", doc: "every input node of the shown graph, its fields, world and settings, with a filter", home: Place::Group(Group::RightLower), bare: false, window: [520.0, 760.0], draw: |u, e, ui| u.inputs.draw(e, ui) },
+    About { pane: Pane("explain"), icon: "💡", title: "Explain", doc: "what is selected, in sentences; with nothing selected, what each mark of the canvas means", home: Place::Group(Group::RightLower), bare: false, window: [560.0, 760.0], draw: |_, e, ui| super::explain::pane(e, ui) },
 ];
 
 impl Pane {

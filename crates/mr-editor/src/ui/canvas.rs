@@ -807,13 +807,7 @@ impl Canvas {
         let size = (4.5 * z).max(2.0);
         let dim = |c: Color32| if lit == Lit::Not { c.gamma_multiply(0.3) } else { c };
         let colour = dim(type_colour(p.about.ty.as_deref()));
-        let ring = match p.lack {
-            _ if !p.about.declared => Some(RED),
-            Lack::Nothing => None,
-            Lack::Needed => Some(RED),
-            Lack::Optional => Some(Color32::from_gray(130)),
-            Lack::OneOf => Some(ORANGE),
-        };
+        let ring = if p.about.declared { ring(p.lack) } else { Some(RED) };
         if lit == Lit::Fits {
             ui.painter().circle(at, size + 4.0 * z.max(0.7), type_colour(p.about.ty.as_deref()).gamma_multiply(0.35), Stroke::new((1.8 * z).max(1.0), PICKED));
         }
@@ -1234,5 +1228,59 @@ fn wire(ui: &Ui, line: &Line, path: &[Pos2], frame: &Frame, picked: bool, bright
         let tip = *b - d * 4.0 * frame.zoom;
         let (back, side) = (tip - d * 6.5 * z, Vec2::new(-d.y, d.x) * 3.6 * z);
         painter.add(Shape::convex_polygon(vec![tip, back + side, back - side], colour, Stroke::NONE));
+    }
+}
+
+/// The ring of an input port lacking `lack`; none where it lacks nothing.
+fn ring(lack: Lack) -> Option<Color32> {
+    match lack {
+        Lack::Nothing => None,
+        Lack::Needed => Some(RED),
+        Lack::Optional => Some(Color32::from_gray(130)),
+        Lack::OneOf => Some(ORANGE),
+    }
+}
+
+/// A mark of [`crate::explain::MARKS`] drawn small in `r` by the canvas's own drawing, for the
+/// legend.
+pub fn sample(ui: &Ui, r: Rect, sample: crate::explain::Sample) {
+    use crate::explain::Sample;
+    let painter = ui.painter();
+    painter.rect_filled(r, 2.0, BACK);
+    let frame = Frame { rect: r, at: Pos2::ZERO, zoom: 1.0 };
+    let path = [r.left_center() + Vec2::new(4.0, 0.0), r.right_center() - Vec2::new(4.0, 0.0)];
+    let typed = Some("a type".to_string());
+    let line = |ty: Option<String>, timing, reasons: Vec<String>| Line { item: Item::Node(String::new()), ty, timing, ends: (0, 0), marks: vec![], how: vec![], reasons, start: [0.0; 2], end: [0.0; 2], way: vec![] };
+    let font = FontId::proportional(CHIP);
+    match sample {
+        Sample::Port(lack) => {
+            let at = r.center();
+            let _ = match ring(lack) {
+                Some(c) => painter.circle(at, 4.5, BACK, Stroke::new(1.8, c)),
+                None => painter.circle(at, 4.5, type_colour(typed.as_deref()), Stroke::new(1.0, BACK)),
+            };
+        }
+        Sample::Wire(t) => wire(ui, &line(typed, t, vec![]), &path, &frame, false, false, false),
+        Sample::Untyped => wire(ui, &line(None, Timing::InFrame, vec![]), &path, &frame, false, false, false),
+        Sample::Wrong => wire(ui, &line(typed, Timing::InFrame, vec![String::new()]), &path, &frame, false, false, false),
+        Sample::Selected => wire(ui, &line(typed, Timing::InFrame, vec![]), &path, &frame, true, false, false),
+        Sample::NodeWrong => {
+            painter.rect(r.shrink(2.0), 3.0, BOX, Stroke::new(1.5, RED), StrokeKind::Inside);
+            painter.text(r.center(), Align2::CENTER_CENTER, "⚠", font, RED);
+        }
+        Sample::Failed => {
+            painter.text(r.center(), Align2::CENTER_CENTER, "failed", font, Color32::WHITE);
+        }
+        Sample::Knob { default } => {
+            let colour = if default { knobs::DIM } else { knobs::BRIGHT };
+            painter.text(r.center(), Align2::CENTER_CENTER, "0.5", font, colour);
+        }
+        Sample::Badge(words) => {
+            let colour = type_colour(typed.as_deref());
+            let g = painter.layout_no_wrap(words.to_string(), font, colour);
+            let b = Rect::from_center_size(r.center(), g.size() + Vec2::new(8.0, 2.0));
+            painter.rect(b, 3.0, Color32::from_gray(26), Stroke::new(1.0, EDGE.gamma_multiply(0.7)), StrokeKind::Inside);
+            painter.galley(b.min + Vec2::new(4.0, 1.0), g, colour);
+        }
     }
 }

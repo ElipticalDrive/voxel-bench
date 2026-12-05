@@ -398,3 +398,37 @@ fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
     until(&mut e, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
     assert!(open(&e).session.cost().is_none());
 }
+
+/// The Explain pane: nothing selected, the legend (every mark of the one table); a node
+/// selected, its component's documentation and its ports with their types and feeders; a wire,
+/// its two ends and its type.
+#[test]
+fn the_explain_pane_gives_the_legend_or_the_selection_in_sentences() {
+    use mr_editor::explain::{self, Explained, MARKS};
+    let mut e = editor("spine.graph", &[]);
+    make(&mut e, &["show explain"]);
+    assert_eq!(explain::of(&e), Explained::Legend);
+    assert!(!MARKS.is_empty() && MARKS.iter().all(|m| !m.mark.is_empty() && !m.means.is_empty()));
+    let said = |e: &Editor| match explain::of(e) {
+        Explained::Said(l) => l,
+        Explained::Legend => panic!("the legend, not the selection"),
+    };
+    let g = open(&e).doc.graph().clone();
+    let node = g.edges.iter().find_map(|x| g.nodes.iter().find(|n| n.id == x.to.node)).unwrap();
+    make(&mut e, &[&format!("pick node {}", node.id)]);
+    let lines = said(&e);
+    let doc = e.library.component(&node.component).unwrap().doc.trim();
+    assert!(lines[0].contains(&node.component) && lines[0].contains(doc), "{lines:?}");
+    for x in g.edges.iter().filter(|x| x.to.node == node.id) {
+        let ty = e.library.edge_type(&g, x).unwrap();
+        let line = format!("Input `{}` takes `{ty}`, fed by", x.to.port);
+        assert!(lines.iter().any(|l| l.starts_with(&line) && l.contains(&x.from.to_string())), "{line}: {lines:?}");
+    }
+    let x = &g.edges[0];
+    make(&mut e, &[&format!("pick edge {} {}", x.from, x.to)]);
+    let lines = said(&e);
+    let ty = e.library.edge_type(&g, x).unwrap();
+    assert_eq!(lines[0], format!("The wire from `{}` to `{}` carries `{ty}`.", x.from, x.to));
+    make(&mut e, &["pick -"]);
+    assert_eq!(explain::of(&e), Explained::Legend);
+}

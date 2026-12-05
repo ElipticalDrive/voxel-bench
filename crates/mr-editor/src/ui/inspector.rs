@@ -8,7 +8,7 @@ use super::{RED, canvas::type_colour, keys, knobs, lines};
 use crate::{
     boundary,
     command::{Command, Which},
-    describe::{self, Place, PortAbout},
+    describe::PortAbout,
     doc::{EdgeId, Edit, Item, Timing},
     editor::{Editor, Open},
 };
@@ -59,13 +59,7 @@ fn head(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).strong());
 }
 
-/// The reasons that name `item`.
-pub fn reasons(open: &Open, item: &Item) -> Vec<String> {
-    let here = |at: &str| describe::places(open.doc.graph(), at).iter().any(|p| matches!(p, Place::Item(i, _) if i == item));
-    let failure = open.session.failure().filter(|f| here(&f.at)).map(|f| f.to_string());
-    let reasons = open.session.reasons().iter().filter(|r| here(&r.at)).map(|r| r.to_string());
-    reasons.chain(failure).collect()
-}
+pub use crate::explain::reasons;
 
 /// The lines of input node `i` of the shown graph, the reasons naming a row placed under it;
 /// the other reasons of `why`. The inspector and the Inputs pane draw them alike.

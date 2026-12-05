@@ -1535,6 +1535,7 @@ fn the_document_names_every_pane_key_and_command() {
     for g in keys::ALL {
         has(format!("| {} | {} |", g.names(), g.doc));
     }
+    mr_editor::explain::MARKS.iter().for_each(|m| has(format!("| {} | {} |", m.mark, m.means)));
     // Every command the text form shows is in the table, and the table has no other.
     let shown: std::collections::BTreeSet<&str> = documented().iter().map(|l| l.split(' ').next().unwrap().to_string()).map(|s| &*Box::leak(s.into_boxed_str())).collect();
     let table: std::collections::BTreeSet<&str> = script::COMMANDS.iter().map(|c| c.0).collect();
