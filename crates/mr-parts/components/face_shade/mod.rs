@@ -9,19 +9,10 @@ use crate::edges::{
     field::{self, Field},
     lights::{self, Lights},
     materials,
-    ray_query::{self, Hit, Set, Orientation},
+    ray_query::{self, Hit, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, PickParts, Read, Write};
 use crate::image::Rgb;
-
-/// The material's colour as the list states it (black for none).
-#[inline]
-fn base<O: Set>(h: &Hit<O>, list: &[materials::Material]) -> Rgb {
-    match list.len() {
-        0 => [0.0; 3],
-        n => list[(h.material as usize - 1).min(n - 1)].colour,
-    }
-}
 
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side; unlit, black and the colour as it is.
@@ -31,11 +22,7 @@ fn shade<O: Set, F: Set>(h: &Hit<O>, list: &[materials::Material], f: &F) -> Rgb
     if h.material == 0 {
         return lit.map_or([0.0; 3], |l| l.sky);
     }
-    let c = base(h, list);
-    match lit {
-        Some(l) => c.map(|c| c * l.side(h.part::<Orientation>())),
-        None => c,
-    }
+    lights::lit::face(h, list, f)
 }
 
 /// The same per pixel, in WGSL.
@@ -51,17 +38,8 @@ $end
     if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
     let m = $any.materials(min(h.material - 1u, count - 1u));
 $with lighting
-    // The side the orientation looks most towards (Lights::side).
     let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let a = abs(n);
-    var axis = 0;
-    if (a.y > a.x) { axis = 1; }
-    if (a.z > a[axis]) { axis = 2; }
-    let neg = n[axis] < 0.0;
-    var light = select(l.xp, l.xn, neg);
-    if (axis == 1) { light = select(l.yp, l.yn, neg); }
-    if (axis == 2) { light = select(l.zp, l.zn, neg); }
-    if (all(n == vec3<f32>(0.0))) { light = l.yp; }
+    let light = lights_side(l, n);
     return Rgb(m.r * light, m.g * light, m.b * light);
 $else
     return Rgb(m.r, m.g, m.b);
@@ -114,7 +92,7 @@ pub fn component() -> Component {
             field::parted::<ray_query::Hits>("hits").reads_with(ray_query::ORIENTATION, lights::LIGHTING),
             camera_data::port("view"),
             materials::port("materials"),
-            lights::port("lights").only_with(lights::LIGHTING),
+            lights::lit::port("lights").only_with(lights::LIGHTING),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![FnDecl {

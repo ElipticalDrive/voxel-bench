@@ -73,17 +73,8 @@ fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
     let count = $count.materials;
     if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
     let m = $any.materials(min(h.material - 1u, count - 1u));
-    // The side the orientation looks most towards (Lights::side).
     let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let a = abs(n);
-    var axis = 0;
-    if (a.y > a.x) { axis = 1; }
-    if (a.z > a[axis]) { axis = 2; }
-    let neg = n[axis] < 0.0;
-    var side = select(l.xp, l.xn, neg);
-    if (axis == 1) { side = select(l.yp, l.yn, neg); }
-    if (axis == 2) { side = select(l.zp, l.zn, neg); }
-    if (all(n == vec3<f32>(0.0))) { side = l.yp; }
+    let side = lights_side(l, n);
     let s = $any.sun(0u);
     let d = vec3<f32>(s.dx, s.dy, s.dz);
     let facing = n.x * d.x + n.y * d.y + n.z * d.z;
@@ -167,7 +158,7 @@ pub fn component() -> Component {
             field::parted::<ray_query::Hits>("hits").reads(ray_query::ORIENTATION),
             camera_data::port("view"),
             materials::port("materials"),
-            lights::port("lights"),
+            lights::lit::port("lights"),
             sunlight::port("sun"),
             camera::port("camera"),
             ray_query::port("query"),
