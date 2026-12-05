@@ -26,6 +26,8 @@ pub struct Picker {
     filter: String,
     /// The entry the keys are at.
     at: usize,
+    /// Typed and not moved since: the keys stay at the first file that fits.
+    first: bool,
     offset: f32,
     /// What it lists, as of a filter and a change of the graph.
     groups: Vec<Group>,
@@ -116,7 +118,7 @@ impl Picker {
             editor.read_heads(&self.filter);
             // Typed, the keys are at the first that fits.
             if self.listed.as_ref().is_none_or(|l| l.0 != self.filter) {
-                (self.at, self.offset) = (0, 0.0);
+                (self.at, self.offset, self.first) = (0, 0.0, true);
             }
             let all = choose::groups(&editor.offer(&self.filter), &choice);
             self.groups = choose::having(&choose::filtered(&all, &self.filter), &self.chosen);
@@ -203,6 +205,10 @@ impl Picker {
                 count += 1;
             }
         }
+        // Typed in the tree, the keys are at the first file that fits, not at its branch, until moved.
+        if tree && self.first && !self.filter.trim().is_empty() {
+            self.at = rows.iter().find_map(|r| if let Row::Entry(k, ..) = r { Some(*k) } else { None }).unwrap_or(0);
+        }
         if tree && count > 0 {
             let at = self.at.min(count - 1);
             let place = rows.iter().position(|r| r.at() == Some(at)).unwrap_or(0);
@@ -221,6 +227,7 @@ impl Picker {
             if let Some(path) = path.filter(|_| (fold && open) || (unfold && !open) || (enter && matches!(rows[place], Row::Branch(..)) && rows[place].at() == Some(at))) {
                 self.toggled = choose::toggled(&self.toggled, &path);
                 self.at = rows[place].at().unwrap_or(at);
+                self.first = false;
                 drop(rows);
                 self.groups = groups;
                 ui.ctx().request_repaint();
@@ -239,6 +246,7 @@ impl Picker {
             ui.weak("nothing has these words");
         } else {
             self.at = self.at.saturating_add_signed(step).min(count - 1);
+            self.first &= step == 0;
             // What the keys are at stays in view.
             let place = rows.iter().position(|r| r.at() == Some(self.at)).unwrap_or(0) as f32 * tall;
             let high = HEIGHT.min(tall * rows.len() as f32);
@@ -264,6 +272,7 @@ impl Picker {
                             if response.clicked() {
                                 self.toggled = choose::toggled(&self.toggled, path);
                                 self.at = *k;
+                                self.first = false;
                             }
                         }
                         Row::Branch(..) => {}

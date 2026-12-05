@@ -2294,6 +2294,9 @@ fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_se
     assert!(!shown.is_empty() && shown.len() < files.len());
     assert!(shown.iter().all(|e| e.key.contains("discover")), "{:?}", shown.iter().map(|e| &e.key).collect::<Vec<_>>());
     assert!(some.iter().all(|t| !matches!(t, choose::Twig::Branch { open: false, .. })));
+}
+
+#[test]
 fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
     let steps = script::parse(&format!("{}fold input view on\ndock inputs centre\nwait compiled", world_lines("spine.graph"))).unwrap();

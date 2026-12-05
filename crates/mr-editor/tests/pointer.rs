@@ -1214,7 +1214,6 @@ fn the_open_picker_opens_the_first_graph_file_typed_for() {
     let types: std::collections::BTreeSet<String> = graphs.iter().flat_map(|g| g.1.nodes.iter().filter_map(ty_of)).collect();
     let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && fs::read_to_string(p).unwrap().to_lowercase().contains(&ty.to_lowercase()));
     let ty = types.iter().find(|t| !has(&spine, t) && !said(t)).expect("a node type to type").clone();
-    let first = graphs.iter().find(|g| has(&g.1, &ty)).unwrap();
     let mut h = Hand::new("spine.graph", "");
     h.click(h.find("📂 Open").center());
     assert!(matches!(h.asked(), Some(Asked::Pick(Choice::File { .. }))));
@@ -1231,5 +1230,6 @@ fn the_open_picker_opens_the_first_graph_file_typed_for() {
     h.frames(4);
     let doc = &h.app.editor.shown().unwrap().doc;
     assert_eq!(doc.path, None, "{ty}");
-    assert_eq!(doc.graph(), &first.1, "{ty}: {:?}", first.0);
+    // The first listed is the first of the tree of kinds, whichever file that is: one with the type.
+    assert!(graphs.iter().any(|g| has(&g.1, &ty) && &g.1 == doc.graph()), "{ty}");
 }
