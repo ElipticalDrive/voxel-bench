@@ -6,10 +6,11 @@
 //! storage offers and the walk picks the same code). Parts are found by the spine's shape and
 //! their ports' types, never by name. Printed: a table world x walk and storage (calls per ray;
 //! storages giving a walk the same counts on every world in one row), the share of calls that
-//! were `empty` answering yes, and for each world the pairs of walks whose order differs from
-//! the tests' world's. Long: ignored by default
+//! were `empty` answering yes, a table world x world of how many pairs of walks flip order
+//! between the two, and for each world the pairs of walks whose order differs from the tests'
+//! world's. Long: ignored by default
 //! (`cargo test -p mr-parts --lib ranks -- --ignored --nocapture`).
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -352,19 +353,37 @@ fn calls_of_the_volume_per_ray_by_world() {
         }
         println!("{line}");
     }
-    // Per world, the pairs of walks ordered otherwise than on the tests' world over the same
-    // storage (fewer calls there, more here), with the storages they flip over.
-    for (k, w) in worlds.iter().enumerate().skip(1) {
+    // The pairs of walks ordered otherwise on world `i` than on world `j` over the same storage
+    // (fewer calls on one, more on the other), with the storages they flip over.
+    let flips = |i: usize, j: usize| {
         let mut flips: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
         for (&(a, s), x) in work.iter().filter(|(_, x)| exact(x)) {
             let beside = work.iter().filter(|((b, t), y)| *t == s && *b != a && exact(y));
             for (&(b, _), y) in beside {
-                if x[0].0 < y[0].0 && x[k].0 > y[k].0 {
+                if x[i].0 < y[i].0 && x[j].0 > y[j].0 {
                     flips.entry((a, b)).or_default().push(s);
                 }
             }
         }
-        println!("{w}: {} pairs of walks flip", flips.len());
+        flips
+    };
+    // Between every two worlds, how many pairs of walks flip (either way).
+    let width = worlds.iter().map(|w| w.len()).max().unwrap_or(0).max(10);
+    let mut head = format!("{:width$}", "flips");
+    worlds.iter().for_each(|w| head += &format!(" {w:>width$}"));
+    println!("{head}");
+    for i in 0..worlds.len() {
+        let mut line = format!("{:width$}", worlds[i]);
+        for j in 0..worlds.len() {
+            let pairs: BTreeSet<_> = flips(i, j).into_keys().map(|(a, b)| (a.min(b), a.max(b))).collect();
+            line += &format!(" {:>width$}", pairs.len());
+        }
+        println!("{line}");
+    }
+    // Per world, the pairs against the tests' world.
+    for (k, w) in worlds.iter().enumerate().skip(1) {
+        let flips = flips(0, k);
+        println!("{w}: {} pairs of walks flip against {base}", flips.len());
         for ((a, b), s) in &flips {
             let n = s.len();
             println!("  {a} < {b} on {base}, > on {w}, over {n} storages: {}", s.join(" "));
