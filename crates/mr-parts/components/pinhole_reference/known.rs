@@ -1,24 +1,10 @@
 //! Known answers, derived by hand, most with the default field of view, 60 degrees: half the
 //! image plane's height at distance 1 is tan 30° = 1/√3. Looking along +z (y up) the camera's right is
 //! -x (forward × up) and its up +y.
-use crate::edges::{camera, camera_data::View};
-use mr_core::known::{Expect, Frame, Known, given};
+use crate::edges::camera_data::View;
+use crate::edges::camera::exact::rays;
+use mr_core::known::{Frame, Known, given};
 use mr_core::Ray;
-
-/// Rays asked of the camera at pixels, each within a millionth of what it must be.
-fn rays(asked: Vec<([u32; 2], Ray)>, screen: [u32; 2]) -> Expect {
-    Expect::asked::<camera::Value>(move |cam| {
-        let mut wrong = vec![];
-        for (px, want) in &asked {
-            let got = cam.ray(*px, screen);
-            let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= 1e-6);
-            if !near(got.origin, want.origin) || !near(got.dir, want.dir) {
-                wrong.push(format!("pixel {px:?}: {got:?}, not {want:?}"));
-            }
-        }
-        wrong
-    })
-}
 
 /// A frame of camera data looking from `eye` at `target`, an output of `screen`, the default
 /// field of view and no lens shift.

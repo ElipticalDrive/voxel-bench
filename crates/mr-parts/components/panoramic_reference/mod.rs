@@ -13,18 +13,7 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-type V = [f64; 3];
-
-fn sub(a: V, b: V) -> V {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn cross(a: V, b: V) -> V {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-fn unit(a: V) -> V {
-    let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    a.map(|x| x / l)
-}
+use crate::edges::camera::exact::{self, Axes, V, unit};
 
 /// The camera: eye and the three axes of its view.
 pub struct Panoramic {
@@ -45,10 +34,8 @@ impl Camera for Panoramic {
 }
 
 fn aimed(p: &View) -> Panoramic {
-    let eye = p.eye.map(f64::from);
-    let forward = unit(sub(p.target.map(f64::from), eye));
-    let right = unit(cross(forward, [0.0, 1.0, 0.0]));
-    Panoramic { eye, forward, right, up: cross(right, forward) }
+    let Axes { eye, forward, right, up } = exact::aimed(p);
+    Panoramic { eye, forward, right, up }
 }
 
 pub struct Node {

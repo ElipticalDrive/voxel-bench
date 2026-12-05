@@ -11,18 +11,7 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-type V = [f64; 3];
-
-fn sub(a: V, b: V) -> V {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn cross(a: V, b: V) -> V {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-fn unit(a: V) -> V {
-    let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    a.map(|x| x / l)
-}
+use crate::edges::camera::exact::{Axes, V, aimed, unit};
 
 /// The camera: eye, the three axes of its view and tan(fov / 2).
 pub struct Pinhole {
@@ -52,10 +41,8 @@ pub struct Node {
 
 impl Node {
     fn aimed(p: &View) -> Pinhole {
-        let eye = p.eye.map(f64::from);
-        let forward = unit(sub(p.target.map(f64::from), eye));
-        let right = unit(cross(forward, [0.0, 1.0, 0.0]));
-        Pinhole { eye, forward, right, up: cross(right, forward), half: (f64::from(p.fov).to_radians() / 2.0).tan(), shift: f64::from(p.shift) }
+        let Axes { eye, forward, right, up } = aimed(p);
+        Pinhole { eye, forward, right, up, half: (f64::from(p.fov).to_radians() / 2.0).tan(), shift: f64::from(p.shift) }
     }
 }
 

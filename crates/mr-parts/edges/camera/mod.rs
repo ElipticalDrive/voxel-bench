@@ -1,4 +1,6 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
+pub mod exact;
+
 use std::sync::Arc;
 
 use crate::indirect::Indirect;
