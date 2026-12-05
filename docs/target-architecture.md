@@ -611,6 +611,9 @@ is checked at compile time.
   The declaration ensures the correctness of what it declares: a component's type is found
   from its ports, and a component whose ports match no declared type, or whose metadata
   does not fit its type's form, is refused with a plain message (owner, 2026-12-01).
+- A field that is a subtype lists no values in the type's declaration: its allowed values
+  are those the type's references state, so a new value (an effect, a projection) arrives
+  with its reference and touches no file of the type (owner, 2026-12-04).
 - The checks know two more duties a node may have besides the reference and one compared
   with it: a generator makes sampled values of an edge type, and a probe turns an open
   output into stored values. A type's metadata form says which of its values carry which
