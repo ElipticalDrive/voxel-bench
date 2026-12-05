@@ -6,10 +6,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 #[derive(Clone, Default)]
 pub struct Spans {
@@ -36,15 +39,19 @@ pub struct Spans {
     made: u64,
 }
 
-impl Spans {
+impl Layout for Spans {
+    type By = world_changes::Value;
+    /// Nothing yet: [`Layout::settle`] applies the batch, as it needs each cell's material
+    /// from before it.
+    fn apply(&mut self, _: [i32; 3], _: u16) {}
     /// The changes applied where every non-empty one is inside the bounds (else, or where the
     /// unused grew to half of all, all made afresh): a cell staying non-empty has its material
     /// written, a column whose cells became empty or non-empty is written again alone.
-    fn update(&mut self, changes: &[world_changes::Change]) {
+    fn settle(&mut self, changes: &world_changes::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         let grows = self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell));
         let mut columns = std::collections::BTreeSet::new();
-        for ch in changes {
+        for ch in changes.iter() {
             let old = if ch.material == 0 { self.cells.remove(&ch.cell) } else { self.cells.insert(ch.cell, ch.material) };
             if grows || !inside(ch.cell) {
                 continue;
@@ -97,7 +104,13 @@ impl Spans {
             self.rebuild();
         }
     }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let head = [self.min, self.size].concat().into_iter().map(|v| v as u32).collect();
+        vec![head, self.columns.concat(), self.spans.concat(), self.mats.clone()]
+    }
+}
 
+impl Spans {
     /// The spans of column (x, z) from the cells, as [`Spans::rebuild`] makes them, their
     /// materials' places counted from the column's first.
     fn column(&self, x: i32, z: i32) -> (Vec<[u32; 3]>, Vec<u32>) {
@@ -172,7 +185,7 @@ impl VoxelVolume for Spans {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min and
 /// size; per column its first span and span count; per span its bottom, end and first material
 /// place; the materials.
 const WGSL: &str = "
@@ -206,70 +219,38 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 }
 ";
 /// The spans and a count of the updates that changed them.
-pub struct Node(Arc<Spans>, u64);
+pub type Node = Kept<Spans>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Spans> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    Arc::make_mut(&mut self.0).update(changes);
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let s = &self.0;
-let head = [s.min, s.size].concat().into_iter().map(|v| v as u32).collect();
-        vec![head, s.columns.concat(), s.spans.concat(), s.mats.clone()]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "Per column, sorted solid spans with the cells' materials beside them, found by bisection.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Spans>(
+        "Per column, sorted solid spans with the cells' materials beside them, found by bisection.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use world_changes::Change;
+
+    /// `kept` kept by a batch of changes, as its node keeps it.
+    fn update(kept: &mut Spans, changes: &[Change]) {
+        let mut node = Node::default();
+        *node.layout() = std::mem::take(kept);
+        node.update(&Arc::new(changes.to_vec()));
+        let volume = node.volume();
+        drop(node);
+        *kept = Arc::unwrap_or_clone(volume);
+    }
 
     fn next(s: &mut u64) -> u32 {
         *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -287,7 +268,7 @@ mod tests {
             let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
             let n = [2 + r(8), 2 + r(8), 2 + r(8)];
             let mut kept = Spans::default();
-            kept.update(&[Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);
+            update(&mut kept, &[Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);
             let made = kept.made;
             for _ in 0..30 {
                 let mut batch = HashMap::new();
@@ -297,7 +278,7 @@ mod tests {
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
                 let columns: std::collections::HashSet<_> = batch.keys().map(|c| (c[0], c[2])).collect();
                 let before = kept.touched;
-                kept.update(&changes);
+                update(&mut kept, &changes);
                 let most = batch.len() as u64 + columns.len() as u64 * (4 * n[1] as u64 + 2);
                 assert!(kept.touched - before <= most, "round {round}");
                 let mut fresh = Spans { cells: kept.cells.clone(), ..Spans::default() };

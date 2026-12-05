@@ -4,10 +4,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 #[derive(Clone, Default)]
 pub struct Runs {
@@ -30,18 +33,20 @@ pub struct Runs {
     made: u64,
 }
 
-impl Runs {
+impl Layout for Runs {
+    type By = world_changes::Value;
+    /// The cell kept among the cells; the rest waits for the batch.
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
+        }
+    }
     /// The changes applied: the columns they touch written again alone where every non-empty
     /// change is inside the bounds, else (or where unused runs grew to half of all) all made
     /// afresh.
-    fn update(&mut self, changes: &[world_changes::Change]) {
-        for ch in changes {
-            if ch.material == 0 {
-                self.cells.remove(&ch.cell);
-            } else {
-                self.cells.insert(ch.cell, ch.material);
-            }
-        }
+    fn settle(&mut self, changes: &world_changes::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
             return self.rebuild();
@@ -71,7 +76,13 @@ impl Runs {
             self.rebuild();
         }
     }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let head = [self.min, self.size].concat().into_iter().map(|v| v as u32).collect();
+        vec![head, self.columns.concat(), self.runs.concat()]
+    }
+}
 
+impl Runs {
     /// The runs of column (x, z) from the cells, as [`Runs::rebuild`] makes them.
     fn column(&self, x: i32, z: i32) -> Vec<[u32; 2]> {
         let mut runs = vec![];
@@ -156,7 +167,7 @@ impl VoxelVolume for Runs {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min and
 /// size; per column its first run and run count; per run its y and material.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 6>;
@@ -187,70 +198,38 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ";
 
 /// The runs and a count of the updates that changed them.
-pub struct Node(Arc<Runs>, u64);
+pub type Node = Kept<Runs>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Runs> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    Arc::make_mut(&mut self.0).update(changes);
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let r = &self.0;
-        let head = [r.min, r.size].concat().into_iter().map(|v| v as u32).collect();
-        vec![head, r.columns.concat(), r.runs.concat()]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "Per column, sorted runs of equal cells, found by bisection.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Runs>(
+        "Per column, sorted runs of equal cells, found by bisection.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use world_changes::Change;
+
+    /// `kept` kept by a batch of changes, as its node keeps it.
+    fn update(kept: &mut Runs, changes: &[Change]) {
+        let mut node = Node::default();
+        *node.layout() = std::mem::take(kept);
+        node.update(&Arc::new(changes.to_vec()));
+        let volume = node.volume();
+        drop(node);
+        *kept = Arc::unwrap_or_clone(volume);
+    }
 
     fn next(s: &mut u64) -> u32 {
         *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -267,7 +246,7 @@ mod tests {
             let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
             let n = [2 + r(8), 2 + r(8), 2 + r(8)];
             let mut kept = Runs::default();
-            kept.update(&[Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);
+            update(&mut kept, &[Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);
             let made = kept.made;
             for _ in 0..30 {
                 let mut batch = HashMap::new();
@@ -277,7 +256,7 @@ mod tests {
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
                 let columns: std::collections::HashSet<_> = batch.keys().map(|c| (c[0], c[2])).collect();
                 let before = kept.touched;
-                kept.update(&changes);
+                update(&mut kept, &changes);
                 assert!(kept.touched - before <= columns.len() as u64 * (n[1] as u64 + 2), "round {round}");
                 let mut fresh = Runs { cells: kept.cells.clone(), ..Runs::default() };
                 fresh.rebuild();

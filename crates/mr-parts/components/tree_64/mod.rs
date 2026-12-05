@@ -421,7 +421,7 @@ impl Layout for Tree {
         }
         self.afresh = self.afresh || self.levels == 0 || !self.set(cell, material);
     }
-    fn settle(&mut self) {
+    fn settle(&mut self, _: &Self::By) {
         let half = 2 * self.unused_nodes > self.nodes.len() / 3 || 2 * self.unused_mats > self.mats.len();
         if std::mem::take(&mut self.afresh) || self.cells.is_empty() || half {
             return self.rebuild();
@@ -523,7 +523,7 @@ mod tests {
                     let (before, levels) = (kept.touched, kept.levels);
                     let made_before = kept.made;
                     kept.apply(ch.cell, ch.material);
-                    kept.settle();
+                    kept.settle(&Default::default());
                     if kept.made == made_before {
                         let grown = (kept.levels - levels) as u64;
                         let bound = (3 * 64 + 6) * kept.levels as u64 + 6 * grown;

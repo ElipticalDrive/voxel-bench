@@ -229,7 +229,7 @@ impl Layout for Tree {
             self.cells.insert(cell, material);
         }
     }
-    fn settle(&mut self) {
+    fn settle(&mut self, _: &Self::By) {
         self.rebuild();
     }
     fn words(&self) -> Vec<Vec<u32>> {

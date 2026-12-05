@@ -6,10 +6,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 /// The side of a brick, in cells.
 const BRICK: i32 = 4;
@@ -78,18 +81,20 @@ fn extent(len: u32) -> usize {
     len as usize + (64 * bits(len) as usize).div_ceil(32)
 }
 
-impl Bricks {
+impl Layout for Bricks {
+    type By = world_changes::Value;
+    /// The cell kept among the cells; the rest waits for the batch.
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
+        }
+    }
     /// The changes applied where every non-empty one is inside the bounds (else, or where the
     /// unused words grew to half of all, all made afresh): each brick they touch encoded again
     /// alone, written in place if it fits, else at the end.
-    fn update(&mut self, changes: &[world_changes::Change]) {
-        for ch in changes {
-            if ch.material == 0 {
-                self.cells.remove(&ch.cell);
-            } else {
-                self.cells.insert(ch.cell, ch.material);
-            }
-        }
+    fn settle(&mut self, changes: &world_changes::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
             return self.rebuild();
@@ -127,7 +132,13 @@ impl Bricks {
             self.rebuild();
         }
     }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let head = [self.min, self.size, self.bmin, self.bsize].concat().into_iter().map(|v| v as u32).collect();
+        vec![head, self.bricks.concat(), self.data.clone()]
+    }
+}
 
+impl Bricks {
     /// The bricks made afresh from the cells.
     fn rebuild(&mut self) {
         (self.unused, self.made) = (0, self.made + 1);
@@ -183,7 +194,7 @@ impl VoxelVolume for Bricks {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size,
 /// the lowest brick and bricks a side; per brick its start and palette length; the data.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 12>;
@@ -215,70 +226,38 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 }
 ";
 /// The bricks and a count of the updates that changed them.
-pub struct Node(Arc<Bricks>, u64);
+pub type Node = Kept<Bricks>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Bricks> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    Arc::make_mut(&mut self.0).update(changes);
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let s = &self.0;
-let head = [s.min, s.size, s.bmin, s.bsize].concat().into_iter().map(|v| v as u32).collect();
-        vec![head, s.bricks.concat(), s.data.clone()]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "Bricks of 4x4x4 cells, each a palette of its distinct values and per-cell indices of the fewest bits.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Bricks>(
+        "Bricks of 4x4x4 cells, each a palette of its distinct values and per-cell indices of the fewest bits.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use world_changes::Change;
+
+    /// `kept` kept by a batch of changes, as its node keeps it.
+    fn update(kept: &mut Bricks, changes: &[Change]) {
+        let mut node = Node::default();
+        *node.layout() = std::mem::take(kept);
+        node.update(&Arc::new(changes.to_vec()));
+        let volume = node.volume();
+        drop(node);
+        *kept = Arc::unwrap_or_clone(volume);
+    }
 
     fn next(s: &mut u64) -> u32 {
         *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -296,7 +275,7 @@ mod tests {
             let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
             let n = [2 + r(10), 2 + r(10), 2 + r(10)];
             let mut kept = Bricks::default();
-            kept.update(&[Change { cell: [-1; 3], material: 1 }, Change { cell: n.map(|v| v - 2), material: 2 }]);
+            update(&mut kept, &[Change { cell: [-1; 3], material: 1 }, Change { cell: n.map(|v| v - 2), material: 2 }]);
             let made = kept.made;
             for _ in 0..30 {
                 let mut batch = HashMap::new();
@@ -306,7 +285,7 @@ mod tests {
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
                 let bricks: std::collections::HashSet<_> = batch.keys().map(|c| c.map(|v| v.div_euclid(BRICK))).collect();
                 let before = kept.touched;
-                kept.update(&changes);
+                update(&mut kept, &changes);
                 assert!(kept.touched - before <= bricks.len() as u64 * (extent(7) as u64 + 2), "round {round}");
                 let mut fresh = Bricks { cells: kept.cells.clone(), ..Bricks::default() };
                 fresh.rebuild();

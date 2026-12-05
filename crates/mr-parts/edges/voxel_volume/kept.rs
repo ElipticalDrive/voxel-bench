@@ -26,8 +26,12 @@ pub trait Layout: VoxelVolume + Clone + Default + Send + Sync + 'static {
     }
     /// One change applied: `cell` holds `material` (0: empty) from now on.
     fn apply(&mut self, cell: [i32; 3], material: u16);
-    /// After a batch: what its changes left to do (a layout made afresh from its cells).
-    fn settle(&mut self) {}
+    /// After a batch, given it: what its changes left to do (a layout made afresh from its
+    /// cells, or what the batch as a whole decides: whether it fits, which parts to write
+    /// again).
+    fn settle(&mut self, changes: &Self::By) {
+        let _ = changes;
+    }
     /// The contents of its code's bindings ([`DynNode::words`]).
     fn words(&self) -> Vec<Vec<u32>>;
     /// Its code updating on the GPU: the layout grown to hold what the update needed, if it
@@ -81,7 +85,7 @@ impl<T: Layout> Kept<T> {
         for (cell, material) in changes.each() {
             layout.apply(cell, material);
         }
-        layout.settle();
+        layout.settle(changes);
     }
 }
 

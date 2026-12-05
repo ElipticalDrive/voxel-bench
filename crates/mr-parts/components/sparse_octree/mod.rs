@@ -410,7 +410,7 @@ impl Layout for Octree {
         }
         self.afresh = self.afresh || self.levels == 0 || !self.set(cell, material);
     }
-    fn settle(&mut self) {
+    fn settle(&mut self, _: &Self::By) {
         if std::mem::take(&mut self.afresh) || self.cells.is_empty() || 2 * 8 * self.free.len() > self.nodes.len() {
             return self.rebuild();
         }
@@ -507,7 +507,7 @@ mod tests {
                     let (before, levels) = (kept.touched, kept.levels);
                     let made_before = kept.made;
                     kept.apply(ch.cell, ch.material);
-                    kept.settle();
+                    kept.settle(&Default::default());
                     if kept.made == made_before {
                         let grown = (kept.levels - levels) as u64;
                         let bound = 9 * kept.levels as u64 + 16 * grown;
