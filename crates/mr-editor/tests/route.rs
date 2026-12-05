@@ -335,3 +335,20 @@ fn a_routing_is_given_up_when_told() {
     assert_eq!(asked.get(), 4);
     assert_eq!(layout::route_unless(&boxes, &wires, &|| false), Some(route(&boxes, &wires)));
 }
+
+#[test]
+fn a_large_graph_is_routed_with_bounded_work_and_ways_as_good() {
+    // 200 boxes, 300 wires. Bounds measured on 2026-12-04: the router of e0e86426 did
+    // 333_643_644 work (28_518_196 search states, 304_725_448 section pairs compared, the rest
+    // grid points) for 11334 crossings and a length of 402326; with only the sections near
+    // the other way compared, 116_209_876 work for the same ways. Ways no worse than those
+    // by more than 3 %.
+    let (boxes, wires) = strewn(11, 200, 300);
+    let at = Instant::now();
+    let (ways, work) = layout::route_counted(&boxes, &wires);
+    let (crossed, long) = (crossings(&ways), ways.iter().map(|w| length(w)).sum::<f32>());
+    println!("200 boxes, 300 wires: work {work}, crossings {crossed}, length {long}, {:?}", at.elapsed());
+    assert!(work <= 116_209_876, "{work}");
+    assert!(crossed as f32 <= 11334.0 * 1.03, "{crossed}");
+    assert!(long <= 402326.0 * 1.03, "{long}");
+}

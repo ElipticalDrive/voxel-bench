@@ -369,7 +369,14 @@ pub fn crossings_of(a: &[[f32; 2]], b: &[[f32; 2]]) -> usize {
     if apart(&bounds(a), &bounds(b)) {
         return 0;
     }
-    a.windows(2).map(|s| b.windows(2).filter(|t| crosses([s[0], s[1]], [t[0], t[1]])).count()).sum()
+    // Only sections each near the other way can cross.
+    let (pa, pb) = (bounds(a), bounds(b));
+    let near = |w: &[[f32; 2]], about: &Rect| -> Vec<[[f32; 2]; 2]> {
+        w.windows(2).map(|s| [s[0], s[1]]).filter(|s| !apart(&bounds(s), about)).collect()
+    };
+    let (sa, sb) = (near(a, &pb), near(b, &pa));
+    count(a.len() + b.len() + sa.len() * sb.len());
+    sa.iter().map(|s| sb.iter().filter(|t| crosses(*s, **t)).count()).sum()
 }
 
 /// How often the ways cross each other.
@@ -379,6 +386,23 @@ pub fn crossings(ways: &[Vec<[f32; 2]>]) -> usize {
 
 pub fn length(way: &[[f32; 2]]) -> f32 {
     way.windows(2).map(|w| ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2)).sqrt()).sum()
+}
+
+thread_local! {
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Work counted: grid points made, search states taken, sections compared.
+fn count(n: usize) {
+    WORK.with(|w| w.set(w.get() + n as u64));
+}
+
+/// `route`, and the work it did on this thread, counted: grid points made, search states
+/// taken, pairs of sections compared for crossings. Steady where wall time is not.
+pub fn route_counted(boxes: &[Rect], wires: &[[[f32; 2]; 2]]) -> (Vec<Vec<[f32; 2]>>, u64) {
+    let was = WORK.with(|w| w.replace(0));
+    let ways = route(boxes, wires);
+    (ways, WORK.with(|w| w.replace(was)))
 }
 
 /// The grid the ways run on: lines along the boxes' margins and through the wires' ends.
@@ -403,6 +427,7 @@ impl Grid {
         let xs = lines(edges(0).chain(wires.iter().flat_map(|w| [w[0][0] + MARGIN, w[1][0] - MARGIN])).collect());
         let ys = lines(edges(1).chain(wires.iter().flat_map(|w| [w[0][1], w[1][1]])).collect());
         let (nx, ny) = (xs.len(), ys.len());
+        count(nx * ny);
         // A step lies wholly inside a margin or outside: the margins' edges are lines. Along a
         // line only the margins it crosses are looked at.
         let blocked = |near: &[usize], a: [f32; 2], b: [f32; 2]| match () {
@@ -504,6 +529,7 @@ fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize
     let mut popped = 0u32;
     while let Some(Reverse((f, _, s))) = heap.pop() {
         popped = popped.wrapping_add(1);
+        count(1);
         if popped.is_multiple_of(4096) && stop() {
             return None;
         }
