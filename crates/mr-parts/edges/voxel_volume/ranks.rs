@@ -1,24 +1,27 @@
 //! The work of each walk of a volume on each world: calls of the volume per ray. Every walk
-//! (a component reading a voxel volume and giving a ray query) over every storage (reading
-//! world changes and giving a voxel volume) renders the hits of one camera on every world, the
-//! storage's volume led through a planted pass-through that counts each call of it (its port
-//! the storage's own, so it offers what the storage offers and the walk picks the same code).
-//! Printed: a table world x walk and storage (calls per ray; storages giving a walk the same
-//! counts on every world in one row), the share of calls that were `empty` answering yes, and
-//! for each world the pairs of rows whose order differs from the tests' world's. Long: ignored
-//! by default (`cargo test --test world_ranks -- --ignored --nocapture`).
+//! (a part reading a voxel volume and giving what the spine's walk gives) over every storage
+//! (reading what the spine's storage reads and giving a voxel volume) renders the hits of the
+//! spine's camera and rays on every world, the storage's volume led through a planted
+//! pass-through that counts each call of it (its port the storage's own, so it offers what the
+//! storage offers and the walk picks the same code). Parts are found by the spine's shape and
+//! their ports' types, never by name. Printed: a table world x walk and storage (calls per ray;
+//! storages giving a walk the same counts on every world in one row), the share of calls that
+//! were `empty` answering yes, and for each world the pairs of walks whose order differs from
+//! the tests' world's. Long: ignored by default
+//! (`cargo test -p mr-parts --lib ranks -- --ignored --nocapture`).
 use std::collections::BTreeMap;
+use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use mr_core::graph::{EdgeSpec, End, NodeSpec};
 use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Graph, Io, Library, Options};
 use mr_core::{Out, Port, Program, Read, Stored, Write};
-use mr_parts::edges::{ray_query, voxel_volume::{self, VoxelVolume}, world_changes};
+
+use super::{Value, VoxelVolume};
 
 /// The camera's grid: one ray per pixel.
 const SCREEN: [u32; 2] = [64, 40];
-/// The world every ranking is compared with.
-const BASE: &str = "test_world";
 
 /// Calls of a volume, by function.
 #[derive(Default)]
@@ -45,7 +48,7 @@ impl Counts {
 }
 
 /// A volume whose every call is counted, then asked of the volume it holds.
-struct Counted(voxel_volume::Value, Arc<Counts>);
+struct Counted(Value, Arc<Counts>);
 
 impl Counted {
     fn tick(c: &AtomicU64) {
@@ -87,8 +90,8 @@ struct Pass(Arc<Counts>);
 
 impl DynNode for Pass {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let volume: voxel_volume::Value = io.input::<voxel_volume::Value>(0).clone();
-        io.put::<voxel_volume::Value>(0, Arc::new(Counted(volume, self.0.clone())));
+        let volume: Value = io.input::<Value>(0).clone();
+        io.put::<Value>(0, Arc::new(Counted(volume, self.0.clone())));
     }
 }
 
@@ -113,33 +116,113 @@ fn pass(ty: Port, counts: Arc<Counts>) -> Component {
     }
 }
 
-/// A part's ports of the edge types `input` and `output`, if it has both.
-fn ports(c: &Component, input: &Port, output: &Port) -> Option<(Port, Port)> {
-    let i = c.inputs.iter().find(|p| p.ty == input.ty)?;
-    let o = c.outputs.iter().find(|p| p.ty == output.ty)?;
-    Some((i.clone(), o.clone()))
+/// The spine's graph cut to its hits (camera, storage, walk, rays), output `hits`; the ids of
+/// its storage and walk.
+struct Spine {
+    g: Graph,
+    store: String,
+    walk: String,
 }
 
 /// A storage: its name, its input's name and its output.
 type Store = (&'static str, &'static str, Port);
 /// A walk: its name, its input's name and its output's.
 type Walk = (&'static str, &'static str, &'static str);
+/// A part as a graph names it: its name, its input's name and its output's.
+type Named<'a> = (&'a str, &'a str, &'a str);
+
+/// The spine's hits by its shape (camera, storage, walk, rays found as the tests find them).
+fn spine() -> Spine {
+    let full = mr_testing::graph("spine.graph");
+    let (cam, store) = (mr_testing::unfed(&full), mr_testing::storage(&full));
+    let ids = [cam, store, mr_testing::walk(&full), mr_testing::rays(&full)];
+    let kept: Vec<String> = ids.iter().map(|n| n.id.clone()).collect();
+    let rays = &kept[3];
+    let read = full.edges.iter().find(|e| &e.from.node == rays).expect("the rays feed a reader");
+    let inputs: Vec<&String> = full.inputs.iter().map(|i| &i.name).collect();
+    let mut g = full.clone();
+    g.nodes.retain(|n| kept.contains(&n.id));
+    let fed = |e: &&EdgeSpec| inputs.contains(&&e.from.node) || kept.contains(&e.from.node);
+    let into = full.edges.iter().filter(|e| kept.contains(&e.to.node));
+    g.edges = into.filter(fed).cloned().collect();
+    g.inputs.retain(|i| g.edges.iter().any(|e| e.from.node == i.name));
+    g.outputs = vec![("hits".into(), read.from.clone())];
+    Spine { g, store: kept[1].clone(), walk: kept[2].clone() }
+}
+
+impl Spine {
+    /// The type of node `id`'s port an edge of the graph reaches: its input if `to`, else its
+    /// output.
+    fn ty(&self, lib: &Library, id: &str, to: bool) -> TypeId {
+        let node = self.g.nodes.iter().find(|n| n.id == id).unwrap();
+        let c = lib.component(&node.component).unwrap();
+        let end = |e: &EdgeSpec| if to { e.to.clone() } else { e.from.clone() };
+        let port = end(self.g.edges.iter().find(|e| end(e).node == id).unwrap()).port;
+        let ports = if to { &c.inputs } else { &c.outputs };
+        ports.iter().find(|p| p.name == port).unwrap().ty
+    }
+
+    /// The hits of `walk` over `store`, through the pass-through `counted` (if any).
+    fn graph(&self, store: Named, walk: Named, counted: Option<&str>) -> Graph {
+        let mut g = self.g.clone();
+        for n in &mut g.nodes {
+            if n.id == self.store || n.id == self.walk {
+                n.component = if n.id == self.store { store.0 } else { walk.0 }.into();
+                n.knobs.clear();
+            }
+        }
+        for e in &mut g.edges {
+            if e.to.node == self.store {
+                e.to.port = store.1.into();
+            }
+            if e.from.node == self.store {
+                e.from.port = store.2.into();
+            }
+            if e.to.node == self.walk {
+                e.to.port = walk.1.into();
+            }
+            if e.from.node == self.walk {
+                e.from.port = walk.2.into();
+            }
+        }
+        if let Some(c) = counted {
+            let between = |e: &&mut EdgeSpec| e.from.node == self.store && e.to.node == self.walk;
+            let e = g.edges.iter_mut().find(between).expect("the storage feeds the walk");
+            let mut out = e.clone();
+            out.from = End { node: "count".into(), port: "out".into() };
+            e.to = End { node: "count".into(), port: "in".into() };
+            g.edges.push(out);
+            g.nodes.push(NodeSpec {
+                id: "count".into(),
+                component: c.into(),
+                knobs: vec![],
+                kernel: None,
+                api: None,
+                on: vec![],
+            });
+        }
+        g
+    }
+}
 
 /// The library with a counting pass-through `counted_K` for the K-th storage, counting in
-/// `counts`; the storages (parts reading world changes and giving a voxel volume), the walks
-/// (parts reading a voxel volume and giving a ray query).
-fn planted(counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Walk>) {
-    let mut lib = mr_parts::library();
-    let volume = voxel_volume::port("v");
-    let (query, changes) = (ray_query::port("q"), world_changes::port("c"));
+/// `counts`; the storages (parts reading what the spine's storage reads and giving a voxel
+/// volume), the walks (parts reading a voxel volume and giving what the spine's walk gives).
+fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Walk>) {
+    let mut lib = crate::library();
+    let volume = TypeId::of::<Value>();
+    let changes = spine.ty(&lib, &spine.store, true);
+    let query = spine.ty(&lib, &spine.walk, false);
     let mut stores = vec![];
     let mut walks = vec![];
     for (name, _) in &lib.components {
         let c = lib.component(name).unwrap();
-        if let Some((i, o)) = ports(&c, &changes, &volume) {
-            stores.push((*name, i.name, o));
+        let input = |ty| c.inputs.iter().find(|p| p.ty == ty);
+        let output = |ty| c.outputs.iter().find(|p| p.ty == ty);
+        if let (Some(i), Some(o)) = (input(changes), output(volume)) {
+            stores.push((*name, i.name, o.clone()));
         }
-        if let Some((i, o)) = ports(&c, &volume, &query) {
+        if let (Some(i), Some(o)) = (input(volume), output(query)) {
             walks.push((*name, i.name, o.name));
         }
     }
@@ -152,39 +235,6 @@ fn planted(counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Walk>) {
     (lib, stores, walks)
 }
 
-/// The hits of `walk` over `store`, through the pass-through `counted` (if any).
-fn graph(store: (&str, &str, &str), walk: (&str, &str, &str), counted: Option<&str>) -> Graph {
-    let [w, h] = SCREEN;
-    let text = format!(
-        "input view : View w={w} h={h}
-node cam = pinhole_camera
-edge view -> cam.view
-input world : Arc<Vec<Change>>
-node store = {}
-node count = {{counted}}
-node walk = {}
-node prim = primary
-edge world -> store.{}
-edge store.{} -> count.in
-edge count.out -> walk.{}
-edge cam.camera -> prim.camera
-edge walk.{} -> prim.query
-edge view -> prim.view
-output hits = prim.hits
-",
-        store.0, walk.0, store.1, store.2, walk.1, walk.2
-    );
-    let text = match counted {
-        Some(c) => text.replace("{counted}", c),
-        None => {
-            let direct = format!("edge store.{} -> walk.{}\n", store.2, walk.1);
-            let lines = text.lines().filter(|l| !l.contains("count")).map(|l| format!("{l}\n"));
-            lines.collect::<String>() + &direct
-        }
-    };
-    Graph::parse(&text).unwrap()
-}
-
 /// What one walk over one storage did on one world: calls, `empty` calls, of them yes; the
 /// rays hitting.
 type Work = (u64, u64, u64, u64);
@@ -193,8 +243,8 @@ type Work = (u64, u64, u64, u64);
 fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(Vec<u32>, Stored), String> {
     let options = Options { fuse: false, ..Options::default() };
     let p = Program::compile_with(g, lib, options).map_err(|e| format!("{e:?}"))?;
-    let mut p = mr_parts::Fed::with(p, world)?;
-    mr_parts::set_size(&mut p.program, SCREEN)?;
+    let mut p = crate::Fed::with(p, world)?;
+    crate::set_size(&mut p.program, SCREEN)?;
     let out = p.frame_stored().map_err(|f| f.to_string())?;
     let (_, words, stored) = out.into_iter().find(|(n, ..)| n == "hits").ok_or("no hits")?;
     Ok((words, stored))
@@ -212,19 +262,21 @@ fn run(g: &Graph, lib: &Library, world: &str, counts: &Counts) -> Result<Work, S
     Ok((calls, empty, yes, hit as u64))
 }
 
-/// The pass-through counts calls and changes no hit: a walk's hits through it are its hits
-/// without it.
+/// The pass-through counts calls and changes no hit: the spine's walk's hits over its storage
+/// through it are its hits without it.
 #[test]
 fn the_counted_volume_answers_as_the_volume() {
-    let counts = Arc::new(Counts::default());
-    let (lib, stores, walks) = planted(&counts);
-    let k = stores.iter().position(|s| s.0 == "dense_grid").expect("dense_grid stores");
-    let walk = *walks.iter().find(|w| w.0 == "dda").expect("dda walks");
+    let (spine, counts) = (spine(), Arc::new(Counts::default()));
+    let (lib, stores, walks) = planted(&spine, &counts);
+    let node = |id: &str| spine.g.nodes.iter().find(|n| n.id == id).unwrap().component.clone();
+    let k = stores.iter().position(|s| s.0 == node(&spine.store)).expect("the spine's storage");
+    let walk = *walks.iter().find(|w| w.0 == node(&spine.walk)).expect("the spine's walk");
     let store = (stores[k].0, stores[k].1, stores[k].2.name);
     let world = mr_testing::tests_world();
-    let direct = hits(&graph(store, walk, None), &lib, world).unwrap().0;
+    let direct = hits(&spine.graph(store, walk, None), &lib, world).unwrap().0;
     counts.reset();
-    let through = hits(&graph(store, walk, Some(&format!("counted_{k}"))), &lib, world).unwrap().0;
+    let counted = format!("counted_{k}");
+    let through = hits(&spine.graph(store, walk, Some(&counted)), &lib, world).unwrap().0;
     assert!(counts.read().0 > 0, "calls counted");
     assert!(direct.iter().any(|&w| w != 0) && direct == through, "the same hits");
 }
@@ -232,10 +284,11 @@ fn the_counted_volume_answers_as_the_volume() {
 #[test]
 #[ignore = "long: every walk over every storage on every world"]
 fn calls_of_the_volume_per_ray_by_world() {
-    let counts = Arc::new(Counts::default());
-    let (lib, stores, walks) = planted(&counts);
-    let mut worlds: Vec<&str> = mr_parts::worlds().iter().map(|(n, _)| *n).collect();
-    worlds.sort_by_key(|w| *w != BASE);
+    let (spine, counts) = (spine(), Arc::new(Counts::default()));
+    let (lib, stores, walks) = planted(&spine, &counts);
+    let base = mr_testing::tests_world();
+    let mut worlds: Vec<&str> = crate::worlds().iter().map(|(n, _)| *n).collect();
+    worlds.sort_by_key(|w| *w != base);
     let rays = f64::from(SCREEN[0] * SCREEN[1]);
     // Per walk and storage, the work on each world.
     let mut work: BTreeMap<(&str, &str), Vec<Work>> = BTreeMap::new();
@@ -243,7 +296,7 @@ fn calls_of_the_volume_per_ray_by_world() {
     for walk in &walks {
         for (k, store) in stores.iter().enumerate() {
             let counted = format!("counted_{k}");
-            let g = graph((store.0, store.1, store.2.name), *walk, Some(&counted));
+            let g = spine.graph((store.0, store.1, store.2.name), *walk, Some(&counted));
             match worlds.iter().map(|w| run(&g, &lib, w, &counts)).collect() {
                 Ok(w) => drop(work.insert((walk.0, store.0), w)),
                 Err(e) => {
@@ -314,7 +367,7 @@ fn calls_of_the_volume_per_ray_by_world() {
         println!("{w}: {} pairs of walks flip", flips.len());
         for ((a, b), s) in &flips {
             let n = s.len();
-            println!("  {a} < {b} on {BASE}, > on {w}, over {n} storages: {}", s.join(" "));
+            println!("  {a} < {b} on {base}, > on {w}, over {n} storages: {}", s.join(" "));
         }
     }
     assert!(!rows.is_empty(), "some walk ran over some storage");

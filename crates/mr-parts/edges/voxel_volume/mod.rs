@@ -6,6 +6,9 @@ use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
+#[cfg(test)]
+mod ranks;
+
 pub trait VoxelVolume {
     /// A box holding every non-empty cell, perhaps larger (a tighter box only saves work):
     /// `(min, max)`, max exclusive. Empty when
