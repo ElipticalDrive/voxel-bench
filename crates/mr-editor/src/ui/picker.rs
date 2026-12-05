@@ -4,7 +4,7 @@ use egui::{Color32, FontId, Popup, PopupCloseBehavior, Pos2, Rect, RichText, Scr
 
 use super::{ORANGE, keys, knobs};
 use crate::{
-    choose::{self, Choice, Entry, Group},
+    choose::{self, Chip, Choice, Entry, Group},
     command::{Ask, Asked, Command},
     editor::Editor,
 };
@@ -13,6 +13,10 @@ use crate::{
 const WIDTH: f32 = 460.0;
 const HEIGHT: f32 = 430.0;
 const ROW: f32 = 20.0;
+/// A row's height where entries are drawn small beside their names.
+const SKETCHED: f32 = 30.0;
+/// The most room the chips take before they scroll.
+const CHIPS: f32 = 110.0;
 
 /// What the open picker keeps.
 #[derive(Default)]
@@ -25,10 +29,17 @@ pub struct Picker {
     offset: f32,
     /// What it lists, as of a filter and a change of the graph.
     groups: Vec<Group>,
-    listed: Option<(String, u64, usize)>,
+    listed: Option<(String, u64, usize, Vec<Fact>)>,
+    /// The facet values chosen: only entries having every one are listed.
+    chosen: Vec<Fact>,
+    /// Every facet value of what it lists, each counted over what is left.
+    chips: Vec<Chip>,
     /// The width its entries ask for.
     width: f32,
 }
+
+/// A facet and a value of it.
+type Fact = (String, String);
 
 /// A row of the list.
 enum Row<'a> {
@@ -72,14 +83,16 @@ impl Picker {
             *self = Picker { of: count, filter, ..Picker::default() };
         }
         let version = editor.shown().map_or(0, |o| o.doc.version());
-        let now = (self.filter.clone(), version, editor.heads.len());
+        let now = (self.filter.clone(), version, editor.heads.len(), self.chosen.clone());
         if self.listed.as_ref() != Some(&now) {
             editor.read_heads(&self.filter);
             // Typed, the keys are at the first that fits.
             if self.listed.as_ref().is_none_or(|l| l.0 != self.filter) {
                 (self.at, self.offset) = (0, 0.0);
             }
-            self.groups = choose::filtered(&choose::groups(&editor.offer(&self.filter), &choice), &self.filter);
+            let all = choose::groups(&editor.offer(&self.filter), &choice);
+            self.groups = choose::having(&choose::filtered(&all, &self.filter), &self.chosen);
+            self.chips = choose::chips(&all, &self.groups);
             self.listed = Some(now);
             let entries = self.groups.iter().flat_map(|g| &g.entries);
             self.width = entries.map(|e| wanted(ui, e)).fold(WIDTH, f32::max);
@@ -102,7 +115,8 @@ impl Picker {
 
     fn inside(&mut self, ui: &mut Ui, choice: &Choice, width: f32) -> Option<String> {
         ui.set_width(width);
-        let tall = ROW * super::text_scale(ui);
+        let sketched = self.groups.iter().flat_map(|g| &g.entries).any(|e| e.sketch.is_some());
+        let tall = if sketched { SKETCHED } else { ROW } * super::text_scale(ui);
         let key = |g: keys::Gesture| g.taken(ui.ctx());
         let step = key(keys::NEXT_ENTRY) as isize - key(keys::LAST_ENTRY) as isize + 12 * (key(keys::PAGE_DOWN) as isize - key(keys::PAGE_UP) as isize);
         let enter = key(keys::CHOOSE);
@@ -111,6 +125,9 @@ impl Picker {
         let field = ui.add(edit);
         if !field.has_focus() {
             field.request_focus();
+        }
+        if let Some(chip) = chips(ui, &self.chips, &self.chosen) {
+            self.chosen = choose::toggled(&self.chosen, &chip);
         }
         let groups = std::mem::take(&mut self.groups);
         let mut rows = vec![];
@@ -184,6 +201,56 @@ impl Picker {
     }
 }
 
+/// The facet values as chips, by facet, each with how many entries left have it (dimmed at
+/// none); the one clicked.
+fn chips(ui: &mut Ui, chips: &[Chip], chosen: &[Fact]) -> Option<Fact> {
+    if chips.is_empty() {
+        return None;
+    }
+    let mut clicked = None;
+    let small = 11.0 * super::text_scale(ui);
+    ScrollArea::vertical().id_salt("chips").max_height(CHIPS).auto_shrink([false, true]).show(ui, |ui| {
+        let facets = chips.iter().map(|c| &c.facet).fold(vec![], |mut o: Vec<&String>, f| {
+            if !o.contains(&f) {
+                o.push(f);
+            }
+            o
+        });
+        for f in facets {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                ui.label(RichText::new(f.as_str()).size(small).color(super::BLUE));
+                for c in chips.iter().filter(|c| c.facet == *f) {
+                    let on = chosen.iter().any(|x| x.0 == c.facet && x.1 == c.value);
+                    let colour = if c.count == 0 && !on { Color32::from_gray(90) } else { knobs::BRIGHT };
+                    let text = RichText::new(format!("{} {}", c.value, c.count)).size(small).color(colour);
+                    if ui.add(egui::Button::selectable(on, text)).clicked() {
+                        clicked = Some((c.facet.clone(), c.value.clone()));
+                    }
+                }
+            });
+        }
+    });
+    ui.separator();
+    clicked
+}
+
+/// A graph drawn small in `rect`: its boxes, tinted as on the canvas, and its wires.
+fn sketch(ui: &Ui, rect: Rect, (sketch, tints): &(crate::sketch::Sketch, Vec<Option<String>>)) {
+    let painter = ui.painter_at(rect);
+    let (boxes, wires) = sketch.placed([rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
+    for w in wires {
+        painter.line_segment([Pos2::new(w[0][0], w[0][1]), Pos2::new(w[1][0], w[1][1])], Stroke::new(1.0, Color32::from_gray(120)));
+    }
+    for (b, tint) in boxes.iter().zip(tints) {
+        let fill = match tint {
+            None => Color32::from_gray(110),
+            Some(ty) => Color32::from_gray(110).lerp_to_gamma(super::canvas::type_colour(Some(ty)), 0.6),
+        };
+        painter.rect_filled(Rect::from_min_max(Pos2::new(b[0], b[1]), Pos2::new(b[2], b[3])), 1.0, fill);
+    }
+}
+
 /// Kept free between the picker and the window's edges, and beside the scroll bar.
 const MARGIN: f32 = 16.0;
 /// Room left for what an entry says of itself, where it says something.
@@ -195,16 +262,29 @@ fn wanted(ui: &Ui, e: &Entry) -> f32 {
     let wide = |text: &str, size: f32| ui.painter().layout_no_wrap(text.into(), FontId::proportional(size * s), Color32::WHITE).size().x;
     let marks: f32 = e.marks.iter().map(|m| wide(m, 11.0) + 13.0).sum();
     let said = if e.no.is_some() || !e.doc.is_empty() { SAID } else { 0.0 };
+    let said = said + if e.sketch.is_some() { SKETCHED * s * WIDE + 8.0 } else { 0.0 };
     // As `entry` places them, and the scroll bar.
     24.0 + wide(e.text.lines().next().unwrap_or(""), 13.0) + 8.0 + marks + said + MARGIN
 }
 
-/// An entry: its name, its marks, then why it cannot fit or the start of what it says of itself.
+/// A sketch's width, in its row's heights.
+const WIDE: f32 = 2.4;
+
+/// An entry: its name, its marks, then why it cannot fit or the start of what it says of itself;
+/// a graph file's graph drawn small at its right.
 fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
     let painter = ui.painter_at(rect);
     if at || hovered {
         painter.rect_filled(rect, 3.0, if at { Color32::from_rgb(44, 66, 104) } else { Color32::from_gray(50) });
     }
+    let mut rect = rect;
+    if let Some(drawn) = &e.sketch {
+        let wide = rect.height() * WIDE;
+        let place = Rect::from_min_max(Pos2::new(rect.max.x - wide - 4.0, rect.min.y + 3.0), Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0));
+        sketch(ui, place, drawn);
+        rect.max.x = place.min.x - 4.0;
+    }
+    let painter = ui.painter_at(rect);
     let fits = e.no.is_none();
     let colour = if fits { knobs::BRIGHT } else { knobs::DIM };
     let s = super::text_scale(ui);

@@ -17,6 +17,7 @@ use crate::{
     doc::{Content, EdgeId, Edit, Item},
     editor::same_file,
     gesture::{self, Loose},
+    sketch::{Kind, Sketch},
 };
 
 /// A choice to be made.
@@ -72,6 +73,10 @@ pub struct Entry {
     /// Whether the end of its text says most (a path's does): where the text is cut, its
     /// beginning gives way.
     pub tail: bool,
+    /// A graph file's graph drawn small, each box's tint (an input's or output's type).
+    pub sketch: Option<(Sketch, Vec<Option<String>>)>,
+    /// A graph file's facts: each facet with a value it has.
+    pub facts: Vec<(String, String)>,
 }
 
 /// `text` cut to `room` as `wide` measures it: whole if it fits, else as much of its end
@@ -116,11 +121,12 @@ pub struct Offer<'a> {
 /// What was read of each graph file, or why it does not read.
 pub type Heads = HashMap<PathBuf, Result<Head, String>>;
 
-/// What a graph file says of itself: its leading comment and its graph.
+/// What a graph file says of itself: its leading comment and its graph, laid out small.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {
     pub description: String,
     pub graph: Graph,
+    pub sketch: Sketch,
 }
 
 /// What picking an entry makes.
@@ -147,24 +153,27 @@ fn shipped() -> Vec<PathBuf> {
 /// What the graph file at `path` says of itself, or why it does not read; reads the file.
 pub fn head(path: &Path) -> Result<Head, String> {
     let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Content::parse(&t));
-    read.map(|c| Head { description: c.description(), graph: c.graph })
+    read.map(|c| Head { description: c.description(), sketch: Sketch::of(&c.graph), graph: c.graph })
 }
 
 /// What a graph is made of, as the library knows its parts: the node types of its nodes, their
 /// components, the types of its inputs, its kernels' devices and the APIs it states, each
 /// sorted, once.
 pub fn facts(library: &Described, graph: &Graph) -> String {
-    let sorted = |names: Vec<String>| {
-        let mut names = names;
-        names.sort();
-        names.dedup();
-        names.join(", ")
-    };
+    let said = facets_of(library, graph).into_iter().map(|(what, names)| format!("{what}: {}", names.join(", ")));
+    said.collect::<Vec<_>>().join("; ")
+}
+
+/// What a graph is made of, by facet (as `facts` says it): each facet's values, sorted, once;
+/// facets of no value left out.
+pub fn facets_of(library: &Described, graph: &Graph) -> Vec<(&'static str, Vec<String>)> {
     let of = |n: &NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
     let mut said = vec![];
-    let mut say = |what: &str, names: Vec<String>| {
+    let mut say = |what: &'static str, mut names: Vec<String>| {
+        names.sort();
+        names.dedup();
         if !names.is_empty() {
-            said.push(format!("{what}: {}", sorted(names)));
+            said.push((what, names));
         }
     };
     say("node types", graph.nodes.iter().filter_map(of).collect());
@@ -172,23 +181,30 @@ pub fn facts(library: &Described, graph: &Graph) -> String {
     say("inputs", graph.inputs.iter().map(|i| i.ty.clone()).collect());
     say("devices", graph.kernels.iter().flat_map(|k| k.1.iter().cloned()).chain(graph.nodes.iter().flat_map(|n| n.on.iter().cloned())).collect());
     say("APIs", graph.nodes.iter().filter_map(|n| n.api.clone()).collect());
-    said.join("; ")
+    said
 }
 
 /// A graph file, once read: its leading comment, else what it is made of, first; then what it is
 /// made of (nothing shown before).
 fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
-    let (doc, no) = match heads.get(path) {
+    let (doc, no, sketch, facts) = match heads.get(path) {
         Some(Ok(head)) => {
-            let facts = facts(library, &head.graph);
-            let doc = [head.description.as_str(), facts.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
-            (doc.join("\n"), None)
+            let said = facts(library, &head.graph);
+            let doc = [head.description.as_str(), said.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
+            // Tinted as the canvas tints them: an input or output by its type.
+            let tints = head.sketch.boxes.iter().map(|b| match &b.kind {
+                Kind::Node => None,
+                Kind::Input(ty) => Some(ty.clone()),
+                Kind::Output(end) => library.carried(&head.graph, end, true),
+            });
+            let facets = facets_of(library, &head.graph).into_iter().flat_map(|(what, names)| names.into_iter().map(move |n| (what.to_string(), n)));
+            (doc.join("\n"), None, Some((head.sketch.clone(), tints.collect())), facets.collect())
         }
-        Some(Err(e)) => (String::new(), Some(e.clone())),
-        None => (String::new(), None),
+        Some(Err(e)) => (String::new(), Some(e.clone()), None, vec![]),
+        None => (String::new(), None, None, vec![]),
     };
     let text = path.to_string_lossy().into_owned();
-    Entry { key: text.clone(), text, doc, no, tail: true, ..Entry::default() }
+    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, ..Entry::default() }
 }
 
 /// The first of `list` carrying `ty` (any, where it is not known).
@@ -203,7 +219,7 @@ pub fn components(library: &Described, now: Option<&str>, no: &dyn Fn(&About) ->
     for (name, about) in library.components() {
         let (ty, doc) = about.node_type.unwrap_or(("no node type declared", ""));
         let marks = about.reference.then(|| "reference".to_string()).into_iter().collect();
-        let entry = Entry { key: name.into(), text: name.into(), doc: about.doc.into(), marks, now: now == Some(name), no: no(about).or_else(|| about.refused.clone()), tail: false };
+        let entry = Entry { key: name.into(), text: name.into(), doc: about.doc.into(), marks, now: now == Some(name), no: no(about).or_else(|| about.refused.clone()), ..Entry::default() };
         match out.iter_mut().find(|g| g.name == ty) {
             Some(g) => g.entries.push(entry),
             None => out.push(Group { name: ty.into(), doc: doc.into(), entries: vec![entry] }),
@@ -435,11 +451,45 @@ pub fn filtered(groups: &[Group], filter: &str) -> Vec<Group> {
     groups.iter().map(of).filter(|g| !g.entries.is_empty()).collect()
 }
 
-/// `list` with `name` put in or taken out.
-fn toggled(list: &[String], name: &str) -> Vec<String> {
-    match list.iter().any(|n| n == name) {
-        true => list.iter().filter(|n| *n != name).cloned().collect(),
-        false => list.iter().cloned().chain([name.to_string()]).collect(),
+/// A value of a facet the entries listed have, and how many of those left have it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chip {
+    pub facet: String,
+    pub value: String,
+    pub count: usize,
+}
+
+/// Every facet value of `all`'s entries, by facet in the order first met, values sorted; each
+/// counted over `left`'s entries.
+pub fn chips(all: &[Group], left: &[Group]) -> Vec<Chip> {
+    let mut out: Vec<Chip> = vec![];
+    for (facet, value) in all.iter().flat_map(|g| &g.entries).flat_map(|e| &e.facts) {
+        if !out.iter().any(|c| c.facet == *facet && c.value == *value) {
+            let count = left.iter().flat_map(|g| &g.entries).filter(|e| e.facts.iter().any(|f| f.0 == *facet && f.1 == *value)).count();
+            out.push(Chip { facet: facet.clone(), value: value.clone(), count });
+        }
+    }
+    let facets: Vec<String> = out.iter().map(|c| c.facet.clone()).fold(vec![], |mut o, f| {
+        if !o.contains(&f) {
+            o.push(f);
+        }
+        o
+    });
+    out.sort_by_key(|c| (facets.iter().position(|f| *f == c.facet), c.value.clone()));
+    out
+}
+
+/// The entries of `groups` having every facet value `chosen` (each facet with a value).
+pub fn having(groups: &[Group], chosen: &[(String, String)]) -> Vec<Group> {
+    let of = |g: &Group| Group { entries: g.entries.iter().filter(|e| chosen.iter().all(|c| e.facts.contains(c))).cloned().collect(), ..g.clone() };
+    groups.iter().map(of).filter(|g| !g.entries.is_empty()).collect()
+}
+
+/// `list` with `x` put in or taken out.
+pub fn toggled<T: Clone + PartialEq>(list: &[T], x: &T) -> Vec<T> {
+    match list.contains(x) {
+        true => list.iter().filter(|n| *n != x).cloned().collect(),
+        false => list.iter().cloned().chain([x.clone()]).collect(),
     }
 }
 
@@ -504,7 +554,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         }
         Choice::KernelDevices { name } => {
             let on = o.graph.kernels.iter().find(|k| k.0 == *name).map_or(&[][..], |k| &k.1);
-            vec![edit(Edit::SetKernelDevices { name: name.clone(), devices: toggled(on, key) })]
+            vec![edit(Edit::SetKernelDevices { name: name.clone(), devices: toggled(on, &key.to_string()) })]
         }
         Choice::NewKernel { name } => vec![edit(Edit::AddKernel { name: name.clone(), devices: vec![key.into()] })],
         Choice::File { .. } if key == NEW => vec![Command::New],

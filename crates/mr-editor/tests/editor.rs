@@ -31,6 +31,7 @@ use mr_editor::{
     scene::{self, Form, Node, Scene, Shown},
     script::{self, Script, Step},
     session::{Drive, Leaving, Session, State},
+    sketch::Kind,
     ui::{keys, panes::Pane},
 };
 use mr_parts::flown::Pose;
@@ -1973,4 +1974,102 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
     }
     assert_eq!(count("no such words in any graph file"), 0);
     assert_eq!(count("bare.graph"), 1);
+}
+
+/// The groups of the open picker over the graphs shipped, every file read.
+fn open_picker(library: &Described, g: &Graph) -> (choose::Heads, Vec<choose::Group>) {
+    let none = Default::default();
+    let choice = Choice::File { beside: false };
+    let unread = Offer { library, graph: g, recent: &[], around: &Around::default(), typed: "", heads: &none };
+    let heads: choose::Heads = choose::listed(&unread, &choice).into_iter().map(|p| (p.clone(), choose::head(&p))).collect();
+    let groups = choose::groups(&Offer { heads: &heads, ..unread }, &choice);
+    (heads, groups)
+}
+
+#[test]
+fn the_open_picker_draws_each_graph_small_a_box_per_node_inside_its_place() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("spine.graph");
+    let (heads, groups) = open_picker(&library, &g);
+    let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
+    assert_eq!(files.len(), shipped().len());
+    for e in files {
+        let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
+        let (sketch, tints) = e.sketch.as_ref().unwrap();
+        let graph = &head.graph;
+        // A box per node, input and output, laid out once with the file read.
+        assert_eq!(sketch.boxes.len(), graph.nodes.len() + graph.inputs.len() + graph.outputs.len(), "{}", e.key);
+        assert_eq!(*sketch, head.sketch);
+        assert_eq!(tints.len(), sketch.boxes.len());
+        // Inputs tinted by their type, nodes not at all.
+        for (b, t) in sketch.boxes.iter().zip(tints) {
+            match &b.kind {
+                Kind::Node => assert_eq!(*t, None),
+                Kind::Input(ty) => assert_eq!(t.as_ref(), Some(ty)),
+                Kind::Output(_) => {}
+            }
+        }
+        // As few wires as the graph has edges and outputs (those of ends it lacks left out).
+        assert!(sketch.wires.len() <= graph.edges.len() + graph.outputs.len() && !sketch.wires.is_empty(), "{}", e.key);
+        for within in [[10.0, 20.0, 82.0, 50.0], [0.0, 0.0, 30.0, 300.0]] {
+            let (boxes, wires) = sketch.placed(within);
+            let inside = |p: [f32; 2]| (within[0] - 0.01..=within[2] + 0.01).contains(&p[0]) && (within[1] - 0.01..=within[3] + 0.01).contains(&p[1]);
+            for b in &boxes {
+                assert!(inside([b[0], b[1]]) && inside([b[2], b[3]]) && b[0] < b[2] && b[1] < b[3], "{} {b:?} {within:?}", e.key);
+            }
+            assert!(wires.iter().flatten().all(|p| inside(*p)), "{}", e.key);
+            // Boxes do not overlap.
+            for (k, a) in boxes.iter().enumerate() {
+                for b in &boxes[k + 1..] {
+                    assert!(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], "{} {a:?} {b:?}", e.key);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_open_pickers_chips_are_the_facts_values_counted_and_filter() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("spine.graph");
+    let (heads, groups) = open_picker(&library, &g);
+    let read: Vec<&choose::Head> = heads.values().filter_map(|h| h.as_ref().ok()).collect();
+    let chips = choose::chips(&groups, &groups);
+    // Exactly the values the facts give, each counted over the files having it.
+    let mut wanted: Vec<(String, String)> = read.iter().flat_map(|h| choose::facets_of(&library, &h.graph)).flat_map(|(f, vs)| vs.into_iter().map(move |v| (f.to_string(), v))).collect();
+    wanted.sort();
+    wanted.dedup();
+    let mut got: Vec<(String, String)> = chips.iter().map(|c| (c.facet.clone(), c.value.clone())).collect();
+    got.sort();
+    assert_eq!(got, wanted);
+    for c in &chips {
+        let having = read.iter().filter(|h| choose::facets_of(&library, &h.graph).iter().any(|(f, vs)| *f == c.facet && vs.contains(&c.value))).count();
+        assert_eq!(c.count, having, "{c:?}");
+    }
+    let entries = |gs: &[choose::Group]| gs.iter().flat_map(|g| &g.entries).map(|e| e.key.clone()).collect::<Vec<_>>();
+    // A chip keeps the files having its value; two keep those having both.
+    let one = (chips[0].facet.clone(), chips[0].value.clone());
+    let kept = choose::having(&groups, std::slice::from_ref(&one));
+    assert_eq!(entries(&kept).len(), chips[0].count);
+    let other = chips.iter().find(|c| c.facet != one.0 && c.count < read.len()).unwrap();
+    let both = [one.clone(), (other.facet.clone(), other.value.clone())];
+    let kept = choose::having(&groups, &both);
+    for e in kept.iter().flat_map(|g| &g.entries) {
+        assert!(both.iter().all(|b| e.facts.contains(b)), "{}", e.key);
+    }
+    let all_have = groups.iter().flat_map(|g| &g.entries).filter(|e| both.iter().all(|b| e.facts.contains(b))).count();
+    assert_eq!(entries(&kept).len(), all_have);
+    // Counted over what is left: a chip of no file left counts none (and is dimmed); the
+    // text typed narrows them too.
+    let left = choose::chips(&groups, &kept);
+    assert_eq!(left.len(), chips.len());
+    for c in &left {
+        let n = kept.iter().flat_map(|g| &g.entries).filter(|e| e.facts.contains(&(c.facet.clone(), c.value.clone()))).count();
+        assert_eq!(c.count, n);
+    }
+    assert!(left.iter().any(|c| c.count == 0));
+    let typed = choose::having(&choose::filtered(&groups, "no such words in any graph file"), &[one]);
+    assert!(choose::chips(&groups, &typed).iter().all(|c| c.count == 0));
+    // A file of no fact (New) has no chip and is kept by none.
+    assert!(!entries(&kept).contains(&"New".to_string()));
 }
