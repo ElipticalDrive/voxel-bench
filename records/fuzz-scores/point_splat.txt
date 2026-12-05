@@ -1,0 +1,19 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	point_splat	6
+point_splat vs pixel_points (scalar on cpu; fed by random_camera, point_list, random_changes, random_pose)
+	hits	equal	4-5
+		4092/4092	2
+point_splat vs pixel_points (scalar on cpu; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)
+	hits	equal	4-5
+		4092/4092	2
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, point_list, random_changes, random_pose)
+	hits	equal	4-5
+		2528/4092	1
+		2668/4092	1
+	hits	kind t	4-5
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)
+	hits	equal	4-5
+		2528/4092	1
+		2668/4092	1
+	hits	kind t	4-5

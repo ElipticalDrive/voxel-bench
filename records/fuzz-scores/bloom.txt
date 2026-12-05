@@ -1,0 +1,19 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	bloom	7
+bloom vs bloom_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)
+	bloomed	equal	4-6
+		1836/4092	1
+		1924/4092	1
+		2028/4092	1
+	bloomed	kind x	4-6
+	bloomed	kind y	4-6
+	bloomed	kind z	4-6
+bloom vs bloom_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)
+	bloomed	equal	4-6
+		1884/4092	1
+		1972/4092	1
+		2072/4092	1
+	bloomed	kind x	4-6
+	bloomed	kind y	4-6
+	bloomed	kind z	4-6

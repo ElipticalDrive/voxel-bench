@@ -1,0 +1,23 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	hardware_box_query	6
+hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; fed by cell_boxes, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; fed by cell_boxes, random_changes)
+	query.hits	equal	4-5
+		3362/4092	1
+		3457/4092	1
+	query.hits	kind t	4-5
+hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
+	query.hits	equal	4-5
+		3362/4092	1
+		3457/4092	1
+	query.hits	kind t	4-5

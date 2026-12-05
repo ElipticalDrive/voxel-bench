@@ -1,0 +1,13 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	shadow_rays	6
+shadow_rays vs shadow_reference (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights, random_sunlight, random_camera, block_walk, cell_boxes, random_changes)
+	colour	equal	4-5
+		4092/4092	2
+shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights, random_sunlight, random_camera, box_bvh_query, cell_boxes, random_changes)
+	colour	equal	4-5
+		3779/4092	1
+		4092/4092	1
+	colour	kind x	4
+	colour	kind y	4
+	colour	kind z	4

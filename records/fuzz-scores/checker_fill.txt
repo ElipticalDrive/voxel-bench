@@ -1,0 +1,9 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	checker_fill	6
+checker_fill vs checker_reference (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)
+	filled	equal	4-5
+		4092/4092	2
+checker_fill vs checker_reference (scalar on cpu; hits holds no orientation; filled gives no orientation; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)
+	filled	equal	4-5
+		4092/4092	2

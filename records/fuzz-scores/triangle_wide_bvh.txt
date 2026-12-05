@@ -1,0 +1,45 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	triangle_wide_bvh	6
+triangle_wide_bvh vs triangle_walk (scalar on cpu; case edge closed; case overlap any; case plane miss; fed by random_triangles)
+	query.hits	equal	4-5
+		2381/4092	1
+		2482/4092	1
+	query.hits	kind orientation	4-5
+	query.hits	kind t	4-5
+triangle_wide_bvh vs triangle_walk (scalar on cpu; case edge closed; case overlap any; case plane miss; query gives no orientation; fed by random_triangles)
+	query.hits	equal	4-5
+		2817/4092	1
+		2880/4092	1
+	query.hits	kind t	4-5
+triangle_wide_bvh vs triangle_walk (scalar on cpu; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; fed by random_triangles)
+	query.hits	equal	4-5
+		4005/4092	1
+		4008/4092	1
+	query.hits	kind t	4-5
+triangle_wide_bvh vs triangle_walk (scalar on cpu; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; query gives no orientation; fed by random_triangles)
+	query.hits	equal	4-5
+		4005/4092	1
+		4008/4092	1
+	query.hits	kind t	4-5
+triangle_wide_bvh vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case edge closed; case overlap any; case plane miss; fed by random_triangles)
+	query.hits	equal	4-5
+		2329/4092	1
+		2441/4092	1
+	query.hits	kind orientation	4-5
+	query.hits	kind t	4-5
+triangle_wide_bvh vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case edge closed; case overlap any; case plane miss; query gives no orientation; fed by random_triangles)
+	query.hits	equal	4-5
+		2906/4092	1
+		2985/4092	1
+	query.hits	kind t	4-5
+triangle_wide_bvh vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; fed by random_triangles)
+	query.hits	equal	4-5
+		3990/4092	1
+		3993/4092	1
+	query.hits	kind t	4-5
+triangle_wide_bvh vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; triangles touching; query contacts; case edge closed; case overlap any; case plane miss; query gives no orientation; fed by random_triangles)
+	query.hits	equal	4-5
+		3990/4092	1
+		3993/4092	1
+	query.hits	kind t	4-5

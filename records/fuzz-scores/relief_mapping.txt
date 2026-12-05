@@ -1,0 +1,55 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	relief_mapping	6
+relief_mapping vs height_walk (scalar on cpu; fed by surface_map, random_changes)
+	query.hits	equal	4-5
+		1945/4092	1
+		1987/4092	1
+	query.hits	kind orientation	4
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+relief_mapping vs height_walk (scalar on cpu; query contacts; fed by surface_map, random_changes)
+	query.hits	equal	4-5
+		1936/4092	1
+		2055/4092	1
+	query.hits	kind orientation	4-5
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+relief_mapping vs height_walk (scalar on cpu; query contacts; query gives no orientation; fed by surface_map, random_changes)
+	query.hits	equal	4-5
+		1936/4092	1
+		2055/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+relief_mapping vs height_walk (scalar on cpu; query gives no orientation; fed by surface_map, random_changes)
+	query.hits	equal	4-5
+		1945/4092	1
+		1987/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+relief_mapping vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by height_mips, random_changes)
+	query.hits	equal	4-5
+		1900/4092	1
+		1957/4092	1
+	query.hits	kind orientation	4-5
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+relief_mapping vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; fed by height_mips, random_changes)
+	query.hits	equal	4-5
+		1883/4092	1
+		2021/4092	1
+	query.hits	kind orientation	4-5
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+relief_mapping vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; query gives no orientation; fed by height_mips, random_changes)
+	query.hits	equal	4-5
+		1883/4092	1
+		2021/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+relief_mapping vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query gives no orientation; fed by height_mips, random_changes)
+	query.hits	equal	4-5
+		1900/4092	1
+		1957/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5

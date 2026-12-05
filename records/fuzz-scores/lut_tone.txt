@@ -1,0 +1,9 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	lut_tone	6
+lut_tone vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)
+	toned	equal	4-5
+		0/4092	2
+	toned	kind x	4-5
+	toned	kind y	4-5
+	toned	kind z	4-5

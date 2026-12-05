@@ -1,0 +1,19 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	aces_tone	7
+aces_tone vs aces_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)
+	toned	equal	4-6
+		160/4092	1
+		240/4092	1
+		244/4092	1
+	toned	kind x	4-6
+	toned	kind y	4-6
+	toned	kind z	4-6
+aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)
+	toned	equal	4-6
+		372/4092	1
+		420/4092	1
+		448/4092	1
+	toned	kind x	4-6
+	toned	kind y	4-6
+	toned	kind z	4-6

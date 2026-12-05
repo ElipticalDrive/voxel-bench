@@ -1,0 +1,7 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	random_changes	6
+random_changes vs changes_contract (scalar on cpu)
+	breaches	equal	4-5
+		1156/1156	1
+		1179/1179	1

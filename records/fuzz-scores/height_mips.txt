@@ -1,0 +1,21 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	height_mips	6
+height_mips vs surface_map (scalar on cpu; fed by random_changes)
+	filled.cursor	equal	4-5
+		4092/4092	2
+	filled.empty	equal	4-5
+		4092/4092	2
+	filled.samples	equal	4-5
+		4092/4092	2
+	heightfield.samples	equal	4-5
+		4092/4092	2
+height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_changes)
+	filled.cursor	equal	4-5
+		4092/4092	2
+	filled.empty	equal	4-5
+		4092/4092	2
+	filled.samples	equal	4-5
+		4092/4092	2
+	heightfield.samples	equal	4-5
+		4092/4092	2

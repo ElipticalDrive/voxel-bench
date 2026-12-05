@@ -1,0 +1,17 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	luminance_reinhard	6
+luminance_reinhard vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)
+	toned	equal	4-5
+		8/4092	1
+		12/4092	1
+	toned	kind x	4-5
+	toned	kind y	4-5
+	toned	kind z	4-5
+luminance_reinhard vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)
+	toned	equal	4-5
+		8/4092	1
+		12/4092	1
+	toned	kind x	4-5
+	toned	kind y	4-5
+	toned	kind z	4-5

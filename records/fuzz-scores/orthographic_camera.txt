@@ -1,0 +1,14 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	orthographic_camera	6
+orthographic_camera vs orthographic_reference (scalar on cpu; fed by random_pose)
+	camera.rays	equal	4-5
+		424/4092	1
+		467/4092	1
+	camera.rays	kind origin	4-5
+orthographic_camera vs orthographic_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_pose)
+	camera.rays	equal	4-5
+		0/4092	1
+		79/4092	1
+	camera.rays	kind direction	4-5
+	camera.rays	kind origin	4-5

@@ -1,0 +1,17 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	r2_dither	6
+r2_dither vs dither_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)
+	dithered	equal	4-5
+		3288/4092	1
+		3420/4092	1
+	dithered	kind b	4-5
+	dithered	kind g	4-5
+	dithered	kind r	4-5
+r2_dither vs dither_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)
+	dithered	equal	4-5
+		3288/4092	1
+		3420/4092	1
+	dithered	kind b	4-5
+	dithered	kind g	4-5
+	dithered	kind r	4-5

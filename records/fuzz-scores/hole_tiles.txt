@@ -1,0 +1,6 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	hole_tiles	6
+hole_tiles vs pixel_holes (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_changes, random_camera, random_pose)
+	tiles	equal	4-5
+		80/80	2

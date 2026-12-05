@@ -1,0 +1,39 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	box_bvh_query	7
+box_bvh_query vs block_walk (scalar on cpu; case contact any; case crossing any; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		4092/4092	3
+box_bvh_query vs block_walk (scalar on cpu; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		4092/4092	3
+box_bvh_query vs block_walk (scalar on cpu; query contacts; case contact any; case crossing any; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		4092/4092	3
+box_bvh_query vs block_walk (scalar on cpu; query contacts; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		4092/4092	3
+box_bvh_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		3248/4092	1
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-6
+box_bvh_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		3248/4092	1
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-6
+box_bvh_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		3362/4092	1
+		3388/4092	1
+		3457/4092	1
+	query.hits	kind t	4-6
+box_bvh_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
+	query.hits	equal	4-6
+		3362/4092	1
+		3388/4092	1
+		3457/4092	1
+	query.hits	kind t	4-6

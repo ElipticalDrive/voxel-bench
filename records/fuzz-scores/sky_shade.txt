@@ -1,0 +1,23 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	sky_shade	6
+sky_shade vs material_shade (scalar on cpu; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-5
+		2511/4092	1
+		2557/4092	1
+	colour	kind x	4-5
+	colour	kind y	4-5
+	colour	kind z	4-5
+sky_shade vs material_shade (scalar on cpu; lighting without; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-5
+		4092/4092	2
+sky_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-5
+		2511/4092	1
+		2557/4092	1
+	colour	kind x	4-5
+	colour	kind y	4-5
+	colour	kind z	4-5
+sky_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without; fed by box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose, random_materials, random_lights)
+	colour	equal	4-5
+		4092/4092	2

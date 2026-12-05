@@ -1,0 +1,17 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	sparse_octree	6
+sparse_octree vs cell_map (scalar on cpu; changes cells within 2^29 of the origin; fed by random_changes)
+	volume.cursor	equal	4-5
+		4092/4092	2
+	volume.empty	equal	4-5
+		4092/4092	2
+	volume.samples	equal	4-5
+		4092/4092	2
+sparse_octree vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; changes cells within 2^29 of the origin; fed by random_changes)
+	volume.cursor	equal	4-5
+		4092/4092	2
+	volume.empty	equal	4-5
+		4092/4092	2
+	volume.samples	equal	4-5
+		4092/4092	2

@@ -1,0 +1,53 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	fixed_step_march	6
+fixed_step_march vs brute_walk (scalar on cpu; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		1210/4092	1
+		1348/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+fixed_step_march vs brute_walk (scalar on cpu; query contacts; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		1387/4092	1
+		1489/4092	1
+	query.hits	kind orientation	4
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+fixed_step_march vs brute_walk (scalar on cpu; query contacts; query gives no orientation; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		1388/4092	1
+		1489/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+fixed_step_march vs brute_walk (scalar on cpu; query gives no orientation; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		1210/4092	1
+		1348/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		1190/4092	1
+		1333/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		1375/4092	1
+		1477/4092	1
+	query.hits	kind orientation	4
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; query gives no orientation; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		1375/4092	1
+		1477/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5
+fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query gives no orientation; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		1190/4092	1
+		1333/4092	1
+	query.hits	kind t	4-5
+	query.hits	kind wrong cell	4-5

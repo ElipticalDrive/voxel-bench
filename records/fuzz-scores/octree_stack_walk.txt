@@ -1,0 +1,99 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	octree_stack_walk	6
+octree_stack_walk vs brute_walk (scalar on cpu; case contact step; case crossing xyz; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; case contact step; case crossing xyz; query gives no orientation; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no cursor; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no cursor; query gives no orientation; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no cursor; volume offers no empty; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no cursor; volume offers no empty; query gives no orientation; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; query gives no orientation; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor; query gives no orientation; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor; volume offers no empty; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor; volume offers no empty; query gives no orientation; fed by cell_map, random_changes)
+	query.hits	equal	4-5
+		4092/4092	2
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; query gives no orientation; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor; query gives no orientation; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor; volume offers no empty; fed by column_runs, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor; volume offers no empty; query gives no orientation; fed by column_runs, random_changes)
+	query.hits	equal	4-5
+		3275/4092	1
+		3317/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		3358/4092	1
+		3449/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; query gives no orientation; fed by brick_map, random_changes)
+	query.hits	equal	4-5
+		3358/4092	1
+		3449/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		3358/4092	1
+		3449/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor; query gives no orientation; fed by bitmask_bricks, random_changes)
+	query.hits	equal	4-5
+		3358/4092	1
+		3449/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor; volume offers no empty; fed by column_runs, random_changes)
+	query.hits	equal	4-5
+		3358/4092	1
+		3449/4092	1
+	query.hits	kind t	4-5
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor; volume offers no empty; query gives no orientation; fed by column_runs, random_changes)
+	query.hits	equal	4-5
+		3358/4092	1
+		3449/4092	1
+	query.hits	kind t	4-5

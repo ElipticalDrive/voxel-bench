@@ -1,0 +1,6 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	octree_blocks	6
+octree_blocks vs cell_boxes (scalar on cpu; changes cells within 2^29 of the origin; fed by random_changes)
+	blocks.samples	equal	4-5
+		4092/4092	2

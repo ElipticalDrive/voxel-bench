@@ -1,0 +1,27 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	triangle_raster	6
+triangle_raster vs triangle_rays (scalar on cpu; case plane miss; case tie first; fed by random_triangles, random_camera, random_pose)
+	hits	equal	4-5
+		2403/4092	1
+		2836/4092	1
+	hits	kind orientation	4-5
+	hits	kind t	4-5
+triangle_raster vs triangle_rays (scalar on cpu; case plane miss; case tie first; hits gives no orientation; fed by random_triangles, random_camera, random_pose)
+	hits	equal	4-5
+		2795/4092	1
+		3155/4092	1
+	hits	kind t	4-5
+triangle_raster vs triangle_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case plane miss; case tie any; fed by random_triangles, random_camera, random_pose)
+	hits	equal	4-5
+		2346/4092	1
+		2811/4092	1
+	hits	kind orientation	4-5
+	hits	kind t	4-5
+	hits	kind wrong cell	4
+triangle_raster vs triangle_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case plane miss; case tie any; hits gives no orientation; fed by random_triangles, random_camera, random_pose)
+	hits	equal	4-5
+		2694/4092	1
+		3119/4092	1
+	hits	kind t	4-5
+	hits	kind wrong cell	4

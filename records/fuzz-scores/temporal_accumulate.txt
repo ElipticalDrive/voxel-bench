@@ -1,0 +1,9 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	temporal_accumulate	6
+temporal_accumulate vs history_reference (scalar on cpu; fed by random_colours, random_pose, random_colours, random_pose, random_pose)
+	blended	equal	4-5
+		4092/4092	2
+temporal_accumulate vs history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_colours, random_pose, random_pose)
+	blended	equal	4-5
+		4092/4092	2

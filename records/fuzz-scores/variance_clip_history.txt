@@ -1,0 +1,17 @@
+# Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
+# Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
+next	variance_clip_history	6
+variance_clip_history vs history_reference (scalar on cpu; fed by random_colours, random_pose, random_colours, random_pose, random_pose)
+	blended	equal	4-5
+		676/4092	1
+		716/4092	1
+	blended	kind x	4-5
+	blended	kind y	4-5
+	blended	kind z	4-5
+variance_clip_history vs history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_colours, random_pose, random_pose)
+	blended	equal	4-5
+		676/4092	1
+		716/4092	1
+	blended	kind x	4-5
+	blended	kind y	4-5
+	blended	kind z	4-5
