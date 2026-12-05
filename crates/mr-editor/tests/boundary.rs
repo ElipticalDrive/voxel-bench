@@ -526,6 +526,33 @@ fn a_frame_is_checked_against_the_reference() {
     assert_eq!((boundary::percent(99_999, 100_000).as_str(), boundary::percent(5, 5).as_str()), ("99.99 %", "100 %"));
 }
 
+#[cfg(unix)]
+#[test]
+fn the_reference_is_read_off_the_ui_thread() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reference-held");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let held = dir.join("reference.graph");
+    assert!(Process::new("mkfifo").arg(&held).status().unwrap().success());
+    let mut e = editor(&graph_text("spine.graph"));
+    make(&mut e, &[&format!("reference {}", held.display())]);
+    settled(&mut e, SIZE);
+    make(&mut e, &["check now"]);
+    // Frames go on while nobody writes the reference.
+    let during: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
+    let asked = open(&e).session.checked().cloned();
+    // Written before any assertion: a test that fails with the read held never ends.
+    fs::write(&held, fs::read(format!("{ROOT}/graphs/reference.graph")).unwrap()).unwrap();
+    assert!(during.is_empty(), "{during:?}");
+    assert_eq!(asked, Some(Checked::Asked));
+    until(&mut e, SIZE, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
+    let all = (SIZE[0] * SIZE[1]) as usize;
+    match open(&e).session.checked().unwrap() {
+        Checked::Done { outputs, .. } => assert_eq!(*outputs, [("image".to_string(), all, all)]),
+        c => panic!("{c}"),
+    }
+}
+
 #[test]
 fn a_check_names_the_corner_cases_the_reference_is_set_to() {
     let mut e = editor(&graph_text("spine.graph"));
