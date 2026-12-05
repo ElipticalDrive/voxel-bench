@@ -13,7 +13,7 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
-pub struct Cells(Vec<ray_query::Cell>, Allowed);
+pub struct Cells(ray_query::Binned, Allowed);
 
 impl<O: Set> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -31,7 +31,7 @@ fn cells(set: &blocks::Value) -> Vec<ray_query::Cell> {
 /// Its query, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn query(node: &Node, set: &blocks::Value) -> Cells {
-    Cells(cells(set), node.0.clone())
+    Cells(cells(set).into(), node.0.clone())
 }
 
 pub struct Node(Allowed, u32);

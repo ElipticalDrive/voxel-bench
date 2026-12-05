@@ -812,8 +812,8 @@ pub fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, 
 }
 
 /// The answer by `allowed`: of one way to decide as [`nearest_cell_in`], else the one of its rank.
-pub fn nearest_cell_by<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
-    let cells = &touchable(cells, ray, tmax)[..];
+pub fn nearest_cell_by<O: Set>(world: &Binned, ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
+    let cells = &world.touchable(ray, tmax)[..];
     let mut answers = vec![];
     for &rules in &allowed.rules {
         if allowed.tied && rules.contact == Contact::Touch {
@@ -827,11 +827,115 @@ pub fn nearest_cell_by<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, allowed: &A
     ranked(&answers, allowed.rank).flatten()
 }
 
-/// The cells of `cells` the ray touches as closed boxes ([`Contact::Touch`], [`Tie::First`]), in
-/// the order listed: every way to decide meets only these, so each looks at them alone.
+/// The cells of `cells` the ray touches as closed boxes, each tested: what [`Binned`] finds
+/// through its bins.
+#[cfg(test)]
 fn touchable(cells: &[Cell], ray: &Ray, tmax: f32) -> Vec<Cell> {
-    let closed = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::First };
-    cells.iter().copied().filter(|&c| touch::<Plain>(c, ray, tmax, closed).is_some()).collect()
+    cells.iter().copied().filter(|&c| touch::<Plain>(c, ray, tmax, CLOSED).is_some()).collect()
+}
+
+/// Every cell closed ([`Contact::Touch`], [`Tie::First`]).
+const CLOSED: Rules = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::First };
+
+/// A world's cells as listed, binned once into nested boxes (each half of its parent's cells,
+/// split at the median along its longest side) so that a ray looks only into the boxes it
+/// meets.
+pub struct Binned {
+    cells: Vec<Cell>,
+    /// The boxes, the root first; a parent before its children.
+    bins: Vec<Bin>,
+    /// The cells' indices, each box's a range of them.
+    order: Vec<u32>,
+}
+
+/// A box around some of the cells: corners `lo`, `hi` (whole numbers), and either its two
+/// halves or its cells (`order[from..to]`).
+struct Bin {
+    lo: [f32; 3],
+    hi: [f32; 3],
+    halves: Option<[usize; 2]>,
+    from: usize,
+    to: usize,
+}
+
+/// The most cells a box holds without being split.
+const BINNED: usize = 8;
+
+impl From<Vec<Cell>> for Binned {
+    fn from(cells: Vec<Cell>) -> Binned {
+        let mut world = Binned { order: (0..cells.len() as u32).collect(), cells, bins: vec![] };
+        world.split(0, world.cells.len());
+        world
+    }
+}
+
+impl Binned {
+    /// Adds the box of `order[from..to]`, split while it holds more than [`BINNED`]; its index.
+    fn split(&mut self, from: usize, to: usize) -> usize {
+        let (mut lo, mut hi) = ([i32::MAX; 3], [i32::MIN; 3]);
+        for &i in &self.order[from..to] {
+            let c = self.cells[i as usize].0;
+            (0..3).for_each(|a| (lo[a], hi[a]) = (lo[a].min(c[a]), hi[a].max(c[a] + 1)));
+        }
+        let at = self.bins.len();
+        let (lo, hi) = (lo.map(|v| v as f32), hi.map(|v| v as f32));
+        self.bins.push(Bin { lo, hi, halves: None, from, to });
+        if to - from > BINNED {
+            let a = (0..3).max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b]))).unwrap_or(0);
+            let mid = from + (to - from) / 2;
+            let cells = &self.cells;
+            self.order[from..to].select_nth_unstable_by_key(mid - from, |&i| cells[i as usize].0[a]);
+            let halves = [self.split(from, mid), self.split(mid, to)];
+            self.bins[at].halves = Some(halves);
+        }
+        at
+    }
+
+    /// The cells the ray touches as closed boxes ([`CLOSED`]), in the order listed: every way
+    /// to decide meets only these, so each looks at them alone. A box holds its cells' boxes and
+    /// is met by the same arithmetic (rounding keeps the order of what it rounds), so a ray
+    /// touching a cell meets every box around it.
+    fn touchable(&self, ray: &Ray, tmax: f32) -> Vec<Cell> {
+        let (mut seen, mut open) = (vec![], vec![]);
+        if !self.cells.is_empty() {
+            open.push(0);
+        }
+        while let Some(b) = open.pop() {
+            let bin: &Bin = &self.bins[b];
+            if !meets(bin.lo, bin.hi, ray, tmax) {
+                continue;
+            }
+            match bin.halves {
+                Some(halves) => open.extend(halves),
+                None => seen.extend_from_slice(&self.order[bin.from..bin.to]),
+            }
+        }
+        seen.sort_unstable();
+        let cells = seen.into_iter().map(|i| self.cells[i as usize]);
+        cells.filter(|&c| touch::<Plain>(c, ray, tmax, CLOSED).is_some()).collect()
+    }
+}
+
+/// Whether the ray meets the closed box from `lo` to `hi` within `tmax`: [`touch`] of
+/// [`CLOSED`] over a box of any size, step for step.
+fn meets(lo: [f32; 3], hi: [f32; 3], ray: &Ray, tmax: f32) -> bool {
+    let (mut t0, mut t1) = (0.0f32, tmax);
+    for a in CLOSED.crossing {
+        let (o, d) = (ray.origin[a], ray.dir[a]);
+        if d == 0.0 {
+            if o < lo[a] || o > hi[a] {
+                return false;
+            }
+            continue;
+        }
+        let (ta, tb) = ((lo[a] - o) / d, (hi[a] - o) / d);
+        let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
+        if near > t0 {
+            t0 = near;
+        }
+        t1 = t1.min(far);
+    }
+    t0 <= t1
 }
 
 /// Adds `h` to the hits `near` (all of one t) if it is as near, in their place if nearer.
@@ -1132,7 +1236,9 @@ mod tests {
 
     /// Every way to decide answers alike from the cells the ray touches as from all: the same
     /// hits to the bit, of rays from points on a 1/4 grid along directions of steps 1/2 (faces,
-    /// edges, corners met at once) and some of no such step, in random worlds.
+    /// edges, corners met at once) and some of no such step, in random worlds, some large enough
+    /// to be binned in several levels; the cells found through the bins ([`Binned`]) are those
+    /// found among all, in the same order.
     #[test]
     fn every_way_meets_only_cells_the_ray_touches() {
         let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -1152,16 +1258,19 @@ mod tests {
         }
         let (mut met, mut missed) = (0, 0);
         for _ in 0..200 {
-            let cell = |next: &mut dyn FnMut(u64) -> u64| [0; 3].map(|_| next(5) as i32 - 1);
-            let cells: Vec<Cell> = (0..1 + next(24)).map(|i| (cell(&mut next), i as u16 + 1)).collect();
+            let (side, most) = [(5, 24), (5, 24), (9, 300)][next(3) as usize];
+            let cell = |next: &mut dyn FnMut(u64) -> u64| [0; 3].map(|_| next(side) as i32 - 1);
+            let cells: Vec<Cell> = (0..next(most + 1)).map(|i| (cell(&mut next), i as u16 + 1)).collect();
+            let binned = Binned::from(cells.clone());
             for _ in 0..50 {
-                let origin = [0; 3].map(|_| next(25) as f32 / 4.0 - 2.0);
+                let origin = [0; 3].map(|_| next(4 * side + 9) as f32 / 4.0 - 2.0);
                 let dir = match next(4) {
                     0 => [0; 3].map(|_| next(1000) as f32 / 500.0 - 1.0),
                     _ => [0; 3].map(|_| next(5) as f32 / 2.0 - 1.0),
                 };
                 let (ray, tmax) = (Ray { origin, dir }, [1000.0, 2.0, 0.5][next(3) as usize]);
                 let near = touchable(&cells, &ray, tmax);
+                assert_eq!(binned.touchable(&ray, tmax), near, "{ray:?} up to {tmax} in {cells:?}");
                 for &rules in &ways {
                     let said = || format!("{ray:?} up to {tmax} by {rules:?} in {cells:?}");
                     let all = nearest_cell_in(&cells, &ray, tmax, rules);
@@ -1262,7 +1371,7 @@ mod tests {
         let cells = [([1, 0, 0], 3), ([0, 0, 1], 1), ([1, 0, 1], 2)];
         let up = |cell, material| Some(axis_hit(2.0, cell, [0, 1, 0], material));
         let rules = [Tie::Held, Tie::First].map(|tie| Rules { tie, ..Rules::default() }).to_vec();
-        let by = |cells: &[Cell], rank| nearest_cell_by::<Full>(cells, &ray, 1000.0, &Allowed { rules: rules.clone(), tied: true, rank });
+        let by = |cells: &[Cell], rank| nearest_cell_by::<Full>(&cells.to_vec().into(), &ray, 1000.0, &Allowed { rules: rules.clone(), tied: true, rank });
         let three = [up([1, 0, 1], 2), up([1, 0, 0], 3), up([0, 0, 1], 1), up([0, 0, 1], 1)];
         assert_eq!([0, 1, 2, 3].map(|rank| by(&cells, rank)), three);
         assert_eq!([0, 1, 2].map(|rank| by(&cells[..2], rank)), [None, up([1, 0, 0], 3), up([0, 0, 1], 1)]);

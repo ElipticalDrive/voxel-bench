@@ -11,7 +11,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
-pub struct Cells(Vec<([i32; 3], u16)>, Allowed);
+pub struct Cells(ray_query::Binned, Allowed);
 
 impl<O: Set> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -26,7 +26,7 @@ pub struct Node(BTreeMap<[i32; 3], u16>, Allowed, u32);
 /// order.
 #[inline]
 pub fn query(node: &Node) -> Cells {
-    Cells(node.0.iter().map(|(k, m)| ([k[2], k[1], k[0]], *m)).collect(), node.1.clone())
+    Cells(node.0.iter().map(|(k, m)| ([k[2], k[1], k[0]], *m)).collect::<Vec<_>>().into(), node.1.clone())
 }
 
 impl DynNode for Node {

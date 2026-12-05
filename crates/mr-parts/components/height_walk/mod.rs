@@ -9,7 +9,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
-pub struct Cells(Vec<([i32; 3], u16)>, Allowed);
+pub struct Cells(ray_query::Binned, Allowed);
 
 impl<O: Set> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -24,7 +24,7 @@ pub struct Node(Allowed, u32);
 /// it as its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn cast<H: Heightfield>(node: &Node, heightfield: H) -> Cells {
-    Cells(heightfield::cells(&heightfield), node.0.clone())
+    Cells(heightfield::cells(&heightfield).into(), node.0.clone())
 }
 
 impl DynNode for Node {

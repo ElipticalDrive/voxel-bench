@@ -11,7 +11,7 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
-pub struct Cells(Vec<([i32; 3], u16)>, Allowed);
+pub struct Cells(ray_query::Binned, Allowed);
 
 impl<O: Set> RayQuery<O> for Cells {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
@@ -43,7 +43,7 @@ fn filled<V: VoxelVolume + ?Sized>(volume: &V) -> Vec<([i32; 3], u16)> {
 /// where the build gives it as its provider's own value.
 #[inline]
 pub fn cast<V: VoxelVolume>(node: &Node, volume: V) -> Cells {
-    Cells(filled(&volume), node.0.clone())
+    Cells(filled(&volume).into(), node.0.clone())
 }
 
 impl DynNode for Node {
