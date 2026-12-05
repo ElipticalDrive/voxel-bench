@@ -91,7 +91,7 @@ def cargo(args, log, env=None):
 # share between the threads of one binary. Run one after the other they took 300 s, 112 s of
 # them `spine` and 54 s `asynchronous`.
 JOBS = max(2, min(6, (os.cpu_count() or 4) // 4))
-LONGEST = ("spine", "asynchronous")
+LONGEST = ("references", "swaps", "fuzz", "sampled", "spine", "cases")
 
 
 # A test opening a device anew more often than this (none of its programs or `mr_core::Keep`s
@@ -165,10 +165,16 @@ def run_tests(files):
     names = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]}
     if not files or HEAVY & set(files):
         slot()
-    jobs = [(LONGEST.index(n) if n in LONGEST else len(LONGEST), ["--test", n])
+    # The longest first, by this machine's history (a binary started late that takes as long as
+    # the rest together sets the run's time); without a history, `LONGEST`.
+    past = checktimes.runs()
+    def weight(n):
+        usual = checktimes.usual(past.get(n, []))
+        return -usual if usual is not None else LONGEST.index(n) if n in LONGEST else len(LONGEST)
+    jobs = [(weight(n), ["--test", n])
             for n in sorted(names) if (not files or n in files) and n != ALONE]
     if not files:
-        jobs += [(9, ["--lib", "--bins"]), (9, ["--doc"])]
+        jobs += [(weight("bins"), ["--lib", "--bins"]), (weight("doc"), ["--doc"])]
     jobs.sort(key=lambda j: j[0])
     def one(job):
         name = re.sub(r"[^\w]+", "-", " ".join(job[1])).strip("-")
