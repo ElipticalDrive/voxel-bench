@@ -121,7 +121,7 @@ pub fn component() -> Component {
             ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
         code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"))],
-        meta: &[("is", "reference")],
+        meta: &[("is", "reference"), ("light", "shadowed")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",

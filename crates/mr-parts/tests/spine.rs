@@ -317,7 +317,7 @@ fn alternatives_are_of_the_slot_s_subtype() {
         mr_core::component_maker(move || mr_core::Component { meta, ..base.clone() })
     };
     lib.components.push(("planted_other", of(&[("is", "technique"), ("projection", "panoramic")], &cam)));
-    lib.components.push(("planted_same", of(&[("is", "technique")], &cam)));
+    lib.components.push(("planted_same", of(&[("is", "technique"), ("projection", "pinhole")], &cam)));
     let made = lib.made();
     let ty = made.type_name(made.part(&cam).expect("listed")).expect("typed");
     assert!(made.of_type(ty).any(|p| p.name == "planted_other"), "the planted component is of the camera's type");

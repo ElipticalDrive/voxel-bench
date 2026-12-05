@@ -60,15 +60,16 @@ pub struct MetaField {
     pub name: &'static str,
     /// What the field says of a node.
     pub doc: &'static str,
-    /// The values it allows.
+    /// The values it allows; none for a subtype ([`MetaField::subtype`]).
     pub values: &'static [MetaValue],
     /// The value a node not stating the field has, one of `values`; none: every node states
-    /// it ([`crate::meta::fit`]).
+    /// it ([`crate::meta::fit`]). None for a subtype.
     pub default: Option<&'static str>,
-    /// Whether the field is a subtype: a node is compared only with references of its type
-    /// stating the same value of it (its default where not stated), and a node compared with a
-    /// reference whose value no reference of its type states is refused
-    /// ([`crate::check::references_of`], [`crate::meta::refused`]).
+    /// Whether the field is a subtype: the type lists no values of it and no default; every
+    /// node states one, the values that exist being those its type's references state, each
+    /// reference declaring its own. A node is compared only with references of its type
+    /// stating the same value, and a node compared stating a value no reference of its type
+    /// states is refused ([`crate::check::references_of`], [`crate::meta::refused`]).
     pub subtype: bool,
 }
 

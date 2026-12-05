@@ -121,8 +121,14 @@ pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)>
 
 /// The meaning `meta` carries under `t`'s form, or why it does not fit the form: every field of
 /// the form stated once with a value it allows, or not stated where the field has a default
-/// (which it is then given), no other field, at most one value carrying a meaning.
+/// (which it is then given), no other field, at most one value carrying a meaning. A subtype
+/// field ([`MetaField::subtype`]) lists no values and has no default: any value fits the form,
+/// and the values that exist are those its type's references state ([`refused`]).
 pub fn fit(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Result<Option<Meaning>, String> {
+    if let Some(f) = t.form.iter().find(|f| f.subtype && (!f.values.is_empty() || f.default.is_some())) {
+        let field = f.name;
+        return Err(format!("its type's field `{field}` is a subtype, whose values are those its references declare, yet it lists values or a default of its own"));
+    }
     let unallowed = |f: &MetaField| f.default.filter(|d| !f.values.iter().any(|v| v.name == *d));
     if let Some((f, d)) = t.form.iter().find_map(|f| unallowed(f).map(|d| (f, d))) {
         let allowed: Vec<&str> = f.values.iter().map(|v| v.name).collect();
@@ -141,6 +147,9 @@ pub fn fit(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Result<Option
         };
         if meta.iter().filter(|(g, _)| g == field).count() > 1 {
             return Err(format!("it states field `{field}` more than once"));
+        }
+        if f.subtype {
+            continue;
         }
         let Some(v) = f.values.iter().find(|v| v.name == *value) else {
             let allowed: Vec<&str> = f.values.iter().map(|v| v.name).collect();
@@ -330,7 +339,21 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             if !compared || values.is_empty() {
                 return None;
             }
-            let referenced = made.parts.iter().any(|p| p.meaning == Some(Meaning::Reference) && p.ty == Some(ty_of) && same_subtype(made, c, &p.component));
+            let references: Vec<&Part> = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference) && p.ty == Some(ty_of)).collect();
+            let undeclared = values.iter().find_map(|(f, v)| {
+                let mut declared: Vec<&str> = vec![];
+                for d in references.iter().filter_map(|p| subtype(ty, p.component.meta).into_iter().find(|(g, _)| g == f)?.1) {
+                    if !declared.contains(&d) {
+                        declared.push(d);
+                    }
+                }
+                (!declared.contains(&(*v)?)).then(|| (f, v.unwrap_or("none"), declared))
+            });
+            if let Some((f, v, declared)) = undeclared {
+                let declared = list(&declared);
+                return Some(format!("component `{name}` of node type `{t}`: its subtype field `{f}` states `{v}`, which no reference of its type declares (declared: {declared}), so nothing would compare it"));
+            }
+            let referenced = references.iter().any(|p| same_subtype(made, c, &p.component));
             let stated: Vec<String> = values.iter().map(|(f, v)| format!("`{f}` `{}`", v.unwrap_or("none"))).collect();
             (!referenced).then(|| {
                 format!("component `{name}` of node type `{t}`: no reference of its type states its subtype ({}), so nothing would compare it", stated.join(", "))

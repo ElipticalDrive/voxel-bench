@@ -155,7 +155,7 @@ pub fn component() -> Component {
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("colour", "hits", "query")),
         ],
-        meta: &[("is", "technique")],
+        meta: &[("is", "technique"), ("light", "shadowed")],
         ..Component::new(
             "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
             mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0)))),

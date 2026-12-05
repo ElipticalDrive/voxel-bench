@@ -100,7 +100,7 @@ pub fn component() -> Component {
             },
         ],
         code: vec![("scalar", concat!(module_path!(), "::{camera}"))],
-        meta: &[("is", "reference")],
+        meta: &[("is", "reference"), ("projection", "pinhole")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference of cameras made of camera data: a pinhole at the eye looking at the target, its field of view and lens shift the camera data's.",

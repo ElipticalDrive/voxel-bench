@@ -6,15 +6,14 @@
 //! strength times max(0, n . toward), where a ray from the hit point towards the sun meets
 //! nothing (else 0); a miss shows the sky. What the subtype `light` says is added to that.
 use crate::edges::{camera, camera_data, field, lights, materials, ray_query, sunlight};
-use mr_core::{EdgeOf, MetaField, MetaValue, NodeType};
+use mr_core::{EdgeOf, MetaField, NodeType};
 
 /// The subtype: how the terms are put together.
 const LIGHT: MetaField = MetaField {
     name: "light",
-    doc: "How the terms are put together: `shadowed`, ambient plus direct; `occluded`, the ambient term scaled by the share of short rays from the hit point that meet nothing, plus direct; `bounced`, ambient plus direct plus the material's colour times what one ray drawn per pixel and frame from the hit point brings (the sky, or the ambient and direct terms of the hit it meets).",
-    values: &[MetaValue { name: "shadowed", meaning: None }, MetaValue { name: "occluded", meaning: None }, MetaValue { name: "bounced", meaning: None }],
-    default: Some("shadowed"),
+    doc: "How the terms are put together; the values are those its references state, each saying what it adds.",
     subtype: true,
+    ..MetaField::NONE
 };
 
 pub fn node_type() -> NodeType {

@@ -230,7 +230,7 @@ fn the_component_mr_check_one_names() {
 }
 
 /// The type of the library's first technique with inputs, its form allowing one more value in
-/// every field, carrying no meaning to the checks.
+/// every field but a subtype (which lists none), carrying no meaning to the checks.
 fn allowing_unchecked() -> mr_core::NodeType {
     let lib = mr_parts::library();
     let made = lib.made();
@@ -238,7 +238,7 @@ fn allowing_unchecked() -> mr_core::NodeType {
     let mut t = made.types[p.ty.expect("typed")].1.clone();
     let none = mr_core::MetaValue { name: "unchecked", meaning: None };
     let form: Vec<mr_core::MetaField> =
-        t.form.iter().map(|f| mr_core::MetaField { values: Box::leak([f.values, &[none]].concat().into_boxed_slice()), ..*f }).collect();
+        t.form.iter().map(|f| if f.subtype { *f } else { mr_core::MetaField { values: Box::leak([f.values, &[none]].concat().into_boxed_slice()), ..*f } }).collect();
     t.form = Box::leak(form.into_boxed_slice());
     t
 }
@@ -287,76 +287,65 @@ fn a_type_whose_form_offers_no_meaning_is_refused() {
     assert!(mr_core::check::unchecked(&stated).contains(&name));
 }
 
-/// The type of the library's first technique with inputs, its form given one more field: the
-/// planted subtype `kind` (values `a`, `b`, `c`; default `a`, so every node of the library is
-/// of `a`).
-fn with_subtype() -> mr_core::NodeType {
-    const KIND: mr_core::MetaField = mr_core::MetaField {
-        name: "kind",
-        doc: "A planted subtype.",
-        values: &[
-            mr_core::MetaValue { name: "a", meaning: None },
-            mr_core::MetaValue { name: "b", meaning: None },
-            mr_core::MetaValue { name: "c", meaning: None },
-        ],
-        default: Some("a"),
-        subtype: true,
-    };
-    let lib = mr_parts::library();
-    let made = lib.made();
-    let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty()).expect("a technique with inputs");
-    let mut t = made.types[p.ty.expect("typed")].1.clone();
-    t.form = Box::leak([t.form, &[KIND]].concat().into_boxed_slice());
-    t
-}
-
-/// `c` stating the planted subtype `kind` ([`with_subtype`]) as `value`, made by a maker.
-fn of_kind(c: &Component, value: &'static str) -> MakeComponent {
-    let meta: &'static [(&'static str, &'static str)] = Box::leak(c.meta.iter().copied().chain([("kind", value)]).collect::<Vec<_>>().into_boxed_slice());
+/// `c` stating `value` for its field `field` (its other metadata kept), made by a maker.
+fn stating(c: &Component, field: &'static str, value: &'static str) -> MakeComponent {
+    let kept = c.meta.iter().copied().filter(|(f, _)| *f != field);
+    let meta: &'static [(&'static str, &'static str)] = Box::leak(kept.chain([(field, value)]).collect::<Vec<_>>().into_boxed_slice());
     let c = Component { meta, ..c.clone() };
     mr_core::component_maker(move || c.clone())
 }
 
-/// Planted: a technique's type given a subtype, a copy of its reference stating the other value
-/// `b` (first in the library's order, then last), a copy of the technique stating `b`. Each
-/// technique is compared with the reference of its own subtype whatever the order; a copy
-/// stating `c`, which no reference states, is refused in plain words naming it (and any subtype
-/// the type states of its own) and has no reference. A type without the planted subtype is
-/// unchanged: the copy of the reference first wins the tie.
+/// Planted, no file of any node type touched: of the library's first technique with inputs
+/// whose type has a subtype field, a copy of its reference stating a value of that field no
+/// component states (first in the library's order, then last), and a copy of the technique
+/// stating it. The value exists because that reference declares it: nothing is refused, and
+/// each technique is compared with the reference of its own subtype whatever the order. A copy
+/// stating a value no reference declares is refused in plain words naming it, the field, the
+/// value and the values declared, and has no reference. A type without a subtype is unchanged:
+/// the copy of the reference first wins the tie.
 #[test]
 fn a_technique_is_compared_only_with_references_of_its_subtype() {
+    const NEW: &str = "planted_new";
+    const UNDECLARED: &str = "planted_undeclared";
     let lib = mr_parts::library();
     let made = lib.made();
-    let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty()).unwrap();
-    let ty = made.type_name(p).unwrap();
+    let techniques = || made.parts.iter().filter(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty());
+    let subtype_of = |p: &mr_core::meta::Part| made.types[p.ty.expect("typed")].1.form.iter().find(|f| f.subtype).map(|f| f.name);
+    let p = techniques().find(|p| subtype_of(p).is_some()).expect("a technique of a type with a subtype");
+    let field = subtype_of(p).unwrap();
     let reference = policy(&lib, &p.component, None).map(|q| q.reference).expect("referenced");
     let r = lib.component(reference).unwrap();
+    let own = r.meta.iter().find(|(f, _)| *f == field).map(|(_, v)| *v).expect("the reference states its subtype");
     for first in [true, false] {
         let mut planted = lib.clone();
-        planted.types.iter_mut().find(|(n, _)| *n == ty).unwrap().1 = with_subtype;
-        let b = ("reference_b", of_kind(&r, "b"));
+        let b = ("reference_b", stating(&r, field, NEW));
         if first { planted.components.insert(0, b) } else { planted.components.push(b) }
-        planted.components.push(("technique_b", of_kind(&p.component, "b")));
+        planted.components.push(("technique_b", stating(&p.component, field, NEW)));
+        assert!(planted.types.iter().map(|(n, f)| (*n, *f as usize)).eq(lib.types.iter().map(|(n, f)| (*n, *f as usize))));
         assert_eq!(mr_core::meta::refused(&planted), Vec::<String>::new());
         let tb = planted.component("technique_b").unwrap();
-        println!("{ty}, reference_b first {first}: {} -> {:?}, technique_b -> {:?}", p.name, policy(&planted, &p.component, None).map(|q| q.reference), policy(&planted, &tb, None).map(|q| q.reference));
+        println!("{field}, reference_b first {first}: {} -> {:?}, technique_b -> {:?}", p.name, policy(&planted, &p.component, None).map(|q| q.reference), policy(&planted, &tb, None).map(|q| q.reference));
         assert_eq!(policy(&planted, &p.component, None).map(|q| q.reference), Some(reference));
         assert_eq!(policy(&planted, &tb, None).map(|q| q.reference), Some("reference_b"));
         assert_eq!(mr_core::check::references_of(&planted, &tb), vec!["reference_b"]);
-        planted.components.push(("technique_c", of_kind(&p.component, "c")));
+        planted.components.push(("technique_c", stating(&p.component, field, UNDECLARED)));
         let tc = planted.component("technique_c").unwrap();
         let why = mr_core::meta::refusal(&planted, "technique_c", &tc).expect("refused");
         println!("{why}");
-        // Its own subtype's words, beside any the type states of its own (which the copy keeps).
-        let stated = why.split_once("no reference of its type states its subtype (").and_then(|(_, r)| r.split_once(')')).map(|(s, _)| s);
-        assert!(stated.is_some_and(|s| s.split(", ").any(|w| w == "`kind` `c`")), "{why}");
+        assert!(why.contains("`technique_c`") && why.contains(&format!("`{field}` states `{UNDECLARED}`")), "{why}");
+        let declared = why.split_once("(declared: ").and_then(|(_, r)| r.split_once(')')).map(|(s, _)| s).unwrap_or_else(|| panic!("{why}"));
+        let declared: Vec<&str> = declared.split(", ").collect();
+        assert!(declared.contains(&NEW) && declared.contains(&own) && !declared.contains(&UNDECLARED), "{why}");
         assert!(mr_core::meta::refused(&planted).contains(&why));
         assert_eq!(policy(&planted, &tc, None).map(|q| q.reference), None);
     }
+    let q = techniques().find(|q| subtype_of(q).is_none()).expect("a technique of a type without a subtype");
+    let reference = policy(&lib, &q.component, None).map(|q| q.reference).expect("referenced");
+    let r = lib.component(reference).unwrap();
     let mut unchanged = lib.clone();
     unchanged.components.insert(0, ("reference_copy", mr_core::component_maker(move || r.clone())));
-    assert_eq!(policy(&unchanged, &p.component, None).map(|q| q.reference), Some("reference_copy"));
-    assert_eq!(mr_core::meta::refusal(&unchanged, p.name, &p.component), None);
+    assert_eq!(policy(&unchanged, &q.component, None).map(|q| q.reference), Some("reference_copy"));
+    assert_eq!(mr_core::meta::refusal(&unchanged, q.name, &q.component), None);
 }
 
 /// Technique `name`, the default of its knob `knob` the value.

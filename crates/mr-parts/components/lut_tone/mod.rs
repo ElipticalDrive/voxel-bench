@@ -83,7 +83,7 @@ pub fn component() -> Component {
             ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
         code: vec![("scalar", concat!(module_path!(), "::{toned}"))],
-        meta: &[("is", "technique")],
+        meta: &[("is", "technique"), ("effect", "curve")],
         ..Component::new(
             "A tone curve by a lookup table: c (1 + c / white²) / (1 + c) at `size` points over [0, range], each channel interpolated linearly (lossy: interpolation between table points).",
             mr_core::node_maker(|k| {

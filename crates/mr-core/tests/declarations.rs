@@ -130,3 +130,21 @@ fn a_metadata_field_without_a_default_is_still_required() {
         vec!["component `number`: its metadata does not fit the form of its node type `number`: it states no value of field `is`".to_string()]
     );
 }
+
+/// A subtype field lists no values and no default: any value a node states fits the form (the
+/// values that exist are those its type's references state), and a form listing values or a
+/// default of a subtype is refused.
+#[test]
+fn a_subtype_field_takes_any_value_and_lists_none() {
+    const KIND: MetaField = MetaField { name: "kind", doc: "A subtype.", subtype: true, ..MetaField::NONE };
+    let t = NodeType { form: &[MetaField::IS_COMPARED, KIND], ..typed() };
+    assert_eq!(meta::fit(&t, &[("is", "technique"), ("kind", "anything")]), Ok(Some(Meaning::Compared)));
+    assert_eq!(meta::fit(&t, &[("is", "technique")]), Err("it states no value of field `kind`".into()));
+    let said = "its type's field `kind` is a subtype, whose values are those its references declare, yet it lists values or a default of its own";
+    const LISTING: MetaField = MetaField { values: &[MetaValue { name: "a", meaning: None }], ..KIND };
+    const DEFAULTING: MetaField = MetaField { default: Some("a"), ..KIND };
+    for f in [LISTING, DEFAULTING] {
+        let form: &'static [MetaField] = Box::leak(vec![MetaField::IS_COMPARED, f].into_boxed_slice());
+        assert_eq!(meta::fit(&NodeType { form, ..typed() }, &[("is", "technique"), ("kind", "a")]), Err(said.into()));
+    }
+}

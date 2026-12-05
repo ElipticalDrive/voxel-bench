@@ -64,7 +64,7 @@ pub fn component() -> Component {
             ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
-        meta: &[("is", "technique")],
+        meta: &[("is", "technique"), ("effect", "curve")],
         ..Component::new(
             "Reinhard's operator with a white point: each channel c >= 0 to c / (1 + c) · (1 + c / white²).",
             mr_core::node_maker(|k| {

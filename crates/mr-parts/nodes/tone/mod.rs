@@ -1,19 +1,13 @@
 //! Maps a view's colours to shown ones.
 use crate::edges::{camera_data, field};
-use mr_core::{EdgeOf, MetaField, MetaValue, NodeType};
+use mr_core::{EdgeOf, MetaField, NodeType};
 
 /// What the mapping is: its references and techniques are compared within one value only.
 const EFFECT: MetaField = MetaField {
     name: "effect",
-    doc: "What the mapping does: a tone curve, the ACES fit, vignetting, a glow of bright parts.",
-    values: &[
-        MetaValue { name: "curve", meaning: None },
-        MetaValue { name: "aces", meaning: None },
-        MetaValue { name: "vignetting", meaning: None },
-        MetaValue { name: "glow", meaning: None },
-    ],
-    default: Some("curve"),
+    doc: "What the mapping does; the values are those its references state, each its own.",
     subtype: true,
+    ..MetaField::NONE
 };
 
 pub fn node_type() -> NodeType {

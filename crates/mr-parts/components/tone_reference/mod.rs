@@ -43,7 +43,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("toned", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        meta: &[("is", "reference")],
+        meta: &[("is", "reference"), ("effect", "curve")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: each channel c >= 0 to c (1 + c / white²) / (1 + c), in f64.",

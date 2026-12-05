@@ -95,7 +95,7 @@ pub fn component() -> Component {
             },
         ],
         code: vec![("wgsl", CODE.as_str()), ("scalar", concat!(module_path!(), "::{camera}"))],
-        meta: &[("is", "technique")],
+        meta: &[("is", "technique"), ("projection", "pinhole")],
         ..Component::new(
             "A pinhole camera as the camera data gives it (pose, field of view, lens shift); y is up.",
             mr_core::node_maker(new),
