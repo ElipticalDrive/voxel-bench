@@ -118,6 +118,7 @@ pub mod image;
 pub mod indirect;
 pub mod paced;
 pub mod pipeline;
+pub mod probe;
 pub mod random;
 pub mod sink;
 

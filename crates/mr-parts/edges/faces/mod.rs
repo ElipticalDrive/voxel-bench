@@ -137,6 +137,62 @@ pub struct Sample {
     pub copies: u32,
 }
 
+/// A face as a probe meets it: with how many times its set holds it (or its cell).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub face: Face,
+    pub copies: u32,
+}
+
+impl crate::probe::Meet for Seen {
+    type Key = ([i32; 3], [i8; 3]);
+    type Hit = Sample;
+    fn meet(&self, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+        meet(&self.face, o, d)
+    }
+    fn tie_key(&self) -> Self::Key {
+        tie_key(&self.face)
+    }
+    fn bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let c = self.face.cell.map(|v| v as f32);
+        (c, c.map(|v| v + 1.0))
+    }
+    fn hit(&self, t: f32) -> Sample {
+        let Face { cell, normal, material } = self.face;
+        Sample { t, cell, normal, material: material as u32, copies: self.copies }
+    }
+}
+
+/// The faces of a set, each with how many times the set holds it.
+pub fn seen(faces: impl IntoIterator<Item = Face>) -> Vec<Seen> {
+    let faces: Vec<Face> = faces.into_iter().collect();
+    let mut copies = std::collections::HashMap::new();
+    for f in &faces {
+        *copies.entry((f.cell, f.normal)).or_insert(0) += 1;
+    }
+    faces.into_iter().map(|face| Seen { face, copies: copies[&(face.cell, face.normal)] }).collect()
+}
+
+/// The sides of the cells of a set of (cell, material) that face no cell of it, each with how
+/// many times the set holds its cell (the material of its first time).
+pub fn seen_cells(cells: impl IntoIterator<Item = ([i32; 3], u16)>) -> Vec<Seen> {
+    const SIDES: [[i8; 3]; 6] =
+        [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    let mut held: std::collections::HashMap<[i32; 3], (u16, u32)> = Default::default();
+    for (cell, material) in cells {
+        held.entry(cell).or_insert((material, 0)).1 += 1;
+    }
+    let mut out = vec![];
+    for (&cell, &(material, copies)) in &held {
+        for normal in SIDES {
+            if !held.contains_key(&[0, 1, 2].map(|a| cell[a] + normal[a] as i32)) {
+                out.push(Seen { face: Face { cell, normal, material }, copies });
+            }
+        }
+    }
+    out
+}
+
 const SAMPLE_WGSL: &str = "struct FaceSample { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32, copies: u32 }\n";
 
 impl Element for Sample {
