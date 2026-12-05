@@ -286,6 +286,9 @@ pub struct Program {
     rounds_run: usize,
     /// How many times this frame ran a unit (a unit run again counted again).
     units_run: usize,
+    /// Per function this frame ran, in the order first run, its wall time summed over its runs
+    /// (none: not measured); kept only with `Options::time_functions`.
+    times: Vec<((usize, usize), Option<std::time::Duration>)>,
     /// Per crossing and engine, the buffer last written from the host and the words sent into
     /// it, kept across frames: the next crossing writes only the words differing from them.
     crossed: HashMap<(Crossing, usize), (Buf, Vec<u32>)>,

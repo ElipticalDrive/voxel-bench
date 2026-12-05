@@ -161,6 +161,7 @@ impl Program {
         self.rounds_run = 0;
         self.unchanged.ran.clear();
         self.units_run = 0;
+        self.times.clear();
         self.carry_late();
         self.carry_open();
         self.carry_arrived();
@@ -220,6 +221,10 @@ impl Program {
                 self.keep_starts(&calls);
                 self.running = calls.clone();
                 self.unit(e, &calls, ALL);
+                if self.options.time_functions {
+                    // Run on a device: the host's wait for a unit is no function's time.
+                    calls.iter().for_each(|&c| self.add_time(c, None));
+                }
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 self.open_call(n, f, true);
             } else if let [e] = self.exec[n][..] {
@@ -229,15 +234,17 @@ impl Program {
                 self.fit_late(n, f);
                 self.keep_starts(&[(n, f)]);
                 self.running = vec![(n, f)];
-                match self.crossings.iter().position(|c| c.gate == n) {
-                    Some(k) => self.cross_closure(k, f, e),
-                    None => self.run_on(n, f, e, ALL),
-                }
+                let native = self.engines[e].facts.native;
+                self.timed((n, f), native, |p| match p.crossings.iter().position(|c| c.gate == n) {
+                    Some(k) => p.cross_closure(k, f, e),
+                    None => p.run_on(n, f, e, ALL),
+                });
             } else {
                 self.runs_now(n, f);
                 self.fit_late(n, f);
                 self.running = vec![(n, f)];
-                self.split_call(n, f);
+                let native = self.exec[n].iter().all(|&e| self.engines[e].facts.native);
+                self.timed((n, f), native, |p| p.split_call(n, f));
             }
             self.running.clear();
         }
@@ -272,7 +279,29 @@ impl Program {
         {
             self.running = vec![(n, f)];
             self.take_back(n);
-            self.native_call(n, f, caller, ALL);
+            // Called from the frame's schedule (`kept`), not from a swap check's second run.
+            self.timed((n, f), kept, |p| p.native_call(n, f, caller, ALL));
+        }
+    }
+
+    /// Runs `run`, function `call` of the frame: with `Options::time_functions` on, its wall
+    /// time on this thread is added to the function's when `measured` (it runs in the process's
+    /// own code; threads it starts are inside that time, not summed), else the function is
+    /// said not measured. Off, `run` alone.
+    fn timed(&mut self, call: (usize, usize), measured: bool, run: impl FnOnce(&mut Program)) {
+        if !self.options.time_functions {
+            return run(self);
+        }
+        let start = measured.then(std::time::Instant::now);
+        run(self);
+        self.add_time(call, start.map(|s| s.elapsed()));
+    }
+
+    /// Adds `took` to the time of function `call` this frame: not measured once, not measured.
+    fn add_time(&mut self, call: (usize, usize), took: Option<std::time::Duration>) {
+        match self.times.iter_mut().find(|(c, _)| *c == call) {
+            Some((_, t)) => *t = t.zip(took).map(|(a, b)| a + b),
+            None => self.times.push((call, took)),
         }
     }
 

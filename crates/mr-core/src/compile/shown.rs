@@ -156,6 +156,15 @@ impl Program {
         self.unchanged.ran.iter().map(|&(n, f)| self.plan.name(n, f)).collect()
     }
 
+    /// With `Options::time_functions` on, each function the last frame ran, as `node.function`
+    /// in the order first run, and its wall time: summed over its runs (rounds, a split's shares
+    /// with their join), measured on the thread running the frame (a function's own threads are
+    /// inside its time, not summed); none where it ran on a device, whose time is not measured
+    /// (the host's wait is not the function's). Off, empty.
+    pub fn times(&self) -> Vec<(String, Option<std::time::Duration>)> {
+        self.times.iter().map(|&((n, f), t)| (self.plan.name(n, f), t)).collect()
+    }
+
     /// How many rounds the last frame ran, over every block of iterated edges.
     pub fn rounds(&self) -> usize {
         self.rounds_run

@@ -131,6 +131,15 @@ fn sum() -> Component {
     }
 }
 
+/// Doubles its input, taking 30 ms over it.
+struct Slow;
+impl DynNode for Slow {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        io.put(0, *io.input::<u32>(0) * 2);
+    }
+}
+
 /// Sets of numbers, stored one word each.
 type Set = Vec<u32>;
 fn set_port(name: &'static str) -> Port {
@@ -248,6 +257,10 @@ fn lib() -> Library {
                 c
             })),
             ("double", crate::component_maker(|| component(true, Port::of::<u32>("out")))),
+            ("slow", crate::component_maker(|| Component {
+                new: crate::node_maker(|_| Box::new(Slow)),
+                ..component(true, Port::of::<u32>("out"))
+            })),
             ("other", crate::component_maker(|| component(false, Port::of::<f32>("out")))),
         ],
         vec![],
@@ -462,4 +475,28 @@ fn devices_apis_and_kernels_are_chosen_or_refused_generically() {
         reasons("kernel k = elsewhere\n"),
         ["k: no device `elsewhere` in this run (there are: host, dev)"]
     );
+}
+
+#[test]
+fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
+    let text = "node x = source\nnode h = slow\nnode l = double\n";
+    let graph = Graph::parse(&format!("{text}edge x.out -> h.in\nedge x.out -> l.in\n")).unwrap();
+    let mut off = Program::compile(&graph, &lib()).unwrap();
+    off.frame().unwrap();
+    assert!(off.times().is_empty() && crate::Status::of(&off).node_times().is_empty());
+    let on = Options { time_functions: true, ..Options::default() };
+    let mut p = Program::compile_with(&graph, &lib(), on).unwrap();
+    let start = std::time::Instant::now();
+    p.frame().unwrap();
+    let frame = start.elapsed();
+    let times = p.times();
+    let names: Vec<&str> = times.iter().map(|t| t.0.as_str()).collect();
+    assert_eq!(names, p.ran(), "every function run, once each");
+    let nodes = crate::Status::of(&p).node_times();
+    let took = |id: &str| nodes.iter().find(|n| n.0 == id).map(|n| n.1).unwrap();
+    assert!(nodes.iter().all(|n| n.1.unmeasured == 0), "{nodes:?}");
+    assert!(took("h").took >= std::time::Duration::from_millis(30), "{nodes:?}");
+    assert!(took("h").took > took("l").took * 10, "{nodes:?}");
+    let sum: std::time::Duration = nodes.iter().map(|n| n.1.took).sum();
+    assert!(sum <= frame, "{sum:?} of a frame of {frame:?}");
 }

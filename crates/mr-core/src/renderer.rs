@@ -21,6 +21,7 @@ use std::{
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
     thread::JoinHandle,
+    time::Duration,
 };
 
 use crate::{
@@ -92,6 +93,15 @@ impl From<Vec<Invalid>> for Unmade {
     }
 }
 
+/// What the last frame cost of one node ([`Status::node_times`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NodeTime {
+    /// The wall time of its functions that were measured.
+    pub took: Duration,
+    /// How many of its functions ran where their time is not measured (on a device).
+    pub unmeasured: usize,
+}
+
 /// Everything a running renderer reports, as [`Isolated::status`] gives it: what the program
 /// shows ([`Program`]'s accessors, by the same names), or, of a renderer with no program, why
 /// there is none.
@@ -134,6 +144,9 @@ pub struct Status {
     pub ran: Vec<String>,
     /// The units the last frame ran ([`Program::units`]).
     pub units: usize,
+    /// With the option `time_functions`, the wall time of each function the last frame ran,
+    /// as `node.function`; none: run on a device, not measured ([`Program::times`]).
+    pub times: Vec<(String, Option<Duration>)>,
     /// The knobs set since compilation, each once with its latest value.
     pub knobs_set: Vec<Knob>,
     /// The input nodes: name and type.
@@ -171,6 +184,7 @@ impl Status {
             waits: program.waits(),
             ran: program.ran(),
             units: program.units(),
+            times: program.times(),
             knobs_set: program.knobs_set().to_vec(),
             inputs: program.inputs(),
             outputs: program.outputs(),
@@ -186,6 +200,27 @@ impl Status {
     /// its reader when that is made once per way, none when a feature left it out.
     pub fn edges_of(&self, edge: &str) -> impl Iterator<Item = &EdgeShown> {
         self.edges.iter().zip(&self.made_from).filter(move |(_, of)| *of == edge).map(|(e, _)| e)
+    }
+
+    /// Per node with a function in `times`, in their order, its functions' measured time and
+    /// how many of them were not measured: what the last frame cost per node.
+    pub fn node_times(&self) -> Vec<(String, NodeTime)> {
+        let mut per: Vec<(String, NodeTime)> = vec![];
+        for (name, took) in &self.times {
+            let node = name.rsplit_once('.').map_or(name.as_str(), |(n, _)| n);
+            let at = match per.iter().position(|(n, _)| n == node) {
+                Some(at) => at,
+                None => {
+                    per.push((node.to_string(), NodeTime::default()));
+                    per.len() - 1
+                }
+            };
+            match took {
+                Some(t) => per[at].1.took += *t,
+                None => per[at].1.unmeasured += 1,
+            }
+        }
+        per
     }
 
     /// What a renderer with no program shows: `failure`, and the reasons if the compiler gave
@@ -210,6 +245,7 @@ impl Status {
             waits: 0,
             ran: vec![],
             units: 0,
+            times: vec![],
             knobs_set: vec![],
             inputs: vec![],
             outputs: vec![],

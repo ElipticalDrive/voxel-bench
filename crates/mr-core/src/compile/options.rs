@@ -32,6 +32,9 @@ pub struct Options {
     /// Write to a device only the runs of words that changed since the buffer was last written,
     /// where its back end writes in place (on by default). Off, a value sent is uploaded whole.
     pub write_changed: bool,
+    /// Measure the wall time of each function the frame runs in the process's own code (off by
+    /// default): `Program::times`. Off, nothing is measured and nothing is paid for it.
+    pub time_functions: bool,
 }
 
 /// When the code fusion asks for is built. Either way the outputs are those of the same graph;
@@ -58,6 +61,7 @@ impl Default for Options {
             skip_unchanged: true,
             join_on_device: true,
             write_changed: true,
+            time_functions: false,
         }
     }
 }
@@ -150,6 +154,15 @@ impl Options {
                 modes: OFF_ON,
             },
         },
+        OptionDecl {
+            words: "time functions",
+            knob: crate::KnobDecl {
+                name: "time_functions",
+                doc: "measure the wall time of each function the last frame ran in the process's own code; one on a device is said not measured",
+                modes: OFF_ON,
+                ..crate::KnobDecl::NONE
+            },
+        },
     ];
 
     /// The option named `name` ([`Options::KNOBS`]).
@@ -163,6 +176,7 @@ impl Options {
             "skip_unchanged" => self.skip_unchanged as u8 as f64,
             "join_on_device" => self.join_on_device as u8 as f64,
             "write_changed" => self.write_changed as u8 as f64,
+            "time_functions" => self.time_functions as u8 as f64,
             _ => return None,
         })
     }
@@ -185,6 +199,7 @@ impl Options {
             "skip_unchanged" => to.skip_unchanged = on,
             "join_on_device" => to.join_on_device = on,
             "write_changed" => to.write_changed = on,
+            "time_functions" => to.time_functions = on,
             "swap_checks" if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) => to.swap_checks = value as u32,
             "swap_checks" => return Err(format!("option `{name}` is a whole number from 0, not {value}")),
             _ => unreachable!("every option declared is set"),

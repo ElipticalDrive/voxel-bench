@@ -1359,6 +1359,7 @@ const UNFUSED: mr_core::Options =
         skip_unchanged: true,
         join_on_device: true,
         write_changed: true,
+        time_functions: false,
     };
 
 /// A function that does not declare that it writes its node's state changes none: every

@@ -144,6 +144,8 @@ const USAGE: &str = "usage:
                                                back end can)
   --write-whole (anywhere)                     upload a value sent to a device whole (default: only
                                                the words changed since it was last written)
+  --time-functions (anywhere)                  measure the wall time of each function a frame runs
+                                               in the process's own code (Status times)
   --cap=FPS (anywhere)                         time and fly: the next frame asked for when the last
                                                has finished and the next period of a fixed grid
                                                begins (fly: C cycles caps); time --want caps at
@@ -193,6 +195,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--run-unchanged", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--join-on-host", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--write-whole", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--time-functions", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--world=NAME", &["run", "show", "compare", "fly", "time", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
@@ -458,6 +461,7 @@ fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
             skip_unchanged: !given("--run-unchanged"),
             join_on_device: !given("--join-on-host"),
             write_changed: !given("--write-whole"),
+            time_functions: given("--time-functions"),
         },
     )
     .map_err(|errs| {
@@ -1141,6 +1145,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     ("--run-unchanged", "unchanged run"),
                     ("--join-on-host", "rounds joined on the host"),
                     ("--write-whole", "values written whole"),
+                    ("--time-functions", "functions timed"),
                 ];
                 options.extend(off.iter().filter(|(flag, _)| given(flag)).map(|o| o.1));
                 let measured = paced::Measured {

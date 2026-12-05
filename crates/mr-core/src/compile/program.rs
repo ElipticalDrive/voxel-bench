@@ -312,6 +312,7 @@ impl Program {
             downloaded: 0,
             rounds_run: 0,
             units_run: 0,
+            times: vec![],
             crossed: HashMap::new(),
             edges,
             pending: None,
