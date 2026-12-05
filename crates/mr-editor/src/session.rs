@@ -325,9 +325,25 @@ pub fn swapped(c: &SwapCheck) -> String {
 }
 
 /// Writes `output` to the file `to`; what is said of it.
-fn write(output: &Output, to: &Sink, size: Option<[u32; 2]>) -> Result<String, String> {
+pub fn write(output: &Output, to: &Sink, size: Option<[u32; 2]>) -> Result<String, String> {
     let path = sink::deliver(output, to, size)?.ok_or("it goes to no file")?;
     Ok(format!("wrote {}", path.display()))
+}
+
+/// An output of the last frame, to be written once to a file where it goes.
+pub struct WriteOne {
+    given: Arc<Vec<Output>>,
+    at: usize,
+    pub to: Sink,
+    size: Option<[u32; 2]>,
+}
+
+impl WriteOne {
+    /// Writes it (any thread): where, in words, or why not.
+    pub fn write(&self) -> Result<String, String> {
+        let output = &self.given[self.at];
+        write(output, &self.to, self.size).map_err(|e| format!("output `{}`: {e}", output.name))
+    }
 }
 
 /// A program in its renderer, its driver, and what was last taken from it.
@@ -667,13 +683,18 @@ impl Session {
     }
 
     /// Writes `output` of the frame shown to the file it goes to; what is said of it.
-    pub fn write_one(&mut self, around: &Around, output: &str) -> Result<Said, String> {
-        let to = around.file(output).ok_or(format!("output `{output}` goes to no file"))?;
-        let value = self.outputs().iter().find(|o| o.name == output).ok_or(format!("no frame gave output `{output}` yet"))?;
-        let said = write(value, to, self.size).map_err(|e| format!("output `{output}`: {e}"))?;
+    pub fn write_one(&self, around: &Around, output: &str) -> Result<WriteOne, String> {
+        let to = around.file(output).ok_or(format!("output `{output}` goes to no file"))?.clone();
+        let given = self.given();
+        let at = given.iter().position(|o| o.name == output).ok_or(format!("no frame gave output `{output}` yet"))?;
+        Ok(WriteOne { given, at, to, size: self.size })
+    }
+
+    /// Says that `output` was written once ([`WriteOne::write`] said how).
+    pub fn wrote_one(&mut self, output: &str, said: String) -> Said {
         self.written.retain(|w| w.0 != output);
         self.written.push((output.into(), said.clone()));
-        Ok(Said::new(Kind::File, output, format!("output {output}: {said}")))
+        Said::new(Kind::File, output, format!("output {output}: {said}"))
     }
 
     /// Checks the frame shown against the reference renderer, once the check under way ended.

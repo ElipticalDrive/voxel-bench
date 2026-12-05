@@ -678,11 +678,24 @@ impl Editor {
                 self.around(at, &change)?;
             }
             Command::WriteOne(which, output) => {
-                let at = self.find(&which)?;
-                let name = self.graphs[at].name(&self.graphs);
-                let open = &mut self.graphs[at];
-                let said = open.session.write_one(&open.around, &output)?;
-                self.note(&name, said);
+                // Written on a thread; said once written, refused as a command is if it is not.
+                let open = &self.graphs[self.find(&which)?];
+                let (id, one) = (open.id, open.session.write_one(&open.around, &output)?);
+                let path = match &one.to {
+                    Sink::File(p) => p.clone(),
+                    _ => PathBuf::new(),
+                };
+                self.files.put(&path, Way::Write, move || {
+                    let done = one.write();
+                    Box::new(move |e: &mut Editor| {
+                        let said = done?;
+                        let Ok(at) = e.find(&Which::Id(id)) else { return Ok(()) };
+                        let name = e.graphs[at].name(&e.graphs);
+                        let said = e.graphs[at].session.wrote_one(&output, said);
+                        e.note(&name, said);
+                        Ok(())
+                    }) as Then
+                });
             }
             Command::CheckNow(which) => {
                 let at = self.find(&which)?;

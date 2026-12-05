@@ -335,6 +335,36 @@ fn features_are_rows_of_outputs() {
     assert!(says(&lines(&e, "seen"), &format!("{on}: not supported here")), "{:?}", lines(&e, "seen"));
 }
 
+#[cfg(unix)]
+#[test]
+fn an_output_is_written_once_off_the_ui_thread() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("write-one-held");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let held = dir.join("hits");
+    assert!(Process::new("mkfifo").arg(&held).status().unwrap().success());
+    let mut e = editor(&(graph_text("spine.graph") + &format!("output hits = {}\n", spine_ids().2)));
+    settled(&mut e, SIZE);
+    make(&mut e, &[&format!("goes hits file {}", held.display()), "pause"]);
+    until(&mut e, SIZE, "idle", |e| !open(e).session.busy());
+    let hits = open(&e).session.outputs().iter().find(|o| o.name == "hits").unwrap().words.clone();
+    e.push(Command::parse("write-one hits").unwrap());
+    // Frames go on while nobody reads the file.
+    let during: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
+    let words = e.files.words();
+    // Read before any assertion: a test that fails with the write held never ends.
+    let bytes = fs::read(&held).unwrap();
+    assert!(during.is_empty(), "{during:?}");
+    assert_eq!(words, ["writing hits"]);
+    assert_eq!(mr_parts::sink::words_of(&bytes), hits);
+    assert!(e.settle().is_empty());
+    assert!(says(&lines(&e, "hits"), &format!("wrote {}", held.display())));
+    // One that cannot be written is refused once it failed.
+    make(&mut e, &[&format!("goes hits file {}/x", held.display())]);
+    let why = refused(&mut e, "write-one hits");
+    assert!(why.contains("output `hits`"), "{why}");
+}
+
 #[test]
 fn outputs_go_where_they_are_told() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("outputs");
