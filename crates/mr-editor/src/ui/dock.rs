@@ -268,6 +268,10 @@ impl Ui {
         let mut child = ui.new_child(UiBuilder::new().id(Id::new(("pane", p.name()))).max_rect(inner).layout(Layout::top_down(Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         (about.draw)(self, editor, &mut child);
+        // A value row under the pointer: the hint line along the pane.
+        if editor.hints {
+            super::hint::draw(&child, rect, keys::On::Rows, None);
+        }
         // Pressed in, where nothing lies over it, it is the active pane.
         let pressed = ui.input(|i| i.pointer.any_pressed().then_some(i.pointer.press_origin()).flatten());
         if pressed.is_some_and(|at| rect.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id())) {

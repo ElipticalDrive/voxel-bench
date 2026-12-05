@@ -51,6 +51,10 @@ pub enum At {
     Tab,
     Strip,
     Gap,
+    /// A value's row, its mark; while a value is typed.
+    Row,
+    Mark,
+    Typing,
 }
 
 /// One way to make a gesture.
@@ -156,11 +160,11 @@ gestures! {
     RESTART_TILE: View (Keyboard) [By::Key(NONE, Key::R)] "restart the tile's renderer";
     LEAVE: View (Keyboard) [By::Key(NONE, Key::Escape)] "leave fullscreen, the large tile, then give the keyboard back";
 
-    TYPE: Rows [By::Click(NONE, LEFT)] "type a value, or change it where there are few";
-    SWITCH: Rows [By::Click(NONE, LEFT)] "a field's mark: typed, or what drives it";
-    TAKE: Rows [By::Key(NONE, Key::Enter)] "set what was typed (so does a click elsewhere)";
-    CANCEL: Rows [By::Key(NONE, Key::Escape)] "leave it as it was";
-    DEFAULT: Rows [By::Click(NONE, RIGHT)] "back to its default";
+    TYPE: Rows (Row) [By::Click(NONE, LEFT)] "type a value, or change it where there are few";
+    SWITCH: Rows (Mark) [By::Click(NONE, LEFT)] "a field's mark: typed, or what drives it";
+    TAKE: Rows (Typing) [By::Key(NONE, Key::Enter)] "set what was typed (so does a click elsewhere)";
+    CANCEL: Rows (Typing) [By::Key(NONE, Key::Escape)] "leave it as it was";
+    DEFAULT: Rows (Row) [By::Click(NONE, RIGHT)] "back to its default";
 
     NEXT_ENTRY: Picker [By::Key(NONE, Key::ArrowDown)] "the next entry";
     LAST_ENTRY: Picker [By::Key(NONE, Key::ArrowUp)] "the one before";

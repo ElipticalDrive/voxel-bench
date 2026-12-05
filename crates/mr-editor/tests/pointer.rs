@@ -1312,6 +1312,16 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     h.at(h.find("✏ Graph").center());
     h.frames(60);
     assert!(h.texts.iter().any(|t| t.0.contains(&format!("{}: {}", keys::MOVE_PANE.names(), keys::MOVE_PANE.doc))), "{:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+    // A knob's row (the first painted, on the canvas or in the Knobs pane): its gestures.
+    h.run("collapse right off");
+    h.run("front knobs");
+    h.frames(2);
+    let knob = h.texts.iter().find(|t| t.0 == "tmax").map(|t| t.1).unwrap();
+    h.at(knob.center());
+    h.frames(2);
+    let row = line(&h, "the row of tmax");
+    assert!(row.contains(keys::TYPE.doc) && row.contains(keys::DEFAULT.doc) && !row.contains(keys::TAKE.doc), "{row}");
+    h.run("collapse right on");
     // Hidden by the preference.
     h.run("hints off");
     h.at(EMPTY);

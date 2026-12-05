@@ -35,9 +35,35 @@ impl Under {
     }
 }
 
-/// The hint line over `under` in `on`, along `rect`'s bottom edge.
+/// Where the value row under the pointer is kept until a hint line takes it.
+fn row_id() -> egui::Id {
+    egui::Id::new("hint row")
+}
+
+/// The pointer is over the value row `name`, at its mark or not.
+pub fn row(ui: &Ui, name: &str, mark: bool) {
+    let at: &'static [At] = match (mark, ui.ctx().egui_wants_keyboard_input()) {
+        (true, false) => &[At::Row, At::Mark],
+        (true, true) => &[At::Row, At::Mark, At::Typing],
+        (false, false) => &[At::Row],
+        (false, true) => &[At::Row, At::Typing],
+    };
+    let under = Under::at(at, format!("the row of {name}"));
+    ui.data_mut(|d| d.insert_temp(row_id(), Some(under)));
+}
+
+/// The hint line over `under` in `on`, along `rect`'s bottom edge; over a value row drawn in
+/// `rect` (marked by [`row`] this frame), over that row.
 pub fn draw(ui: &Ui, rect: Rect, on: On, under: Option<&Under>) {
-    let Some(under) = under else { return };
+    let row = ui.data_mut(|d| d.remove_temp::<Option<Under>>(row_id()).flatten());
+    let inside = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| rect.contains(p));
+    let (on, under) = match row.as_ref().filter(|_| inside) {
+        Some(row) => (On::Rows, row),
+        None => match under {
+            Some(under) => (on, under),
+            None => return,
+        },
+    };
     let text = under.words(on, ui.input(|i| i.modifiers));
     let painter = ui.painter_at(rect);
     let g = painter.layout(text, FontId::proportional(12.0), Color32::from_gray(200), rect.width() - 12.0);
