@@ -74,3 +74,28 @@ fn a_row_off_its_planes_is_empty_its_whole_length() {
     assert!((0..s.size).all(|x| s.on([x, 2, 2]).len() < 2));
     assert!((0..s.size).all(|x| s.on([x, 0, 0]).len() >= 2));
 }
+
+#[test]
+fn its_knobs_are_held_to_their_ranges() {
+    // Below or past their ranges, the settings are taken at the nearest end.
+    let at = |size: f64, period: f64, thickness: f64| {
+        let s = Shape::of(&[size, period, thickness, 0.0, 0.0]);
+        (s.size, s.period, s.thickness)
+    };
+    assert_eq!(at(0.0, 0.0, 0.0), (4, 2, 1));
+    assert_eq!(at(-8.0, -3.0, -1.0), (4, 2, 1));
+    assert_eq!(at(16.0, 5.0, 9.0), (16, 5, 4));
+    assert_eq!(at(16.0, 5.0, 2.0), (16, 5, 2));
+}
+
+#[test]
+fn it_is_neither_empty_nor_full_at_any_end_of_its_knobs() {
+    let ends = [(4.0, 2.0, 1.0), (4.0, 0.0, 9.0), (12.0, 3.0, 2.0), (12.0, 12.0, 11.0), (12.0, 99.0, 1.0)];
+    for (size, period, thickness) in ends {
+        let values = [size, period, thickness, 4.0, 0.0];
+        let s = Shape::of(&values);
+        let whole = set(&cells(&changes(&values)()));
+        assert!(!whole.is_empty(), "{s:?}: empty");
+        assert!((whole.len() as i32) < s.size * s.size * s.size, "{s:?}: full");
+    }
+}

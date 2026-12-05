@@ -59,3 +59,19 @@ fn a_world_added_changes_no_tests_world() {
     let words = |f: &mut Feeder| f.values().into_iter().map(|v| (v.0, v.2)).collect::<Vec<_>>();
     assert_eq!(words(&mut planted), words(&mut tests));
 }
+
+#[test]
+fn every_world_feeds_the_same_values_twice_and_something_first() {
+    for (name, world) in mr_parts::worlds() {
+        let values: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
+        for (k, (_, feed)) in world.feeds.iter().enumerate() {
+            let (mut a, mut b) = (feed(&values), feed(&values));
+            let first = a();
+            assert!(!first.is_empty(), "{name}: its feed {k} gives nothing first");
+            assert_eq!(b(), first, "{name}: its feed {k}'s first value");
+            for f in 1..4 {
+                assert_eq!(a(), b(), "{name}: its feed {k}'s value {f}");
+            }
+        }
+    }
+}
