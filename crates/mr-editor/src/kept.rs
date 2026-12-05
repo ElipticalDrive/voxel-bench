@@ -88,7 +88,7 @@ impl Disk {
                 Err(e) => Keeps::Unknown(e),
             },
         };
-        Disk { limit: kept_limit(), apis: lib.apis.iter().map(|(n, d)| (*n, keeps(&d.cache))).collect() }
+        Disk { limit: kept_limit(), apis: lib.apis().iter().map(|(n, d)| (*n, keeps(&d.cache))).collect() }
     }
 
     /// All of them together.
@@ -107,7 +107,7 @@ pub fn clear(lib: &Library) -> Vec<String> {
             Err(e) => format!("{api}: the kept builds are not removed: {e}"),
         }),
     };
-    lib.apis.iter().filter_map(removed).collect()
+    lib.apis().iter().filter_map(removed).collect()
 }
 
 /// Per device slot an API reaches here, the device's own name (empty: it has none) or why its
@@ -120,7 +120,7 @@ pub fn names(lib: &Library) -> Names {
         let each = (decl.reaches)().into_iter().map(|r| (*api, r.device, named(r.device)));
         each.collect::<Vec<_>>()
     };
-    lib.apis.iter().flat_map(of).collect()
+    lib.apis().iter().flat_map(of).collect()
 }
 
 /// A number of bytes, in words.

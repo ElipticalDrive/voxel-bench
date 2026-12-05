@@ -12,7 +12,7 @@ fn total(name: &str, ways: usize) -> usize {
 fn fewer_ways_compare_fewer_elements() {
     let lib = mr_parts::library();
     let mut fewer = None;
-    for (name, _) in &lib.components {
+    for (name, _) in lib.components() {
         let (one, many) = (total(name, 1), total(name, Sampling::WAYS));
         assert!(one <= many, "{name}: one way {one}, the default {many}");
         if 0 < one && one < many {

@@ -58,7 +58,7 @@ fn system_component(doc: &'static str, out: Port, function: FnDecl, code: Vec<(&
 
 /// The APIs calling native code.
 fn native_apis(lib: &Library) -> Vec<&'static str> {
-    lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect()
+    lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect()
 }
 
 /// Makes the node giving a stored value that crossed or arrived ([`Carried`]) as node `id`, of

@@ -30,7 +30,7 @@ fn a_compile_makes_each_named_component_once() {
     let first = makes(&g, &lib).unwrap();
     let again = makes(&g, &lib).unwrap();
     println!("spine.graph: {} nodes, {} edges, {} components named; makes {first}, then {again}", g.nodes.len(), g.edges.len(), named.len());
-    let bound = if g.inputs.is_empty() { named.len() } else { lib.components.len() };
+    let bound = if g.inputs.is_empty() { named.len() } else { lib.components().len() };
     assert!(first <= bound, "{first} makes, more than {bound}");
     assert_eq!(again, 0, "a second compile made declarations again");
     // A copy of the library makes anew.
@@ -46,9 +46,9 @@ fn a_replaced_component_is_made_anew() {
     let name = g.nodes[0].component.clone();
     let wrapped = |lib: &mr_core::Library, calls: Arc<AtomicUsize>| {
         let mut lib = lib.clone();
-        let at = lib.components.iter().position(|(n, _)| *n == name).unwrap();
-        let make = lib.components[at].1.clone();
-        lib.components[at].1 = mr_core::component_maker(move || {
+        let at = lib.components().iter().position(|(n, _)| *n == name).unwrap();
+        let make = lib.components()[at].1.clone();
+        lib.components_mut()[at].1 = mr_core::component_maker(move || {
             calls.fetch_add(1, Ordering::Relaxed);
             make()
         });
@@ -66,8 +66,8 @@ fn a_replaced_component_is_made_anew() {
     assert_eq!((a.load(Ordering::Relaxed), b.load(Ordering::Relaxed)), (1, 1));
     // The library changed in place: the new function is asked, the old one no more.
     let c = Arc::new(AtomicUsize::new(0));
-    let at = lib.components.iter().position(|(n, _)| *n == name).unwrap();
-    lib.components[at].1 = wrapped(&base, c.clone()).components[at].1.clone();
+    let at = lib.components().iter().position(|(n, _)| *n == name).unwrap();
+    lib.components_mut()[at].1 = wrapped(&base, c.clone()).components()[at].1.clone();
     makes(&g, &lib).unwrap();
     makes(&g, &lib).unwrap();
     assert_eq!((a.load(Ordering::Relaxed), c.load(Ordering::Relaxed)), (1, 1));

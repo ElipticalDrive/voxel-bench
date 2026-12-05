@@ -121,7 +121,7 @@ fn planted(g: &Graph) -> Library {
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared)).then_some((*name, f))
         })
         .expect("a technique taking in a fed world in the pipeline");
-    for (n, make) in lib.components.iter_mut() {
+    for (n, make) in lib.components_mut().iter_mut() {
         if *n == name {
             let original = make.clone();
             *make = mr_core::component_maker(move || {
@@ -467,7 +467,7 @@ fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
     // The library with that node's component stating `keeps`.
     let planted = |keeps: Keeps| {
         let mut lib = mr_parts::library();
-        let make = &mut lib.components.iter_mut().find(|(n, _)| *n == name).expect("found").1;
+        let make = &mut lib.components_mut().iter_mut().find(|(n, _)| *n == name).expect("found").1;
         let original = make.clone();
         *make = mr_core::component_maker(move || {
             let mut c = original();

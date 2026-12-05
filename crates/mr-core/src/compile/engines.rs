@@ -24,7 +24,7 @@ impl Devices {
             slots: vec![],
             host: None,
         };
-        for (a, (_, api)) in lib.apis.iter().enumerate() {
+        for (a, (_, api)) in lib.apis().iter().enumerate() {
             for reach in (api.reaches)() {
                 let i = match d.slots.iter().position(|s| s.name == reach.device) {
                     Some(i) => i,
@@ -107,7 +107,7 @@ fn choose_among(
                 let apis: Vec<_> = devices.slots[d]
                     .apis
                     .iter()
-                    .map(|&a| lib.apis[a].0)
+                    .map(|&a| lib.apis()[a].0)
                     .collect();
                 format!("`{}` supports {}", devices.slots[d].name, apis.join(", "))
             })
@@ -117,7 +117,7 @@ fn choose_among(
     let mut pairs = vec![];
     for &d in &ds {
         for &a in &devices.slots[d].apis {
-            if spec.api.as_deref().is_none_or(|x| x == lib.apis[a].0) {
+            if spec.api.as_deref().is_none_or(|x| x == lib.apis()[a].0) {
                 pairs.push((d, a));
             }
         }
@@ -133,7 +133,7 @@ fn choose_among(
     let fitting: Vec<_> = pairs
         .iter()
         .copied()
-        .filter(|&(_, a)| lib.has_code(decl, lib.apis[a].0))
+        .filter(|&(_, a)| lib.has_code(decl, lib.apis()[a].0))
         .collect();
     match (fitting.as_slice(), pairs.as_slice()) {
         ([one], _) | ([], [one]) => Ok(*one),
@@ -144,7 +144,7 @@ fn choose_among(
         (many, _) => Err(wrong(format!(
             "several back ends fit; say which with `api` or `on` ({})",
             many.iter()
-                .map(|&(d, a)| format!("`{}` on `{}`", lib.apis[a].0, devices.slots[d].name))
+                .map(|&(d, a)| format!("`{}` on `{}`", lib.apis()[a].0, devices.slots[d].name))
                 .collect::<Vec<_>>()
                 .join(", ")
         ))),

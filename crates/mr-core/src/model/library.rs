@@ -25,15 +25,19 @@ pub fn node_maker(f: impl Fn(&Knobs) -> Box<dyn DynNode> + Send + Sync + 'static
     std::sync::Arc::new(f)
 }
 
-/// The parts the system may use: components, node types and APIs by name.
+/// The parts the system may use: components, node types and APIs by name. The lists change
+/// only through [`Library::components_mut`], [`Library::types_mut`] and [`Library::apis_mut`],
+/// each drawing a new [`Library::identity`].
 pub struct Library {
     /// The components by name; each makes its declaration.
-    pub components: Vec<(&'static str, MakeComponent)>,
+    components: Vec<(&'static str, MakeComponent)>,
     /// The node types by name ([`NodeType`]).
-    pub types: Vec<(&'static str, MakeNodeType)>,
+    types: Vec<(&'static str, MakeNodeType)>,
     /// The APIs by name, as their parts declare them.
-    pub apis: Vec<(&'static str, crate::ApiDecl)>,
-    /// Every declaration made once, kept while the lists above are what they were made from
+    apis: Vec<(&'static str, crate::ApiDecl)>,
+    /// The number drawn when the lists above were made or last changed ([`Library::identity`]).
+    identity: u64,
+    /// Every declaration made once, kept while the library keeps the identity it was made at
     /// ([`Library::made`]).
     pub(crate) made: std::sync::Mutex<Option<std::sync::Arc<crate::meta::Made>>>,
     /// Each component's declaration as made, with the function it was made by: handed out
@@ -43,18 +47,68 @@ pub struct Library {
     pub(crate) made_count: std::sync::atomic::AtomicUsize,
 }
 
-/// A copy makes its declarations anew when asked: what a component's function gives may have
-/// changed since (a test planting one).
+/// A copy keeps the identity (its lists are the same) and makes its declarations anew when
+/// asked: what a component's function gives may have changed since (a test planting one).
 impl Clone for Library {
     fn clone(&self) -> Library {
-        Library::new(self.components.clone(), self.types.clone(), self.apis.clone())
+        let mut copy = Library::new(self.components.clone(), self.types.clone(), self.apis.clone());
+        copy.identity = self.identity;
+        copy
     }
+}
+
+/// A number no library has had yet in this process.
+fn new_identity() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Library {
     /// The library of these parts.
     pub fn new(components: Vec<(&'static str, MakeComponent)>, types: Vec<(&'static str, MakeNodeType)>, apis: Vec<(&'static str, crate::ApiDecl)>) -> Library {
-        Library { components, types, apis, made: Default::default(), declared: Default::default(), made_count: Default::default() }
+        let identity = new_identity();
+        let (made, declared, made_count) = Default::default();
+        Library { components, types, apis, identity, made, declared, made_count }
+    }
+
+    /// Which lists this library has: a number drawn process-wide when it was made and anew at
+    /// each change of its lists; a copy keeps it. Two libraries of one identity list the same
+    /// components, node types and APIs.
+    pub fn identity(&self) -> u64 {
+        self.identity
+    }
+
+    /// The components by name; each makes its declaration.
+    pub fn components(&self) -> &[(&'static str, MakeComponent)] {
+        &self.components
+    }
+
+    /// The node types by name ([`NodeType`]).
+    pub fn types(&self) -> &[(&'static str, MakeNodeType)] {
+        &self.types
+    }
+
+    /// The APIs by name, as their parts declare them.
+    pub fn apis(&self) -> &[(&'static str, crate::ApiDecl)] {
+        &self.apis
+    }
+
+    /// The components to change in place; the library draws a new identity.
+    pub fn components_mut(&mut self) -> &mut Vec<(&'static str, MakeComponent)> {
+        self.identity = new_identity();
+        &mut self.components
+    }
+
+    /// The node types to change in place; the library draws a new identity.
+    pub fn types_mut(&mut self) -> &mut Vec<(&'static str, MakeNodeType)> {
+        self.identity = new_identity();
+        &mut self.types
+    }
+
+    /// The APIs to change in place; the library draws a new identity.
+    pub fn apis_mut(&mut self) -> &mut Vec<(&'static str, crate::ApiDecl)> {
+        self.identity = new_identity();
+        &mut self.apis
     }
 
     /// How many component declarations this library has made so far (a copy starts at zero).
@@ -93,5 +147,37 @@ impl Library {
         let Some((name, api)) = self.apis.iter().find(|(n, _)| *n == api) else { return false };
         let mut called = decl.functions.iter().filter(|f| f.domain != Domain::Open);
         called.all(|f| f.apis.contains(name)) && (api.facts.native || decl.code(name).is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn maker() -> MakeComponent {
+        component_maker(|| unreachable!("no declaration is asked"))
+    }
+
+    #[test]
+    fn every_change_draws_a_new_identity_and_a_read_or_a_copy_does_not() {
+        let mut lib = Library::new(vec![("a", maker())], vec![], vec![]);
+        let other = Library::new(vec![("a", maker())], vec![], vec![]);
+        assert_ne!(lib.identity(), other.identity(), "each library its own number");
+        let was = lib.identity();
+        let _ = (lib.components().len(), lib.types().len(), lib.apis().len());
+        let _ = lib.listed("a");
+        assert_eq!(lib.identity(), was, "a read keeps it");
+        assert_eq!(lib.clone().identity(), was, "a copy keeps it");
+        let mut seen = vec![was];
+        let mut changed = |lib: &Library, how: &str| {
+            assert!(!seen.contains(&lib.identity()), "{how} draws a new identity");
+            seen.push(lib.identity());
+        };
+        lib.components_mut().push(("b", maker()));
+        changed(&lib, "components_mut");
+        lib.types_mut().clear();
+        changed(&lib, "types_mut");
+        lib.apis_mut().clear();
+        changed(&lib, "apis_mut");
     }
 }

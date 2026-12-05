@@ -16,11 +16,11 @@ use mr_parts::planted::Dropping;
 /// is checked on the host), and a once-a-frame function writing only state (a frame's
 /// changes), with that function.
 fn plantable(lib: &Library) -> (&'static str, usize) {
-    lib.components
+    lib.components()
         .iter()
         .find_map(|(name, make)| {
             let c = make();
-            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
+            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
             if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !has_reference(lib, &c) || !c.functions.iter().all(native) {
                 return None;
             }
@@ -34,7 +34,7 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
 /// calls of `function` that `dropped` picks.
 fn planted(name: &'static str, function: usize, dropped: fn(usize) -> bool) -> Library {
     let mut lib = mr_parts::library();
-    for (n, make) in lib.components.iter_mut() {
+    for (n, make) in lib.components_mut().iter_mut() {
         if *n == name {
             let original = make.clone();
             *make = mr_core::component_maker(move || {
@@ -166,8 +166,8 @@ fn a_provider_planted_first_only_adds_keys() {
     let first = good.iter().find_map(|s| s.outcome.as_ref().ok()?.fed.first().cloned()).expect("a check fed by a provider");
     let provider = first.split(" (").next().unwrap().to_string();
     let mut gained = mr_parts::library();
-    let make = gained.components.iter().find(|(n, _)| *n == provider).expect("the provider is a component").1.clone();
-    gained.components.insert(0, ("a_planted_provider", make));
+    let make = gained.components().iter().find(|(n, _)| *n == provider).expect("the provider is a component").1.clone();
+    gained.components_mut().insert(0, ("a_planted_provider", make));
     let judged = records.judge(&gained, &check(&gained, name, &sampling()));
     for j in &judged {
         println!("gained a provider: {j}");
@@ -416,7 +416,7 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
     };
     let mut lib = mr_parts::library();
     let made = lib.made();
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let (name, mut c) = made
         .parts
         .iter()
@@ -424,8 +424,8 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
         .find(|p| p.component.functions.iter().all(|f| f.apis.iter().any(|a| native(a))))
         .map(|p| (p.name, p.component.clone()))
         .expect("a technique running natively");
-    let facts = lib.apis.iter().find(|(n, _)| native(n)).expect("a native API").1.facts;
-    lib.apis.push((
+    let facts = lib.apis().iter().find(|(n, _)| native(n)).expect("a native API").1.facts;
+    lib.apis_mut().push((
         "unopenable",
         mr_core::ApiDecl {
             facts: mr_core::ApiFacts { fuses: false, ..facts },
@@ -437,7 +437,7 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
     for f in &mut c.functions {
         f.apis.push("unopenable");
     }
-    lib.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+    lib.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
     let scores = check(&lib, name, &Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS });
     let there = |s: &mr_core::check::Score| s.placement == "unopenable on nowhere";
     for s in &scores {

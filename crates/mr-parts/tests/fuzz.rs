@@ -29,11 +29,11 @@ fn wrong() -> u32 {
 /// A technique with a reference of its type, native code for every function (checked on the
 /// host), and a once-a-frame function writing only state, with that function.
 fn plantable(lib: &Library) -> (&'static str, usize) {
-    lib.components
+    lib.components()
         .iter()
         .find_map(|(name, make)| {
             let c = make();
-            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
+            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
             if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !has_reference(lib, &c) || !c.functions.iter().all(native) {
                 return None;
             }
@@ -47,7 +47,7 @@ fn plantable(lib: &Library) -> (&'static str, usize) {
 /// seed (a knob `seed`, which every check sets) and dropping the state updates `drops` says.
 fn planted(name: &'static str, function: usize, drops: Drops) -> Library {
     let mut lib = mr_parts::library();
-    for (n, make) in lib.components.iter_mut() {
+    for (n, make) in lib.components_mut().iter_mut() {
         if *n == name {
             let original = make.clone();
             *make = mr_core::component_maker(move || {

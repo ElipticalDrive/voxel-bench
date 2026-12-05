@@ -404,7 +404,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     let make = lib.listed(&count.nodes[n].component).unwrap().1.clone();
     let calls = Arc::new(AtomicU64::new(0));
     let port = g.edges[k].to.port.clone();
-    lib.components.push(("counted", counted(make, calls.clone(), port)));
+    lib.components_mut().push(("counted", counted(make, calls.clone(), port)));
     count.nodes[n].component = "counted".into();
     let mut plain = compile(&count, &lib).unwrap().unwrap();
     let mut rounds = vec![];
@@ -507,7 +507,7 @@ fn pass(ty: Port) -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
-            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("pass", Domain::Once)
         }],
         ..Component::new(
@@ -530,7 +530,7 @@ fn through_pass(gates: Vec<GateSpec>) -> (Graph, Library) {
     let from = g.edges[k].from.clone();
     let spec = g.nodes.iter().find(|n| n.id == from.node).unwrap();
     let ty = lib.component(&spec.component).unwrap().outputs.into_iter().find(|p| p.name == from.port).unwrap();
-    lib.components.push(("planted_pass", mr_core::component_maker(move || pass(ty.clone()))));
+    lib.components_mut().push(("planted_pass", mr_core::component_maker(move || pass(ty.clone()))));
     g.nodes.push(NodeSpec {
         id: "pass".into(),
         component: "planted_pass".into(),
@@ -845,7 +845,7 @@ fn shown_node() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("run", Domain::Once)
         }],
         ..Component::new("Gives on what it read.", mr_core::node_maker(|_| Box::new(Shown)))
@@ -856,7 +856,7 @@ fn shown_node() -> Component {
 /// through a gate of 5 ms; `f`'s value the output.
 fn set_through_a_gate(waiting: &str) -> Program {
     let mut lib = mr_parts::library();
-    lib.components.push(("shown", mr_core::component_maker(shown_node)));
+    lib.components_mut().push(("shown", mr_core::component_maker(shown_node)));
     let text = format!(
         "input k : Vec<u32>\nnode f = shown\nedge k -> f.in async waiting={waiting} gate latency=5\noutput f = f.out\n"
     );
@@ -941,7 +941,7 @@ impl DynNode for Count {
 }
 
 fn native() -> Vec<&'static str> {
-    mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect()
+    mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect()
 }
 
 /// No input; output `out` giving the next number each run.
@@ -1063,7 +1063,7 @@ const SOURCES: [(&str, bool, &str); 4] = [
 /// `text` with its edge asynchronous on which `waiting` may wait, gated at `latency` ms.
 fn gated_source(counts: &Counts, text: &str, waiting: &str, latency: u32) -> Program {
     let mut lib = mr_parts::library();
-    lib.components.extend([
+    lib.components_mut().extend([
         ("shown", mr_core::component_maker(shown_node)),
         ("count", { let counts = counts.clone(); mr_core::component_maker(move || count_node(counts.clone())) }),
         ("opens", { let counts = counts.clone(); mr_core::component_maker(move || opens_node(counts.clone())) }),
@@ -1172,7 +1172,7 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
 fn an_observation_in_a_producer_is_no_arrival() {
     let counts = Counts::default();
     let mut lib = mr_parts::library();
-    lib.components.extend([("shown", mr_core::component_maker(shown_node)), ("count", { let counts = counts.clone(); mr_core::component_maker(move || count_node(counts.clone())) })]);
+    lib.components_mut().extend([("shown", mr_core::component_maker(shown_node)), ("count", { let counts = counts.clone(); mr_core::component_maker(move || count_node(counts.clone())) })]);
     for (timing, sources) in [("", ["m"].as_slice()), (" async", ["m", "src"].as_slice())] {
         let text = format!(
             "node src = count\nnode m = shown\nnode f = shown\nedge src.out -> m.in{timing} observe seen\n\

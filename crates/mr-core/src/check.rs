@@ -493,7 +493,7 @@ pub fn has_reference(lib: &Library, c: &Component) -> bool {
 /// ([`crate::Tie`]) unless it states that case itself. `None`: what it states for every API.
 pub fn stated(lib: &Library, c: &Component, api: Option<&str>) -> Vec<(&'static str, &'static str)> {
     let mut out: Vec<(&'static str, &'static str)> = c.cases.keeps.iter().filter(|k| k.apis.is_empty() || api.is_some_and(|a| k.apis.contains(&a))).map(|k| (k.case, k.mode)).collect();
-    let Some((api, decl)) = api.and_then(|a| lib.apis.iter().find(|(n, _)| *n == a)) else { return out };
+    let Some((api, decl)) = api.and_then(|a| lib.apis().iter().find(|(n, _)| *n == a)) else { return out };
     for f in c.functions.iter().filter(|f| f.apis.contains(api)) {
         for w in &f.writes {
             let Write::Output { how: Out::Scatter(combine, _), .. } = w else { continue };
@@ -860,7 +860,7 @@ pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     }
     apis.retain(|a| c.functions.iter().all(|f| f.domain != crate::Domain::Open || f.apis.contains(a)));
     let mut out = vec![];
-    for (name, decl) in &lib.apis {
+    for (name, decl) in lib.apis() {
         if !apis.contains(name) {
             continue;
         }
@@ -886,7 +886,7 @@ pub fn unplaced(lib: &Library, c: &Component) -> String {
     }
     let why: Vec<String> = apis
         .iter()
-        .map(|a| match (lib.apis.iter().find(|(n, _)| n == a), c.functions.iter().find(|f| f.domain == crate::Domain::Open && !f.apis.contains(a))) {
+        .map(|a| match (lib.apis().iter().find(|(n, _)| n == a), c.functions.iter().find(|f| f.domain == crate::Domain::Open && !f.apis.contains(a))) {
             (None, _) => format!("`{a}`: the library lacks it"),
             (_, Some(f)) => format!("`{a}`: its open function `{}` has no code there", f.name),
             (Some((_, d)), None) if (d.reaches)().is_empty() => format!("`{a}`: it reaches no device"),

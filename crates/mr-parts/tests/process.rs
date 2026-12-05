@@ -91,7 +91,7 @@ fn make(name: &str, crash: Option<&str>) -> Result<Program, Vec<Invalid>> {
         g.nodes[0].component = "no_such_component".into();
     } else {
         let make = lib.listed(&g.nodes[0].component).unwrap().1.clone();
-        lib.components.push(("crashing", crashing(make, crash.to_string())));
+        lib.components_mut().push(("crashing", crashing(make, crash.to_string())));
         g.nodes[0].component = "crashing".into();
     }
     let unfused = Options {
@@ -291,7 +291,7 @@ fn triggered(source: &str) -> Result<Program, Unmade> {
     let rays = mr_testing::rays(&g).id.clone();
     let at = g.nodes.iter().position(|n| n.id == rays).unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
-    lib.components.push(("triggered", triggered_component(make)));
+    lib.components_mut().push(("triggered", triggered_component(make)));
     g.nodes[at].component = if trigger("invalid") { "no_such_component" } else { "triggered" }.into();
     let unfused = Options {
         fuse: false,

@@ -45,7 +45,7 @@ fn pass(k: usize) -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
-            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("pass", Domain::Once)
         }],
         ..Component::new(
@@ -59,7 +59,7 @@ fn pass(k: usize) -> Component {
 fn planted() -> Library {
     let mut lib = mr_parts::library();
     for k in 0..types().len() {
-        lib.components.push((Box::leak(format!("pass_{k}").into_boxed_str()), mr_core::component_maker(move || pass(k))));
+        lib.components_mut().push((Box::leak(format!("pass_{k}").into_boxed_str()), mr_core::component_maker(move || pass(k))));
     }
     lib
 }

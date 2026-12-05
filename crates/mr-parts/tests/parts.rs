@@ -860,14 +860,14 @@ fn glint() -> Component {
 fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = recording(seen);
     let (r1, r2) = (seen.clone(), seen.clone());
-    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
     // A component counting the parts its nodes compute in this library's counts.
     let counting_in = |make: fn(Counts) -> Component| {
         let c = seen.counts.clone();
         mr_core::component_maker(move || make(c.clone()))
     };
-    lib.components.extend([
+    lib.components_mut().extend([
         ("size", mr_core::component_maker(size)),
         ("give", counting_in(give)),
         ("pass", mr_core::component_maker(pass)),
@@ -949,7 +949,7 @@ impl Backend for Recording {
 /// The library, every API's back end recording the sources it builds into `seen`.
 fn recording(seen: &Arc<Seen>) -> Library {
     let mut lib = mr_parts::library();
-    for (_, api) in lib.apis.iter_mut() {
+    for (_, api) in lib.apis_mut().iter_mut() {
         let (inner, seen) = (api.open.clone(), seen.clone());
         api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, seen.clone()))));
     }
@@ -1867,7 +1867,7 @@ fn an_unknown_giver_is_refused_for_itself_not_for_the_part() {
 fn reading_with(change: impl FnOnce(&mut Component)) -> Component {
     let with = |p: &Port| p.reads.iter().any(|(_, f)| f.is_some());
     let lib = mr_parts::library();
-    let mut c = lib.components.iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(with)).expect("a part read only with a feature");
+    let mut c = lib.components().iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(with)).expect("a part read only with a feature");
     change(&mut c);
     c
 }
@@ -1884,7 +1884,7 @@ fn a_part_read_with_a_feature_of_no_port_is_refused() {
     }
     let said = |make: fn() -> Component| {
         let mut lib = mr_parts::library();
-        lib.components.push(("planted", mr_core::component_maker(make)));
+        lib.components_mut().push(("planted", mr_core::component_maker(make)));
         mr_core::meta::refused(&lib)
     };
     assert_eq!(said(|| reading_with(|_| ())), Vec::<String>::new(), "a feature of a port of its own");

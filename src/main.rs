@@ -300,7 +300,7 @@ fn baseline_builds() -> bool {
 fn kept_builds(clear: bool) -> Result<(), String> {
     let limit = kept_limit()?;
     let mut failed = vec![];
-    for (api, decl) in &mr_parts::library().apis {
+    for (api, decl) in mr_parts::library().apis() {
         let (list, remove) = match decl.cache {
             Cache::None(why) => {
                 println!("{api}: keeps no builds ({why})");
@@ -344,7 +344,7 @@ fn kept_builds(clear: bool) -> Result<(), String> {
 fn remove_builds(keys: &[String]) -> Result<(), String> {
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     let mut refused = 0;
-    for (key, bytes, done) in remove_kept(&mr_parts::library().apis, &keys)? {
+    for (key, bytes, done) in remove_kept(mr_parts::library().apis(), &keys)? {
         match done {
             Ok(()) => println!("removed {key}, {bytes} bytes"),
             Err(e) => {

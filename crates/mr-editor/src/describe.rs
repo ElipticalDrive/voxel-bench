@@ -185,7 +185,7 @@ pub struct Described {
 /// The device slots some API of `lib` reaches here, the default kernel's the first that is a host.
 fn devices(lib: &Library) -> Vec<Device> {
     let mut out: Vec<Device> = vec![];
-    for (api, decl) in &lib.apis {
+    for (api, decl) in lib.apis() {
         for reach in (decl.reaches)() {
             let host = reach.host && !out.iter().any(|d| d.host);
             match out.iter_mut().find(|d| d.name == reach.device) {
@@ -305,7 +305,7 @@ impl Described {
         let types = input::stored_types(lib);
         let mut names: HashMap<TypeId, String> = types.iter().map(|(n, p)| (p.ty, n.clone())).collect();
         let mut about = |name: &str, c: Component| {
-            let apis = lib.apis.iter().map(|a| a.0).filter(|a| lib.has_code(&c, a)).collect();
+            let apis = lib.apis().iter().map(|a| a.0).filter(|a| lib.has_code(&c, a)).collect();
             let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| input::type_name(lib, p)).clone())).collect();
             About {
                 doc: c.doc,
@@ -335,11 +335,11 @@ impl Described {
             components,
             node_types: made.types.iter().map(node_type).collect(),
             edge_types: edge_types(lib, &names),
-            api_facts: lib.apis.iter().map(|(n, d)| api(n, d)).collect(),
+            api_facts: lib.apis().iter().map(|(n, d)| api(n, d)).collect(),
             shown: types.iter().filter(|(_, p)| observers.iter().any(|o| o.ty == p.ty)).map(|t| t.0.clone()).collect(),
             values: values(lib),
             types,
-            apis: lib.apis.iter().map(|a| a.0).collect(),
+            apis: lib.apis().iter().map(|a| a.0).collect(),
             devices: devices(lib),
             worlds: mr_parts::worlds().into_iter().map(world).collect(),
             features: mr_core::features::declared(lib),

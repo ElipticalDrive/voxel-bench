@@ -21,13 +21,13 @@ use mr_core::meta::meaning;
 
 /// The library's references (sources' contracts among them), found by their meaning.
 fn references(lib: &Library) -> Vec<&'static str> {
-    lib.components.iter().filter(|(_, c)| meaning(lib, &c()) == Some(Meaning::Reference)).map(|(n, _)| *n).collect()
+    lib.components().iter().filter(|(_, c)| meaning(lib, &c()) == Some(Meaning::Reference)).map(|(n, _)| *n).collect()
 }
 
 /// The library's contracts: the references of source types (`references_of` a source of the
 /// library).
 fn contracts(lib: &Library) -> Vec<&'static str> {
-    let sources: Vec<Component> = lib.components.iter().map(|(_, c)| c()).filter(|c| c.inputs.is_empty()).collect();
+    let sources: Vec<Component> = lib.components().iter().map(|(_, c)| c()).filter(|c| c.inputs.is_empty()).collect();
     references(lib).into_iter().filter(|n| sources.iter().any(|s| mr_core::check::references_of(lib, s).contains(n))).collect()
 }
 
@@ -68,7 +68,7 @@ fn every_component_passes_the_known_answers_it_gives() {
     let lib = mr_parts::library();
     let mut failed = vec![];
     let mut ran = 0;
-    for (name, make) in &lib.components {
+    for (name, make) in lib.components() {
         let c = make();
         if (c.known)().is_empty() {
             continue;
@@ -117,14 +117,14 @@ fn an_untrusted_reference_scores_nothing() {
         let r = lib.component(name).unwrap();
         assert!((r.known)().len() >= 2, "{name}: two known answers at least, so that one can be planted in another");
         let techniques: Vec<&str> = lib
-            .components
+            .components()
             .iter()
             .filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Compared) && policies(&lib, &c(), None).iter().any(|p| p.reference == name))
             .map(|(n, _)| *n)
             .collect();
         for rotate in [true, false] {
             let mut planted = lib.clone();
-            planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || wrong(name, rotate));
+            planted.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || wrong(name, rotate));
             let e = trust(&planted.component(name).unwrap()).expect_err(&format!("{name}'s planted answers (rotated: {rotate}) passed"));
             println!("{name} (rotated: {rotate}): {e}");
             for c in std::iter::once(name).chain(techniques.iter().copied()) {
@@ -156,7 +156,8 @@ fn every_technique_scores_against_its_reference() {
     for s in &scores {
         println!("{s}");
     }
-    println!("check_all made {made} component declarations ({} components)", lib.components.len());
+    let components = lib.components().len();
+    println!("check_all made {made} component declarations ({components} components)");
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
     let judged = mr_core::guard::Records::load(&path).unwrap().judge_whole(&lib, &scores);
     for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
@@ -256,11 +257,11 @@ fn a_technique_no_reference_covers_is_found_unless_stated_unchecked() {
     let of = |m| made.of_type(ty).filter(move |q| q.meaning == Some(m)).map(|q| q.name).collect::<Vec<_>>();
     let (references, techniques) = (of(Meaning::Reference), of(Meaning::Compared));
     let mut planted = lib.clone();
-    planted.components.retain(|(n, _)| !references.contains(n));
-    planted.types.iter_mut().find(|(n, _)| *n == ty).unwrap().1 = allowing_unchecked;
+    planted.components_mut().retain(|(n, _)| !references.contains(n));
+    planted.types_mut().iter_mut().find(|(n, _)| *n == ty).unwrap().1 = allowing_unchecked;
     let c = p.component.clone();
     let meta: &'static [(&'static str, &'static str)] = Box::leak(c.meta.iter().map(|(f, _)| (*f, "unchecked")).collect::<Vec<_>>().into_boxed_slice());
-    planted.components.push(("stated_unchecked", mr_core::component_maker(move || Component { meta, ..c.clone() })));
+    planted.components_mut().push(("stated_unchecked", mr_core::component_maker(move || Component { meta, ..c.clone() })));
     let unreferenced = mr_core::check::unreferenced(&planted);
     println!("{ty} without its references {references:?}: unreferenced {unreferenced:?}");
     assert_eq!(unreferenced, techniques);
@@ -319,16 +320,16 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
     for first in [true, false] {
         let mut planted = lib.clone();
         let b = ("reference_b", stating(&r, field, NEW));
-        if first { planted.components.insert(0, b) } else { planted.components.push(b) }
-        planted.components.push(("technique_b", stating(&p.component, field, NEW)));
-        assert!(planted.types.iter().map(|(n, f)| (*n, *f as usize)).eq(lib.types.iter().map(|(n, f)| (*n, *f as usize))));
+        if first { planted.components_mut().insert(0, b) } else { planted.components_mut().push(b) }
+        planted.components_mut().push(("technique_b", stating(&p.component, field, NEW)));
+        assert!(planted.types().iter().map(|(n, f)| (*n, *f as usize)).eq(lib.types().iter().map(|(n, f)| (*n, *f as usize))));
         assert_eq!(mr_core::meta::refused(&planted), Vec::<String>::new());
         let tb = planted.component("technique_b").unwrap();
         println!("{field}, reference_b first {first}: {} -> {:?}, technique_b -> {:?}", p.name, policy(&planted, &p.component, None).map(|q| q.reference), policy(&planted, &tb, None).map(|q| q.reference));
         assert_eq!(policy(&planted, &p.component, None).map(|q| q.reference), Some(reference));
         assert_eq!(policy(&planted, &tb, None).map(|q| q.reference), Some("reference_b"));
         assert_eq!(mr_core::check::references_of(&planted, &tb), vec!["reference_b"]);
-        planted.components.push(("technique_c", stating(&p.component, field, UNDECLARED)));
+        planted.components_mut().push(("technique_c", stating(&p.component, field, UNDECLARED)));
         let tc = planted.component("technique_c").unwrap();
         let why = mr_core::meta::refusal(&planted, "technique_c", &tc).expect("refused");
         println!("{why}");
@@ -343,7 +344,8 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
     let reference = policy(&lib, &q.component, None).map(|q| q.reference).expect("referenced");
     let r = lib.component(reference).unwrap();
     let mut unchanged = lib.clone();
-    unchanged.components.insert(0, ("reference_copy", mr_core::component_maker(move || r.clone())));
+    let copy = mr_core::component_maker(move || r.clone());
+    unchanged.components_mut().insert(0, ("reference_copy", copy));
     assert_eq!(policy(&unchanged, &q.component, None).map(|q| q.reference), Some("reference_copy"));
     assert_eq!(mr_core::meta::refusal(&unchanged, q.name, &q.component), None);
 }
@@ -363,7 +365,7 @@ fn a_tolerance_of_another_value_scores_otherwise() {
     const KNOB: &str = "behind";
     let lib = mr_parts::library();
     let found: Vec<(&'static str, f64)> = lib
-        .components
+        .components()
         .iter()
         .filter_map(|(name, make)| {
             let c = make();
@@ -376,7 +378,7 @@ fn a_tolerance_of_another_value_scores_otherwise() {
     for (name, default) in found {
         let at = |value| {
             let mut lib = lib.clone();
-            lib.components.push(("set_otherwise", mr_core::component_maker(move || set_otherwise(name, KNOB, value))));
+            lib.components_mut().push(("set_otherwise", mr_core::component_maker(move || set_otherwise(name, KNOB, value))));
             check(&lib, "set_otherwise", &sampling)
         };
         let (same, other) = (at(default), at(0.5));
@@ -496,7 +498,7 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
 /// Every generator's stored output written by a function with code on a native API and on
 /// others: the generator, the port and those other APIs.
 fn stored_on_both(lib: &Library) -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let mut out = vec![];
     for p in lib.made().parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)) {
         for (at, port) in p.component.outputs.iter().enumerate().filter(|(_, o)| o.stored.is_some()) {
@@ -576,7 +578,7 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
         .find(|p| p.component.functions[0].domain == Domain::Once && p.component.outputs[0].stored.is_some())
         .map(|p| (p.name, p.component.clone()))
         .expect("a generator writing one stored output once");
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let (api, ty) = c.outputs[0].stored.and_then(|s| s.types.iter().find(|t| !native(t.api))).map(|t| (t.api, t.name)).expect("a GPU type of its output");
     let code: &'static str = Box::leak(format!("fn $self.{}() -> {ty} {{ var v: {ty}; return v; }}\n", c.functions[0].name).into_boxed_str());
     c.functions[0].apis.push(api);
@@ -584,7 +586,7 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
     c.functions[0].writes = vec![Write::Output { port: 0, how: Out::One }];
     c.code.push((api, code));
     let mut planted = lib.clone();
-    planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+    planted.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
     assert_eq!(stored_on_both(&planted).len(), stored_on_both(&lib).len() + 1);
     if stored_frames(&planted, name, planted.component(name).unwrap().outputs[0].name, Some(api)).is_none() {
         eprintln!("SKIPPED: the GPU cannot be opened");
@@ -758,7 +760,7 @@ fn planted_in(c: Component, function: usize) -> Component {
 /// a frame otherwise, not worse: [`a_state_choosing_among_samplings_scores_alike_for_its_values`]
 /// checks it instead).
 fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
-    lib.components
+    lib.components()
         .iter()
         .filter_map(|(name, make)| {
             let c = make();
@@ -770,7 +772,9 @@ fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
                     && f.writes_state()
                     && f.writes.len() == 1
                     && f.chooses.is_none()
-                    && f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native))
+                    && f.apis.iter().any(|a| {
+                        lib.apis().iter().any(|(n, d)| n == a && d.facts.native)
+                    })
             })?;
             Some((*name, f))
         })
@@ -791,7 +795,7 @@ fn a_planted_bug_is_caught() {
     let both = mr_core::check::each_at_once(&candidates, |&(name, f)| {
         let mut lib = lib.clone();
         let make = lib.listed(name).unwrap().1.clone();
-        lib.components.push(("planted", planted(&make, f)));
+        lib.components_mut().push(("planted", planted(&make, f)));
         (check(&lib, name, &sampling), check(&lib, "planted", &sampling))
     });
     let mut checked = 0;
@@ -839,7 +843,7 @@ fn ahead(make: &MakeComponent, function: usize, ahead: usize) -> MakeComponent {
 /// The techniques with a reference of their type and a once-a-frame function stating that its
 /// state only chooses among equally good samplings, each with that function and its spread.
 fn choosing(lib: &Library) -> Vec<(&'static str, usize, f64)> {
-    lib.components
+    lib.components()
         .iter()
         .filter_map(|(name, make)| {
             let c = make();
@@ -863,7 +867,7 @@ fn spreads(lib: &Library, name: &'static str, f: usize) -> Vec<(String, f64)> {
     let make = lib.listed(name).unwrap().1.clone();
     let checks = mr_core::check::each_at_once(&(0..VALUES).collect::<Vec<_>>(), |&n| {
         let mut lib = lib.clone();
-        lib.components.push(("moved_on", ahead(&make, f, n)));
+        lib.components_mut().push(("moved_on", ahead(&make, f, n)));
         check(&lib, "moved_on", &Sampling::default())
     });
     (0..checks[0].len())
@@ -943,7 +947,7 @@ fn a_state_said_to_choose_among_samplings_that_shifts_the_image_is_caught() {
             }
         });
         let mut lib = lib.clone();
-        lib.components.push(("claimant", claimant));
+        lib.components_mut().push(("claimant", claimant));
         let found = spreads(&lib, "claimant", function);
         assert!(!found.is_empty(), "{name}'s claimant was checked nowhere");
         assert!(found.iter().any(|(_, apart)| *apart > spread), "{name}'s claimant's shares agree within {spread}: {found:?}");
@@ -1026,7 +1030,7 @@ struct Place {
 
 /// Every place of the library on this host whose API is native (`native`) or is not.
 fn places(lib: &Library, native: bool) -> Vec<Place> {
-    let apis = lib.apis.iter().filter(|a| a.1.facts.native == native);
+    let apis = lib.apis().iter().filter(|a| a.1.facts.native == native);
     apis.flat_map(|(api, d)| (d.reaches)().into_iter().map(|r| Place { api, device: r.device })).collect()
 }
 
@@ -1361,7 +1365,7 @@ fn a_function_changes_no_state_it_does_not_declare() {
                 (Watch::Apart, "calling its functions that declare no write of state on nodes of their own"),
             ];
             for (watch, how) in how {
-                with.components.iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched(own.clone(), watch, seen.clone(), last.clone());
+                with.components_mut().iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched(own.clone(), watch, seen.clone(), last.clone());
                 let (_, frames) = run(&said, &graph, &with, UNFUSED, &last).expect("it ran before");
                 if frames != once {
                     failed.push(format!("{said}: {how} changed its outputs"));
@@ -1555,7 +1559,7 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
     let ran_on = Arc::new(Mutex::new(Seen::default()));
     for place in places(&lib, false) {
         let mut with = lib.clone();
-        let api = &mut with.apis.iter_mut().find(|a| a.0 == place.api).expect("listed").1;
+        let api = &mut with.apis_mut().iter_mut().find(|a| a.0 == place.api).expect("listed").1;
         let inner = api.open.clone();
         let ran = ran_on.clone();
         api.open = mr_core::opener(move |device| Ok(Box::new(Reading { inner: inner(device)?, run: ran.clone(), sizes: Mutex::new(vec![]) })));
@@ -1613,9 +1617,9 @@ fn narrowed(name: &'static str, input: usize, region: Region, stated: bool) -> C
 #[test]
 fn a_planted_region_is_respected() {
     let mut lib = mr_parts::library();
-    let apis = lib.apis.clone();
+    let apis = lib.apis().to_vec();
     let native = |api: &str| apis.iter().any(|(n, d)| *n == api && d.facts.native);
-    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(n, c)| {
+    let regions: Vec<Region> = lib.components().iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(n, c)| {
         let c = c();
         let default = |k: &str| c.knobs.iter().find(|d| d.name == k).expect("declared").default;
         // Only regions it stays inside under a setting of its own: at its defaults it may leave
@@ -1635,7 +1639,7 @@ fn a_planted_region_is_respected() {
     }).collect();
     assert!(!regions.is_empty(), "no generator states a region it can stay inside");
     let (name, input, region) = lib
-        .components
+        .components()
         .iter()
         .find_map(|(name, make)| {
             let c = make();
@@ -1647,8 +1651,8 @@ fn a_planted_region_is_respected() {
         .expect("a technique with an input some generator's region is of");
     let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
     for stated in [true, false] {
-        lib.components.retain(|(n, _)| *n != "narrowed");
-        lib.components.push(("narrowed", mr_core::component_maker(move || narrowed(name, input, region, stated))));
+        lib.components_mut().retain(|(n, _)| *n != "narrowed");
+        lib.components_mut().push(("narrowed", mr_core::component_maker(move || narrowed(name, input, region, stated))));
         let scores: Vec<_> = check(&lib, "narrowed", &sampling).into_iter().filter(|s| native(s.placement.split(' ').next().unwrap())).collect();
         assert!(!scores.is_empty(), "{name} has no native placement");
         for s in &scores {
@@ -1718,7 +1722,7 @@ fn numbered((name, input, region, value, stated): Numbered, own: f64, fed: Fed) 
 fn a_region_takes_its_number_from_a_knob() {
     let lib = mr_parts::library();
     let found: Vec<Numbered> = lib
-        .components
+        .components()
         .iter()
         .filter_map(|(name, make)| {
             let c = make();
@@ -1750,7 +1754,7 @@ fn a_region_takes_its_number_from_a_knob() {
         let fed: Fed = Arc::default();
         let mut lib = lib.clone();
         let counted = fed.clone();
-        lib.components.push(("numbered", mr_core::component_maker(move || numbered((name, input, region, value, stated), default, counted.clone()))));
+        lib.components_mut().push(("numbered", mr_core::component_maker(move || numbered((name, input, region, value, stated), default, counted.clone()))));
         let scores: Vec<Score> = check(&lib, "numbered", &sampling).into_iter().filter(inside).collect();
         let fed = *fed.lock().unwrap();
         (scores, fed)
@@ -1793,14 +1797,14 @@ fn a_region_takes_its_number_from_a_knob() {
 fn a_region_of_an_undeclared_knob_is_refused() {
     fn undeclared() -> Component {
         let lib = mr_parts::library();
-        let mut c = lib.components.iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(|p| p.within.iter().any(|w| matches!(w.region.takes, Takes::Knob(_))))).expect("a region taking a knob's value");
+        let mut c = lib.components().iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(|p| p.within.iter().any(|w| matches!(w.region.takes, Takes::Knob(_))))).expect("a region taking a knob's value");
         for w in c.inputs.iter_mut().flat_map(|p| &mut p.within) {
             w.region.takes = Takes::Knob("undeclared");
         }
         c
     }
     let mut lib = mr_parts::library();
-    lib.components.push(("planted", mr_core::component_maker(undeclared)));
+    lib.components_mut().push(("planted", mr_core::component_maker(undeclared)));
     let said = mr_core::meta::refused(&lib);
     assert!(said.len() == 1 && said[0].contains("`planted`") && said[0].contains("knob `undeclared`"), "{said:?}");
 }
@@ -1823,7 +1827,7 @@ impl DynNode for Source {
 /// giving the inputs of its case `case`.
 fn breaking(name: &'static str, case: usize) -> Component {
     let lib = mr_parts::library();
-    let native = lib.apis.iter().find(|(_, d)| d.facts.native).expect("a native API").0;
+    let native = lib.apis().iter().find(|(_, d)| d.facts.native).expect("a native API").0;
     let contract = lib.component(name).unwrap();
     let functions = (0..contract.inputs.len())
         .map(|p| {
@@ -1869,7 +1873,7 @@ fn the_declared_checks_of_every_source_are_the_contracts_of_its_outputs() {
         }))
     };
     let mut found = 0;
-    for (name, c) in lib.components.iter().map(|(n, c)| (n, c())).filter(|(_, c)| c.inputs.is_empty()) {
+    for (name, c) in lib.components().iter().map(|(n, c)| (n, c())).filter(|(_, c)| c.inputs.is_empty()) {
         let mut contracts = references(&lib);
         contracts.retain(|r| {
             let r = lib.component(r).unwrap();
@@ -1901,7 +1905,7 @@ fn a_planted_contract_breach_is_caught() {
         };
         let case = cases.iter().position(breaching).unwrap_or_else(|| panic!("{name}: no known answer expects a breach"));
         let mut planted = lib.clone();
-        planted.components.push(("breaking", mr_core::component_maker(move || breaking(name, case))));
+        planted.components_mut().push(("breaking", mr_core::component_maker(move || breaking(name, case))));
         let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
         let scores = check(&planted, "breaking", &sampling);
         assert!(scores.iter().any(|s| s.outcome.is_ok()), "{name}: {:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
@@ -1949,7 +1953,7 @@ fn a_technique_whose_code_does_not_build_fails() {
 fn a_component_naming_an_api_wrongly_is_refused() {
     let lib = mr_parts::library();
     let made = lib.made();
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let (name, c, api) = made
         .parts
         .iter()
@@ -1958,7 +1962,7 @@ fn a_component_naming_an_api_wrongly_is_refused() {
         .expect("a technique with code for an API not native");
     let with = |c: Component| {
         let mut l = lib.clone();
-        l.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+        l.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
         l
     };
     let mut typo = c.clone();
@@ -2004,7 +2008,7 @@ fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
     let lib = mr_parts::library();
     let made = lib.made();
     let generated = |ty: TypeId| made.parts.iter().any(|p| p.meaning == Some(Meaning::Generator) && p.component.outputs.iter().any(|o| o.ty == ty));
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let other = made
         .parts
         .iter()
@@ -2018,7 +2022,7 @@ fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
         .component
         .clone();
     let mut planted = lib.clone();
-    planted.components.insert(0, ("planted_first", mr_core::component_maker(move || other.clone())));
+    planted.components_mut().insert(0, ("planted_first", mr_core::component_maker(move || other.clone())));
     assert_eq!(fed_by_a_generator(&planted).0, fed_by_a_generator(&lib).0);
 }
 
@@ -2039,12 +2043,12 @@ fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
     }
     planted.code.clear();
     let plant = |mut l: Library, only: bool| {
-        l.apis.push(mr_testing::unopenable(&lib));
+        l.apis_mut().push(mr_testing::unopenable(&lib));
         if only {
-            l.components.retain(|(_, m)| !gives(&m()));
+            l.components_mut().retain(|(_, m)| !gives(&m()));
         }
         let c = planted.clone();
-        l.components.insert(0, ("planted_unreachable", mr_core::component_maker(move || c.clone())));
+        l.components_mut().insert(0, ("planted_unreachable", mr_core::component_maker(move || c.clone())));
         l
     };
     let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
@@ -2089,16 +2093,16 @@ fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
     };
     let (unopened, codeless) = (copy(vec!["unopenable"]), copy(vec![]));
     let mut with_api = lib.clone();
-    with_api.apis.push(mr_testing::unopenable(&lib));
-    assert!(with_api.apis.iter().all(|(a, _)| !with_api.has_code(&codeless, a)), "the copy has code somewhere");
+    with_api.apis_mut().push(mr_testing::unopenable(&lib));
+    assert!(with_api.apis().iter().all(|(a, _)| !with_api.has_code(&codeless, a)), "the copy has code somewhere");
     let plant = |mut l: Library, unreachable: bool, only: bool| {
-        l.apis.push(mr_testing::unopenable(&lib));
+        l.apis_mut().push(mr_testing::unopenable(&lib));
         if only {
-            l.components.retain(|(_, m)| !gives(&m()));
+            l.components_mut().retain(|(_, m)| !gives(&m()));
         }
         let planted = [("planted_codeless", codeless.clone())].into_iter().chain(unreachable.then(|| ("planted_unreachable", unopened.clone())));
         for (n, c) in planted {
-            l.components.insert(0, (n, mr_core::component_maker(move || c.clone())));
+            l.components_mut().insert(0, (n, mr_core::component_maker(move || c.clone())));
         }
         l
     };
@@ -2278,7 +2282,7 @@ fn values_made_for_a_case_meet_it() {
     let checked = mr_core::check::each_at_once(&jobs, |&(name, set_as)| match set_as {
         Some((knob, mode, said)) => {
             let mut with = lib.clone();
-            with.components.push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
+            with.components_mut().push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
             check(&with, "set", &sampling)
         }
         None => check(&lib, name, &sampling),

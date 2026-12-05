@@ -187,7 +187,7 @@ mod tests {
 
     fn library() -> Library {
         let mut lib = crate::library();
-        lib.components.extend([("planted_plane", mr_core::component_maker(plane)), ("planted_marks", mr_core::component_maker(reader))]);
+        lib.components_mut().extend([("planted_plane", mr_core::component_maker(plane)), ("planted_marks", mr_core::component_maker(reader))]);
         lib
     }
 

@@ -215,7 +215,7 @@ fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Wal
     let query = spine.ty(&lib, &spine.walk, false);
     let mut stores = vec![];
     let mut walks = vec![];
-    for (name, _) in &lib.components {
+    for (name, _) in lib.components() {
         let c = lib.component(name).unwrap();
         let input = |ty| c.inputs.iter().find(|p| p.ty == ty);
         let output = |ty| c.outputs.iter().find(|p| p.ty == ty);
@@ -230,7 +230,7 @@ fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Wal
         let (o, counts) = (o.clone(), counts.clone());
         let name: &'static str = Box::leak(format!("counted_{k}").into_boxed_str());
         let make = mr_core::component_maker(move || pass(o.clone(), counts.clone()));
-        lib.components.push((name, make));
+        lib.components_mut().push((name, make));
     }
     (lib, stores, walks)
 }

@@ -68,7 +68,7 @@ fn storage(lib: &Library) -> &'static str {
         let scalar = c.functions.iter().all(|f| f.apis.contains(&"scalar"));
         c.outputs.len() == 1 && c.outputs[0].ty == volume && scalar && has_reference(lib, c)
     };
-    let found = lib.components.iter().find(|(_, make)| {
+    let found = lib.components().iter().find(|(_, make)| {
         let c = make();
         meaning(lib, &c) == Some(Meaning::Compared) && fits(&c)
     });
@@ -95,7 +95,7 @@ fn scores(empty: bool, cursor: bool) -> Vec<(String, usize, usize)> {
     let name = storage(&lib);
     println!("planted in {name}");
     let make = mr_core::component_maker(move || planted(name, empty, cursor));
-    lib.components.push(("planted_volume", make));
+    lib.components_mut().push(("planted_volume", make));
     let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
     let scores = check(&lib, "planted_volume", &sampling).into_iter();
     let scores: Vec<_> = scores.filter(|s| s.placement.starts_with("scalar")).collect();

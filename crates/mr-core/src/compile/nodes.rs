@@ -60,7 +60,7 @@ impl Making<'_> {
 
     /// The engine of API `api` on device `device` (indices), opened if it is not yet.
     fn engine(&mut self, devices: &Devices, device: usize, api: usize) -> Result<usize, Invalid> {
-        let (device, (name, api)) = (devices.slots[device].name, &self.lib.apis[api]);
+        let (device, (name, api)) = (devices.slots[device].name, &self.lib.apis()[api]);
         if let Some(e) = self.engines.iter().position(|e| e.device == device && e.api == *name) {
             return Ok(e);
         }
@@ -293,7 +293,7 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
         // A scatter of a combine its API runs the function several times per call for: the
         // function writes nothing but scatters.
         for api in &f.apis {
-            let Some((_, decl)) = lib.apis.iter().find(|(n, _)| n == api) else { continue };
+            let Some((_, decl)) = lib.apis().iter().find(|(n, _)| n == api) else { continue };
             let repeated = f.writes.iter().find_map(|w| match *w {
                 Write::Output { port, how: Out::Scatter(k, _) } if decl.facts.repeats.contains(&k) => Some((port, k)),
                 _ => None,

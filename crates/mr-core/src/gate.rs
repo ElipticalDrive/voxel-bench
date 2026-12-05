@@ -236,7 +236,7 @@ impl Gate {
             asynchronous: true,
             ..self.port.clone()
         };
-        let apis: Vec<&'static str> = lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        let apis: Vec<&'static str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         if self.open {
             // Open functions: `cross` carries the words of the nodes they are made over (the
             // program gives and takes them, see `Program::cross_closure`) and holds what

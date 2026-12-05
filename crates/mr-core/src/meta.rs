@@ -21,16 +21,14 @@ fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
 
 /// The library's declarations, each made once ([`Library::made`]).
 pub struct Made {
-    /// What they were made from: each component's and node type's name and function (the
-    /// functions held, so no other can come to share an address).
-    key: Key,
+    /// The identity of the library they were made from ([`Library::identity`]).
+    identity: u64,
     /// The node types by name.
     pub types: Vec<(&'static str, NodeType)>,
     /// The components in the library's order.
     pub parts: Vec<Part>,
 }
 
-type Key = (Vec<(&'static str, crate::MakeComponent)>, Vec<(&'static str, usize)>);
 
 /// A component of the library: its name, declaration, node type (an index into
 /// [`Made::types`]) and meaning ([`meaning`]).
@@ -67,37 +65,27 @@ impl Made {
     }
 }
 
-fn key(lib: &Library) -> Key {
-    (lib.components.clone(), lib.types.iter().map(|(n, f)| (*n, *f as usize)).collect())
-}
-
-/// Whether `lib` lists what `key` was made from.
-fn lists(lib: &Library, key: &Key) -> bool {
-    let same = |(n, f): &(&str, crate::MakeComponent), (m, g): &(&str, crate::MakeComponent)| n == m && Arc::ptr_eq(f, g);
-    lib.components.len() == key.0.len()
-        && lib.components.iter().zip(&key.0).all(|(a, b)| same(a, b))
-        && lib.types.iter().map(|(n, f)| (*n, *f as usize)).eq(key.1.iter().copied())
-}
-
 impl Library {
     /// The library's entry of component `name`: the name as listed and the function making it.
     pub fn listed(&self, name: &str) -> Option<&(&'static str, crate::MakeComponent)> {
-        self.components.iter().find(|(n, _)| *n == name)
+        self.components().iter().find(|(n, _)| *n == name)
     }
 
     /// Every component and node type of the library made once, with each component's type and
-    /// meaning: kept while the library lists the same names and functions, made anew when they
-    /// change. A component's function gives the same declaration each time while it is listed
-    /// under the same name.
+    /// meaning: kept while the library keeps its identity, made anew when it changes. A
+    /// component's function gives the same declaration each time while it is listed under the
+    /// same name.
     pub fn made(&self) -> Arc<Made> {
-        if let Some(m) = self.made.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|m| lists(self, &m.key)) {
+        let identity = self.identity();
+        let lock = || self.made.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = lock().as_ref().filter(|m| m.identity == identity) {
             return m.clone();
         }
-        let key = key(self);
-        let types: Vec<(&'static str, NodeType)> = self.types.iter().map(|(n, f)| (*n, f())).collect();
-        let mut made = Made { key, types, parts: vec![] };
+        let types: Vec<(&'static str, NodeType)> =
+            self.types().iter().map(|(n, f)| (*n, f())).collect();
+        let mut made = Made { identity, types, parts: vec![] };
         made.parts = self
-            .components
+            .components()
             .iter()
             .map(|(name, f)| {
                 let component = self.declaration(name, f);
@@ -107,7 +95,7 @@ impl Library {
             })
             .collect();
         let made = Arc::new(made);
-        *self.made.lock().unwrap_or_else(|e| e.into_inner()) = Some(made.clone());
+        *lock() = Some(made.clone());
         made
     }
 }
@@ -249,7 +237,7 @@ pub fn refused(lib: &Library) -> Vec<String> {
         }
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
-    out.extend(made.parts.iter().filter_map(|p| misfit(&made, &lib.apis, p.name, &p.component)));
+    out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib.apis(), p.name, &p.component)));
     out
 }
 
@@ -260,7 +248,7 @@ pub fn refused(lib: &Library) -> Vec<String> {
 /// names an API wrongly ([`api_misfit`]), or its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
-    misfit(&made, &lib.apis, name, c).or_else(|| {
+    misfit(&made, lib.apis(), name, c).or_else(|| {
         let (t, ty) = &made.types[made.type_at(c)?];
         let why = checks(&made, t, ty).1.into_iter().next()?;
         Some(format!("component `{name}`: {why}"))

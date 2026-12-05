@@ -69,7 +69,7 @@ impl Backend for Recording {
 /// The library, every API's back end recording the sources it builds into `sources`.
 fn library(sources: &Sources) -> Library {
     let mut lib = mr_parts::library();
-    for (_, api) in lib.apis.iter_mut() {
+    for (_, api) in lib.apis_mut().iter_mut() {
         let (inner, sources) = (api.open.clone(), sources.clone());
         api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, sources.clone()))));
     }

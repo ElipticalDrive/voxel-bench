@@ -199,7 +199,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let lib = mr_parts::library();
     let made = lib.listed(component).unwrap().1();
     for &api in &made.functions[0].apis {
-        let native = lib.apis.iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
+        let native = lib.apis().iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
         for n in g.nodes.iter_mut().filter(|n| [post_id.as_str(), "again"].contains(&n.id.as_str())) {
             n.api = Some(api.into());
             n.kernel = (!native).then(|| "gpu".into());
@@ -278,7 +278,7 @@ impl mr_core::DynNode for Ask {
 fn linked() -> mr_core::Library {
     use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Write, Out};
     fn part(inputs: Vec<Port>, outputs: Vec<Port>, domain: Domain, out: Out, calls: bool, new: fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode>) -> Component {
-        let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        let native = mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         Component {
             inputs,
             outputs,
@@ -295,7 +295,7 @@ fn linked() -> mr_core::Library {
         Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[], offers: &[] })
     }
     let mut lib = mr_parts::library();
-    lib.components.extend([
+    lib.components_mut().extend([
         ("link", mr_core::component_maker(|| part(vec![open("b")], vec![open("f")], Domain::Open, Out::Callable, true, |_| Box::new(Link(true))))),
         ("base", mr_core::component_maker(|| part(vec![], vec![open("f")], Domain::Open, Out::Callable, false, |_| Box::new(Link(false))))),
         ("take", mr_core::component_maker(|| part(vec![open("f")], vec![numbers("out")], Domain::Once, Out::One, true, |_| Box::new(Ask)))),
@@ -372,7 +372,7 @@ impl mr_core::DynNode for Words {
 fn counted(ty: &str) -> mr_core::Library {
     use mr_core::{Access, Component, Domain, FnDecl, Port, Read, Write, Out};
     fn part(inputs: Vec<Port>, output: Port, domain: Domain, how: Access, writes: Vec<Write>, new: impl Fn(&mr_core::Knobs) -> Box<dyn mr_core::DynNode> + Send + Sync + 'static) -> Component {
-        let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        let native = mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         let reads = if inputs.is_empty() { vec![Read::State] } else { vec![Read::Input { input: 0, how }] };
         Component {
             inputs,
@@ -392,7 +392,7 @@ fn counted(ty: &str) -> mr_core::Library {
     }
     let ty = ty.to_string();
     let mut lib = linked();
-    lib.components.extend([
+    lib.components_mut().extend([
         ("count", mr_core::component_maker(|| part(vec![], numbers("out"), Domain::Once, Access::AtAny, vec![Write::State, Write::Output { port: 0, how: Out::Emit }], |_| Box::new(Count(0))))),
         ("answer", mr_core::component_maker(|| part(vec![numbers("in")], open(), Domain::Open, Access::AtAny, vec![Write::Output { port: 0, how: Out::Callable }], |_| Box::new(Answer)))),
         ("item_words", mr_core::component_maker(|| part(vec![numbers("in")], numbers("out"), Domain::Once, Access::AtAny, one(), |_| Box::new(Words(|v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone()))))),

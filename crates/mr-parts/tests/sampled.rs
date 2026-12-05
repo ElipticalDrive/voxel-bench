@@ -443,7 +443,7 @@ fn hands(inputs: Vec<Port>, output: Port, new: fn(&mr_core::Knobs) -> Box<dyn Dy
             reads,
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
-            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("hand", Domain::Once)
         }],
         ..Component::new("Hands on a value.", mr_core::node_maker(new))
@@ -490,8 +490,8 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
     let all = (1 << parts.parts.len()) - 1;
     for held in [0, all] {
         let mut lib = mr_parts::library();
-        lib.components.extend([("gives", mr_core::component_maker(generator)), ("none", mr_core::component_maker(reader::<0>)), ("every", mr_core::component_maker(reader::<ALL>))]);
-        lib.types.push(("planted_source", source));
+        lib.components_mut().extend([("gives", mr_core::component_maker(generator)), ("none", mr_core::component_maker(reader::<0>)), ("every", mr_core::component_maker(reader::<ALL>))]);
+        lib.types_mut().push(("planted_source", source));
         let node = if held == 0 { "none" } else { "every" };
         let g = Graph::parse(&format!("input i : {name}\nnode r = {node}\nedge i -> r.in\noutput o = r.out\n")).unwrap();
         let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{node}: {e:?}"));
@@ -514,7 +514,8 @@ fn stored_types_are_the_same_whichever_component_carries_one_first() {
     const ALL: u32 = u32::MAX;
     let before = input::stored_types(&mr_parts::library());
     let mut lib = mr_parts::library();
-    lib.components.insert(0, ("planted_reads_every_part", mr_core::component_maker(reader::<ALL>)));
+    let reads = mr_core::component_maker(reader::<ALL>);
+    lib.components_mut().insert(0, ("planted_reads_every_part", reads));
     let after = input::stored_types(&lib);
     let facts = |t: &[(String, Port)]| -> Vec<String> {
         let known = t.iter().filter(|(_, p)| before.iter().any(|(_, b)| b.ty == p.ty));

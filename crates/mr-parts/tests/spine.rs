@@ -316,8 +316,8 @@ fn alternatives_are_of_the_slot_s_subtype() {
         let base = mr_parts::library().component(c).expect("the camera");
         mr_core::component_maker(move || mr_core::Component { meta, ..base.clone() })
     };
-    lib.components.push(("planted_other", of(&[("is", "technique"), ("projection", "panoramic")], &cam)));
-    lib.components.push(("planted_same", of(&[("is", "technique"), ("projection", "pinhole")], &cam)));
+    lib.components_mut().push(("planted_other", of(&[("is", "technique"), ("projection", "panoramic")], &cam)));
+    lib.components_mut().push(("planted_same", of(&[("is", "technique"), ("projection", "pinhole")], &cam)));
     let made = lib.made();
     let ty = made.type_name(made.part(&cam).expect("listed")).expect("typed");
     assert!(made.of_type(ty).any(|p| p.name == "planted_other"), "the planted component is of the camera's type");
@@ -333,7 +333,7 @@ fn alternatives_are_of_the_slot_s_subtype() {
 fn placements_are_found_once_from_components_of_the_slots_type() {
     let _keep = mr_core::Keep::new();
     let Some(p) = PLACEMENTS.get_or_init(find_placements) else { return };
-    let n = mr_parts::library().components.len();
+    let n = mr_parts::library().components().len();
     println!(
         "{} placements from {} candidates ({n} components, 2 graph files): {} compiles, {} components made",
         p.all.len(),
@@ -519,16 +519,16 @@ fn alias_port(p: &mut Port, from: &'static str, to: &'static str) {
 fn twice() -> (Library, &'static str, &'static str) {
     let mut lib = mr_parts::library();
     let (from, decl) = lib
-        .apis
+        .apis()
         .iter()
         .find(|(_, d)| !d.facts.native)
         .map(|(n, d)| (*n, d.clone()))
         .expect("an API holding words");
     let to: &'static str = Box::leak(format!("{from}-again").into_boxed_str());
-    for c in lib.components.iter_mut() {
+    for c in lib.components_mut().iter_mut() {
         c.1 = alias(c.1.clone(), from, to);
     }
-    lib.apis.push((to, decl));
+    lib.apis_mut().push((to, decl));
     (lib, from, to)
 }
 
@@ -592,7 +592,7 @@ fn find_two_engines() -> Option<Vec<Graph>> {
     spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
     let mut all = vec![];
     let store = most_varied(&lib.made(), &spine);
-    for (c, _) in &lib.components {
+    for (c, _) in lib.components() {
         let mut base = spine.clone();
         base.nodes[store].component = c.to_string();
         if Program::compile(&base, &lib).map(mr_testing::fed).is_err() {
@@ -711,7 +711,7 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
     let lib = mr_parts::library();
     let spine = graph("spine.graph");
     let walk = Spine::of(&spine).walk;
-    for (api, _) in &lib.apis {
+    for (api, _) in lib.apis() {
         let mut g = spine.clone();
         g.nodes.iter_mut().find(|n| n.id == walk).unwrap().api = Some(api.to_string());
         match Program::compile(&g, &lib).map(mr_testing::fed) {
@@ -755,7 +755,7 @@ fn a_kernel_on_one_device_drives_itself() {
         .for_each(|n| n.kernel = Some("gpu".into()));
     let mut tried = 0;
     let store = most_varied(&lib.made(), &spine);
-    for (c, _) in &lib.components {
+    for (c, _) in lib.components() {
         let mut g = spine.clone();
         g.nodes[store].component = c.to_string();
         // The fused form from the first frame: no frames of the dynamic form or checks.

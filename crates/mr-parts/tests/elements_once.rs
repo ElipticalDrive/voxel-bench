@@ -141,10 +141,10 @@ fn hoister() -> Component {
 
 fn library() -> Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.components.extend([("table", mr_core::component_maker(table)), ("asker", mr_core::component_maker(asker))]);
-    lib.components.extend([("count", mr_core::component_maker(count)), ("hoister", mr_core::component_maker(hoister))]);
+    lib.components_mut().extend([("table", mr_core::component_maker(table)), ("asker", mr_core::component_maker(asker))]);
+    lib.components_mut().extend([("count", mr_core::component_maker(count)), ("hoister", mr_core::component_maker(hoister))]);
     lib
 }
 

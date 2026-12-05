@@ -100,13 +100,13 @@ fn planted() -> (&'static str, Planting) {
         .find_map(|n| {
             let (name, make) = lib.listed(&n.component)?;
             let c = make();
-            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native));
+            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared) && c.functions.iter().all(native)).then_some(*name)
         })
         .expect("a technique in the graph");
     let ticks = Arc::new(Ticks::default());
     let mut lib = mr_parts::library();
-    for (n, make) in lib.components.iter_mut() {
+    for (n, make) in lib.components_mut().iter_mut() {
         if *n == name {
             let (original, ticks) = (make.clone(), ticks.clone());
             *make = mr_core::component_maker(move || {

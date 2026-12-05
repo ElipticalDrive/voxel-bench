@@ -147,8 +147,8 @@ fn a_crash_in_any_node_leaves_the_program_running() {
         let mut crashed = 0;
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            let make = &lib.listed(&node.component).unwrap().1;
-            lib.components.push(("crashing", crashing(make, &inj)));
+            let make = &lib.listed(&node.component).unwrap().1.clone();
+            lib.components_mut().push(("crashing", crashing(make, &inj)));
             let mut with = g.clone();
             with.nodes[i].component = "crashing".into();
             // A crash, then the same node refusing natively.
@@ -250,8 +250,8 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
             let make = lib.listed(&node.component).unwrap().1.clone();
             for i in 0..make().code.len() {
                 let text: &'static str = break_code(make().code[i].1).leak();
-                lib.components.retain(|(c, _)| *c != "broken");
-                lib.components.push(("broken", broken(&make, i, text)));
+                lib.components_mut().retain(|(c, _)| *c != "broken");
+                lib.components_mut().push(("broken", broken(&make, i, text)));
                 let mut with = g.clone();
                 with.nodes[n].component = "broken".into();
                 let api = make().code[i].0;
@@ -422,9 +422,9 @@ impl Backend for Injecting {
 /// The library with API `a` wrapped.
 fn with_api_wrapped(a: usize, inject: &Arc<Inject>) -> mr_core::Library {
     let mut lib = mr_parts::library();
-    let d = &lib.apis[a].1;
+    let d = &lib.apis()[a].1;
     let (inner, inject) = (d.open.clone(), inject.clone());
-    lib.apis[a].1 = ApiDecl {
+    lib.apis_mut()[a].1 = ApiDecl {
         open: mr_core::opener(move |device| Ok(Box::new(Injecting(inner(device)?, inject.clone())))),
         ..d.clone()
     };
@@ -439,9 +439,9 @@ fn injected_failures_leave_the_program_running() {
     let mut caught: Vec<Mode> = vec![];
     for name in GRAPH_NAMES {
         let g = graph(name);
-        for a in 0..mr_parts::library().apis.len() {
+        for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
-            let api = lib.apis[a].0;
+            let api = lib.apis()[a].0;
             inj.set_mode(Mode::Nothing);
             let Some(mut clean) = compile(&g, &lib) else { continue };
             let expected: Vec<_> = (0..2).map(|_| frame(&mut clean, SCREEN).unwrap()).collect();
@@ -593,8 +593,8 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
         let g = graph(name);
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
-            let make = &lib.listed(&node.component).unwrap().1;
-            lib.components.push(("misputting", misputting(make, &inj)));
+            let make = &lib.listed(&node.component).unwrap().1.clone();
+            lib.components_mut().push(("misputting", misputting(make, &inj)));
             let mut with = g.clone();
             with.nodes[i].component = "misputting".into();
             for how in [1, 2] {
@@ -609,7 +609,7 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
                 }
             }
         }
-        for a in 0..mr_parts::library().apis.len() {
+        for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
             inj.set_mode(Mode::BuiltPutsAnother);
             inj.misput.store(0, Ordering::SeqCst);
@@ -627,7 +627,7 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
     assert!(put > 0 && built > 0, "{put} values put by nodes' own code, {built} by built code");
     // Called alone, outside any program.
     let lib = mr_parts::library();
-    let (name, make) = lib.components.iter().find(|(_, make)| make().inputs.is_empty() && make().outputs.len() == 1).expect("a component of no inputs");
+    let (name, make) = lib.components().iter().find(|(_, make)| make().inputs.is_empty() && make().outputs.len() == 1).expect("a component of no inputs");
     inj.misputting.store(1, Ordering::SeqCst);
     let alone = mr_core::known::call(&misputting(make, &inj)(), &[]);
     inj.misputting.store(0, Ordering::SeqCst);
@@ -649,9 +649,9 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
     let mut shown = 0;
     for name in GRAPH_NAMES {
         let g = graph(name);
-        for a in 0..mr_parts::library().apis.len() {
+        for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
-            let api = lib.apis[a].0;
+            let api = lib.apis()[a].0;
             let knob = g.nodes.iter().find_map(|n| {
                 let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
                 decls.first().map(|d| (n.id.clone(), d.name, d.default + 1.0))
@@ -729,7 +729,7 @@ impl<const BESIDE: bool> DynNode for Marks<BESIDE> {
 
 fn marks<const BESIDE: bool>() -> Component {
     use mr_core::{Domain, FnDecl, Out, Port, Read, Stored, Write};
-    let api = mr_parts::library().apis.iter().find(|(_, a)| !a.facts.native).expect("an API holding words").0;
+    let api = mr_parts::library().apis().iter().find(|(_, a)| !a.facts.native).expect("an API holding words").0;
     static TYPES: std::sync::OnceLock<[mr_core::ApiType; 1]> = std::sync::OnceLock::new();
     let numbers = Port::of::<Vec<u32>>("out").stored(Stored {
         types: TYPES.get_or_init(|| [mr_core::ApiType { api, name: "u32", decls: "" }]),
@@ -824,7 +824,7 @@ fn a_value_the_reference_refuses_ends_the_check_saying_why() {
 #[test]
 fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
     let mut lib = mr_parts::library();
-    lib.components.extend([("named", mr_core::component_maker(marks::<false>)), ("beside", mr_core::component_maker(marks::<true>))]);
+    lib.components_mut().extend([("named", mr_core::component_maker(marks::<false>)), ("beside", mr_core::component_maker(marks::<true>))]);
     let mut waits = vec![];
     for node in ["named", "beside"] {
         let g = Graph::parse(&format!("kernel gpu = gpu\nnode m = {node} in gpu\noutput out = m.out\n")).unwrap();

@@ -210,7 +210,7 @@ impl Program {
             empty,
             inline: HashSet::new(),
             for_machine: options.for_machine,
-            caches: lib.apis.iter().map(|(_, api)| api.cache).collect(),
+            caches: lib.apis().iter().map(|(_, api)| api.cache).collect(),
         };
         let states: Vec<NodeState> = plan
             .nodes

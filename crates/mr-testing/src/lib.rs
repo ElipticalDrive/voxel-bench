@@ -226,7 +226,7 @@ pub fn unbuildable(lib: &Library) -> (&'static str, &'static str, Library, Libra
 /// [`unbuildable`] of the first such technique `fits` takes.
 pub fn unbuildable_where(lib: &Library, fits: impl Fn(&mr_core::Component) -> bool) -> (&'static str, &'static str, Library, Library) {
     let made = lib.made();
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let (name, c, api) = made
         .parts
         .iter()
@@ -243,7 +243,7 @@ pub fn unbuildable_where(lib: &Library, fits: impl Fn(&mr_core::Component) -> bo
     }
     let with = |c: mr_core::Component| {
         let mut l = lib.clone();
-        l.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+        l.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
         l
     };
     (name, api, with(broken), with(c))
@@ -255,7 +255,7 @@ pub fn unbuildable_where(lib: &Library, fits: impl Fn(&mr_core::Component) -> bo
 /// the line after it made not to build ([`Branch`]).
 pub fn unbuildable_branch(lib: &Library) -> Branch {
     let made = lib.made();
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     // The `$if` lines of `code` outside any other choice: (line, input, name).
     let choices = |code: &'static str| {
         let mut depth = 0usize;
@@ -331,10 +331,10 @@ impl Branch {
     pub fn library(&self, lib: &Library, broken: bool, offering_first: bool) -> Library {
         let mut l = lib.clone();
         let c = if broken { self.broken.clone() } else { self.mended.clone() };
-        l.components.iter_mut().find(|(n, _)| *n == self.name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+        l.components_mut().iter_mut().find(|(n, _)| *n == self.name).expect("listed").1 = mr_core::component_maker(move || c.clone());
         let ty = self.ty;
         let mut kept = vec![];
-        l.components.retain(|(n, m)| {
+        l.components_mut().retain(|(n, m)| {
             let keep = *n == self.offering || *n == self.plain;
             if keep {
                 kept.push((*n, m.clone()));
@@ -343,7 +343,7 @@ impl Branch {
         });
         kept.sort_by_key(|(n, _)| (*n == self.offering) != offering_first);
         for (k, part) in kept.into_iter().enumerate() {
-            l.components.insert(k, part);
+            l.components_mut().insert(k, part);
         }
         l
     }
@@ -413,7 +413,7 @@ fn stale_where(c: &mr_core::Component, stale: impl Fn(&mr_core::Knobs) -> bool +
 
 /// The APIs `c` is placed in that are native.
 fn native_places(lib: &Library, c: &mr_core::Component) -> Vec<&'static str> {
-    let native = |a: &str| lib.apis.iter().any(|(n, d)| *n == a && d.facts.native);
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     mr_core::check::placements(lib, c).into_iter().map(|q| q.api).filter(|a| native(a)).collect()
 }
 
@@ -482,7 +482,7 @@ impl Unheld {
     pub fn library(&self, lib: &Library, broken: bool) -> Library {
         let mut l = lib.clone();
         let c = if broken { self.broken.clone() } else { self.mended.clone() };
-        l.components.iter_mut().find(|(n, _)| *n == self.name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+        l.components_mut().iter_mut().find(|(n, _)| *n == self.name).expect("listed").1 = mr_core::component_maker(move || c.clone());
         l
     }
 }
@@ -496,7 +496,7 @@ pub fn unplaceable(lib: &Library) -> (&'static str, Library) {
     let (name, mut c) = (p.name, p.component.clone());
     c.functions.push(mr_core::FnDecl::new("planted_nowhere", mr_core::Domain::Open));
     let mut l = lib.clone();
-    l.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+    l.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
     (name, l)
 }
 
@@ -504,7 +504,7 @@ pub fn unplaceable(lib: &Library) -> (&'static str, Library) {
 /// API, whose device cannot be opened (`planted: no such device`): a node running in it alone,
 /// left to the compiler, is refused for what cannot be reached here.
 pub fn unopenable(lib: &Library) -> (&'static str, mr_core::ApiDecl) {
-    let native = &lib.apis.iter().find(|(_, d)| d.facts.native).expect("a native API").1;
+    let native = &lib.apis().iter().find(|(_, d)| d.facts.native).expect("a native API").1;
     let decl = mr_core::ApiDecl {
         facts: mr_core::ApiFacts { fuses: false, ..native.facts },
         reaches: native.reaches,
@@ -541,8 +541,8 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
     };
     let with = |t: mr_core::MakeNodeType, c: mr_core::MakeComponent| {
         let mut l = lib.clone();
-        l.types.push(("planted_formless", t));
-        l.components.push(("planted_unformed", c));
+        l.types_mut().push(("planted_formless", t));
+        l.components_mut().push(("planted_unformed", c));
         l
     };
     ("planted_formless", "planted_unformed", with(ty, component(&[])), with(stated, component(&[("is", "unchecked")])))

@@ -1639,8 +1639,8 @@ fn a_component_the_library_refuses_says_why_in_the_chooser_and_on_its_box() {
     let g = graph("spine.graph");
     let walk = mr_testing::walk(&g).clone();
     let mut lib = mr_parts::library();
-    let make = lib.components.iter().find(|c| c.0 == walk.component).unwrap().1.clone();
-    lib.components.push(("misfit", mr_core::component_maker(move || mr_core::Component { meta: &[("no_such_field", "x")], ..make() })));
+    let make = lib.components().iter().find(|c| c.0 == walk.component).unwrap().1.clone();
+    lib.components_mut().push(("misfit", mr_core::component_maker(move || mr_core::Component { meta: &[("no_such_field", "x")], ..make() })));
     let why = mr_core::meta::refusal(&lib, "misfit", &lib.component("misfit").unwrap()).unwrap();
     let described = Described::new(&lib);
     assert_eq!(described.component("misfit").unwrap().refused.as_ref(), Some(&why));

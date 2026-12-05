@@ -70,11 +70,11 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
     // The native APIs that build code together, each component's code for them naming its
     // element functions (`MODULE::{a, b}`).
     let builds = |a: &&(&str, mr_core::ApiDecl)| a.1.facts.native && a.1.facts.fuses;
-    let native: Vec<&str> = lib.apis.iter().filter(builds).map(|(n, _)| *n).collect();
+    let native: Vec<&str> = lib.apis().iter().filter(builds).map(|(n, _)| *n).collect();
     assert!(!native.is_empty(), "a native API builds code together");
     let mut lacking = vec![];
     let mut checked = 0;
-    for (name, make) in &lib.components {
+    for (name, make) in lib.components() {
         let c = make();
         for f in &c.functions {
             let calls = f.reads.iter().any(|r| matches!(r, Read::Input { how: Access::Calls, .. }));

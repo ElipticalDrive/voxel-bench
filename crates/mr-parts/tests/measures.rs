@@ -12,7 +12,7 @@ use mr_core::{Stored, Value};
 fn measured() -> Vec<(&'static str, Stored)> {
     let mut seen: Vec<TypeId> = vec![];
     let mut out = vec![];
-    for (_, make) in &mr_parts::library().components {
+    for (_, make) in mr_parts::library().components() {
         let c = make();
         for p in c.inputs.iter().chain(&c.outputs) {
             if let Some(s) = p.stored.filter(|s| s.measure.is_some())
@@ -129,7 +129,7 @@ fn unmeasured_is_equality_only_and_missing_is_counted() {
 fn stored_types() -> Vec<(String, Stored)> {
     let mut seen: Vec<TypeId> = vec![];
     let mut out = vec![];
-    for (_, make) in &mr_parts::library().components {
+    for (_, make) in mr_parts::library().components() {
         let c = make();
         for p in c.inputs.iter().chain(&c.outputs) {
             let mut ports = vec![p.clone()];

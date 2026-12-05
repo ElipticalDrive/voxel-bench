@@ -124,7 +124,7 @@ fn stream(ty: String, port: Port) -> Component {
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             pure: true,
-            apis: mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("changes", Domain::Once)
         }],
         ..Component::new(
@@ -145,7 +145,7 @@ fn library() -> Library {
     let ty = g.inputs.iter().find(|i| i.name == name).unwrap().ty.clone();
     let port = mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap();
     let mut lib = mr_parts::library();
-    lib.components.push(("stream", mr_core::component_maker(move || stream(ty.clone(), port.clone()))));
+    lib.components_mut().push(("stream", mr_core::component_maker(move || stream(ty.clone(), port.clone()))));
     lib
 }
 
@@ -389,13 +389,13 @@ fn wrapped_spine(slow: &Arc<Slow>) -> (Graph, Library) {
     let mut lib = library();
     let w = g.nodes.iter().position(|n| n.id == "world").unwrap();
     let make = lib
-        .components
+        .components()
         .iter()
         .find(|(n, _)| *n == g.nodes[w].component)
         .unwrap()
         .1
         .clone();
-    lib.components.push(("slowed", slowed(make, slow)));
+    lib.components_mut().push(("slowed", slowed(make, slow)));
     g.nodes[w].component = "slowed".into();
     for e in &mut g.edges {
         e.asynchronous = e.from.node == "world";
@@ -492,7 +492,7 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
         )
     };
     let mut lib = library();
-    lib.components.extend([("number", maker(&slow, number)), ("note", maker(&slow, note))]);
+    lib.components_mut().extend([("number", maker(&slow, number)), ("note", maker(&slow, note))]);
     let other = [40, 30];
     let sizes = [SCREEN, SCREEN, SCREEN, other, other, SCREEN];
     let mut logs = vec![];
@@ -574,14 +574,14 @@ fn relayed(g: &Graph, lib: &mut Library, slow: &Arc<Slow>) -> (Graph, usize, [us
     let input = reader.inputs.iter().find(|p| p.name == e.to.port).unwrap().clone();
     let (taken, given) = (input.name, source.outputs[out].name);
     let native = lib
-        .apis
+        .apis()
         .iter()
         .filter(|(_, a)| a.facts.native)
         .map(|(n, _)| *n)
         .collect();
     let ports: RelayPorts = (input, source.outputs[out].clone(), how, native);
-    lib.components.retain(|(n, _)| *n != "relay");
-    lib.components.push(("relay", { let slow = slow.clone(); mr_core::component_maker(move || relay(ports.clone(), slow.clone())) }));
+    lib.components_mut().retain(|(n, _)| *n != "relay");
+    lib.components_mut().push(("relay", { let slow = slow.clone(); mr_core::component_maker(move || relay(ports.clone(), slow.clone())) }));
     let mut r = g.clone();
     r.nodes.push(NodeSpec {
         id: "relay".into(),
@@ -947,7 +947,7 @@ fn once(
     let reads = (0..inputs.len())
         .map(|input| Read::Input { input, how: Access::AtAny })
         .collect();
-    let native = library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    let native = library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
     Component {
         inputs,
         outputs: vec![output],
@@ -992,7 +992,7 @@ fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
         text += &format!("edge {e} async{w}\n");
     }
     let mut lib = library();
-    lib.components.extend([("number", maker(slow, number)), ("note", maker(slow, note))]);
+    lib.components_mut().extend([("number", maker(slow, number)), ("note", maker(slow, note))]);
     *slow.logs.lock().unwrap() = vec![vec![]; 4];
     slow.source_runs.store(0, Ordering::SeqCst);
     compile(&Graph::parse(&text).unwrap(), &lib).unwrap().unwrap()
@@ -1241,7 +1241,7 @@ fn tick(slow: Arc<Slow>) -> Component {
 /// `text` compiled with the planted nodes, `logs` logs made.
 fn planted(slow: &Arc<Slow>, text: &str, logs: usize) -> Program {
     let mut lib = library();
-    lib.components.extend([("number", maker(slow, number)), ("note", maker(slow, note)), ("tick", maker(slow, tick))]);
+    lib.components_mut().extend([("number", maker(slow, number)), ("note", maker(slow, note)), ("tick", maker(slow, tick))]);
     *slow.logs.lock().unwrap() = vec![vec![]; logs];
     compile(&Graph::parse(text).unwrap(), &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"))
 }
@@ -1531,7 +1531,7 @@ impl DynNode for Asks {
 
 /// The first API of the library holding words.
 fn words_api() -> &'static str {
-    mr_parts::library().apis.iter().find(|(_, a)| !a.facts.native).map(|(n, _)| *n).expect("an API holding words")
+    mr_parts::library().apis().iter().find(|(_, a)| !a.facts.native).map(|(n, _)| *n).expect("an API holding words")
 }
 
 /// Numbers with a stored form in the API holding words too (one `u32` each).
@@ -1560,7 +1560,7 @@ fn opened_parts(empty: bool) -> [Component; 3] {
         let code = EMPTY.get_or_init(|| [(words_api(), "fn $self.value.f(x: u32) -> u32 { return 0u; }\n")]);
         port = port.empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code, offers: &[] });
     }
-    let native: Vec<&'static str> = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    let native: Vec<&'static str> = mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
     let both: Vec<&'static str> = native.iter().copied().chain([words_api()]).collect();
     let counter = |calls: bool, new: fn(&Knobs) -> Box<dyn DynNode>| {
         let mut reads = vec![Read::State];
@@ -1600,7 +1600,7 @@ fn opened(empty: bool) -> Library {
     } else {
         [|| opened_parts(false)[0].clone(), || opened_parts(false)[1].clone(), || opened_parts(false)[2].clone()]
     };
-    lib.components.extend([("base", mr_core::component_maker(parts[0])), ("give", mr_core::component_maker(parts[1])), ("take", mr_core::component_maker(parts[2]))]);
+    lib.components_mut().extend([("base", mr_core::component_maker(parts[0])), ("give", mr_core::component_maker(parts[1])), ("take", mr_core::component_maker(parts[2]))]);
     lib
 }
 
@@ -1687,11 +1687,11 @@ const READS_CODE: &str = "fn $self.f.f(x: u32) -> u32 { return x + $any.n(0u) + 
 fn reading() -> Library {
     let mut lib = opened(true);
     let count = || once(vec![], words_numbers("out"), vec![], |_| Box::new(Count(0)));
-    lib.components.push(("count", mr_core::component_maker(count)));
+    lib.components_mut().push(("count", mr_core::component_maker(count)));
     let reads = || {
         let port = opened_parts(true)[0].outputs[0].clone();
         let both: Vec<&'static str> =
-            library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).chain([words_api()]).collect();
+            library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).chain([words_api()]).collect();
         Component {
             inputs: vec![Port { name: "b", ..port.clone() }, words_numbers("n")],
             outputs: vec![port],
@@ -1706,9 +1706,9 @@ fn reading() -> Library {
             ..Component::new("A planted node.", mr_core::node_maker(|_| Box::new(Reads)))
         }
     };
-    lib.components.push(("reads", mr_core::component_maker(reads)));
+    lib.components_mut().push(("reads", mr_core::component_maker(reads)));
     // `take`, asking for 7.
-    lib.components.push(("take7", mr_core::component_maker(|| Component {
+    lib.components_mut().push(("take7", mr_core::component_maker(|| Component {
         new: mr_core::node_maker(|_| Box::new(Asks(7))),
         code: vec![(words_api(), "fn $self.run() -> u32 { return $f.f(7u); }\n")],
         ..opened_parts(true)[2].clone()
@@ -1895,22 +1895,22 @@ const TICKING_FED_CODE: &str = "@group(0) @binding($bind.0) var<storage, read_wr
 /// `ticking_fed` (so too, after what it reads) and `ticking_nw` (both the first).
 fn wordless() -> Library {
     let mut lib = opened(true);
-    lib.components.push(("base_nw", mr_core::component_maker(|| Component { new: mr_core::node_maker(|_| Box::new(NoWords(Counter { count: 0, step: 100 }))), ..opened_parts(true)[0].clone() })));
+    lib.components_mut().push(("base_nw", mr_core::component_maker(|| Component { new: mr_core::node_maker(|_| Box::new(NoWords(Counter { count: 0, step: 100 }))), ..opened_parts(true)[0].clone() })));
     fn ticking(new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
         let mut c = opened_parts(true)[0].clone();
         c.functions[0].apis = c.functions[1].apis.clone();
         c.code = vec![(words_api(), TICKING_CODE)];
         Component { new: mr_core::node_maker(new), ..c }
     }
-    lib.components.push(("ticking", mr_core::component_maker(|| ticking(|_| Box::new(Counter { count: 0, step: 100 })))));
-    lib.components.push(("ticking_fed", mr_core::component_maker(|| {
+    lib.components_mut().push(("ticking", mr_core::component_maker(|| ticking(|_| Box::new(Counter { count: 0, step: 100 })))));
+    lib.components_mut().push(("ticking_fed", mr_core::component_maker(|| {
         let mut c = ticking(|_| Box::new(Counter { count: 0, step: 100 }));
         c.inputs = vec![words_numbers("n")];
         c.functions[0].reads.push(Read::Input { input: 0, how: Access::AtAny });
         c.code = vec![(words_api(), TICKING_FED_CODE)];
         c
     })));
-    lib.components.push(("ticking_nw", mr_core::component_maker(|| ticking(|_| Box::new(NoWords(Counter { count: 0, step: 100 }))))));
+    lib.components_mut().push(("ticking_nw", mr_core::component_maker(|| ticking(|_| Box::new(NoWords(Counter { count: 0, step: 100 }))))));
     lib
 }
 
@@ -2084,7 +2084,7 @@ fn sevens() -> Library {
     }
     let mut lib = mr_parts::library();
     let parts: [fn() -> Component; 3] = [|| part(0), || part(1), || part(2)];
-    lib.components.extend([("base", mr_core::component_maker(parts[0])), ("give", mr_core::component_maker(parts[1])), ("take", mr_core::component_maker(parts[2]))]);
+    lib.components_mut().extend([("base", mr_core::component_maker(parts[0])), ("give", mr_core::component_maker(parts[1])), ("take", mr_core::component_maker(parts[2]))]);
     lib
 }
 
@@ -2240,8 +2240,8 @@ impl DynNode for Added {
 /// The planted counting parts ([`opened`], with an empty value), `note` and `added` ([`Added`]).
 fn adding(slow: &Arc<Slow>) -> Library {
     let mut lib = opened(true);
-    lib.components.push(("note", maker(slow, note)));
-    lib.components.push(("added", mr_core::component_maker(|| Component {
+    lib.components_mut().push(("note", maker(slow, note)));
+    lib.components_mut().push(("added", mr_core::component_maker(|| Component {
         knobs: vec![KnobDecl { name: "add", ..Default::default() }],
         new: mr_core::node_maker(|k| Box::new(Added { counter: Counter { count: 0, step: STEP }, add: k.get("add") as u32 })),
         code: vec![(words_api(), "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
@@ -2396,7 +2396,7 @@ fn open_functions_arrive_at_the_output_they_left() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let mut lib = opened(true);
-    lib.components.push(("two", mr_core::component_maker(two)));
+    lib.components_mut().push(("two", mr_core::component_maker(two)));
     for timing in ["async", "async gate", "async gate gate"] {
         for outputs in [&["g"][..], &["f"], &["g", "f"], &["f", "g"]] {
             for gpu in [false, true] {
@@ -2432,7 +2432,7 @@ fn open_functions_arriving_call_the_output_they_called_past_any_gates() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let mut lib = opened(true);
-    lib.components.push(("two", mr_core::component_maker(two)));
+    lib.components_mut().push(("two", mr_core::component_maker(two)));
     for gates in ["", "gate", "gate gate"] {
         for (output, want) in [("f", 1), ("g", 2)] {
             for gpu in [false, true] {

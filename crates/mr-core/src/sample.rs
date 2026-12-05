@@ -78,7 +78,7 @@ fn work(c: &Component, port: usize) -> bool {
 
 /// Whether `c` has code for an API that compiles code together.
 fn together(lib: &Library, c: &Component) -> bool {
-    lib.apis.iter().any(|(name, a)| a.facts.fuses && c.code.iter().any(|(api, _)| api == name))
+    lib.apis().iter().any(|(name, a)| a.facts.fuses && c.code.iter().any(|(api, _)| api == name))
 }
 
 /// Whether a function of `c` over a grid, with code for an API that compiles code together,

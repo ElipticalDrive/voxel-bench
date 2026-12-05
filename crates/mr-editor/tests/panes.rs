@@ -154,7 +154,7 @@ fn the_library_lists_everything_once() {
     let of = |filter: &str, section: &str| catalogue::sections(&e.library, filter).into_iter().find(|s| s.0 == section).unwrap().1;
     let mut names: Vec<String> = of("", COMPONENTS).iter().flat_map(|g| g.entries.iter().map(|e| e.key.clone())).collect();
     names.sort();
-    let mut declared: Vec<String> = lib.components.iter().map(|c| c.0.to_string()).collect();
+    let mut declared: Vec<String> = lib.components().iter().map(|c| c.0.to_string()).collect();
     declared.sort();
     assert_eq!(names, declared);
     for g in of("", COMPONENTS) {
@@ -162,9 +162,9 @@ fn the_library_lists_everything_once() {
     }
     let worlds: Vec<String> = of("", WORLDS).iter().flat_map(|g| g.entries.iter().map(|e| e.key.clone())).collect();
     assert_eq!(worlds, mr_parts::worlds().iter().map(|w| w.0.to_string()).collect::<Vec<_>>());
-    assert_eq!(e.library.api_facts.len(), lib.apis.len());
+    assert_eq!(e.library.api_facts.len(), lib.apis().len());
     // Every port's type is listed with the port.
-    for (name, make) in &lib.components {
+    for (name, make) in lib.components() {
         for p in &make().inputs {
             let port = format!("{name}.{}", p.name);
             assert_eq!(e.library.edge_types.iter().filter(|t| t.taken.contains(&port)).count(), 1, "{port}");

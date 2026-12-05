@@ -79,7 +79,7 @@ fn planted() -> (&'static str, ApiDecl) {
 fn library() -> Library {
     let mut library = mr_parts::library();
     if std::env::var_os(PLANTED).is_some() {
-        library.apis.push(planted());
+        library.apis_mut().push(planted());
     }
     library
 }
@@ -352,7 +352,7 @@ fn used(path: &Path) -> SystemTime {
 /// What each API that keeps builds says it keeps, after `clear` if given.
 fn kept(clear: bool) -> Vec<Kept> {
     mr_parts::library()
-        .apis
+        .apis()
         .iter()
         .filter_map(|(_, api)| match api.cache {
             Cache::None(_) => None,
@@ -433,7 +433,7 @@ fn the_cache_stays_under_its_limit_and_is_cleared(lib: &Path) {
 /// builds alone; an unknown key removes nothing; a build this process loaded (`lib`, by the
 /// first step) is refused.
 fn single_builds_are_listed_and_removed(lib: &Path) {
-    let apis = mr_parts::library().apis;
+    let apis = mr_parts::library().apis().to_vec();
     // Every build of every API that keeps some: the key to type, and the build.
     let listed = || -> Vec<(String, KeptBuild)> {
         apis.iter()

@@ -33,7 +33,7 @@ fn numbers() -> Port {
 
 fn counter(declares: bool, reads_it: bool) -> Component {
     let reads = if declares { vec![Read::State] } else { vec![] };
-    let native = mr_parts::library().apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    let native = mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
     let new_reading: fn(&mr_core::Knobs) -> Box<dyn DynNode> = |_| Box::new(Counter { ran: 0, reads_it: true });
     let new_setting: fn(&mr_core::Knobs) -> Box<dyn DynNode> = |_| Box::new(Counter { ran: 0, reads_it: false });
     Component {
@@ -135,7 +135,7 @@ const LEFT_OUT: &[(&str, &str)] = &[];
 #[test]
 fn every_component_of_the_library_declares_the_state_it_reads() {
     let lib = mr_parts::library();
-    assert!(lib.components.len() > 10);
+    assert!(lib.components().len() > 10);
     let all = check::undeclared_state_reads(&lib);
     for (name, r) in &all {
         println!("{name}: {r:?}");

@@ -247,8 +247,8 @@ impl Checked {
     /// Knows the components of `lib`, so a key fed by them alone can be aside, and the parts
     /// its types state, so a key of another library is told.
     pub fn knowing(mut self, lib: &crate::Library) -> Checked {
-        self.3 = lib.components.iter().map(|c| c.0.to_string()).collect();
-        for c in lib.components.iter().filter_map(|(n, _)| lib.component(n)) {
+        self.3 = lib.components().iter().map(|c| c.0.to_string()).collect();
+        for c in lib.components().iter().filter_map(|(n, _)| lib.component(n)) {
             let parts = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.parts.as_ref());
             self.4.extend(parts.flat_map(|p| p.parts.iter().map(|t| t.name.to_string())));
         }

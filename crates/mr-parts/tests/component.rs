@@ -142,7 +142,7 @@ fn the_parts_of_its_type() {
 
 /// The library's API of code given as text (WGSL), by its facts (this file names no API).
 fn text_api(lib: &mr_core::Library) -> &'static str {
-    lib.apis.iter().find(|(_, a)| !a.facts.native).expect("an API of text code").0
+    lib.apis().iter().find(|(_, a)| !a.facts.native).expect("an API of text code").0
 }
 
 /// What every shader starts with (the wgsl part's prelude, the core's shared values).
@@ -330,7 +330,7 @@ fn every_components_wgsl_passes_the_lint() {
     let lib = mr_parts::library();
     let mut found = vec![];
     let text = text_api(&lib);
-    for &(name, _) in &lib.components {
+    for &(name, _) in lib.components() {
         let c = lib.component(name).unwrap();
         for (_, code) in c.code.iter().filter(|(api, _)| *api == text) {
             found.extend(lint(code).into_iter().map(|e| format!("{name}: {e}")));
@@ -391,7 +391,7 @@ fn every_top_level_wgsl_name_of_the_edge_types_and_the_prelude_is_declared_once(
     let text = text_api(&lib);
     // Each declaration text with its declarers.
     let mut texts: Vec<(&str, Vec<String>)> = vec![(PRELUDE, vec!["the prelude".into()])];
-    for &(name, _) in &lib.components {
+    for &(name, _) in lib.components() {
         let c = lib.component(name).unwrap();
         for p in c.inputs.iter().chain(&c.outputs) {
             let mut ports = vec![p.clone()];
@@ -441,7 +441,7 @@ fn every_top_level_name_of_a_components_wgsl_is_its_own() {
     let lib = mr_parts::library();
     let text = text_api(&lib);
     let mut found = vec![];
-    for &(name, _) in &lib.components {
+    for &(name, _) in lib.components() {
         let c = lib.component(name).unwrap();
         for (i, (_, code)) in c.code.iter().filter(|(api, _)| *api == text).enumerate() {
             for n in top_level(code).into_iter().filter(|n| !n.starts_with("$self.")) {
@@ -505,9 +505,9 @@ fn a_new_subtype_value_arrives_with_its_reference() {
     let r = lib.component(reference).unwrap();
     println!("{}: `{field}` of {:?}, reference {reference}", p.name, values(p, field));
     let mut planted = lib.clone();
-    planted.components.insert(0, ("reference_b", stating(&r, field, NEW)));
-    planted.components.push(("technique_b", stating(&p.component, field, NEW)));
-    let types = |l: &mr_core::Library| l.types.iter().map(|(n, f)| (*n, *f as usize)).collect::<Vec<_>>();
+    planted.components_mut().insert(0, ("reference_b", stating(&r, field, NEW)));
+    planted.components_mut().push(("technique_b", stating(&p.component, field, NEW)));
+    let types = |l: &mr_core::Library| l.types().iter().map(|(n, f)| (*n, *f as usize)).collect::<Vec<_>>();
     assert_eq!(types(&planted), types(&lib), "no node type changed");
     assert_eq!(mr_core::meta::refused(&planted), Vec::<String>::new());
     let sampling = mr_core::check::Sampling { seeds: vec![1], frames: 1, ways: 1 };
@@ -521,7 +521,7 @@ fn a_new_subtype_value_arrives_with_its_reference() {
     }
     let compared = |s: &mr_core::check::Score| s.outcome.as_ref().is_ok_and(|i| i.total > 0);
     assert!(b.iter().any(compared), "technique_b compared nothing");
-    planted.components.push(("technique_c", stating(&p.component, field, UNDECLARED)));
+    planted.components_mut().push(("technique_c", stating(&p.component, field, UNDECLARED)));
     let c = planted.component("technique_c").unwrap();
     let why = mr_core::meta::refusal(&planted, "technique_c", &c).expect("refused");
     println!("{why}");

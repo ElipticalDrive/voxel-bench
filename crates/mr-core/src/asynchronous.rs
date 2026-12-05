@@ -477,7 +477,7 @@ impl Arrival {
     /// Its declaration: one function, once a frame, writing every output, with no code of
     /// its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
-        let apis: Vec<&'static str> = lib.apis.iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        let apis: Vec<&'static str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
         let writes = |open: bool| -> Vec<Write> {
             self.outs
                 .iter()

@@ -362,7 +362,7 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
             made.part(n).is_some_and(|p| {
                 p.meaning == Some(Meaning::Compared)
                     && !p.component.inputs.is_empty()
-                    && p.component.functions.iter().all(|f| f.apis.iter().all(|a| lib.apis.iter().any(|(n, d)| n == a && d.facts.native)))
+                    && p.component.functions.iter().all(|f| f.apis.iter().all(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native)))
                     && mr_core::check::policy(&lib, &p.component, None).map(|q| q.reference).is_some_and(|r| mr_core::check::placements(&lib, &p.component).iter().any(|pl| exact(&records, n, r, &pl.shown)))
             })
         })
@@ -376,7 +376,7 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
 fn planted(lib: &Library, name: &str) -> Library {
     let mut planted = lib.clone();
     let make = planted.listed(name).unwrap().1.clone();
-    planted.components.iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || inverting(make()));
+    planted.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || inverting(make()));
     planted
 }
 

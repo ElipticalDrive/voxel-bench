@@ -481,15 +481,15 @@ fn land_ref() -> Component {
 
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.types.extend([
+    lib.types_mut().extend([
         ("planted_values", (|| planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()])) as fn() -> NodeType),
         ("planted_pick", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Vec<u32>>()])),
         ("planted_land", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Near>()])),
         ("planted_total", total_type),
     ]);
-    lib.components.extend([
+    lib.components_mut().extend([
         ("values", mr_core::component_maker(values)),
         ("pick_ref", mr_core::component_maker(pick_ref)),
         ("pick_ref_empty", mr_core::component_maker(pick_ref_empty)),
@@ -622,7 +622,7 @@ fn pick_ref_endless() -> Component {
 fn a_reference_giving_no_rank_or_answers_without_end_is_refused() {
     let with = |of: fn() -> Component| {
         let mut lib = library();
-        lib.components.iter_mut().find(|(n, _)| *n == "pick_ref").unwrap().1 = mr_core::component_maker(of);
+        lib.components_mut().iter_mut().find(|(n, _)| *n == "pick_ref").unwrap().1 = mr_core::component_maker(of);
         lib
     };
     let said = "component `pick_ref` of node type `planted_pick`: ";
@@ -673,7 +673,7 @@ fn a_case_no_reference_decides_is_flagged_not_failed() {
 fn a_scatter_tie_is_the_api_fact_where_the_component_is_placed() {
     let lib = library();
     let c = lib.component("land").unwrap();
-    for (api, decl) in &lib.apis {
+    for (api, decl) in lib.apis() {
         let Some(t) = decl.facts.ties.iter().find(|t| t.combine == Combine::Nearest) else { continue };
         let p = policy(&lib, &c, Some(api)).unwrap();
         assert_eq!((p.reference, p.kept.clone()), ("land_ref", vec![(t.case, t.mode)]), "{api}");
@@ -717,12 +717,12 @@ fn the_check_picks_references_by_the_metadata_of_their_type() {
 #[test]
 fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
     let mut lib = library();
-    lib.components.push(("total_sideways", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "sideways")], |_| Box::new(Sum(0))))));
-    lib.components.push(("total_unstated", mr_core::component_maker(|| total(&[("role", "candidate")], |_| Box::new(Sum(0))))));
-    lib.components.push(("total_foreign", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "wide"), ("tie", "first")], |_| Box::new(Sum(0))))));
-    lib.components.push(("total_twice", mr_core::component_maker(|| total(&[("role", "exact"), ("carry", "wide"), ("role", "candidate")], |_| Box::new(Sum(0))))));
-    lib.components.push(("no_type", mr_core::component_maker(|| component("Planted: of no declared type.", vec![total_port("t")], vec![list("v")], vec![once("x", 1, vec![ONE])], |_| Box::new(Sum(0)), TECHNIQUE))));
-    lib.types.push(("planted_total_again", total_type));
+    lib.components_mut().push(("total_sideways", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "sideways")], |_| Box::new(Sum(0))))));
+    lib.components_mut().push(("total_unstated", mr_core::component_maker(|| total(&[("role", "candidate")], |_| Box::new(Sum(0))))));
+    lib.components_mut().push(("total_foreign", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "wide"), ("tie", "first")], |_| Box::new(Sum(0))))));
+    lib.components_mut().push(("total_twice", mr_core::component_maker(|| total(&[("role", "exact"), ("carry", "wide"), ("role", "candidate")], |_| Box::new(Sum(0))))));
+    lib.components_mut().push(("no_type", mr_core::component_maker(|| component("Planted: of no declared type.", vec![total_port("t")], vec![list("v")], vec![once("x", 1, vec![ONE])], |_| Box::new(Sum(0)), TECHNIQUE))));
+    lib.types_mut().push(("planted_total_again", total_type));
     let refused = mr_core::meta::refused(&lib);
     for r in &refused {
         println!("{r}");
@@ -758,8 +758,8 @@ fn land_checked() -> NodeType {
 fn a_source_is_checked_by_what_its_type_declares() {
     let with = |name: &str, of: fn() -> NodeType| {
         let mut lib = library();
-        lib.types.iter_mut().find(|(n, _)| *n == name).unwrap().1 = of;
-        lib.components.push(("source", mr_core::component_maker(|| Component { meta: TECHNIQUE, ..values() })));
+        lib.types_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = of;
+        lib.components_mut().push(("source", mr_core::component_maker(|| Component { meta: TECHNIQUE, ..values() })));
         lib
     };
     let found = |lib: &mr_core::Library| mr_core::check::references_of(lib, &lib.component("source").unwrap());
@@ -866,8 +866,8 @@ fn a_source_is_checked_by_every_type_its_type_declares_each_judging() {
     for (k, of) in types.into_iter().enumerate() {
         for swapped in [false, true] {
             let mut lib = library();
-            lib.types.iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = of;
-            lib.types.extend([
+            lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = of;
+            lib.types_mut().extend([
                 ("planted_bounds", (|| planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<0>>()])) as fn() -> NodeType),
                 ("planted_form", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<1>>()])),
             ]);
@@ -875,8 +875,8 @@ fn a_source_is_checked_by_every_type_its_type_declares_each_judging() {
             if swapped {
                 contracts.reverse();
             }
-            lib.components.extend(contracts);
-            lib.components.extend([
+            lib.components_mut().extend(contracts);
+            lib.components_mut().extend([
                 ("lists_right", mr_core::component_maker(lists::<1>)),
                 ("lists_large", mr_core::component_maker(lists::<200>)),
                 ("lists_zero", mr_core::component_maker(lists::<0>)),
@@ -917,9 +917,9 @@ fn a_source_is_checked_by_every_type_its_type_declares_each_judging() {
 #[test]
 fn a_generator_is_checked_by_the_contract_its_type_declares() {
     let mut lib = library();
-    lib.types.iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = values_checked_by::<Vec<u32>, Breaches<0>>;
-    lib.types.push(("planted_bounds", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<0>>()])));
-    lib.components.extend([
+    lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = values_checked_by::<Vec<u32>, Breaches<0>>;
+    lib.types_mut().push(("planted_bounds", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<0>>()])));
+    lib.components_mut().extend([
         ("bounds", mr_core::component_maker(contract_of::<0>)),
         ("generator_right", mr_core::component_maker(|| Component { meta: GENERATOR, ..lists::<1>() })),
         ("generator_large", mr_core::component_maker(|| Component { meta: GENERATOR, ..lists::<200>() })),
@@ -937,7 +937,7 @@ fn a_generator_is_checked_by_the_contract_its_type_declares() {
     let large = judged("generator_large");
     assert!(large.iter().all(|f| *f < 1.0), "the breaching generator: {large:?}");
     // A type declaring no checks: its generator is not checked.
-    lib.types.iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]);
+    lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]);
     let checked = mr_core::check::checked(&lib);
     assert!(!checked.contains(&"generator_right") && !checked.contains(&"generator_large"), "{checked:?}");
 }
@@ -967,8 +967,8 @@ fn total_draft_type() -> NodeType {
 fn a_kind_added_to_one_type_touches_that_type_and_its_nodes_only() {
     let before = library();
     let mut after = library();
-    after.types.iter_mut().find(|(n, _)| *n == "planted_total").unwrap().1 = total_draft_type;
-    after.components.push(("total_draft", mr_core::component_maker(|| total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0))))));
+    after.types_mut().iter_mut().find(|(n, _)| *n == "planted_total").unwrap().1 = total_draft_type;
+    after.components_mut().push(("total_draft", mr_core::component_maker(|| total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0))))));
     assert!(mr_core::meta::refused(&after).is_empty(), "{:?}", mr_core::meta::refused(&after));
     assert_eq!(meanings(&before, &[]), meanings(&after, &["total_draft"]), "every other node is what it was");
     let c = after.component("total_draft").unwrap();
@@ -977,7 +977,7 @@ fn a_kind_added_to_one_type_touches_that_type_and_its_nodes_only() {
     assert!(scores(&after, "total_draft").iter().all(|s| fraction(s) == 1.0));
     // Without the type's new value, the same node is refused.
     let mut unchanged = library();
-    unchanged.components.push(("total_draft", mr_core::component_maker(|| total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0))))));
+    unchanged.components_mut().push(("total_draft", mr_core::component_maker(|| total(&[("role", "draft"), ("carry", "wide")], |_| Box::new(Sum(0))))));
     assert_eq!(mr_core::meta::refused(&unchanged).len(), 1);
 }
 
@@ -1062,7 +1062,7 @@ fn every_decided_case_the_library_states_is_exercised() {
     let mut jobs: Vec<(&'static str, Option<(&'static str, &'static str)>)> = vec![];
     for (name, c, _) in &meanings {
         for k in &c.cases.keeps {
-            let apis = lib.apis.iter().map(|(a, _)| *a).filter(|a| k.apis.is_empty() || k.apis.contains(a));
+            let apis = lib.apis().iter().map(|(a, _)| *a).filter(|a| k.apis.is_empty() || k.apis.contains(a));
             let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
             for api in apis {
                 let r = lib.component(policy(&lib, c, Some(api)).expect("a reference").reference).expect("listed");
@@ -1080,7 +1080,7 @@ fn every_decided_case_the_library_states_is_exercised() {
     let checked = mr_core::check::each_at_once(&jobs, |&(name, otherwise_as)| match otherwise_as {
         Some((case, mode)) => {
             let mut planted = lib.clone();
-            planted.components.iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || otherwise(name, case, mode));
+            planted.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || otherwise(name, case, mode));
             equal(&planted, name)
         }
         None => equal(&lib, name),
@@ -1089,7 +1089,7 @@ fn every_decided_case_the_library_states_is_exercised() {
     let mut tried = 0;
     for (name, c, _) in meanings {
         for k in &c.cases.keeps {
-            let apis = lib.apis.iter().map(|(a, _)| *a).filter(|a| k.apis.is_empty() || k.apis.contains(a));
+            let apis = lib.apis().iter().map(|(a, _)| *a).filter(|a| k.apis.is_empty() || k.apis.contains(a));
             let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
             for api in apis {
                 let r = lib.component(policy(&lib, &c, Some(api)).expect("a reference").reference).expect("listed");

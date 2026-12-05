@@ -7,7 +7,7 @@ use mr_core::{check, meta};
 #[test]
 fn the_checker_makes_each_component_once() {
     let lib = mr_parts::library();
-    let n = lib.components.len();
+    let n = lib.components().len();
     let before = lib.components_made();
     let made = lib.made();
     assert_eq!(lib.components_made() - before, n, "made once each");
@@ -27,7 +27,7 @@ fn the_checker_makes_each_component_once() {
     assert_eq!(again, 0, "asking about every component made components again");
     // A copy, or the list changed, makes them anew.
     let mut copy = lib.clone();
-    copy.components.pop();
+    copy.components_mut().pop();
     let before = copy.components_made();
     assert_eq!(copy.made().parts.len(), n - 1);
     assert_eq!(copy.components_made() - before, n - 1);
@@ -42,14 +42,14 @@ fn a_library_of_copies_is_checked_like_the_library() {
     let small = mr_parts::library();
     let mut lib = mr_parts::library();
     for copy in 1..=2 {
-        for (name, make) in small.components.iter() {
+        for (name, make) in small.components().iter() {
             let make = make.clone();
             let name: &'static str = format!("{name}_copy{copy}").leak();
-            lib.components.push((name, mr_core::component_maker(move || make())));
+            lib.components_mut().push((name, mr_core::component_maker(move || make())));
         }
     }
-    let n = lib.components.len();
-    assert!(n > 64 && n == 3 * small.components.len(), "{n} components");
+    let n = lib.components().len();
+    assert!(n > 64 && n == 3 * small.components().len(), "{n} components");
     let before = lib.components_made();
     let made = lib.made();
     assert_eq!(lib.components_made() - before, n, "made once each");
@@ -61,7 +61,7 @@ fn a_library_of_copies_is_checked_like_the_library() {
     assert_eq!(meta::refused(&lib), Vec::<String>::new());
     assert_eq!(meta::meanings(&lib).len(), n);
     let technique = small
-        .components
+        .components()
         .iter()
         .map(|(name, make)| (*name, make()))
         .find(|(_, c)| meta::meaning(&small, c) == Some(mr_core::Meaning::Compared) && check::has_reference(&small, c))

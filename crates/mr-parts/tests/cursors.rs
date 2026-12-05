@@ -400,12 +400,12 @@ impl Backend for Recording {
 /// The library with the planted parts, its text API recording shaders.
 fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    let text = lib.apis.iter().position(|(_, a)| !a.facts.native).unwrap();
-    let d = lib.apis[text].1.clone();
+    let text = lib.apis().iter().position(|(_, a)| !a.facts.native).unwrap();
+    let d = lib.apis()[text].1.clone();
     let (inner, recording) = (d.open.clone(), seen.clone());
-    lib.apis[text].1 = ApiDecl {
+    lib.apis_mut()[text].1 = ApiDecl {
         open: mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, recording.clone())))),
         ..d
     };
@@ -413,7 +413,7 @@ fn library(seen: &Arc<Seen>) -> Library {
         let seen = seen.clone();
         mr_core::component_maker(move || make(seen.clone()))
     };
-    lib.components.extend([
+    lib.components_mut().extend([
         ("size", mr_core::component_maker(size)),
         ("plain_table", table(plain_table)),
         ("restart_table", table(restart_table)),
@@ -575,7 +575,7 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
     let (_, reference) = images(&lib, &graph("spine-reference.graph"));
     let spine = graph("spine.graph");
     let storages: Vec<(&str, bool)> = lib
-        .components
+        .components()
         .iter()
         .filter(|(_, make)| mr_core::meta::meaning(&lib, &make()) == Some(mr_core::Meaning::Compared))
         .filter(|(c, _)| {

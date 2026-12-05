@@ -91,7 +91,7 @@ fn one_failing_leaves_the_others_going_on() {
     let mut g = graph(NAMES[0]);
     let mut lib = mr_parts::library();
     let make = lib.listed(&g.nodes[0].component).unwrap().1.clone();
-    lib.components.push(("crashing", crashing(make)));
+    lib.components_mut().push(("crashing", crashing(make)));
     g.nodes[0].component = "crashing".into();
     let node = g.nodes[0].id.clone();
     let unfused = Options {
@@ -219,7 +219,7 @@ fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
     let rays = mr_testing::rays(&g).id.clone();
     let at = g.nodes.iter().position(|n| n.id == rays).unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
-    lib.components.push(("failing", failing(make, steer.clone())));
+    lib.components_mut().push(("failing", failing(make, steer.clone())));
     g.nodes[at].component = "failing".into();
     match steer.making.load(Ordering::SeqCst) {
         INVALID => g.nodes[at].component = "no_such_component".into(),

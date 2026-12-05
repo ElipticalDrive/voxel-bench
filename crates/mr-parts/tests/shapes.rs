@@ -607,9 +607,9 @@ fn once_own() -> Component {
 
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis.iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    lib.components.extend([
+    lib.components_mut().extend([
         ("seed", mr_core::component_maker(seed)),
         ("gather", mr_core::component_maker(gather)),
         ("scatters", mr_core::component_maker(scatters)),
@@ -798,8 +798,8 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
     let calls = Arc::<AtomicUsize>::default();
     let mut lib = library();
     let counted = calls.clone();
-    lib.components.retain(|(n, _)| *n != "picky");
-    lib.components.push(("picky", mr_core::component_maker(move || picky(counted.clone()))));
+    lib.components_mut().retain(|(n, _)| *n != "picky");
+    lib.components_mut().push(("picky", mr_core::component_maker(move || picky(counted.clone()))));
     let text = |mark: &str| {
         let text = format!(
             "node s = seed\nnode r = ramp\nnode k = picky\nedge r.v -> k.v {mark}\n\

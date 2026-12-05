@@ -234,8 +234,8 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
 }
 
 fn lib() -> Library {
-    Library {
-        components: vec![
+    Library::new(
+        vec![
             ("halve", crate::component_maker(halve)),
             ("seeds", crate::component_maker(|| set_node(false, |_| Box::new(Seeds)))),
             ("count", crate::component_maker(|| set_node(true, |_| Box::new(Count)))),
@@ -250,12 +250,9 @@ fn lib() -> Library {
             ("double", crate::component_maker(|| component(true, Port::of::<u32>("out")))),
             ("other", crate::component_maker(|| component(false, Port::of::<f32>("out")))),
         ],
-        types: vec![],
-        apis: apis(),
-        made: Default::default(),
-        declared: Default::default(),
-        made_count: Default::default(),
-    }
+        vec![],
+        apis(),
+    )
 }
 
 fn compile(text: &str) -> Result<Program, Vec<Invalid>> {
@@ -341,9 +338,9 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
 fn a_scatter_its_api_runs_several_times_per_call_writes_nothing_but_scatters() {
     // A planted API running a unique scatter's function several times per call.
     let mut lib = lib();
-    let mut twice = lib.apis.iter().find(|(n, _)| *n == "text").expect("text").1.clone();
+    let mut twice = lib.apis().iter().find(|(n, _)| *n == "text").expect("text").1.clone();
     twice.facts.repeats = &[crate::Combine::Unique];
-    lib.apis.push(("twice", twice));
+    lib.apis_mut().push(("twice", twice));
     let node = |apis: Vec<&'static str>, beside: Option<Write>| {
         let mut writes = vec![Write::Output { port: 0, how: Out::Scatter(crate::Combine::Unique, crate::Extent { input: 0, shape: |_| [4, 1] }) }];
         writes.extend(beside);

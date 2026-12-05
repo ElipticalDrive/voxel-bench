@@ -230,7 +230,7 @@ fn inputs_crossing_to_a_device_upload_only_the_words_that_changed() {
 #[test]
 fn every_api_holding_words_writes_in_place() {
     let library = mr_parts::library();
-    let apis = library.apis.iter().filter(|(_, d)| !d.facts.native);
+    let apis = library.apis().iter().filter(|(_, d)| !d.facts.native);
     let mut written = 0;
     for (name, decl) in apis {
         for reach in (decl.reaches)() {
