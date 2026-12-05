@@ -140,6 +140,8 @@ pub struct Editor {
     pub scales: Scales,
     /// Whether the preferences are shown.
     pub preferences: bool,
+    /// The hint line along the canvas shown.
+    pub hints: bool,
     /// What the editor has to say at its start.
     pub notice: Option<String>,
     pub log: Vec<Line>,
@@ -214,6 +216,7 @@ impl Default for Editor {
             to_focus: None,
             scales: Scales::default(),
             preferences: false,
+            hints: true,
             notice: None,
             log: vec![],
             said: 0,
@@ -802,6 +805,7 @@ impl Editor {
             Command::Swap => self.docks.swap(),
             Command::Scale(s) => self.scales.interface = Scales::one(s)?,
             Command::PickerList(list) => self.picker_list = list,
+            Command::Hints(on) => self.hints = on,
             Command::TextScale(s) => self.scales.text = Scales::one(s)?,
             Command::Preferences(on) => self.preferences = on,
             Command::Heard => self.notice = None,

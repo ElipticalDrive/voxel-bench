@@ -68,6 +68,11 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
                 editor.push(Command::Speed(speed));
             }
             ui.end_row();
+            let mut hints = editor.hints;
+            if ui.checkbox(&mut hints, "hint line").on_hover_text("along the canvas: what the pointer is over and what can be done there").changed() {
+                editor.push(Command::Hints(hints));
+            }
+            ui.end_row();
             type Rate = fn(Option<f64>) -> Command;
             let rates: [(&str, &str, Option<f64>, f64, Rate); 2] = [
                 ("frame cap", "frames per second at most", editor.cap, 60.0, Command::Cap),

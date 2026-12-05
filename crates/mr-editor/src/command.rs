@@ -202,6 +202,8 @@ pub enum Command {
     Stay,
     /// The graph files listed (true) or as a tree of their kinds (false).
     PickerList(bool),
+    /// The hint line shown or not.
+    Hints(bool),
 }
 
 /// Commands waiting for the editor.
@@ -526,6 +528,7 @@ impl Command {
             ["swap"] => Command::Swap,
             ["scale", v] => Command::Scale(given(v)? as f32),
             ["picker", w @ ("tree" | "list")] => Command::PickerList(*w == "list"),
+            ["hints", w @ ("on" | "off")] => Command::Hints(*w == "on"),
             ["text-scale", v] => Command::TextScale(given(v)? as f32),
             ["preferences", w] => Command::Preferences(on_off(w)?),
             ["heard"] => Command::Heard,

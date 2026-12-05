@@ -35,6 +35,18 @@ impl On {
     ];
 }
 
+/// Where within its place a gesture is made: on the canvas, what the pointer is over. A
+/// gesture of none is made anywhere in its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    Node,
+    Port,
+    Wire,
+    Background,
+    /// While a wire is dragged.
+    Dragged,
+}
+
 /// One way to make a gesture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum By {
@@ -55,6 +67,8 @@ pub enum By {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gesture {
     pub on: On,
+    /// Where within `on`; none: anywhere there.
+    pub at: &'static [At],
     pub by: &'static [By],
     pub doc: &'static str,
 }
@@ -67,8 +81,8 @@ const RIGHT: PointerButton = PointerButton::Secondary;
 const MIDDLE: PointerButton = PointerButton::Middle;
 
 macro_rules! gestures {
-    ($($name:ident: $on:ident [$($by:expr),*] $doc:literal;)*) => {
-        $(pub const $name: Gesture = Gesture { on: On::$on, by: &[$($by),*], doc: $doc };)*
+    ($($name:ident: $on:ident $(($($at:ident),*))? [$($by:expr),*] $doc:literal;)*) => {
+        $(pub const $name: Gesture = Gesture { on: On::$on, at: &[$($(At::$at),*)?], by: &[$($by),*], doc: $doc };)*
         /// Every gesture.
         pub const ALL: &[Gesture] = &[$($name),*];
     };
@@ -93,17 +107,17 @@ gestures! {
     OPEN_DOCK: Panes [By::Click(NONE, LEFT)] "a dock's strip: opens the dock";
     SIZE_DOCK: Panes [By::Drag(NONE, LEFT)] "the gap beside a dock: its size";
 
-    PICK: Canvas [By::Click(NONE, LEFT)] "select a node or wire; on the background, none";
-    PICK_ALSO: Canvas [By::Click(SHIFT, LEFT)] "select it too, or not any more";
-    PICK_ALL: Canvas [By::Drag(SHIFT, LEFT)] "on the background: select what a rectangle holds";
-    PAN: Canvas [By::Drag(NONE, LEFT), By::Drag(NONE, MIDDLE), By::Drag(NONE, RIGHT)] "on the background: move the view";
+    PICK: Canvas (Node, Wire, Background) [By::Click(NONE, LEFT)] "select a node or wire; on the background, none";
+    PICK_ALSO: Canvas (Node, Wire) [By::Click(SHIFT, LEFT)] "select it too, or not any more";
+    PICK_ALL: Canvas (Background) [By::Drag(SHIFT, LEFT)] "on the background: select what a rectangle holds";
+    PAN: Canvas (Background) [By::Drag(NONE, LEFT), By::Drag(NONE, MIDDLE), By::Drag(NONE, RIGHT)] "on the background: move the view";
     ZOOM: Canvas [By::Wheel, By::Pinch] "zoom about the pointer";
-    FIT: Canvas [By::DoubleClick(LEFT)] "on the background: the whole graph";
-    MOVE_NODE: Canvas [By::Drag(NONE, LEFT)] "a node: move it and what is selected with it";
-    RENAME: Canvas [By::DoubleClick(LEFT)] "a node: rename it";
-    WIRE: Canvas [By::Drag(NONE, LEFT)] "from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node";
-    DROP_WIRE: Canvas [By::Key(NONE, Key::Escape)] "let go of the wire dragged";
-    MENU: Canvas [By::Click(NONE, RIGHT)] "what can be done with a node, wire, port or the background";
+    FIT: Canvas (Background) [By::DoubleClick(LEFT)] "on the background: the whole graph";
+    MOVE_NODE: Canvas (Node) [By::Drag(NONE, LEFT)] "a node: move it and what is selected with it";
+    RENAME: Canvas (Node) [By::DoubleClick(LEFT)] "a node: rename it";
+    WIRE: Canvas (Port) [By::Drag(NONE, LEFT)] "from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node";
+    DROP_WIRE: Canvas (Dragged) [By::Key(NONE, Key::Escape)] "let go of the wire dragged";
+    MENU: Canvas (Node, Wire, Port, Background) [By::Click(NONE, RIGHT)] "what can be done with a node, wire, port or the background";
     DELETE: Canvas [By::Key(NONE, Key::Delete)] "remove what is selected";
     COPY: Canvas [By::Copy] "copy what is selected";
     PASTE: Canvas [By::Paste] "paste what was copied";
@@ -182,6 +196,45 @@ impl By {
             By::Paste => "Ctrl+V".into(),
         }
     }
+}
+
+impl By {
+    /// What is held with it: Shift, Alt, Ctrl (Command as Ctrl).
+    fn held(&self) -> [bool; 3] {
+        let of = |m: &Modifiers| [m.shift, m.alt, m.ctrl || m.command];
+        match self {
+            By::Key(m, _) | By::Modifier(m) | By::Click(m, _) | By::Drag(m, _) => of(m),
+            By::Copy | By::Paste => of(&COMMAND),
+            _ => [false; 3],
+        }
+    }
+}
+
+/// The modifiers in the order [`By::held`] gives them, by name.
+const HELD: [&str; 3] = ["Shift", "Alt", "Ctrl"];
+
+/// The gestures of `on` made at `at` (`None`: while a wire is dragged), each with its ways
+/// made with what `mods` holds, in words ("left click: select it"); then the modifiers that
+/// would make others there.
+pub fn here(on: On, at: Option<At>, mods: Modifiers) -> (Vec<String>, Vec<&'static str>) {
+    let held = |b: &By| b.held() == [mods.shift, mods.alt, mods.ctrl || mods.command];
+    let place = |g: &&Gesture| match at {
+        None => g.at.contains(&At::Dragged),
+        Some(at) => g.at.is_empty() || g.at.contains(&at),
+    };
+    // What is held with a modifier makes the window's gestures too.
+    let any = mods.shift || mods.alt || mods.ctrl || mods.command;
+    let all = ALL.iter().filter(|g| place(g) && g.on == on || any && g.on == On::Window);
+    let mut said = vec![];
+    let mut more = [false; 3];
+    for g in all {
+        let ways: Vec<String> = g.by.iter().filter(|b| held(b)).map(By::name).collect();
+        if !ways.is_empty() {
+            said.push(format!("{}: {}", ways.join(", "), g.doc));
+        }
+        g.by.iter().filter(|b| !held(b) && g.on == on).for_each(|b| b.held().iter().enumerate().for_each(|(i, h)| more[i] |= h));
+    }
+    (said, HELD.iter().zip(more).filter(|h| h.1).map(|h| *h.0).collect())
 }
 
 impl Gesture {

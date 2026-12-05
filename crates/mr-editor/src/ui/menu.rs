@@ -184,9 +184,13 @@ fn shown(ui: &mut Ui, library: &Described, graph: &Graph, from: &End, see: Comma
     }
 }
 
+/// The background menu's entries that begin a graph.
+pub const ADD_NODE: &str = "add a node";
+pub const ADD_INPUT: &str = "add an input node";
+
 fn background(ui: &mut Ui, at: [f32; 2], given: &mut Given) {
-    given.pick(ui, "add a node", Choice::Node { at, wire: None }, Some(at));
-    given.pick(ui, "add an input node", Choice::Input { at }, Some(at));
+    given.pick(ui, ADD_NODE, Choice::Node { at, wire: None }, Some(at));
+    given.pick(ui, ADD_INPUT, Choice::Input { at }, Some(at));
     given.pick(ui, "add an output node", Choice::Output { at }, Some(at));
     ui.separator();
     given.entry(ui, "paste", [Command::Paste { text: None, at: Some(at) }]);

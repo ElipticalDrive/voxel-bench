@@ -460,6 +460,14 @@ lines shown on the clipboard. A line that names a node or edge, a click selects 
 
 The Keys pane lists the same table. `Ctrl` is the platform's command key.
 
+Along the canvas's bottom edge, the hint line names what the pointer is over (a node with its
+component, a port with its type, a wire with its type, the background) and lists the canvas's
+gestures of this table made there; holding Shift, Alt or Ctrl lists those made with it (and
+the window's), and the line says which modifiers make more there. While a wire is dragged it
+names the port or the background under the pointer and what letting go there does, or why a
+port does not fit. An empty graph says in the canvas's middle how to begin: the background's
+menu (add a node, add an input node), a component dragged from the library, 📂 Open.
+
 **Everywhere**
 
 | Key or gesture | Does |
@@ -574,7 +582,8 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key.
 ⚙ in the toolbar opens the preferences: what the kept files hold that the user sets. The
 interface scale (also Ctrl+Plus, Ctrl+Minus, Ctrl+0) and, apart from it, the text scale (text
 styles only), each from 0.5 to 3, `Reset` setting both to 1; the fly speed; the frame cap and the
-rate wanted, each turned on (at 60 and 30 at first) or off.
+rate wanted, each turned on (at 60 and 30 at first) or off; the hint line, on at first (kept
+with the session as `hints off` when turned off).
 
 What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set, else
 `multirenderer/` in `$XDG_CONFIG_HOME` (or `$HOME/.config`), on Windows in `%APPDATA%`.
@@ -633,6 +642,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `scale` | `N` | the interface scale (0.5 to 3) |
 | `text-scale` | `N` | the text scale beside it (0.5 to 3) |
 | `picker` | `tree/list` | graph files shown as a tree of their kinds, or listed |
+| `hints` | `on/off` | the hint line along the canvas shown, or not |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
 | `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of GRAPH` shows that graph |

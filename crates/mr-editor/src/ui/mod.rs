@@ -26,6 +26,7 @@ mod viewport;
 mod cost;
 mod explain;
 mod inputs;
+mod hint;
 
 use crate::{
     command::{Command, Which},

@@ -3,7 +3,7 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
 use mr_core::{EdgeHow, graph::End};
 
-use super::{ORANGE, RED, colour, dot, keys, knobs, library, lines};
+use super::{ORANGE, RED, colour, dot, hint, keys::{self, At}, knobs, library, lines};
 use crate::{
     boundary,
     choose::Choice,
@@ -85,6 +85,8 @@ pub struct Canvas {
     anchor: Option<(Item, Vec2, Pos2)>,
     /// The times per node of the last frames, while the run measures them.
     heat: scene::Heat,
+    /// What the pointer is over, for the hint line.
+    pub hovered: Option<hint::Under>,
 }
 
 /// A port drawn: what a wire dropped on it is dropped on.
@@ -193,6 +195,11 @@ fn badges(line: &Line) -> Vec<String> {
     how.sort_unstable();
     how.dedup();
     timing.into_iter().chain(how).map(str::to_string).chain(line.marks.iter().cloned()).collect()
+}
+
+/// A port in words, for the hint line.
+fn port_words(input: bool, name: &str, ty: Option<&str>) -> String {
+    format!("{} port {name} ({})", if input { "input" } else { "output" }, ty.unwrap_or("type not known"))
 }
 
 /// What hovering a port says.
@@ -319,6 +326,12 @@ impl Canvas {
         self.asked = None;
         ui.push_id(("canvas", id), |ui| self.graph(ui, rect, &scene, &Drawn { selected: &selected, camera: &camera, drag: drag.as_ref(), fits: &fits, menu: menu.as_ref(), ran: &ran, costs: &costs }, &mut done));
         self.wire(ui, &editor.library, graph, &scene, drag.as_ref(), &mut done);
+        if graph.nodes.is_empty() && graph.inputs.is_empty() && graph.outputs.is_empty() {
+            hint::begin(ui, rect);
+        }
+        if editor.hints {
+            hint::draw(ui, rect, keys::On::Canvas, self.hovered.as_ref());
+        }
         done.0.into_iter().for_each(|c| editor.push(c));
     }
 
@@ -476,6 +489,15 @@ impl Canvas {
             let all = paths.iter().enumerate().map(|(i, path)| (distance(path, p), i));
             all.filter(|d| d.0 < 6.0).min_by(|a, b| a.0.total_cmp(&b.0)).map(|d| d.1)
         });
+        self.hovered = back.contains_pointer().then(|| hint::Under::at(At::Background, "the background"));
+        if let Some(line) = near.map(|i| &scene.lines[i]) {
+            let ty = line.ty.as_deref().unwrap_or("type not known");
+            let edge = match &line.item {
+                Item::Edge(id) => format!(" {id}"),
+                _ => String::new(),
+            };
+            self.hovered = Some(hint::Under::at(At::Wire, format!("a wire{edge} ({ty})")));
+        }
         self.background(ui, &back, &frame, scene, near, &boxes, done);
         if let Some(c) = back.dnd_release_payload::<library::Dragged>()
             && let Some(p) = ui.input(|i| i.pointer.latest_pos())
@@ -678,6 +700,14 @@ impl Canvas {
         let readable = Form::at(z) != Form::Header;
         let id = ui.id().with(format!("{:?}", node.item));
         let whole = ui.interact(r, id, Sense::click_and_drag());
+        if whole.contains_pointer() {
+            let kind = match node.item {
+                Item::Input(_) => "input node",
+                Item::Output(_) => "output node",
+                _ => "node",
+            };
+            self.hovered = Some(hint::Under::at(At::Node, format!("{kind} {} ({})", node.title, node.subtitle)));
+        }
         if keys::PICK.clicked_at_all(&whole) || keys::MOVE_NODE.started(&whole) && !picked {
             done.0.push(Command::Pick { items: vec![node.item.clone()], add: keys::PICK_ALSO.clicked(&whole) });
         }
@@ -839,6 +869,10 @@ impl Canvas {
             };
         }
         let mut asked = keys::MENU.clicked_at_all(&dragged);
+        let words = port_words(input, &p.about.name, p.about.ty.as_deref());
+        if dragged.contains_pointer() {
+            self.hovered = Some(hint::Under::at(At::Port, words.clone()));
+        }
         if !readable || p.about.name.is_empty() {
             dragged.on_hover_ui(|ui| port_tip(ui, &p.about));
         } else {
@@ -848,6 +882,9 @@ impl Canvas {
             };
             let named = ui.interact(row, id.with((input, &p.about.name)), Sense::hover());
             asked |= named.contains_pointer() && ui.input(|i| i.pointer.secondary_clicked());
+            if named.contains_pointer() {
+                self.hovered = Some(hint::Under::at(At::Port, words));
+            }
             named.on_hover_ui(|ui| port_tip(ui, &p.about));
         }
         let of = match target {
@@ -909,18 +946,37 @@ impl Canvas {
         let bezier = CubicBezierShape::from_points_stroke([from, from + reach, to - reach, to], false, Color32::TRANSPARENT, Stroke::new(2.5 * frame.zoom.clamp(0.6, 1.6), colour));
         painter.add(bezier);
         painter.circle_filled(to, 4.0, colour);
-        let said = match self.under(to) {
-            Some(p) => gesture::fits(library, graph, held, &p.target).err().map(|no| (no, RED)),
-            None if scene.nodes.iter().any(|n| frame.rect(n.at, n.size).contains(to)) => None,
-            None => Some((
-                match held {
-                    Held::New(Loose::From(_)) => "a new node taking it".to_string(),
-                    Held::New(Loose::Into(_)) => "a new node giving it".into(),
-                    Held::Edge { .. } => "unbind".into(),
-                    Held::Shown { .. } => "an output node always shows something: remove it by Delete".into(),
-                },
-                WEAK,
-            )),
+        let port = self.under(to).map(|p| p.target.clone());
+        let on_node = scene.nodes.iter().any(|n| frame.rect(n.at, n.size).contains(to));
+        let drop = match &port {
+            Some(t) => Some(gesture::fits(library, graph, held, t).map(|()| {
+                match (held, t) {
+                    (Held::Shown { .. }, _) | (_, Target::Shown(_)) => "the output node shows it",
+                    (Held::Edge { .. }, _) => "rebind",
+                    _ => "bind",
+                }
+                .to_string()
+            })),
+            None if on_node => None,
+            None => Some(match held {
+                Held::New(Loose::From(_)) => Ok("a new node taking it".to_string()),
+                Held::New(Loose::Into(_)) => Ok("a new node giving it".into()),
+                Held::Edge { .. } => Ok("unbind".into()),
+                Held::Shown { .. } => Err("an output node always shows something: remove it by Delete".into()),
+            }),
+        };
+        let what = match &port {
+            Some(Target::In(end)) => port_words(true, &format!("{} of {}", end.port, end.node), library.carried(graph, end, false).as_deref()),
+            Some(Target::Out(end)) => port_words(false, &format!("{} of {}", end.port, end.node), library.carried(graph, end, true).as_deref()),
+            Some(Target::Shown(name)) => format!("output node {name}"),
+            None if on_node => "a node".into(),
+            None => "the background".into(),
+        };
+        self.hovered = Some(hint::Under { at: None, what, drop: drop.clone() });
+        let said = match (port, drop) {
+            (Some(_), Some(Err(no))) => Some((no, RED)),
+            (None, Some(Ok(text) | Err(text))) => Some((text, WEAK)),
+            _ => None,
         };
         if let Some((text, colour)) = said {
             let g = painter.layout(text, FontId::proportional(13.0), colour, 300.0);

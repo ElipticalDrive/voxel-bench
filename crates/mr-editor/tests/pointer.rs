@@ -1233,3 +1233,76 @@ fn the_open_picker_opens_the_first_graph_file_typed_for() {
     // The first listed is the first of the tree of kinds, whichever file that is: one with the type.
     assert!(graphs.iter().any(|g| has(&g.1, &ty) && &g.1 == doc.graph()), "{ty}");
 }
+
+/// The hint line names what the pointer is over and lists what the Keys table has for it,
+/// held keys and a drag change it, an empty graph says how to begin, the preference hides it.
+#[test]
+fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
+    use mr_editor::ui::keys::{self, At, On};
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    // The line painted that starts with `what`.
+    let line = |h: &Hand, what: &str| h.texts.iter().map(|t| t.0.clone()).find(|t| t.starts_with(what)).unwrap_or_else(|| panic!("no line of `{what}` in {:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>()));
+    // Each gesture the table has there, made with nothing held, by its words.
+    let lists = |said: &str, at: At| {
+        let there = keys::ALL.iter().filter(|g| g.on == On::Canvas && (g.at.is_empty() || g.at.contains(&at)) && !g.at.contains(&At::Dragged));
+        let plain = there.filter(|g| g.by.iter().any(|b| !matches!(b, keys::By::Key(m, _) | keys::By::Click(m, _) | keys::By::Drag(m, _) if !m.is_none()) && !matches!(b, keys::By::Copy | keys::By::Paste)));
+        for g in plain {
+            assert!(said.contains(g.doc), "{at:?}: no `{}` in `{said}`", g.doc);
+        }
+    };
+    let cam = cam_id();
+    h.at(h.find(&cam).center());
+    h.frames(2);
+    lists(&line(&h, &format!("node {cam}")), At::Node);
+    let carried = h.edge_from(&cam);
+    let out = h.output(&cam, &carried.from.port);
+    h.at(out);
+    h.frames(2);
+    lists(&line(&h, &format!("output port {}", carried.from.port)), At::Port);
+    // Cam's wire: sought up and down from its ends' middle.
+    let mid = out.lerp(h.input(&carried.to.node, &carried.to.port), 0.5);
+    for dy in (0..100).map(|k| if k % 2 == 0 { k * 2 } else { -k * 2 }) {
+        h.at(mid + vec2(0.0, dy as f32));
+        if h.texts.iter().any(|t| t.0.starts_with("a wire")) {
+            break;
+        }
+    }
+    lists(&line(&h, "a wire"), At::Wire);
+    h.at(EMPTY);
+    h.frames(2);
+    let back = line(&h, "the background");
+    lists(&back, At::Background);
+    assert!(back.contains("hold Shift"), "{back}");
+    // Shift held: what it does there.
+    h.mods = Modifiers::SHIFT;
+    h.frames(2);
+    assert!(line(&h, "the background").contains(keys::PICK_ALL.doc));
+    h.mods = Modifiers::NONE;
+    // Dragging from the output port: over nothing a new node, over a port that does not fit why.
+    h.time += 1.0;
+    h.at(out);
+    h.button(out, LEFT, true);
+    h.at(out + vec2(40.0, 40.0));
+    h.at(EMPTY);
+    h.frames(2);
+    let dragging = line(&h, "the background");
+    assert!(dragging.contains("let go: a new node taking it") && dragging.contains(keys::DROP_WIRE.doc), "{dragging}");
+    let taken = h.edge_from("lighting");
+    h.at(h.input(&taken.to.node, &taken.to.port));
+    h.frames(2);
+    assert!(line(&h, &format!("input port {}", taken.to.port)).contains("does not fit: carries"));
+    h.key(Key::Escape);
+    h.button(EMPTY, LEFT, false);
+    h.frames(3);
+    // Hidden by the preference.
+    h.run("hints off");
+    h.at(EMPTY);
+    h.frames(2);
+    assert!(!h.texts.iter().any(|t| t.0.starts_with("the background")));
+    // A new graph says how to begin.
+    h.run("new");
+    h.frames(3);
+    let begin = line(&h, "An empty graph");
+    assert!(begin.contains(keys::MENU.doc) && begin.contains(keys::ADD.doc), "{begin}");
+}

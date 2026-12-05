@@ -208,6 +208,8 @@ pub struct Kept {
     pub want: Option<f64>,
     /// The graph files listed, not shown as a tree.
     pub list: bool,
+    /// The hint line hidden.
+    pub hints_off: bool,
 }
 
 impl Kept {
@@ -221,6 +223,7 @@ impl Kept {
             cap: editor.cap,
             want: editor.want,
             list: editor.picker_list,
+            hints_off: !editor.hints,
         }
     }
 
@@ -236,6 +239,9 @@ impl Kept {
         }
         if self.list {
             out += "picker list\n";
+        }
+        if self.hints_off {
+            out += "hints off\n";
         }
         out + &self.graphs.iter().map(Was::lines).collect::<String>()
     }
@@ -261,6 +267,7 @@ impl Kept {
                 ["cap", v] => k.cap = rate(v)?,
                 ["want", v] => k.want = rate(v)?,
                 ["picker", "list"] => k.list = true,
+                ["hints", "off"] => k.hints_off = true,
                 _ => return Err(format!("`{line}` says nothing of a session")),
             }
         }
@@ -358,6 +365,7 @@ impl Store {
         let kept = self.read(editor, SESSION, Kept::parse).unwrap_or_default();
         editor.speed = kept.speed.unwrap_or(editor.speed);
         (editor.cap, editor.want, editor.picker_list) = (kept.cap, kept.want, kept.list);
+        editor.hints = !kept.hints_off;
         let mut graphs = kept.graphs;
         if paths.is_empty() {
             editor.pose = kept.pose;
