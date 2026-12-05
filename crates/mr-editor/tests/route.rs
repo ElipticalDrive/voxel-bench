@@ -342,14 +342,16 @@ fn a_large_graph_is_routed_with_bounded_work_and_ways_as_good() {
     // 333_643_644 work (28_518_196 search states, 304_725_448 section pairs compared, the rest
     // grid points) for 11334 crossings and a length of 402326; with only the sections near
     // the other way compared, 116_209_876 work for the same ways; with spreading apart
-    // comparing only the sections near what a run moves, 63_662_589. Ways no worse than those
-    // by more than 3 %.
+    // comparing only the sections near what a run moves, 63_662_589; with those sections
+    // indexed by position and an exchange comparing only the two tracks' wires with the rest,
+    // 42_119_057 for the same ways. Ways no worse than those.
     let (boxes, wires) = strewn(11, 200, 300);
     let at = Instant::now();
     let (ways, work) = layout::route_counted(&boxes, &wires);
     let (crossed, long) = (crossings(&ways), ways.iter().map(|w| length(w)).sum::<f32>());
     println!("200 boxes, 300 wires: work {work}, crossings {crossed}, length {long}, {:?}", at.elapsed());
-    assert!(work <= 64_000_000, "{work}");
-    assert!(crossed as f32 <= 11334.0 * 1.03, "{crossed}");
-    assert!(long <= 402326.0 * 1.03, "{long}");
+    assert!(work <= 42_200_000, "{work}");
+    assert!(crossed <= 11334, "{crossed}");
+    assert!(long <= 402326.3, "{long}");
 }
+

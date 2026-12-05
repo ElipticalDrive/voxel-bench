@@ -379,9 +379,6 @@ pub fn crossings_of(a: &[[f32; 2]], b: &[[f32; 2]]) -> usize {
     sa.iter().map(|s| sb.iter().filter(|t| crosses(*s, **t)).count()).sum()
 }
 
-/// A way's first and last points and the sections of it near something.
-type Near = (Option<[f32; 2]>, Option<[f32; 2]>, Vec<[[f32; 2]; 2]>);
-
 /// How often the ways cross each other.
 pub fn crossings(ways: &[Vec<[f32; 2]>]) -> usize {
     (0..ways.len()).map(|i| ways[i + 1..].iter().map(|b| crossings_of(&ways[i], b)).sum::<usize>()).sum()
@@ -609,6 +606,74 @@ fn turns(points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
     out
 }
 
+/// Sections of several ways, each with its way, indexed by position: `[0]` the level ones
+/// (y, from x, to x, way) in the order of y, `[1]` the upright ones (x, from y, to y, way) in
+/// the order of x; the rest (diagonal) as they come.
+struct Sections([Vec<(f32, f32, f32, usize)>; 2], Vec<([[f32; 2]; 2], usize)>);
+
+impl Sections {
+    /// The sections of the ways `of` meeting `about`.
+    fn cut(ways: &[Vec<[f32; 2]>], of: &[usize], about: &Rect) -> Sections {
+        let mut out = Sections([vec![], vec![]], vec![]);
+        for &w in of {
+            count(ways[w].len());
+            for s in ways[w].windows(2).filter(|s| !apart(&bounds(s), about)) {
+                match (0..2).find(|c| s[0][*c] == s[1][*c] && s[0][1 - c] != s[1][1 - c]) {
+                    Some(c) => out.0[c].push((s[0][c], s[0][1 - c].min(s[1][1 - c]), s[0][1 - c].max(s[1][1 - c]), w)),
+                    None => out.1.push(([s[0], s[1]], w)),
+                }
+            }
+        }
+        out.0.iter_mut().for_each(|l| l.sort_by(|a, b| a.0.total_cmp(&b.0)));
+        out
+    }
+
+    fn section(c: usize, l: &(f32, f32, f32, usize)) -> [[f32; 2]; 2] {
+        if c == 0 { [[l.1, l.0], [l.2, l.0]] } else { [[l.0, l.1], [l.0, l.2]] }
+    }
+
+    /// How often sections of these (lines `c`) cross those of `other` (lines `1 - c`): only
+    /// those whose line lies within a section's stretch are compared.
+    fn crossed(&self, c: usize, other: &Sections, keep: &dyn Fn(usize, usize) -> bool) -> usize {
+        let them = &other.0[1 - c];
+        let mut n = 0;
+        for l in &self.0[c] {
+            let first = them.partition_point(|t| t.0 <= l.1);
+            let near = them[first..].iter().take_while(|t| t.0 < l.2);
+            for t in near {
+                count(1);
+                n += usize::from(keep(l.3, t.3) && crosses(Self::section(c, l), Self::section(1 - c, t)));
+            }
+        }
+        n
+    }
+
+    /// The diagonal sections of these against the level and upright ones of `other`.
+    fn slanted(&self, other: &Sections, keep: &dyn Fn(usize, usize) -> bool) -> usize {
+        let them = || other.0[0].iter().map(|l| (Self::section(0, l), l.3)).chain(other.0[1].iter().map(|l| (Self::section(1, l), l.3)));
+        count(self.1.len() * (other.0[0].len() + other.0[1].len()));
+        self.1.iter().map(|(s, a)| them().filter(|(t, b)| keep(*a, *b) && crosses(*s, *t)).count()).sum()
+    }
+
+    /// How often sections of these cross those of `other` (`keep`: of which two ways).
+    fn between(&self, other: &Sections, keep: &dyn Fn(usize, usize) -> bool) -> usize {
+        count(self.1.len() * other.1.len());
+        let diagonal: usize = self.1.iter().map(|(s, a)| other.1.iter().filter(|(t, b)| keep(*a, *b) && crosses(*s, *t)).count()).sum();
+        let straight = self.crossed(0, other, keep) + self.crossed(1, other, keep);
+        straight + diagonal + self.slanted(other, keep) + other.slanted(self, &|a, b| keep(b, a))
+    }
+
+    /// How often sections of these cross each other (`keep`: of which two ways, either order).
+    fn within(&self, keep: &dyn Fn(usize, usize) -> bool) -> usize {
+        // A level and an upright section cross once; a diagonal one against all the rest.
+        let diagonal = self.1.iter().enumerate().map(|(k, (s, a))| {
+            count(self.1.len() - k - 1);
+            self.1[k + 1..].iter().filter(|(t, b)| keep(*a, *b) && crosses(*s, *t)).count()
+        });
+        self.crossed(0, self, keep) + diagonal.sum::<usize>() + self.slanted(self, keep)
+    }
+}
+
 /// Parallel sections on one line, of different wires, along overlapping stretches: spread
 /// apart by `SPACING` (less where the room between the margins is less), in the order that
 /// crosses least. `c`: the coordinate the sections keep (1 for level ones).
@@ -682,6 +747,7 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
         let first = |middle: f32| (middle - gap * n / 2.0).clamp(lo, (hi - gap * n).max(lo));
         let wires: Vec<usize> = {
             let mut w: Vec<usize> = run.iter().map(|r| r.3).collect();
+            w.sort();
             w.dedup();
             w
         };
@@ -702,40 +768,24 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
         }
         (moving[0][s], moving[1][s]) = (from, to);
         let moving = inflated(&moving, 1e-3);
-        // Per wire, its ends and its sections meeting `moving`.
-        let cut = |w: usize, ways: &[Vec<[f32; 2]>]| -> (usize, Near) {
-            let way = &ways[w];
-            self::count(way.len());
-            let sections = way.windows(2).map(|s| [s[0], s[1]]).filter(|s| !apart(&bounds(s), &moving)).collect();
-            (w, (way.first().copied(), way.last().copied(), sections))
-        };
-        let pair = |a: &Near, b: &Near| -> usize {
-            if a.0 == b.0 || a.1 == b.1 {
-                return 0;
-            }
-            self::count(a.2.len() * b.2.len());
-            a.2.iter().map(|s| b.2.iter().filter(|t| crosses(*s, **t)).count()).sum()
-        };
-        let pairs = |all: &[(usize, Near)], keep: &dyn Fn(usize, usize) -> bool| -> usize {
-            let both = all.iter().enumerate().flat_map(|(k, a)| all[k + 1..].iter().map(move |b| (a, b)));
-            both.filter(|(a, b)| keep(a.0, b.0)).map(|(a, b)| pair(&a.1, &b.1)).sum()
-        };
+        // Two wires' ways can cross: not the same, not from one port or to one port.
+        let distinct = |a: usize, b: usize, ways: &[Vec<[f32; 2]>]| a != b && ways[a].first() != ways[b].first() && ways[a].last() != ways[b].last();
         let count = |ways: &[Vec<[f32; 2]>]| -> usize {
-            let all: Vec<(usize, Near)> = wires.iter().map(|w| cut(*w, ways)).collect();
-            pairs(&all, &|_, _| true)
+            Sections::cut(ways, &wires, &moving).within(&|a, b| distinct(a, b, ways))
         };
         // The crossings among the run's wires of pairs with a wire of the tracks `two`.
         let involving = |ways: &[Vec<[f32; 2]>], two: [usize; 2]| -> usize {
-            let all: Vec<(usize, Near)> = wires.iter().map(|w| cut(*w, ways)).collect();
-            pairs(&all, &|a, b| two.contains(&nets[a]) || two.contains(&nets[b]))
+            let (mine, rest): (Vec<usize>, Vec<usize>) = wires.iter().partition(|w| two.contains(&nets[**w]));
+            let keep = |a: usize, b: usize| distinct(a, b, ways);
+            let mine = Sections::cut(ways, &mine, &moving);
+            mine.within(&keep) + mine.between(&Sections::cut(ways, &rest, &moving), &keep)
         };
         // Of the other wires only those near can cross: about them nothing changes in a run.
         let others = |ways: &[Vec<[f32; 2]>], about: &[Rect]| -> usize {
-            let close: Vec<(usize, Near)> =
-                (0..ways.len()).filter(|b| !apart(&moving, &about[*b]) && !wires.contains(b)).map(|b| cut(b, ways)).collect();
+            let close: Vec<usize> = (0..ways.len()).filter(|b| !apart(&moving, &about[*b]) && !wires.contains(b)).collect();
             self::count(ways.len());
-            let mine: Vec<(usize, Near)> = wires.iter().map(|w| cut(*w, ways)).collect();
-            mine.iter().map(|a| close.iter().map(|b| pair(&a.1, &b.1)).sum::<usize>()).sum()
+            let mine = Sections::cut(ways, &wires, &moving);
+            mine.between(&Sections::cut(ways, &close, &moving), &|a, b| distinct(a, b, ways))
         };
         // Moved to the middle only where that crosses no more of the other wires.
         let before = others(ways, &about);
