@@ -9,7 +9,8 @@ A test binary far over its usual time gets a SLOW line (the history: scripts/che
 Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
 (optimised, debug assertions and overflow checks on), warnings count as failures. `clippy`:
-clippy over the workspace, every warning a failure. `test`: the workspace's tests in the
+clippy over the workspace, every warning a failure. Clippy brings `windows` with it (code gated by
+platform is otherwise seen by CI alone). `test`: the workspace's tests in the
 `verify` profile, the binding tests among them; `test FILE...` only those test files (e.g.
 `test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests; a name may
 carry its directory and `.rs` (dropped), one matching no test file of the workspace is an
@@ -58,6 +59,9 @@ if what[0] == "component" and len(what) not in (2, 3) or what[0] == "component" 
 if "all" in what:
     what = ["spec", "build", "clippy", "test", "release", "windows"]
 STEPS = {"spec", "build", "clippy", "test", "release", "windows"}
+# Clippy brings the Windows cross-checks with it: code gated by platform is otherwise seen by CI alone.
+if "clippy" in what and "windows" not in what:
+    what.insert(what.index("clippy") + 1, "windows")
 # Test files named after `test`: run only those.
 files = []
 for i, w in enumerate(what):
