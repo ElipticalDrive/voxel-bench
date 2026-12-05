@@ -756,17 +756,18 @@ pub fn each_at_once_in<T: Sync, R: Send>(
 
 /// One line of the tally ([`crate::tally::line`]) for a check: the component, the library's
 /// identity, a key of its lists' content (names, the kind of each maker, so a library rebuilt
-/// equal keys alike and a planted wrapper apart), the sampling, and the asking thread's name
-/// (a test's own name under the test harness).
-fn tally_line(lib: &Library, name: &str, sampling: &Sampling) {
+/// equal keys alike and a planted wrapper apart; a maker's captured values unseen), the sampling,
+/// the asking thread's name (a test's own name under the test harness) and the check's seconds.
+fn tally_line(lib: &Library, name: &str, sampling: &Sampling, seconds: f64) {
     let makers: Vec<(&str, usize)> = lib
         .components()
         .iter()
         .map(|(n, m)| {
-            let fat: *const (dyn Fn() -> crate::Component + Send + Sync) = std::sync::Arc::as_ptr(m);
+            type Fat = *const (dyn Fn() -> crate::Component + Send + Sync);
+            let fat: Fat = std::sync::Arc::as_ptr(m);
             // SAFETY: a pointer to a trait object is two words, data then vtable; only the
             // vtable's address is kept, as the kind of the maker, never dereferenced.
-            let [_, vtable] = unsafe { std::mem::transmute::<_, [usize; 2]>(fat) };
+            let [_, vtable] = unsafe { std::mem::transmute::<Fat, [usize; 2]>(fat) };
             (*n, vtable)
         })
         .collect();
@@ -777,7 +778,7 @@ fn tally_line(lib: &Library, name: &str, sampling: &Sampling) {
     ));
     let asker = std::thread::current().name().unwrap_or("?").to_string();
     crate::tally::line(&format!(
-        "{name}\t{}\t{content:016x}\t{:?}/{}/{}\t{asker}",
+        "{name}\t{}\t{content:016x}\t{:?}/{}/{}\t{asker}\t{seconds:.2}",
         lib.identity(),
         sampling.seeds,
         sampling.frames,
@@ -1356,10 +1357,12 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 /// sampled as usual, once more per corner case of the reference with values made to exercise
 /// it ([`crate::Case::made`]).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
+    let start = std::time::Instant::now();
+    let scores = crate::tally::time("check", Some(crate::tally::key(name)), || check_untallied(lib, name, sampling));
     if crate::tally::on() {
-        tally_line(lib, name, sampling);
+        tally_line(lib, name, sampling, start.elapsed().as_secs_f64());
     }
-    crate::tally::time("check", Some(crate::tally::key(name)), || check_untallied(lib, name, sampling))
+    scores
 }
 
 fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
