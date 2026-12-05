@@ -209,6 +209,21 @@ def run_tests(files):
     return max((d[0] for d in done), default=0), text
 
 
+def lead(t):
+    """The component and key a failure's text names first, as `COMPONENT: KEY;` ('' if none):
+    a score's key (`NAME vs REFERENCE (placement)`, as references, the guard and fuzz say it),
+    a swap's node (`FILE: node `ID` as `NAME``, the component second) or a sampled graph's
+    seed (`seed N: ...`, the key alone)."""
+    found = []
+    if m := re.search(r"\b(\w+) vs \w+ \([^)\n]*\)", t):
+        found.append((m.start(), f"{m[1]}: {m[0]};"))
+    if m := re.search(r'([^\s"]+: node `[^`]+`) as `(\w+)`', t):
+        found.append((m.start(), f"{m[2]}: {m[1]};"))
+    if m := re.search(r"\b(seed \d+):", t):
+        found.append((m.start(), f"{m[1]};"))
+    return min(found)[1] if found else ""
+
+
 def tests(name, s, t):
     """Prints a test run's totals and failures; True if it failed."""
     p = f = i = 0
@@ -225,7 +240,7 @@ def tests(name, s, t):
         lines = [l for l in m[2].splitlines() if l.strip()]
         at = next((k for k, l in enumerate(lines) if "panicked at" in l), len(lines))
         shown = lines[:8] if at < 8 else lines[:3] + ["..."] + lines[at:at + 6]
-        print(" FAIL", m[1]); print("  " + "\n  ".join(l[:600] for l in shown))
+        print(" FAIL", *filter(None, [lead(m[2])]), m[1]); print("  " + "\n  ".join(l[:600] for l in shown))
     for m in re.finditer(r"^devices opened anew: (.*)$", t, re.M):
         print(" OPENS", m[1])
     for m in re.finditer(r"^slow: (.*)$", t, re.M):
@@ -285,6 +300,8 @@ def panicked(t):
     """The panic of a test run with `--nocapture` (no `----` block holds it): its first lines."""
     if m := re.search(r"^thread '.*?' \(\d+\) panicked at .*?(?=^note: run with|^\S+ --- FAILED|\Z)", t, re.M | re.S):
         lines = [l for l in m[0].splitlines() if l.strip()]
+        if said := lead(m[0]):
+            print(" FAIL", said)
         print("  " + "\n  ".join(l[:400] for l in lines[:12]) + ("\n  ..." if len(lines) > 12 else ""))
 
 
