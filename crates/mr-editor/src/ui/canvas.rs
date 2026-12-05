@@ -14,7 +14,7 @@ use crate::{
     gesture::{self, Drag, Held, Loose, Target},
     layout,
     routing::Router,
-    scene::{self, BODY, BUILDING, CHIP, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
+    scene::{self, BODY, BUILDING, CHIP, ROUNDS, UNCHANGED, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
     session::State,
 };
 
@@ -229,6 +229,8 @@ struct Drawn<'a> {
     fits: &'a dyn Fn(&Target) -> Option<Result<(), String>>,
     /// What the open menu or picker is of, where that is where it is drawn.
     menu: Option<&'a Of>,
+    /// Per node, what the last frame ran of it ([`scene::ran`]).
+    ran: &'a [(String, usize)],
 }
 
 impl Canvas {
@@ -292,6 +294,7 @@ impl Canvas {
             },
             _ => None,
         };
+        let ran = shown.status.map_or(vec![], |s| scene::ran(graph, s));
         let fits = |t: &Target| drag.as_ref().map(|d| gesture::fits(&editor.library, graph, &d.held, t));
         let mut done = Done::default();
         self.state(ui, &state, editor.paused, &scene, &mut done);
@@ -299,7 +302,7 @@ impl Canvas {
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
         self.asked = None;
-        ui.push_id(("canvas", id), |ui| self.graph(ui, rect, &scene, &Drawn { selected: &selected, camera: &camera, drag: drag.as_ref(), fits: &fits, menu: menu.as_ref() }, &mut done));
+        ui.push_id(("canvas", id), |ui| self.graph(ui, rect, &scene, &Drawn { selected: &selected, camera: &camera, drag: drag.as_ref(), fits: &fits, menu: menu.as_ref(), ran: &ran }, &mut done));
         self.wire(ui, &editor.library, graph, &scene, drag.as_ref(), &mut done);
         done.0.into_iter().for_each(|c| editor.push(c));
     }
@@ -722,8 +725,24 @@ impl Canvas {
             painter.rect(chip, 3.0 * z, BACK, Stroke::new(1.0, super::GREEN.gamma_multiply(0.6)), StrokeKind::Inside);
             painter.galley(chip.center() - g.size() / 2.0, g, super::GREEN);
         }
-        if node.dropped {
-            painter.rect_filled(r, corners, BACK.gamma_multiply(0.5));
+        let ran = match &node.item {
+            Item::Node(id) => drawn.ran.iter().find(|n| n.0 == *id).map(|n| n.1),
+            _ => None,
+        };
+        // What the last frame ran: nothing (dimmed), or rounds of it; once is not said.
+        let said = match ran {
+            Some(0) => Some((UNCHANGED.to_string(), Color32::from_gray(150))),
+            Some(k) if k > 1 => Some((format!("{ROUNDS} ×{k}"), ORANGE)),
+            _ => None,
+        };
+        if node.dropped || ran == Some(0) {
+            painter.rect_filled(r, corners, BACK.gamma_multiply(if node.dropped { 0.5 } else { 0.3 }));
+        }
+        if let Some((text, colour)) = said {
+            let g = painter.layout_no_wrap(text, frame.font(CHIP * Form::at(z).scale()), colour);
+            let chip = Rect::from_center_size(Pos2::new(r.min.x + PAD * z + g.size().x / 2.0, r.min.y - 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
+            painter.rect(chip, 3.0 * z, BACK, Stroke::new(1.0, colour.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.galley(chip.center() - g.size() / 2.0, g, colour);
         }
         for (ports, x, input) in [(&node.inputs, r.min.x, true), (&node.outputs, r.max.x, false)] {
             for p in ports {

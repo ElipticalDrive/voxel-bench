@@ -40,6 +40,9 @@ const TYPE: f32 = 150.0;
 const SUMMARY: f32 = 235.0;
 /// What says that code of a node is being built: on its upper edge, taking no room in it.
 pub const BUILDING: &str = "◔ building";
+/// On a box none of whose functions the last frame ran, and on one run in rounds.
+pub const UNCHANGED: &str = "◌ unchanged";
+pub const ROUNDS: &str = "↻";
 /// How much larger a header alone is.
 const ALONE: f32 = 1.25;
 
@@ -572,6 +575,23 @@ fn folds(knobs: &[Knob], lines: &[boundary::Line]) -> Option<(usize, &'static st
         (lines.iter().filter(|l| !matches!(l, Line::Said(_))).count(), "rows"),
     ];
     of.into_iter().find(|o| o.0 > 0)
+}
+
+/// Per node of `graph` the program places, what the last frame ran of it: the most times one
+/// of its functions ran. 0: none ran, what they read being as before; more than 1: in rounds.
+pub fn ran(graph: &Graph, status: &Status) -> Vec<(String, usize)> {
+    let placed = graph.nodes.iter().filter(|n| status.placement.iter().any(|p| p.0 == n.id));
+    let most = |id: &str| {
+        let mut runs: Vec<(&str, usize)> = vec![];
+        for f in status.ran.iter().filter_map(|r| r.rsplit_once('.').filter(|(n, _)| *n == id).map(|(_, f)| f)) {
+            match runs.iter_mut().find(|r| r.0 == f) {
+                Some(r) => r.1 += 1,
+                None => runs.push((f, 1)),
+            }
+        }
+        runs.iter().map(|r| r.1).max().unwrap_or(0)
+    };
+    placed.map(|n| (n.id.clone(), most(&n.id))).collect()
 }
 
 /// A box with `contents`, sized to them.

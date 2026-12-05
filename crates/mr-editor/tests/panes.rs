@@ -15,6 +15,7 @@ use mr_editor::{
     prefs,
     report::{self, Cell, Group},
     said::Kind,
+    scene,
     session::State,
 };
 use mr_parts::flown::Pose;
@@ -285,4 +286,23 @@ fn a_name_clicked_in_the_status_is_selected() {
     frame(&mut app, vec![click(false)]);
     frame(&mut app, vec![]);
     assert_eq!(app.editor.shown().unwrap().selected, vec![Item::Node(node)]);
+}
+
+/// What the last frame ran, as the canvas marks it on the boxes: each node the program places
+/// is listed with the most times one of its functions ran, as the status's functions give it;
+/// once nothing the spine reads changes, a frame runs some node not at all (listed with 0,
+/// drawn dimmed as unchanged).
+#[test]
+fn the_canvas_marks_what_the_last_frame_ran() {
+    let mut e = editor("spine.graph", &[]);
+    let listed = |e: &Editor| open(e).session.status().map(|s| (scene::ran(open(e).doc.graph(), s), s.ran.clone()));
+    until(&mut e, "a frame ran", |e| listed(e).is_some_and(|(_, ran)| !ran.is_empty()));
+    let (nodes, ran) = listed(&e).unwrap();
+    let ids: BTreeSet<_> = open(&e).doc.graph().nodes.iter().map(|n| n.id.clone()).collect();
+    assert_eq!(nodes.iter().map(|n| n.0.clone()).collect::<BTreeSet<_>>(), ids, "every node is placed");
+    for (id, most) in &nodes {
+        let theirs = ran.iter().filter(|r| r.rsplit_once('.').unwrap().0 == id).count();
+        assert!(*most <= theirs && (*most > 0) == (theirs > 0), "{id}: {most} of {ran:?}");
+    }
+    until(&mut e, "a node unchanged", |e| listed(e).is_some_and(|(nodes, _)| nodes.iter().any(|n| n.1 == 0)));
 }

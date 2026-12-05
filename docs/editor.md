@@ -135,6 +135,9 @@ kernel, when not the default one), its API and devices when stated (a click pick
 ports are on its left edge, output ports on its right, each a dot in its edge type's colour
 with its name; hovering a port says its type and what its declaration says. Its knobs are rows
 under the ports. Where a function of it is being built, `◔ building` is on its upper edge.
+What the last frame ran is marked at the upper left: a box none of whose functions ran (what
+they read being as before) is dimmed with `◌ unchanged`; one whose function ran in rounds says
+`↻ ×N`, N the most times one of them ran. Run once, a box says nothing.
 
 **What the marks mean.**
 
