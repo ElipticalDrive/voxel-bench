@@ -1,3 +1,89 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
-next	quadtree_discover	371
+next	quadtree_discover	408
+quadtree_discover vs quarter_rays (scalar on cpu; fed by random_camera, cell_map, random_changes, block_walk, cell_boxes, random_changes, pixel_holes, triangle_rays, random_triangles, random_camera, random_pose, random_changes, random_camera, random_pose, random_pose)
+	hits	equal	371-407
+		4092/4092	37
+quadtree_discover vs quarter_rays (scalar on cpu; hits gives no orientation; fed by random_camera, cell_map, random_changes, block_walk, cell_boxes, random_changes, pixel_holes, triangle_rays, random_triangles, random_camera, random_pose, random_changes, random_camera, random_pose, random_pose)
+	hits	equal	371-407
+		4092/4092	37
+quadtree_discover vs quarter_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, bitmask_bricks, random_changes, box_bvh_query, cell_boxes, random_changes, pixel_holes, triangle_rays, random_triangles, random_camera, random_pose, random_changes, random_camera, random_pose, random_pose)
+	hits	equal	371-407
+		1736/4092	1
+		1749/4092	1
+		1867/4092	1
+		1869/4092	1
+		1988/4092	1
+		2011/4092	1
+		2043/4092	1
+		2091/4092	1
+		2108/4092	1
+		2153/4092	1
+		2161/4092	1
+		2170/4092	1
+		2186/4092	1
+		2197/4092	1
+		2227/4092	1
+		2242/4092	1
+		2258/4092	1
+		2267/4092	1
+		2282/4092	1
+		2376/4092	1
+		2406/4092	1
+		2431/4092	1
+		2441/4092	1
+		2508/4092	1
+		2512/4092	1
+		2534/4092	1
+		2545/4092	1
+		2552/4092	1
+		2563/4092	1
+		2586/4092	1
+		2666/4092	1
+		2720/4092	1
+		2793/4092	1
+		2850/4092	1
+		2851/4092	1
+		2985/4092	1
+		3002/4092	1
+	hits	kind t	371-407
+quadtree_discover vs quarter_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no orientation; fed by random_camera, bitmask_bricks, random_changes, box_bvh_query, cell_boxes, random_changes, pixel_holes, triangle_rays, random_triangles, random_camera, random_pose, random_changes, random_camera, random_pose, random_pose)
+	hits	equal	371-407
+		1736/4092	1
+		1749/4092	1
+		1867/4092	1
+		1869/4092	1
+		1988/4092	1
+		2011/4092	1
+		2043/4092	1
+		2091/4092	1
+		2108/4092	1
+		2153/4092	1
+		2161/4092	1
+		2170/4092	1
+		2186/4092	1
+		2197/4092	1
+		2227/4092	1
+		2242/4092	1
+		2258/4092	1
+		2267/4092	1
+		2282/4092	1
+		2376/4092	1
+		2406/4092	1
+		2431/4092	1
+		2441/4092	1
+		2508/4092	1
+		2512/4092	1
+		2534/4092	1
+		2545/4092	1
+		2552/4092	1
+		2563/4092	1
+		2586/4092	1
+		2666/4092	1
+		2720/4092	1
+		2793/4092	1
+		2850/4092	1
+		2851/4092	1
+		2985/4092	1
+		3002/4092	1
+	hits	kind t	371-407

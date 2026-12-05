@@ -1,3 +1,177 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
-next	face_raster	371
+next	face_raster	409
+face_raster vs face_rays (scalar on cpu; camera between; view odd; case tie first; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		4356/4356	38
+face_raster vs face_rays (scalar on cpu; camera between; view odd; case tie first; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		4356/4356	38
+face_raster vs face_rays (scalar on cpu; case tie first; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		4092/4092	38
+face_raster vs face_rays (scalar on cpu; case tie first; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		4092/4092	38
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		2397/4356	1
+		2558/4356	1
+		2579/4356	1
+		2671/4356	1
+		2690/4356	1
+		2778/4356	1
+		2800/4356	1
+		2806/4356	1
+		2817/4356	1
+		2856/4356	1
+		2865/4356	1
+		2908/4356	1
+		2933/4356	1
+		2937/4356	1
+		2947/4356	1
+		2990/4356	1
+		3046/4356	1
+		3084/4356	1
+		3131/4356	1
+		3144/4356	1
+		3198/4356	1
+		3210/4356	1
+		3230/4356	1
+		3251/4356	1
+		3304/4356	1
+		3328/4356	2
+		3409/4356	1
+		3468/4356	1
+		3508/4356	1
+		3552/4356	1
+		3590/4356	1
+		3615/4356	1
+		3634/4356	1
+		3750/4356	1
+		3811/4356	1
+		3859/4356	1
+		3997/4356	1
+	hits	kind t	371-408
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		2397/4356	1
+		2558/4356	1
+		2579/4356	1
+		2671/4356	1
+		2690/4356	1
+		2778/4356	1
+		2800/4356	1
+		2806/4356	1
+		2817/4356	1
+		2856/4356	1
+		2865/4356	1
+		2908/4356	1
+		2933/4356	1
+		2937/4356	1
+		2947/4356	1
+		2990/4356	1
+		3046/4356	1
+		3084/4356	1
+		3131/4356	1
+		3144/4356	1
+		3198/4356	1
+		3210/4356	1
+		3230/4356	1
+		3251/4356	1
+		3304/4356	1
+		3328/4356	2
+		3409/4356	1
+		3468/4356	1
+		3508/4356	1
+		3552/4356	1
+		3590/4356	1
+		3615/4356	1
+		3634/4356	1
+		3750/4356	1
+		3811/4356	1
+		3859/4356	1
+		3997/4356	1
+	hits	kind t	371-408
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		1736/4092	1
+		1749/4092	1
+		1809/4092	1
+		1867/4092	1
+		1869/4092	1
+		1988/4092	1
+		2011/4092	1
+		2043/4092	1
+		2091/4092	1
+		2108/4092	1
+		2153/4092	1
+		2161/4092	1
+		2170/4092	1
+		2186/4092	1
+		2197/4092	1
+		2227/4092	1
+		2242/4092	1
+		2258/4092	1
+		2267/4092	1
+		2282/4092	1
+		2312/4092	1
+		2376/4092	1
+		2431/4092	1
+		2441/4092	1
+		2508/4092	1
+		2512/4092	1
+		2534/4092	1
+		2545/4092	1
+		2552/4092	1
+		2563/4092	1
+		2586/4092	1
+		2636/4092	1
+		2666/4092	1
+		2720/4092	1
+		2793/4092	1
+		2850/4092	1
+		2985/4092	1
+		3002/4092	1
+	hits	kind t	371-408
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; hits gives no orientation; fed by random_camera, face_list, random_changes, random_pose)
+	hits	equal	371-408
+		1736/4092	1
+		1749/4092	1
+		1809/4092	1
+		1867/4092	1
+		1869/4092	1
+		1988/4092	1
+		2011/4092	1
+		2043/4092	1
+		2091/4092	1
+		2108/4092	1
+		2153/4092	1
+		2161/4092	1
+		2170/4092	1
+		2186/4092	1
+		2197/4092	1
+		2227/4092	1
+		2242/4092	1
+		2258/4092	1
+		2267/4092	1
+		2282/4092	1
+		2312/4092	1
+		2376/4092	1
+		2431/4092	1
+		2441/4092	1
+		2508/4092	1
+		2512/4092	1
+		2534/4092	1
+		2545/4092	1
+		2552/4092	1
+		2563/4092	1
+		2586/4092	1
+		2636/4092	1
+		2666/4092	1
+		2720/4092	1
+		2793/4092	1
+		2850/4092	1
+		2985/4092	1
+		3002/4092	1
+	hits	kind t	371-408

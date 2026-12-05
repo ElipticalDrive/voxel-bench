@@ -1,3 +1,76 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
-next	pinhole_camera	371
+next	pinhole_camera	408
+pinhole_camera vs pinhole_reference (scalar on cpu; fed by random_pose)
+	camera.rays	equal	371-407
+		78/4092	1
+		83/4092	1
+		99/4092	1
+		108/4092	1
+		122/4092	1
+		124/4092	1
+		125/4092	1
+		133/4092	1
+		135/4092	1
+		136/4092	1
+		139/4092	1
+		146/4092	1
+		152/4092	1
+		157/4092	1
+		163/4092	1
+		166/4092	1
+		169/4092	1
+		171/4092	1
+		172/4092	1
+		176/4092	1
+		178/4092	1
+		182/4092	1
+		184/4092	1
+		187/4092	1
+		192/4092	1
+		199/4092	1
+		200/4092	1
+		205/4092	1
+		207/4092	1
+		210/4092	1
+		218/4092	1
+		221/4092	1
+		222/4092	1
+		231/4092	1
+		247/4092	1
+		248/4092	1
+		317/4092	1
+	camera.rays	kind direction	371-407
+pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_pose)
+	camera.rays	equal	371-407
+		16/4092	2
+		21/4092	2
+		29/4092	1
+		35/4092	1
+		43/4092	1
+		54/4092	1
+		59/4092	1
+		63/4092	1
+		68/4092	1
+		69/4092	1
+		75/4092	1
+		77/4092	2
+		78/4092	1
+		79/4092	1
+		81/4092	1
+		85/4092	2
+		90/4092	2
+		91/4092	1
+		98/4092	2
+		99/4092	1
+		100/4092	1
+		106/4092	2
+		108/4092	1
+		120/4092	1
+		129/4092	1
+		131/4092	1
+		151/4092	1
+		169/4092	1
+		174/4092	1
+		175/4092	1
+	camera.rays	kind direction	371-407

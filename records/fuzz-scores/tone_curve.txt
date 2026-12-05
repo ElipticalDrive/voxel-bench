@@ -1,3 +1,71 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
-next	tone_curve	370
+next	tone_curve	408
+tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)
+	toned	equal	370-407
+		1464/4092	1
+		1480/4092	1
+		1528/4092	1
+		1540/4092	1
+		1544/4092	1
+		1560/4092	1
+		1564/4092	2
+		1572/4092	2
+		1576/4092	2
+		1580/4092	1
+		1592/4092	3
+		1596/4092	2
+		1604/4092	2
+		1608/4092	1
+		1616/4092	2
+		1620/4092	2
+		1628/4092	1
+		1640/4092	1
+		1648/4092	2
+		1656/4092	1
+		1664/4092	1
+		1668/4092	1
+		1684/4092	1
+		1700/4092	1
+		1708/4092	1
+		1724/4092	1
+		1732/4092	1
+		1736/4092	1
+	toned	kind x	370-407
+	toned	kind y	370-407
+	toned	kind z	370-407
+tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)
+	toned	equal	370-407
+		1132/4092	1
+		1188/4092	1
+		1200/4092	1
+		1204/4092	2
+		1224/4092	1
+		1228/4092	3
+		1232/4092	1
+		1240/4092	1
+		1244/4092	1
+		1252/4092	2
+		1256/4092	1
+		1260/4092	1
+		1264/4092	1
+		1268/4092	3
+		1272/4092	1
+		1280/4092	1
+		1284/4092	1
+		1288/4092	1
+		1292/4092	2
+		1304/4092	1
+		1312/4092	1
+		1316/4092	1
+		1328/4092	2
+		1344/4092	1
+		1352/4092	1
+		1356/4092	1
+		1364/4092	1
+		1376/4092	1
+		1380/4092	1
+		1400/4092	1
+	toned	kind x	370-407
+	toned	kind y	370-407
+	toned	kind z	370-407

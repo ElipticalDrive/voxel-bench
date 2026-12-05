@@ -1,3 +1,261 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
-next	column_march	371
+next	column_march	409
+column_march vs height_rays (scalar on cpu; tilt exact; camera level; fed by random_camera, surface_map, random_changes, random_pose)
+	hits	equal	371-408
+		4092/4092	38
+column_march vs height_rays (scalar on cpu; tilt exact; camera level; hits gives no orientation; fed by random_camera, surface_map, random_changes, random_pose)
+	hits	equal	371-408
+		4092/4092	38
+column_march vs height_rays (scalar on cpu; tilt project; fed by random_camera, surface_map, random_changes, random_pose)
+	hits	equal	371-408
+		176/4092	1
+		181/4092	1
+		241/4092	1
+		253/4092	1
+		365/4092	1
+		414/4092	1
+		513/4092	1
+		517/4092	1
+		624/4092	1
+		649/4092	1
+		677/4092	1
+		710/4092	1
+		725/4092	1
+		765/4092	1
+		786/4092	1
+		789/4092	1
+		829/4092	1
+		851/4092	1
+		931/4092	1
+		944/4092	1
+		1079/4092	1
+		1183/4092	1
+		1204/4092	1
+		1224/4092	1
+		1274/4092	1
+		1315/4092	1
+		1334/4092	1
+		1373/4092	1
+		1627/4092	1
+		1669/4092	1
+		1791/4092	1
+		1840/4092	1
+		1871/4092	1
+		1908/4092	1
+		2151/4092	1
+		2197/4092	1
+		2402/4092	1
+		2434/4092	1
+	hits	kind orientation	371-408
+	hits	kind t	371-408
+	hits	kind wrong cell	371-408
+column_march vs height_rays (scalar on cpu; tilt project; hits gives no orientation; fed by random_camera, surface_map, random_changes, random_pose)
+	hits	equal	371-408
+		176/4092	1
+		181/4092	1
+		241/4092	1
+		253/4092	1
+		365/4092	1
+		414/4092	1
+		513/4092	1
+		517/4092	1
+		624/4092	1
+		649/4092	1
+		677/4092	1
+		710/4092	1
+		725/4092	1
+		765/4092	1
+		786/4092	1
+		789/4092	1
+		829/4092	1
+		851/4092	1
+		931/4092	1
+		944/4092	1
+		1079/4092	1
+		1183/4092	1
+		1204/4092	1
+		1224/4092	1
+		1274/4092	1
+		1315/4092	1
+		1334/4092	1
+		1373/4092	1
+		1627/4092	1
+		1669/4092	1
+		1791/4092	1
+		1840/4092	1
+		1871/4092	1
+		1908/4092	1
+		2151/4092	1
+		2197/4092	1
+		2402/4092	1
+		2434/4092	1
+	hits	kind t	371-408
+	hits	kind wrong cell	371-408
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level; fed by random_camera, height_mips, random_changes, random_pose)
+	hits	equal	371-408
+		2174/4092	1
+		2198/4092	1
+		2353/4092	1
+		2371/4092	1
+		2431/4092	1
+		2504/4092	1
+		2565/4092	1
+		2600/4092	1
+		2611/4092	1
+		2730/4092	1
+		2756/4092	1
+		2777/4092	1
+		2847/4092	1
+		2857/4092	1
+		2873/4092	1
+		2883/4092	1
+		2900/4092	1
+		3013/4092	1
+		3031/4092	1
+		3058/4092	1
+		3061/4092	1
+		3065/4092	1
+		3084/4092	1
+		3106/4092	1
+		3166/4092	1
+		3254/4092	1
+		3262/4092	1
+		3269/4092	1
+		3288/4092	1
+		3301/4092	1
+		3390/4092	1
+		3643/4092	1
+		3664/4092	1
+		3695/4092	1
+		3716/4092	1
+		3728/4092	1
+		3732/4092	1
+		3744/4092	1
+	hits	kind t	371-408
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt exact; camera level; hits gives no orientation; fed by random_camera, height_mips, random_changes, random_pose)
+	hits	equal	371-408
+		2174/4092	1
+		2198/4092	1
+		2353/4092	1
+		2371/4092	1
+		2431/4092	1
+		2504/4092	1
+		2565/4092	1
+		2600/4092	1
+		2611/4092	1
+		2730/4092	1
+		2756/4092	1
+		2777/4092	1
+		2847/4092	1
+		2857/4092	1
+		2873/4092	1
+		2883/4092	1
+		2900/4092	1
+		3013/4092	1
+		3031/4092	1
+		3058/4092	1
+		3061/4092	1
+		3065/4092	1
+		3084/4092	1
+		3106/4092	1
+		3166/4092	1
+		3254/4092	1
+		3262/4092	1
+		3269/4092	1
+		3288/4092	1
+		3301/4092	1
+		3390/4092	1
+		3643/4092	1
+		3664/4092	1
+		3695/4092	1
+		3716/4092	1
+		3728/4092	1
+		3732/4092	1
+		3744/4092	1
+	hits	kind t	371-408
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project; fed by random_camera, height_mips, random_changes, random_pose)
+	hits	equal	371-408
+		103/4092	1
+		104/4092	1
+		162/4092	1
+		200/4092	1
+		299/4092	1
+		329/4092	1
+		451/4092	1
+		469/4092	1
+		553/4092	1
+		574/4092	1
+		631/4092	1
+		656/4092	1
+		666/4092	1
+		716/4092	1
+		718/4092	1
+		719/4092	1
+		773/4092	1
+		799/4092	1
+		866/4092	1
+		901/4092	1
+		1036/4092	1
+		1128/4092	1
+		1170/4092	1
+		1174/4092	1
+		1237/4092	1
+		1281/4092	1
+		1285/4092	1
+		1323/4092	1
+		1596/4092	1
+		1614/4092	1
+		1744/4092	1
+		1800/4092	1
+		1816/4092	1
+		1873/4092	1
+		2125/4092	1
+		2180/4092	1
+		2372/4092	1
+		2389/4092	1
+	hits	kind orientation	371-408
+	hits	kind t	371-408
+	hits	kind wrong cell	371-408
+column_march vs height_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; tilt project; hits gives no orientation; fed by random_camera, height_mips, random_changes, random_pose)
+	hits	equal	371-408
+		103/4092	1
+		104/4092	1
+		162/4092	1
+		200/4092	1
+		299/4092	1
+		329/4092	1
+		451/4092	1
+		469/4092	1
+		553/4092	1
+		574/4092	1
+		631/4092	1
+		656/4092	1
+		666/4092	1
+		716/4092	1
+		718/4092	1
+		719/4092	1
+		773/4092	1
+		799/4092	1
+		866/4092	1
+		901/4092	1
+		1036/4092	1
+		1128/4092	1
+		1170/4092	1
+		1174/4092	1
+		1237/4092	1
+		1281/4092	1
+		1285/4092	1
+		1323/4092	1
+		1596/4092	1
+		1614/4092	1
+		1744/4092	1
+		1800/4092	1
+		1816/4092	1
+		1873/4092	1
+		2125/4092	1
+		2180/4092	1
+		2372/4092	1
+		2389/4092	1
+	hits	kind t	371-408
+	hits	kind wrong cell	371-408
