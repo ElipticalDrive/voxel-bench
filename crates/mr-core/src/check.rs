@@ -744,12 +744,45 @@ pub fn each_at_once_in<T: Sync, R: Send>(
                     mine.push((i, pool.run(|| f(item))));
                 }
             };
-            let all: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+            let asker = std::thread::current().name().unwrap_or("").to_string();
+            let spawn = |_| std::thread::Builder::new().name(asker.clone()).spawn_scoped(s, work);
+            let all: Vec<_> = (0..threads).map(|i| spawn(i).expect("a thread")).collect();
             all.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
         })
     });
     done.sort_by_key(|d| d.0);
     done.into_iter().map(|d| d.1).collect()
+}
+
+/// One line of the tally ([`crate::tally::line`]) for a check: the component, the library's
+/// identity, a key of its lists' content (names, the kind of each maker, so a library rebuilt
+/// equal keys alike and a planted wrapper apart), the sampling, and the asking thread's name
+/// (a test's own name under the test harness).
+fn tally_line(lib: &Library, name: &str, sampling: &Sampling) {
+    let makers: Vec<(&str, usize)> = lib
+        .components()
+        .iter()
+        .map(|(n, m)| {
+            let fat: *const (dyn Fn() -> crate::Component + Send + Sync) = std::sync::Arc::as_ptr(m);
+            // SAFETY: a pointer to a trait object is two words, data then vtable; only the
+            // vtable's address is kept, as the kind of the maker, never dereferenced.
+            let [_, vtable] = unsafe { std::mem::transmute::<_, [usize; 2]>(fat) };
+            (*n, vtable)
+        })
+        .collect();
+    let content = crate::tally::key(&(
+        makers,
+        lib.types().iter().map(|(n, t)| (*n, *t as usize)).collect::<Vec<_>>(),
+        lib.apis().iter().map(|a| a.0).collect::<Vec<_>>(),
+    ));
+    let asker = std::thread::current().name().unwrap_or("?").to_string();
+    crate::tally::line(&format!(
+        "{name}\t{}\t{content:016x}\t{:?}/{}/{}\t{asker}",
+        lib.identity(),
+        sampling.seeds,
+        sampling.frames,
+        sampling.ways
+    ));
 }
 
 /// The techniques (compared with a reference of their type) no reference of the library covers:
@@ -1323,6 +1356,9 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 /// sampled as usual, once more per corner case of the reference with values made to exercise
 /// it ([`crate::Case::made`]).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
+    if crate::tally::on() {
+        tally_line(lib, name, sampling);
+    }
     crate::tally::time("check", Some(crate::tally::key(name)), || check_untallied(lib, name, sampling))
 }
 

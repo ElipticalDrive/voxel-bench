@@ -59,3 +59,23 @@ pub fn key<H: std::hash::Hash + ?Sized>(v: &H) -> u64 {
     v.hash(&mut h);
     h.finish()
 }
+
+/// Appends `text` as one line to the file `MR_TALLY` names with `.lines` added, when it names
+/// one: a record of single events (each check asked, say) beside the summed phases.
+pub fn line(text: &str) {
+    static FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        let mut path = std::env::var_os("MR_TALLY")?;
+        path.push(".lines");
+        std::fs::File::create(path).ok().map(Mutex::new)
+    });
+    if let Some(f) = file {
+        use std::io::Write;
+        let _ = writeln!(f.lock().unwrap(), "{text}");
+    }
+}
+
+/// Whether `MR_TALLY` names a file.
+pub fn on() -> bool {
+    table().is_some()
+}
