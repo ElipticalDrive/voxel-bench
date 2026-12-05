@@ -7,7 +7,14 @@
 //! It offers `empty` (descending only where the box meets non-empty octants) and the cursor.
 //! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
 //! its spans stay below 2^30.
-use std::{collections::HashMap, sync::Arc};
+//!
+//! It is kept by the changes alone: a set cell descends, making the nodes it lacks (from the
+//! nodes no octant names, else at the end), a cleared one frees the nodes it leaves empty, a
+//! cell outside the root grows it a level at a time towards the cell (the old root becomes the
+//! new one's child). All is made afresh when the root would pass 2^30 cells a side, when no
+//! cell is left, or when unused nodes reach half of all.
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{self, VoxelVolume},
@@ -29,6 +36,14 @@ pub struct Octree {
     /// offset below the node's level) to 0 (empty) or 1 + the child's node (level >= 2),
     /// or to the material (level 1).
     nodes: Vec<u32>,
+    /// Per axis, how many cells lie at each coordinate: the bounds are its first and last.
+    counts: [BTreeMap<i32, u32>; 3],
+    /// Nodes no octant names (all their words zero).
+    free: Vec<u32>,
+    /// Words of nodes written by changes kept without making all afresh.
+    touched: u64,
+    /// Times all were made afresh.
+    made: u64,
 }
 
 /// Where the last lookups went: the node of level 1 (`a`, 1 + its index; 0: none) with its
@@ -70,8 +85,133 @@ fn within(r: [i32; 3], org: [i32; 3], side: i64) -> bool {
 }
 
 impl Octree {
+    /// The changes applied to the cells, the bounds and the nodes, each by itself where it can
+    /// be; else (or where unused nodes grew to half of all) the nodes made afresh.
+    fn update(&mut self, changes: &[world_changes::Change]) {
+        let mut afresh = false;
+        for ch in changes {
+            let old = self.cells.get(&ch.cell).copied().unwrap_or(0);
+            if old == ch.material {
+                continue;
+            }
+            if ch.material == 0 {
+                self.cells.remove(&ch.cell);
+            } else {
+                self.cells.insert(ch.cell, ch.material);
+            }
+            if (old == 0) != (ch.material == 0) {
+                for a in 0..3 {
+                    let n = self.counts[a].entry(ch.cell[a]).or_insert(0);
+                    if old == 0 {
+                        *n += 1;
+                    } else {
+                        *n -= 1;
+                        if *n == 0 {
+                            self.counts[a].remove(&ch.cell[a]);
+                        }
+                    }
+                }
+            }
+            afresh = afresh || self.levels == 0 || !self.set(ch.cell, ch.material);
+        }
+        if afresh || self.cells.is_empty() || 2 * 8 * self.free.len() > self.nodes.len() {
+            return self.rebuild();
+        }
+        self.bound();
+    }
+
+    /// The bounds from the counts of cells per coordinate.
+    fn bound(&mut self) {
+        let ends = self.counts.each_ref().map(|c| c.first_key_value().zip(c.last_key_value()));
+        if ends.iter().any(|e| e.is_none()) {
+            (self.min, self.size) = ([0; 3], [0; 3]);
+            return;
+        }
+        let ends = ends.map(|e| e.map(|(lo, hi)| (*lo.0, *hi.0)).unwrap());
+        self.min = ends.map(|e| e.0);
+        self.size = ends.map(|e| e.1 - e.0 + 1);
+    }
+
+    /// A node of zeros: one no octant names, else a new one at the end.
+    fn alloc(&mut self) -> usize {
+        self.touched += 8;
+        self.free.pop().map(|n| n as usize).unwrap_or_else(|| {
+            self.nodes.extend([0; 8]);
+            self.nodes.len() / 8 - 1
+        })
+    }
+
+    /// The cell `cell` given the material `m` (0: cleared) in the nodes, the root grown to hold
+    /// it; false (nothing done) where it would pass 2^30 cells a side.
+    fn set(&mut self, cell: [i32; 3], m: u16) -> bool {
+        loop {
+            let r = [0, 1, 2].map(|a| cell[a] as i64 - self.org[a] as i64);
+            let side = 1i64 << self.levels;
+            if (0..3).all(|a| r[a] >= 0 && r[a] < side) {
+                break;
+            }
+            if m == 0 {
+                return true;
+            }
+            if self.levels >= 30 {
+                return false;
+            }
+            // The old root goes where the cell is not: below it on an axis the cell is below.
+            let mut o = 0;
+            for a in 0..3 {
+                if r[a] < 0 {
+                    self.org[a] -= side as i32;
+                    o |= 1 << a;
+                }
+            }
+            let child = self.alloc();
+            self.nodes.copy_within(0..8, child * 8);
+            self.nodes[..8].fill(0);
+            self.nodes[o] = child as u32 + 1;
+            self.levels += 1;
+            self.touched += 8;
+        }
+        let c = [0, 1, 2].map(|a| cell[a] - self.org[a]);
+        // The slots gone through, the root's first.
+        let mut path = [0usize; 32];
+        let mut node = 0;
+        for level in (2..=self.levels).rev() {
+            let slot = node * 8 + octant(c, level - 1);
+            path[level as usize] = slot;
+            if self.nodes[slot] == 0 {
+                if m == 0 {
+                    return true;
+                }
+                let n = self.alloc();
+                self.nodes[slot] = n as u32 + 1;
+                self.touched += 1;
+            }
+            node = self.nodes[slot] as usize - 1;
+        }
+        self.nodes[node * 8 + octant(c, 0)] = m as u32;
+        self.touched += 1;
+        // A cleared cell frees the nodes it leaves empty, going up.
+        let mut level = 2;
+        while m == 0 && node != 0 && self.nodes[node * 8..node * 8 + 8].iter().all(|&w| w == 0) {
+            self.free.push(node as u32);
+            self.nodes[path[level]] = 0;
+            self.touched += 1;
+            node = path[level] / 8;
+            level += 1;
+        }
+        true
+    }
+
     /// The nodes made afresh from the cells.
     fn rebuild(&mut self) {
+        self.made += 1;
+        self.free.clear();
+        self.counts = Default::default();
+        for c in self.cells.keys() {
+            for a in 0..3 {
+                *self.counts[a].entry(c[a]).or_insert(0) += 1;
+            }
+        }
         let mut cells: Vec<_> = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
         cells.sort_unstable();
         let lo = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
@@ -286,15 +426,7 @@ impl DynNode for Node {
             0 => {
                 let changes: &world_changes::Value = io.input(0);
                 if !changes.is_empty() {
-                    let t = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        if ch.material == 0 {
-                            t.cells.remove(&ch.cell);
-                        } else {
-                            t.cells.insert(ch.cell, ch.material);
-                        }
-                    }
-                    t.rebuild();
+                    Arc::make_mut(&mut self.0).update(changes);
                     self.1 += 1;
                 }
             }
@@ -375,5 +507,69 @@ mod tests {
             assert!(!t.empty(c, c.map(|v| v + 1)), "end {i} said empty");
         }
         assert!(t.empty([lo + 1; 3], [hi; 3]), "the inside between the ends said not empty");
+    }
+
+    fn next(s: &mut u64) -> u32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u32
+    }
+
+    /// After random batches of cells set and cleared, in boxes across zero that widen as it
+    /// goes (the root growing, now and then by far cells), the nodes kept by the changes answer
+    /// every lookup, the bounds and `empty` as nodes made afresh; a change writes at most nine
+    /// words per level it goes through and sixteen per level the root grows, and all is made
+    /// afresh in few batches.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 29u64;
+        for round in 0..30 {
+            let mut kept = Octree::default();
+            let mut made = 0;
+            for batch in 0..40 {
+                let mut r = |m: i32| (next(&mut s) % (2 * m as u32 + 1)) as i32 - m;
+                let reach = 2 + batch / 2 + round / 3;
+                let mut changes = vec![];
+                for _ in 0..r(10) + 10 {
+                    let far = r(30) == 30;
+                    let cell = [0; 3].map(|_| if far { r(1 << 12) } else { r(reach) });
+                    let material = if r(2) < 0 { 0 } else { 1 + r(2).unsigned_abs() as u16 };
+                    changes.push(Change { cell, material });
+                }
+                for ch in &changes {
+                    let (before, levels) = (kept.touched, kept.levels);
+                    let made_before = kept.made;
+                    kept.update(std::slice::from_ref(ch));
+                    if kept.made == made_before {
+                        let grown = (kept.levels - levels) as u64;
+                        let bound = 9 * kept.levels as u64 + 16 * grown;
+                        assert!(kept.touched - before <= bound, "round {round}: {}", kept.touched - before);
+                    }
+                }
+                made = kept.made;
+                let mut fresh = Octree { cells: kept.cells.clone(), ..Octree::default() };
+                fresh.rebuild();
+                assert_eq!(kept.bounds(), fresh.bounds(), "round {round}");
+                let mut at = Cursor::default();
+                let (lo, hi) = fresh.bounds();
+                for z in lo[2] - 1..=hi[2] {
+                    for y in lo[1] - 1..=hi[1] {
+                        for x in (lo[0] - 1..=hi[0]).take(64) {
+                            let m = fresh.material([x, y, z]);
+                            assert_eq!(kept.material([x, y, z]), m, "round {round}");
+                            assert_eq!(kept.material_at([x, y, z], &mut at), m, "round {round}");
+                        }
+                    }
+                    if hi[2] - lo[2] > 64 {
+                        break;
+                    }
+                }
+                for _ in 0..20 {
+                    let a = [0; 3].map(|_| r(reach + 2));
+                    let b = a.map(|v| v + 1 + r(3).abs());
+                    assert_eq!(kept.empty(a, b), fresh.empty(a, b), "round {round}");
+                }
+            }
+            assert!(made <= 15, "round {round}: made afresh {made} times");
+        }
     }
 }
