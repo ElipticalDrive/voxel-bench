@@ -1626,13 +1626,23 @@ fn a_planted_region_is_respected() {
     let mut lib = mr_parts::library();
     let apis = lib.apis.clone();
     let native = |api: &str| apis.iter().any(|(n, d)| *n == api && d.facts.native);
-    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(_, c)| {
+    let regions: Vec<Region> = lib.components.iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(n, c)| {
         let c = c();
         let default = |k: &str| c.knobs.iter().find(|d| d.name == k).expect("declared").default;
         // Only regions it stays inside under a setting of its own: at its defaults it may leave
-        // them, so a technique not stating one is seen fed outside.
+        // them, so a technique not stating one is seen fed outside. A stored output's first
+        // frame at the defaults shows whether they do leave it (the size it gives may lie inside).
         let own = |w: &&mr_core::Within| w.when.iter().any(|&(k, v)| default(k) != v);
-        c.outputs.iter().flat_map(|p| p.within.iter().filter(own).map(|w| w.region.at(default))).collect::<Vec<_>>()
+        let first = |p: &mr_core::Port| {
+            let stored = p.stored.as_ref()?;
+            let text = format!("node g = {n}\noutput out = g.{}\n", p.name);
+            let mut program = mr_core::Program::compile(&Graph::parse(&text).unwrap(), &lib).ok()?;
+            Some((stored.download)(&program.frame().unwrap_or_else(|f| panic!("{text}{f}")).remove(0).words, None))
+        };
+        c.outputs.iter().flat_map(|p| {
+            let value = first(p);
+            p.within.iter().filter(own).map(|w| w.region.at(default)).filter(move |r| !value.as_ref().is_some_and(|v| r.contains(v)))
+        }).collect::<Vec<_>>()
     }).collect();
     assert!(!regions.is_empty(), "no generator states a region it can stay inside");
     let (name, input, region) = lib
