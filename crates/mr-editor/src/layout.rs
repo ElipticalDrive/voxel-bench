@@ -363,9 +363,19 @@ fn apart(p: &Rect, q: &Rect) -> bool {
 
 /// How often two ways cross; none for ways from one port or to one port.
 pub fn crossings_of(a: &[[f32; 2]], b: &[[f32; 2]]) -> usize {
-    if a.first() == b.first() || a.last() == b.last() {
+    if !can_cross(a, b) {
         return 0;
     }
+    sections_crossing(a, b)
+}
+
+/// Whether two ways can cross: not from one port, not to one port.
+fn can_cross(a: &[[f32; 2]], b: &[[f32; 2]]) -> bool {
+    a.first() != b.first() && a.last() != b.last()
+}
+
+/// How often sections of `a` cross sections of `b`, ports or not.
+fn sections_crossing(a: &[[f32; 2]], b: &[[f32; 2]]) -> usize {
     if apart(&bounds(a), &bounds(b)) {
         return 0;
     }
@@ -840,11 +850,10 @@ fn diagonals(ways: &mut [Vec<[f32; 2]>], around: &[Rect]) {
             if step && fits {
                 let (q, r) = ([b[0] - dir * rise / 2.0, b[1]], [c[0] + dir * rise / 2.0, c[1]]);
                 let free = !around.iter().any(|o| through(o, q, r));
-                let mut changed = ways[w].clone();
-                (changed[k + 1], changed[k + 2]) = (q, r);
-                let others = |way: &[[f32; 2]]| (0..ways.len()).filter(|o| *o != w).map(|o| crossings_of(way, &ways[o])).sum::<usize>();
-                if free && others(&changed) <= others(&ways[w]) {
-                    ways[w] = changed;
+                // Only the three sections changed cross otherwise: those compared.
+                let others = |piece: &[[f32; 2]]| (0..ways.len()).filter(|o| *o != w && can_cross(&ways[w], &ways[*o])).map(|o| sections_crossing(piece, &ways[o])).sum::<usize>();
+                if free && others(&[a, q, r, d]) <= others(&[a, b, c, d]) {
+                    (ways[w][k + 1], ways[w][k + 2]) = (q, r);
                 }
             }
             k += 1;
