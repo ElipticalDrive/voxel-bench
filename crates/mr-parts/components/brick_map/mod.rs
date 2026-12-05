@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
 };
@@ -16,8 +16,8 @@ use mr_core::{Component, Cursor, CursorValue};
 
 #[derive(Clone, Default)]
 pub struct Bricks {
-    /// A box holding every non-empty cell: lowest cell and cells a side (none yet: zero). It
-    /// grows to hold each change and never shrinks.
+    /// A box holding every non-empty cell: lowest cell and cells a side (none: zero). It grows
+    /// to hold a batch's changes and shrinks to the cells' bounds after it.
     min: [i32; 3],
     size: [i32; 3],
     /// The bricks the box touches: the lowest (a cell's coordinates divided by 4, rounded
@@ -32,8 +32,10 @@ pub struct Bricks {
     counts: Vec<u32>,
     /// The free places of `pool`, reused before it grows.
     free: Vec<u32>,
-    /// Words of `top` and `pool` written by changes (growing the box not counted).
+    /// Words of `top` and `pool` written by changes (re-laying the top level not counted).
     touched: u64,
+    /// The bounds of the non-empty cells.
+    extent: Extent,
 }
 
 /// Where the last lookup went down to: the brick and `known` = 1 + its top entry (0: none
@@ -56,30 +58,36 @@ impl CursorValue for At {
 }
 
 impl Bricks {
-    /// Grows the box to hold the cells from `lo` to `hi` (both included), the top level
-    /// copied entry by entry; the pool stays as it is.
+    /// Grows the box to hold the cells from `lo` to `hi` (both included) beside what it holds.
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
-        let (min, max) = if self.size[0] == 0 {
-            (lo, hi.map(|v| v + 1))
-        } else {
-            let max = [0, 1, 2].map(|a| self.min[a] + self.size[a]);
-            ([0, 1, 2].map(|a| self.min[a].min(lo[a])), [0, 1, 2].map(|a| max[a].max(hi[a] + 1)))
-        };
-        if self.size[0] != 0 && min == self.min && (0..3).all(|a| max[a] == self.min[a] + self.size[a]) {
+        let (mut min, mut end) = (lo, hi.map(|v| v + 1));
+        if self.size != [0; 3] {
+            min = [0, 1, 2].map(|a| min[a].min(self.min[a]));
+            end = [0, 1, 2].map(|a| end[a].max(self.min[a] + self.size[a]));
+        }
+        self.relay(min, [0, 1, 2].map(|a| end[a] - min[a]));
+    }
+
+    /// The box set to `min` and `size` (holding every non-empty cell); the top level laid
+    /// anew, entry by entry, only where the bricks it touches change. The pool stays as it is.
+    fn relay(&mut self, min: [i32; 3], size: [i32; 3]) {
+        let bmin = min.map(|v| v >> 2);
+        let last = |a: usize| (min[a] + size[a] - 1) >> 2;
+        let bsize = [0, 1, 2].map(|a| if size[a] == 0 { 0 } else { last(a) - bmin[a] + 1 });
+        (self.min, self.size) = (min, size);
+        if (bmin, bsize) == (self.bmin, self.bsize) {
             return;
         }
-        let bmin = min.map(|v| v >> 2);
-        let bsize = [0, 1, 2].map(|a| ((max[a] - 1) >> 2) - bmin[a] + 1);
         let mut top = vec![0; (bsize[0] * bsize[1] * bsize[2]) as usize];
-        for z in 0..self.bsize[2] {
-            for y in 0..self.bsize[1] {
-                for x in 0..self.bsize[0] {
-                    let r = [self.bmin[0] + x - bmin[0], self.bmin[1] + y - bmin[1], self.bmin[2] + z - bmin[2]];
-                    top[((r[2] * bsize[1] + r[1]) * bsize[0] + r[0]) as usize] = self.top[((z * self.bsize[1] + y) * self.bsize[0] + x) as usize];
+        for z in 0..bsize[2] {
+            for y in 0..bsize[1] {
+                for x in 0..bsize[0] {
+                    let b = [bmin[0] + x, bmin[1] + y, bmin[2] + z];
+                    top[((z * bsize[1] + y) * bsize[0] + x) as usize] = self.entry(b);
                 }
             }
         }
-        (self.min, self.size, self.bmin, self.bsize, self.top) = (min, [0, 1, 2].map(|a| max[a] - min[a]), bmin, bsize, top);
+        (self.bmin, self.bsize, self.top) = (bmin, bsize, top);
     }
 
     /// One change applied: its cell's word in the pool, and the brick's top entry where the
@@ -93,6 +101,9 @@ impl Bricks {
         let old = self.cell(e, cell);
         if old == m {
             return;
+        }
+        if (old == 0) != (m == 0) {
+            self.extent.count(cell, m != 0);
         }
         let place = if e != 0 {
             e as usize - 1
@@ -256,6 +267,11 @@ impl Layout for Bricks {
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         self.apply(cell, material);
     }
+    /// The box shrunk to the cells' bounds.
+    fn settle(&mut self, _: &Self::By) {
+        let (min, size) = self.extent.bounds();
+        self.relay(min, size);
+    }
     fn words(&self) -> Vec<Vec<u32>> {
         let header = [self.min, self.size, self.bmin, self.bsize].concat().into_iter().map(|v| v as u32).collect();
         vec![header, self.top.clone(), self.pool.clone()]
@@ -293,26 +309,20 @@ mod tests {
 
     /// The levels made afresh from every non-empty cell, in one batch in the cells' order:
     /// the box just holding them.
-    fn rebuilt(cells: &HashMap<[i32; 3], u16>) -> Bricks {
-        let mut b = Bricks::default();
-        let mut sorted: Vec<_> = cells.iter().map(|(&c, &m)| (c, m)).collect();
-        sorted.sort_unstable();
-        if let (Some(lo), Some(hi)) = (
-            sorted.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i]))),
-            sorted.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i]))),
-        ) {
-            b.reach(lo, hi);
-        }
-        for (c, m) in sorted {
-            b.apply(c, m);
-        }
-        b
+    fn rebuilt(cells: &HashMap<[i32; 3], u16>) -> Arc<Bricks> {
+        let change = |(&cell, &material): (&[i32; 3], &u16)| world_changes::Change { cell, material };
+        let mut sorted: Vec<_> = cells.iter().map(change).collect();
+        sorted.sort_unstable_by_key(|c| c.cell);
+        let mut node = Node::default();
+        node.update(&Arc::new(sorted));
+        node.volume()
     }
 
     /// After random batches of changes (cells set, changed, cleared, bricks emptied and
     /// filled again) the levels kept by the changes answer every lookup and every brick's
-    /// `empty` as the levels made afresh; each change writes at most two words (its cell's
-    /// and its brick's top entry), and the pool grows only by bricks non-empty at once.
+    /// `empty` and the same bounds as the levels made afresh; each change writes at most two
+    /// words (its cell's and its brick's top entry; the top level is laid anew only where the
+    /// bounds' bricks change), and the pool grows only by bricks non-empty at once.
     #[test]
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 11u64;
@@ -330,16 +340,7 @@ mod tests {
                 }
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| world_changes::Change { cell, material }).collect();
                 let before = node.volume().touched;
-                let b = node.layout();
-                if let (Some(lo), Some(hi)) = (
-                    changes.iter().filter(|c| c.material != 0).map(|c| c.cell).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i]))),
-                    changes.iter().filter(|c| c.material != 0).map(|c| c.cell).reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i]))),
-                ) {
-                    b.reach(lo, hi);
-                }
-                for ch in &changes {
-                    b.apply(ch.cell, ch.material);
-                }
+                node.update(&Arc::new(changes.clone()));
                 assert!(node.volume().touched - before <= 2 * changes.len() as u64, "round {round}");
                 // Within a batch at most the bricks non-empty before or after it are at once.
                 let mut bricks: std::collections::HashSet<_> = cells.keys().map(|c| c.map(|v| v >> 2)).collect();
@@ -353,6 +354,11 @@ mod tests {
                 let kept = &node.volume();
                 assert!(kept.counts.len() <= most, "round {round}: pool of {} places", kept.counts.len());
                 let (lo, hi) = kept.bounds();
+                if cells.is_empty() {
+                    assert_eq!(kept.size, [0; 3], "round {round}");
+                } else {
+                    assert_eq!((lo, hi), fresh.bounds(), "round {round}");
+                }
                 for z in lo[2] - 4..hi[2] + 4 {
                     for y in lo[1] - 4..hi[1] + 4 {
                         for x in lo[0] - 4..hi[0] + 4 {
