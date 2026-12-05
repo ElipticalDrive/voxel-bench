@@ -104,6 +104,7 @@ pub fn component() -> Component {
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Reference: the nearest point whose cube the closest approach of the pixel's camera ray lies in.",
             mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),

@@ -54,6 +54,7 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
+        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "Reinhard's operator with a white point: each channel c >= 0 to c / (1 + c) · (1 + c / white²).",
             mr_core::node_maker(|k| {

@@ -93,6 +93,7 @@ pub fn component() -> Component {
         functions: vec![field::map::function("dithered", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{dithered}"))],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Ordered dithering by a 16x16 blue-noise matrix: each channel in [0, 1] to the level floor(255 c + (R + 1/2) / 256) (lossy: the reference thresholds by the 4x4 Bayer matrix).",
             mr_core::node_maker(|_| Box::new(Node)),

@@ -160,6 +160,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "The nearest point covering each pixel, points splatted into the screen.",
             mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, held: ray_query::held_out(k, 0) })),

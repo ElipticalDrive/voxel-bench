@@ -48,6 +48,7 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "aces")],
+        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "The fitted ACES curve: each channel c >= 0 to c (2.51 c + 0.03) / (c (2.43 c + 0.59) + 0.14), at most 1.",
             mr_core::node_maker(|_| Box::new(Node)),

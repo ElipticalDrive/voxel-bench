@@ -102,6 +102,7 @@ pub fn component() -> Component {
             ..FnDecl::new("filled", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "The hits with the pixels of odd x + y filled from their neighbours: the nearest of those left, above, right and below.",
             mr_core::node_maker(|k| Box::new(Node { held_in: ray_query::held_in(k, 0), held_out: ray_query::held_out(k, 0) })),

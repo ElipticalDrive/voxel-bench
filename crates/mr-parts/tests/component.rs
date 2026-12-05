@@ -46,8 +46,6 @@ fn the_library_takes_it() {
     }
     let lib = mr_parts::library();
     let c = lib.component(&name).unwrap_or_else(|| panic!("`{name}` is in no library"));
-    // Read by check.py: whether its doc states it lossy, so a score below 100 % is expected.
-    println!("lossy: {}", c.doc.to_lowercase().contains("lossy"));
     if let Some(why) = mr_core::meta::refusal(&lib, &name, &c) {
         panic!("{name}: the library refuses it: {why}");
     }

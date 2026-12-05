@@ -229,7 +229,7 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("colour", "hits", "query")),
         ],
         meta: &[("is", "technique"), ("light", "occluded")],
-        // NEW(corner_ao): the component's doc (next line): say what it does, `lossy` where it is
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "The material's colour times the side's light times the voxel corner occlusion of the face (lossy: not the reference's occlusion rays), plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
             mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0)))),

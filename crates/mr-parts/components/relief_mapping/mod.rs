@@ -239,6 +239,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Searches along the ray in fixed steps for the first point inside a column, then halves: lossy, thin features missed.",
             mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0), k.get("step") as f32, k.get("refine") as u32))),

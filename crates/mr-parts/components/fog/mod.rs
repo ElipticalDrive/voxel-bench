@@ -138,6 +138,7 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting])),
         ],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Colour from the material, times the light on the face's side; blended towards the sky by the hit's distance, 1 - exp(-density * t) (lossy: the reference does not blend); sky on a miss. Unlit: the material's colour, black on a miss.",
             mr_core::node_maker(|k| {

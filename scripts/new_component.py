@@ -70,13 +70,13 @@ def marked(text):
         elif re.match(r"(pub(\(crate\))? )?const \w+: &str = ", t):
             what = "code", "code an API reads (WGSL text, or the path of the scalar function): rewrite"
         elif re.match(r"(pub(\(crate\))? )?fn component\(\)", t):
-            what = "fact", "the component's ports, knobs, functions and facts: state this technique's (cases, regions, knobs, apis)"
+            what = "fact", "the component's ports, knobs, functions and facts: state this technique's (cases, regions, knobs, apis, loss)"
         elif re.match(r"(pub(\(crate\))? )?(const )?fn \w+", t) and not in_test:
             what = "code", "the pattern's code: rewrite, or keep where it is the same"
         elif t.startswith("cases:") or t.startswith("regions:"):
             what = "fact", "a fact of the pattern: true of this technique?"
         elif re.match(r"\.\.Component::new\(", t) and i + 1 < len(lines):
-            what = "doc", "the component's doc (next line): say what it does, `lossy` where it is"
+            what = "doc", "the component's doc (next line): say what it does (lossy by design or rounding otherwise than its reference: `loss`)"
         elif t.startswith("fn it_") or (in_test and re.match(r"fn \w+\(\)", t)):
             what = "test", "a unit test of the pattern: keep its form, compare with the reference (mr_testing::same_bits)"
         if what:

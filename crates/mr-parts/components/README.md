@@ -16,8 +16,8 @@ answers, the check against its reference, its scores printed and guarded): secon
    gives or reads in the type's other techniques and the checks to come. `--dry-run` writes
    nothing.
 2. Rewrite each marked place and drop its mark (`grep -n 'NEW(NAME)' .../NAME/`): the module
-   doc and the component's doc (`lossy` there if it is so by design), the facts (cases,
-   regions, knobs, the APIs it has code for), its scalar code, its WGSL where PATTERN has some.
+   doc and the component's doc, the facts (cases, regions, knobs, `loss`: `Loss::Design`
+   where it is lossy by design, `Loss::Rounding` where it rounds otherwise than its reference, the APIs it has code for), its scalar code, its WGSL where PATTERN has some.
 3. Its unit test first: its scalar function against its type's reference, bit for bit, over a
    few thousand made inputs with ties, in seconds; the helper is
    `use mr_testing::same_bits::{Made, same_bits};` in the test module.
@@ -27,7 +27,7 @@ answers, the check against its reference, its scores printed and guarded): secon
    shipped graphs of its type with it in each node's place, (g) sampled graphs drawing it,
    (e) its score records written by `multirenderer scores record NAME` from the binary just
    built (`records/node-scores/NAME.txt`; `--no-record`: not). A new key below 100 % of a
-   component whose doc does not say `lossy` is printed loudly.
+   component stating no `loss` is printed loudly.
 
 ## Arguments of a function's code
 

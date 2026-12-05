@@ -65,6 +65,7 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Reinhard's operator on luminance: L = 0.2126 r + 0.7152 g + 0.0722 b to L (1 + L / white²) / (1 + L), the colour scaled by the ratio (lossy: the reference tones each channel, equal only for grey).",
             mr_core::node_maker(|k| {

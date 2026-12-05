@@ -146,6 +146,7 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique"), ("projection", "panoramic")],
+        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "An equirectangular camera over the full sphere as the camera data gives it (pose); y is up.",
             mr_core::node_maker(|_| Box::new(Node { camera: Arc::new(aimed(&View::EMPTY)), version: 0 })),

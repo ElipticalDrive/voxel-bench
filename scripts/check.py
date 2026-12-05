@@ -34,7 +34,8 @@ one name); (g) the sampled graphs drawing it among the first seeds (sampled.rs f
 name, at most a few graphs); (e) its score records written by
 `multirenderer scores record NAME` from the binary just built with the feature `planted`, as
 the tests build the library, so the record holds the keys they compare (`--no-record`: not), each new
-key below 100 % of a component whose doc does not say `lossy` printed loudly, last."""
+key below 100 % of a component whose declaration states no loss (`Component::loss`; the binary
+says `unstated loss:`) printed loudly, last."""
 import collections
 import concurrent.futures
 import os
@@ -365,7 +366,6 @@ def component(name, record):
     env = {"MR_CHECK_COMPONENT": name}
     s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact", "--nocapture",
                   "its_directory_keeps_the_naming_rule", "the_library_takes_it"], logs / "test-component-rules.log", env)
-    lossy = "lossy: true" in t
     stage("(b) rules", tests(f"(b) {name}: binding and metadata rules", s, t))
     s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact",
                   "its_wgsl_is_well_formed"], logs / "test-component-wgsl.log", env)
@@ -406,13 +406,13 @@ def component(name, record):
     for line in (l for l in r.stdout.splitlines() if ": not recorded: " in l):
         print(f"(e) {line}")
     after = recorded(path)
-    new = {k: v for k, v in after.items() if k not in before}
-    low = [f"{k[0]}\t{k[1]}\t{e}/{n}" for k, (e, n) in sorted(new.items()) if e < n]
+    new = [k for k in after if k not in before]
+    unstated = [l.removeprefix("unstated loss: ") for l in r.stdout.splitlines() if l.startswith("unstated loss: ")]
     print(f"(e) {name}: {len(new)} keys recorded anew, {len(after)} in {path.relative_to(ROOT)}")
     print(f"component {name}: ok (stages: {', '.join(stages)})")
-    if low and not lossy:
-        print(f"!!! {name}: {len(low)} NEW KEYS BELOW 100 % and its doc does not say `lossy`:")
-        print("!!! " + "\n!!! ".join(low))
+    if unstated:
+        print(f"!!! {name}: {len(unstated)} NEW KEYS BELOW 100 % and its declaration states no loss (`loss`):")
+        print("!!! " + "\n!!! ".join(unstated))
     return 0
 
 

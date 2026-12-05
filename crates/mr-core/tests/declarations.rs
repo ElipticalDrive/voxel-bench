@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use mr_core::{
-    Access, Cases, Component, Domain, DynNode, EdgeOf, FnDecl, KnobDecl, Library, Meaning, MetaField, MetaValue,
+    Access, Cases, Component, Domain, DynNode, EdgeOf, FnDecl, KnobDecl, Library, Loss, Meaning, MetaField, MetaValue,
     NodeType, Out, Port, Read, Stored, Value, Write, known, known_maker, meta, node_maker,
 };
 
@@ -26,7 +26,7 @@ fn download(_: &[u32], _: Option<Value>) -> Value {
 fn same(a: &Component, b: &Component) -> bool {
     let d = |c: &Component| {
         format!(
-            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
             c.doc,
             c.inputs,
             c.outputs,
@@ -35,6 +35,7 @@ fn same(a: &Component, b: &Component) -> bool {
             c.code,
             c.meta,
             c.cases,
+            c.loss,
             (c.known)().len()
         )
     };
@@ -73,6 +74,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         meta: &[("is", "technique")],
         known: known_maker(known::none),
         cases: Cases { decides: vec![], rank: None, keeps: vec![] },
+        loss: Loss::None,
     };
     assert!(same(&short, &full));
     let read = Read::Input { input: 0, how: Access::AtOwn };

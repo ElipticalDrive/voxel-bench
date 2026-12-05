@@ -73,6 +73,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", camera_data::pixels) }],
         code: vec![("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "A tone curve by a lookup table: c (1 + c / white²) / (1 + c) at `size` points over [0, range], each channel interpolated linearly (lossy: interpolation between table points).",
             mr_core::node_maker(|k| {

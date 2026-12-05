@@ -148,6 +148,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Samples the ray at a fixed step and reports the first non-empty cell: lossy, thin cells missed.",
             mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0), k.get("step") as f32))),

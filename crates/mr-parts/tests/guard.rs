@@ -2,14 +2,14 @@
 //! of a technique under its own name, is caught as worse than the technique's recorded score,
 //! the message naming the key, both scores and the kind of difference; the unbroken technique
 //! passes; a component lossy by design scores lower without failing while no record exists,
-//! then fails only once it gets worse; a library gaining a provider gives new keys beside the
-//! recorded ones, and a key recorded that a component checked no longer gives (its providers
+//! its new keys below 100 % shown only while it states no loss, then fails only once it gets
+//! worse; a library gaining a provider gives new keys beside the recorded ones, and a key recorded that a component checked no longer gives (its providers
 //! gone included) fails until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
 use mr_core::check::{Sampling, check, has_reference};
-use mr_core::guard::{Records, Verdict, failures, key, split_fed};
-use mr_core::{Component, Domain, Library};
+use mr_core::guard::{Records, Verdict, failures, key, split_fed, unstated};
+use mr_core::{Component, Domain, Library, Loss};
 use mr_parts::planted::Dropping;
 
 /// A technique with a reference of its type, code in a native API for every function (so it
@@ -55,6 +55,15 @@ fn planted(name: &'static str, function: usize, dropped: fn(usize) -> bool) -> L
                 }
             });
         }
+    }
+    lib
+}
+
+/// `lib` with component `name` stating `loss` ([`Component::loss`]).
+fn stating(mut lib: Library, name: &str, loss: Loss) -> Library {
+    for (_, make) in lib.components_mut().iter_mut().filter(|(n, _)| *n == name) {
+        let original = make.clone();
+        *make = mr_core::component_maker(move || Component { loss, ..original() });
     }
     lib
 }
@@ -113,7 +122,15 @@ fn a_lossy_component_fails_only_when_worse_than_recorded() {
     let mut records = Records::default();
     let judged = records.judge(&lib, &lossy);
     assert!(failures(&judged).is_empty() && judged.iter().any(|j| j.verdict == Verdict::New));
+    // Its new keys below 100 % shown while its declaration states no loss; none once it states
+    // a loss (by design or by rounding).
+    let said = unstated(&stating(mr_parts::library(), name, Loss::None), &judged);
+    assert!(!said.is_empty() && said.iter().all(|s| s.starts_with("unstated loss: ") && s.contains(name)), "{said:?}");
+    for loss in [Loss::Design, Loss::Rounding] {
+        assert!(unstated(&stating(mr_parts::library(), name, loss), &judged).is_empty(), "{loss:?}");
+    }
     records.take(&judged);
+    assert!(unstated(&stating(mr_parts::library(), name, Loss::None), &records.judge(&lib, &lossy)).is_empty(), "a recorded key shown");
     let same = records.judge(&lib, &check(&planted(name, function, |calls| calls % 4 == 0), name, &sampling()));
     assert!(failures(&same).is_empty(), "{:?}", failures(&same));
     let lossier = records.judge(&lib, &check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));

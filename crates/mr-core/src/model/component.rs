@@ -31,6 +31,25 @@ pub struct Component {
     /// Its corner cases ([`Cases`]): on a reference, the ones it decides; on a technique, the
     /// mode it keeps of each.
     pub cases: Cases,
+    /// Whether it may score below 100 % against its type's reference, and why ([`Loss`]): read
+    /// by the guard ([`crate::guard::unstated`]), never searched for in its doc.
+    pub loss: Loss,
+}
+
+/// What a component states of its scores against its type's reference: a score below 100 % of
+/// a component stating [`Loss::None`] is shown loudly when first recorded
+/// ([`crate::guard::unstated`]); the others are expected to score lower.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Loss {
+    /// Exact: equal to the reference wherever its regions and cases hold.
+    #[default]
+    None,
+    /// Right, but rounding otherwise than the reference does (f32 in another order against a
+    /// once-rounded f64): every difference a few rounding steps.
+    Rounding,
+    /// Lossy by design: a technique giving up exactness (fewer rays, fixed steps, another
+    /// filter or pattern than the reference's).
+    Design,
 }
 
 /// Corner cases (= edge cases): inputs on which several answers are each right by some policy
@@ -114,7 +133,7 @@ impl Default for Keeps {
 impl Component {
     /// A component described by `doc`, its nodes made by `new`, stating nothing else: no
     /// ports, knobs, functions, code or metadata, no known answers ([`crate::known::none`]),
-    /// no cases. A declaration states what differs from it (`..Component::new(doc, new)`).
+    /// no cases, no loss. A declaration states what differs from it (`..Component::new(doc, new)`).
     pub fn new(doc: &'static str, new: MakeNode) -> Component {
         Component {
             doc,
@@ -127,6 +146,7 @@ impl Component {
             meta: &[],
             known: crate::known_maker(crate::known::none),
             cases: Cases::default(),
+            loss: Loss::None,
         }
     }
     /// The code the component gives for API `api`, if any.

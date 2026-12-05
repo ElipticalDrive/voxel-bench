@@ -65,6 +65,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{vignetted}"))],
         meta: &[("is", "technique"), ("effect", "vignetting")],
+        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "A vignette: each pixel's colour scaled by max(0, 1 - strength · d²), d² 1 at the corners.",
             mr_core::node_maker(|k| Box::new(Node { s: k.get("strength") as f32 })),

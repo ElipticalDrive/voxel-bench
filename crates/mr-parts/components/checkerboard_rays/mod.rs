@@ -126,6 +126,7 @@ pub fn component() -> Component {
         ],
         code: vec![("scalar", ray_query::holdings_code!("hits, advance", "hits", "query"))],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "The first hit along the camera's ray through half the pixels, a checkerboard alternating by frame, each other pixel given its cast neighbour's.",
             mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, frame: 0, held: ray_query::held_out(k, 0) })),

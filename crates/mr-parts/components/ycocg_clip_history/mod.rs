@@ -135,6 +135,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
         meta: &[("is", "technique")],
+            loss: mr_core::Loss::Design,
             ..Component::new(
             "Temporal accumulation with the history clamped in YCoCg: last frame's colour clamped into the 3x3 range of the colours' YCoCg, blended in by weight (lossy: the reference does not clamp).",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32 })),

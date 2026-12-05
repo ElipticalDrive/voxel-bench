@@ -413,6 +413,7 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("discover, sight", "hits"))],
         meta: &[("is", "technique")],
         known: mr_core::known_maker(known::answers),
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Lossy: tiles accepted where their corner rays meet one face (each pixel then meets that face's square) or all miss (small tiles), else split; small tiles cast.",
             mr_core::node_maker(|k| {

@@ -53,6 +53,7 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
+        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "A tone curve: each channel c >= 0 to c (1 + c / white²) / (1 + c); white becomes 1.",
             mr_core::node_maker(|k| {

@@ -150,6 +150,7 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique"), ("projection", "orthographic")],
+        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "An orthographic camera as the camera data gives it (pose, lens shift), the view's height a knob; y is up.",
             mr_core::node_maker(|k| {

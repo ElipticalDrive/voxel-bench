@@ -65,6 +65,7 @@ pub fn component() -> Component {
         functions: vec![field::map::function("dithered", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{dithered}"))],
         meta: &[("is", "technique")],
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Dithering by interleaved gradient noise: each channel in [0, 1] to the level floor(255 c + n), n = fract(52.98 fract(0.0671 x + 0.00584 y)) (lossy: the reference thresholds by the Bayer table).",
             mr_core::node_maker(|_| Box::new(Node)),
