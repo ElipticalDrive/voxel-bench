@@ -66,6 +66,10 @@ pub fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
     ui.data_mut(|d| d.insert_temp(id, kept.clone()));
     ScrollArea::vertical().id_salt("log").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
         const COLUMNS: &[(&str, bool)] = &[("seconds", true), ("graph", false), ("kind", false), ("what", false)];
+        if kept.2.is_empty() {
+            let kinds = Kind::ALL.iter().filter(|k| !editor.hidden.contains(k)).map(|k| k.name()).collect::<Vec<_>>();
+            ui.weak(format!("Nothing yet: what happens is listed here as it does, of the kinds ticked ({}).", kinds.join(", ")));
+        }
         if let Some((item, n)) = table::draw(ui, "log", COLUMNS, &kept.2) {
             pushed.push(Command::PickIn(Which::Named(kept.1[n].clone()), item));
         }

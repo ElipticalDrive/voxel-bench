@@ -1305,4 +1305,13 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     h.frames(3);
     let begin = line(&h, "An empty graph");
     assert!(begin.contains(keys::MENU.doc) && begin.contains(keys::ADD.doc), "{begin}");
+    // Panes with nothing to list say how it gets there.
+    h.run("collapse right off");
+    h.run("collapse bottom off");
+    for (pane, said) in [("knobs", "add a node"), ("inputs", "add an input node")] {
+        h.run(&format!("front {pane}"));
+        h.frames(2);
+        let reached = format!("{} on the canvas's background: {said})", keys::MENU.names());
+        assert!(h.texts.iter().any(|t| t.0.contains(&reached)), "{pane}: {:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+    }
 }

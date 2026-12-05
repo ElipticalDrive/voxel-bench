@@ -88,7 +88,10 @@ impl Settings {
                 }
             }
             if !any {
-                ui.weak(if self.filter.trim().is_empty() { "The graph has no knobs." } else { "No knob is as the filter says." });
+                match self.filter.trim().is_empty() {
+                    true => ui.weak(format!("The graph has no knobs: a node's are listed here once it has any ({}).", super::hint::reached(super::menu::ADD_NODE))),
+                    false => ui.weak("No knob is as the filter says."),
+                };
             }
         });
         drop(groups);

@@ -46,6 +46,11 @@ pub fn draw(ui: &Ui, rect: Rect, on: On, under: Option<&Under>) {
     painter.galley(strip.min + Vec2::new(6.0, 3.0), g, Color32::from_gray(200));
 }
 
+/// How an entry of the canvas's background menu is reached, in words.
+pub fn reached(entry: &str) -> String {
+    format!("{} on the canvas's background: {entry}", keys::MENU.names())
+}
+
 /// How to begin, in the middle of an empty graph's `rect`.
 pub fn begin(ui: &Ui, rect: Rect) {
     let lines = [

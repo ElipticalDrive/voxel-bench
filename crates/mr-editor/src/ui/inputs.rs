@@ -44,7 +44,10 @@ impl Inputs {
                 commands.extend(lines::all(ui, ui.id().with(("inputs", open.id, &i.name)), kept));
             }
             if !any {
-                ui.weak(if self.filter.trim().is_empty() { "The graph has no inputs." } else { "No input is as the filter says." });
+                match self.filter.trim().is_empty() {
+                    true => ui.weak(format!("The graph has no inputs: an input node is listed here once there is one ({}).", super::hint::reached(super::menu::ADD_INPUT))),
+                    false => ui.weak("No input is as the filter says."),
+                };
             }
         });
         commands.into_iter().for_each(|c| editor.push(c));

@@ -466,7 +466,8 @@ gestures of this table made there; holding Shift, Alt or Ctrl lists those made w
 the window's), and the line says which modifiers make more there. While a wire is dragged it
 names the port or the background under the pointer and what letting go there does, or why a
 port does not fit. An empty graph says in the canvas's middle how to begin: the background's
-menu (add a node, add an input node), a component dragged from the library, 📂 Open.
+menu (add a node, add an input node), a component dragged from the library, 📂 Open. The
+Knobs, Inputs and Log panes with nothing to list say what they would list and how it gets there.
 
 **Everywhere**
 
