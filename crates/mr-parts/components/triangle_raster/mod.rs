@@ -13,7 +13,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     ray_query::{self, Hit, Set},
-    triangles::{self, Triangle, meet::{self, meet}},
+    triangles::{self, Triangle, meet},
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -31,12 +31,13 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, tri: Triangle) {
     let c = vec3<f32>(tri.cx, tri.cy, tri.cz);
     let tmax = f32($knob.tmax);
     let r = $camera.bounds(min(a, min(b, c)), max(a, max(b, c)), screen);
+    let prepared = triangle_prepare(a, b, c);
     for (var y = r.y; y < r.w; y++) {
         for (var x = r.x; x < r.z; x++) {
             let ray = $camera.ray(vec2<u32>(x, y), screen);
             let o = ray.origin;
             let d = ray.dir;
-            let met = triangle_meet(a, b, c, o, d, tmax);
+            let met = triangle_meet_prepared(prepared, o, d, tmax);
             if (met.x < 0.0) { continue; }
             let t = met.x;
             // The edge type's cell of a hit: the point 1/1024 past it.
@@ -45,7 +46,7 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, tri: Triangle) {
             var h: $type.hits;
             h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = tri.material;
 $holds hits.orientation
-            let n = triangle_cross(b - a, c - a);
+            let n = triangle_cross(prepared.e1, prepared.e2);
             let l = sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
             let m = n / select(-l, l, met.y > 0.0);
             h.nx = m.x; h.ny = m.y; h.nz = m.z;
@@ -70,10 +71,12 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     hits: &mut Vec<(u32, f32, Hit<O>)>,
 ) {
     let [x0, y0, x1, y1] = cam.bounds(&tri.corners, screen);
+    let prepared = meet::prepare(tri);
     for y in y0..y1 {
         for x in x0..x1 {
             let ray = cam.ray([x, y], screen);
-            if let Some((t, facing)) = meet(tri, ray.origin, ray.dir, node.tmax) {
+            let met = meet::meet_prepared(&prepared, ray.origin, ray.dir, node.tmax);
+            if let Some((t, facing)) = met {
                 let hit = Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tri.material).orientation(|| {
                     triangles::orientation32(meet::normal(tri), facing)
                 });

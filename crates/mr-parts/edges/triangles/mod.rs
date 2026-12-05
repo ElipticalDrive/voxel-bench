@@ -122,8 +122,9 @@ fn side(o: [f32; 3], d: [f32; 3], x: [f32; 3], y: [f32; 3]) -> i32 {
 
 /// What WGSL code sees of a triangle, and [`sides`] in WGSL (`triangle_sides(o, d, a, b, c) ->
 /// vec3<i32>`, the same digits), and [`meet::meet`] in WGSL (`triangle_meet(a, b, c, o, d, tmax)
-/// -> vec2<f32>`: (t, 1 facing or -1 not), or t < 0: missed; with `triangle_cross`,
-/// `triangle_dot`).
+/// -> vec2<f32>`: (t, 1 facing or -1 not), or t < 0: missed; in two parts `triangle_prepare(a, b,
+/// c) -> TrianglePrepared` and `triangle_meet_prepared(tri, o, d, tmax)`, [`meet::prepare`] and
+/// [`meet::meet_prepared`]; with `triangle_cross`, `triangle_dot`).
 const WGSL: &str = "struct Triangle {
     ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, cx: f32, cy: f32, cz: f32, material: u32
 }
@@ -235,16 +236,29 @@ fn triangle_bounds(d: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, s: vec3<f32>) -> 
     return vec3<f32>(u * k + tiny, v * k + tiny, (det + u + v) * k + tiny);
 }
 
+// What meeting the triangle (a, b, c) takes of it alone (meet::Prepared).
+struct TrianglePrepared { a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, e1: vec3<f32>, e2: vec3<f32> }
+
+fn triangle_prepare(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> TrianglePrepared {
+    return TrianglePrepared(a, b, c, b - a, c - a);
+}
+
 // Where the ray meets the triangle (a, b, c) within [0, tmax]: (t, 1 facing or -1 not), or t < 0:
-// missed (meet::meet).
+// missed (meet::meet): triangle_prepare, then triangle_meet_prepared.
 fn triangle_meet(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, o: vec3<f32>, d: vec3<f32>, tmax: f32)
     -> vec2<f32> {
+    return triangle_meet_prepared(triangle_prepare(a, b, c), o, d, tmax);
+}
+
+// triangle_meet of the triangle tri was prepared from, per ray (meet::meet_prepared).
+fn triangle_meet_prepared(tri: TrianglePrepared, o: vec3<f32>, d: vec3<f32>, tmax: f32)
+    -> vec2<f32> {
     let none = vec2<f32>(-1.0, 0.0);
-    let e1 = b - a;
-    let e2 = c - a;
+    let e1 = tri.e1;
+    let e2 = tri.e2;
     let p = triangle_cross(d, e2);
     let det = triangle_dot(e1, p);
-    let s = o - a;
+    let s = o - tri.a;
     let u = triangle_dot(s, p);
     let q = triangle_cross(s, e1);
     let v = triangle_dot(d, q);
@@ -259,7 +273,7 @@ fn triangle_meet(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, o: vec3<f32>, d: vec3
     } else if (all(neg)) {
         sign = -1.0;
     } else {
-        let sides = triangle_sides(o, d, a, b, c);
+        let sides = triangle_sides(o, d, tri.a, tri.b, tri.c);
         if (all(sides >= vec3<i32>(0)) && any(sides > vec3<i32>(0))) {
             sign = 1.0;
         } else if (all(sides <= vec3<i32>(0)) && any(sides < vec3<i32>(0))) {

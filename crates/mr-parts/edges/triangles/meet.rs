@@ -1,5 +1,6 @@
 //! Where a ray meets a triangle, written once for the techniques over triangles to draw on, in
-//! Rust ([`meet`]) and in WGSL (`triangle_meet`, declared with the type): Möller and Trumbore's
+//! Rust ([`meet`]) and in WGSL (`triangle_meet`, declared with the type), in two parts for
+//! callers meeting one triangle with many rays: [`prepare`] once, [`meet_prepared`] per ray: Möller and Trumbore's
 //! barycentric coordinates, edges included, decided before any division; where one is within
 //! its rounding of an edge, decided exactly by [`super::sides`].
 use super::Triangle;
@@ -38,15 +39,37 @@ pub fn bounds(d: [f32; 3], e1: [f32; 3], e2: [f32; 3], s: [f32; 3]) -> [f32; 3] 
     [k(u), k(v), k(det + u + v)]
 }
 
+/// What meeting a triangle takes of the triangle alone, computed once for any number of rays
+/// ([`prepare`]; WGSL `triangle_prepare(a, b, c) -> TrianglePrepared`): its corners and its edges
+/// from the first corner, `e1` = b - a and `e2` = c - a.
+#[derive(Clone, Copy, Debug)]
+pub struct Prepared {
+    pub corners: [[f32; 3]; 3],
+    pub e1: [f32; 3],
+    pub e2: [f32; 3],
+}
+
+/// The part of [`meet`] that depends on `tri` alone.
+pub fn prepare(tri: &Triangle) -> Prepared {
+    let [a, b, c] = tri.corners;
+    Prepared { corners: tri.corners, e1: sub(b, a), e2: sub(c, a) }
+}
+
 /// Where the ray from `o` along `d` meets `tri` within `[0, tmax]`: the computed t, and whether
 /// from the side its normal points to. Inside by the signs of `u`, `v` and `det - u - v` where
 /// each is clear of its rounding ([`bounds`]), else decided exactly; a ray in the plane misses.
+/// [`prepare`] and then [`meet_prepared`], for one ray.
 pub fn meet(tri: &Triangle, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
-    let [a, b, c] = tri.corners;
-    let (e1, e2) = (sub(b, a), sub(c, a));
+    meet_prepared(&prepare(tri), o, d, tmax)
+}
+
+/// [`meet`] of the triangle `tri` was prepared from, per ray (WGSL
+/// `triangle_meet_prepared(tri, o, d, tmax) -> vec2<f32>`).
+pub fn meet_prepared(tri: &Prepared, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
+    let (e1, e2) = (tri.e1, tri.e2);
     let p = cross(d, e2);
     let det = dot(e1, p);
-    let s = sub(o, a);
+    let s = sub(o, tri.corners[0]);
     let u = dot(s, p);
     let q = cross(s, e1);
     let v = dot(d, q);
