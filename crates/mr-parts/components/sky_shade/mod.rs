@@ -12,7 +12,7 @@ use crate::edges::{
     field::{self, Field},
     lights::{self, Lights},
     materials,
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Hit, Orientation, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
 use crate::image::Rgb;
@@ -33,7 +33,7 @@ fn shade<O: Set, F: Set>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, 
         let g = gradient(fall, px[1], screen[1]);
         return lit.map_or([0.0; 3], |l| l.sky.map(|c| c * g));
     }
-    lights::lit::face(h, list, f)
+    lights::lit::face(materials::colour(list, h.material), || h.part::<Orientation>(), f.get::<lights::Lit>())
 }
 
 /// The same per pixel, in WGSL.

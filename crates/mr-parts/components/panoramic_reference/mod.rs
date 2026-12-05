@@ -34,7 +34,7 @@ impl Camera for Panoramic {
 }
 
 fn aimed(p: &View) -> Panoramic {
-    let Axes { eye, forward, right, up } = exact::aimed(p);
+    let Axes { eye, forward, right, up } = exact::aimed(p.eye, p.target);
     Panoramic { eye, forward, right, up }
 }
 

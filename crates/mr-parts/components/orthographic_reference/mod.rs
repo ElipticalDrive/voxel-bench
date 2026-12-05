@@ -42,7 +42,7 @@ pub struct Node {
 
 impl Node {
     fn aimed(&self, p: &View) -> Orthographic {
-        let Axes { eye, forward, right, up } = aimed(p);
+        let Axes { eye, forward, right, up } = aimed(p.eye, p.target);
         Orthographic { eye, forward, right, up, half: self.extent / 2.0, shift: f64::from(p.shift) }
     }
 }

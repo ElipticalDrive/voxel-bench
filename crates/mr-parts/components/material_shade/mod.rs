@@ -12,7 +12,7 @@ use crate::edges::{
     field::{self, Field},
     lights::{self, Lights},
     materials,
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Hit, Orientation, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Has, Io, Nil, Out, PickParts, Read, Write};
 use crate::image::Rgb;
@@ -27,7 +27,7 @@ fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F) -> Rg
     if h.material == 0 {
         return lit.map_or([0.0; 3], |l| l.sky);
     }
-    lights::lit::face(h, list, f)
+    lights::lit::face(materials::colour(list, h.material), || h.part::<Orientation>(), f.get::<lights::Lit>())
 }
 
 /// The node, made with the features `F`; its field: the parts its hits hold.

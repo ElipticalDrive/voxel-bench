@@ -6,6 +6,7 @@
 //! threshold pattern than the reference's Bayer table, a level differs by at most one. A NaN
 //! channel is outside the accepted inputs.
 use crate::edges::{
+    camera_data,
     colour8::Rgb8,
     field,
 };
@@ -59,9 +60,9 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: field::map::inputs(),
+        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb8>("dithered")],
-        functions: vec![field::map::function("dithered")],
+        functions: vec![field::map::function("dithered", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{dithered}"))],
         meta: &[("is", "technique")],
         ..Component::new(

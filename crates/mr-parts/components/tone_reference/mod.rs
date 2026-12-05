@@ -4,6 +4,7 @@
 mod known;
 
 use crate::edges::{
+    camera_data,
     field,
 };
 use crate::image::Rgb;
@@ -28,10 +29,10 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: field::map::inputs(),
+        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", ..Default::default() }],
-        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned") }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", camera_data::pixels) }],
         meta: &[("is", "reference"), ("effect", "curve")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

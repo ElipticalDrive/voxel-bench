@@ -1,6 +1,7 @@
 //! Known answers, derived by hand: in a 3 x 3 frame the cast pixels (even x + y) hold hits at
 //! t 1 to 5 (corners and centre, one a miss), the others junk that must not show; each of those
 //! takes its nearest neighbour; a row with a tie (the left one wins) and a column; one pixel.
+use crate::edges::camera_data::View;
 use crate::edges::field;
 use crate::edges::ray_query::{Full, Hit};
 use mr_core::known::Known;
@@ -10,7 +11,7 @@ fn hit(t: f32, x: i32) -> Hit<Full> {
 }
 
 fn case(name: &'static str, w: u32, h: u32, hits: Vec<Hit<Full>>, filled: Vec<Hit<Full>>) -> Known {
-    field::map::case(name, w, h, hits, filled)
+    field::map::case(name, View { w, h, ..View::EMPTY }, hits, filled)
 }
 
 pub fn answers() -> Vec<Known> {

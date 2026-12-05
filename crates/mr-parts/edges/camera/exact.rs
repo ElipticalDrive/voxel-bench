@@ -2,7 +2,6 @@
 //! ([`sub`], [`cross`], [`unit`]), a camera's axes aimed from the eye at the target with y up
 //! ([`aimed`]), and the known answer of rays asked at pixels ([`rays`]).
 use super::Camera;
-use crate::edges::camera_data::View;
 use mr_core::Ray;
 use mr_core::known::Expect;
 
@@ -28,10 +27,10 @@ pub struct Axes {
     pub up: V,
 }
 
-/// The axes of camera data looking from its eye at its target, y up: right is forward × up.
-pub fn aimed(p: &View) -> Axes {
-    let eye = p.eye.map(f64::from);
-    let forward = unit(sub(p.target.map(f64::from), eye));
+/// The axes of a camera looking from `eye` at `target`, y up: right is forward × up.
+pub fn aimed(eye: [f32; 3], target: [f32; 3]) -> Axes {
+    let eye = eye.map(f64::from);
+    let forward = unit(sub(target.map(f64::from), eye));
     let right = unit(cross(forward, [0.0, 1.0, 0.0]));
     Axes { eye, forward, right, up: cross(right, forward) }
 }

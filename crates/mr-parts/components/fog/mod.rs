@@ -12,7 +12,7 @@ use crate::edges::{
     field::{self, Field},
     lights::{self, Lights},
     materials,
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Hit, Orientation, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
 use crate::image::Rgb;
@@ -34,7 +34,7 @@ fn shade<O: Set, F: Set>(density: f32, h: &Hit<O>, list: &[materials::Material],
     if h.material == 0 {
         return lit.map_or([0.0; 3], |l| l.sky);
     }
-    let c = lights::lit::face(h, list, f);
+    let c = lights::lit::face(materials::colour(list, h.material), || h.part::<Orientation>(), f.get::<lights::Lit>());
     match lit {
         Some(l) => fogged(density, h.t, c, l.sky),
         None => c,

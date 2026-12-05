@@ -6,6 +6,7 @@
 //! proportions where the per-channel curve desaturates bright colours. Black stays black.
 //! Lossy: equal to the per-channel reference only for grey pixels, and then to rounding.
 use crate::edges::{
+    camera_data,
     field,
 };
 use crate::image::Rgb;
@@ -58,10 +59,10 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: field::map::inputs(),
+        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the luminance mapped to 1", ..Default::default() }],
-        functions: vec![field::map::function("toned")],
+        functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
         ..Component::new(

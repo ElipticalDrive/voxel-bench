@@ -3,12 +3,13 @@
 //! becomes 128 where the offset is at least 1/2 (M >= 8) and 127 elsewhere. The first row's
 //! entries are 0, 8, 2, 10; the first column's are 0, 12, 3, 15.
 use crate::edges::colour8::Rgb8;
+use crate::edges::camera_data::View;
 use crate::edges::field;
 use crate::image::Rgb;
 use mr_core::known::Known;
 
 fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, levels: Vec<[u8; 3]>) -> Known {
-    field::map::case(name, w, h, colours, levels.into_iter().map(Rgb8::of).collect())
+    field::map::case(name, View { w, h, ..View::EMPTY }, colours, levels.into_iter().map(Rgb8::of).collect())
 }
 
 pub fn answers() -> Vec<Known> {

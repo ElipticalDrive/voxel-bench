@@ -4,12 +4,13 @@
 //! sums; the row pass gives 1/16, 4/16, 6/16, 4/16, 1/16. A row of two, brightness 1 at the
 //! left: the left pixel's window holds it three times (x - 2 and x - 1 are the edge's), 1 + 4 +
 //! 6 = 11/16; the right one's twice (1 + 4 = 5/16). Every one is exact in f32.
+use crate::edges::camera_data::View;
 use crate::edges::field;
 use crate::image::Rgb;
 use mr_core::known::Known;
 
 fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, out: Vec<Rgb>) -> Known {
-    field::map::case(name, w, h, colours, out)
+    field::map::case(name, View { w, h, ..View::EMPTY }, colours, out)
 }
 
 pub fn answers() -> Vec<Known> {

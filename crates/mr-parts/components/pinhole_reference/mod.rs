@@ -41,7 +41,7 @@ pub struct Node {
 
 impl Node {
     fn aimed(p: &View) -> Pinhole {
-        let Axes { eye, forward, right, up } = aimed(p);
+        let Axes { eye, forward, right, up } = aimed(p.eye, p.target);
         Pinhole { eye, forward, right, up, half: (f64::from(p.fov).to_radians() / 2.0).tan(), shift: f64::from(p.shift) }
     }
 }

@@ -1,20 +1,21 @@
 //! The colour of a face under the lights, written once for the shaders to draw on, in Rust
-//! ([`face`], drawing on [`super::Lights::side`]) and the light on a face in WGSL ([`WGSL`],
+//! ([`face`], drawing on [`Lights::side`]) and the light on a face in WGSL ([`WGSL`],
 //! declared by a shader's lights port through [`port`]).
 use mr_core::Port;
 
-use super::Lit;
-use crate::edges::materials::{self, Material};
-use crate::edges::ray_query::{Hit, Orientation, Set};
-use crate::image::Rgb;
+use mr_core::Vec3;
 
-/// The colour of a hit's face (not a miss), made with the features `F`: lit, the material's
-/// colour times the light on the face's side; unlit, the colour as it is.
+use super::Lights;
+
+/// The colour `c` of a face of orientation `n` (asked only when lit) under the lights `lit`:
+/// lit, `c` times the light on the face's side; unlit (`None`), `c` as it is.
 #[inline]
-pub fn face<S: Set, F: Set>(h: &Hit<S>, list: &[Material], f: &F) -> Rgb {
-    let c = materials::colour(list, h.material);
-    match f.get::<Lit>() {
-        Some(l) => c.map(|c| c * l.side(h.part::<Orientation>())),
+pub fn face(c: Vec3, n: impl FnOnce() -> [f32; 3], lit: Option<Lights>) -> Vec3 {
+    match lit {
+        Some(l) => {
+            let side = l.side(n());
+            c.map(|c| c * side)
+        }
         None => c,
     }
 }
@@ -25,7 +26,7 @@ pub fn port(name: &'static str) -> Port {
     super::port(name).code("wgsl", WGSL)
 }
 
-/// The same as [`super::Lights::side`] in WGSL: `lights_side(l, n)` the light of `l` on the side a
+/// The same as [`Lights::side`] in WGSL: `lights_side(l, n)` the light of `l` on the side a
 /// surface of orientation `n` looks most towards.
 pub const WGSL: &str = "
 fn lights_side(l: Lights, n: vec3<f32>) -> f32 {
