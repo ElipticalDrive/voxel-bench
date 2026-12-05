@@ -70,13 +70,6 @@ fn $self.fin(t: f32) -> f32 {
     return clamp(t, -3.0e38, 3.0e38);
 }
 
-// The edge type's cell of a hit (ray_query::cell_behind): the point the knob `behind` past it.
-fn $self.cell_behind(ray: Ray, t: f32) -> vec3<i32> {
-    let d = ray.dir;
-    let s = f32($knob.behind) / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-    return vec3<i32>(floor(ray.origin + d * t + d * s));
-}
-
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     let o = ray.origin;
     let d = ray.dir;
@@ -173,7 +166,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var miss: $type.query;
     if (best < 0) { return miss; }
     let k = u32(best);
-    let cell = $self.cell_behind(ray, bt);
+    let cell = ray_query_cell_behind(ray, bt, f32($knob.behind));
     var h: $type.query;
     h.t = bt; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * k + 9u];
 $holds query.orientation
