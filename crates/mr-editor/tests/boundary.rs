@@ -219,6 +219,35 @@ fn a_world_chosen_for_one_input_feeds_the_others_it_can() {
     settled(&mut e, SIZE);
 }
 
+/// The toolbar's world menu: it lists every world feeding an input of the graph with the inputs
+/// it feeds; one picked feeds every input it can, those chosen before included; a world that
+/// feeds none is refused, naming those that do; the graph runs.
+#[test]
+fn one_world_picked_feeds_every_input_it_can() {
+    let mut e = unchosen(&graph_text("spine.graph"));
+    let tests = mr_testing::tests_world();
+    let listed = boundary::feeders(open(&e).doc.graph(), &e.library);
+    let feeding = |i: &str| e.library.feeding(&open(&e).doc.graph().inputs.iter().find(|n| n.name == i).unwrap().ty).len();
+    for i in ["world", "colours", "lighting"] {
+        assert_eq!(listed.iter().filter(|(_, fed)| fed.iter().any(|f| f == i)).count(), feeding(i), "{i}");
+    }
+    let other = listed.iter().map(|(w, _)| w.name).find(|w| *w != tests).expect("several worlds");
+    let chosen = |e: &Editor| {
+        let mut all = open(e).around.worlds.clone();
+        all.sort();
+        all
+    };
+    let all = |w: &str| ["colours", "lighting", "world"].map(|i| (i.to_string(), w.to_string())).to_vec();
+    make(&mut e, &[&format!("world world {tests}"), &format!("worlds {other}")]);
+    assert_eq!(chosen(&e), all(other));
+    let said = refused(&mut e, "worlds no_such_world");
+    assert!(said.contains("no world `no_such_world`") && said.contains(other), "{said}");
+    assert_eq!(chosen(&e), all(other));
+    make(&mut e, &[&format!("worlds {tests}")]);
+    assert_eq!(chosen(&e), all(tests));
+    settled(&mut e, SIZE);
+}
+
 #[test]
 fn one_world_feeds_its_inputs() {
     let mut e = editor(&graph_text("spine.graph"));

@@ -677,6 +677,12 @@ impl Editor {
                 let at = self.find(&which)?;
                 self.around(at, &change)?;
             }
+            Command::Worlds(which, world) => {
+                let at = self.find(&which)?;
+                for change in boundary::everywhere(self.graphs[at].doc.graph(), &self.library, &world)? {
+                    self.around(at, &change)?;
+                }
+            }
             Command::WriteOne(which, output) => {
                 // Written on a thread; said once written, refused as a command is if it is not.
                 let open = &self.graphs[self.find(&which)?];

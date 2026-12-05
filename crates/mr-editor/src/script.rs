@@ -137,6 +137,7 @@
 //! lock i x 3.5
 //! drive i x
 //! world i some_world
+//! worlds some_world
 //! setting some_world size 64
 //! setting some_world size -
 //! goes o view
@@ -339,6 +340,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("lock", "INPUT FIELD [VALUE]", "make a field the value typed (the one it has, or the one given)"),
     ("drive", "INPUT FIELD", "what drives a field again (the pose flown, the size of the view)"),
     ("world", "INPUT WORLD", "which world feeds an input"),
+    ("worlds", "WORLD", "one world feeds every input of the graph it can feed"),
     ("setting", "WORLD NAME VALUE or -", "set one of a world's settings"),
     ("goes", "OUTPUT WHERE", "where an output goes: view, nowhere or file PATH"),
     ("show-as", "OUTPUT HOW", "image, by FIELD, table or `-` (as its type is): how a value is shown"),

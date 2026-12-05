@@ -671,6 +671,23 @@ pub fn place(lines: &mut [Line], reasons: Vec<String>) -> Vec<String> {
     rest
 }
 
+/// The worlds that feed an input of `graph`, in the library's order, each with the inputs of
+/// `graph` it feeds.
+pub fn feeders<'a>(graph: &Graph, library: &'a Described) -> Vec<(&'a WorldAbout, Vec<String>)> {
+    let fed = |w: &WorldAbout| graph.inputs.iter().filter(|i| library.feeding(&i.ty).iter().any(|f| f.name == w.name)).map(|i| i.name.clone()).collect::<Vec<_>>();
+    library.worlds.iter().map(|w| (w, fed(w))).filter(|(_, inputs)| !inputs.is_empty()).collect()
+}
+
+/// The changes that make `world` feed every input of `graph` it can; refused if it feeds none.
+pub fn everywhere(graph: &Graph, library: &Described, world: &str) -> Result<Vec<Change>, String> {
+    let all = feeders(graph, library);
+    let Some((_, inputs)) = all.iter().find(|(w, _)| w.name == world) else {
+        let these = all.iter().map(|(w, _)| w.name).collect::<Vec<_>>().join(", ");
+        return Err(format!("no world `{world}` feeds an input of this graph (these do: {these})"));
+    };
+    Ok(inputs.iter().map(|i| Change::World { input: i.clone(), world: world.into() }).collect())
+}
+
 /// The feeder of the worlds `around` says for the inputs `graph` reads.
 fn feeder(graph: &Graph, around: &Around) -> Result<Feeder, String> {
     let inputs: Vec<_> = mr_parts::inputs_of(graph).into_iter().filter(|i| is_read(graph, &i.0)).collect();

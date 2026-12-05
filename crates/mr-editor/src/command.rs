@@ -94,6 +94,8 @@ pub enum Command {
     Restart(Which),
     /// A change of how a graph is fed, run and checked, and where its outputs go.
     Around(Which, Change),
+    /// One world feeds every input of a graph it can feed.
+    Worlds(Which, String),
     /// Writes an output of the frame shown to its file.
     WriteOne(Which, String),
     /// Checks the frame shown against the reference renderer.
@@ -503,6 +505,7 @@ impl Command {
             ["pause"] => Command::Pause(true),
             ["run"] => Command::Pause(false),
             ["hold", w] => Command::Hold(on_off(w)?),
+            ["worlds", world] => Command::Worlds(Which::Shown, world.to_string()),
             ["show", p] => Command::Show(pane(p)?),
             ["front", p] => Command::Front(pane(p)?),
             ["dock", p, to] => {

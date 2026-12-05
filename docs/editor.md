@@ -271,6 +271,8 @@ world's settings as rows and `paused` (P in the View holds every world's values)
 feeds every input of the types it offers, and the others say `fed by the same world`. An input
 nothing feeds, with no fields, says `empty value`; one the graph does not read says `not read:
 dropped when compiled` and is dim.
+The toolbar's 🌍 menu lists the worlds that feed an input of the shown graph (✔ beside those
+chosen, a world's description on hover); one click makes that world feed every input it can.
 
 **An output node** shows its name, its type, where it goes (`to view`, `to file PATH`, `to
 nowhere`: a picker; `view` where a tile can show the value), and the graph's features as rows,
@@ -602,6 +604,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `lock` | `INPUT FIELD [VALUE]` | make a field the value typed (the one it has, or the one given) |
 | `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
 | `world` | `INPUT WORLD` | which world feeds an input |
+| `worlds` | `WORLD` | one world feeds every input of the graph it can feed |
 | `setting` | `WORLD NAME VALUE or -` | set one of a world's settings |
 | `goes` | `OUTPUT WHERE` | where an output goes: view, nowhere or file PATH |
 | `show-as` | `OUTPUT HOW` | image, by FIELD, table or `-` (as its type is): how a value is shown |
