@@ -140,7 +140,7 @@ pub struct Editor {
     pub scales: Scales,
     /// Whether the preferences are shown.
     pub preferences: bool,
-    /// The hint line along the canvas shown.
+    /// The hint line along the canvas and the view shown.
     pub hints: bool,
     /// What the editor has to say at its start.
     pub notice: Option<String>,

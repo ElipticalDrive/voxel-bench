@@ -465,7 +465,8 @@ component, a port with its type, a wire with its type, the background) and lists
 gestures of this table made there; holding Shift, Alt or Ctrl lists those made with it (and
 the window's), and the line says which modifiers make more there. While a wire is dragged it
 names the port or the background under the pointer and what letting go there does, or why a
-port does not fit. An empty graph says in the canvas's middle how to begin: the background's
+port does not fit. Along a tile of the view's bottom edge, under the pointer or with the
+keyboard, it lists the view's gestures, its keys only while the tile has the keyboard. An empty graph says in the canvas's middle how to begin: the background's
 menu (add a node, add an input node), a component dragged from the library, 📂 Open. The
 Knobs, Inputs and Log panes with nothing to list say what they would list and how it gets there.
 
@@ -643,7 +644,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `scale` | `N` | the interface scale (0.5 to 3) |
 | `text-scale` | `N` | the text scale beside it (0.5 to 3) |
 | `picker` | `tree/list` | graph files shown as a tree of their kinds, or listed |
-| `hints` | `on/off` | the hint line along the canvas shown, or not |
+| `hints` | `on/off` | the hint line along the canvas and the view shown, or not |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
 | `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of GRAPH` shows that graph |

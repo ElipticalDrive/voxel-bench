@@ -45,6 +45,8 @@ pub enum At {
     Background,
     /// While a wire is dragged.
     Dragged,
+    /// While it has the keyboard.
+    Keyboard,
 }
 
 /// One way to make a gesture.
@@ -126,29 +128,29 @@ gestures! {
     FLY: View [By::Click(NONE, LEFT)] "gives the tile the keyboard, for the keys below";
     LOOK: View [By::Drag(NONE, LEFT), By::Drag(NONE, RIGHT), By::Drag(NONE, MIDDLE)] "look around";
     SPEED: View [By::Wheel] "the speed flown at";
-    AHEAD: View [By::Key(NONE, Key::W)] "fly ahead";
-    BACK: View [By::Key(NONE, Key::S)] "fly backwards";
-    TO_LEFT: View [By::Key(NONE, Key::A)] "fly to the left";
-    TO_RIGHT: View [By::Key(NONE, Key::D)] "fly to the right";
-    UP: View [By::Key(NONE, Key::Space)] "fly up";
-    DOWN: View [By::Modifier(SHIFT)] "fly down";
-    FASTER: View [By::Modifier(Modifiers::CTRL)] "held: five times as fast";
-    TURN_LEFT: View [By::Key(NONE, Key::ArrowLeft)] "turn left";
-    TURN_RIGHT: View [By::Key(NONE, Key::ArrowRight)] "turn right";
-    TURN_UP: View [By::Key(NONE, Key::ArrowUp)] "look up";
-    TURN_DOWN: View [By::Key(NONE, Key::ArrowDown)] "look down";
-    LARGE: View [
+    AHEAD: View (Keyboard) [By::Key(NONE, Key::W)] "fly ahead";
+    BACK: View (Keyboard) [By::Key(NONE, Key::S)] "fly backwards";
+    TO_LEFT: View (Keyboard) [By::Key(NONE, Key::A)] "fly to the left";
+    TO_RIGHT: View (Keyboard) [By::Key(NONE, Key::D)] "fly to the right";
+    UP: View (Keyboard) [By::Key(NONE, Key::Space)] "fly up";
+    DOWN: View (Keyboard) [By::Modifier(SHIFT)] "fly down";
+    FASTER: View (Keyboard) [By::Modifier(Modifiers::CTRL)] "held: five times as fast";
+    TURN_LEFT: View (Keyboard) [By::Key(NONE, Key::ArrowLeft)] "turn left";
+    TURN_RIGHT: View (Keyboard) [By::Key(NONE, Key::ArrowRight)] "turn right";
+    TURN_UP: View (Keyboard) [By::Key(NONE, Key::ArrowUp)] "look up";
+    TURN_DOWN: View (Keyboard) [By::Key(NONE, Key::ArrowDown)] "look down";
+    LARGE: View (Keyboard) [
         By::Key(NONE, Key::Num1), By::Key(NONE, Key::Num2), By::Key(NONE, Key::Num3),
         By::Key(NONE, Key::Num4), By::Key(NONE, Key::Num5), By::Key(NONE, Key::Num6),
         By::Key(NONE, Key::Num7), By::Key(NONE, Key::Num8), By::Key(NONE, Key::Num9)
     ] "that tile large, or all";
-    NEXT: View [By::Key(NONE, Key::Tab)] "the next tile large";
-    EXACT: View [By::Key(NONE, Key::Z)] "one frame pixel per screen pixel, or scaled to fit";
-    OVERLAYS: View [By::Key(NONE, Key::O)] "the tiles' texts, or not";
-    HOLD: View [By::Key(NONE, Key::P)] "hold the worlds' values, or let them go on";
-    CHECK: View [By::Key(NONE, Key::C)] "check the frame shown against the reference renderer";
-    RESTART_TILE: View [By::Key(NONE, Key::R)] "restart the tile's renderer";
-    LEAVE: View [By::Key(NONE, Key::Escape)] "leave fullscreen, the large tile, then give the keyboard back";
+    NEXT: View (Keyboard) [By::Key(NONE, Key::Tab)] "the next tile large";
+    EXACT: View (Keyboard) [By::Key(NONE, Key::Z)] "one frame pixel per screen pixel, or scaled to fit";
+    OVERLAYS: View (Keyboard) [By::Key(NONE, Key::O)] "the tiles' texts, or not";
+    HOLD: View (Keyboard) [By::Key(NONE, Key::P)] "hold the worlds' values, or let them go on";
+    CHECK: View (Keyboard) [By::Key(NONE, Key::C)] "check the frame shown against the reference renderer";
+    RESTART_TILE: View (Keyboard) [By::Key(NONE, Key::R)] "restart the tile's renderer";
+    LEAVE: View (Keyboard) [By::Key(NONE, Key::Escape)] "leave fullscreen, the large tile, then give the keyboard back";
 
     TYPE: Rows [By::Click(NONE, LEFT)] "type a value, or change it where there are few";
     SWITCH: Rows [By::Click(NONE, LEFT)] "a field's mark: typed, or what drives it";
@@ -213,15 +215,12 @@ impl By {
 /// The modifiers in the order [`By::held`] gives them, by name.
 const HELD: [&str; 3] = ["Shift", "Alt", "Ctrl"];
 
-/// The gestures of `on` made at `at` (`None`: while a wire is dragged), each with its ways
-/// made with what `mods` holds, in words ("left click: select it"); then the modifiers that
-/// would make others there.
-pub fn here(on: On, at: Option<At>, mods: Modifiers) -> (Vec<String>, Vec<&'static str>) {
+/// The gestures of `on` made where `now` holds (a gesture of no place: anywhere there, but
+/// while a wire is dragged), each with its ways made with what `mods` holds, in words ("left
+/// click: select it"); then the modifiers that would make others there.
+pub fn here(on: On, now: &[At], mods: Modifiers) -> (Vec<String>, Vec<&'static str>) {
     let held = |b: &By| b.held() == [mods.shift, mods.alt, mods.ctrl || mods.command];
-    let place = |g: &&Gesture| match at {
-        None => g.at.contains(&At::Dragged),
-        Some(at) => g.at.is_empty() || g.at.contains(&at),
-    };
+    let place = |g: &&Gesture| g.at.is_empty() && !now.contains(&At::Dragged) || g.at.iter().any(|a| now.contains(a));
     // What is held with a modifier makes the window's gestures too.
     let any = mods.shift || mods.alt || mods.ctrl || mods.command;
     let all = ALL.iter().filter(|g| place(g) && g.on == on || any && g.on == On::Window);

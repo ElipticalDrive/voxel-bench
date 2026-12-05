@@ -1295,6 +1295,19 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     h.key(Key::Escape);
     h.button(EMPTY, LEFT, false);
     h.frames(3);
+    // Over a tile of the view: what the pointer does there; its keys once it has the keyboard.
+    h.run("collapse right off");
+    h.frames(2);
+    let tile = pos2(1000.0, 300.0);
+    h.at(tile);
+    h.frames(2);
+    let over = line(&h, "a tile of the view");
+    assert!(over.contains(keys::LOOK.doc) && !over.contains(keys::AHEAD.doc), "{over}");
+    h.click(tile);
+    let flying = line(&h, "a tile of the view");
+    assert!(flying.contains(keys::AHEAD.doc) && flying.contains(keys::LEAVE.doc), "{flying}");
+    h.key(Key::Escape);
+    h.run("collapse right on");
     // Hidden by the preference.
     h.run("hints off");
     h.at(EMPTY);

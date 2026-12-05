@@ -273,7 +273,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("scale", "N", "the interface scale (0.5 to 3)"),
     ("text-scale", "N", "the text scale beside it (0.5 to 3)"),
     ("picker", "tree/list", "graph files shown as a tree of their kinds, or listed"),
-    ("hints", "on/off", "the hint line along the canvas shown, or not"),
+    ("hints", "on/off", "the hint line along the canvas and the view shown, or not"),
     ("preferences", "on/off", "the preferences window"),
     ("heard", "", "take the notice of a start away"),
     ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of GRAPH` shows that graph"),

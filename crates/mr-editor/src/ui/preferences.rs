@@ -69,7 +69,7 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
             }
             ui.end_row();
             let mut hints = editor.hints;
-            if ui.checkbox(&mut hints, "hint line").on_hover_text("along the canvas: what the pointer is over and what can be done there").changed() {
+            if ui.checkbox(&mut hints, "hint line").on_hover_text("along the canvas and the view: what the pointer is over and what can be done there").changed() {
                 editor.push(Command::Hints(hints));
             }
             ui.end_row();

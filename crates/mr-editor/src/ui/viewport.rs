@@ -423,6 +423,11 @@ impl Ui {
         }
         let edge = if r.has_focus() { Stroke::new(2.0, Color32::from_rgb(120, 170, 255)) } else { Stroke::new(1.0, Color32::from_gray(50)) };
         painter.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);
+        if editor.hints && (r.contains_pointer() || r.has_focus()) {
+            let at: &[keys::At] = if r.has_focus() { &[keys::At::Keyboard] } else { &[] };
+            let what = format!("a tile of the view: {}", label.map_or("no value", |l| l.as_str()));
+            super::hint::draw(ui, rect, keys::On::View, Some(&super::hint::Under::at(at, what)));
+        }
         did.into_iter().for_each(|c| editor.push(c));
         if frozen.is_some() {
             let ready = tabled || picture_shown;

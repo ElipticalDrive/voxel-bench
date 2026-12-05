@@ -202,7 +202,7 @@ pub enum Command {
     Stay,
     /// The graph files listed (true) or as a tree of their kinds (false).
     PickerList(bool),
-    /// The hint line shown or not.
+    /// The hint line along the canvas and the view shown or not.
     Hints(bool),
 }
 

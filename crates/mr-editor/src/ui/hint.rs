@@ -8,18 +8,18 @@ use super::{
     menu,
 };
 
-/// What the pointer is over: where in its pane (`None`: while a wire is dragged), in words, and
-/// what letting go there does (`Ok`) or why it does nothing (`Err`).
+/// What the pointer is over: what holds there now ([`keys::here`]), in words, and what letting
+/// go there does (`Ok`) or why it does nothing (`Err`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Under {
-    pub at: Option<At>,
+    pub at: &'static [At],
     pub what: String,
     pub drop: Option<Result<String, String>>,
 }
 
 impl Under {
-    pub fn at(at: At, what: impl Into<String>) -> Under {
-        Under { at: Some(at), what: what.into(), drop: None }
+    pub fn at(at: &'static [At], what: impl Into<String>) -> Under {
+        Under { at, what: what.into(), drop: None }
     }
 
     /// The line's words over it in `on`, `mods` held.
