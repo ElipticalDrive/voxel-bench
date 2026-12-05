@@ -12,16 +12,19 @@ use std::{
 };
 
 use mr_core::{Graph, Invalid, Need, Program, graph::{EdgeSpec, End}};
+/// What only the tests holding a file by a named pipe use.
+#[cfg(unix)]
+use mr_editor::{command::Ask, editor::Editor};
 use mr_editor::{
     App,
     boundary::{Around, Outside},
     choose::{self, Choice, Offer},
-    command::{Ask, Asked, Command, Which},
+    command::{Asked, Command, Which},
     describe::{self, Described},
     gesture::{self, Drag, Held, Loose, Target},
     doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
     docks::{Docks, Group, Place, Side},
-    editor::{Asking, Editor},
+    editor::Asking,
     layout,
     prefs::{self, Kept, Scales, Was},
     said::Said,
