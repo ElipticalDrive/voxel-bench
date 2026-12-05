@@ -7,10 +7,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 /// The most cubes a box is asked of at one level.
 const MOST: i32 = 64;
@@ -42,18 +45,20 @@ pub struct Mips {
     made: u64,
 }
 
-impl Mips {
+impl Layout for Mips {
+    type By = world_changes::Value;
+    /// The cell kept among the cells; the rest waits for the batch.
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
+        }
+    }
     /// The changes applied where every non-empty one is inside the bounds (else all made
     /// afresh): each its cell's word, and a cube's bit at each level up to where it stays as it
     /// was (set; cleared where its eight cells or cubes below are all clear).
-    fn update(&mut self, changes: &[world_changes::Change]) {
-        for ch in changes {
-            if ch.material == 0 {
-                self.cells.remove(&ch.cell);
-            } else {
-                self.cells.insert(ch.cell, ch.material);
-            }
-        }
+    fn settle(&mut self, changes: &world_changes::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
             return self.rebuild();
@@ -88,7 +93,18 @@ impl Mips {
             }
         }
     }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let mut head: Vec<u32> = [self.min, self.size].concat().into_iter().map(|v| v as u32).collect();
+        head.extend([self.levels.len() as u32, 0]);
+        for l in &self.levels {
+            head.extend([l.lo, l.size].concat().into_iter().map(|v| v as u32));
+            head.extend([l.word, 0]);
+        }
+        vec![head, self.grid.clone(), self.bits.clone()]
+    }
+}
 
+impl Mips {
     /// The grid and the pyramid made afresh from the cells.
     fn rebuild(&mut self) {
         self.made += 1;
@@ -162,7 +178,7 @@ impl VoxelVolume for Mips {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: the header
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: the header
 /// (min, size, the number of levels, a spare word, then per level its lowest cube, cubes a
 /// side, first word of bits and a spare word); one material per cell; the bits.
 const WGSL: &str = "
@@ -213,75 +229,38 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 
 /// The grid and pyramid and a count of the updates that changed them.
-pub struct Node(Arc<Mips>, u64);
+pub type Node = Kept<Mips>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Mips> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    Arc::make_mut(&mut self.0).update(changes);
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let m = &self.0;
-        let mut head: Vec<u32> = [m.min, m.size].concat().into_iter().map(|v| v as u32).collect();
-        head.extend([m.levels.len() as u32, 0]);
-        for l in &m.levels {
-            head.extend([l.lo, l.size].concat().into_iter().map(|v| v as u32));
-            head.extend([l.word, 0]);
-        }
-        vec![head, m.grid.clone(), m.bits.clone()]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "A dense grid of materials under a pyramid of occupancy bits that answers `empty`.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Mips>(
+        "A dense grid of materials under a pyramid of occupancy bits that answers `empty`.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume").offers("empty"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use world_changes::Change;
+
+    /// `kept` kept by a batch of changes, as its node keeps it.
+    fn update(kept: &mut Mips, changes: &[Change]) {
+        let mut node = Node::default();
+        *node.layout() = std::mem::take(kept);
+        node.update(&Arc::new(changes.to_vec()));
+        let volume = node.volume();
+        drop(node);
+        *kept = Arc::unwrap_or_clone(volume);
+    }
 
     fn next(s: &mut u64) -> u32 {
         *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -299,7 +278,7 @@ mod tests {
             let n = [3 + r(14), 3 + r(14), 3 + r(14)];
             let corners = [[-1; 3], n.map(|v| v - 2)];
             let mut kept = Mips::default();
-            kept.update(&corners.map(|cell| Change { cell, material: 1 }));
+            update(&mut kept, &corners.map(|cell| Change { cell, material: 1 }));
             let made = kept.made;
             for _ in 0..30 {
                 let mut batch = HashMap::new();
@@ -311,7 +290,7 @@ mod tests {
                 }
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
                 let before = kept.touched;
-                kept.update(&changes);
+                update(&mut kept, &changes);
                 assert!(kept.touched - before <= changes.len() as u64 * (1 + kept.levels.len() as u64), "round {round}");
                 let mut fresh = Mips { cells: kept.cells.clone(), ..Mips::default() };
                 fresh.rebuild();
