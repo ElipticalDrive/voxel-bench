@@ -496,25 +496,87 @@ struct Search {
     best: Vec<f32>,
     came: Vec<usize>,
     touched: Vec<usize>,
+    open: Open,
+}
+
+/// The states still to take, cheapest first, each at most once: one reached cheaper moves up
+/// where it stands (no second entry is left behind to be taken and dropped).
+struct Open {
+    /// (estimate, cost reversed, state), a heap with the least on top.
+    heap: Vec<(u64, std::cmp::Reverse<u64>, usize)>,
+    /// Per state, where it stands in `heap` (`u32::MAX`: not there).
+    at: Vec<u32>,
+}
+
+impl Open {
+    fn set(&mut self, i: usize) {
+        self.at[self.heap[i].2] = i as u32;
+    }
+
+    fn up(&mut self, mut i: usize) {
+        while i > 0 && self.heap[i] < self.heap[(i - 1) / 2] {
+            self.heap.swap(i, (i - 1) / 2);
+            self.set(i);
+            i = (i - 1) / 2;
+        }
+        self.set(i);
+    }
+
+    /// Puts `e` in, or moves its state's entry to it (never dearer than before).
+    fn put(&mut self, e: (u64, std::cmp::Reverse<u64>, usize)) {
+        let i = match self.at[e.2] {
+            u32::MAX => {
+                self.heap.push(e);
+                self.heap.len() - 1
+            }
+            i => {
+                self.heap[i as usize] = e;
+                i as usize
+            }
+        };
+        self.up(i);
+    }
+
+    fn take(&mut self) -> Option<(u64, std::cmp::Reverse<u64>, usize)> {
+        let last = self.heap.pop()?;
+        let top = if self.heap.is_empty() { last } else { std::mem::replace(&mut self.heap[0], last) };
+        self.at[top.2] = u32::MAX;
+        let (mut i, n) = (0, self.heap.len());
+        while 2 * i + 1 < n {
+            let c = if 2 * i + 2 < n && self.heap[2 * i + 2] < self.heap[2 * i + 1] { 2 * i + 2 } else { 2 * i + 1 };
+            if self.heap[i] <= self.heap[c] {
+                break;
+            }
+            self.heap.swap(i, c);
+            self.set(i);
+            i = c;
+        }
+        if n > 0 {
+            self.set(i);
+        }
+        Some(top)
+    }
 }
 
 impl Search {
     fn new(grid: &Grid) -> Search {
         let states = grid.xs.len() * grid.ys.len() * 4;
-        Search { best: vec![f32::INFINITY; states], came: vec![usize::MAX; states], touched: vec![] }
+        let open = Open { heap: vec![], at: vec![u32::MAX; states] };
+        Search { best: vec![f32::INFINITY; states], came: vec![usize::MAX; states], touched: vec![], open }
     }
 
     fn clear(&mut self) {
         for s in self.touched.drain(..) {
-            (self.best[s], self.came[s]) = (f32::INFINITY, usize::MAX);
+            (self.best[s], self.came[s], self.open.at[s]) = (f32::INFINITY, usize::MAX, u32::MAX);
         }
+        self.open.heap.clear();
     }
 }
 
 fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize, through: &[[Vec<usize>; 2]], stop: Stop) -> Option<Vec<usize>> {
-    use std::{cmp::Reverse, collections::BinaryHeap};
+    use std::cmp::Reverse;
     search.clear();
-    let Search { best, came, touched } = search;
+    let Search { best, came, touched, open } = search;
     let goal = grid.point(to);
     // What is left at least: the length level and upright, and the corners still to turn to
     // enter going right (a way entering otherwise counts two more, as two corners).
@@ -531,13 +593,12 @@ fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize
     // Costs kept as whole hundredths, for the heap's order; of two as cheap, the one further
     // on first.
     let key = |c: f32| (c * 100.0) as u64;
-    let mut heap = BinaryHeap::new();
     best[from * 4] = 0.0;
     touched.push(from * 4);
-    heap.push(Reverse((key(guess(from, 0)), Reverse(0), from * 4)));
+    open.put((key(guess(from, 0)), Reverse(0), from * 4));
     let mut end = None;
     let mut popped = 0u32;
-    while let Some(Reverse((f, _, s))) = heap.pop() {
+    while let Some((f, _, s)) = open.take() {
         popped = popped.wrapping_add(1);
         count(1);
         if popped.is_multiple_of(4096) && stop() {
@@ -549,10 +610,6 @@ fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize
             && f >= key(c)
         {
             break;
-        }
-        if f > key(here + guess(n, d)) {
-            // Reached cheaper since.
-            continue;
         }
         if n == to {
             // Entered other than going right, it turns twice more.
@@ -583,7 +640,7 @@ fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize
                 }
                 best[t] = cost;
                 came[t] = s;
-                heap.push(Reverse((key(cost + guess(m, e)), Reverse(key(cost)), t)));
+                open.put((key(cost + guess(m, e)), Reverse(key(cost)), t));
             }
         }
     }

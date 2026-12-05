@@ -346,13 +346,15 @@ fn a_large_graph_is_routed_with_bounded_work_and_ways_as_good() {
     // indexed by position and an exchange comparing only the two tracks' wires with the rest,
     // 42_119_057 for the same ways; with a diagonal tried comparing only the three sections it
     // changes, 38_823_653; with the sections near what a run moves cut once per run, not at
-    // every exchange, 35_129_548. Ways no worse than those.
+    // every exchange, 35_129_548; with each state at most once among those still to take (one
+    // reached cheaper moved up, not entered again), 33_112_060 for the same ways. Ways no
+    // worse than those.
     let (boxes, wires) = strewn(11, 200, 300);
     let at = Instant::now();
     let (ways, work) = layout::route_counted(&boxes, &wires);
     let (crossed, long) = (crossings(&ways), ways.iter().map(|w| length(w)).sum::<f32>());
     println!("200 boxes, 300 wires: work {work}, crossings {crossed}, length {long}, {:?}", at.elapsed());
-    assert!(work <= 35_200_000, "{work}");
+    assert!(work <= 33_200_000, "{work}");
     assert!(crossed <= 11334, "{crossed}");
     assert!(long <= 402326.3, "{long}");
 }
