@@ -61,24 +61,12 @@ fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
     return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
 }
 
-// Whether the ray passes through node n's box within [0, limit] (tree::enters).
+// Whether the ray passes through node n's box within [0, limit] (ray_query::box_enter).
 fn $self.enters(n: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {
     let w = 8u * n;
     let lo = vec3<f32>(bitcast<f32>($self.nodes[w]), bitcast<f32>($self.nodes[w + 1u]), bitcast<f32>($self.nodes[w + 2u]));
     let hi = vec3<f32>(bitcast<f32>($self.nodes[w + 3u]), bitcast<f32>($self.nodes[w + 4u]), bitcast<f32>($self.nodes[w + 5u]));
-    var near = 0.0;
-    var far = limit * (1.0 + 1.0 / 65536.0) + 1.1754944e-38;
-    for (var a = 0u; a < 3u; a++) {
-        if (d[a] == 0.0) {
-            if (o[a] < lo[a] || o[a] > hi[a]) { return false; }
-            continue;
-        }
-        let t1 = (lo[a] - o[a]) / d[a];
-        let t2 = (hi[a] - o[a]) / d[a];
-        near = max(near, min(t1, t2));
-        far = min(far, max(t1, t2));
-    }
-    return near <= far;
+    return ray_query_box_enter(lo, hi, o, d, limit) >= 0.0;
 }
 
 // The edge type's cell of a hit (ray_query::cell_behind): the point the knob `behind` past it.

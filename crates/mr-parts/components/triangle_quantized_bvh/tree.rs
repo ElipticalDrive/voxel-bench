@@ -7,6 +7,8 @@
 //! decoded box on each axis, rounded outward so the decoded box holds the true one; the walk
 //! decodes the children of a node from the node's own decoded box.
 
+use crate::edges::ray_query::box_enter;
+
 /// The most items a leaf holds.
 const LEAF: usize = 4;
 /// A node's `count` where it is an inner node.
@@ -138,25 +140,6 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
     split(boxes, tree, start + mid, end, first + 1);
 }
 
-/// Whether the ray from `o` along `d` passes through `b` anywhere within `[0, limit]`, `limit`
-/// taken a little longer than given (so an item met at `limit` is not passed by).
-#[inline]
-pub fn enters(blo: [f32; 3], bhi: [f32; 3], o: [f32; 3], d: [f32; 3], limit: f32) -> bool {
-    let (mut near, mut far) = (0.0f32, limit * (1.0 + 1.0 / 65536.0) + f32::MIN_POSITIVE);
-    for a in 0..3 {
-        if d[a] == 0.0 {
-            if o[a] < blo[a] || o[a] > bhi[a] {
-                return false;
-            }
-            continue;
-        }
-        let (t1, t2) = ((blo[a] - o[a]) / d[a], (bhi[a] - o[a]) / d[a]);
-        near = near.max(t1.min(t2));
-        far = far.min(t1.max(t2));
-    }
-    near <= far
-}
-
 impl Tree {
     /// The stored form: [`Tree::packed`].
     pub fn node_words(&self) -> Vec<u32> {
@@ -180,7 +163,7 @@ impl Tree {
         while top > 0 {
             top -= 1;
             let (n, [lo, hi]) = stack[top];
-            if !enters(lo, hi, o, d, limit) {
+            if box_enter(lo, hi, o, d, limit).is_none() {
                 continue;
             }
             let w = &self.packed[5 * n as usize..5 * n as usize + 5];

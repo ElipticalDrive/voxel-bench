@@ -59,24 +59,6 @@ fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
     return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
 }
 
-// The distance at which the ray enters box `lo`, `hi` within [0, limit], or -1 (tree::enters).
-fn $self.enters(lo: vec3<f32>, hi: vec3<f32>, o: vec3<f32>, d: vec3<f32>, limit: f32) -> f32 {
-    var near = 0.0;
-    var far = limit * (1.0 + 1.0 / 65536.0) + 1.1754944e-38;
-    for (var a = 0u; a < 3u; a++) {
-        if (d[a] == 0.0) {
-            if (o[a] < lo[a] || o[a] > hi[a]) { return -1.0; }
-            continue;
-        }
-        let t1 = (lo[a] - o[a]) / d[a];
-        let t2 = (hi[a] - o[a]) / d[a];
-        near = max(near, min(t1, t2));
-        far = min(far, max(t1, t2));
-    }
-    if (near <= far) { return near; }
-    return -1.0;
-}
-
 fn $self.child_box(w: u32, c: u32, hi: bool) -> vec3<f32> {
     let b = w + 6u * c + select(0u, 3u, hi);
     return vec3<f32>(bitcast<f32>($self.nodes[b]), bitcast<f32>($self.nodes[b + 1u]), bitcast<f32>($self.nodes[b + 2u]));
@@ -129,7 +111,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
         for (var c = 0u; c < 4u; c++) {
             let cw = $self.nodes[w + 24u + c];
             if (cw == 0xFFFFFFFFu) { continue; }
-            let t = $self.enters($self.child_box(w, c, false), $self.child_box(w, c, true), o, d, limit);
+            let t = ray_query_box_enter($self.child_box(w, c, false), $self.child_box(w, c, true), o, d, limit);
             if (t < 0.0) { continue; }
             // Insertion keeping the nearest last.
             var j = n;

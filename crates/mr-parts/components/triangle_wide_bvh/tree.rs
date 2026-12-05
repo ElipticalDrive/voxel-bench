@@ -5,6 +5,8 @@
 //! is found to enter every box holding it. The binary tree is then collapsed into [`Wide`]
 //! nodes of up to four children, as the walk meets them.
 
+use crate::edges::ray_query::box_enter;
+
 /// The most items a leaf holds.
 const LEAF: usize = 4;
 /// A node's `count` where it is an inner node.
@@ -90,25 +92,6 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
     tree.nodes[at] = Bound { lo, hi, first: first as u32, count: INNER };
     split(boxes, tree, start, start + mid, first);
     split(boxes, tree, start + mid, end, first + 1);
-}
-
-/// The distance at which the ray from `o` along `d` enters the box `lo`, `hi`, within `[0, limit]`,
-/// `limit` taken a little longer than given (so an item met at `limit` is not passed by).
-#[inline]
-pub fn enters(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], limit: f32) -> Option<f32> {
-    let (mut near, mut far) = (0.0f32, limit * (1.0 + 1.0 / 65536.0) + f32::MIN_POSITIVE);
-    for a in 0..3 {
-        if d[a] == 0.0 {
-            if o[a] < lo[a] || o[a] > hi[a] {
-                return None;
-            }
-            continue;
-        }
-        let (t1, t2) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
-        near = near.max(t1.min(t2));
-        far = far.min(t1.max(t2));
-    }
-    (near <= far).then_some(near)
 }
 
 impl Tree {
@@ -219,7 +202,7 @@ impl Tree {
                 if w.kid[c] == NONE {
                     continue;
                 }
-                if let Some(t) = enters(w.lo[c], w.hi[c], o, d, limit) {
+                if let Some(t) = box_enter(w.lo[c], w.hi[c], o, d, limit) {
                     // Insertion keeping the nearest last.
                     let mut j = n;
                     while j > 0 && got[j - 1].0 < t {

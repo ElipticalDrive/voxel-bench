@@ -4,6 +4,8 @@
 //! a margin far above their rounding (2^-18 of their size, and 2^-18), so a ray meeting an item
 //! is found to enter every box holding it.
 
+use crate::edges::ray_query::box_enter;
+
 /// The most items a leaf holds.
 const LEAF: usize = 4;
 /// A node's `count` where it is an inner node.
@@ -70,25 +72,6 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
     split(boxes, tree, start + mid, end, first + 1);
 }
 
-/// Whether the ray from `o` along `d` passes through `b` anywhere within `[0, limit]`, `limit`
-/// taken a little longer than given (so an item met at `limit` is not passed by).
-#[inline]
-pub fn enters(b: &Bound, o: [f32; 3], d: [f32; 3], limit: f32) -> bool {
-    let (mut near, mut far) = (0.0f32, limit * (1.0 + 1.0 / 65536.0) + f32::MIN_POSITIVE);
-    for a in 0..3 {
-        if d[a] == 0.0 {
-            if o[a] < b.lo[a] || o[a] > b.hi[a] {
-                return false;
-            }
-            continue;
-        }
-        let (t1, t2) = ((b.lo[a] - o[a]) / d[a], (b.hi[a] - o[a]) / d[a]);
-        near = near.max(t1.min(t2));
-        far = far.min(t1.max(t2));
-    }
-    near <= far
-}
-
 impl Tree {
     /// Calls `visit` with the items of every leaf the ray from `o` along `d` passes through
     /// within the limit `visit` returns (the nearest hit so far), with a stack of nodes to visit.
@@ -100,7 +83,7 @@ impl Tree {
         while top > 0 {
             top -= 1;
             let b = &self.nodes[stack[top] as usize];
-            if !enters(b, o, d, limit) {
+            if box_enter(b.lo, b.hi, o, d, limit).is_none() {
                 continue;
             }
             if b.count == INNER {

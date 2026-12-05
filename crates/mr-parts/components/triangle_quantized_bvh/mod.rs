@@ -62,23 +62,6 @@ fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
     return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
 }
 
-// Whether the ray passes through the box lo, hi within [0, limit] (tree::enters).
-fn $self.enters(lo: vec3<f32>, hi: vec3<f32>, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {
-    var near = 0.0;
-    var far = limit * (1.0 + 1.0 / 65536.0) + 1.1754944e-38;
-    for (var a = 0u; a < 3u; a++) {
-        if (d[a] == 0.0) {
-            if (o[a] < lo[a] || o[a] > hi[a]) { return false; }
-            continue;
-        }
-        let t1 = (lo[a] - o[a]) / d[a];
-        let t2 = (hi[a] - o[a]) / d[a];
-        near = max(near, min(t1, t2));
-        far = min(far, max(t1, t2));
-    }
-    return near <= far;
-}
-
 // The step q of the parent box plo, phi on axis a (tree::decode).
 fn $self.decode(q: u32, plo: f32, phi: f32) -> f32 {
     if (q >= 255u) { return phi; }
@@ -115,7 +98,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
         let n = stack[top];
         let blo = box[2u * top];
         let bhi = box[2u * top + 1u];
-        if (!$self.enters(blo, bhi, o, d, limit)) { continue; }
+        if (ray_query_box_enter(blo, bhi, o, d, limit) < 0.0) { continue; }
         let first = $self.nodes[5u * n + 3u];
         let count = $self.nodes[5u * n + 4u];
         if (count == 0xFFFFFFFFu) {

@@ -129,19 +129,7 @@ fn $self.corner(n: u32, k: u32) -> vec3<f32> {
 fn $self.enters(n: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {
     let lo = $self.corner(n, 0u);
     let hi = $self.corner(n, 1u);
-    var near = 0.0;
-    var far = limit * (1.0 + 1.0 / 65536.0) + 1.17549435e-38;
-    for (var a = 0; a < 3; a++) {
-        if (d[a] == 0.0) {
-            if (o[a] < lo[a] || o[a] > hi[a]) { return false; }
-            continue;
-        }
-        let t1 = (lo[a] - o[a]) / d[a];
-        let t2 = (hi[a] - o[a]) / d[a];
-        near = max(near, min(t1, t2));
-        far = min(far, max(t1, t2));
-    }
-    return near <= far;
+    return ray_query_box_enter(lo, hi, o, d, limit) >= 0.0;
 }
 
 // The ray's span inside the box lo .. hi within [0, tmax] (slab in the scalar code): where it

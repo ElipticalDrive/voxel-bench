@@ -196,6 +196,57 @@ pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
     [0, 1, 2].map(|a| (o[a] + d[a] * t + d[a] * s).floor() as i32)
 }
 
+/// Where the ray from `o` along `d` enters the box `lo` .. `hi` within `[0, limit]`, `limit`
+/// taken a little longer than given (so an item met at `limit` is not passed by): the distance
+/// (0 where it starts inside), or none. The box entry of the techniques walking trees of boxes;
+/// in WGSL `ray_query_box_enter(lo, hi, o, d, limit)`, -1 for none ([`WGSL`]).
+#[inline]
+pub fn box_enter(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], limit: f32) -> Option<f32> {
+    let (mut near, mut far) = (0.0f32, limit * (1.0 + 1.0 / 65536.0) + f32::MIN_POSITIVE);
+    for a in 0..3 {
+        if d[a] == 0.0 {
+            if o[a] < lo[a] || o[a] > hi[a] {
+                return None;
+            }
+            continue;
+        }
+        let (t1, t2) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
+        near = near.max(t1.min(t2));
+        far = far.min(t1.max(t2));
+    }
+    (near <= far).then_some(near)
+}
+
+/// The WGSL every ray query port declares: [`cell_behind`] as `ray_query_cell_behind(ray, t,
+/// behind)` and [`box_enter`] as `ray_query_box_enter(lo, hi, o, d, limit)` (-1: none).
+pub const WGSL: &str = "// A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> $type.PORT (material 0: nothing hit)
+
+// The cell of a hit at t along the ray: the point `behind` past it (ray_query::cell_behind).
+fn ray_query_cell_behind(ray: Ray, t: f32, behind: f32) -> vec3<i32> {
+    let d = ray.dir;
+    let s = behind / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    return vec3<i32>(floor(ray.origin + d * t + d * s));
+}
+
+// Where the ray enters the box lo .. hi within [0, limit], or -1 (ray_query::box_enter).
+fn ray_query_box_enter(lo: vec3<f32>, hi: vec3<f32>, o: vec3<f32>, d: vec3<f32>, limit: f32) -> f32 {
+    var near = 0.0;
+    var far = limit * (1.0 + 1.0 / 65536.0) + 1.1754944e-38;
+    for (var a = 0u; a < 3u; a++) {
+        if (d[a] == 0.0) {
+            if (o[a] < lo[a] || o[a] > hi[a]) { return -1.0; }
+            continue;
+        }
+        let t1 = (lo[a] - o[a]) / d[a];
+        let t2 = (hi[a] - o[a]) / d[a];
+        near = max(near, min(t1, t2));
+        far = min(far, max(t1, t2));
+    }
+    if (near <= far) { return near; }
+    return -1.0;
+}
+";
+
 /// A hit's stored form as code sees it, per set held ([`Element`]'s constants cannot be made of
 /// a set's parts, so the port of each set states them): its fields (`t`, `cx`, `cy`, `cz`, each
 /// part held's, `material`), its WGSL struct, and the WGSL of a ray query's empty value.
@@ -591,7 +642,7 @@ impl PickParts for QueryPort {
         let hits = Stored { types: w.types, fields: w.fields, measure: mr_core::measure_of::<Hit<S>>(), ..Stored::new(Hit::<S>::WORDS, upload::<S>, download::<S>) };
         Port::of::<Value<S>>("")
             .code("scalar", concat!(module_path!(), "::{open}"))
-            .code("wgsl", "// A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> $type.PORT (material 0: nothing hit)\n")
+            .code("wgsl", WGSL)
             .element(hits)
             .empty(mr_core::Empty { native: misses::<S>, code: words(S::BITS).empty, offers: &[] })
     }
