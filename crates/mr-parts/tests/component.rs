@@ -452,6 +452,45 @@ fn every_top_level_name_of_a_components_wgsl_is_its_own() {
     assert!(found.is_empty(), "{} names:\n{}", found.len(), found.join("\n"));
 }
 
+/// The names a component's code chooses by are ones it declares: `$with FEATURE` a feature one
+/// of its ports is only with or reads a part with, `$holds PORT.PART` a part of the type of
+/// its input or output `PORT`, `$if PORT.NAME` an optional function of its input `PORT`'s type
+/// (an unknown one would choose a branch silently: `$with` taking it, the others leaving it).
+#[test]
+fn every_directive_of_a_components_code_names_what_it_declares() {
+    let lib = mr_parts::library();
+    let mut found = vec![];
+    for &(name, _) in &lib.components {
+        let c = lib.component(name).unwrap();
+        let ports = || c.inputs.iter().chain(&c.outputs);
+        let features: BTreeSet<&str> =
+            ports().flat_map(|p| p.only_with.iter().map(|f| f.name).chain(p.reads.iter().filter_map(|(_, f)| f.map(|f| f.name)))).collect();
+        for (api, code) in &c.code {
+            for line in code.lines().map(str::trim) {
+                let wrong = if let Some(f) = line.strip_prefix("$with ") {
+                    (!features.contains(f.trim())).then(|| format!("no port of it is only with or reads by `{}` (declared: {features:?})", f.trim()))
+                } else if let Some((p, part)) = line.strip_prefix("$holds ").and_then(|t| t.trim().split_once('.')) {
+                    match ports().find(|q| q.name == p) {
+                        None => Some(format!("no input or output `{p}`")),
+                        Some(q) => (!q.parts.as_ref().is_some_and(|ps| ps.parts.iter().any(|t| t.name == part))).then(|| format!("the type of `{p}` states no part `{part}`")),
+                    }
+                } else if let Some((p, f)) = line.strip_prefix("$if ").and_then(|t| t.trim().split_once('.')) {
+                    match c.inputs.iter().find(|q| q.name == p) {
+                        None => Some(format!("no input `{p}`")),
+                        Some(q) => (!q.type_fns.iter().any(|t| t.name == f)).then(|| format!("the type of `{p}` has no optional function `{f}`")),
+                    }
+                } else {
+                    None
+                };
+                if let Some(w) = wrong {
+                    found.push(format!("{name}: its {api} code's `{line}`: {w}"));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{} directives:\n{}", found.len(), found.join("\n"));
+}
+
 /// The top-level names are found as written, those inside braces not, with each choice of a
 /// directive.
 #[test]
