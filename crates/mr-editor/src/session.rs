@@ -56,7 +56,8 @@ impl Default for Launch {
             let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
             let mut command = Command::new(me);
             command.args(["worker", "the graph"]).stdout(std::process::Stdio::null());
-            let Options { fuse, builds, swap_checks, for_machine, gates_async, skip_unchanged, join_on_device, write_changed } = *options;
+            let Options { fuse, builds, swap_checks, for_machine, gates_async, skip_unchanged, join_on_device, write_changed,
+                time_functions } = *options;
             let flags = [
                 (!fuse, "--unfused"),
                 (builds == Builds::Wait, "--wait-builds"),
@@ -65,6 +66,7 @@ impl Default for Launch {
                 (!skip_unchanged, "--run-unchanged"),
                 (!join_on_device, "--join-on-host"),
                 (!write_changed, "--write-whole"),
+                (time_functions, "--time-functions"),
             ];
             command.args(flags.iter().filter(|f| f.0).map(|f| f.1));
             command.arg(format!("--swap-checks={swap_checks}"));
