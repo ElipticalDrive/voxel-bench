@@ -9,6 +9,9 @@
 //!   reserved word; it parses (WGSL's grammar, the `$` forms stood in for by names).
 //!
 //! The lint of the WGSL is tried on planted code too (the tests not ignored).
+//!
+//! Not ignored, over the whole library: the lint; every top-level WGSL name of the edge types
+//! and the prelude declared once, none a builtin's or a keyword.
 mod naming;
 
 /// The part `MR_CHECK_COMPONENT` names, as (kind directory, name).
@@ -330,4 +333,111 @@ fn every_components_wgsl_passes_the_lint() {
         }
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// WGSL's keywords, which no name may be.
+const KEYWORDS: &[&str] = &[
+    "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic",
+    "discard", "else", "enable", "false", "fn", "for", "if", "let", "loop", "override", "requires", "return",
+    "struct", "switch", "true", "var", "while",
+];
+
+/// The top-level names WGSL text `code` declares (after `fn`, `struct`, `const`, `var`,
+/// `alias`, `override`), as written (`$self.NAME` too), with every directive's choice taken and
+/// with every one left.
+fn top_level(code: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for on in [true, false] {
+        let Ok(resolved) = mr_core::chosen(code, |_, _| on, |_| on, |_, _| on) else { continue };
+        // Comments, what braces hold and `var`'s address space dropped.
+        let mut plain = String::new();
+        let mut depth = 0i64;
+        for line in resolved.lines() {
+            for ch in uncomment(line).chars() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    _ if depth == 0 => plain.push(ch),
+                    _ => {}
+                }
+            }
+            plain.push('\n');
+        }
+        while let Some(i) = plain.find("var<") {
+            let end = plain[i..].find('>').map_or(plain.len(), |e| i + e + 1);
+            plain.replace_range(i..end, "var ");
+        }
+        let token = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.';
+        let words: Vec<&str> = plain.split(|c: char| !token(c)).filter(|w| !w.is_empty()).collect();
+        for w in words.windows(2) {
+            if ["fn", "struct", "const", "var", "alias", "override"].contains(&w[0]) && !out.iter().any(|n| n == w[1]) {
+                out.push(w[1].to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Every edge type's WGSL declarations (each set of parts its type may hold, too) and the
+/// prelude's share one namespace in every shader: each top-level name is declared by one text
+/// (texts alike are one: a shader holds each once), and none is a builtin's or a keyword.
+#[test]
+fn every_top_level_wgsl_name_of_the_edge_types_and_the_prelude_is_declared_once() {
+    let lib = mr_parts::library();
+    let text = text_api(&lib);
+    // Each declaration text with its declarers.
+    let mut texts: Vec<(&str, Vec<String>)> = vec![(PRELUDE, vec!["the prelude".into()])];
+    for &(name, _) in &lib.components {
+        let c = lib.component(name).unwrap();
+        for p in c.inputs.iter().chain(&c.outputs) {
+            let mut ports = vec![p.clone()];
+            if let Some(parts) = &p.parts {
+                ports.extend((1..1u32 << parts.parts.len()).map(|held| (parts.variant)(held)));
+            }
+            for q in &ports {
+                let who = format!("edge type `{}`", q.ty_name);
+                for d in q.decls(text).into_iter().filter(|d| !d.trim().is_empty()) {
+                    match texts.iter_mut().find(|(t, _)| *t == d) {
+                        Some((_, by)) if by.contains(&who) => {}
+                        Some((_, by)) => by.push(who.clone()),
+                        None => texts.push((d, vec![who.clone()])),
+                    }
+                }
+            }
+        }
+    }
+    // Each name with the declarers of every text declaring it.
+    let mut names: Vec<(String, Vec<String>)> = vec![];
+    for (t, by) in &texts {
+        for n in top_level(t) {
+            let by = by.join(", ");
+            match names.iter_mut().find(|(m, _)| *m == n) {
+                Some((_, all)) => all.push(by),
+                None => names.push((n, vec![by])),
+            }
+        }
+    }
+    let mut found = vec![];
+    for (n, by) in &names {
+        if by.len() > 1 {
+            found.push(format!("`{n}` is declared by more than one text: by {}", by.join("; by ")));
+        }
+        if BUILTINS.contains(&n.as_str()) || KEYWORDS.contains(&n.as_str()) {
+            found.push(format!("`{n}`, declared by {}, is a builtin's name or a keyword", by.join("; by ")));
+        }
+    }
+    assert!(names.len() > 3, "the walk found only {} names", names.len());
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The top-level names are found as written, those inside braces not, with each choice of a
+/// directive.
+#[test]
+fn top_level_names_are_found_as_written() {
+    let code = "@group(0) @binding($bind.0) var<storage, read_write> $self.cells: array<u32>;\n\
+                struct Pair { a: f32, b: f32 }\n\
+                const LIMIT: u32 = 4u; // fn not_a_name\n\
+                fn $self.step(x: f32) -> f32 {\n    var y = x;\n    let z = y;\n    return z;\n}\n\
+                $if input.cast\nfn helper() -> f32 { return 1.0; }\n$else\nalias Other = f32;\n$end\n";
+    assert_eq!(top_level(code), ["$self.cells", "Pair", "LIMIT", "$self.step", "helper", "Other"]);
 }
