@@ -2055,6 +2055,11 @@ fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
 /// fault; mended, it scores; mended and fed only by the planted provider, it is not checked.
 #[test]
 fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
+    if std::env::var(mr_core::compile::REQUIRE_GPU).is_ok_and(|v| v == "1") {
+        // Under the requirement no device is "not reachable here": the planted one is a fault
+        // (guard.rs a_device_that_cannot_be_opened_is_unchecked_unless_required shows both ways).
+        return eprintln!("SKIPPED: {}=1 leaves nothing unreachable here", mr_core::compile::REQUIRE_GPU);
+    }
     let lib = mr_parts::library();
     let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
     let ty = lib.component(name).unwrap().inputs[0].ty;
@@ -2101,6 +2106,11 @@ fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
 /// providers too, mended it scores, its code broken it fails with the compiler's words.
 #[test]
 fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
+    if std::env::var(mr_core::compile::REQUIRE_GPU).is_ok_and(|v| v == "1") {
+        // Under the requirement no device is "not reachable here": the planted one is a fault
+        // (guard.rs a_device_that_cannot_be_opened_is_unchecked_unless_required shows both ways).
+        return eprintln!("SKIPPED: {}=1 leaves nothing unreachable here", mr_core::compile::REQUIRE_GPU);
+    }
     let lib = mr_parts::library();
     let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
     let ty = lib.component(name).unwrap().inputs[0].ty;
