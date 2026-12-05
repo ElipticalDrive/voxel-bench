@@ -1,5 +1,6 @@
 //! The GPU's machinery: a device the process opens once for all who use it, compute and render
 //! pipelines built from WGSL, dispatches, draws, and transfers.
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 /// An opened GPU: one at a time per process, shared by every program placed on it. What is made
@@ -19,10 +20,16 @@ pub struct Gpu {
     pub ray_query: bool,
     /// The adapter's name.
     pub name: String,
+    /// Every pipeline built on the device, by what it is built from (shader text, bindings,
+    /// raster or not): one asked for again is the same, its handles shared.
+    built: Mutex<HashMap<Made, Pipeline>>,
 }
 
+/// What a pipeline is built from: shader text, bindings, raster or not.
+type Made = (String, Vec<Binding>, bool);
+
 /// How a binding of a pipeline is bound.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Binding {
     Read,
     Write,
@@ -104,7 +111,7 @@ impl Gpu {
         if let Some(open) = gpu.upgrade() {
             return Ok(open);
         }
-        let open = Arc::new(Gpu::open()?);
+        let open = Arc::new(mr_core::tally::time("gpu.open", None, Gpu::open)?);
         *gpu = Arc::downgrade(&open);
         Ok(open)
     }
@@ -155,7 +162,7 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu { device, queue, counts: OnceLock::new(), joins: OnceLock::new(), target: Mutex::new(None), ray_query, name })
+        Ok(Gpu { device, queue, counts: OnceLock::new(), joins: OnceLock::new(), target: Mutex::new(None), ray_query, name, built: Mutex::default() })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
@@ -295,7 +302,19 @@ impl Gpu {
         self.build(src, bindings, true)
     }
 
+    /// A pipeline built before from the same text, bindings and kind is given again (a
+    /// failed one is built again: its error is told each time).
     fn build(&self, src: &str, bindings: &[Binding], render: bool) -> Result<Pipeline, String> {
+        let key = (src.to_owned(), bindings.to_vec(), render);
+        if let Some(p) = self.built.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+            return Ok(p.clone());
+        }
+        let made = mr_core::tally::time("gpu.pipeline", Some(mr_core::tally::key(src)), || self.build_anew(src, bindings, render))?;
+        self.built.lock().unwrap_or_else(PoisonError::into_inner).insert(key, made.clone());
+        Ok(made)
+    }
+
+    fn build_anew(&self, src: &str, bindings: &[Binding], render: bool) -> Result<Pipeline, String> {
         if !self.ray_query && bindings.contains(&Binding::Boxes) {
             return Err("this device offers no hardware ray queries".into());
         }
@@ -613,6 +632,7 @@ impl Held {
     }
 }
 
+#[derive(Clone)]
 pub struct Pipeline {
     pipeline: Kind,
     layout: wgpu::BindGroupLayout,
@@ -661,6 +681,7 @@ fn least_sizes(src: &str, n: usize) -> Vec<u64> {
     out
 }
 
+#[derive(Clone)]
 enum Kind {
     Compute(wgpu::ComputePipeline),
     Raster(wgpu::ComputePipeline, wgpu::RenderPipeline),

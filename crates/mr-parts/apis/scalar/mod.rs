@@ -722,6 +722,10 @@ fn load(lib: &Path, key: u64) -> Result<Entry, String> {
 /// compiled again in its place. A compiled one is recorded as being of `of`, and all APIs'
 /// kept builds (`caches`) are then trimmed to the limit.
 fn build_and_load(text: &str, for_machine: bool, of: &str, caches: &[Cache]) -> Result<(Entry, Origin), String> {
+    mr_core::tally::time("scalar.build", Some(mr_core::tally::key(text)), || build_and_load_untallied(text, for_machine, of, caches))
+}
+
+fn build_and_load_untallied(text: &str, for_machine: bool, of: &str, caches: &[Cache]) -> Result<(Entry, Origin), String> {
     let t = toolchain()?;
     let mut h = DefaultHasher::new();
     t.key.hash(&mut h);
@@ -756,7 +760,7 @@ fn build_and_load(text: &str, for_machine: bool, of: &str, caches: &[Cache]) -> 
         }
     };
     let limit = kept_limit()?;
-    let made = compile(t, text, for_machine, &dir, key)?;
+    let made = mr_core::tally::time("scalar.rustc", Some(key), || compile(t, text, for_machine, &dir, key))?;
     let entry = {
         let mut loaded = LOADED.lock().unwrap();
         // Loaded before it takes its place, so a build in the cache is one that loads.

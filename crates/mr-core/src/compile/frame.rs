@@ -23,6 +23,10 @@ pub struct Output {
 impl Program {
     /// Makes one frame and gives every output ([`Output`]), or why the frame failed.
     pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
+        crate::tally::time("frame", None, || self.frame_untallied())
+    }
+
+    fn frame_untallied(&mut self) -> Result<Vec<Output>, Failure> {
         self.feed_producers();
         self.contained(|p| {
             p.run();
@@ -42,6 +46,10 @@ impl Program {
     /// Runs one frame and gives every output in it: its words and its type's stored form
     /// (words of one element, measure); or why the frame failed.
     pub fn frame_stored(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
+        crate::tally::time("frame", None, || self.frame_stored_untallied())
+    }
+
+    fn frame_stored_untallied(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
         self.feed_producers();
         self.contained(|p| {
             p.run();

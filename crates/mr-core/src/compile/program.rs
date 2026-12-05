@@ -86,7 +86,8 @@ impl Program {
         options: Options,
         old: Option<&mut Program>,
     ) -> Result<Program, Vec<Invalid>> {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let tk = crate::tally::key(&graph.to_string());
+        crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let (mut featured, features, origins) = crate::features::apply_with_origins(graph, lib)?;
             // The knobs as set since, on the nodes as made (one made once per way by its copies'
             // ids): the nodes made anew take the values the old ones run with.
@@ -152,7 +153,7 @@ impl Program {
         }))
         .unwrap_or_else(|panic| {
             Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))])
-        })
+        }))
     }
 
     /// Holds what the frame gives the producers reading it, of `graph` (its gates expanded):

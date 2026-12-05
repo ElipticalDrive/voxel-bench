@@ -1323,6 +1323,10 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
 /// sampled as usual, once more per corner case of the reference with values made to exercise
 /// it ([`crate::Case::made`]).
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
+    crate::tally::time("check", Some(crate::tally::key(name)), || check_untallied(lib, name, sampling))
+}
+
+fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     // Made anew: a test may plant what its function gives between checks.
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.

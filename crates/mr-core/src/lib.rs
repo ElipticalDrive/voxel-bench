@@ -24,6 +24,7 @@ pub mod parts;
 pub mod renderer;
 pub mod requested;
 pub mod speed;
+pub mod tally;
 pub mod wire;
 pub mod worker;
 
