@@ -289,6 +289,11 @@ pub struct Program {
     /// Per function this frame ran, in the order first run, its wall time summed over its runs
     /// (none: not measured); kept only with `Options::time_functions`.
     times: Vec<((usize, usize), Option<std::time::Duration>)>,
+    /// Per part of the last shot outside the functions, by name in the order first run, its
+    /// wall time; kept only with `Options::time_functions`.
+    parts: Vec<(&'static str, std::time::Duration)>,
+    /// The wall time of the last shot taking a frame; kept only with `Options::time_functions`.
+    shot: Option<std::time::Duration>,
     /// Per crossing and engine, the buffer last written from the host and the words sent into
     /// it, kept across frames: the next crossing writes only the words differing from them.
     crossed: HashMap<(Crossing, usize), (Buf, Vec<u32>)>,

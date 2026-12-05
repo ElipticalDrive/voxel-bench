@@ -313,6 +313,8 @@ impl Program {
             rounds_run: 0,
             units_run: 0,
             times: vec![],
+            parts: vec![],
+            shot: None,
             crossed: HashMap::new(),
             edges,
             pending: None,

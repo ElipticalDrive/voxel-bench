@@ -605,6 +605,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = strings_out(m, &s.ran).u64(s.units as u64);
     let nanos = |m: Out, t: &Duration| m.u64(t.as_nanos() as u64);
     let m = count(m, &s.times, |m, (f, t): &(String, Option<Duration>)| option(m.str(f), t, nanos));
+    let m = option(count(m, &s.parts, |m, (n, t): &(String, Duration)| nanos(m.str(n), t)), &s.shot, nanos);
     let m = count(m, &s.knobs_set, |m, (node, knob, v)| m.str(node).str(knob).f64(*v));
     let m = pairs_out(pairs_out(m, &s.inputs), &s.outputs);
     let m = count(m, &s.handles, |m, (name, h)| result(m.str(name), h, |m, ()| m, |m, why| m.str(why)));
@@ -632,6 +633,8 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         ran: strings_in(m)?,
         units: m.u64()? as usize,
         times: list(m, |m| Ok((m.str()?, optional(m, |m| Ok(Duration::from_nanos(m.u64()?)))?)))?,
+        parts: list(m, |m| Ok((m.str()?, Duration::from_nanos(m.u64()?))))?,
+        shot: optional(m, |m| Ok(Duration::from_nanos(m.u64()?)))?,
         knobs_set: knobs_in(m)?,
         inputs: pairs_in(m)?,
         outputs: pairs_in(m)?,

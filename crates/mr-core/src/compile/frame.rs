@@ -27,19 +27,22 @@ impl Program {
     }
 
     fn frame_untallied(&mut self) -> Result<Vec<Output>, Failure> {
-        self.feed_producers();
+        self.parts.clear();
+        self.part("feed the producers", Program::feed_producers);
         self.contained(|p| {
             p.run();
-            p.give();
+            p.part("give to the producers", Program::give);
             let outputs = p.outputs.clone();
-            outputs
-                .into_iter()
-                .map(|(name, slot)| {
-                    let words = p.host_words(slot);
-                    let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
-                    Output { name, ty, words, extent: p.slots[slot].extent }
-                })
-                .collect()
+            p.part("read the outputs back", |p| {
+                outputs
+                    .into_iter()
+                    .map(|(name, slot)| {
+                        let words = p.host_words(slot);
+                        let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
+                        Output { name, ty, words, extent: p.slots[slot].extent }
+                    })
+                    .collect()
+            })
         })
     }
 
@@ -50,19 +53,67 @@ impl Program {
     }
 
     fn frame_stored_untallied(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
-        self.feed_producers();
+        self.parts.clear();
+        self.part("feed the producers", Program::feed_producers);
         self.contained(|p| {
             p.run();
-            p.give();
+            p.part("give to the producers", Program::give);
             let outputs = p.outputs.clone();
-            outputs
-                .into_iter()
-                .map(|(name, slot)| {
-                    let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
-                    (name, p.host_words(slot), stored)
-                })
-                .collect()
+            p.part("read the outputs back", |p| {
+                outputs
+                    .into_iter()
+                    .map(|(name, slot)| {
+                        let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
+                        (name, p.host_words(slot), stored)
+                    })
+                    .collect()
+            })
         })
+    }
+
+    /// Runs `run`, part `name` of the frame outside its functions: with
+    /// `Options::time_functions` on, its wall time is added to the part's ([`Program::parts`]).
+    /// Off, `run` alone.
+    pub(crate) fn part<T>(&mut self, name: &'static str, run: impl FnOnce(&mut Program) -> T) -> T {
+        if !self.options.time_functions {
+            return run(self);
+        }
+        let start = std::time::Instant::now();
+        let out = run(self);
+        self.add_part(name, start.elapsed());
+        out
+    }
+
+    /// Adds `took` to the time of part `name` of the last shot.
+    pub(crate) fn add_part(&mut self, name: &'static str, took: std::time::Duration) {
+        match self.parts.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, t)) => *t += took,
+            None => self.parts.push((name, took)),
+        }
+    }
+
+    /// With `Options::time_functions` on, each part of the last shot taking a frame outside the
+    /// functions it ran (setting knobs and inputs, feeding producers, taking builds, carrying
+    /// values over, comparing built code, reading outputs back), by name in the order first
+    /// run, and its wall time on the thread running the frame. Off, empty.
+    pub fn parts(&self) -> Vec<(String, std::time::Duration)> {
+        self.parts.iter().map(|&(n, t)| (n.to_string(), t)).collect()
+    }
+
+    /// With `Options::time_functions` on, the wall time of the last shot taking a frame: its
+    /// functions' measured times and its parts ([`Program::parts`]) are inside it. Off, none.
+    pub fn shot_time(&self) -> Option<std::time::Duration> {
+        self.shot
+    }
+
+    /// Whether the times of a frame's functions and parts are measured.
+    pub(crate) fn timing(&self) -> bool {
+        self.options.time_functions
+    }
+
+    /// Keeps `took`, the wall time of the last shot taking a frame, if timing.
+    pub(crate) fn shot_took(&mut self, took: std::time::Duration) {
+        self.shot = self.timing().then_some(took);
     }
 
     /// After a frame: what it gives the producers reading it joins what waits for them.
@@ -149,7 +200,7 @@ impl Program {
 
     /// Runs one frame: every function of the schedule.
     fn run(&mut self) {
-        self.take_builds(false);
+        self.part("take finished builds", |p| p.take_builds(false));
         // Last frame's values are gone before this frame starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
         for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
@@ -162,9 +213,11 @@ impl Program {
         self.unchanged.ran.clear();
         self.units_run = 0;
         self.times.clear();
-        self.carry_late();
-        self.carry_open();
-        self.carry_arrived();
+        self.part("carry values over", |p| {
+            p.carry_late();
+            p.carry_open();
+            p.carry_arrived();
+        });
         let len = self.schedule.len();
         let in_rounds = |p: &Program, i: usize| p.rounds.iter().position(|r| r.body.contains(&p.schedule[i]));
         let mut i = 0;
@@ -188,7 +241,7 @@ impl Program {
             }
         }
         if self.checking.is_some() {
-            self.check_built();
+            self.part("compare built code", Program::check_built);
         }
     }
 

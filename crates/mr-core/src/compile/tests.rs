@@ -500,3 +500,25 @@ fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
     let sum: std::time::Duration = nodes.iter().map(|n| n.1.took).sum();
     assert!(sum <= frame, "{sum:?} of a frame of {frame:?}");
 }
+
+/// A shot taking a frame with the times measured: its parts outside the functions are named and
+/// timed, and they with the functions' times fit in the shot's own; off, none of them.
+#[test]
+fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
+    let graph = Graph::parse("node x = source\nnode h = slow\nedge x.out -> h.in\n").unwrap();
+    let mut off = Program::compile(&graph, &lib()).unwrap();
+    crate::renderer::shoot(&mut off, vec![], vec![], true);
+    assert!(off.parts().is_empty() && off.shot_time().is_none());
+    let on = Options { time_functions: true, ..Options::default() };
+    let mut p = Program::compile_with(&graph, &lib(), on).unwrap();
+    crate::renderer::shoot(&mut p, vec![], vec![], true);
+    let parts = p.parts();
+    let names: Vec<&str> = parts.iter().map(|t| t.0.as_str()).collect();
+    for part in ["set knobs and inputs", "feed the producers", "read the outputs back"] {
+        assert!(names.contains(&part), "{names:?}");
+    }
+    let shot = p.shot_time().unwrap();
+    let functions: std::time::Duration = p.times().iter().filter_map(|t| t.1).sum();
+    let outside: std::time::Duration = parts.iter().map(|t| t.1).sum();
+    assert!(functions + outside <= shot, "{functions:?} + {outside:?} of a shot of {shot:?}");
+}

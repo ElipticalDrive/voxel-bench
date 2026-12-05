@@ -147,6 +147,11 @@ pub struct Status {
     /// With the option `time_functions`, the wall time of each function the last frame ran,
     /// as `node.function`; none: run on a device, not measured ([`Program::times`]).
     pub times: Vec<(String, Option<Duration>)>,
+    /// With the option `time_functions`, the parts of the last shot outside its functions and
+    /// their wall times ([`Program::parts`]).
+    pub parts: Vec<(String, Duration)>,
+    /// With the option `time_functions`, the wall time of the last shot ([`Program::shot_time`]).
+    pub shot: Option<Duration>,
     /// The knobs set since compilation, each once with its latest value.
     pub knobs_set: Vec<Knob>,
     /// The input nodes: name and type.
@@ -185,6 +190,8 @@ impl Status {
             ran: program.ran(),
             units: program.units(),
             times: program.times(),
+            parts: program.parts(),
+            shot: program.shot_time(),
             knobs_set: program.knobs_set().to_vec(),
             inputs: program.inputs(),
             outputs: program.outputs(),
@@ -246,6 +253,8 @@ impl Status {
             ran: vec![],
             units: 0,
             times: vec![],
+            parts: vec![],
+            shot: None,
             knobs_set: vec![],
             inputs: vec![],
             outputs: vec![],
@@ -297,11 +306,17 @@ pub trait Isolated {
 /// The shot `shoot` asks for, taken on `program` (by work handed to a renderer, as by
 /// [`Isolated::shoot_with`]).
 pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Shot {
+    let start = std::time::Instant::now();
     let (refused, _) = set(program, &knobs, inputs);
+    let set_took = start.elapsed();
     let outputs = match frame {
         true => program.frame(),
         false => program.failure().map_or(Ok(vec![]), |f| Err(f.clone())),
     };
+    if frame && program.timing() {
+        program.add_part("set knobs and inputs", set_took);
+        program.shot_took(start.elapsed());
+    }
     Shot {
         outputs,
         refused,
