@@ -214,9 +214,11 @@ impl Program {
     }
 
     /// Swaps in the fused form if its builds are done (or, with `wait`, once they are). A
-    /// build begun before a knob changed is begun again.
+    /// build begun before a knob changed is begun again, and taken at the next call (or, with
+    /// `wait`, at once): whether it is done by then does not depend on how fast it builds.
     pub(super) fn take_builds(&mut self, wait: bool) {
-        while let Some(p) = self.pending.take_if(|p| wait || p.thread.is_finished()) {
+        let mut begun_again = false;
+        while let Some(p) = self.pending.take_if(|p| wait || (!begun_again && p.thread.is_finished())) {
             let (made, costs) = p.thread.join().unwrap_or_else(|panic| {
                 let why = format!("panicked: {}", panic_text(&*panic));
                 (Err(vec![invalid("the fused build", why)]), vec![])
@@ -224,6 +226,7 @@ impl Program {
             self.build_costs.extend(costs);
             if p.knob_changes != self.knob_changes {
                 self.build_later(p.form, p.keys);
+                begun_again = true;
                 continue;
             }
             // A node whose object is not of the type its build takes keeps the dynamic form.
