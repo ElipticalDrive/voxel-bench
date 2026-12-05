@@ -397,14 +397,23 @@ fn a_tolerance_of_another_value_scores_otherwise() {
         .collect();
     assert!(!found.is_empty(), "no technique declares the knob `{KNOB}`");
     let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
-    for (name, default) in found {
-        let at = |value| {
+    // Each technique at its default, at 0.5 and as the library's own, all checked at once first,
+    // judged after in order.
+    let jobs: Vec<(&'static str, Option<f64>)> = found
+        .iter()
+        .flat_map(|&(name, default)| [(name, Some(default)), (name, Some(0.5)), (name, None)])
+        .collect();
+    let mut checked = mr_core::check::each_at_once(&jobs, |&(name, value)| match value {
+        Some(value) => {
             let mut lib = lib.clone();
             lib.components_mut().push(("set_otherwise", mr_core::component_maker(move || set_otherwise(name, KNOB, value))));
             check(&lib, "set_otherwise", &sampling)
-        };
-        let (same, other) = (at(default), at(0.5));
-        let own = check(&lib, name, &sampling);
+        }
+        None => check(&lib, name, &sampling),
+    })
+    .into_iter();
+    for (name, _) in found {
+        let (same, other, own) = (checked.next().unwrap(), checked.next().unwrap(), checked.next().unwrap());
         assert!(!own.is_empty() && own.len() == same.len() && own.len() == other.len(), "{name}");
         for ((own, same), other) in own.iter().zip(&same).zip(&other) {
             println!("{own}\n  {KNOB} 0.5: {other}");
