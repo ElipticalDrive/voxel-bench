@@ -377,14 +377,9 @@ def component(name, record):
     if not record:
         print(f"component {name}: ok (stages: {', '.join(stages)}; scores not recorded)")
         return 0
-    # (e) The records, by the binary just built; refused if older than the sources (a stale
-    # one writes keys of another library).
+    # (e) The records, by the binary just built (it refuses itself where older than the
+    # sources: a stale one writes keys of another library).
     binary = ROOT / "target/verify/multirenderer"
-    newest = max(f.stat().st_mtime for d in ("src", "crates") for f in (ROOT / d).rglob("*.rs")
-                 if "tests" not in f.relative_to(ROOT).parts)
-    if not binary.exists() or binary.stat().st_mtime < newest:
-        print(f"(e) {name}: {binary.relative_to(ROOT)} is older than the sources: nothing recorded")
-        stage("(e) records", True)
     path = ROOT / "records/node-scores" / f"{name}.txt"
     before = recorded(path)
     r = subprocess.run([str(binary), "scores", "record", name], cwd=ROOT, capture_output=True, text=True)

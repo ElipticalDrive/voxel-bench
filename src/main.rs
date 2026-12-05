@@ -703,6 +703,33 @@ fn state_reads() -> Result<(), String> {
     if found == 0 { Ok(()) } else { Err(format!("{found} components read their state without declaring it")) }
 }
 
+/// A Rust source of the tree this binary was built from (its `src` and `crates`, tests aside,
+/// as `scripts/check.py component` judges it) changed after the binary: the newest. None where
+/// the sources or the binary's time cannot be read (a binary away from its tree).
+fn newer_source() -> Option<std::path::PathBuf> {
+    fn newest(dir: &Path, best: &mut Option<(std::time::SystemTime, std::path::PathBuf)>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "tests") {
+                    newest(&p, best);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && let Ok(t) = e.metadata().and_then(|m| m.modified())
+                && best.as_ref().is_none_or(|(b, _)| t > *b)
+            {
+                *best = Some((t, p));
+            }
+        }
+    }
+    let built = std::env::current_exe().ok()?.metadata().ok()?.modified().ok()?;
+    let mut best = None;
+    for d in ["src", "crates"] {
+        newest(&Path::new(env!("CARGO_MANIFEST_DIR")).join(d), &mut best);
+    }
+    best.filter(|(t, _)| *t > built).map(|(_, p)| p)
+}
+
 /// Every node check's score judged against the record ([`mr_core::guard`]), of the components
 /// `names` (none: every technique); `record`: the new and better ones written into it, the
 /// gone keys dropped, only the files of the components checked written. Fails when one is
@@ -710,6 +737,9 @@ fn state_reads() -> Result<(), String> {
 /// build with the feature `planted` (`scripts/check.py component`), whose library states a
 /// part more; a plain build neither judges nor drops the keys naming it.
 fn scores(record: bool, names: &[String]) -> Result<(), String> {
+    if record && let Some(source) = newer_source() {
+        return Err(format!("this binary is older than {}: it would record the keys of another library; build it first (`scripts/check.py component NAME` does)", source.display()));
+    }
     refused()?;
     state_reads()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(mr_core::guard::NODE_SCORES);
