@@ -1742,7 +1742,14 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         Ok(ways) => {
             let contract = probes_contract(c, r);
             let words: Vec<Vec<String>> = ways.iter().map(|w| variant(c, &w.choices, &ways.iter().map(|v| &v.choices).collect::<Vec<_>>())).collect();
-            ways.into_iter().zip(words).map(|(w, words)| (words, run_way(c, contract, w, sampling, setup, options, lib, modes, &candidates))).collect()
+            // Each way run at once: a check's ways are as many as its placements' choices, the
+            // longest check of a whole run otherwise its serial tail.
+            let ways: Vec<std::sync::Mutex<Option<Run>>> = ways.into_iter().map(|w| std::sync::Mutex::new(Some(w))).collect();
+            let run = |w: &std::sync::Mutex<Option<Run>>| {
+                let w = w.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().expect("each way run once");
+                run_way(c, contract, w, sampling, setup, options, lib, modes, &candidates)
+            };
+            words.into_iter().zip(each_at_once(&ways, run)).collect()
         }
     }
 }
