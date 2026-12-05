@@ -20,10 +20,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 /// A cell's offset and material.
 type Held = ([i32; 3], u16);
@@ -55,6 +58,8 @@ pub struct Tree {
     touched: u64,
     /// Times all were made afresh.
     made: u64,
+    /// A change of the batch could not be applied in place: settle makes it afresh.
+    afresh: bool,
 }
 
 /// A block of `n` entries of `stride` words from `v`: one of `free` of that number, else new
@@ -89,42 +94,6 @@ fn digit(r: [i32; 3], level: u32) -> usize {
 impl Tree {
     /// The changes applied to the cells, the bounds and the nodes, each by itself where it can
     /// be; else (or where unused words grew to half of all) the nodes made afresh.
-    fn update(&mut self, changes: &[world_changes::Change]) {
-        let mut afresh = false;
-        for ch in changes {
-            let old = self.cells.get(&ch.cell).copied().unwrap_or(0);
-            if old == ch.material {
-                continue;
-            }
-            if ch.material == 0 {
-                self.cells.remove(&ch.cell);
-            } else {
-                self.cells.insert(ch.cell, ch.material);
-            }
-            if (old == 0) != (ch.material == 0) {
-                for a in 0..3 {
-                    let n = self.counts[a].entry(ch.cell[a]).or_insert(0);
-                    if old == 0 {
-                        *n += 1;
-                    } else {
-                        *n -= 1;
-                        if *n == 0 {
-                            self.counts[a].remove(&ch.cell[a]);
-                        }
-                    }
-                }
-            }
-            afresh = afresh || self.levels == 0 || !self.set(ch.cell, ch.material);
-        }
-        let half = 2 * self.unused_nodes > self.nodes.len() / 3 || 2 * self.unused_mats > self.mats.len();
-        if afresh || self.cells.is_empty() || half {
-            return self.rebuild();
-        }
-        let ends = self.counts.each_ref().map(|c| (*c.first_key_value().unwrap().0, *c.last_key_value().unwrap().0));
-        self.min = ends.map(|e| e.0);
-        self.size = ends.map(|e| e.1 - e.0 + 1);
-    }
-
     /// The node `node`'s mask, first child and number of children.
     fn head(&self, node: usize) -> (u64, usize, usize) {
         let w = &self.nodes[3 * node..3 * node + 3];
@@ -425,33 +394,44 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-/// The nodes and a count of the updates that changed them.
-pub struct Node(Arc<Tree>, u64);
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Tree> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    Arc::make_mut(&mut self.0).update(changes);
-                    self.1 += 1;
+impl Layout for Tree {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let old = self.cells.get(&cell).copied().unwrap_or(0);
+        if old == material {
+            return;
+        }
+        if material == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, material);
+        }
+        if (old == 0) != (material == 0) {
+            for a in 0..3 {
+                let n = self.counts[a].entry(cell[a]).or_insert(0);
+                if old == 0 {
+                    *n += 1;
+                } else {
+                    *n -= 1;
+                    if *n == 0 {
+                        self.counts[a].remove(&cell[a]);
+                    }
                 }
             }
-            _ => voxel_volume::give(io, 0, volume(self)),
         }
+        self.afresh = self.afresh || self.levels == 0 || !self.set(cell, material);
     }
-    fn words_version(&self) -> u64 {
-        self.1
+    fn settle(&mut self) {
+        let half = 2 * self.unused_nodes > self.nodes.len() / 3 || 2 * self.unused_mats > self.mats.len();
+        if std::mem::take(&mut self.afresh) || self.cells.is_empty() || half {
+            return self.rebuild();
+        }
+        let ends = self.counts.each_ref().map(|c| (*c.first_key_value().unwrap().0, *c.last_key_value().unwrap().0));
+        self.min = ends.map(|e| e.0);
+        self.size = ends.map(|e| e.1 - e.0 + 1);
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let t = &self.0;
+        let t = self;
         let mut head: Vec<u32> = [t.min, t.size].concat().into_iter().map(|v| v as u32).collect();
         head.extend([t.levels, 0]);
         head.extend(t.org.map(|v| v as u32));
@@ -460,36 +440,24 @@ impl DynNode for Node {
     }
 }
 
+/// The nodes and a count of the updates that changed them.
+pub type Node = Kept<Tree>;
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn volume(node: &Node) -> Arc<Tree> {
+    node.volume()
+}
+
 pub fn component() -> Component {
-    Component {
-        // It accepts only worlds spanning less than it holds.
-        inputs: vec![
-            world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
-        ],
-        outputs: vec![voxel_volume::port("volume").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "A tree branching 4x4x4 with a 64-bit child mask per node, children packed by popcount.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    // It accepts only worlds spanning less than it holds.
+    kept::component::<Tree>(
+        "A tree branching 4x4x4 with a 64-bit child mask per node, children packed by popcount.",
+        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        voxel_volume::port("volume").offers("empty"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
@@ -554,7 +522,8 @@ mod tests {
                 for ch in &changes {
                     let (before, levels) = (kept.touched, kept.levels);
                     let made_before = kept.made;
-                    kept.update(std::slice::from_ref(ch));
+                    kept.apply(ch.cell, ch.material);
+                    kept.settle();
                     if kept.made == made_before {
                         let grown = (kept.levels - levels) as u64;
                         let bound = (3 * 64 + 6) * kept.levels as u64 + 6 * grown;
