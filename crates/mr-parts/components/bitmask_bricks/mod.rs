@@ -10,10 +10,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
-    world_changes::{self, Change},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
+    world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 #[derive(Clone, Default)]
 struct Brick {
@@ -59,11 +62,12 @@ pub struct Bricks {
     max: [i32; 3],
 }
 
-impl Bricks {
-    fn apply(&mut self, ch: &Change) {
-        let k = ch.cell.map(|v| v >> 3);
-        let l = local(ch.cell);
-        if ch.material == 0 {
+impl Layout for Bricks {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let k = cell.map(|v| v >> 3);
+        let l = local(cell);
+        if material == 0 {
             let Some(b) = self.map.get_mut(&k) else { return };
             let (r, set) = b.rank(l);
             if set {
@@ -79,19 +83,43 @@ impl Bricks {
             return;
         }
         if self.map.is_empty() {
-            (self.min, self.max) = (ch.cell, ch.cell.map(|v| v + 1));
+            (self.min, self.max) = (cell, cell.map(|v| v + 1));
         } else {
-            self.min = [0, 1, 2].map(|a| self.min[a].min(ch.cell[a]));
-            self.max = [0, 1, 2].map(|a| self.max[a].max(ch.cell[a] + 1));
+            self.min = [0, 1, 2].map(|a| self.min[a].min(cell[a]));
+            self.max = [0, 1, 2].map(|a| self.max[a].max(cell[a] + 1));
         }
         let b = self.map.entry(k).or_default();
         let (r, set) = b.rank(l);
         if set {
-            b.materials[r] = ch.material;
+            b.materials[r] = material;
         } else {
-            b.materials.insert(r, ch.material);
+            b.materials.insert(r, material);
             b.mask[l >> 5] |= 1 << (l & 31);
         }
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let (bmin, bsize) = if self.map.is_empty() {
+            ([0; 3], [0; 3])
+        } else {
+            let bmin = self.min.map(|v| v >> 3);
+            (bmin, [0, 1, 2].map(|i| ((self.max[i] - 1) >> 3) - bmin[i] + 1))
+        };
+        let mut top = vec![0u32; (bsize[0] * bsize[1] * bsize[2]).max(1) as usize];
+        let mut keys: Vec<_> = self.map.keys().copied().collect();
+        keys.sort_unstable();
+        let mut pool = vec![];
+        for k in keys {
+            let r = [0, 1, 2].map(|i| k[i] - bmin[i]);
+            top[((r[2] * bsize[1] + r[1]) * bsize[0] + r[0]) as usize] = pool.len() as u32 + 1;
+            let br = &self.map[&k];
+            pool.extend(br.mask);
+            pool.extend(br.materials.chunks(2).map(|p| p[0] as u32 | p.get(1).map_or(0, |&m| (m as u32) << 16)));
+        }
+        if pool.is_empty() {
+            pool.push(0);
+        }
+        let head = [self.min, self.max, bmin, bsize].concat().into_iter().map(|v| v as u32).collect();
+        vec![head, top, pool]
     }
 }
 
@@ -119,7 +147,7 @@ impl VoxelVolume for Bricks {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, max,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, max,
 /// the lowest brick and the bricks a side; per brick of the top grid, row by row, 0 if empty,
 /// else 1 + where it starts in the pool; the pool: per brick its 16 mask words, then its
 /// materials, two to a word (the even rank in the low half).
@@ -185,87 +213,22 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 
 /// The bricks and a count of the updates that changed them.
-pub struct Node(Arc<Bricks>, u64);
+pub type Node = Kept<Bricks>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Bricks> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let b = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        b.apply(ch);
-                    }
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let b = &self.0;
-        let (bmin, bsize) = if b.map.is_empty() {
-            ([0; 3], [0; 3])
-        } else {
-            let bmin = b.min.map(|v| v >> 3);
-            (bmin, [0, 1, 2].map(|i| ((b.max[i] - 1) >> 3) - bmin[i] + 1))
-        };
-        let mut top = vec![0u32; (bsize[0] * bsize[1] * bsize[2]).max(1) as usize];
-        let mut keys: Vec<_> = b.map.keys().copied().collect();
-        keys.sort_unstable();
-        let mut pool = vec![];
-        for k in keys {
-            let r = [0, 1, 2].map(|i| k[i] - bmin[i]);
-            top[((r[2] * bsize[1] + r[1]) * bsize[0] + r[0]) as usize] = pool.len() as u32 + 1;
-            let br = &b.map[&k];
-            pool.extend(br.mask);
-            pool.extend(br.materials.chunks(2).map(|p| p[0] as u32 | p.get(1).map_or(0, |&m| (m as u32) << 16)));
-        }
-        if pool.is_empty() {
-            pool.push(0);
-        }
-        let head = [b.min, b.max, bmin, bsize].concat().into_iter().map(|v| v as u32).collect();
-        vec![head, top, pool]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "A top grid of 8x8x8 bricks, each a 512-bit occupancy mask and the materials of its set cells, found by rank.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Bricks>(
+        "A top grid of 8x8x8 bricks, each a 512-bit occupancy mask and the materials of its set cells, found by rank.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume").offers("empty"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
@@ -290,7 +253,7 @@ mod tests {
             for _ in 0..600 {
                 let cell = [0; 3].map(|_: i32| next(40) as i32 - 20);
                 let material = if next(3) == 0 { 0 } else { next(300) as u16 + 1 };
-                b.apply(&Change { cell, material });
+                b.apply(cell, material);
                 if material == 0 { want.remove(&cell) } else { want.insert(cell, material) };
             }
             let (lo, hi) = b.bounds();

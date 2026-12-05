@@ -11,10 +11,13 @@
 use std::{collections::HashSet, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
-    world_changes::{self, Change},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
+    world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 #[derive(Clone, Default)]
 pub struct Layers {
@@ -32,33 +35,56 @@ fn first_slot(cell: [i32; 3], room: usize) -> usize {
     h as usize & (room - 1)
 }
 
-impl Layers {
-    fn apply(&mut self, ch: &Change) {
-        if let Some(i) = self.layers.iter_mut().position(|(_, cells)| cells.remove(&ch.cell))
+impl Layout for Layers {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        if let Some(i) = self.layers.iter_mut().position(|(_, cells)| cells.remove(&cell))
             && self.layers[i].1.is_empty()
         {
             self.layers.remove(i);
         }
-        if ch.material == 0 {
+        if material == 0 {
             if self.layers.is_empty() {
                 (self.min, self.max) = ([0; 3], [0; 3]);
             }
             return;
         }
         if self.layers.is_empty() {
-            (self.min, self.max) = (ch.cell, ch.cell.map(|v| v + 1));
+            (self.min, self.max) = (cell, cell.map(|v| v + 1));
         } else {
-            self.min = [0, 1, 2].map(|a| self.min[a].min(ch.cell[a]));
-            self.max = [0, 1, 2].map(|a| self.max[a].max(ch.cell[a] + 1));
+            self.min = [0, 1, 2].map(|a| self.min[a].min(cell[a]));
+            self.max = [0, 1, 2].map(|a| self.max[a].max(cell[a] + 1));
         }
-        let i = match self.layers.binary_search_by_key(&ch.material, |l| l.0) {
+        let i = match self.layers.binary_search_by_key(&material, |l| l.0) {
             Ok(i) => i,
             Err(i) => {
-                self.layers.insert(i, (ch.material, HashSet::new()));
+                self.layers.insert(i, (material, HashSet::new()));
                 i
             }
         };
-        self.layers[i].1.insert(ch.cell);
+        self.layers[i].1.insert(cell);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let (mut layers, mut slots) = (vec![], vec![]);
+        for (m, cells) in &self.layers {
+            let (first, room) = (slots.len() / 4, (2 * cells.len()).next_power_of_two().max(4));
+            layers.extend([*m as u32, first as u32, room as u32]);
+            slots.resize(slots.len() + 4 * room, 0u32);
+            let mut sorted: Vec<_> = cells.iter().copied().collect();
+            sorted.sort_unstable();
+            for c in sorted {
+                let mut s = first_slot(c, room);
+                while slots[4 * (first + s) + 3] != 0 {
+                    s = (s + 1) & (room - 1);
+                }
+                slots[4 * (first + s)..4 * (first + s) + 4].copy_from_slice(&[c[0] as u32, c[1] as u32, c[2] as u32, 1]);
+            }
+        }
+        if layers.is_empty() {
+            (layers, slots) = (vec![0; 3], vec![0; 4]);
+        }
+        let head = self.min.iter().chain(&self.max).map(|&v| v as u32).chain([self.layers.len() as u32, 0]).collect();
+        vec![head, layers, slots]
     }
 }
 
@@ -71,7 +97,7 @@ impl VoxelVolume for Layers {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, max and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, max and
 /// the number of layers; per layer its material, its first slot and its room (slots, a power
 /// of two); per slot a cell and 1 if it holds one (0: free).
 const WGSL: &str = "
@@ -108,85 +134,22 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ";
 
 /// The layers and a count of the updates that changed them.
-pub struct Node(Arc<Layers>, u64);
+pub type Node = Kept<Layers>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Layers> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let l = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        l.apply(ch);
-                    }
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let l = &self.0;
-        let (mut layers, mut slots) = (vec![], vec![]);
-        for (m, cells) in &l.layers {
-            let (first, room) = (slots.len() / 4, (2 * cells.len()).next_power_of_two().max(4));
-            layers.extend([*m as u32, first as u32, room as u32]);
-            slots.resize(slots.len() + 4 * room, 0u32);
-            let mut sorted: Vec<_> = cells.iter().copied().collect();
-            sorted.sort_unstable();
-            for c in sorted {
-                let mut s = first_slot(c, room);
-                while slots[4 * (first + s) + 3] != 0 {
-                    s = (s + 1) & (room - 1);
-                }
-                slots[4 * (first + s)..4 * (first + s) + 4].copy_from_slice(&[c[0] as u32, c[1] as u32, c[2] as u32, 1]);
-            }
-        }
-        if layers.is_empty() {
-            (layers, slots) = (vec![0; 3], vec![0; 4]);
-        }
-        let head = l.min.iter().chain(&l.max).map(|&v| v as u32).chain([l.layers.len() as u32, 0]).collect();
-        vec![head, layers, slots]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "One hash set of cells per material in use, asked material by material: the worst case for many materials.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Layers>(
+        "One hash set of cells per material in use, asked material by material: the worst case for many materials.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
@@ -212,7 +175,7 @@ mod tests {
             for _ in 0..800 {
                 let cell = [0; 3].map(|_: i32| next(24) as i32 - 12);
                 let material = if next(3) == 0 { 0 } else { next(40) as u16 + 1 };
-                l.apply(&Change { cell, material });
+                l.apply(cell, material);
                 if material == 0 { want.remove(&cell) } else { want.insert(cell, material) };
             }
             let mut used: Vec<u16> = want.values().copied().collect();

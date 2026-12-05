@@ -10,10 +10,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
-    voxel_volume::{self, VoxelVolume},
-    world_changes::{self, Change},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
+    world_changes,
 };
-use mr_core::{Access, Component, Cursor, CursorValue, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, Cursor, CursorValue};
 
 /// Cells a chunk holds: 16 a side.
 const CELLS: usize = 4096;
@@ -66,12 +69,13 @@ fn first_slot(k: [i32; 3], room: usize) -> usize {
     h as usize & (room - 1)
 }
 
-impl Chunks {
-    fn apply(&mut self, ch: &Change) {
-        let k = ch.cell.map(|v| v >> 4);
-        if ch.material == 0 {
+impl Layout for Chunks {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let k = cell.map(|v| v >> 4);
+        if material == 0 {
             let Some(chunk) = self.map.get_mut(&k) else { return };
-            let old = std::mem::replace(&mut chunk.cells[local(ch.cell)], 0);
+            let old = std::mem::replace(&mut chunk.cells[local(cell)], 0);
             if old != 0 {
                 chunk.solid -= 1;
                 if chunk.solid == 0 {
@@ -84,16 +88,37 @@ impl Chunks {
             return;
         }
         if self.map.is_empty() {
-            (self.min, self.max) = (ch.cell, ch.cell.map(|v| v + 1));
+            (self.min, self.max) = (cell, cell.map(|v| v + 1));
         } else {
-            self.min = [0, 1, 2].map(|a| self.min[a].min(ch.cell[a]));
-            self.max = [0, 1, 2].map(|a| self.max[a].max(ch.cell[a] + 1));
+            self.min = [0, 1, 2].map(|a| self.min[a].min(cell[a]));
+            self.max = [0, 1, 2].map(|a| self.max[a].max(cell[a] + 1));
         }
         let chunk = self.map.entry(k).or_insert_with(|| Chunk { cells: vec![0; CELLS], solid: 0 });
-        let old = std::mem::replace(&mut chunk.cells[local(ch.cell)], ch.material);
+        let old = std::mem::replace(&mut chunk.cells[local(cell)], material);
         chunk.solid += u32::from(old == 0);
     }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let mut keys: Vec<_> = self.map.keys().copied().collect();
+        keys.sort_unstable();
+        let room = (2 * keys.len()).next_power_of_two().max(16);
+        let (mut table, mut pool) = (vec![0u32; 4 * room], Vec::with_capacity(keys.len() * CELLS / 2));
+        for (i, k) in keys.iter().enumerate() {
+            let mut s = first_slot(*k, room);
+            while table[4 * s + 3] != 0 {
+                s = (s + 1) & (room - 1);
+            }
+            table[4 * s..4 * s + 4].copy_from_slice(&[k[0] as u32, k[1] as u32, k[2] as u32, i as u32 + 1]);
+            pool.extend(self.map[k].cells.chunks(2).map(|p| p[0] as u32 | (p[1] as u32) << 16));
+        }
+        if pool.is_empty() {
+            pool.push(0);
+        }
+        let head = self.min.iter().chain(&self.max).map(|&v| v as u32).chain([room as u32, keys.len() as u32]).collect();
+        vec![head, table, pool]
+    }
+}
 
+impl Chunks {
     fn chunk(&self, k: [i32; 3]) -> Option<&Chunk> {
         self.map.get(&k)
     }
@@ -141,7 +166,7 @@ impl VoxelVolume for Chunks {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, max,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, max,
 /// room (slots, a power of two) and chunks; per slot the chunk's coordinates and 1 + its place
 /// in the pool (0: a free slot); the pool, 2048 words per chunk (two materials per word, the
 /// even cell in the low half).
@@ -217,82 +242,22 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 ";
 
 /// The chunks and a count of the updates that changed them.
-pub struct Node(Arc<Chunks>, u64);
+pub type Node = Kept<Chunks>;
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn volume(node: &Node) -> Arc<Chunks> {
-    node.0.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                if !changes.is_empty() {
-                    let c = Arc::make_mut(&mut self.0);
-                    for ch in changes.iter() {
-                        c.apply(ch);
-                    }
-                    self.1 += 1;
-                }
-            }
-            _ => voxel_volume::give(io, 0, volume(self)),
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.1
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let c = &self.0;
-        let mut keys: Vec<_> = c.map.keys().copied().collect();
-        keys.sort_unstable();
-        let room = (2 * keys.len()).next_power_of_two().max(16);
-        let (mut table, mut pool) = (vec![0u32; 4 * room], Vec::with_capacity(keys.len() * CELLS / 2));
-        for (i, k) in keys.iter().enumerate() {
-            let mut s = first_slot(*k, room);
-            while table[4 * s + 3] != 0 {
-                s = (s + 1) & (room - 1);
-            }
-            table[4 * s..4 * s + 4].copy_from_slice(&[k[0] as u32, k[1] as u32, k[2] as u32, i as u32 + 1]);
-            pool.extend(c.map[k].cells.chunks(2).map(|p| p[0] as u32 | (p[1] as u32) << 16));
-        }
-        if pool.is_empty() {
-            pool.push(0);
-        }
-        let head = c.min.iter().chain(&c.max).map(|&v| v as u32).chain([room as u32, keys.len() as u32]).collect();
-        vec![head, table, pool]
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![voxel_volume::port("volume").offers("empty").offers("cursor")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "Dense 16x16x16 chunks in a hash map by chunk, empty chunks absent; lookups resume from a cursor.",
-            mr_core::node_maker(|_| Box::new(Node(Arc::default(), 0))),
-        )
-    }
+    kept::component::<Chunks>(
+        "Dense 16x16x16 chunks in a hash map by chunk, empty chunks absent; lookups resume from a cursor.",
+        world_changes::port("changes").asynchronous(),
+        voxel_volume::port("volume").offers("empty").offers("cursor"),
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+    )
 }
 
 #[cfg(test)]
@@ -318,7 +283,7 @@ mod tests {
             for _ in 0..800 {
                 let cell = [0; 3].map(|_: i32| next(80) as i32 - 40);
                 let material = if next(3) == 0 { 0 } else { next(5) as u16 + 1 };
-                c.apply(&Change { cell, material });
+                c.apply(cell, material);
                 if material == 0 { want.remove(&cell) } else { want.insert(cell, material) };
             }
             let (lo, hi) = c.bounds();
