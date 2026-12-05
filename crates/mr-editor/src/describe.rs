@@ -152,6 +152,30 @@ pub struct WorldAbout {
     types: Vec<TypeId>,
     /// Their names.
     pub feeds: Vec<String>,
+    /// Its feeds, each made from its settings' values.
+    made: Vec<(TypeId, mr_parts::NewFeed)>,
+    /// Its picture, made at the first asking.
+    picture: std::sync::Arc<std::sync::OnceLock<Option<Picture>>>,
+}
+
+/// A picture of a world: its first value, of the first type it feeds an edge type shows, as that
+/// edge type's observer shows it.
+pub type Picture = std::sync::Arc<mr_parts::image::Image>;
+
+impl WorldAbout {
+    /// Its picture at its settings' defaults, made at the first asking and kept; `None` when no
+    /// type it feeds is shown.
+    pub fn picture(&self) -> Option<Picture> {
+        let make = || {
+            let defaults: Vec<f64> = self.settings.iter().map(|s| s.1).collect();
+            let observers = mr_parts::observers();
+            self.made.iter().find_map(|(ty, feed)| {
+                let o = observers.iter().find(|o| o.ty == *ty)?;
+                (o.image)(&feed(&defaults)(), [0, 0]).map(std::sync::Arc::new)
+            })
+        };
+        self.picture.get_or_init(make).clone()
+    }
 }
 
 /// Where a reason or a failure belongs.
@@ -324,7 +348,8 @@ impl Described {
         let named = |ty: TypeId, else_: &str| names.get(&ty).cloned().unwrap_or_else(|| else_.into());
         let world = |(name, w): (_, mr_parts::World)| {
             let types: Vec<TypeId> = w.feeds.iter().map(|f| f.0).collect();
-            WorldAbout { name, doc: w.doc, settings: w.settings, feeds: types.iter().map(|t| named(*t, "a type no port carries")).collect(), types }
+            let feeds = types.iter().map(|t| named(*t, "a type no port carries")).collect();
+            WorldAbout { name, doc: w.doc, settings: w.settings, feeds, types, made: w.feeds, picture: Default::default() }
         };
         let node_type = |(name, t): &(&'static str, NodeType)| {
             let all = |ends: &[EdgeOf]| ends.iter().map(|e| named(e.ty, e.ty_name)).collect();

@@ -46,6 +46,8 @@ pub enum Choice {
     Copy,
     /// The world feeding an input.
     World { input: String },
+    /// A world feeding every input of the shown graph it can.
+    Worlds,
     /// Where an output goes.
     Goes { output: String },
     /// The graph file frames are checked against.
@@ -77,8 +79,10 @@ pub struct Entry {
     pub sketch: Option<(Sketch, Vec<Option<String>>)>,
     /// A graph file's facts: each facet with a value it has.
     pub facts: Vec<(String, String)>,
-    /// A graph file's leading comment.
+    /// A graph file's leading comment; a world's doc and settings.
     pub description: String,
+    /// A world's picture.
+    pub picture: Option<crate::describe::Picture>,
 }
 
 /// What hovering a graph file shows: its whole description, its facts by facet, its graph drawn
@@ -89,6 +93,7 @@ pub struct Card {
     /// Each facet with its values, in the order the file's facts give them.
     pub facets: Vec<(String, Vec<String>)>,
     pub sketch: Option<(Sketch, Vec<Option<String>>)>,
+    pub picture: Option<crate::describe::Picture>,
 }
 
 /// A card's sketch placed: its rectangle (left, top, right, bottom), each box's rectangle and
@@ -96,9 +101,11 @@ pub struct Card {
 pub type CardSketch = ([f32; 4], Vec<([f32; 4], String)>, Vec<[[f32; 2]; 2]>);
 
 impl Card {
-    /// The card of `e`, if it is a graph file read.
+    /// The card of `e`, if it is a graph file read or a world.
     pub fn of(e: &Entry) -> Option<Card> {
-        e.sketch.as_ref()?;
+        if e.sketch.is_none() && e.picture.is_none() && e.description.is_empty() {
+            return None;
+        }
         let mut facets: Vec<(String, Vec<String>)> = vec![];
         for (facet, value) in &e.facts {
             match facets.iter_mut().find(|f| f.0 == *facet) {
@@ -106,7 +113,7 @@ impl Card {
                 None => facets.push((facet.clone(), vec![value.clone()])),
             }
         }
-        Some(Card { description: e.description.clone(), facets, sketch: e.sketch.clone() })
+        Some(Card { description: e.description.clone(), facets, sketch: e.sketch.clone(), picture: e.picture.clone() })
     }
 
     /// Its sketch placed at `[left, top]`, `width` wide, as tall as its shape asks up to
@@ -119,6 +126,16 @@ impl Card {
         let named = boxes.into_iter().zip(&sketch.boxes).map(|(r, b)| (r, b.name.clone())).collect();
         Some((rect, named, wires))
     }
+}
+
+/// The entry of world `w` feeding `inputs`: its doc, its picture, the inputs it feeds as facts,
+/// its settings with their defaults in its card.
+fn world(w: &crate::describe::WorldAbout, inputs: &[String], now: bool) -> Entry {
+    let settings = w.settings.iter().map(|(name, default, what)| format!("{name} = {default}: {what}"));
+    let description = std::iter::once(w.doc.to_string()).chain(settings).collect::<Vec<_>>().join("\n");
+    let facts = inputs.iter().map(|i| ("feeds".to_string(), i.clone())).collect();
+    let doc = w.doc.into();
+    Entry { key: w.name.into(), text: w.name.into(), doc, now, facts, description, picture: w.picture(), ..Entry::default() }
 }
 
 /// `text` cut to `room` as `wide` measures it: whole if it fits, else as much of its end
@@ -463,6 +480,11 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             let entry = |w: &&crate::describe::WorldAbout| Entry { now: now == Some(w.name), ..plain(w.name, w.name.into(), w.doc.into()) };
             one("worlds", "what the program feeds inputs of this type with", o.library.feeding(&i.ty).iter().map(entry).collect())
         }
+        Choice::Worlds => {
+            let chosen = |w: &str| o.around.worlds.iter().any(|c| c.1 == w);
+            let entry = |(w, inputs): &(&crate::describe::WorldAbout, Vec<String>)| world(w, inputs, chosen(w.name));
+            one("worlds", "each feeds every input of the graph it can", boundary::feeders(o.graph, o.library).iter().map(entry).collect())
+        }
         Choice::Goes { output } => {
             let Some((_, end)) = o.graph.outputs.iter().find(|p| p.0 == *output) else { return vec![] };
             let ty = o.library.carried(o.graph, end, true);
@@ -668,6 +690,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         Choice::File { beside } => vec![Command::Open { path: key.into(), beside: *beside }],
         Choice::Copy => vec![Command::OpenCopy(key.into())],
         Choice::World { input } => vec![around(Change::World { input: input.clone(), world: key.into() })],
+        Choice::Worlds => vec![Command::Worlds(Which::Shown, key.into())],
         Choice::Goes { output } => vec![around(Change::Goes { output: output.clone(), to: boundary::parse_sink(key)? })],
         Choice::Reference => vec![around(Change::Reference(name))],
     };

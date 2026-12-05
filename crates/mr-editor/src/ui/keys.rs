@@ -79,6 +79,7 @@ gestures! {
     UNDO: Window [By::Key(COMMAND, Key::Z)] "undo";
     REDO: Window [By::Key(COMMAND.plus(SHIFT), Key::Z), By::Key(COMMAND, Key::Y)] "redo";
     RESTART: Window [By::Key(NONE, Key::F5)] "restart the shown graph's renderer";
+    WORLDS: Window [By::Key(COMMAND, Key::W)] "pick the world feeding the shown graph's inputs";
     PAUSE: Window [By::Key(COMMAND, Key::P)] "pause every renderer (no frames, edits wait), or run it again";
     FULLSCREEN: Window [By::Key(NONE, Key::F11)] "the active pane (pressed in last) fullscreen, or not";
     LARGER: Window [By::Key(COMMAND, Key::Plus), By::Key(COMMAND, Key::Equals)] "a larger interface";
@@ -300,6 +301,9 @@ pub fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
     }
     if RESTART.taken(ctx) {
         editor.push(Command::Restart(Which::Shown));
+    }
+    if !flying && WORLDS.taken(ctx) && editor.shown().is_some() {
+        editor.push(Command::Ask(crate::command::Ask::pick(crate::choose::Choice::Worlds, None)));
     }
     if PAUSE.taken(ctx) {
         editor.push(Command::Pause(!editor.paused));

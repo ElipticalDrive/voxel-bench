@@ -2217,3 +2217,41 @@ fn the_open_pickers_card_follows_the_keys_once_they_move_else_the_pointer() {
     assert_eq!(choose::carded(Some(3), 5, true), Some(5));
     assert_eq!(choose::carded(None, 2, true), Some(2));
 }
+
+#[test]
+fn the_world_picker_lists_each_world_with_its_doc_and_card_and_picking_one_feeds_its_inputs() {
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    app.editor.frame();
+    step(&mut app, "ask worlds");
+    assert!(matches!(&app.editor.asked, Some((_, Ask { asked: Asked::Pick(Choice::Worlds), .. }))));
+    let groups = choose::groups(&app.editor.offer(""), &Choice::Worlds);
+    let graph = app.editor.shown().unwrap().doc.graph().clone();
+    let feeders = mr_editor::boundary::feeders(&graph, &app.editor.library);
+    let entries: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).collect();
+    assert_eq!(entries.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), feeders.iter().map(|f| f.0.name).collect::<Vec<_>>());
+    assert!(entries.len() > 2);
+    for (e, (w, inputs)) in entries.iter().zip(&feeders) {
+        assert_eq!(e.doc, w.doc);
+        // Pictured where a type it feeds is one an edge type shows.
+        assert_eq!(e.picture.is_some(), w.feeds.iter().any(|t| app.editor.library.shows(t)), "{}", w.name);
+        let card = choose::Card::of(e).unwrap();
+        assert_eq!(card.facets, vec![("feeds".to_string(), inputs.clone())]);
+        for (name, default, _) in w.settings {
+            assert!(card.description.contains(&format!("{name} = {default}")), "{}: {name}", w.name);
+        }
+    }
+    // Typing narrows it.
+    let (w, inputs) = feeders.iter().rev().find(|(w, _)| w.name != mr_testing::tests_world()).unwrap();
+    let (w, inputs) = (w.name, inputs.clone());
+    let left = choose::filtered(&groups, w);
+    assert!(left.iter().flat_map(|g| &g.entries).any(|e| e.key == w));
+    assert!(left.iter().map(|g| g.entries.len()).sum::<usize>() < entries.len());
+    // Enter feeds every input that world offers.
+    app.editor.push(Command::Choose(w.into()));
+    app.editor.frame();
+    assert!(app.editor.asked.is_none());
+    let chosen = &app.editor.shown().unwrap().around.worlds;
+    for i in &inputs {
+        assert!(chosen.contains(&(i.clone(), w.to_string())), "{i}: {chosen:?}");
+    }
+}

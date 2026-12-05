@@ -440,6 +440,7 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
         ["file-beside"] => Choice::File { beside: true },
         ["copy"] => Choice::Copy,
         ["world", n] => Choice::World { input: s(n) },
+        ["worlds"] => Choice::Worlds,
         ["goes", n] => Choice::Goes { output: named(n) },
         ["reference"] => Choice::Reference,
         w => return Err(format!("nothing to choose: `{}`", w.join(" "))),

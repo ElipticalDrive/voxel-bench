@@ -71,6 +71,7 @@ fn title(choice: &Choice) -> String {
         Choice::KernelDevices { name } => format!("the devices of kernel {name}"),
         Choice::NewKernel { name } => format!("the device of the new kernel {name}"),
         Choice::World { input } => format!("the world feeding {input}"),
+        Choice::Worlds => "the world feeding every input it can".into(),
         Choice::Goes { output } => format!("{output} goes to"),
         Choice::Reference => "the graph frames are checked against".into(),
         Choice::File { beside: false } => "open".into(),
@@ -125,7 +126,7 @@ impl Picker {
 
     fn inside(&mut self, ui: &mut Ui, choice: &Choice, width: f32) -> Option<String> {
         ui.set_width(width);
-        let sketched = self.groups.iter().flat_map(|g| &g.entries).any(|e| e.sketch.is_some());
+        let sketched = self.groups.iter().flat_map(|g| &g.entries).any(|e| e.sketch.is_some() || e.picture.is_some());
         let tall = if sketched { SKETCHED } else { ROW } * super::text_scale(ui);
         let key = |g: keys::Gesture| g.taken(ui.ctx());
         let step = key(keys::NEXT_ENTRY) as isize - key(keys::LAST_ENTRY) as isize + 12 * (key(keys::PAGE_DOWN) as isize - key(keys::PAGE_UP) as isize);
@@ -328,6 +329,11 @@ fn card_beside(ui: &Ui, beside: Rect, card: &Card) {
                 ui.allocate_rect(rect.expand2(Vec2::new(0.0, 3.0)), Sense::hover());
                 draw(ui, rect, &boxes, &wires, tints, true);
             }
+            if let Some(p) = &card.picture {
+                let side = CARD_SKETCH.min(CARD);
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                picture(ui, rect, p);
+            }
         });
     });
 }
@@ -337,6 +343,21 @@ fn sketch(ui: &Ui, rect: Rect, (sketch, tints): &(crate::sketch::Sketch, Vec<Opt
     let (boxes, wires) = sketch.placed([rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
     let boxes: Vec<([f32; 4], String)> = boxes.into_iter().map(|b| (b, String::new())).collect();
     draw(ui, rect, &boxes, &wires, tints, false);
+}
+
+/// A world's picture in `rect`, its texture made once per picture and kept in egui's memory.
+fn picture(ui: &Ui, rect: Rect, p: &crate::describe::Picture) {
+    let id = egui::Id::new(("world picture", std::sync::Arc::as_ptr(p) as usize));
+    let texture = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let rgb: Vec<u8> = p.rgb.iter().flatten().copied().collect();
+        let image = egui::ColorImage::from_rgb([p.w as usize, p.h as usize], &rgb);
+        let t = ui.ctx().load_texture(format!("world picture {}", id.value()), image, egui::TextureOptions::NEAREST);
+        ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
+        t
+    });
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(rect.height())));
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    ui.painter_at(rect).image(texture.id(), square, uv, Color32::WHITE);
 }
 
 /// Boxes (each with its name, written where it fits when `named`) and wires, clipped to `rect`.
@@ -373,7 +394,7 @@ fn wanted(ui: &Ui, e: &Entry) -> f32 {
     let wide = |text: &str, size: f32| ui.painter().layout_no_wrap(text.into(), FontId::proportional(size * s), Color32::WHITE).size().x;
     let marks: f32 = e.marks.iter().map(|m| wide(m, 11.0) + 13.0).sum();
     let said = if e.no.is_some() || !e.doc.is_empty() { SAID } else { 0.0 };
-    let said = said + if e.sketch.is_some() { SKETCHED * s * WIDE + 8.0 } else { 0.0 };
+    let said = said + if e.sketch.is_some() || e.picture.is_some() { SKETCHED * s * WIDE + 8.0 } else { 0.0 };
     // As `entry` places them, and the scroll bar.
     24.0 + wide(e.text.lines().next().unwrap_or(""), 13.0) + 8.0 + marks + said + MARGIN
 }
@@ -393,6 +414,12 @@ fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
         let wide = rect.height() * WIDE;
         let place = Rect::from_min_max(Pos2::new(rect.max.x - wide - 4.0, rect.min.y + 3.0), Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0));
         sketch(ui, place, drawn);
+        rect.max.x = place.min.x - 4.0;
+    }
+    if let Some(p) = &e.picture {
+        let wide = rect.height() * WIDE;
+        let place = Rect::from_min_max(Pos2::new(rect.max.x - wide - 4.0, rect.min.y + 3.0), Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0));
+        picture(ui, place, p);
         rect.max.x = place.min.x - 4.0;
     }
     let painter = ui.painter_at(rect);

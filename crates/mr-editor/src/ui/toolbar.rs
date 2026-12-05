@@ -61,28 +61,17 @@ impl Rate {
 }
 
 /// A button of two arrows, one each way (the fonts have no such sign).
-/// The worlds that feed an input of the shown graph: a click makes one feed every input it can.
+/// The worlds that feed an input of the shown graph, the button naming those chosen: it opens
+/// their picker, where picking one makes it feed every input it can.
 fn worlds(editor: &mut Editor, ui: &mut egui::Ui) {
     let Some(open) = editor.shown() else { return };
     let all = boundary::feeders(open.doc.graph(), &editor.library);
     let chosen = |w: &str| open.around.worlds.iter().any(|c| c.1 == w);
     let names: Vec<_> = all.iter().filter(|(w, _)| chosen(w.name)).map(|(w, _)| w.name).collect();
     let title = if names.is_empty() { "none chosen".into() } else { names.join(", ") };
-    let mut picked = None;
-    let menu = ui.add_enabled_ui(!all.is_empty(), |ui| {
-        ui.menu_button(format!("🌍 {title}"), |ui| {
-            for (w, inputs) in &all {
-                let text = format!("{} {}", if chosen(w.name) { "✔" } else { "  " }, w.name);
-                let tip = format!("{}\nfeeds {}", w.doc, inputs.join(", "));
-                if ui.button(text).on_hover_text(tip).clicked() {
-                    picked = Some(w.name.to_string());
-                }
-            }
-        })
-    });
-    menu.inner.response.on_hover_text("the world: one click feeds every input of the shown graph it can");
-    if let Some(world) = picked {
-        editor.push(Command::Worlds(Which::Shown, world));
+    let tip = format!("the world: pick one to feed every input of the shown graph it can ({})", keys::WORLDS.names());
+    if ui.add_enabled(!all.is_empty(), egui::Button::new(format!("🌍 {title}"))).on_hover_text(tip).clicked() {
+        editor.push(Command::Ask(Ask::pick(Choice::Worlds, None)));
     }
 }
 
@@ -108,9 +97,12 @@ fn sources(editor: &mut Editor, ui: &mut egui::Ui) {
     let Some(open) = editor.shown() else { return };
     let all = boundary::sources(open.doc.graph(), &editor.library);
     let chosen = |i: &str| open.around.worlds.iter().find(|c| c.0 == i).map(|c| c.1.as_str());
-    let mut picked = None;
+    let (mut picked, mut asked) = (None, false);
     let menu = ui.add_enabled_ui(!all.is_empty(), |ui| {
         ui.menu_button("📥 inputs", |ui| {
+            if ui.button("🌍 a world for all…").on_hover_text("the worlds' picker: one feeds every input it can").clicked() {
+                asked = true;
+            }
             for (input, worlds) in &all {
                 ui.menu_button(format!("{input} ← {}", chosen(input).unwrap_or("none")), |ui| {
                     for w in worlds {
@@ -126,6 +118,9 @@ fn sources(editor: &mut Editor, ui: &mut egui::Ui) {
     menu.inner.response.on_hover_text("what feeds each input of the shown graph: one click feeds that input alone");
     if let Some(change) = picked {
         editor.push(Command::Around(Which::Shown, change));
+    }
+    if asked {
+        editor.push(Command::Ask(Ask::pick(Choice::Worlds, None)));
     }
 }
 
