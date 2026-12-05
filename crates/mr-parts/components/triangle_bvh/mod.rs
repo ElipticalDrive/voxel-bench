@@ -8,7 +8,7 @@
 //! point along the ray (how far, the knob `behind`), and where asked the triangle's orientation.
 //! The triangles, the tree's nodes and the leaves' order are kept as the node's state, given to
 //! the device as words.
-mod tree;
+use crate::box_tree as tree;
 
 use crate::edges::{
     ray_query::{self, Hit, RayQuery, Set},
@@ -59,7 +59,7 @@ fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
     return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
 }
 
-// Whether the ray passes through node n's box within [0, limit] (ray_query::box_enter).
+// Whether the ray passes through node n's box within [0, limit] (box_tree::box_enter).
 fn $self.enters(n: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {
     let w = 8u * n;
     let lo = vec3<f32>(bitcast<f32>($self.nodes[w]), bitcast<f32>($self.nodes[w + 1u]), bitcast<f32>($self.nodes[w + 2u]));

@@ -7,7 +7,7 @@
 //! boxes are widened by a margin far above their rounding (2^-18 of their size, and 2^-18), so a
 //! ray meeting a triangle is found to enter every box holding its parts.
 
-use crate::edges::ray_query::box_enter;
+use crate::box_tree::box_enter;
 
 /// The most items a leaf holds.
 const LEAF: usize = 4;

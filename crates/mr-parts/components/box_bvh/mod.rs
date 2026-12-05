@@ -7,7 +7,7 @@
 //! starting inside a block does not meet it. Nothing hit: `Hit::MISS`. Scalar only, as the
 //! reference: the tree is the node's state, made by code on the host.
 mod known;
-mod tree;
+use crate::box_tree as tree;
 
 use std::sync::Arc;
 

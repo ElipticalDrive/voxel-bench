@@ -6,7 +6,7 @@
 //! to the point where the ray meets it, each met on its own, the nearest ([`meet`]); the nearest
 //! wins, of equally near ones the first in (z, y, x) order of the cells. The tree and the blocks
 //! are the node's state, given to the device as words; the walk in scalar code and WGSL alike.
-mod tree;
+use crate::box_tree as tree;
 
 use std::sync::Arc;
 

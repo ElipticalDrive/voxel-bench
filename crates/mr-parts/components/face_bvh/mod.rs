@@ -6,7 +6,7 @@
 //! ([`faces::tie_key`]). Nothing hit: `Hit::MISS`. Scalar only, as the tiled faces: the tree is
 //! the node's state, made by code on the host.
 mod known;
-mod tree;
+use crate::box_tree as tree;
 
 use std::sync::Arc;
 

@@ -5,7 +5,7 @@
 //! is found to enter every box holding it. The binary tree is then collapsed into [`Wide`]
 //! nodes of up to four children, as the walk meets them.
 
-use crate::edges::ray_query::box_enter;
+use crate::box_tree::box_enter;
 
 /// The most items a leaf holds.
 const LEAF: usize = 4;

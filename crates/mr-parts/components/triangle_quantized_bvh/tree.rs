@@ -7,7 +7,7 @@
 //! decoded box on each axis, rounded outward so the decoded box holds the true one; the walk
 //! decodes the children of a node from the node's own decoded box.
 
-use crate::edges::ray_query::box_enter;
+use crate::box_tree::box_enter;
 
 /// The most items a leaf holds.
 const LEAF: usize = 4;

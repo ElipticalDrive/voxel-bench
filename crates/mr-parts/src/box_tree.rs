@@ -2,9 +2,8 @@
 //! inner node's items split in two at the median of their boxes' centres along the axis the
 //! centres spread most over, down to leaves of at most [`LEAF`] items. The boxes are widened by
 //! a margin far above their rounding (2^-18 of their size, and 2^-18), so a ray meeting an item
-//! is found to enter every box holding it.
-
-use crate::edges::ray_query::box_enter;
+//! is found to enter every box holding it. Shared by the techniques over items of any kind
+//! (blocks, faces, points, triangles): a leaf holds the items' indices.
 
 /// The most items a leaf holds.
 const LEAF: usize = 4;
@@ -72,7 +71,41 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
     split(boxes, tree, start + mid, end, first + 1);
 }
 
+/// Where the ray from `o` along `d` enters the box `lo` .. `hi` within `[0, limit]`, `limit`
+/// taken a little longer than given (so an item met at `limit` is not passed by): the distance
+/// (0 where it starts inside), or none. The box entry of the techniques walking trees of boxes;
+/// in WGSL `ray_query_box_enter(lo, hi, o, d, limit)`, -1 for none, which every ray query
+/// port declares.
+#[inline]
+pub fn box_enter(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], limit: f32) -> Option<f32> {
+    let (mut near, mut far) = (0.0f32, limit * (1.0 + 1.0 / 65536.0) + f32::MIN_POSITIVE);
+    for a in 0..3 {
+        if d[a] == 0.0 {
+            if o[a] < lo[a] || o[a] > hi[a] {
+                return None;
+            }
+            continue;
+        }
+        let (t1, t2) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
+        near = near.max(t1.min(t2));
+        far = far.min(t1.max(t2));
+    }
+    (near <= far).then_some(near)
+}
+
 impl Tree {
+    /// The stored form: per node eight words, `lo`, `hi` (as `f32` bits), `first`, `count`.
+    pub fn node_words(&self) -> Vec<u32> {
+        self.nodes
+            .iter()
+            .flat_map(|b| {
+                let [lx, ly, lz] = b.lo.map(f32::to_bits);
+                let [hx, hy, hz] = b.hi.map(f32::to_bits);
+                [lx, ly, lz, hx, hy, hz, b.first, b.count]
+            })
+            .collect()
+    }
+
     /// Calls `visit` with the items of every leaf the ray from `o` along `d` passes through
     /// within the limit `visit` returns (the nearest hit so far), with a stack of nodes to visit.
     #[inline]

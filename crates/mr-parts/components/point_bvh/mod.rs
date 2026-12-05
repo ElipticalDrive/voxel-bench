@@ -7,7 +7,7 @@
 //! Pruning is safe: a covered point's closest approach lies in its box, so its `t` is at least
 //! the box's entry. Scalar only: the tree is the node's state, made by code on the host.
 mod known;
-mod tree;
+use crate::box_tree as tree;
 
 use std::sync::Arc;
 
