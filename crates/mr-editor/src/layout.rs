@@ -379,6 +379,9 @@ pub fn crossings_of(a: &[[f32; 2]], b: &[[f32; 2]]) -> usize {
     sa.iter().map(|s| sb.iter().filter(|t| crosses(*s, **t)).count()).sum()
 }
 
+/// A way's first and last points and the sections of it near something.
+type Near = (Option<[f32; 2]>, Option<[f32; 2]>, Vec<[[f32; 2]; 2]>);
+
 /// How often the ways cross each other.
 pub fn crossings(ways: &[Vec<[f32; 2]>]) -> usize {
     (0..ways.len()).map(|i| ways[i + 1..].iter().map(|b| crossings_of(&ways[i], b)).sum::<usize>()).sum()
@@ -689,25 +692,50 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
                 ways[r.3][r.4 + 1][c] = at;
             }
         };
+        // Where anything moves in this run, whichever order and start are tried: crossings
+        // elsewhere stay as they are, so only those of sections near it are compared.
+        let mut moving = [[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]];
+        let ends = run.iter().flat_map(|r| [beside(r).0, beside(r).1]);
+        let starts = [middle, line].map(first);
+        for v in ends.chain([line]).chain(starts).chain(starts.map(|f| f + gap * n)) {
+            (moving[0][c], moving[1][c]) = (moving[0][c].min(v), moving[1][c].max(v));
+        }
+        (moving[0][s], moving[1][s]) = (from, to);
+        let moving = inflated(&moving, 1e-3);
+        // Per wire, its ends and its sections meeting `moving`.
+        let cut = |w: usize, ways: &[Vec<[f32; 2]>]| -> (usize, Near) {
+            let way = &ways[w];
+            self::count(way.len());
+            let sections = way.windows(2).map(|s| [s[0], s[1]]).filter(|s| !apart(&bounds(s), &moving)).collect();
+            (w, (way.first().copied(), way.last().copied(), sections))
+        };
+        let pair = |a: &Near, b: &Near| -> usize {
+            if a.0 == b.0 || a.1 == b.1 {
+                return 0;
+            }
+            self::count(a.2.len() * b.2.len());
+            a.2.iter().map(|s| b.2.iter().filter(|t| crosses(*s, **t)).count()).sum()
+        };
+        let pairs = |all: &[(usize, Near)], keep: &dyn Fn(usize, usize) -> bool| -> usize {
+            let both = all.iter().enumerate().flat_map(|(k, a)| all[k + 1..].iter().map(move |b| (a, b)));
+            both.filter(|(a, b)| keep(a.0, b.0)).map(|(a, b)| pair(&a.1, &b.1)).sum()
+        };
         let count = |ways: &[Vec<[f32; 2]>]| -> usize {
-            let pairs = wires.iter().enumerate().flat_map(|(k, a)| wires[k + 1..].iter().map(move |b| (*a, *b)));
-            pairs.map(|(a, b)| crossings_of(&ways[a], &ways[b])).sum()
+            let all: Vec<(usize, Near)> = wires.iter().map(|w| cut(*w, ways)).collect();
+            pairs(&all, &|_, _| true)
         };
         // The crossings among the run's wires of pairs with a wire of the tracks `two`.
         let involving = |ways: &[Vec<[f32; 2]>], two: [usize; 2]| -> usize {
-            let pairs = wires.iter().enumerate().flat_map(|(k, a)| wires[k + 1..].iter().map(move |b| (*a, *b)));
-            pairs.filter(|(a, b)| two.contains(&nets[*a]) || two.contains(&nets[*b])).map(|(a, b)| crossings_of(&ways[a], &ways[b])).sum()
+            let all: Vec<(usize, Near)> = wires.iter().map(|w| cut(*w, ways)).collect();
+            pairs(&all, &|a, b| two.contains(&nets[a]) || two.contains(&nets[b]))
         };
         // Of the other wires only those near can cross: about them nothing changes in a run.
         let others = |ways: &[Vec<[f32; 2]>], about: &[Rect]| -> usize {
-            let mut sum = 0;
-            for &a in &wires {
-                let mine = bounds(&ways[a]);
-                for b in (0..ways.len()).filter(|b| !apart(&mine, &about[*b]) && !wires.contains(b)) {
-                    sum += crossings_of(&ways[a], &ways[b]);
-                }
-            }
-            sum
+            let close: Vec<(usize, Near)> =
+                (0..ways.len()).filter(|b| !apart(&moving, &about[*b]) && !wires.contains(b)).map(|b| cut(b, ways)).collect();
+            self::count(ways.len());
+            let mine: Vec<(usize, Near)> = wires.iter().map(|w| cut(*w, ways)).collect();
+            mine.iter().map(|a| close.iter().map(|b| pair(&a.1, &b.1)).sum::<usize>()).sum()
         };
         // Moved to the middle only where that crosses no more of the other wires.
         let before = others(ways, &about);
