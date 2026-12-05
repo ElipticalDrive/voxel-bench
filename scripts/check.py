@@ -367,6 +367,8 @@ def component(name, record):
     if r.returncode != 0:
         print(f"(e) {name}: scores record FAILED\n" + "\n".join((r.stdout + r.stderr).splitlines()[-20:]))
     stage("(e) records", r.returncode != 0)
+    for line in (l for l in r.stdout.splitlines() if ": not recorded: " in l):
+        print(f"(e) {line}")
     after = recorded(path)
     new = {k: v for k, v in after.items() if k not in before}
     low = [f"{k[0]}\t{k[1]}\t{e}/{n}" for k, (e, n) in sorted(new.items()) if e < n]

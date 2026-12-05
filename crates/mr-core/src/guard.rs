@@ -548,6 +548,23 @@ impl Records {
     }
 }
 
+/// Of the components `names` asked to be recorded, those the whole run checks
+/// ([`crate::check::checked`], by the meaning their metadata states), and a line for each other
+/// (a reference, checked against itself when named: a record of it the whole run would call
+/// gone), which gets no record.
+pub fn recordable<'a>(lib: &crate::Library, names: &[&'a str]) -> (Vec<&'a str>, Vec<String>) {
+    let checked = crate::check::checked(lib);
+    let (kept, not): (Vec<&str>, Vec<&str>) = names.iter().partition(|n| checked.contains(n));
+    let said = not
+        .iter()
+        .map(|n| {
+            let meaning = lib.component(n).and_then(|c| crate::meta::meaning(lib, &c)).map_or("no meaning".to_string(), |m| format!("{m:?}"));
+            format!("{n}: not recorded: its metadata states it {meaning}, which the whole run does not check")
+        })
+        .collect();
+    (kept, said)
+}
+
 /// What among scores judged forbids recording them: each worse or failed one, shown (a record
 /// written then would keep a failure unseen, or drop the keys a failed check hides; a gone key
 /// is what recording anew is for).

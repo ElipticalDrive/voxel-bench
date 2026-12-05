@@ -756,7 +756,11 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
         for j in judged.iter().filter(|j| j.verdict == mr_core::guard::Verdict::Gone) {
             println!("dropped (recorded anew): {}", j.key);
         }
-        records.write(&path, (!only.is_empty()).then_some(&only[..]))?;
+        let (kept, said) = mr_core::guard::recordable(&lib, &only);
+        for s in &said {
+            println!("{s}");
+        }
+        records.write(&path, (!only.is_empty()).then_some(&kept[..]))?;
         println!("recorded in {}", path.display());
     }
     let failed = |j: &&mr_core::guard::Judged| !(record && j.verdict == mr_core::guard::Verdict::Gone);

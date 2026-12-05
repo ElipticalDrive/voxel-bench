@@ -372,3 +372,16 @@ fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
     let refused = mr_core::guard::unrecordable(&worse);
     assert!(!refused.is_empty() && refused.len() == worse.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).count(), "{refused:?}");
 }
+
+/// A component the whole run does not check (a reference, found by the meaning its metadata
+/// states) asked to be recorded gets no record and one line saying why; a technique the whole
+/// run checks is recorded.
+#[test]
+fn a_reference_asked_to_be_recorded_gets_no_record() {
+    let lib = mr_parts::library();
+    let (technique, _) = plantable(&lib);
+    let reference = mr_core::meta::meanings(&lib).into_iter().find(|(_, _, m)| *m == Some(mr_core::Meaning::Reference)).expect("a reference").0;
+    let (kept, said) = mr_core::guard::recordable(&lib, &[technique, reference]);
+    assert_eq!(kept, [technique]);
+    assert!(said.len() == 1 && said[0].starts_with(&format!("{reference}: not recorded: ")) && said[0].contains("Reference"), "{said:?}");
+}
