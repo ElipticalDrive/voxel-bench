@@ -25,7 +25,7 @@ pub struct Picker {
     offset: f32,
     /// What it lists, as of a filter and a change of the graph.
     groups: Vec<Group>,
-    listed: Option<(String, u64)>,
+    listed: Option<(String, u64, usize)>,
     /// The width its entries ask for.
     width: f32,
 }
@@ -72,8 +72,9 @@ impl Picker {
             *self = Picker { of: count, filter, ..Picker::default() };
         }
         let version = editor.shown().map_or(0, |o| o.doc.version());
-        let now = (self.filter.clone(), version);
+        let now = (self.filter.clone(), version, editor.heads.len());
         if self.listed.as_ref() != Some(&now) {
+            editor.read_heads(&self.filter);
             // Typed, the keys are at the first that fits.
             if self.listed.as_ref().is_none_or(|l| l.0 != self.filter) {
                 (self.at, self.offset) = (0, 0.0);

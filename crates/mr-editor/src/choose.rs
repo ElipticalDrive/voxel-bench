@@ -1,7 +1,10 @@
 //! What a picker lists and what picking an entry makes: components, stored types, outputs,
 //! kernels, APIs, devices, graph files. Entries that cannot fit come last, with why; they may
 //! be picked all the same, the compile saying what is wrong.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use mr_core::{Graph, graph::{End, NodeSpec}};
 
@@ -106,7 +109,12 @@ pub struct Offer<'a> {
     pub around: &'a Around,
     /// What is typed in the picker (a file may be named by its path).
     pub typed: &'a str,
+    /// What was read of the graph files listed.
+    pub heads: &'a Heads,
 }
+
+/// What was read of each graph file: its leading comment, or why it does not read.
+pub type Heads = HashMap<PathBuf, Result<String, String>>;
 
 /// What picking an entry makes.
 pub struct Picked {
@@ -129,12 +137,18 @@ fn shipped() -> Vec<PathBuf> {
     all
 }
 
-/// A graph file, with its leading comment.
-fn file(path: &Path) -> Entry {
+/// The leading comment of the graph file at `path`, or why it does not read; reads the file.
+pub fn head(path: &Path) -> Result<String, String> {
     let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Content::parse(&t));
-    let (doc, no) = match read {
-        Ok(c) => (c.description(), None),
-        Err(e) => (String::new(), Some(e)),
+    read.map(|c| c.description())
+}
+
+/// A graph file, with its leading comment once read (nothing shown before).
+fn file(path: &Path, heads: &Heads) -> Entry {
+    let (doc, no) = match heads.get(path) {
+        Some(Ok(doc)) => (doc.clone(), None),
+        Some(Err(e)) => (String::new(), Some(e.clone())),
+        None => (String::new(), None),
     };
     let text = path.to_string_lossy().into_owned();
     Entry { key: text.clone(), text, doc, no, tail: true, ..Entry::default() }
@@ -185,19 +199,37 @@ fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
     out
 }
 
+/// The graph files listed: the one typed (if not listed otherwise), those opened last, those
+/// shipped (`copies`: every one, else those not opened last).
+fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let typed = Path::new(o.typed.trim());
+    let shipped = shipped();
+    let listed = |p: &Path| o.recent.iter().any(|r| same_file(r, p)) || !copies && shipped.iter().any(|s| same_file(s, p));
+    let typed = (typed.is_file() && !listed(typed)).then(|| typed.to_path_buf());
+    (typed, shipped.into_iter().filter(|p| copies || !o.recent.iter().any(|r| same_file(r, p))).collect())
+}
+
+/// The graph files a choice lists, whose leading comments it shows.
+pub fn listed(o: &Offer, choice: &Choice) -> Vec<PathBuf> {
+    let copies = match choice {
+        Choice::File { .. } => true,
+        Choice::Copy | Choice::Reference => false,
+        _ => return vec![],
+    };
+    let (typed, rest) = paths(o, copies);
+    typed.into_iter().chain(o.recent.iter().cloned()).chain(rest).collect()
+}
+
 /// The graph files: the one typed, those opened last, those shipped. `copies`: the shipped
 /// ones, the basic graphs, are opened as copies (their keys say so), every one of them listed.
 fn files(o: &Offer, copies: bool) -> Vec<Group> {
     let mut out = vec![];
-    let typed = Path::new(o.typed.trim());
-    let shipped = shipped();
-    let listed = |p: &Path| o.recent.iter().any(|r| same_file(r, p)) || !copies && shipped.iter().any(|s| same_file(s, p));
-    if typed.is_file() && !listed(typed) {
-        out.push(Group { name: "the file typed".into(), entries: vec![file(typed)], ..Group::default() });
+    let (typed, rest) = paths(o, copies);
+    if let Some(typed) = typed {
+        out.push(Group { name: "the file typed".into(), entries: vec![file(&typed, o.heads)], ..Group::default() });
     }
-    out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p)).collect() });
-    let rest = shipped.iter().filter(|p| copies || !o.recent.iter().any(|r| same_file(r, p)));
-    let entries = rest.map(|p| file(p)).map(|e| if copies { Entry { key: format!("{COPY}{}", e.key), ..e } } else { e });
+    out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p, o.heads)).collect() });
+    let entries = rest.iter().map(|p| file(p, o.heads)).map(|e| if copies { Entry { key: format!("{COPY}{}", e.key), ..e } } else { e });
     let doc = if copies { "the graphs shipped, each opened as a copy: saving never writes it" } else { "the graphs shipped" };
     out.push(Group { name: "graphs/".into(), doc: doc.into(), entries: entries.collect() });
     out

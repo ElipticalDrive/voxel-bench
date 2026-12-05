@@ -16,7 +16,7 @@ use mr_editor::{
     App,
     boundary::{Around, Outside},
     choose::{self, Choice, Offer},
-    command::{Asked, Command, Which},
+    command::{Ask, Asked, Command, Which},
     describe::{self, Described},
     gesture::{self, Drag, Held, Loose, Target},
     doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
@@ -921,7 +921,7 @@ fn graphs_are_built_anew_from_nothing() {
 fn the_picker_filters_and_lists_what_fits_first() {
     let library = Described::new(&mr_parts::library());
     let g = graph("spine.graph");
-    let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), typed: "" };
+    let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), typed: "", heads: &Default::default() };
     let entries = |choice: &Choice| choose::groups(&offer, choice).into_iter().flat_map(|g| g.entries).collect::<Vec<_>>();
     // Every component once, under its node type.
     let all = entries(&Choice::Node { at: [0.0; 2], wire: None });
@@ -1811,6 +1811,44 @@ fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stay
     let refused = e.settle();
     assert!(refused.len() == 1 && refused[0].contains("/nonexistent-dir/x.graph"), "{refused:?}");
     assert_eq!(e.graphs[0].doc.name(), "saved");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
+    let (held, bad) = (pipe("chooser-held", "held.graph"), pipe("chooser-bad", "bad.graph"));
+    let mut e = Editor::default();
+    e.recent = vec![held.clone(), bad.clone()];
+    let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() };
+    e.push(Command::Ask(ask));
+    let entry = |e: &Editor, path: &PathBuf| {
+        let groups = choose::groups(&e.offer(""), &Choice::File { beside: false });
+        // Those that do not fit (that do not read) come last, in a group of their own.
+        let mut recent = groups.into_iter().filter(|g| g.name == "recent").flat_map(|g| g.entries);
+        let found = recent.find(|n| n.key == path.to_string_lossy()).unwrap();
+        (found.doc, found.no)
+    };
+    // Frames go on while nobody writes the files; they are listed, with nothing read of them.
+    let refused: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
+    let (shown, words, given) = ((entry(&e, &held), entry(&e, &bad)), e.files.words(), e.files.given);
+    // Written before any assertion: a test that fails with the reads held never ends.
+    let spine = fs::read_to_string(format!("{ROOT}/graphs/spine.graph")).unwrap();
+    fs::write(&held, &spine).unwrap();
+    fs::write(&bad, "not a graph\n").unwrap();
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(shown, ((String::new(), None), (String::new(), None)));
+    assert!(words.is_empty(), "the chooser's reads are not said: {words:?}");
+    assert_eq!(given as usize, 2 + shipped().len(), "every file listed is read once");
+    assert!(e.settle().is_empty());
+    let description = Content::parse(&spine).unwrap().description();
+    assert!(!description.is_empty());
+    assert_eq!(entry(&e, &held), (description, None));
+    assert!(entry(&e, &bad).1.is_some(), "a file that does not read is listed with why");
+    // Read once per chooser opened.
+    for _ in 0..3 {
+        e.frame();
+    }
+    assert_eq!(e.files.given as usize, 2 + shipped().len());
 }
 
 #[cfg(unix)]

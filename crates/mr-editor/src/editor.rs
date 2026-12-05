@@ -177,6 +177,11 @@ pub struct Editor {
     pub(crate) leaving: Leaving,
     /// The files being read and written.
     pub files: Files,
+    /// What was read of the graph files the picker open lists ([`Editor::read_heads`]), and the
+    /// picker it was read for; the files asked to be read.
+    pub heads: choose::Heads,
+    heads_of: u64,
+    looked: BTreeSet<PathBuf>,
     /// Another waits for the renderers' threads ([`Editor::hand_over`]).
     outlived: bool,
 }
@@ -224,6 +229,9 @@ impl Default for Editor {
             leave: false,
             started: Instant::now(),
             files: Files::new(leaving.clone()),
+            heads: Default::default(),
+            heads_of: 0,
+            looked: Default::default(),
             leaving,
             outlived: false,
         }
@@ -353,6 +361,13 @@ impl Editor {
                 self.refuse(&mut refused, e);
             }
         }
+        // A picker opened reads the files it lists at once (drawn, it reads those listed as typed).
+        if let Some((count, ask)) = &self.asked
+            && *count != self.heads_of
+        {
+            let typed = ask.filter.clone();
+            self.read_heads(&typed);
+        }
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
         let mut said = vec![];
         for i in 0..self.graphs.len() {
@@ -399,6 +414,30 @@ impl Editor {
             refused.extend(self.frame());
         }
         refused
+    }
+
+    /// Reads on threads, once per picker opened, the graph files the picker open lists with
+    /// `typed` in its filter that are not read yet; each shows what was read once it is.
+    pub fn read_heads(&mut self, typed: &str) {
+        let Some((count, Ask { asked: Asked::Pick(choice), .. })) = &self.asked else { return };
+        let (count, choice) = (*count, choice.clone());
+        if self.heads_of != count {
+            (self.heads_of, self.heads, self.looked) = (count, Default::default(), Default::default());
+        }
+        for path in choose::listed(&self.offer(typed), &choice) {
+            if !self.looked.insert(path.clone()) {
+                continue;
+            }
+            self.files.put(&path.clone(), Way::Look, move || {
+                let head = choose::head(&path);
+                Box::new(move |e: &mut Editor| {
+                    if e.heads_of == count {
+                        e.heads.insert(path, head);
+                    }
+                    Ok(())
+                }) as Then
+            });
+        }
     }
 
     /// Reads the graph at `path` on a thread; it is opened once read (`copy`: as a copy).
@@ -464,7 +503,7 @@ impl Editor {
     pub fn offer<'a>(&'a self, typed: &'a str) -> Offer<'a> {
         static EMPTY: std::sync::LazyLock<(mr_core::Graph, Around)> = std::sync::LazyLock::new(Default::default);
         let (graph, around) = self.shown().map_or((&EMPTY.0, &EMPTY.1), |o| (o.doc.graph(), &o.around));
-        Offer { library: &self.library, graph, recent: &self.recent, around, typed }
+        Offer { library: &self.library, graph, recent: &self.recent, around, typed, heads: &self.heads }
     }
 
     /// What the boundary of `open` is drawn from.

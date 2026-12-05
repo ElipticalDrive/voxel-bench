@@ -18,6 +18,9 @@ type Work = Box<dyn FnOnce() -> Then + Send>;
 pub enum Way {
     Read,
     Write,
+    /// Reads what is shown of a file (the chooser's lines): no command waits for it, and the
+    /// toolbar does not say it.
+    Look,
 }
 
 struct Job {
@@ -118,6 +121,7 @@ impl Files {
     pub fn words(&self) -> Vec<String> {
         let name = |p: &Path| p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let way = |w: Way| if w == Way::Read { "reading" } else { "writing" };
-        self.jobs.iter().map(|j| format!("{} {}", way(j.way), name(&j.path))).collect()
+        let said = self.jobs.iter().filter(|j| j.way != Way::Look);
+        said.map(|j| format!("{} {}", way(j.way), name(&j.path))).collect()
     }
 }
