@@ -25,8 +25,16 @@ struct Node {
     /// Patching: each exposed face's place in `faces`, by cell and side.
     at: HashMap<([i32; 3], u8), usize>,
     faces: faces::Value,
+    /// Patching: the list `faces` was patched from, given before it; nobody else holding it,
+    /// it is brought up to date and patched instead of copying `faces`, which the program
+    /// still holds as the last value given.
+    spare: faces::Value,
+    /// The places in `faces` written since it was `spare` (`None`: unknown).
+    since: Option<Vec<usize>>,
     /// Faces of the list written by patches.
     touched: u64,
+    /// Times the whole list was copied to be patched.
+    copies: u64,
 }
 
 fn step(cell: [i32; 3], side: usize) -> [i32; 3] {
@@ -54,7 +62,30 @@ impl Node {
     /// the end, one gone filled by the last.
     fn patch(&mut self, changed: impl Iterator<Item = [i32; 3]>) {
         let near: BTreeSet<_> = changed.flat_map(|c| std::iter::once(c).chain((0..SIDES.len()).map(move |s| step(c, s)))).collect();
-        let list = Arc::make_mut(&mut self.faces);
+        let mut faces = std::mem::take(&mut self.faces);
+        if Arc::get_mut(&mut faces).is_none() {
+            let mut spare = std::mem::take(&mut self.spare);
+            match (Arc::get_mut(&mut spare), self.since.take()) {
+                (Some(old), Some(since)) => {
+                    let (n, kept) = (faces.len(), old.len().min(faces.len()));
+                    old.truncate(n);
+                    old.extend_from_slice(&faces[kept..]);
+                    since.into_iter().filter(|&i| i < kept).for_each(|i| old[i] = faces[i]);
+                }
+                _ => {
+                    spare = Arc::new(faces.to_vec());
+                    self.copies += 1;
+                }
+            }
+            (self.spare, faces, self.since) = (faces, spare, Some(vec![]));
+        }
+        let list = Arc::get_mut(&mut faces).unwrap();
+        let mut wrote = |i: usize, touched: &mut u64| {
+            *touched += 1;
+            if let Some(since) = &mut self.since {
+                since.push(i);
+            }
+        };
         for cell in near {
             for (side, &normal) in SIDES.iter().enumerate() {
                 let key = (cell, side as u8);
@@ -62,12 +93,12 @@ impl Node {
                 match (want, self.at.get(&key).copied()) {
                     (Some(&m), Some(i)) if list[i].material != m => {
                         list[i].material = m;
-                        self.touched += 1;
+                        wrote(i, &mut self.touched);
                     }
                     (Some(&material), None) => {
                         self.at.insert(key, list.len());
+                        wrote(list.len(), &mut self.touched);
                         list.push(Face { cell, normal, material });
-                        self.touched += 1;
                     }
                     (None, Some(i)) => {
                         self.at.remove(&key);
@@ -76,12 +107,13 @@ impl Node {
                             let side = SIDES.iter().position(|&n| n == moved.normal).unwrap();
                             self.at.insert((moved.cell, side as u8), i);
                         }
-                        self.touched += 1;
+                        wrote(i, &mut self.touched);
                     }
                     _ => {}
                 }
             }
         }
+        self.faces = faces;
     }
 }
 
@@ -100,7 +132,7 @@ impl DynNode for Node {
             } else {
                 self.rebuild();
                 let faces = self.exposed.iter().map(|(&(cell, side), &material)| Face { cell, normal: SIDES[side as usize], material });
-                self.faces = Arc::new(faces.collect());
+                (self.faces, self.since) = (Arc::new(faces.collect()), None);
             }
         }
         io.put::<faces::Value>(0, self.faces.clone());
@@ -138,7 +170,9 @@ mod tests {
 
     /// After random batches of changes the patched list holds the faces found afresh (as a
     /// set), each once, and a change writes at most two faces of the list for each of the
-    /// twelve it can expose or hide (one written, one moved into a gap).
+    /// twelve it can expose or hide (one written, one moved into a gap). The list held by the
+    /// program as the last value given is copied whole at most once: after that the one given
+    /// before it is patched.
     #[test]
     fn patched_list_holds_the_faces_found_afresh() {
         let mut s = 3u64;
@@ -146,6 +180,8 @@ mod tests {
             let mut r = |m: u32| next(&mut s) % m;
             let (mut kept, mut fresh) = (Node { patch: true, ..Node::default() }, Node::default());
             let span = 2 + r(6) as i32;
+            // What the program holds of the last value given, most frames.
+            let mut held = None;
             for _ in 0..20 {
                 let mut batch = BTreeMap::new();
                 for _ in 0..r(30) {
@@ -160,6 +196,7 @@ mod tests {
                 let before = kept.touched;
                 kept.patch(batch.keys().copied());
                 assert!(kept.touched - before <= 24 * batch.len() as u64, "round {round}");
+                held = (r(4) != 0).then(|| kept.faces.clone());
                 fresh.rebuild();
                 let mut list: Vec<_> = kept.faces.iter().map(|f| (f.cell, f.normal, f.material)).collect();
                 list.sort();
@@ -167,6 +204,7 @@ mod tests {
                 want.sort();
                 assert_eq!(list, want, "round {round}");
             }
+            assert!(kept.copies <= 1 && held.is_none_or(|h| Arc::ptr_eq(&h, &kept.faces)), "round {round}");
         }
     }
 }
