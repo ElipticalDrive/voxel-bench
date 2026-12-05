@@ -813,6 +813,7 @@ pub fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, 
 
 /// The answer by `allowed`: of one way to decide as [`nearest_cell_in`], else the one of its rank.
 pub fn nearest_cell_by<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
+    let cells = &touchable(cells, ray, tmax)[..];
     let mut answers = vec![];
     for &rules in &allowed.rules {
         if allowed.tied && rules.contact == Contact::Touch {
@@ -824,6 +825,13 @@ pub fn nearest_cell_by<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, allowed: &A
         }
     }
     ranked(&answers, allowed.rank).flatten()
+}
+
+/// The cells of `cells` the ray touches as closed boxes ([`Contact::Touch`], [`Tie::First`]), in
+/// the order listed: every way to decide meets only these, so each looks at them alone.
+fn touchable(cells: &[Cell], ray: &Ray, tmax: f32) -> Vec<Cell> {
+    let closed = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::First };
+    cells.iter().copied().filter(|&c| touch::<Plain>(c, ray, tmax, closed).is_some()).collect()
 }
 
 /// Adds `h` to the hits `near` (all of one t) if it is as near, in their place if nearer.
@@ -880,25 +888,28 @@ fn touched_cell<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> O
 
 /// Each of `cells` met as a closed box ([`Contact::Touch`]), in the order listed.
 fn touched<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> impl Iterator<Item = Hit<O>> {
-    cells.iter().filter_map(move |&(cell, material)| {
-        let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
-        for a in rules.crossing {
-            let (o, d, lo) = (ray.origin[a], ray.dir[a], cell[a] as f32);
-            if d == 0.0 {
-                if o < lo || o > lo + 1.0 || (o == lo + 1.0 && rules.tie == Tie::Held) {
-                    return None;
-                }
-                continue;
+    cells.iter().filter_map(move |&c| touch(c, ray, tmax, rules))
+}
+
+/// The cell `(cell, material)` met as a closed box ([`Contact::Touch`]), if it is.
+fn touch<O: Set>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+    let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
+    for a in rules.crossing {
+        let (o, d, lo) = (ray.origin[a], ray.dir[a], cell[a] as f32);
+        if d == 0.0 {
+            if o < lo || o > lo + 1.0 || (o == lo + 1.0 && rules.tie == Tie::Held) {
+                return None;
             }
-            let (ta, tb) = ((lo - o) / d, (lo + 1.0 - o) / d);
-            let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
-            if near > t0 {
-                (t0, axis) = (near, Some(a));
-            }
-            t1 = t1.min(far);
+            continue;
         }
-        (t0 <= t1).then(|| Hit::new(t0, cell, material).orientation(|| face(axis, ray.dir)))
-    })
+        let (ta, tb) = ((lo - o) / d, (lo + 1.0 - o) / d);
+        let (near, far) = if ta < tb { (ta, tb) } else { (tb, ta) };
+        if near > t0 {
+            (t0, axis) = (near, Some(a));
+        }
+        t1 = t1.min(far);
+    }
+    (t0 <= t1).then(|| Hit::new(t0, cell, material).orientation(|| face(axis, ray.dir)))
 }
 
 /// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), faces met
@@ -1117,6 +1128,53 @@ mod tests {
     fn cast(cells: &[[i32; 3]], origin: [f32; 3], dir: [f32; 3], contact: Contact) -> Option<([i32; 3], f32, [i8; 3])> {
         let cells: Vec<([i32; 3], u16)> = cells.iter().map(|&c| (c, 1)).collect();
         nearest_cell_in::<Full>(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }).map(|h| (h.cell, h.t, h.part::<Orientation>().map(|c| c as i8)))
+    }
+
+    /// Every way to decide answers alike from the cells the ray touches as from all: the same
+    /// hits to the bit, of rays from points on a 1/4 grid along directions of steps 1/2 (faces,
+    /// edges, corners met at once) and some of no such step, in random worlds.
+    #[test]
+    fn every_way_meets_only_cells_the_ray_touches() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let bits =
+            |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.material, h.part::<Orientation>()));
+        let mut ways = vec![];
+        for contact in [Contact::Touch, Contact::Step] {
+            for crossing in CROSSINGS {
+                ways.extend([Tie::Held, Tie::First].map(|tie| Rules { contact, crossing, tie }));
+            }
+        }
+        let (mut met, mut missed) = (0, 0);
+        for _ in 0..200 {
+            let cell = |next: &mut dyn FnMut(u64) -> u64| [0; 3].map(|_| next(5) as i32 - 1);
+            let cells: Vec<Cell> = (0..1 + next(24)).map(|i| (cell(&mut next), i as u16 + 1)).collect();
+            for _ in 0..50 {
+                let origin = [0; 3].map(|_| next(25) as f32 / 4.0 - 2.0);
+                let dir = match next(4) {
+                    0 => [0; 3].map(|_| next(1000) as f32 / 500.0 - 1.0),
+                    _ => [0; 3].map(|_| next(5) as f32 / 2.0 - 1.0),
+                };
+                let (ray, tmax) = (Ray { origin, dir }, [1000.0, 2.0, 0.5][next(3) as usize]);
+                let near = touchable(&cells, &ray, tmax);
+                for &rules in &ways {
+                    let said = || format!("{ray:?} up to {tmax} by {rules:?} in {cells:?}");
+                    let all = nearest_cell_in(&cells, &ray, tmax, rules);
+                    assert_eq!(bits(all), bits(nearest_cell_in(&near, &ray, tmax, rules)), "{}", said());
+                    let touched = |c: &[Cell]| {
+                        touched::<Full>(c, &ray, tmax, rules).map(|h| bits(Some(h))).collect::<Vec<_>>()
+                    };
+                    assert_eq!(touched(&cells), touched(&near), "{}", said());
+                    if all.is_some() { met += 1 } else { missed += 1 }
+                }
+            }
+        }
+        assert!(met > 10_000 && missed > 10_000, "{met} met, {missed} missed");
     }
 
     /// A ray starting on the face x = 1 between cells (0, 0, 0) and (1, 0, 0), only the first
