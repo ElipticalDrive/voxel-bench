@@ -120,8 +120,9 @@ impl Knobs {
     pub fn with(&self, feature: &str) -> bool {
         !self.without.contains(&feature)
     }
-    /// Whether the node bound to input `input` offers the optional function `name`: a node
-    /// object chooses its code by it when it is made, never while running.
+    /// Whether the node bound to input `input` offers the optional function `name` and the
+    /// input uses it (chooses or requires it, [`crate::Use`]): a node object chooses its code by
+    /// it when it is made, never while running; a function it does not use is never offered.
     pub fn offered(&self, input: usize, name: &str) -> bool {
         self.tested.add(Choice::Offered(input, name.into()));
         self.offered.iter().any(|&(i, n)| i == input && n == name)

@@ -197,7 +197,10 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) 
             // A late edge left unbound by an error found already binds nothing.
             let Some(slot) = m.nodes[n].bound[i].filter(|&s| s < ports.len()) else { continue };
             let given = &ports[slot].offers;
-            offered.extend(given.iter().map(|&name| (i, name)));
+            // Only what the input uses (chooses or requires): code not choosing a function
+            // never has its `$if INPUT.NAME` lines chosen, so it needs no stripping by hand.
+            let used = |name: &&&str| inp.uses.iter().any(|(u, _)| u == *name);
+            offered.extend(given.iter().filter(used).map(|&name| (i, name)));
             for &(name, how) in &inp.uses {
                 let adapter = inp.type_fn_named(name).is_some_and(|f| !f.adapter.is_empty());
                 if how == crate::Use::Requires && !given.contains(&name) && !adapter {

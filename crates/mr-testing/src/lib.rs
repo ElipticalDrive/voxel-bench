@@ -430,7 +430,9 @@ pub fn stale_branch(lib: &Library) -> Branch {
             let c = &p.component;
             let api = *native_places(lib, c).first()?;
             c.inputs.iter().enumerate().find_map(|(i, input)| {
-                let of_type = |q: &mr_core::meta::Part| q.component.outputs.iter().filter(|o| o.ty == input.ty).flat_map(|o| o.offers.clone()).collect::<Vec<_>>();
+                // Only what the input uses is offered to it ([`mr_core::Knobs::offered`]).
+                let used = |n: &&str| input.uses.iter().any(|(u, _)| u == n);
+                let of_type = |q: &mr_core::meta::Part| q.component.outputs.iter().filter(|o| o.ty == input.ty).flat_map(|o| o.offers.clone()).filter(used).collect::<Vec<_>>();
                 let gives = |q: &&mr_core::meta::Part| q.name != p.name && lib.has_code(&q.component, api) && q.component.outputs.iter().any(|o| o.ty == input.ty);
                 let (offering, name) = made.parts.iter().filter(gives).find_map(|q| of_type(q).first().map(|&n| (q.name, n)))?;
                 let plain = made.parts.iter().filter(gives).find(|q| !of_type(q).contains(&name))?.name;

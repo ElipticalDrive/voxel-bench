@@ -10,7 +10,7 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{
-    Access, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, No, Off, Out, Pick, Ray, Read,
+    Access, Choices, Component, Domain, DynNode, FnDecl, Io, No, Off, Out, Pick, Ray, Read,
     Write, is_on,
 };
 use std::marker::PhantomData;
@@ -19,16 +19,9 @@ use std::marker::PhantomData;
 /// from 1.
 const MAX_RADIUS: i32 = 32;
 /// The optional function of its volume its code chooses by ([`Choices`]): choice [`EMPTY`] the
-/// code asking `empty`. It keeps no cursor ([`CURSOR`] is a choice never made).
+/// code asking `empty`. It keeps no cursor.
 const CHOICES: [&str; 1] = ["empty"];
 const EMPTY: u32 = 0;
-const CURSOR: u32 = 1;
-
-/// Whether the box `lo..hi` is empty, asked with the cursor where the walk keeps one.
-#[inline]
-fn is_empty<V: VoxelVolume>(v: &V, cursor: bool, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
-    if cursor { v.empty_at(lo, hi, at) } else { v.empty(lo, hi) }
-}
 
 /// The walk over volume `V`, its code chosen by `C` (when its node is made), with the volume's
 /// bounds asked once when it is made (once a frame), not per ray.
@@ -43,17 +36,16 @@ impl<V: VoxelVolume, C> Walk<V, C> {
 
 impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
+        let skip = const { is_on::<C>(EMPTY) };
         let (lo, hi) = self.1;
         let mut w = Dda::enter(ray, lo, hi, tmax)?;
-        let mut at = Cursor::default();
         for _ in 0..w.limit() {
             if skip {
                 let mut found: Option<([i32; 3], [i32; 3])> = None;
                 let mut radius = 1;
                 while radius <= MAX_RADIUS {
                     let (clo, chi) = (w.cell.map(|v| v - radius), w.cell.map(|v| v + radius + 1));
-                    if !is_empty(&self.0, cursor, clo, chi, &mut at) {
+                    if !self.0.empty(clo, chi) {
                         break;
                     }
                     found = Some((clo, chi));
@@ -67,7 +59,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
                 }
             }
             let cell = w.cell;
-            let material = if cursor { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
+            let material = self.0.material(cell);
             if material != 0 {
                 return Some(Hit::new(w.t, cell, material).orientation(|| w.normal().map(f32::from)));
             }
