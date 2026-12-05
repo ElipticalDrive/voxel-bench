@@ -253,17 +253,24 @@ impl Node {
             self.touched += W as u64;
         }
     }
+
+    /// Takes the triangles given, when they differ from the last as words: -0 and 0 differ, two
+    /// NaNs of the same bits do not.
+    fn take(&mut self, tris: &triangles::Value) {
+        let bits = |t: &Triangle| (t.corners.map(|c| c.map(f32::to_bits)), t.material);
+        if tris.len() != self.tris.len() || tris.iter().zip(self.tris.iter()).any(|(a, b)| bits(a) != bits(b)) {
+            self.keep(tris);
+            self.tris = tris.clone();
+            self.version += 1;
+        }
+    }
 }
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             let tris: &triangles::Value = io.input(0);
-            if **tris != *self.tris {
-                self.keep(tris);
-                self.tris = tris.clone();
-                self.version += 1;
-            }
+            self.take(tris);
         } else {
             ray_query::put(io, 0, self.held, query(self));
         }
@@ -366,10 +373,7 @@ mod tests {
                 }
                 let value: triangles::Value = Arc::new(tris.clone());
                 let before = node.touched;
-                if *value != *node.tris {
-                    node.keep(&value);
-                    node.tris = value;
-                }
+                node.take(&value);
                 let mut fresh = vec![];
                 tris.iter().for_each(|t| Triangle::write(t, &mut fresh));
                 assert_eq!(node.words, fresh, "round {round}");
@@ -377,5 +381,19 @@ mod tests {
                 assert_eq!(node.touched - before, (differing * Triangle::WORDS) as u64, "round {round}");
             }
         }
+    }
+
+    /// A mesh differing from the last only in the sign of a zero is another: its words differ.
+    #[test]
+    fn a_mesh_differing_only_in_a_zeros_sign_is_taken() {
+        let one = |z: f32| -> triangles::Value { Arc::new(vec![Triangle { corners: [[0.0, 1.0, z], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], material: 1 }]) };
+        let mut node = Node::default();
+        node.take(&one(0.0));
+        let (version, touched) = (node.version, node.touched);
+        node.take(&one(0.0));
+        assert_eq!((node.version, node.touched), (version, touched));
+        node.take(&one(-0.0));
+        assert_eq!((node.version, node.touched), (version + 1, touched + Triangle::WORDS as u64));
+        assert_eq!(node.words[2], (-0.0f32).to_bits());
     }
 }
