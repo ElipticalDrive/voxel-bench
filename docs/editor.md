@@ -71,7 +71,10 @@ Esc in a tile leaves it.
   and the graphs shipped, the basic graphs (`graphs/` beside the executable, else in the
   source tree it was built from), every one of them listed there and opened as a copy. The
   repository records no graph as verified correct (its scores are per component), so the list
-  marks none. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
+  marks none. Each file says what it is, read from the file: its leading comment, then what it
+  is made of (node types, components, input types, devices and APIs it states; with no comment,
+  that first); the words typed narrow the list over the path, the comment and what it is made
+  of, and Enter opens the first left. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
   and the file read is refused there: a copy never writes it. The picker grows to fit its entries' names, up to the window's width; a path too
   long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to

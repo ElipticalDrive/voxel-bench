@@ -1845,7 +1845,8 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     assert!(e.settle().is_empty());
     let description = Content::parse(&spine).unwrap().description();
     assert!(!description.is_empty());
-    assert_eq!(entry(&e, &held), (description, None));
+    let (doc, no) = entry(&e, &held);
+    assert!(doc.starts_with(&description) && no.is_none(), "{doc}");
     assert!(entry(&e, &bad).1.is_some(), "a file that does not read is listed with why");
     // Read once per chooser opened.
     for _ in 0..3 {
@@ -1923,4 +1924,53 @@ fn a_picture_is_encoded_and_written_off_the_ui_thread() {
     mr_editor::save_picture(&mut e, "", PathBuf::from("/proc/no/shot.png"), egui::ColorImage::new([1, 1], vec![egui::Color32::BLACK]));
     let refused = e.settle();
     assert!(refused.len() == 1 && refused[0].contains("/proc/no/shot.png"), "{refused:?}");
+}
+
+/// The open picker says of each graph file what it is: its leading comment, else what it is made
+/// of (node types, components, inputs), read from the file; typed words narrow the list over
+/// its path, what it says and what it is made of.
+#[test]
+fn the_open_picker_says_what_each_graph_file_is_made_of() {
+    let library = Described::new(&mr_parts::library());
+    let dir = config("library");
+    fs::create_dir_all(&dir).unwrap();
+    let bare = dir.join("bare.graph");
+    let text = fs::read_to_string(format!("{ROOT}/graphs/spine.graph")).unwrap();
+    let body: String = text.lines().skip_while(|l| l.trim().is_empty() || l.starts_with('#')).map(|l| format!("{l}\n")).collect();
+    fs::write(&bare, body).unwrap();
+    let recent = [bare.clone()];
+    let g = graph("spine.graph");
+    let none = Default::default();
+    let unread = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &none };
+    let listed = choose::listed(&unread, &Choice::File { beside: false });
+    let heads: choose::Heads = listed.into_iter().map(|p| (p.clone(), choose::head(&p))).collect();
+    let offer = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &heads };
+    let groups = choose::groups(&offer, &Choice::File { beside: false });
+    let entries: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
+    assert_eq!(entries.len(), shipped().len() + 1);
+    let of = |key: &str| entries.iter().find(|e| e.key.ends_with(key)).unwrap();
+    // No comment: what it is made of comes first, each component and node type named.
+    let doc = &of("bare.graph").doc;
+    assert!(doc.starts_with("node types: "), "{doc}");
+    for n in &g.nodes {
+        let ty = library.component(&n.component).unwrap().node_type.unwrap().0;
+        assert!(doc.contains(&n.component) && doc.contains(ty), "{doc}");
+    }
+    // A comment comes first, what it is made of after.
+    for e in entries.iter().filter(|e| !e.key.ends_with("bare.graph")) {
+        let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
+        assert!(!head.description.is_empty() && e.doc.starts_with(&head.description), "{}", e.key);
+        assert!(e.doc.ends_with(&choose::facts(&library, &head.graph)), "{}", e.key);
+    }
+    // A node type narrows the list to the files with a node of it (or saying it).
+    let count = |f: &str| choose::filtered(&groups, f).iter().flat_map(|g| &g.entries).count();
+    for (path, head) in heads.iter().filter_map(|(p, h)| Some((p, h.as_ref().ok()?))) {
+        for n in &head.graph.nodes {
+            let ty = library.component(&n.component).unwrap().node_type.unwrap().0;
+            let kept = choose::filtered(&groups, ty);
+            assert!(kept.iter().flat_map(|g| &g.entries).any(|e| e.key.ends_with(&*path.to_string_lossy())), "{ty} {path:?}");
+        }
+    }
+    assert_eq!(count("no such words in any graph file"), 0);
+    assert_eq!(count("bare.graph"), 1);
 }

@@ -1198,3 +1198,38 @@ fn tabs_are_dragged_into_another_order() {
     h.drag(keys, pos2(onto.min.x + 3.0, onto.center().y), LEFT);
     assert_eq!(names(&h, Group::Right), ["keys", "view"]);
 }
+
+/// 📂 Open, a node type typed, Enter: the first graph file listed with a node of it opens (a
+/// shipped one, as a copy).
+#[test]
+fn the_open_picker_opens_the_first_graph_file_typed_for() {
+    let library = mr_editor::describe::Described::new(&mr_parts::library());
+    let ty_of = |n: &mr_core::graph::NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
+    let mut shipped: Vec<PathBuf> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "graph")).collect();
+    shipped.sort();
+    let graphs: Vec<(PathBuf, mr_core::Graph)> = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).collect();
+    let has = |g: &mr_core::Graph, ty: &str| g.nodes.iter().any(|n| ty_of(n).as_deref() == Some(ty));
+    // A node type the spine has not whose name no description of a file without it holds.
+    let spine = mr_testing::graph("spine.graph");
+    let types: std::collections::BTreeSet<String> = graphs.iter().flat_map(|g| g.1.nodes.iter().filter_map(ty_of)).collect();
+    let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && fs::read_to_string(p).unwrap().to_lowercase().contains(&ty.to_lowercase()));
+    let ty = types.iter().find(|t| !has(&spine, t) && !said(t)).expect("a node type to type").clone();
+    let first = graphs.iter().find(|g| has(&g.1, &ty)).unwrap();
+    let mut h = Hand::new("spine.graph", "");
+    h.click(h.find("📂 Open").center());
+    assert!(matches!(h.asked(), Some(Asked::Pick(Choice::File { .. }))));
+    h.write(&ty);
+    for _ in 0..200 {
+        if h.app.editor.heads.len() >= shipped.len() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        h.frames(1);
+    }
+    h.frames(2);
+    h.key(Key::Enter);
+    h.frames(4);
+    let doc = &h.app.editor.shown().unwrap().doc;
+    assert_eq!(doc.path, None, "{ty}");
+    assert_eq!(doc.graph(), &first.1, "{ty}: {:?}", first.0);
+}

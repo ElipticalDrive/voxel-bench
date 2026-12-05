@@ -113,8 +113,15 @@ pub struct Offer<'a> {
     pub heads: &'a Heads,
 }
 
-/// What was read of each graph file: its leading comment, or why it does not read.
-pub type Heads = HashMap<PathBuf, Result<String, String>>;
+/// What was read of each graph file, or why it does not read.
+pub type Heads = HashMap<PathBuf, Result<Head, String>>;
+
+/// What a graph file says of itself: its leading comment and its graph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Head {
+    pub description: String,
+    pub graph: Graph,
+}
 
 /// What picking an entry makes.
 pub struct Picked {
@@ -137,16 +144,46 @@ fn shipped() -> Vec<PathBuf> {
     all
 }
 
-/// The leading comment of the graph file at `path`, or why it does not read; reads the file.
-pub fn head(path: &Path) -> Result<String, String> {
+/// What the graph file at `path` says of itself, or why it does not read; reads the file.
+pub fn head(path: &Path) -> Result<Head, String> {
     let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Content::parse(&t));
-    read.map(|c| c.description())
+    read.map(|c| Head { description: c.description(), graph: c.graph })
 }
 
-/// A graph file, with its leading comment once read (nothing shown before).
-fn file(path: &Path, heads: &Heads) -> Entry {
+/// What a graph is made of, as the library knows its parts: the node types of its nodes, their
+/// components, the types of its inputs, its kernels' devices and the APIs it states, each
+/// sorted, once.
+pub fn facts(library: &Described, graph: &Graph) -> String {
+    let sorted = |names: Vec<String>| {
+        let mut names = names;
+        names.sort();
+        names.dedup();
+        names.join(", ")
+    };
+    let of = |n: &NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
+    let mut said = vec![];
+    let mut say = |what: &str, names: Vec<String>| {
+        if !names.is_empty() {
+            said.push(format!("{what}: {}", sorted(names)));
+        }
+    };
+    say("node types", graph.nodes.iter().filter_map(of).collect());
+    say("components", graph.nodes.iter().map(|n| n.component.clone()).collect());
+    say("inputs", graph.inputs.iter().map(|i| i.ty.clone()).collect());
+    say("devices", graph.kernels.iter().flat_map(|k| k.1.iter().cloned()).chain(graph.nodes.iter().flat_map(|n| n.on.iter().cloned())).collect());
+    say("APIs", graph.nodes.iter().filter_map(|n| n.api.clone()).collect());
+    said.join("; ")
+}
+
+/// A graph file, once read: its leading comment, else what it is made of, first; then what it is
+/// made of (nothing shown before).
+fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
     let (doc, no) = match heads.get(path) {
-        Some(Ok(doc)) => (doc.clone(), None),
+        Some(Ok(head)) => {
+            let facts = facts(library, &head.graph);
+            let doc = [head.description.as_str(), facts.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
+            (doc.join("\n"), None)
+        }
         Some(Err(e)) => (String::new(), Some(e.clone())),
         None => (String::new(), None),
     };
@@ -226,10 +263,10 @@ fn files(o: &Offer, copies: bool) -> Vec<Group> {
     let mut out = vec![];
     let (typed, rest) = paths(o, copies);
     if let Some(typed) = typed {
-        out.push(Group { name: "the file typed".into(), entries: vec![file(&typed, o.heads)], ..Group::default() });
+        out.push(Group { name: "the file typed".into(), entries: vec![file(&typed, o.heads, o.library)], ..Group::default() });
     }
-    out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p, o.heads)).collect() });
-    let entries = rest.iter().map(|p| file(p, o.heads)).map(|e| if copies { Entry { key: format!("{COPY}{}", e.key), ..e } } else { e });
+    out.push(Group { name: "recent".into(), doc: "opened last".into(), entries: o.recent.iter().map(|p| file(p, o.heads, o.library)).collect() });
+    let entries = rest.iter().map(|p| file(p, o.heads, o.library)).map(|e| if copies { Entry { key: format!("{COPY}{}", e.key), ..e } } else { e });
     let doc = if copies { "the graphs shipped, each opened as a copy: saving never writes it" } else { "the graphs shipped" };
     out.push(Group { name: "graphs/".into(), doc: doc.into(), entries: entries.collect() });
     out
