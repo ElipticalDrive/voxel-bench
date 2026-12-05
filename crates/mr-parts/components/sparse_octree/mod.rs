@@ -13,13 +13,13 @@
 //! cell outside the root grows it a level at a time towards the cell (the old root becomes the
 //! new one's child). All is made afresh when the root would pass 2^30 cells a side, when no
 //! cell is left, or when unused nodes reach half of all.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
 };
@@ -40,7 +40,7 @@ pub struct Octree {
     /// or to the material (level 1).
     nodes: Vec<u32>,
     /// Per axis, how many cells lie at each coordinate: the bounds are its first and last.
-    counts: [BTreeMap<i32, u32>; 3],
+    counts: Extent,
     /// Nodes no octant names (all their words zero).
     free: Vec<u32>,
     /// Words of nodes written by changes kept without making all afresh.
@@ -90,20 +90,6 @@ fn within(r: [i32; 3], org: [i32; 3], side: i64) -> bool {
 }
 
 impl Octree {
-    /// The changes applied to the cells, the bounds and the nodes, each by itself where it can
-    /// be; else (or where unused nodes grew to half of all) the nodes made afresh.
-    /// The bounds from the counts of cells per coordinate.
-    fn bound(&mut self) {
-        let ends = self.counts.each_ref().map(|c| c.first_key_value().zip(c.last_key_value()));
-        if ends.iter().any(|e| e.is_none()) {
-            (self.min, self.size) = ([0; 3], [0; 3]);
-            return;
-        }
-        let ends = ends.map(|e| e.map(|(lo, hi)| (*lo.0, *hi.0)).unwrap());
-        self.min = ends.map(|e| e.0);
-        self.size = ends.map(|e| e.1 - e.0 + 1);
-    }
-
     /// A node of zeros: one no octant names, else a new one at the end.
     fn alloc(&mut self) -> usize {
         self.touched += 8;
@@ -178,12 +164,7 @@ impl Octree {
     fn rebuild(&mut self) {
         self.made += 1;
         self.free.clear();
-        self.counts = Default::default();
-        for c in self.cells.keys() {
-            for a in 0..3 {
-                *self.counts[a].entry(c[a]).or_insert(0) += 1;
-            }
-        }
+        self.counts = Extent::of(self.cells.keys().copied());
         let mut cells: Vec<_> = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
         cells.sort_unstable();
         let lo = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
@@ -396,17 +377,7 @@ impl Layout for Octree {
             self.cells.insert(cell, material);
         }
         if (old == 0) != (material == 0) {
-            for a in 0..3 {
-                let n = self.counts[a].entry(cell[a]).or_insert(0);
-                if old == 0 {
-                    *n += 1;
-                } else {
-                    *n -= 1;
-                    if *n == 0 {
-                        self.counts[a].remove(&cell[a]);
-                    }
-                }
-            }
+            self.counts.count(cell, old == 0);
         }
         self.afresh = self.afresh || self.levels == 0 || !self.set(cell, material);
     }
@@ -414,7 +385,7 @@ impl Layout for Octree {
         if std::mem::take(&mut self.afresh) || self.cells.is_empty() || 2 * 8 * self.free.len() > self.nodes.len() {
             return self.rebuild();
         }
-        self.bound();
+        (self.min, self.size) = self.counts.bounds();
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let t = self;

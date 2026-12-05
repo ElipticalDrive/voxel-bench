@@ -59,6 +59,12 @@ pub trait Layout: VoxelVolume + Clone + Default + Send + Sync + 'static {
 pub struct Extent([BTreeMap<i32, u32>; 3]);
 
 impl Extent {
+    /// The extent of `cells`.
+    pub fn of(cells: impl Iterator<Item = [i32; 3]>) -> Self {
+        let mut e = Extent::default();
+        cells.for_each(|c| e.count(c, true));
+        e
+    }
     /// `cell` gained (`true`) or lost by the set.
     pub fn count(&mut self, cell: [i32; 3], gained: bool) {
         for (a, at) in self.0.iter_mut().enumerate() {
