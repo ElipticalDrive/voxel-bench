@@ -17,7 +17,7 @@ use crate::edges::{
 mod tests;
 
 /// An integer hash.
-fn hash(mut x: u32) -> u32 {
+pub(super) fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
     x ^= x >> 15;
@@ -26,13 +26,13 @@ fn hash(mut x: u32) -> u32 {
 }
 
 /// The centre of the sphere, on each axis.
-const CENTRE: i32 = 8;
+pub(super) const CENTRE: i32 = 8;
 
 /// The shell's shape, from the settings' values.
 #[derive(Clone, Copy, Debug)]
-struct Shape {
-    radius: i32,
-    thickness: i32,
+pub(super) struct Shape {
+    pub(super) radius: i32,
+    pub(super) thickness: i32,
 }
 
 impl Shape {
@@ -42,19 +42,19 @@ impl Shape {
     }
 
     /// The cube it fills: its least coordinate on each axis, and its edge.
-    fn cube(&self) -> (i32, i32) {
+    pub(super) fn cube(&self) -> (i32, i32) {
         (CENTRE - self.radius, 2 * self.radius + 1)
     }
 
     /// Whether cell `c` is in the shell: its squared distance from the centre above the inner
     /// radius' square and at most the outer one's.
-    fn holds(&self, c: [i32; 3]) -> bool {
+    pub(super) fn holds(&self, c: [i32; 3]) -> bool {
         let d: i32 = c.iter().map(|a| (a - CENTRE).pow(2)).sum();
         (self.radius - self.thickness).pow(2) < d && d <= self.radius.pow(2)
     }
 
     /// The whole shell (no cell of it is chosen by the seed): grass below the centre, blue above.
-    fn whole(&self, _: u32) -> Vec<Change> {
+    pub(super) fn whole(&self, _: u32) -> Vec<Change> {
         let (lo, s) = self.cube();
         let mut out = vec![];
         for x in lo..lo + s {
@@ -70,7 +70,7 @@ impl Shape {
 
 /// Value `f`'s edits (`f` >= 1): `n` cells (at most `s`) in a run along x (odd values) or z,
 /// wrapping within the cube of edge `s` from `lo` on each axis, so no cell appears twice.
-fn edits(lo: i32, s: i32, n: u32, seed: u32, f: u32) -> Vec<Change> {
+pub(super) fn edits(lo: i32, s: i32, n: u32, seed: u32, f: u32) -> Vec<Change> {
     let s = s as u32;
     let k = |x: u32| hash(seed.wrapping_mul(0x9e37_79b9).wrapping_add(x));
     let (y, a, b) = (k(f.wrapping_mul(4)) % s, k(f.wrapping_mul(4).wrapping_add(1)) % s, k(f.wrapping_mul(4).wrapping_add(2)) % s);
