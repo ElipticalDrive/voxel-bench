@@ -781,6 +781,16 @@ fn seen(shapes: &[egui::Shape], m: &mr_editor::ui::Mark) -> Seen {
     Seen { tile: framed && filled && labelled, canvas: texts().any(|g| on_colour(g) && cut(g)) }
 }
 
+/// The size of the first picture among `shapes` (a mesh of a texture not the fonts').
+fn pictured(ctx: &egui::Context, shapes: &[egui::Shape]) -> Option<[u32; 2]> {
+    let shown = |s: &egui::Shape| match s {
+        egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => Some(m.texture_id),
+        _ => None,
+    };
+    let size = ctx.tex_manager().read().meta(shapes.iter().find_map(shown)?)?.size;
+    Some(size.map(|n| n as u32))
+}
+
 #[test]
 fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
     use mr_editor::{session::State, ui::mark};
@@ -799,9 +809,14 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
             shapes(app, &ctx, time, vec![])
         };
         let state = |app: &App| app.editor.shown().unwrap().session.state();
-        let given = |app: &App| !app.editor.shown().unwrap().session.outputs().is_empty();
-        while !(given(&app) && matches!(state(&app), State::Runs { .. })) {
-            frame(&mut app);
+        // Running, its tile's picture is of a frame at the size the tile asks (the first frames
+        // can be of the graph's own): the frames after it are the same.
+        let sized = |app: &App, drawn: &[egui::Shape]| {
+            pictured(&ctx, drawn).is_some_and(|p| Some(p) == app.editor.shown().unwrap().session.size())
+        };
+        let mut drawn = frame(&mut app);
+        while !(matches!(state(&app), State::Runs { .. }) && sized(&app, &drawn)) {
+            drawn = frame(&mut app);
         }
         // Running as shown: nothing marked, nothing any mark would say.
         assert_eq!(mark(&state(&app), false), None);
