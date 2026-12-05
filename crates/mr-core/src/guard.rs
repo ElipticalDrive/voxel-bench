@@ -15,8 +15,11 @@
 //! unless what it needed cannot be reached on this machine ([`crate::check::Unscored`]: not
 //! checked, [`Verdict::Unchecked`]). A recorded key that a component which ran no longer gives
 //! is a failure ([`Verdict::Gone`]: record anew), unless a score of it at the key's placement
-//! was not checked, or it is aside ([`Checked`]); a component that did not run is not judged, unless the run
-//! was of every component recorded ([`Records::judge_whole`]): one giving no score at all fails.
+//! was not checked, or it is aside, or it names a part the library judging states nowhere
+//! ([`Checked`]: the record is written by the tests' build, whose library states one part
+//! more, so it holds what the tests compare); a component that did not run is not judged,
+//! unless the run was of every component recorded ([`Records::judge_whole`]): one giving no
+//! score at all fails.
 //!
 //! The record is a directory of plain text files, one per component (`COMPONENT.txt`, its
 //! keys alone, so checks of different components are recorded apart), one line per key and
@@ -204,10 +207,12 @@ pub fn key(s: &Score) -> String {
 /// keys it would have given there (a failed score hides nothing: it is a failure itself);
 /// and, of each placement, the devices its checked scores ran on (as a key writes them): a key
 /// recorded on another device is not one this run could have given; the keys given apart from
-/// their providers ([`split_fed`]); and the library's components, by name, if known (none known:
-/// no key is aside).
+/// their providers ([`split_fed`]); and the library's components and the parts its ports'
+/// types state, by name, if known (none known: no key is aside, none of another library). A
+/// key naming a part this library's types do not state (`hits gives no mark`: the tests'
+/// build states one more) is of another library: not one this run could have given either.
 #[derive(Clone, Debug, Default)]
-pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>, pub BTreeSet<String>, pub BTreeSet<String>);
+pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>, pub BTreeSet<String>, pub BTreeSet<String>, pub BTreeSet<String>);
 
 impl Checked {
     /// What `scores` checked.
@@ -239,10 +244,24 @@ impl Checked {
         self.0.entry(name.to_string()).or_default();
     }
 
-    /// Knows the components of `lib`, so a key fed by them alone can be aside.
+    /// Knows the components of `lib`, so a key fed by them alone can be aside, and the parts
+    /// its types state, so a key of another library is told.
     pub fn knowing(mut self, lib: &crate::Library) -> Checked {
         self.3 = lib.components.iter().map(|c| c.0.to_string()).collect();
+        for c in lib.components.iter().filter_map(|(n, _)| lib.component(n)) {
+            let parts = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.parts.as_ref());
+            self.4.extend(parts.flat_map(|p| p.parts.iter().map(|t| t.name.to_string())));
+        }
         self
+    }
+
+    /// Whether key `key` names a part (`PORT gives no PART`, `PORT holds no PART`) the known
+    /// library's types do not state.
+    pub fn of_another_library(&self, key: &str) -> bool {
+        let inside = split_fed(key).0;
+        let inside = inside.split_once(" (").map_or("", |(_, r)| r.strip_suffix(')').unwrap_or(r));
+        let part = |s: &str| s.split_once(" gives no ").or_else(|| s.split_once(" holds no ")).map(|(_, p)| p.to_string());
+        !self.3.is_empty() && inside.split("; ").filter_map(part).any(|p| !self.4.contains(&p))
     }
 
     /// Whether recorded key `key`, given by no score now, is aside: fed by components all of
@@ -253,7 +272,7 @@ impl Checked {
     }
 
     /// Whether recorded key `key`, given by no score now, is judged (gone or aside,
-    /// [`Checked::aside`]): its component ran, no
+    /// [`Checked::aside`]): of this library, its component ran, no
     /// score of it at the key's placement went unchecked, and the key was recorded on devices
     /// the placement ran on now (where no score of the placement was checked, on any).
     pub fn judges(&self, key: &str) -> bool {
@@ -262,7 +281,7 @@ impl Checked {
             let after = key.split_once(" (").map_or("", |(_, r)| &r[placement.len()..]);
             self.1.get(placement).is_none_or(|ran| ran.iter().any(|d| after.strip_prefix(d.as_str()).is_some_and(|rest| rest.starts_with([';', ')']))))
         };
-        self.0.get(component_of(key)).is_some_and(|u| !u.contains("-") && !u.contains(placement)) && here()
+        self.0.get(component_of(key)).is_some_and(|u| !u.contains("-") && !u.contains(placement)) && here() && !self.of_another_library(key)
     }
 }
 

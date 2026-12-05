@@ -29,7 +29,8 @@ names at module scope, WGSL's grammar); (d) `one NAME`; (f) it stands in the pla
 node of its type in the shipped graphs, at every placement its code offers (swaps.rs for the
 one name); (g) the sampled graphs drawing it among the first seeds (sampled.rs for the one
 name, at most a few graphs); (e) its score records written by
-`multirenderer scores record NAME` from the binary just built (`--no-record`: not), each new
+`multirenderer scores record NAME` from the binary just built with the feature `planted`, as
+the tests build the library, so the record holds the keys they compare (`--no-record`: not), each new
 key below 100 % of a component whose doc does not say `lossy` printed loudly, last."""
 import collections
 import concurrent.futures
@@ -343,16 +344,16 @@ def component(name, record):
     if s:
         panicked(t)
     stage("(g) sampled graphs", tests(f"(g) {name}: in sampled graphs", s, t))
-    # The plain library and binary built again: the tests' build (with the `planted` feature)
-    # replaced the library, with which the binary does not start.
-    s, t = cargo(["build", "-q", *flags], logs / "test-rebuild.log")
+    # The binary built again with the `planted` feature, as the tests build the library: its
+    # records then hold the keys the tests compare (hits state a planted part `mark` there, so
+    # each technique giving hits has variants a plain build has not).
+    s, t = cargo(["build", "-q", *flags, "--features", "mr-parts/planted"], logs / "test-rebuild.log")
     stage("rebuild", s != 0 and compiled("rebuild", s, t))
     if not record:
         print(f"component {name}: ok (stages: {', '.join(stages)}; scores not recorded)")
         return 0
     # (e) The records, by the binary just built; refused if older than the sources (a stale
-    # one writes keys of another library). Not by the run of (d): the tests' build, with the
-    # `planted` feature, gives keys the binary does not (a part `mark` of hits).
+    # one writes keys of another library).
     binary = ROOT / "target/verify/multirenderer"
     newest = max(f.stat().st_mtime for d in ("src", "crates") for f in (ROOT / d).rglob("*.rs")
                  if "tests" not in f.relative_to(ROOT).parts)

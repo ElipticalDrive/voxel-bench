@@ -197,8 +197,8 @@ fn a_provider_planted_first_only_adds_keys() {
 
 /// A recorded key the technique, checked, no longer gives fails as gone (naming component and
 /// key) until recorded anew; it is not judged when the technique did not run, when its score
-/// at the key's placement was not checked, nor when it was recorded on a device the placement
-/// did not run on.
+/// at the key's placement was not checked, when it was recorded on a device the placement did
+/// not run on, nor when it names a part the library's types do not state.
 #[test]
 fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
     let lib = mr_parts::library();
@@ -210,10 +210,12 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
     let records = Records::parse(&records.text()).unwrap();
 
     let k = records.scores.keys().next().unwrap().clone();
-    let gone = match k.find("; fed by ") {
-        Some(at) => format!("{}; knob planted{}", &k[..at], &k[at..]),
-        None => format!("{}; knob planted)", k.strip_suffix(')').unwrap()),
+    // Key `k` with words added before its feeders.
+    let with = |words: &str| match k.find("; fed by ") {
+        Some(at) => format!("{}; {words}{}", &k[..at], &k[at..]),
+        None => format!("{}; {words})", k.strip_suffix(')').unwrap()),
     };
+    let gone = with("knob planted");
     let mut old = records.clone();
     let score = old.scores.remove(&k).unwrap();
     old.scores.insert(gone.clone(), score);
@@ -242,6 +244,16 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
             assert!(failures(&other.judge(&lib, &good)).is_empty(), "a key recorded on another device was judged gone");
         }
         None => println!("no score names a device here: a key of another device not tried"),
+    }
+
+    // A key naming a part this library's types state nowhere is of another library: not
+    // judged; naming one they state (the tests' build plants `mark` in hits), it is gone.
+    for (part, judged) in [("a_planted_part", false), ("mark", true)] {
+        let mut other = records.clone();
+        let named = with(&format!("hits gives no {part}"));
+        other.scores.insert(named.clone(), other.scores[&k].clone());
+        let gone = other.judge(&lib, &good).iter().any(|j| j.key == named && j.verdict == Verdict::Gone);
+        assert_eq!(gone, judged, "{named}");
     }
 
     let mut anew = old.clone();

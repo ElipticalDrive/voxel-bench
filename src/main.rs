@@ -706,7 +706,9 @@ fn state_reads() -> Result<(), String> {
 /// Every node check's score judged against the record ([`mr_core::guard`]), of the components
 /// `names` (none: every technique); `record`: the new and better ones written into it, the
 /// gone keys dropped, only the files of the components checked written. Fails when one is
-/// worse, or gone and not recorded anew.
+/// worse, or gone and not recorded anew. The record holds what the tests compare: written by a
+/// build with the feature `planted` (`scripts/check.py component`), whose library states a
+/// part more; a plain build neither judges nor drops the keys naming it.
 fn scores(record: bool, names: &[String]) -> Result<(), String> {
     refused()?;
     state_reads()?;
