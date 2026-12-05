@@ -285,6 +285,15 @@ fn looks_and_maxima_are_kept() {
 
 /// A frame of `app` drawn by `ctx`; the texts it paints, with where.
 fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+    let texts = shapes(app, ctx, time, events).into_iter().filter_map(|s| match s {
+        egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// The shapes a frame of `app` painted, those of shapes holding several among them.
+fn shapes(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> Vec<egui::Shape> {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
         time: Some(time),
@@ -298,17 +307,16 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
         app.editor.settle();
     }
     let out = ctx.run_ui(input, |ui| app.draw(ui));
-    let mut texts = vec![];
-    fn gather(s: &egui::Shape, to: &mut Vec<(String, egui::Rect)>) {
+    let mut all = vec![];
+    fn gather(s: &egui::Shape, to: &mut Vec<egui::Shape>) {
         match s {
-            egui::Shape::Text(t) => to.push((t.galley.text().to_string(), t.visual_bounding_rect())),
             egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, to)),
-            _ => {}
+            s => to.push(s.clone()),
         }
     }
-    out.shapes.iter().for_each(|s| gather(&s.shape, &mut texts));
+    out.shapes.iter().for_each(|s| gather(&s.shape, &mut all));
     out.drop_without_applying_deltas();
-    texts
+    all
 }
 
 #[test]
@@ -753,4 +761,103 @@ fn a_long_log_is_laid_out_only_where_it_changed_or_is_seen() {
     let (n, texts) = laid(&mut app);
     assert!(n < 400, "{n}");
     assert!(texts.iter().any(|t| t.0.starts_with("line 3000,")), "{texts:?}");
+}
+
+/// Where a mark is seen: on a tile of the view (its frame and its label on its colour) and on the
+/// canvas's state row (its label, cut maybe, on its colour).
+#[derive(Debug, PartialEq)]
+struct Seen {
+    tile: bool,
+    canvas: bool,
+}
+
+fn seen(shapes: &[egui::Shape], m: &mr_editor::ui::Mark) -> Seen {
+    let framed = shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.stroke.width == 3.0 && r.stroke.color == m.colour));
+    let filled = shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == m.colour));
+    let texts = || shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(&t.galley) } else { None });
+    let labelled = texts().any(|g| g.text() == m.label);
+    let on_colour = |g: &egui::Galley| g.job.sections.first().is_some_and(|s| s.format.background == m.colour);
+    let cut = |g: &egui::Galley| !g.text().is_empty() && m.label.starts_with(g.text().trim_end_matches('…'));
+    Seen { tile: framed && filled && labelled, canvas: texts().any(|g| on_colour(g) && cut(g)) }
+}
+
+#[test]
+fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
+    use mr_editor::{session::State, ui::mark};
+    for place in ["centre", "window"] {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&[format!("{ROOT}/graphs/columns.graph")], None);
+        for c in world_lines(&mr_testing::graph("columns.graph")).iter().map(String::as_str).chain(["check off", &format!("dock view {place}")]) {
+            app.editor.push(Command::parse(c).unwrap());
+        }
+        let t = Instant::now();
+        let mut time = 0.0;
+        let mut frame = |app: &mut App| {
+            assert!(t.elapsed() < Duration::from_secs(120), "{place}");
+            time += 1.0 / 60.0;
+            std::thread::sleep(Duration::from_millis(1));
+            shapes(app, &ctx, time, vec![])
+        };
+        let state = |app: &App| app.editor.shown().unwrap().session.state();
+        let given = |app: &App| !app.editor.shown().unwrap().session.outputs().is_empty();
+        while !(given(&app) && matches!(state(&app), State::Runs { .. })) {
+            frame(&mut app);
+        }
+        // Running as shown: nothing marked, nothing any mark would say.
+        assert_eq!(mark(&state(&app), false), None);
+        let drawn = frame(&mut app);
+        let paused = mark(&state(&app), true).unwrap();
+        assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: false }, "{place}");
+        let output = app.editor.shown().unwrap().session.outputs()[0].name.clone();
+        let file = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("marked-{place}.png"));
+        let words = file.with_extension("words");
+        let saved = |app: &mut App, frame: &mut dyn FnMut(&mut App) -> Vec<egui::Shape>| {
+            let _ = fs::remove_file(&words);
+            app.editor.push(Command::parse(&format!("save-picture {output} {}", file.display())).unwrap());
+            frame(app);
+            let drawn = frame(app);
+            app.editor.settle();
+            (fs::read(&words).unwrap(), drawn)
+        };
+        let (running, _) = saved(&mut app, &mut frame);
+        // Paused: marked on the tile and the canvas alike; the frame under way lands, then none.
+        app.editor.push(Command::parse("pause").unwrap());
+        while app.editor.live() {
+            frame(&mut app);
+        }
+        // The first save given up (a window's picture never comes here), its tile drawn as ever.
+        std::thread::sleep(Duration::from_secs(4));
+        frame(&mut app);
+        assert_eq!(mark(&state(&app), true), Some(paused.clone()));
+        assert_eq!(seen(&frame(&mut app), &paused), Seen { tile: true, canvas: true }, "{place}");
+        // A picture saved paused: the same bytes, the tile unmarked while the window's is taken.
+        let (stopped, drawn) = saved(&mut app, &mut frame);
+        assert_eq!(stopped, running, "{place}");
+        assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: true }, "{place}");
+        std::thread::sleep(Duration::from_secs(4));
+        frame(&mut app);
+        // Failed (the march refuses a camera that is not level): its first line, paused or not.
+        app.editor.push(Command::parse("run").unwrap());
+        let level = app.editor.pose.unwrap();
+        app.editor.pose = Some(mr_parts::flown::Pose { pitch: -0.5, ..level });
+        while !matches!(state(&app), State::Failed(_)) {
+            frame(&mut app);
+        }
+        let State::Failed(why) = state(&app) else { unreachable!() };
+        let failed = mark(&state(&app), false).unwrap();
+        assert_eq!(failed.label, format!("failed at {}: {}", why.at, why.reason.lines().next().unwrap()));
+        assert_eq!(mark(&state(&app), true), Some(failed.clone()));
+        frame(&mut app);
+        assert_eq!(seen(&frame(&mut app), &failed), Seen { tile: true, canvas: true }, "{place}");
+        // Restarted level, it runs as shown and is marked no more.
+        app.editor.pose = Some(level);
+        app.editor.push(Command::parse("restart").unwrap());
+        while !matches!(state(&app), State::Runs { .. }) {
+            frame(&mut app);
+        }
+        frame(&mut app);
+        let drawn = frame(&mut app);
+        assert_eq!(seen(&drawn, &failed), Seen { tile: false, canvas: false }, "{place}");
+        assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: false }, "{place}");
+    }
 }

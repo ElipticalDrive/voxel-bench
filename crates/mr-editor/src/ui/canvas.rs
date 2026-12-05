@@ -294,7 +294,7 @@ impl Canvas {
         };
         let fits = |t: &Target| drag.as_ref().map(|d| gesture::fits(&editor.library, graph, &d.held, t));
         let mut done = Done::default();
-        self.state(ui, &state, &scene, &mut done);
+        self.state(ui, &state, editor.paused, &scene, &mut done);
         self.kernels(ui, &scene, &mut done);
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
@@ -306,7 +306,7 @@ impl Canvas {
 
     /// The graph's state, and what belongs to nothing drawn. The state is one row whatever it
     /// says (cut, whole on hover): the canvas under it stays where it is when the state changes.
-    fn state(&mut self, ui: &mut Ui, state: &State, scene: &Scene, done: &mut Done) {
+    fn state(&mut self, ui: &mut Ui, state: &State, paused: bool, scene: &Scene, done: &mut Done) {
         ui.add_space(3.0);
         let row = ui.spacing().interact_size.y;
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row), egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -324,7 +324,16 @@ impl Canvas {
                 if matches!(state, State::Failed(_)) && ui.small_button("↻ restart").clicked() {
                     done.0.push(Command::Restart(Which::Shown));
                 }
-                ui.add(egui::Label::new(RichText::new(state.to_string()).color(colour(state))).truncate());
+                // Marked as the view's pictures are; the whole state on hover.
+                match super::mark(state, paused) {
+                    Some(m) => {
+                        let label = RichText::new(m.label).color(Color32::BLACK).background_color(m.colour);
+                        ui.add(egui::Label::new(label).truncate()).on_hover_text(state.to_string());
+                    }
+                    None => {
+                        ui.add(egui::Label::new(RichText::new(state.to_string()).color(colour(state))).truncate());
+                    }
+                }
             });
         });
         for r in &scene.nowhere {

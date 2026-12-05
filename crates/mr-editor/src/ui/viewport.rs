@@ -10,7 +10,7 @@ use std::{
 use mr_core::compile::Output;
 use mr_parts::{image::Image, sink::Sink};
 
-use super::{Ui, colour, keys, tile};
+use super::{Ui, keys, tile};
 
 use crate::{
     boundary::{Checked, percent},
@@ -112,9 +112,6 @@ impl Tile {
 /// The shape a frame is thought to have where its tile decides.
 const ASPECT: f32 = 1.6;
 
-/// What the view says while the renderers are paused.
-pub const PAUSED: &str = "⏸ paused: no frames are asked for, edits wait (Ctrl+P or ▶ runs)";
-
 /// How many columns keep `n` tiles in `size` nearest a frame's shape.
 fn columns(n: usize, size: Vec2) -> usize {
     let area = |cols: usize| {
@@ -191,15 +188,6 @@ impl Ui {
                 }
             }
             self.tile(editor, ui, &tiles[i], rect, i, tiles.len());
-        }
-        if editor.paused {
-            let painter = ui.painter();
-            let font = FontId::proportional(14.0 * super::text_scale(ui));
-            let at = all.center_top() + Vec2::new(0.0, 8.0);
-            let text = painter.layout_no_wrap(PAUSED.into(), font, Color32::WHITE);
-            let back = Rect::from_center_size(at + Vec2::new(0.0, text.size().y / 2.0), text.size()).expand2(Vec2::new(8.0, 3.0));
-            painter.rect_filled(back, 4.0, Color32::from_black_alpha(200));
-            painter.galley(back.min + Vec2::new(8.0, 3.0), text, Color32::WHITE);
         }
     }
 
@@ -350,9 +338,8 @@ impl Ui {
             said.push((paced, Color32::LIGHT_GRAY));
         }
         let state = session.state();
-        if !matches!(state, State::Runs { .. }) {
-            said.push((state.to_string(), colour(&state)));
-        }
+        // The run's state is marked on the picture.
+        let mark = super::mark(&state, editor.paused);
         if let Some(name) = tile.value() {
             let features = session.status().and_then(|s| s.features.iter().find(|f| f.output == name));
             if let Some(f) = features.filter(|f| !f.left_out.is_empty()) {
@@ -423,6 +410,16 @@ impl Ui {
                 painter.circle_stroke(*middle, 5.0, Stroke::new(1.0, Color32::WHITE));
                 tile::element(&painter, rect, *at, fields, field.map(|f| f.0.name.as_str()), legend, scale);
             }
+        }
+        // Not on a picture being saved: the window's picture of the tile is the saved one.
+        if let Some(m) = mark.filter(|_| frozen.is_none()) {
+            painter.rect_stroke(rect, 0.0, Stroke::new(3.0, m.colour), StrokeKind::Inside);
+            let room = (rect.width() - 24.0).max(40.0);
+            let galley = painter.layout(m.label, FontId::proportional(13.0 * scale), Color32::BLACK, room);
+            let at = Pos2::new(rect.min.x + 6.0, rect.max.y - 6.0 - galley.size().y - 4.0);
+            let back = Rect::from_min_size(at, galley.size() + Vec2::new(10.0, 4.0));
+            painter.rect_filled(back, 3.0, m.colour);
+            painter.galley(back.min + Vec2::new(5.0, 2.0), galley, Color32::BLACK);
         }
         let edge = if r.has_focus() { Stroke::new(2.0, Color32::from_rgb(120, 170, 255)) } else { Stroke::new(1.0, Color32::from_gray(50)) };
         painter.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);

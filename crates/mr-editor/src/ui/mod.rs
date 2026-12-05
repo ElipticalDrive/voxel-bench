@@ -33,7 +33,6 @@ use crate::{
 };
 use panes::Pane;
 pub use table::laid_count;
-pub use viewport::PAUSED;
 
 /// What the UI keeps of its own.
 #[derive(Default)]
@@ -73,6 +72,29 @@ pub fn colour(state: &State) -> Color32 {
         State::NotAsShown(_) | State::NothingRuns(_) => ORANGE,
         State::Failed(_) => RED,
     }
+}
+
+/// What a picture of a run says of it when it does not run as shown: a short label, its colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub label: String,
+    pub colour: Color32,
+}
+
+/// The label of a paused run.
+pub const PAUSED: &str = "⏸ paused (Ctrl+P runs)";
+
+/// How a run in `state` is marked, `paused` by the user, wherever its picture or its control is:
+/// nothing while it runs as shown. A failure stays until compiled anew, paused or not.
+pub fn mark(state: &State, paused: bool) -> Option<Mark> {
+    let (label, colour) = match state {
+        State::Failed(f) => (format!("failed at {}: {}", f.at, f.reason.lines().next().unwrap_or("")), RED),
+        _ if paused => (PAUSED.into(), BLUE),
+        State::Runs { .. } => return None,
+        State::Building => ("building…".into(), GREEN),
+        State::Compiling { .. } | State::NotAsShown(_) | State::NothingRuns(_) => (state.to_string(), colour(state)),
+    };
+    Some(Mark { label, colour })
 }
 
 /// A state's dot: a disc, a quarter of one in a ring while building.
