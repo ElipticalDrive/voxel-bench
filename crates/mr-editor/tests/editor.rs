@@ -512,15 +512,8 @@ fn wires_of_a_moved_node_are_routed_as_laid_out_ones() {
 
 #[test]
 fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
-    // The crossings of the wires as laid out before they were routed (levels between columns,
-    // back around below), per shipped graph.
-    // (The incremental discovery's, 35: measured by the layout of before routing (d0a882d9^,
-    // `Way::Across` and `Way::Around` as drawn) on its boxes and wires: its many back edges.)
-    let before = |name: &str| match name {
-        "discover-incremental" | "discover-incremental-gpu" => 35,
-        _ if ["discover-gpu", "discover", "reference-fxaa", "reference-post", "spine-fxaa", "spine-post"].contains(&name) => 3,
-        _ => 1,
-    };
+    // The bound follows from the layout alone (`layout::crossings_allowed`): the crossings of the
+    // wires going ahead as ordered, and one for each wire going back with each wire it passes.
     let library = Described::new(&mr_parts::library());
     let (mut total, mut was, mut slowest) = (0, 0, Duration::ZERO);
     for path in shipped() {
@@ -529,8 +522,16 @@ fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
         let n = layout::crossings(&ways);
-        assert!(n <= before(&name), "{name}: {n}\n{:?}\n{ways:?}", s.nodes.iter().map(|n| (&n.title, n.at, n.size)).collect::<Vec<_>>());
-        (total, was) = (total + n, was + before(&name));
+        let boxed: Vec<layout::Boxed> = s.nodes.iter().map(|n| layout::Boxed { side: n.side(), size: n.size }).collect();
+        let wired: Vec<layout::Wire> = s
+            .lines
+            .iter()
+            .map(|l| layout::Wire { from: (l.ends.0, l.start[1] - s.nodes[l.ends.0].at[1]), to: (l.ends.1, l.end[1] - s.nodes[l.ends.1].at[1]), ahead: l.timing == Timing::InFrame })
+            .collect();
+        let ends: Vec<(usize, usize)> = s.lines.iter().map(|l| l.ends).collect();
+        let allowed = layout::crossings_allowed(&layout::lay(&boxed, &wired), &ends);
+        assert!(n <= allowed, "{name}: {n} > {allowed}\n{ways:?}");
+        (total, was) = (total + n, was + allowed);
         let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
         let wires: Vec<[[f32; 2]; 2]> = s.lines.iter().map(|l| [l.start, l.end]).collect();
         // The quickest of the runs: what the routing costs, not how busy the machine is.
@@ -542,7 +543,7 @@ fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
         }
         slowest = slowest.max(quickest);
     }
-    println!("crossings {total}, before {was}; slowest route {slowest:?}");
+    println!("crossings {total}, allowed {was}; slowest route {slowest:?}");
     // Every frame while dragging: well inside one.
     assert!(slowest < Duration::from_millis(4), "{slowest:?}");
 }

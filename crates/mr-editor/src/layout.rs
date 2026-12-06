@@ -34,6 +34,8 @@ pub struct Laid {
     pub at: Vec<[f32; 2]>,
     /// Each box's column.
     pub column: Vec<usize>,
+    /// How often the wires going ahead cross between columns, as ordered.
+    pub crossings: usize,
 }
 
 /// Between columns, between the boxes of one, around a wire crossing one.
@@ -245,6 +247,26 @@ fn tops(rows: &[Vec<usize>], pieces: &[Vec<Piece>], vertices: &[Vertex]) -> Vec<
     y
 }
 
+/// The most crossings the routed wires may have, from the layout alone: those of the wires going
+/// ahead as ordered (`Laid::crossings`; the router crosses a wire only where it must, so no
+/// more than that between them), and for each wire going back (its end in a column no further
+/// right than its start) one crossing with each other wire whose columns overlap its own:
+/// it goes around them once.
+pub fn crossings_allowed(laid: &Laid, ends: &[(usize, usize)]) -> usize {
+    let span = |e: &(usize, usize)| {
+        let (a, b) = (laid.column[e.0], laid.column[e.1]);
+        (a.min(b), a.max(b))
+    };
+    let back = ends.iter().enumerate().filter(|(_, e)| laid.column[e.1] <= laid.column[e.0]);
+    let around: usize = back
+        .map(|(i, e)| {
+            let (a, b) = span(e);
+            ends.iter().enumerate().filter(|(j, m)| *j != i && span(m).0 <= b && span(m).1 >= a).count()
+        })
+        .sum();
+    laid.crossings + around
+}
+
 /// Lays `boxes` and `wires` out.
 pub fn lay(boxes: &[Boxed], wires: &[Wire]) -> Laid {
     let column = columns(boxes, wires);
@@ -275,6 +297,7 @@ pub fn lay(boxes: &[Boxed], wires: &[Wire]) -> Laid {
         rows[vertex.column].push(v);
     }
     let rows = ordered(rows, &pieces, &vertices);
+    let crossings = crossings_in(&rows, &pieces, &vertices);
     let y = tops(&rows, &pieces, &vertices);
     let top = y.iter().copied().fold(f32::INFINITY, f32::min);
     let y: Vec<f32> = y.iter().map(|y| y - top).collect();
@@ -294,7 +317,7 @@ pub fn lay(boxes: &[Boxed], wires: &[Wire]) -> Laid {
             [x, y[b]]
         })
         .collect();
-    Laid { at, column }
+    Laid { at, column, crossings }
 }
 
 /// How far wires keep from the boxes they pass, how far apart parallel wires run, how round
