@@ -3,9 +3,9 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
 use mr_core::{EdgeHow, graph::End};
 
-use super::{ORANGE, RED, colour, dot, hint, keys::{self, At}, knobs, library, lines};
+use super::{RED, colour, dot, hint, keys::{self, At}, knobs, library, lines};
 use crate::{
-    explain::{Key, look},
+    explain::{Key, Look, look},
     boundary,
     choose::Choice,
     command::{Ask, Asked, Camera, Command, Of, Which},
@@ -31,7 +31,6 @@ const BACK: Color32 = Color32::from_gray(22);
 const BOX: Color32 = Color32::from_gray(36);
 const HEADER: Color32 = Color32::from_gray(50);
 const EDGE: Color32 = Color32::from_gray(84);
-const PICKED: Color32 = Color32::from_rgb(255, 255, 255);
 const TEXT: Color32 = Color32::from_gray(225);
 const WEAK: Color32 = Color32::from_gray(160);
 const NONE: Color32 = Color32::from_gray(150);
@@ -235,7 +234,7 @@ fn wire_tip(ui: &mut Ui, line: &Line) {
         });
     }
     line.reasons.iter().for_each(|r| {
-        ui.label(RichText::new(r).color(RED));
+        ui.label(RichText::new(r).color(look(Key::Wrong).words));
     });
 }
 
@@ -377,7 +376,7 @@ impl Canvas {
         for r in &scene.nowhere {
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(22.0);
-                ui.label(RichText::new(r).color(RED));
+                ui.label(RichText::new(r).color(look(Key::Nowhere).words));
             });
         }
     }
@@ -543,7 +542,8 @@ impl Canvas {
             && let Some(to) = ui.input(|i| i.pointer.latest_pos())
         {
             let r = Rect::from_two_pos(from, to);
-            ui.painter().rect(r, 0.0, Color32::from_white_alpha(12), Stroke::new(1.0, PICKED), StrokeKind::Inside);
+            let l = look(Key::Lasso);
+            ui.painter().rect(r, 0.0, l.fill, Stroke::new(l.width, l.line), StrokeKind::Inside);
         }
     }
 
@@ -650,7 +650,8 @@ impl Canvas {
             }
             for r in &line.reasons {
                 let font = FontId::proportional((BODY * frame.zoom).max(10.0));
-                rows.push((painter.layout(r.clone(), font, RED, 200.0 * frame.zoom.max(0.8)), RED));
+                let red = look(Key::Wrong).words;
+                rows.push((painter.layout(r.clone(), font, red, 200.0 * frame.zoom.max(0.8)), red));
             }
             if rows.is_empty() {
                 continue;
@@ -750,7 +751,7 @@ impl Canvas {
         // Tinted by its share of the measured time; one not measured whole is not tinted.
         let heat = cost.filter(|c| c.unmeasured == 0).map(|c| (heat_colour(c.share), c.share));
         let (fill, header) = match node.item {
-            _ if failed => (Color32::from_rgb(96, 24, 22), Color32::from_rgb(122, 30, 27)),
+            _ if failed => (look(Key::FailedNode).fill, look(Key::FailedNode).head),
             _ if let Some((hot, share)) = heat => (BOX.lerp_to_gamma(hot, 0.2 + 0.45 * share), HEADER.lerp_to_gamma(hot, 0.3 + 0.5 * share)),
             Item::Node(_) => (BOX, HEADER),
             // An input or output in its type's colour.
@@ -765,14 +766,15 @@ impl Canvas {
         let flat = if readable && head.height() < r.height() - 1.0 { CornerRadius { sw: 0, se: 0, ..corners } } else { corners };
         painter.rect_filled(head, flat, header);
         let edge = match () {
-            _ if picked => Stroke::new(2.0, if node.faulty { look(Key::NodeWrong).line } else { PICKED }),
+            _ if picked => Stroke::new(look(Key::Picked).width, if node.faulty { look(Key::NodeWrong).line } else { look(Key::Picked).line }),
             _ if node.faulty || failed || !node.known => Stroke::new(look(Key::NodeWrong).width, look(Key::NodeWrong).line),
-            _ if whole.hovered() => Stroke::new(1.0, Color32::from_gray(170)),
+            _ if whole.hovered() => Stroke::new(look(Key::Hovered).width, look(Key::Hovered).line),
             _ => Stroke::new(1.0, EDGE),
         };
         painter.rect_stroke(r, corners, edge, StrokeKind::Middle);
         if picked {
-            painter.rect_stroke(r.expand(2.5), corners, Stroke::new(1.5, PICKED.gamma_multiply(0.7)), StrokeKind::Outside);
+            let l = look(Key::Picked);
+            painter.rect_stroke(r.expand(2.5), corners, Stroke::new(l.width * 0.75, l.line.gamma_multiply(0.7)), StrokeKind::Outside);
         }
         if readable {
             self.inside(ui, node, r, frame, (id, drawn), done);
@@ -780,10 +782,11 @@ impl Canvas {
             alone(ui, node, r, frame);
         }
         if node.building {
-            let g = painter.layout_no_wrap(BUILDING.into(), frame.font(CHIP * Form::at(z).scale()), super::GREEN);
+            let l = look(Key::Building);
+            let g = painter.layout_no_wrap(BUILDING.into(), frame.font(CHIP * Form::at(z).scale()), l.words);
             let chip = Rect::from_center_size(Pos2::new(r.right_top().x - PAD * z - g.size().x / 2.0, r.min.y - 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
-            painter.rect(chip, 3.0 * z, BACK, Stroke::new(1.0, super::GREEN.gamma_multiply(0.6)), StrokeKind::Inside);
-            painter.galley(chip.center() - g.size() / 2.0, g, super::GREEN);
+            painter.rect(chip, 3.0 * z, BACK, Stroke::new(l.width, l.line.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.galley(chip.center() - g.size() / 2.0, g, l.words);
         }
         let ran = match &node.item {
             Item::Node(id) => drawn.ran.iter().find(|n| n.0 == *id).map(|n| n.1),
@@ -791,18 +794,18 @@ impl Canvas {
         };
         // What the last frame ran: nothing (dimmed), or rounds of it; once is not said.
         let said = match ran {
-            Some(0) => Some((UNCHANGED.to_string(), Color32::from_gray(150))),
-            Some(k) if k > 1 => Some((format!("{ROUNDS} ×{k}"), ORANGE)),
+            Some(0) => Some((UNCHANGED.to_string(), look(Key::Unchanged))),
+            Some(k) if k > 1 => Some((format!("{ROUNDS} ×{k}"), look(Key::Rounds))),
             _ => None,
         };
         if node.dropped || ran == Some(0) {
-            painter.rect_filled(r, corners, BACK.gamma_multiply(if node.dropped { 0.5 } else { 0.3 }));
+            painter.rect_filled(r, corners, look(if node.dropped { Key::Dropped } else { Key::Unchanged }).fill);
         }
-        if let Some((text, colour)) = said {
-            let g = painter.layout_no_wrap(text, frame.font(CHIP * Form::at(z).scale()), colour);
+        if let Some((text, l)) = said {
+            let g = painter.layout_no_wrap(text, frame.font(CHIP * Form::at(z).scale()), l.words);
             let chip = Rect::from_center_size(Pos2::new(r.min.x + PAD * z + g.size().x / 2.0, r.min.y - 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
-            painter.rect(chip, 3.0 * z, BACK, Stroke::new(1.0, colour.gamma_multiply(0.6)), StrokeKind::Inside);
-            painter.galley(chip.center() - g.size() / 2.0, g, colour);
+            painter.rect(chip, 3.0 * z, BACK, Stroke::new(l.width, l.line.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.galley(chip.center() - g.size() / 2.0, g, l.words);
         }
         if let Some(c) = cost {
             let colour = if c.unmeasured == 0 { heat_colour(c.share).lerp_to_gamma(Color32::WHITE, 0.35) } else { NONE };
@@ -855,7 +858,8 @@ impl Canvas {
         }
         let dragged = ui.interact(Rect::from_center_size(at, Vec2::splat((20.0 * z).max(10.0))), id.with(("dot", input, &p.about.name)), Sense::click_and_drag());
         if dragged.hovered() && lit == Lit::No {
-            ui.painter().circle_stroke(at, size + 2.0, Stroke::new(1.5, PICKED));
+            let l = look(Key::PortHovered);
+            ui.painter().circle_stroke(at, size + 2.0, Stroke::new(l.width, l.line));
         }
         if keys::WIRE.started(&dragged) {
             self.held = match target {
@@ -947,7 +951,8 @@ impl Canvas {
         let colour = type_colour(carried.as_deref());
         let way = if output { 1.0 } else { -1.0 };
         let reach = Vec2::new(way * ((to.x - from.x).abs() * 0.5).max(30.0 * frame.zoom), 0.0);
-        let bezier = CubicBezierShape::from_points_stroke([from, from + reach, to - reach, to], false, Color32::TRANSPARENT, Stroke::new(2.5 * frame.zoom.clamp(0.6, 1.6), colour));
+        let width = look(Key::Dragged).width;
+        let bezier = CubicBezierShape::from_points_stroke([from, from + reach, to - reach, to], false, Color32::TRANSPARENT, Stroke::new(width * frame.zoom.clamp(0.6, 1.6), colour));
         painter.add(bezier);
         painter.circle_filled(to, 4.0, colour);
         let port = self.under(to).map(|p| p.target.clone());
@@ -978,18 +983,18 @@ impl Canvas {
         };
         self.hovered = Some(hint::Under { at: &[At::Dragged], what, drop: drop.clone(), of: None });
         let said = match (port, drop) {
-            (Some(_), Some(Err(no))) => Some((no, RED)),
-            (None, Some(Ok(text) | Err(text))) => Some((text, WEAK)),
+            (Some(_), Some(Err(no))) => Some((no, look(Key::DropRefused))),
+            (None, Some(Ok(text) | Err(text))) => Some((text, look(Key::DropSaid))),
             _ => None,
         };
-        if let Some((text, colour)) = said {
-            let g = painter.layout(text, FontId::proportional(13.0), colour, 300.0);
+        if let Some((text, l)) = said {
+            let g = painter.layout(text, FontId::proportional(13.0), l.words, 300.0);
             // Beside the pointer, inside the canvas.
             let size = g.size() + Vec2::new(10.0, 6.0);
             let right = Rect::from_min_size(to + Vec2::new(16.0, 8.0), size);
             let at = if right.max.x <= frame.rect.max.x { right } else { Rect::from_min_size(to + Vec2::new(-16.0 - size.x, 8.0), size) };
-            painter.rect(at, 4.0, Color32::from_black_alpha(230), Stroke::new(1.0, colour.gamma_multiply(0.6)), StrokeKind::Inside);
-            painter.galley(at.min + Vec2::new(5.0, 3.0), g, colour);
+            painter.rect(at, 4.0, l.fill, Stroke::new(l.width, l.line.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.galley(at.min + Vec2::new(5.0, 3.0), g, l.words);
         }
     }
 
@@ -1079,14 +1084,14 @@ impl Canvas {
         }
         // The chips, from the right.
         let mut right = r.max.x - (PAD - 3.0) * z;
-        let kernel = node.kernel.iter().map(|k| (None, k, kernel_colour(k)));
-        let chips = kernel.chain(node.chips.iter().map(|(c, text)| (Some(*c), text, WEAK)));
-        for (what, text, colour) in chips.collect::<Vec<_>>().into_iter().rev() {
-            let g = painter.layout_no_wrap(text.clone(), frame.font(CHIP), colour);
+        let kernel = node.kernel.iter().map(|k| (None, k, Look { line: kernel_colour(k), words: kernel_colour(k), ..look(Key::Kernel) }));
+        let chips = kernel.chain(node.chips.iter().map(|(c, text)| (Some(*c), text, look(Key::Chip))));
+        for (what, text, l) in chips.collect::<Vec<_>>().into_iter().rev() {
+            let g = painter.layout_no_wrap(text.clone(), frame.font(CHIP), l.words);
             let size = g.size() + Vec2::new(8.0, 2.0) * z;
             let chip = Rect::from_min_size(Pos2::new(right - size.x, r.min.y + 12.5 * z - size.y / 2.0), size);
-            painter.rect(chip, 3.0 * z, Color32::from_black_alpha(110), Stroke::new(1.0, colour), StrokeKind::Inside);
-            painter.galley(chip.min + Vec2::new(4.0, 1.0) * z, g, colour);
+            painter.rect(chip, 3.0 * z, l.fill, Stroke::new(l.width, l.line), StrokeKind::Inside);
+            painter.galley(chip.min + Vec2::new(4.0, 1.0) * z, g, l.words);
             right = chip.min.x - 4.0 * z;
             let Item::Node(n) = &node.item else { continue };
             let choice = match what {
@@ -1101,6 +1106,7 @@ impl Canvas {
             }
         }
         let room = r.width() - 2.0 * PAD * z;
+        let refused = look(Key::RowRefused);
         for (said, colour) in said(node) {
             let g = painter.layout(said.text.clone(), frame.font(BODY), colour, room + 2.0);
             painter.galley(at(PAD, said.y), g, colour);
@@ -1110,7 +1116,7 @@ impl Canvas {
                 for p in ports {
                     let fits = (drawn.fits)(&target(&node.item, &p.about.name, align == Align2::LEFT_CENTER));
                     let colour = match p.lack {
-                        _ if matches!(fits, Some(Err(_))) => Color32::from_gray(80),
+                        _ if matches!(fits, Some(Err(_))) => look(Key::Unfitting).words,
                         _ => ring(p.about.declared, p.lack).map_or(TEXT, |k| look(k).words),
                     };
                     painter.text(at(side, p.y), align, &p.about.name, frame.font(BODY), colour);
@@ -1151,16 +1157,16 @@ impl Canvas {
             }
             let mut y = k.y + KNOB;
             for reason in &k.refused {
-                let g = painter.layout(reason.clone(), frame.font(BODY), RED, room - crate::scene::MARK * z + 2.0);
+                let g = painter.layout(reason.clone(), frame.font(BODY), refused.words, room - crate::scene::MARK * z + 2.0);
                 let high = g.size().y / z + 3.0;
-                painter.galley(at(PAD, y), g, RED);
+                painter.galley(at(PAD, y), g, refused.words);
                 y += high;
             }
             if let Some(bad) = bad {
-                let g = painter.layout(bad, frame.font(BODY), RED, room);
+                let g = painter.layout(bad, frame.font(BODY), refused.words, room);
                 let under = Rect::from_min_size(at(PAD, k.y + KNOB), g.size()).expand(2.0);
-                painter.rect_filled(under, 2.0, Color32::BLACK);
-                painter.galley(at(PAD, k.y + KNOB), g, RED);
+                painter.rect_filled(under, 2.0, refused.fill);
+                painter.galley(at(PAD, k.y + KNOB), g, refused.words);
             }
         }
         for (k, (line, y)) in node.lines.iter().enumerate() {
@@ -1180,17 +1186,17 @@ impl Canvas {
             let mut y = y + KNOB;
             if let boundary::Line::Row(row) = line {
                 for reason in &row.refused {
-                    let g = painter.layout(reason.clone(), frame.font(BODY), RED, room - crate::scene::MARK * z + 2.0);
+                    let g = painter.layout(reason.clone(), frame.font(BODY), refused.words, room - crate::scene::MARK * z + 2.0);
                     let tall = g.size().y / z + 3.0;
-                    painter.galley(at(PAD, y), g, RED);
+                    painter.galley(at(PAD, y), g, refused.words);
                     y += tall;
                 }
             }
             if let Some(bad) = did.bad {
-                let g = painter.layout(bad, frame.font(BODY), RED, room);
+                let g = painter.layout(bad, frame.font(BODY), refused.words, room);
                 let under = Rect::from_min_size(at(PAD, y), g.size()).expand(2.0);
-                painter.rect_filled(under, 2.0, Color32::BLACK);
-                painter.galley(at(PAD, y), g, RED);
+                painter.rect_filled(under, 2.0, refused.fill);
+                painter.galley(at(PAD, y), g, refused.words);
             }
         }
     }
@@ -1350,6 +1356,39 @@ pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
         Sample::Fold => {
             painter.line_segment([r.left_top() + Vec2::new(4.0, 3.0), r.right_top() + Vec2::new(-4.0, 3.0)], Stroke::new(l.width, l.line));
             painter.text(r.center(), Align2::CENTER_CENTER, "⏷ knobs", font, l.words);
+        }
+        Sample::Node => {
+            let b = r.shrink(3.0);
+            let opaque = l.fill.a() == 255;
+            painter.rect_filled(b, 3.0, if opaque { l.fill } else { BOX });
+            let head = if l.head == Color32::TRANSPARENT { HEADER } else { l.head };
+            painter.rect_filled(Rect::from_min_size(b.min, Vec2::new(b.width(), b.height() * 0.4)), 3.0, head);
+            if !opaque {
+                painter.rect_filled(b, 3.0, l.fill);
+            }
+            painter.rect_stroke(b, 3.0, Stroke::new(l.width, l.line), StrokeKind::Middle);
+            if mark.key == Key::Picked {
+                painter.rect_stroke(b.expand(2.0), 3.0, Stroke::new(l.width * 0.75, l.line.gamma_multiply(0.7)), StrokeKind::Outside);
+            }
+        }
+        Sample::Above(words) | Sample::Chip(words) | Sample::Beside(words) => {
+            let (fill, colour) = match mark.sample {
+                Sample::Above(_) => (BACK, l.words),
+                Sample::Chip(_) if l.words == Color32::TRANSPARENT => (l.fill, kernel_colour(words)),
+                _ => (l.fill, l.words),
+            };
+            let edge = if matches!(mark.sample, Sample::Chip(_)) { colour } else { colour.gamma_multiply(0.6) };
+            let g = painter.layout_no_wrap(words.to_string(), font, colour);
+            let b = Rect::from_center_size(r.center(), g.size() + Vec2::new(8.0, 2.0));
+            painter.rect(b, 3.0, fill, Stroke::new(l.width, edge), StrokeKind::Inside);
+            painter.galley(b.min + Vec2::new(4.0, 1.0), g, colour);
+        }
+        Sample::Port => {
+            painter.circle(r.left_center() + Vec2::new(8.0, 0.0), 4.5, type_colour(typed.as_deref()).gamma_multiply(0.3), Stroke::new(1.0, BACK));
+            painter.text(r.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, "port", font, l.words);
+        }
+        Sample::Words(words) => {
+            painter.text(r.center(), Align2::CENTER_CENTER, words, font, l.words);
         }
         Sample::Badge(words) => {
             let colour = type_colour(typed.as_deref());

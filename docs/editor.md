@@ -255,6 +255,23 @@ the canvas, the legend and this document read one table of marks.
 | a white ring around an input port while a wire is dragged | meaning not stated |
 | an arrowhead at a wire's end | meaning not stated |
 | `⏷`/`⏵` and a line over a node's knobs | meaning not stated |
+| a white outline and a soft white halo around a node | selected |
+| a light grey outline around a node | the pointer is over it |
+| a white ring around a port's dot | the pointer is over it: a wire is dragged from it |
+| a faint white box dragged on the background | let go, it selects the nodes it touches and the wires within it |
+| a dark red node, its header redder | the running program failed in it (its failure inside in white) |
+| a node dimmed by half | it is left out when compiled: an input nothing reads |
+| `◔ building` in green over a node's top | code of it is being built |
+| `↻ ×K` in orange over a node's top | the last frame ran it K rounds |
+| `◌ unchanged` in grey over a node's top, the node dimmed | the last frame ran nothing of it |
+| a chip at the right of a node's header in its kernel's colour | the kernel it runs (click: choose another) |
+| grey chips beside it | the API and the devices it runs on (click: choose), or `reference` |
+| a port's name in dark grey and its dot dimmed while a wire is dragged | the dragged wire cannot be bound there |
+| a wire from a port to the pointer in its type's colour, a dot at its end | a wire being dragged |
+| grey words beside a dragged wire's end | what letting go there does |
+| red words beside a dragged wire's end | why it cannot be let go on that port |
+| a knob's or a field's value in red, red text under its row, on black under what is typed | its value is refused, the text says why; on black, why what is typed is not a value |
+| red text under the canvas's top edge | a reason that names nothing drawn |
 
 Badges sit at the middle of a wire where they cover no box; they show at the full form. A wire
 dragged lights where it fits, and says beside the pointer what a drop would do or why it cannot.

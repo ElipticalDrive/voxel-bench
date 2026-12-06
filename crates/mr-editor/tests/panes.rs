@@ -442,4 +442,10 @@ fn every_mark_the_canvas_draws_is_a_row_of_the_table() {
     for (i, m) in MARKS.iter().enumerate() {
         assert_eq!(m.key as usize, i, "{}: out of the keys' order", m.mark);
     }
+    // The veils over a node are the background thinned, as they were drawn before they had rows.
+    use mr_editor::explain::look;
+    let back = egui::Color32::from_gray(22);
+    assert_eq!(look(Key::Dropped).fill, back.gamma_multiply(0.5));
+    assert_eq!(look(Key::Unchanged).fill, back.gamma_multiply(0.3));
+    assert_eq!(look(Key::Lasso).fill, egui::Color32::from_white_alpha(12));
 }

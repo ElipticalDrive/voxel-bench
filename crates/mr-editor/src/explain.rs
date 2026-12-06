@@ -9,7 +9,7 @@ use crate::{
     doc::{EdgeId, Item, Timing},
     editor::{Editor, Open},
     ui::{
-        ORANGE, RED,
+        GREEN, ORANGE, RED,
         knobs::{BRIGHT, DIM},
     },
 };
@@ -41,6 +41,18 @@ pub enum Sample {
     Arrow,
     /// The fold of a node's knobs.
     Fold,
+    /// A node's box.
+    Node,
+    /// A chip over a node's top edge, its words.
+    Above(&'static str),
+    /// A chip in a node's header, its words.
+    Chip(&'static str),
+    /// An input port's name.
+    Port,
+    /// Words beside a dragged wire's end.
+    Beside(&'static str),
+    /// Words alone.
+    Words(&'static str),
 }
 
 /// Which mark: the canvas draws a mark by its key, so that it has a row ([`look`]).
@@ -67,11 +79,28 @@ pub enum Key {
     Target,
     Arrow,
     Fold,
+    Picked,
+    Hovered,
+    PortHovered,
+    Lasso,
+    FailedNode,
+    Dropped,
+    Building,
+    Rounds,
+    Unchanged,
+    Kernel,
+    Chip,
+    Unfitting,
+    Dragged,
+    DropSaid,
+    DropRefused,
+    RowRefused,
+    Nowhere,
 }
 
 impl Key {
     /// How many marks there are: every key's row is [`MARKS`]`[key as usize]`.
-    pub const COUNT: usize = Key::Fold as usize + 1;
+    pub const COUNT: usize = Key::Nowhere as usize + 1;
 }
 
 /// How a mark is drawn, at a zoom of 1: the one place its colours and stroke live, read by the
@@ -84,12 +113,14 @@ pub struct Look {
     pub width: f32,
     /// Its words: a port's name, a node's reason, a knob's value.
     pub words: Color32,
-    /// What it encloses: a ring's inside, a node's or a badge's box.
+    /// What it encloses: a ring's inside, a node's or a badge's box, the veil over a node.
     pub fill: Color32,
+    /// A node's header, where the mark colours it.
+    pub head: Color32,
 }
 
 impl Look {
-    const NONE: Look = Look { line: Color32::TRANSPARENT, width: 0.0, words: Color32::TRANSPARENT, fill: Color32::TRANSPARENT };
+    const NONE: Look = Look { line: Color32::TRANSPARENT, width: 0.0, words: Color32::TRANSPARENT, fill: Color32::TRANSPARENT, head: Color32::TRANSPARENT };
 }
 
 /// A mark the canvas draws: what it looks like and what it means.
@@ -111,8 +142,15 @@ pub fn look(key: Key) -> Look {
 
 const BACK: Color32 = Color32::from_gray(22);
 const WHITE: Color32 = Color32::WHITE;
-const RING: Look = Look { line: RED, width: 1.8, words: RED, fill: BACK };
+const RING: Look = Look { line: RED, width: 1.8, words: RED, fill: BACK, ..Look::NONE };
 const WIRE: Look = Look { width: 2.0, ..Look::NONE };
+const WEAK: Color32 = Color32::from_gray(160);
+/// A chip over a node's top edge, edged in its words' colour (its box is the background).
+const ABOVE: Look = Look { width: 1.0, ..Look::NONE };
+/// A chip in a node's header.
+const HEADER_CHIP: Look = Look { width: 1.0, fill: Color32::from_black_alpha(110), ..Look::NONE };
+/// Words beside a dragged wire's end, on a dark box edged in their colour.
+const BESIDE: Look = Look { width: 1.0, fill: Color32::from_black_alpha(230), ..Look::NONE };
 const BADGE: Look = Look { line: Color32::from_gray(84), width: 1.0, fill: Color32::from_gray(26), ..Look::NONE };
 
 /// Every mark the canvas draws, in the order the legend lists them (that of [`Key`]).
@@ -121,7 +159,7 @@ pub static MARKS: &[Mark] = &[
     Mark { key: Key::Optional, mark: "a grey hollow ring", means: "it may go without one", sample: Sample::Ring, look: Look { line: Color32::from_gray(130), words: DIM, ..RING } },
     Mark { key: Key::OneOf, mark: "an orange hollow ring", means: "one of its group (`one_of`) is needed, none bound", sample: Sample::Ring, look: Look { line: ORANGE, words: ORANGE, ..RING } },
     Mark { key: Key::Undeclared, mark: "a red hollow ring on a port its component does not declare", means: NOT_STATED, sample: Sample::Ring, look: RING },
-    Mark { key: Key::NodeWrong, mark: "a red outline, `⚠`, red text under the header", means: "a reason names the node (its whole text), or the library refuses its component's description (why)", sample: Sample::NodeWrong, look: Look { line: RED, width: 2.0, words: RED, fill: Color32::from_gray(36) } },
+    Mark { key: Key::NodeWrong, mark: "a red outline, `⚠`, red text under the header", means: "a reason names the node (its whole text), or the library refuses its component's description (why)", sample: Sample::NodeWrong, look: Look { line: RED, width: 2.0, words: RED, fill: Color32::from_gray(36), ..Look::NONE } },
     Mark { key: Key::Failed, mark: "`failed at NODE: REASON` in white", means: "the running program failed in the node", sample: Sample::Failed, look: Look { words: WHITE, ..Look::NONE } },
     Mark { key: Key::KnobDefault, mark: "a dim knob", means: "it is at its default", sample: Sample::Knob, look: Look { words: DIM, ..Look::NONE } },
     Mark { key: Key::KnobChanged, mark: "a bright knob", means: "it differs from its default", sample: Sample::Knob, look: Look { words: BRIGHT, ..Look::NONE } },
@@ -138,6 +176,23 @@ pub static MARKS: &[Mark] = &[
     Mark { key: Key::Target, mark: "a white ring around an input port while a wire is dragged", means: NOT_STATED, sample: Sample::Target, look: Look { line: WHITE, width: 1.8, ..Look::NONE } },
     Mark { key: Key::Arrow, mark: "an arrowhead at a wire's end", means: NOT_STATED, sample: Sample::Arrow, look: Look::NONE },
     Mark { key: Key::Fold, mark: "`⏷`/`⏵` and a line over a node's knobs", means: NOT_STATED, sample: Sample::Fold, look: Look { line: Color32::from_gray(58), width: 1.0, words: DIM, ..Look::NONE } },
+    Mark { key: Key::Picked, mark: "a white outline and a soft white halo around a node", means: "selected", sample: Sample::Node, look: Look { line: WHITE, width: 2.0, ..Look::NONE } },
+    Mark { key: Key::Hovered, mark: "a light grey outline around a node", means: "the pointer is over it", sample: Sample::Node, look: Look { line: Color32::from_gray(170), width: 1.0, ..Look::NONE } },
+    Mark { key: Key::PortHovered, mark: "a white ring around a port's dot", means: "the pointer is over it: a wire is dragged from it", sample: Sample::Target, look: Look { line: WHITE, width: 1.5, ..Look::NONE } },
+    Mark { key: Key::Lasso, mark: "a faint white box dragged on the background", means: "let go, it selects the nodes it touches and the wires within it", sample: Sample::Node, look: Look { line: WHITE, width: 1.0, fill: Color32::from_rgba_premultiplied(12, 12, 12, 12), ..Look::NONE } },
+    Mark { key: Key::FailedNode, mark: "a dark red node, its header redder", means: "the running program failed in it (its failure inside in white)", sample: Sample::Node, look: Look { fill: Color32::from_rgb(96, 24, 22), head: Color32::from_rgb(122, 30, 27), ..Look::NONE } },
+    Mark { key: Key::Dropped, mark: "a node dimmed by half", means: "it is left out when compiled: an input nothing reads", sample: Sample::Node, look: Look { fill: Color32::from_rgba_premultiplied(11, 11, 11, 128), ..Look::NONE } },
+    Mark { key: Key::Building, mark: "`◔ building` in green over a node's top", means: "code of it is being built", sample: Sample::Above("◔ building"), look: Look { line: GREEN, words: GREEN, ..ABOVE } },
+    Mark { key: Key::Rounds, mark: "`↻ ×K` in orange over a node's top", means: "the last frame ran it K rounds", sample: Sample::Above("↻ ×3"), look: Look { line: ORANGE, words: ORANGE, ..ABOVE } },
+    Mark { key: Key::Unchanged, mark: "`◌ unchanged` in grey over a node's top, the node dimmed", means: "the last frame ran nothing of it", sample: Sample::Above("◌ unchanged"), look: Look { line: Color32::from_gray(150), words: Color32::from_gray(150), fill: Color32::from_rgba_premultiplied(7, 7, 7, 77), ..ABOVE } },
+    Mark { key: Key::Kernel, mark: "a chip at the right of a node's header in its kernel's colour", means: "the kernel it runs (click: choose another)", sample: Sample::Chip("KERNEL"), look: HEADER_CHIP },
+    Mark { key: Key::Chip, mark: "grey chips beside it", means: "the API and the devices it runs on (click: choose), or `reference`", sample: Sample::Chip("on 0"), look: Look { line: WEAK, words: WEAK, ..HEADER_CHIP } },
+    Mark { key: Key::Unfitting, mark: "a port's name in dark grey and its dot dimmed while a wire is dragged", means: "the dragged wire cannot be bound there", sample: Sample::Port, look: Look { words: Color32::from_gray(80), ..Look::NONE } },
+    Mark { key: Key::Dragged, mark: "a wire from a port to the pointer in its type's colour, a dot at its end", means: "a wire being dragged", sample: Sample::Untyped, look: Look { width: 2.5, ..Look::NONE } },
+    Mark { key: Key::DropSaid, mark: "grey words beside a dragged wire's end", means: "what letting go there does", sample: Sample::Beside("bind"), look: Look { line: WEAK, words: WEAK, ..BESIDE } },
+    Mark { key: Key::DropRefused, mark: "red words beside a dragged wire's end", means: "why it cannot be let go on that port", sample: Sample::Beside("why not"), look: Look { line: RED, words: RED, ..BESIDE } },
+    Mark { key: Key::RowRefused, mark: "a knob's or a field's value in red, red text under its row, on black under what is typed", means: "its value is refused, the text says why; on black, why what is typed is not a value", sample: Sample::Words("refused"), look: Look { words: RED, fill: Color32::BLACK, ..Look::NONE } },
+    Mark { key: Key::Nowhere, mark: "red text under the canvas's top edge", means: "a reason that names nothing drawn", sample: Sample::Words("reason"), look: Look { words: RED, ..Look::NONE } },
 ];
 
 /// When an edge's value arrives, in words (docs/target-architecture.md, Timing).

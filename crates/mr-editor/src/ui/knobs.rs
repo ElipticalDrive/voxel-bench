@@ -2,7 +2,7 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2};
 use mr_core::Mode;
 
-use super::{RED, keys};
+use super::keys;
 use crate::{
     boundary,
     explain::{Key, look},
@@ -98,7 +98,7 @@ pub fn row(ui: &mut Ui, id: Id, row: &Row) -> Option<Set> {
     for r in row.refused.iter().chain(&did.bad) {
         ui.horizontal(|ui| {
             ui.add_space(MARK);
-            ui.add(egui::Label::new(RichText::new(r).size(BODY * scale).color(RED)).wrap());
+            ui.add(egui::Label::new(RichText::new(r).size(BODY * scale).color(look(Key::RowRefused).words)).wrap());
         });
     }
     did.set
@@ -110,7 +110,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
     let painter = ui.painter_at(rect);
     let changed = row.default.is_none_or(|d| d != row.value);
     let colour = match () {
-        _ if !row.refused.is_empty() => RED,
+        _ if !row.refused.is_empty() => look(Key::RowRefused).words,
         _ if changed => look(Key::KnobChanged).words,
         _ => look(Key::KnobDefault).words,
     };
@@ -157,7 +157,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
         let edit = TextEdit::singleline(&mut t.text)
             .id(id.with("typed"))
             .font(font)
-            .text_color(if red { RED } else { BRIGHT })
+            .text_color(if red { look(Key::RowRefused).words } else { BRIGHT })
             .margin(Vec2::new(4.0, 1.0) * scale)
             .desired_width(field.width())
             .background_color(Color32::from_gray(12));
