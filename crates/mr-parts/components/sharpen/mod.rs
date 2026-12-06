@@ -9,7 +9,13 @@
 //! in f32 in this order; it differs from its f64 reference, rounded once, by rounding steps (a
 //! few units in the last place; none where the result is held at the cross's minimum or
 //! maximum, both exact). Every comparison is of exact values (minima, maxima, the clamp, the
-//! flat cross), so no rounding turns a choice.
+//! flat cross), so no rounding turns a choice. The weight is one quotient, `strength` · ((|max| +
+//! |min| - `adapt` · (max - min)) / (|max| + |min|)), whose numerator is exactly 0 where the
+//! weight is (`adapt` 1, a cross reaching 0) and never below: rounded, `adapt` · (max - min) stays
+//! at most |max| + |min|, contracted into one fused step or not. So a division that is not
+//! rounded correctly (WGSL allows 2.5 units in the last place) cannot make the weight negative
+//! and push a pixel held at a cross's 0 back inside it: 1 - contrast, with x / x a hair above 1,
+//! did (about 1e-7 where 0 was right).
 use std::sync::Arc;
 
 use crate::edges::{
@@ -35,7 +41,8 @@ fn sharpen(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
         if hi == lo {
             return c[k];
         }
-        let weight = node.strength * (1.0 - node.adapt * ((hi - lo) / (hi.abs() + lo.abs())));
+        let sum = hi.abs() + lo.abs();
+        let weight = node.strength * ((sum - node.adapt * (hi - lo)) / sum);
         let d = c[k] - 0.25 * ((n[k] + s[k]) + (w[k] + e[k]));
         (c[k] + weight * d).max(lo).min(hi)
     })
@@ -56,8 +63,8 @@ const WGSL: &str = concat!(
     let e = $self.at(px, 1, 0, screen);
     let hi = max(max(max(max(c, n), s), w), e);
     let lo = min(min(min(min(c, n), s), w), e);
-    let contrast = (hi - lo) / (abs(hi) + abs(lo));
-    let weight = strength * (vec3<f32>(1.0) - f32($knob.adapt) * contrast);
+    let sum = abs(hi) + abs(lo);
+    let weight = strength * ((sum - f32($knob.adapt) * (hi - lo)) / sum);
     let d = c - 0.25 * ((n + s) + (w + e));
     let r = select(min(max(c + weight * d, lo), hi), c, hi == lo);
     return Rgb(r.x, r.y, r.z);
@@ -200,5 +207,14 @@ mod tests {
         let colours: Vec<[f32; 3]> = [0.25, 0.375, 0.75].map(|v| [v; 3]).to_vec();
         let on = Node { strength: 1.0, adapt: 1.0 };
         assert_eq!(sharpen(&colours, [1, 0], [3, 1], &on), [0.34375; 3]);
+    }
+
+    /// A black pixel between lit ones at `adapt` 1: its cross reaches 0 (a contrast of 1), its
+    /// weight is exactly 0 and it stays black, whatever the division's rounding.
+    #[test]
+    fn black_between_lit_pixels_stays_black() {
+        let colours: Vec<[f32; 3]> = [0.7, 0.0, 1.3].map(|v| [v; 3]).to_vec();
+        let on = Node { strength: 4.0, adapt: 1.0 };
+        assert_eq!(sharpen(&colours, [1, 0], [3, 1], &on).map(f32::to_bits), [0; 3]);
     }
 }

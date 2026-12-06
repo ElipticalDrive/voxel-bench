@@ -1,8 +1,10 @@
 //! The reference of contrast-adaptive sharpening on one finished image, worked in f64 per
 //! channel, a pixel beyond the frame's edge the edge's own and one past the colours' end black.
 //! With c the pixel's value and n, s, w, e its four neighbours', min and max over the five, the
-//! result is c + k · (c - (n + s + w + e) / 4) with k = `strength` · (1 - `adapt` · (max - min)
-//! / (|max| + |min|)), held within min and max (c where they are equal), rounded to f32 once.
+//! result is c + k · (c - (n + s + w + e) / 4) with k = `strength` · (|max| + |min| - `adapt` ·
+//! (max - min)) / (|max| + |min|) (1 less `adapt` times the contrast, as one quotient: 0 exactly
+//! at `adapt` 1 on a cross reaching 0), held within min and max (c where they are equal), rounded
+//! to f32 once.
 //! `strength` 0 gives the pixel back.
 mod known;
 
@@ -36,7 +38,8 @@ impl Node {
             if hi == lo {
                 return c[k];
             }
-            let weight = self.strength * (1.0 - self.adapt * (hi - lo) / (hi.abs() + lo.abs()));
+            let sum = hi.abs() + lo.abs();
+            let weight = self.strength * ((sum - self.adapt * (hi - lo)) / sum);
             let mean = near.iter().map(|v| v[k]).sum::<f64>() / 4.0;
             (c[k] + weight * (c[k] - mean)).clamp(lo, hi)
         })
