@@ -1,9 +1,10 @@
 //! The 3x3 window of a pixel over a colour field, written once for the techniques reading it
-//! whole (median, dilation, erosion) and their references: its function ([`function`]) and run
-//! ([`run`]; both also of any per-pixel technique reading the colours at any index, the
+//! whole (median, dilation, erosion, the binomial blur) and their references: its function
+//! ([`function`]) and run ([`run`]; both also of any per-pixel technique reading the colours at any index, the
 //! mosaic), its nine values in Rust ([`gather`]) and in WGSL ([`window_wgsl!`]), each a pixel
 //! beyond the frame's edge the edge's own and one past the colours' end black, and, for the
-//! references, its values per channel in ascending order gathered in another way ([`sorted`]).
+//! references, its values gathered in another way ([`rows`]) and per channel in ascending order
+//! ([`sorted`]).
 use std::sync::Arc;
 
 use super::{Field, Value};
@@ -57,19 +58,19 @@ macro_rules! window_wgsl {
 }
 pub(crate) use window_wgsl;
 
-/// Per channel, the nine values of the window around pixel `x`, `y` of `colours` in a frame
-/// `w` x `h`, in ascending order: the reference's side of [`gather`], by indices clamped in
-/// i64 and a sort.
-pub fn sorted(colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64) -> [[f32; 9]; 3] {
+/// The window around pixel `x`, `y` of `colours` in a frame `w` x `h`, row by row from the top:
+/// the references' side of [`gather`], by indices clamped in i64.
+pub fn rows(colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64) -> [[Rgb; 3]; 3] {
     let index = |x: i64, y: i64| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
-    let mut near = vec![];
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            near.push(colours.get(index(x + dx, y + dy)).copied().unwrap_or_default());
-        }
-    }
+    [-1, 0, 1].map(|dy| [-1, 0, 1].map(|dx| colours.get(index(x + dx, y + dy)).copied().unwrap_or_default()))
+}
+
+/// Per channel, the nine values of the window around pixel `x`, `y` of `colours` in a frame
+/// `w` x `h`, in ascending order: the reference's side of [`gather`], by [`rows`] and a sort.
+pub fn sorted(colours: &[Rgb], size: [i64; 2], x: i64, y: i64) -> [[f32; 9]; 3] {
+    let near = rows(colours, size, x, y);
     [0, 1, 2].map(|k| {
-        let mut v: Vec<f32> = near.iter().map(|c| c[k]).collect();
+        let mut v: Vec<f32> = near.iter().flatten().map(|c| c[k]).collect();
         v.sort_by(f32::total_cmp);
         v.try_into().expect("nine values")
     })
