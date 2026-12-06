@@ -5,6 +5,7 @@ use mr_core::{EdgeHow, graph::End};
 
 use super::{ORANGE, RED, colour, dot, hint, keys::{self, At}, knobs, library, lines};
 use crate::{
+    explain::{Key, look},
     boundary,
     choose::Choice,
     command::{Ask, Asked, Camera, Command, Of, Which},
@@ -41,7 +42,7 @@ pub fn rgb([r, g, b]: [u8; 3]) -> Color32 {
 
 /// A type's colour (`None`: not known).
 pub fn type_colour(ty: Option<&str>) -> Color32 {
-    ty.map_or(NONE, |t| rgb(describe::colour(t)))
+    ty.map_or(look(Key::Typed).line, |t| rgb(describe::colour(t)))
 }
 
 /// A kernel's colour, not a type's of the same name.
@@ -677,12 +678,13 @@ impl Canvas {
             // Beside its wire, it is joined to it.
             let on_it = path.iter().copied().min_by(|a, b| r.distance_sq_to_pos(*a).total_cmp(&r.distance_sq_to_pos(*b)));
             if let Some(p) = on_it.filter(|p| r.distance_to_pos(*p) > 2.0) {
-                let colour = if line.reasons.is_empty() { type_colour(line.ty.as_deref()) } else { RED };
+                let colour = if line.reasons.is_empty() { type_colour(line.ty.as_deref()) } else { look(Key::Wrong).line };
                 painter.line_segment([p, r.clamp(p)], Stroke::new(1.0, colour));
             }
             taken.push(r);
-            let edge = if line.reasons.is_empty() { EDGE } else { RED };
-            painter.rect(r, 3.0 * frame.zoom, Color32::from_gray(26), Stroke::new(1.0, edge.gamma_multiply(0.7)), StrokeKind::Inside);
+            let badge = look(Key::Outcome);
+            let edge = if line.reasons.is_empty() { badge.line } else { look(Key::Wrong).line };
+            painter.rect(r, 3.0 * frame.zoom, badge.fill, Stroke::new(badge.width, edge.gamma_multiply(0.7)), StrokeKind::Inside);
             let mut at = r.min + pad;
             for (g, colour) in rows {
                 let next = at + Vec2::new(0.0, g.size().y);
@@ -763,8 +765,8 @@ impl Canvas {
         let flat = if readable && head.height() < r.height() - 1.0 { CornerRadius { sw: 0, se: 0, ..corners } } else { corners };
         painter.rect_filled(head, flat, header);
         let edge = match () {
-            _ if picked => Stroke::new(2.0, if node.faulty { RED } else { PICKED }),
-            _ if node.faulty || failed || !node.known => Stroke::new(2.0, RED),
+            _ if picked => Stroke::new(2.0, if node.faulty { look(Key::NodeWrong).line } else { PICKED }),
+            _ if node.faulty || failed || !node.known => Stroke::new(look(Key::NodeWrong).width, look(Key::NodeWrong).line),
             _ if whole.hovered() => Stroke::new(1.0, Color32::from_gray(170)),
             _ => Stroke::new(1.0, EDGE),
         };
@@ -839,13 +841,13 @@ impl Canvas {
         let size = (4.5 * z).max(2.0);
         let dim = |c: Color32| if lit == Lit::Not { c.gamma_multiply(0.3) } else { c };
         let colour = dim(type_colour(p.about.ty.as_deref()));
-        let ring = if p.about.declared { ring(p.lack) } else { Some(RED) };
         if lit == Lit::Fits {
-            ui.painter().circle(at, size + 4.0 * z.max(0.7), type_colour(p.about.ty.as_deref()).gamma_multiply(0.35), Stroke::new((1.8 * z).max(1.0), PICKED));
+            let t = look(Key::Target);
+            ui.painter().circle(at, size + 4.0 * z.max(0.7), type_colour(p.about.ty.as_deref()).gamma_multiply(0.35), Stroke::new((t.width * z).max(1.0), t.line));
         }
-        match ring {
-            Some(c) => {
-                ui.painter().circle(at, size, BACK, Stroke::new((1.8 * z).max(1.0), dim(c)));
+        match ring(p.about.declared, p.lack).map(look) {
+            Some(l) => {
+                ui.painter().circle(at, size, l.fill, Stroke::new((l.width * z).max(1.0), dim(l.line)));
             }
             None => {
                 ui.painter().circle(at, size, colour, Stroke::new(1.0, BACK));
@@ -1055,11 +1057,11 @@ impl Canvas {
         let at = |x: f32, y: f32| r.min + Vec2::new(x, y) * z;
         let mut x = PAD;
         if node.faulty || !node.known {
-            painter.text(at(x, 12.5), Align2::LEFT_CENTER, "⚠", frame.font(TITLE), RED);
+            painter.text(at(x, 12.5), Align2::LEFT_CENTER, "⚠", frame.font(TITLE), look(Key::NodeWrong).words);
             x += 17.0;
         }
         painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE), Color32::WHITE);
-        let below = if node.known { WEAK } else { RED };
+        let below = if node.known { WEAK } else { look(Key::NodeWrong).words };
         let words = painter.layout_no_wrap(node.under.clone(), frame.font(BODY), below);
         let row = Rect::from_min_size(at(PAD, 27.0) - Vec2::new(0.0, words.size().y / 2.0), words.size());
         let choice = match &node.item {
@@ -1099,7 +1101,7 @@ impl Canvas {
             }
         }
         let room = r.width() - 2.0 * PAD * z;
-        for (said, colour) in node.failures.iter().map(|s| (s, Color32::WHITE)).chain(node.reasons.iter().map(|s| (s, RED))) {
+        for (said, colour) in said(node) {
             let g = painter.layout(said.text.clone(), frame.font(BODY), colour, room + 2.0);
             painter.galley(at(PAD, said.y), g, colour);
         }
@@ -1109,11 +1111,7 @@ impl Canvas {
                     let fits = (drawn.fits)(&target(&node.item, &p.about.name, align == Align2::LEFT_CENTER));
                     let colour = match p.lack {
                         _ if matches!(fits, Some(Err(_))) => Color32::from_gray(80),
-                        _ if !p.about.declared => RED,
-                        Lack::Needed => RED,
-                        Lack::OneOf => ORANGE,
-                        Lack::Optional => knobs::DIM,
-                        Lack::Nothing => TEXT,
+                        _ => ring(p.about.declared, p.lack).map_or(TEXT, |k| look(k).words),
                     };
                     painter.text(at(side, p.y), align, &p.about.name, frame.font(BODY), colour);
                 }
@@ -1122,8 +1120,9 @@ impl Canvas {
         if let Some((y, what, whole)) = &node.fold {
             let row = Rect::from_min_size(at(0.0, *y), Vec2::new(r.width(), ROW * z));
             let fold = ui.interact(row, id.with("fold"), Sense::click());
-            let colour = if fold.hovered() { Color32::WHITE } else { knobs::DIM };
-            painter.line_segment([row.left_top() + Vec2::new(PAD * z, 1.0), row.right_top() + Vec2::new(-PAD * z, 1.0)], Stroke::new(1.0, Color32::from_gray(58)));
+            let mark = look(Key::Fold);
+            let colour = if fold.hovered() { Color32::WHITE } else { mark.words };
+            painter.line_segment([row.left_top() + Vec2::new(PAD * z, 1.0), row.right_top() + Vec2::new(-PAD * z, 1.0)], Stroke::new(mark.width, mark.line));
             let mark = if node.folded { "⏵" } else { "⏷" };
             painter.text(at(PAD, y + ROW / 2.0 + 1.0), Align2::LEFT_CENTER, format!("{mark} {what}"), frame.font(CHIP), colour);
             if fold.clicked() {
@@ -1198,6 +1197,12 @@ impl Canvas {
 }
 
 /// A node of which the header alone is drawn: its id and component, whole.
+/// What a node says in its box, each in its mark's colour: its failures, then its reasons.
+fn said(node: &Node) -> impl Iterator<Item = (&crate::scene::Said, Color32)> {
+    let failed = node.failures.iter().map(|s| (s, look(Key::Failed).words));
+    failed.chain(node.reasons.iter().map(|s| (s, look(Key::NodeWrong).words)))
+}
+
 fn alone(ui: &Ui, node: &Node, r: Rect, frame: &Frame) {
     let painter = ui.painter_at(r);
     let k = Form::Header.scale();
@@ -1206,12 +1211,12 @@ fn alone(ui: &Ui, node: &Node, r: Rect, frame: &Frame) {
     let wrong = node.faulty || !node.known;
     let mut x = PAD;
     if wrong {
-        painter.text(at(x, 12.5), Align2::LEFT_CENTER, "⚠", frame.font(TITLE * k), RED);
+        painter.text(at(x, 12.5), Align2::LEFT_CENTER, "⚠", frame.font(TITLE * k), look(Key::NodeWrong).words);
         x += 17.0;
     }
-    painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE * k), if wrong { RED } else { Color32::WHITE });
-    painter.text(at(PAD, 27.0), Align2::LEFT_CENTER, &node.under, frame.font(BODY * k), if node.known { WEAK } else { RED });
-    for (said, colour) in node.failures.iter().map(|s| (s, Color32::WHITE)).chain(node.reasons.iter().map(|s| (s, RED))) {
+    painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE * k), if wrong { look(Key::NodeWrong).words } else { Color32::WHITE });
+    painter.text(at(PAD, 27.0), Align2::LEFT_CENTER, &node.under, frame.font(BODY * k), if node.known { WEAK } else { look(Key::NodeWrong).words });
+    for (said, colour) in said(node) {
         let g = painter.layout(said.text.clone(), frame.font(BODY * k), colour, r.width() - 2.0 * PAD * z + 2.0);
         painter.galley(Pos2::new(r.min.x + PAD * z, r.min.y + said.y * frame.zoom), g, colour);
     }
@@ -1257,12 +1262,18 @@ fn port_places(scene: &Scene, frame: &Frame) -> Vec<PortAt> {
 fn wire(ui: &Ui, line: &Line, path: &[Pos2], frame: &Frame, picked: bool, bright: bool, dim: bool) {
     let painter = ui.painter();
     let wrong = !line.reasons.is_empty();
-    let colour = if wrong { RED } else { type_colour(line.ty.as_deref()) };
+    let colour = if wrong { look(Key::Wrong).line } else { type_colour(line.ty.as_deref()) };
     let colour = if dim { colour.gamma_multiply(0.3) } else { colour };
     let z = frame.zoom.clamp(0.6, 1.6);
-    let wide = if picked || bright { 3.0 } else { 2.0 } * z;
+    let timing = match line.timing {
+        Timing::InFrame | Timing::Iterated => Key::InFrame,
+        Timing::Late => Key::Late,
+        Timing::Async => Key::Async,
+    };
+    let selected = look(Key::Selected);
+    let wide = if picked || bright { selected.width } else { look(timing).width } * z;
     if picked {
-        painter.add(Shape::line(path.to_vec(), Stroke::new(wide + 4.0, PICKED.gamma_multiply(0.45))));
+        painter.add(Shape::line(path.to_vec(), Stroke::new(wide + 4.0, selected.line.gamma_multiply(0.45))));
     }
     // A line of the background's colour under it: crossing wires are told apart.
     painter.add(Shape::line(path.to_vec(), Stroke::new(wide + 2.5 * z, BACK.gamma_multiply(if picked { 0.0 } else { 0.85 }))));
@@ -1285,23 +1296,25 @@ fn wire(ui: &Ui, line: &Line, path: &[Pos2], frame: &Frame, picked: bool, bright
         let d = (*b - *a).normalized();
         let tip = *b - d * 4.0 * frame.zoom;
         let (back, side) = (tip - d * 6.5 * z, Vec2::new(-d.y, d.x) * 3.6 * z);
-        painter.add(Shape::convex_polygon(vec![tip, back + side, back - side], colour, Stroke::NONE));
+        let arrow = look(Key::Arrow);
+        painter.add(Shape::convex_polygon(vec![tip, back + side, back - side], colour, Stroke::new(arrow.width, arrow.line)));
     }
 }
 
-/// The ring of an input port lacking `lack`; none where it lacks nothing.
-fn ring(lack: Lack) -> Option<Color32> {
+/// The mark of a port, declared or not, lacking `lack`; none where it lacks nothing.
+fn ring(declared: bool, lack: Lack) -> Option<Key> {
     match lack {
+        _ if !declared => Some(Key::Undeclared),
         Lack::Nothing => None,
-        Lack::Needed => Some(RED),
-        Lack::Optional => Some(Color32::from_gray(130)),
-        Lack::OneOf => Some(ORANGE),
+        Lack::Needed => Some(Key::Needed),
+        Lack::Optional => Some(Key::Optional),
+        Lack::OneOf => Some(Key::OneOf),
     }
 }
 
-/// A mark of [`crate::explain::MARKS`] drawn small in `r` by the canvas's own drawing, for the
-/// legend.
-pub fn sample(ui: &Ui, r: Rect, sample: crate::explain::Sample) {
+/// A mark of [`crate::explain::MARKS`] drawn small in `r` by the canvas's own drawing and its
+/// row's look, for the legend.
+pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
     use crate::explain::Sample;
     let painter = ui.painter();
     painter.rect_filled(r, 2.0, BACK);
@@ -1310,34 +1323,39 @@ pub fn sample(ui: &Ui, r: Rect, sample: crate::explain::Sample) {
     let typed = Some("a type".to_string());
     let line = |ty: Option<String>, timing, reasons: Vec<String>| Line { item: Item::Node(String::new()), ty, timing, ends: (0, 0), marks: vec![], how: vec![], reasons, start: [0.0; 2], end: [0.0; 2], way: vec![] };
     let font = FontId::proportional(CHIP);
-    match sample {
-        Sample::Port(lack) => {
-            let at = r.center();
-            let _ = match ring(lack) {
-                Some(c) => painter.circle(at, 4.5, BACK, Stroke::new(1.8, c)),
-                None => painter.circle(at, 4.5, type_colour(typed.as_deref()), Stroke::new(1.0, BACK)),
-            };
+    let l = mark.look;
+    match mark.sample {
+        Sample::Ring => {
+            painter.circle(r.center(), 4.5, l.fill, Stroke::new(l.width, l.line));
+        }
+        Sample::Target => {
+            painter.circle(r.center(), 4.5 + 4.0, type_colour(typed.as_deref()).gamma_multiply(0.35), Stroke::new(l.width, l.line));
+            painter.circle(r.center(), 4.5, type_colour(typed.as_deref()), Stroke::new(1.0, BACK));
         }
         Sample::Wire(t) => wire(ui, &line(typed, t, vec![]), &path, &frame, false, false, false),
+        Sample::Arrow => wire(ui, &line(typed, Timing::InFrame, vec![]), &path, &frame, false, false, false),
         Sample::Untyped => wire(ui, &line(None, Timing::InFrame, vec![]), &path, &frame, false, false, false),
         Sample::Wrong => wire(ui, &line(typed, Timing::InFrame, vec![String::new()]), &path, &frame, false, false, false),
         Sample::Selected => wire(ui, &line(typed, Timing::InFrame, vec![]), &path, &frame, true, false, false),
         Sample::NodeWrong => {
-            painter.rect(r.shrink(2.0), 3.0, BOX, Stroke::new(1.5, RED), StrokeKind::Inside);
-            painter.text(r.center(), Align2::CENTER_CENTER, "⚠", font, RED);
+            painter.rect(r.shrink(2.0), 3.0, l.fill, Stroke::new(l.width, l.line), StrokeKind::Inside);
+            painter.text(r.center(), Align2::CENTER_CENTER, "⚠", font, l.words);
         }
         Sample::Failed => {
-            painter.text(r.center(), Align2::CENTER_CENTER, "failed", font, Color32::WHITE);
+            painter.text(r.center(), Align2::CENTER_CENTER, "failed", font, l.words);
         }
-        Sample::Knob { default } => {
-            let colour = if default { knobs::DIM } else { knobs::BRIGHT };
-            painter.text(r.center(), Align2::CENTER_CENTER, "0.5", font, colour);
+        Sample::Knob => {
+            painter.text(r.center(), Align2::CENTER_CENTER, "0.5", font, l.words);
+        }
+        Sample::Fold => {
+            painter.line_segment([r.left_top() + Vec2::new(4.0, 3.0), r.right_top() + Vec2::new(-4.0, 3.0)], Stroke::new(l.width, l.line));
+            painter.text(r.center(), Align2::CENTER_CENTER, "⏷ knobs", font, l.words);
         }
         Sample::Badge(words) => {
             let colour = type_colour(typed.as_deref());
             let g = painter.layout_no_wrap(words.to_string(), font, colour);
             let b = Rect::from_center_size(r.center(), g.size() + Vec2::new(8.0, 2.0));
-            painter.rect(b, 3.0, Color32::from_gray(26), Stroke::new(1.0, EDGE.gamma_multiply(0.7)), StrokeKind::Inside);
+            painter.rect(b, 3.0, l.fill, Stroke::new(l.width, l.line.gamma_multiply(0.7)), StrokeKind::Inside);
             painter.galley(b.min + Vec2::new(4.0, 1.0), g, colour);
         }
     }

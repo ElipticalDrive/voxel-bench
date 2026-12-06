@@ -5,6 +5,7 @@ use mr_core::Mode;
 use super::{RED, keys};
 use crate::{
     boundary,
+    explain::{Key, look},
     scene::{BODY, KNOB, MARK, MARKED, VALUE, number},
 };
 
@@ -110,8 +111,8 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
     let changed = row.default.is_none_or(|d| d != row.value);
     let colour = match () {
         _ if !row.refused.is_empty() => RED,
-        _ if changed => BRIGHT,
-        _ => DIM,
+        _ if changed => look(Key::KnobChanged).words,
+        _ => look(Key::KnobDefault).words,
     };
     let left = rect.min.x + if row.mark.is_empty() { MARK } else { MARKED } * scale;
     let mut mark = false;

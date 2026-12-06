@@ -51,7 +51,7 @@ pub fn pane(editor: &mut Editor, ui: &mut Ui) {
             for m in MARKS {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(64.0, 18.0), Sense::hover());
-                    canvas::sample(ui, r, m.sample);
+                    canvas::sample(ui, r, m);
                     ui.label(format!("{}: {}", m.mark, m.means));
                 });
             }

@@ -432,3 +432,14 @@ fn the_explain_pane_gives_the_legend_or_the_selection_in_sentences() {
     make(&mut e, &["pick -"]);
     assert_eq!(explain::of(&e), Explained::Legend);
 }
+
+/// The canvas draws a mark by its key and reads its look from the key's row: every key has its
+/// row, in the order of the keys, so a mark the canvas draws outside the table cannot exist.
+#[test]
+fn every_mark_the_canvas_draws_is_a_row_of_the_table() {
+    use mr_editor::explain::{Key, MARKS};
+    assert_eq!(MARKS.len(), Key::COUNT);
+    for (i, m) in MARKS.iter().enumerate() {
+        assert_eq!(m.key as usize, i, "{}: out of the keys' order", m.mark);
+    }
+}

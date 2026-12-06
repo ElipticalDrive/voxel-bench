@@ -1,19 +1,24 @@
 //! The canvas's language in words: the marks it draws, in one table, and what is selected said
-//! in sentences built from the declarations and the compiled program's state. No UI.
+//! in sentences built from the declarations and the compiled program's state. No UI but
+//! the marks' colours.
+use egui::Color32;
 use mr_core::{Graph, Need, graph::End};
 
 use crate::{
     boundary::{self, Line},
     doc::{EdgeId, Item, Timing},
     editor::{Editor, Open},
-    scene::Lack,
+    ui::{
+        ORANGE, RED,
+        knobs::{BRIGHT, DIM},
+    },
 };
 
 /// What a mark is drawn on: the legend draws it small with the canvas's own drawing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sample {
-    /// An input port's dot, lacking this.
-    Port(Lack),
+    /// An input port's dot, a hollow ring.
+    Ring,
     /// A wire of a type, at this timing.
     Wire(Timing),
     /// A wire whose type is not known.
@@ -26,38 +31,113 @@ pub enum Sample {
     NodeWrong,
     /// The running program's failure, in the state line.
     Failed,
-    /// A knob's value, at its default or not.
-    Knob { default: bool },
+    /// A knob's value.
+    Knob,
     /// A badge on a wire, its words.
     Badge(&'static str),
+    /// An input port a dragged wire is over.
+    Target,
+    /// A wire's arrowhead.
+    Arrow,
+    /// The fold of a node's knobs.
+    Fold,
+}
+
+/// Which mark: the canvas draws a mark by its key, so that it has a row ([`look`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Needed,
+    Optional,
+    OneOf,
+    Undeclared,
+    NodeWrong,
+    Failed,
+    KnobDefault,
+    KnobChanged,
+    Typed,
+    InFrame,
+    Late,
+    Async,
+    Wrong,
+    Selected,
+    Outcome,
+    Fusion,
+    Gates,
+    Observed,
+    Target,
+    Arrow,
+    Fold,
+}
+
+impl Key {
+    /// How many marks there are: every key's row is [`MARKS`]`[key as usize]`.
+    pub const COUNT: usize = Key::Fold as usize + 1;
+}
+
+/// How a mark is drawn, at a zoom of 1: the one place its colours and stroke live, read by the
+/// canvas and the legend alike.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// Its line: a ring's, an outline's, a wire's (a wire's own is its type's colour).
+    pub line: Color32,
+    /// The line's width.
+    pub width: f32,
+    /// Its words: a port's name, a node's reason, a knob's value.
+    pub words: Color32,
+    /// What it encloses: a ring's inside, a node's or a badge's box.
+    pub fill: Color32,
+}
+
+impl Look {
+    const NONE: Look = Look { line: Color32::TRANSPARENT, width: 0.0, words: Color32::TRANSPARENT, fill: Color32::TRANSPARENT };
 }
 
 /// A mark the canvas draws: what it looks like and what it means.
 pub struct Mark {
+    pub key: Key,
     pub mark: &'static str,
     pub means: &'static str,
     pub sample: Sample,
+    pub look: Look,
 }
 
-/// Every mark the canvas draws, in the order the legend lists them.
+/// The meaning of a mark nobody has stated yet.
+pub const NOT_STATED: &str = "meaning not stated";
+
+/// How the mark `key` is drawn.
+pub fn look(key: Key) -> Look {
+    MARKS[key as usize].look
+}
+
+const BACK: Color32 = Color32::from_gray(22);
+const WHITE: Color32 = Color32::WHITE;
+const RING: Look = Look { line: RED, width: 1.8, words: RED, fill: BACK };
+const WIRE: Look = Look { width: 2.0, ..Look::NONE };
+const BADGE: Look = Look { line: Color32::from_gray(84), width: 1.0, fill: Color32::from_gray(26), ..Look::NONE };
+
+/// Every mark the canvas draws, in the order the legend lists them (that of [`Key`]).
 pub static MARKS: &[Mark] = &[
-    Mark { mark: "a red hollow ring on an input port", means: "it needs a connection and has none", sample: Sample::Port(Lack::Needed) },
-    Mark { mark: "a grey hollow ring", means: "it may go without one", sample: Sample::Port(Lack::Optional) },
-    Mark { mark: "an orange hollow ring", means: "one of its group (`one_of`) is needed, none bound", sample: Sample::Port(Lack::OneOf) },
-    Mark { mark: "a red outline, `⚠`, red text under the header", means: "a reason names the node (its whole text), or the library refuses its component's description (why)", sample: Sample::NodeWrong },
-    Mark { mark: "`failed at NODE: REASON` in white", means: "the running program failed in the node", sample: Sample::Failed },
-    Mark { mark: "a dim knob", means: "it is at its default", sample: Sample::Knob { default: true } },
-    Mark { mark: "a bright knob", means: "it differs from its default", sample: Sample::Knob { default: false } },
-    Mark { mark: "a wire in its type's colour", means: "the edge carries that type; grey where the type is not known", sample: Sample::Untyped },
-    Mark { mark: "a solid wire", means: "in the frame (also `iterated`, which has a `↻ iterated` badge)", sample: Sample::Wire(Timing::InFrame) },
-    Mark { mark: "a dashed wire", means: "`late`", sample: Sample::Wire(Timing::Late) },
-    Mark { mark: "a dotted wire", means: "`async`", sample: Sample::Wire(Timing::Async) },
-    Mark { mark: "a red wire with the reason beside it", means: "a reason names the edge", sample: Sample::Wrong },
-    Mark { mark: "a thick white-haloed wire", means: "selected", sample: Sample::Selected },
-    Mark { mark: "`fused`, `stored`, `compiled in`, `called`", means: "how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way)", sample: Sample::Badge("fused · stored · compiled in · called") },
-    Mark { mark: "`fuse`, `apart`", means: "the user's own fusion mark", sample: Sample::Badge("fuse · apart") },
-    Mark { mark: "`⛩ N`", means: "N gates on the edge", sample: Sample::Badge("⛩ 2") },
-    Mark { mark: "`👁 NAME`", means: "the edge is observed under NAME", sample: Sample::Badge("👁 NAME") },
+    Mark { key: Key::Needed, mark: "a red hollow ring on an input port", means: "it needs a connection and has none", sample: Sample::Ring, look: RING },
+    Mark { key: Key::Optional, mark: "a grey hollow ring", means: "it may go without one", sample: Sample::Ring, look: Look { line: Color32::from_gray(130), words: DIM, ..RING } },
+    Mark { key: Key::OneOf, mark: "an orange hollow ring", means: "one of its group (`one_of`) is needed, none bound", sample: Sample::Ring, look: Look { line: ORANGE, words: ORANGE, ..RING } },
+    Mark { key: Key::Undeclared, mark: "a red hollow ring on a port its component does not declare", means: NOT_STATED, sample: Sample::Ring, look: RING },
+    Mark { key: Key::NodeWrong, mark: "a red outline, `⚠`, red text under the header", means: "a reason names the node (its whole text), or the library refuses its component's description (why)", sample: Sample::NodeWrong, look: Look { line: RED, width: 2.0, words: RED, fill: Color32::from_gray(36) } },
+    Mark { key: Key::Failed, mark: "`failed at NODE: REASON` in white", means: "the running program failed in the node", sample: Sample::Failed, look: Look { words: WHITE, ..Look::NONE } },
+    Mark { key: Key::KnobDefault, mark: "a dim knob", means: "it is at its default", sample: Sample::Knob, look: Look { words: DIM, ..Look::NONE } },
+    Mark { key: Key::KnobChanged, mark: "a bright knob", means: "it differs from its default", sample: Sample::Knob, look: Look { words: BRIGHT, ..Look::NONE } },
+    Mark { key: Key::Typed, mark: "a wire in its type's colour", means: "the edge carries that type; grey where the type is not known", sample: Sample::Untyped, look: Look { line: Color32::from_gray(150), ..WIRE } },
+    Mark { key: Key::InFrame, mark: "a solid wire", means: "in the frame (also `iterated`, which has a `↻ iterated` badge)", sample: Sample::Wire(Timing::InFrame), look: WIRE },
+    Mark { key: Key::Late, mark: "a dashed wire", means: "`late`", sample: Sample::Wire(Timing::Late), look: WIRE },
+    Mark { key: Key::Async, mark: "a dotted wire", means: "`async`", sample: Sample::Wire(Timing::Async), look: WIRE },
+    Mark { key: Key::Wrong, mark: "a red wire with the reason beside it", means: "a reason names the edge", sample: Sample::Wrong, look: Look { line: RED, words: RED, ..WIRE } },
+    Mark { key: Key::Selected, mark: "a thick white-haloed wire", means: "selected", sample: Sample::Selected, look: Look { line: WHITE, width: 3.0, ..Look::NONE } },
+    Mark { key: Key::Outcome, mark: "`fused`, `stored`, `compiled in`, `called`", means: "how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way)", sample: Sample::Badge("fused · stored · compiled in · called"), look: BADGE },
+    Mark { key: Key::Fusion, mark: "`fuse`, `apart`", means: "the user's own fusion mark", sample: Sample::Badge("fuse · apart"), look: BADGE },
+    Mark { key: Key::Gates, mark: "`⛩ N`", means: "N gates on the edge", sample: Sample::Badge("⛩ 2"), look: BADGE },
+    Mark { key: Key::Observed, mark: "`👁 NAME`", means: "the edge is observed under NAME", sample: Sample::Badge("👁 NAME"), look: BADGE },
+    Mark { key: Key::Target, mark: "a white ring around an input port while a wire is dragged", means: NOT_STATED, sample: Sample::Target, look: Look { line: WHITE, width: 1.8, ..Look::NONE } },
+    Mark { key: Key::Arrow, mark: "an arrowhead at a wire's end", means: NOT_STATED, sample: Sample::Arrow, look: Look::NONE },
+    Mark { key: Key::Fold, mark: "`⏷`/`⏵` and a line over a node's knobs", means: NOT_STATED, sample: Sample::Fold, look: Look { line: Color32::from_gray(58), width: 1.0, words: DIM, ..Look::NONE } },
 ];
 
 /// When an edge's value arrives, in words (docs/target-architecture.md, Timing).

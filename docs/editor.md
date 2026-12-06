@@ -251,6 +251,10 @@ the canvas, the legend and this document read one table of marks.
 | `fuse`, `apart` | the user's own fusion mark |
 | `⛩ N` | N gates on the edge |
 | `👁 NAME` | the edge is observed under NAME |
+| a red hollow ring on a port its component does not declare | meaning not stated |
+| a white ring around an input port while a wire is dragged | meaning not stated |
+| an arrowhead at a wire's end | meaning not stated |
+| `⏷`/`⏵` and a line over a node's knobs | meaning not stated |
 
 Badges sit at the middle of a wire where they cover no box; they show at the full form. A wire
 dragged lights where it fits, and says beside the pointer what a drop would do or why it cannot.
