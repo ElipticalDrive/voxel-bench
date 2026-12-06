@@ -15,11 +15,12 @@ pub struct Under {
     pub at: &'static [At],
     pub what: String,
     pub drop: Option<Result<String, String>>,
+    pub of: Option<crate::explain::Pointed>,
 }
 
 impl Under {
     pub fn at(at: &'static [At], what: impl Into<String>) -> Under {
-        Under { at, what: what.into(), drop: None }
+        Under { at, what: what.into(), drop: None, of: None }
     }
 
     /// The line's words over it in `on`, `mods` held.

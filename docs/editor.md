@@ -45,7 +45,7 @@ place: the centre, a group of tabs, or a window of its own.
 | Text | the left dock | the shown graph's text, and why it does not compile |
 | Log | the bottom dock | what happened, with its time and graph |
 | Cost | the right dock, lower | what the shown graph's frame costs, row by row: functions, the rest, unaccounted |
-| Explain | the right dock, lower | what is selected, in sentences; with nothing selected, what each mark of the canvas means |
+| Explain | the right dock, lower | what the pointer is over, else what is selected, in sentences; with neither, what each mark of the canvas means |
 | Inputs | the right dock, lower | every input node of the shown graph, its fields, world and settings, with a filter |
 
 The left and bottom docks start collapsed to a strip.
@@ -207,15 +207,19 @@ in `unaccounted`. A click on a function's row selects its node. The window's own
 view, the panes) runs beside the frames, on its own thread, and is not a row. A frame in which
 nothing changed runs no function: its rows are the parts alone.
 
-**The Explain pane** (💡 Explain, `show explain`) says what is selected on the shown graph's
-canvas in sentences: a node, its component and what the component's documentation says it is
-for, each input with its type and what feeds it (or that it needs a connection, may go without
-or needs one of its group), each output with its type and what reads it; a wire, its two ends,
-its type, when its value arrives (in this frame, late, asynchronous, iterated) and how it came out
-compiled with the program's reason; an input node, what feeds it and each field with who sets
-it; then every reason naming what is selected. With nothing selected it lists the table below,
-each mark drawn small by the canvas's drawing beside its meaning: the canvas, the legend and this
-document read one table of marks.
+**The Explain pane** (💡 Explain, `show explain`) says what the pointer is over, as the hint line
+learns it (kept while the pointer is over the pane itself, to be read), else what is selected on the
+shown graph's canvas, in sentences: a port, its type, what feeds or reads it and why it has no
+connection, then the reasons naming its node; a value's row (on the canvas, in the Knobs pane, the
+Inspector or an input node), its value and documentation, its default, the values it takes by name,
+who sets it and what a click on its mark does, why it is refused; a node, its component and what the
+component's documentation says it is for, each input with its type and what feeds it (or that it
+needs a connection, may go without or needs one of its group), each output with its type and what
+reads it; a wire, its two ends, its type, when its value arrives (in this frame, late, asynchronous,
+iterated) and how it came out compiled with the program's reason; an input node, what feeds it and
+each field with who sets it; then every reason naming what is explained. With nothing pointed at or
+selected it lists the table below, each mark drawn small by the canvas's drawing beside its meaning:
+the canvas, the legend and this document read one table of marks.
 
 **What the marks mean.**
 

@@ -70,6 +70,17 @@ pub fn timing(t: Timing) -> &'static str {
     }
 }
 
+/// What the pointer is over, as the hint line learns it: what the pane explains first.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pointed {
+    /// A node, a wire, an input or output node.
+    Item(Item),
+    /// A node's port, an input's (`true`) or an output's.
+    Port(End, bool),
+    /// Already in sentences: a value's row, said where it is drawn.
+    Said(Vec<String>),
+}
+
 /// What the pane says.
 #[derive(Debug, PartialEq)]
 pub enum Explained {
@@ -81,11 +92,84 @@ pub enum Explained {
 
 /// What the Explain pane says of the shown graph: its selection, else the legend.
 pub fn of(editor: &Editor) -> Explained {
-    let Some(open) = editor.shown() else { return Explained::Legend };
+    at(editor, None)
+}
+
+/// What the Explain pane says with the pointer over `pointed`: that, else the selection, else
+/// the legend.
+pub fn at(editor: &Editor, pointed: Option<&Pointed>) -> Explained {
+    let open = editor.shown();
+    let said = match (pointed, open) {
+        (Some(Pointed::Said(lines)), _) => lines.clone(),
+        (Some(Pointed::Item(i)), Some(open)) => item(editor, open, i),
+        (Some(Pointed::Port(end, input)), Some(open)) => port(editor, open, end, *input),
+        _ => vec![],
+    };
+    if !said.is_empty() {
+        return Explained::Said(said);
+    }
+    let Some(open) = open else { return Explained::Legend };
     match open.selected.as_slice() {
         [] => Explained::Legend,
         items => Explained::Said(items.iter().flat_map(|i| item(editor, open, i)).collect()),
     }
+}
+
+/// Sentences of one port of the shown graph: its type, what feeds or reads it, why it is
+/// unconnected; then the reasons naming its node.
+pub fn port(editor: &Editor, open: &Open, end: &End, input: bool) -> Vec<String> {
+    let g = open.doc.graph();
+    let Some(n) = g.nodes.iter().find(|n| n.id == end.node) else { return vec![] };
+    let about = editor.library.node(g, n);
+    let ports = if input { &about.inputs } else { &about.outputs };
+    let Some(p) = ports.iter().find(|p| p.name == end.port) else { return vec![] };
+    let mut out = port_said(g, end, input, p);
+    out.extend(reasons(open, &Item::Node(end.node.clone())).into_iter().map(|r| format!("The program says of its node: {r}")));
+    out
+}
+
+fn port_said(g: &Graph, end: &End, input: bool, p: &crate::describe::PortAbout) -> Vec<String> {
+    let mut out = vec![];
+    if input {
+        let fed = end_feeding(g, end);
+        let lack = match p.need {
+            _ if !fed.is_empty() => String::new(),
+            Need::Always => " (it needs a connection and has none)".into(),
+            Need::Optional => " (it may go without one)".into(),
+            Need::OneOf(_) => " (one of its group is needed)".into(),
+        };
+        let fed = listed(&fed, "nothing");
+        out.push(format!("Input `{}` takes {}, fed by {fed}{lack}.", p.name, type_of(p.ty.as_deref())));
+        out.extend(p.notes.iter().map(|n| format!("  {n}")));
+    } else {
+        let read = listed(&ends_reading(g, end), "nobody");
+        out.push(format!("Output `{}` gives {}, read by {read}.", p.name, type_of(p.ty.as_deref())));
+    }
+    out
+}
+
+/// Sentences of a value's row: its name, value and documentation, its default, the values it
+/// takes by name, who sets it and what a click on the mark does, why it is refused.
+pub fn row(r: &crate::ui::knobs::Row) -> Vec<String> {
+    let named = |v: f64| r.modes.iter().find(|m| m.value == v).map_or(crate::scene::number(v), |m| m.name.to_string());
+    let doc = if r.doc.is_empty() { String::new() } else { format!(": {}", r.doc.trim()) };
+    let mut out = vec![format!("Value `{}` = {}{doc}.", r.name, named(r.value))];
+    out.push(match r.default {
+        Some(d) if d == r.value => format!("It is at its default, {}.", named(d)),
+        Some(d) => format!("Its default is {}.", named(d)),
+        None => "No default is declared.".into(),
+    });
+    if !r.modes.is_empty() {
+        out.push(format!("It takes one of: {}.", r.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")));
+    }
+    if !r.mark.is_empty() {
+        out.push(format!("{} Who sets it: {}.", r.mark, r.marked));
+    }
+    if r.switch {
+        out.push(format!("A click on {} switches between what drives it and 🔒, {}; it then holds the value it had.", r.mark, crate::boundary::By::Typed.doc()));
+    }
+    out.extend(r.refused.iter().map(|w| format!("Refused: {w}")));
+    out
 }
 
 fn end_feeding(g: &Graph, to: &End) -> Vec<String> {
@@ -119,23 +203,10 @@ pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
                 Some(c) => out.push(format!("Node `{id}` is a `{}`: {}", n.component, c.doc.trim())),
                 None => out.push(format!("Node `{id}`: the library has no component `{}`.", n.component)),
             }
-            for p in &about.inputs {
-                let end = End { node: id.clone(), port: p.name.clone() };
-                let fed = end_feeding(g, &end);
-                let lack = match p.need {
-                    _ if !fed.is_empty() => String::new(),
-                    Need::Always => " (it needs a connection and has none)".into(),
-                    Need::Optional => " (it may go without one)".into(),
-                    Need::OneOf(_) => " (one of its group is needed)".into(),
-                };
-                let fed = listed(&fed, "nothing");
-                out.push(format!("Input `{}` takes {}, fed by {fed}{lack}.", p.name, type_of(p.ty.as_deref())));
-                out.extend(p.notes.iter().map(|n| format!("  {n}")));
-            }
-            for p in &about.outputs {
-                let end = End { node: id.clone(), port: p.name.clone() };
-                let read = listed(&ends_reading(g, &end), "nobody");
-                out.push(format!("Output `{}` gives {}, read by {read}.", p.name, type_of(p.ty.as_deref())));
+            for (ports, input) in [(&about.inputs, true), (&about.outputs, false)] {
+                for p in ports {
+                    out.extend(port_said(g, &End { node: id.clone(), port: p.name.clone() }, input, p));
+                }
             }
         }
         Item::Edge(e) => {
@@ -177,4 +248,15 @@ pub fn reasons(open: &Open, item: &Item) -> Vec<String> {
     let failure = open.session.failure().filter(|f| here(&f.at)).map(|f| f.to_string());
     let reasons = open.session.reasons().iter().filter(|r| here(&r.at)).map(|r| r.to_string());
     reasons.chain(failure).collect()
+}
+
+impl crate::gesture::Target {
+    /// The port a wire is dropped on, as the pane explains it.
+    pub fn pointed(&self) -> Pointed {
+        match self {
+            crate::gesture::Target::Out(end) => Pointed::Port(end.clone(), false),
+            crate::gesture::Target::In(end) => Pointed::Port(end.clone(), true),
+            crate::gesture::Target::Shown(output) => Pointed::Item(Item::Output(output.clone())),
+        }
+    }
 }

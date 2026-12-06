@@ -1350,3 +1350,43 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
         assert!(h.texts.iter().any(|t| t.0.contains(&reached)), "{pane}: {:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
     }
 }
+
+/// The Explain pane says what the pointer is over, not the selection: a node, a port, a wire, a
+/// value's row; the selection again once the pointer is over nothing.
+#[test]
+fn the_explain_pane_says_what_the_pointer_is_over() {
+    let prim = prim_id();
+    let mut h = Hand::new("spine.graph", &format!("zoom 1.2 node {prim}\nshow explain\npick node {prim}\nwait compiled"));
+    h.settle();
+    let says = |h: &Hand, what: &str| h.texts.iter().any(|t| t.0.starts_with(what));
+    let shown = |h: &Hand| h.texts.iter().map(|t| t.0.clone()).collect::<Vec<_>>();
+    let selected = format!("Node `{prim}` is a");
+    h.at(EMPTY);
+    h.frames(2);
+    assert!(says(&h, &selected), "the selection: {:?}", shown(&h));
+    let cam = walk_id();
+    let pointed = format!("Node `{cam}` is a");
+    h.at(h.find(&cam).center());
+    h.frames(2);
+    assert!(says(&h, &pointed) && !says(&h, &selected), "{:?}", shown(&h));
+    let carried = h.edge_from(&cam);
+    let out = h.output(&cam, &carried.from.port);
+    h.at(out);
+    h.frames(2);
+    assert!(says(&h, &format!("Output `{}` gives", carried.from.port)) && !says(&h, &pointed), "{:?}", shown(&h));
+    let mid = out.lerp(h.input(&carried.to.node, &carried.to.port), 0.5);
+    for dy in (0..100).map(|k| if k % 2 == 0 { k * 2 } else { -k * 2 }) {
+        h.at(mid + vec2(0.0, dy as f32));
+        if says(&h, "The wire from") {
+            break;
+        }
+    }
+    assert!(says(&h, "The wire from"), "{:?}", shown(&h));
+    let name = h.find("tmax");
+    h.at(pos2(name.min.x - 40.0, name.center().y));
+    h.frames(2);
+    assert!(says(&h, "Value `tmax` =") && !says(&h, &selected), "{:?}", shown(&h));
+    h.at(EMPTY);
+    h.frames(2);
+    assert!(says(&h, &selected), "{:?}", shown(&h));
+}

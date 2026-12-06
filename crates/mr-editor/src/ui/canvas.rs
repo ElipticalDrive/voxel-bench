@@ -11,6 +11,7 @@ use crate::{
     describe,
     doc::{EdgeId, Edit, Item, Timing},
     editor::Editor,
+    explain::Pointed,
     gesture::{self, Drag, Held, Loose, Target},
     layout,
     routing::Router,
@@ -329,6 +330,7 @@ impl Canvas {
         if graph.nodes.is_empty() && graph.inputs.is_empty() && graph.outputs.is_empty() {
             hint::begin(ui, rect);
         }
+        super::explain::point(ui, self.hovered.as_ref().and_then(|h| h.of.clone()));
         if editor.hints {
             hint::draw(ui, rect, keys::On::Canvas, self.hovered.as_ref());
         }
@@ -496,7 +498,7 @@ impl Canvas {
                 Item::Edge(id) => format!(" {id}"),
                 _ => String::new(),
             };
-            self.hovered = Some(hint::Under::at(&[At::Wire], format!("a wire{edge} ({ty})")));
+            self.hovered = Some(hint::Under::at(&[At::Wire], format!("a wire{edge} ({ty})")).of(Pointed::Item(line.item.clone())));
         }
         self.background(ui, &back, &frame, scene, near, &boxes, done);
         if let Some(c) = back.dnd_release_payload::<library::Dragged>()
@@ -706,7 +708,7 @@ impl Canvas {
                 Item::Output(_) => "output node",
                 _ => "node",
             };
-            self.hovered = Some(hint::Under::at(&[At::Node], format!("{kind} {} ({})", node.title, node.subtitle)));
+            self.hovered = Some(hint::Under::at(&[At::Node], format!("{kind} {} ({})", node.title, node.subtitle)).of(Pointed::Item(node.item.clone())));
         }
         if keys::PICK.clicked_at_all(&whole) || keys::MOVE_NODE.started(&whole) && !picked {
             done.0.push(Command::Pick { items: vec![node.item.clone()], add: keys::PICK_ALSO.clicked(&whole) });
@@ -871,7 +873,7 @@ impl Canvas {
         let mut asked = keys::MENU.clicked_at_all(&dragged);
         let words = port_words(input, &p.about.name, p.about.ty.as_deref());
         if dragged.contains_pointer() {
-            self.hovered = Some(hint::Under::at(&[At::Port], words.clone()));
+            self.hovered = Some(hint::Under::at(&[At::Port], words.clone()).of(target.pointed()));
         }
         if !readable || p.about.name.is_empty() {
             dragged.on_hover_ui(|ui| port_tip(ui, &p.about));
@@ -883,7 +885,7 @@ impl Canvas {
             let named = ui.interact(row, id.with((input, &p.about.name)), Sense::hover());
             asked |= named.contains_pointer() && ui.input(|i| i.pointer.secondary_clicked());
             if named.contains_pointer() {
-                self.hovered = Some(hint::Under::at(&[At::Port], words));
+                self.hovered = Some(hint::Under::at(&[At::Port], words).of(target.pointed()));
             }
             named.on_hover_ui(|ui| port_tip(ui, &p.about));
         }
@@ -972,7 +974,7 @@ impl Canvas {
             None if on_node => "a node".into(),
             None => "the background".into(),
         };
-        self.hovered = Some(hint::Under { at: &[At::Dragged], what, drop: drop.clone() });
+        self.hovered = Some(hint::Under { at: &[At::Dragged], what, drop: drop.clone(), of: None });
         let said = match (port, drop) {
             (Some(_), Some(Err(no))) => Some((no, RED)),
             (None, Some(Ok(text) | Err(text))) => Some((text, WEAK)),

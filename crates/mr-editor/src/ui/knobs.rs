@@ -131,6 +131,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
     if ui.rect_contains_pointer(rect) {
         let marked = !row.mark.is_empty() && ui.rect_contains_pointer(Rect::from_min_max(rect.min, Pos2::new(left, rect.max.y)));
         super::hint::row(ui, row.name, marked);
+        super::explain::point(ui, Some(crate::explain::Pointed::Said(crate::explain::row(row))));
     }
     let field = Rect::from_min_max(Pos2::new(left, rect.min.y + 1.5 * scale), Pos2::new(left + VALUE * scale, rect.max.y - 1.5 * scale));
     let named = Rect::from_min_max(Pos2::new(field.max.x + 6.0 * scale, rect.min.y), rect.max);
