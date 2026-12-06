@@ -67,7 +67,7 @@ fn $self.slack(t: f32) -> f32 {
 
 // A distance clamped to the finite range (WGSL has no infinity).
 fn $self.fin(t: f32) -> f32 {
-    return clamp(t, -3.0e38, 3.0e38);
+    return clamp(t, -FAR, FAR);
 }
 
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {

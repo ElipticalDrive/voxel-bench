@@ -117,8 +117,8 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
         var far = first + 1u;
         var do_near = true;
         var do_far = true;
-        var ts_lo = -3.0e38;
-        var ts_hi = 3.0e38;
+        var ts_lo = -FAR;
+        var ts_hi = FAR;
         if (d[a] == 0.0) {
             do_near = o[a] <= s;
             do_far = o[a] >= s;

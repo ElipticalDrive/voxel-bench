@@ -185,7 +185,7 @@ $holds query.orientation
     if (first != 0u) {
         axis = -1;
         let cb = vec3<i32>(floor(clamp(o + d * below, vec3<f32>(-1.0e9), vec3<f32>(1.0e9))));
-        var latest = -3.0e38;
+        var latest = -FAR;
         for (var a = 0; a < 3; a++) {
             if (cb[a] != cell[a] && d[a] != 0.0) {
                 let boundary = select(cell[a] + 1, cell[a], d[a] > 0.0);

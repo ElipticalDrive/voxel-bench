@@ -112,8 +112,13 @@ use mr_core::{
 /// This API's name, as components name it.
 const API: &str = "wgsl";
 
-/// What every shader may use: the core's shared values.
-const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n";
+/// What every shader may use: the core's shared values and the far value ([`crate::FAR`]).
+const PRELUDE: &str = concat!(
+    "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n",
+    "const FAR: f32 = ",
+    crate::far!(),
+    ";\n"
+);
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)

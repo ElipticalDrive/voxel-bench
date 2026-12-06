@@ -214,13 +214,13 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
 /// The same walk in WGSL.
 const WGSL: &str = "
 fn $self.t_near(o: vec3<f32>, d: vec3<f32>, corner: vec3<i32>) -> vec3<f32> {
-    return select(vec3<f32>(-3.0e38), (vec3<f32>(corner) - o) / d, d != vec3<f32>(0.0));
+    return select(vec3<f32>(-FAR), (vec3<f32>(corner) - o) / d, d != vec3<f32>(0.0));
 }
 fn $self.t_far(o: vec3<f32>, d: vec3<f32>, corner: vec3<i32>, sg: vec3<i32>, size: i32) -> vec3<f32> {
-    return select(vec3<f32>(3.0e38), (vec3<f32>(corner + sg * size) - o) / d, d != vec3<f32>(0.0));
+    return select(vec3<f32>(FAR), (vec3<f32>(corner + sg * size) - o) / d, d != vec3<f32>(0.0));
 }
 fn $self.t_mid(o: vec3<f32>, d: vec3<f32>, corner: vec3<i32>, sg: vec3<i32>, hs: i32) -> vec3<f32> {
-    let behind = select(vec3<f32>(-3.0e38), vec3<f32>(3.0e38), o < vec3<f32>(corner + vec3<i32>(hs)));
+    let behind = select(vec3<f32>(-FAR), vec3<f32>(FAR), o < vec3<f32>(corner + vec3<i32>(hs)));
     return select(behind, (vec3<f32>(corner + sg * hs) - o) / d, d != vec3<f32>(0.0));
 }
 fn $self.meets(t0: vec3<f32>, t1: vec3<f32>, tin: f32, tout: f32) -> bool {

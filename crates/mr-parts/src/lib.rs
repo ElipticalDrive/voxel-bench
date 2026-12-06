@@ -5,6 +5,19 @@
 
 include!(concat!(env!("OUT_DIR"), "/parts.rs"));
 
+/// The far value ("infinity"): farther than any distance a ray reaches and greater than any
+/// value compared with it, yet finite, so arithmetic on it stays defined. Every WGSL shader
+/// holds it as `FAR` (the wgsl API's prelude), made from the same literal ([`far!`]).
+pub const FAR: f32 = crate::far!();
+
+/// [`FAR`]'s literal, for text assembled at compile time (`concat!`), as the WGSL prelude is.
+#[macro_export]
+macro_rules! far {
+    () => {
+        3.0e38
+    };
+}
+
 /// A way to steer values of one stored type as a viewpoint (an eye and a point looked at), as
 /// a fly window does; edge types offer them (`viewpoints()` in their `mod.rs`), found by type.
 #[derive(Clone, Copy)]

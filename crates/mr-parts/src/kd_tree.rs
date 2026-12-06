@@ -136,7 +136,7 @@ impl Tree {
             let (s, a) = (n.s, n.axis as usize);
             let (mut near, mut far) = (n.first, n.first + 1);
             let (mut do_near, mut do_far) = (true, true);
-            let (mut ts_lo, mut ts_hi) = (-3.0e38f32, 3.0e38f32);
+            let (mut ts_lo, mut ts_hi) = (-crate::FAR, crate::FAR);
             if d[a] == 0.0 {
                 do_near = o[a] <= s;
                 do_far = o[a] >= s;

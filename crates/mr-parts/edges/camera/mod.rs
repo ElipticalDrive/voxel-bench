@@ -256,8 +256,8 @@ fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<
     let half = $self.p[12];
     let size = vec2<f32>(screen);
     let aspect = size.x / size.y;
-    var a = vec2<f32>(3.0e38);
-    var b = vec2<f32>(-3.0e38);
+    var a = vec2<f32>(FAR);
+    var b = vec2<f32>(-FAR);
     for (var k = 0u; k < 8u; k++) {
         let p = select(lo, hi, vec3<bool>((k & 1u) != 0u, (k & 2u) != 0u, (k & 4u) != 0u));
         let d = p - eye;

@@ -225,7 +225,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     if (near > far) { var none: $type.query; return none; }
     var here = clamp(vec3<i32>(floor((o + d * near - lo) / size)), vec3<i32>(0), vec3<i32>(res) - vec3<i32>(1));
     loop {
-        var next = vec3<f32>(3.0e38);
+        var next = vec3<f32>(FAR);
         for (var a = 0u; a < 3u; a++) {
             if (d[a] != 0.0) {
                 let edge = lo[a] + f32(here[a] + select(0, 1, d[a] > 0.0)) * size[a];

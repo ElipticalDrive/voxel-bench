@@ -75,8 +75,8 @@ fn $self.unycocg(y: vec3<f32>) -> vec3<f32> {
 }
 fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     let w = f32($knob.weight);
-    var lo = vec3<f32>(3.0e38);
-    var hi = vec3<f32>(-3.0e38);
+    var lo = vec3<f32>(FAR);
+    var hi = vec3<f32>(-FAR);
     for (var j = 0; j < 3; j++) {
         let y = u32(clamp(i32(px.y) + j - 1, 0, i32(screen.y) - 1));
         for (var i = 0; i < 3; i++) {

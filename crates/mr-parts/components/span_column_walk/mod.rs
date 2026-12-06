@@ -165,8 +165,8 @@ $if volume.cursor
     var at: $volume.cursor;
 $end
     for (var i = 0; i < columns; i++) {
-        let nx = select(3.0e38, (f32(cell.x + select(0, 1, step.x > 0)) - o.x) / d.x, d.x != 0.0);
-        let nz = select(3.0e38, (f32(cell.z + select(0, 1, step.z > 0)) - o.z) / d.z, d.z != 0.0);
+        let nx = select(FAR, (f32(cell.x + select(0, 1, step.x > 0)) - o.x) / d.x, d.x != 0.0);
+        let nz = select(FAR, (f32(cell.z + select(0, 1, step.z > 0)) - o.z) / d.z, d.z != 0.0);
         var t_col = nx;
         var axis_col = 0;
         if (nz < nx) { t_col = nz; axis_col = 2; }

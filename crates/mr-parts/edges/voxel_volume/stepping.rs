@@ -271,7 +271,7 @@ fn volume_dda_step_masked(w0: VolumeDda, ray: Ray) -> VolumeDda {
     var w = w0;
     let o = ray.origin;
     let d = ray.dir;
-    let n = select(vec3<f32>(3.0e38), (vec3<f32>(w.cell + select(vec3<i32>(0), vec3<i32>(1), w.step > vec3<i32>(0))) - o) / d, d != vec3<f32>(0.0));
+    let n = select(vec3<f32>(FAR), (vec3<f32>(w.cell + select(vec3<i32>(0), vec3<i32>(1), w.step > vec3<i32>(0))) - o) / d, d != vec3<f32>(0.0));
     let x = (n.x <= n.y) & (n.x <= n.z);
     let y = !x & (n.y <= n.z);
     let z = !x & !y;

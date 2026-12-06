@@ -4,7 +4,7 @@
 //! `mu` and `sigma = sqrt(max(E[c^2] - mu^2, 0))` per channel; the history `last` outside the
 //! box `mu +- gamma sigma` is clipped along the line towards `mu` (not per channel, which keeps
 //! its hue): `v = last - mu`, `k` the largest of `|v| / (gamma sigma)` over the channels
-//! (3.0e38 where sigma is 0 and v not), and `h = mu + v / k` where `k > 1`, else `h = last`.
+//! ([`crate::FAR`] where sigma is 0 and v not), and `h = mu + v / k` where `k > 1`, else `h = last`.
 //! Then each channel goes to `h + w (c - h)` in f32 as the plain blend. Lossy by design: equal
 //! to the reference's plain blend where the history lies inside the box. Reads the colours at
 //! any index (`Access::AtAny`).
@@ -30,7 +30,7 @@ fn clip(mean: [f32; 3], sigma: [f32; 3], last: &Rgb, gamma: f32) -> Rgb {
     let mut k = 0.0_f32;
     for i in 0..3 {
         let d = gamma * sigma[i];
-        let u = if d == 0.0 { if v[i] == 0.0 { 0.0 } else { 3.0e38 } } else { v[i].abs() / d };
+        let u = if d == 0.0 { if v[i] == 0.0 { 0.0 } else { crate::FAR } } else { v[i].abs() / d };
         k = k.max(u);
     }
     if k > 1.0 { [0, 1, 2].map(|i| mean[i] + v[i] / k) } else { *last }
@@ -91,7 +91,7 @@ fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
         var u = abs(v[a]) / d[a];
         if d[a] == 0.0 {
             u = 0.0;
-            if v[a] != 0.0 { u = 3.0e38; }
+            if v[a] != 0.0 { u = FAR; }
         }
         k = max(k, u);
     }

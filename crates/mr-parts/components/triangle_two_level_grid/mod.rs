@@ -67,7 +67,7 @@ fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
 
 // Where the ray leaves the cell `here` of the grid at `lo` with cells of `size`, along each axis.
 fn $self.leaves(o: vec3<f32>, d: vec3<f32>, lo: vec3<f32>, size: vec3<f32>, here: vec3<i32>) -> vec3<f32> {
-    var next = vec3<f32>(3.0e38);
+    var next = vec3<f32>(FAR);
     for (var a = 0u; a < 3u; a++) {
         if (d[a] != 0.0) {
             let edge = lo[a] + f32(here[a] + select(0, 1, d[a] > 0.0)) * size[a];

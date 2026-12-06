@@ -143,8 +143,13 @@ fn text_api(lib: &mr_core::Library) -> &'static str {
     lib.apis().iter().find(|(_, a)| !a.facts.native).expect("an API of text code").0
 }
 
-/// What every shader starts with (the wgsl part's prelude, the core's shared values).
-const PRELUDE: &str = "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n";
+/// What every shader starts with (the wgsl part's prelude, the core's shared values and the far value).
+const PRELUDE: &str = concat!(
+    "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n",
+    "const FAR: f32 = ",
+    mr_parts::far!(),
+    ";\n"
+);
 
 /// WGSL's builtin functions and the words it reserves that a helper might take as a name.
 const BUILTINS: &[&str] = &[
