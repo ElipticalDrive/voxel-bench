@@ -1599,10 +1599,24 @@ fn every_mark_is_painted_as_its_row_says() {
         h.settle();
         check(&h, &lines.join("; "), keys);
     }
+    // A program that fails: columns' march refuses a camera that is not level (the spine's does
+    // not), as tests/inside.rs sets the pose.
+    let mut h = Hand::new("columns.graph", &format!("{CANVAS}\nzoom 1"));
+    h.settle();
+    let level = h.app.editor.pose.unwrap();
+    h.app.editor.pose = Some(mr_parts::flown::Pose { pitch: -0.5, ..level });
+    let failed = |h: &Hand| matches!(h.app.editor.shown().unwrap().session.state(), State::Failed(_));
+    for _ in 0..600 {
+        if failed(&h) {
+            break;
+        }
+        h.frames(1);
+    }
+    assert!(failed(&h), "columns' program did not fail");
+    h.frames(3);
+    check(&h, "a program that failed", &[Mark::FailedNode, Mark::Failed]);
     let unscripted = "reachable, no scene of this test yet";
     let unreached: &[(Mark, &str)] = &[
-        (Mark::FailedNode, "a program that fails: the pose set as inside.rs does (pitch -0.5) did not make this window's session fail in 120 s, why is not found"),
-        (Mark::Failed, "the same failed program, its state line"),
         (Mark::Optional, unscripted),
         (Mark::OneOf, "no shipped component declares a `one_of` group"),
         (Mark::Building, unscripted),
