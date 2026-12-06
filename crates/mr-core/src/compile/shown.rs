@@ -149,6 +149,13 @@ impl Program {
         self.downloaded
     }
 
+    /// How many values the last frame read back to the host for its outputs and the producers
+    /// reading it: an output given last frame's value again, its writer not run since it was
+    /// read, is handed its words as read then, not read again.
+    pub fn outputs_read(&self) -> usize {
+        self.outputs_read
+    }
+
     /// The functions the last frame ran, in order, as `node.function`, each as often as it ran
     /// (in rounds, once a round): a pure function reading the same values and state as when it
     /// last ran is not run again, its outputs keeping their values.

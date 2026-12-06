@@ -522,3 +522,27 @@ fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
     let outside: std::time::Duration = parts.iter().map(|t| t.1).sum();
     assert!(functions + outside <= shot, "{functions:?} + {outside:?} of a shot of {shot:?}");
 }
+
+/// An output nothing wrote since it was last read is not read back again: a frame in which no
+/// function ran reads none and hands the reader the words it got before, bit for bit; a frame
+/// whose writers ran reads them, and with skipping off every frame does.
+#[test]
+fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
+    let graph = Graph::parse("node s = seeds\noutput o = s.out\n").unwrap();
+    let mut p = Program::compile(&graph, &lib()).unwrap();
+    let first = p.frame().unwrap();
+    assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
+    for _ in 0..3 {
+        assert_eq!(p.frame().unwrap(), first);
+        assert_eq!((p.ran().len(), p.outputs_read()), (0, 0));
+        let stored = p.frame_stored().unwrap();
+        assert_eq!(stored.iter().map(|o| (&o.0, &o.1)).collect::<Vec<_>>(), vec![(&first[0].name, &first[0].words)]);
+        assert_eq!(p.outputs_read(), 0);
+    }
+    let off = Options { skip_unchanged: false, ..Options::default() };
+    let mut p = Program::compile_with(&graph, &lib(), off).unwrap();
+    for _ in 0..3 {
+        assert_eq!(p.frame().unwrap(), first);
+        assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
+    }
+}

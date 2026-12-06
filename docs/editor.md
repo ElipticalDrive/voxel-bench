@@ -206,7 +206,8 @@ last second and the share of the frame its rows hold. Its rows, largest first: e
 the frame ran (its milliseconds, its share as a bar, how many times it ran, its node's sum); each
 part of the frame outside the functions, each measured: in the program, `set knobs and inputs`,
 `feed the producers`, `take finished builds`, `carry values over`, `compare built code` (swap
-checks), `give to the producers`, `read the outputs back`; in the driver, `inputs: the worlds'
+checks), `give to the producers`, `read the outputs back` (an output whose writer did not run
+since it was last read is handed the words read then, not read again); in the driver, `inputs: the worlds'
 and the driven values`, `set changed knobs`, `write outputs to files`, `ask the renderer's
 status`, `hand the frame to the renderer and back` (the renderer's frame less its own measured
 shot); and `unaccounted`, the frame's time no row holds (scheduling, waits for devices), never

@@ -41,6 +41,8 @@ pub(super) struct Unchanged {
     pub(super) all: bool,
     /// The functions this frame ran, in order.
     pub(super) ran: Vec<(usize, usize)>,
+    /// The slots this frame gave last frame's values again, their writer not run.
+    pub(super) kept: Vec<usize>,
 }
 
 /// How deep marks follow writers compiled into their callers before taking a slot as changed.
@@ -74,6 +76,7 @@ impl Program {
         if free && kept && self.unchanged.marks.get(&(n, f)) == Some(&mark) {
             for s in written {
                 self.slots[s] = std::mem::take(&mut self.last[s]);
+                self.unchanged.kept.push(s);
             }
             return false;
         }
@@ -86,6 +89,17 @@ impl Program {
         }
         self.unchanged.ran.push((n, f));
         true
+    }
+
+    /// Slot `s`'s writer's runs, if this frame gave it last frame's value again (its writer
+    /// not run): equal counts at two frames say no run wrote it between them.
+    pub(super) fn unwritten(&self, s: usize) -> Option<u64> {
+        self.unchanged.kept.contains(&s).then(|| self.unchanged.slot.get(&s).copied().unwrap_or(0))
+    }
+
+    /// Slot `s`'s writer's runs so far.
+    pub(super) fn writes(&self, s: usize) -> u64 {
+        self.unchanged.slot.get(&s).copied().unwrap_or(0)
     }
 
     /// What function `f` of node `n` reads, as counts (see the module's documentation).

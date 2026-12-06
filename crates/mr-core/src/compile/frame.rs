@@ -37,7 +37,7 @@ impl Program {
                 outputs
                     .into_iter()
                     .map(|(name, slot)| {
-                        let words = p.host_words(slot);
+                        let words = p.output_words(slot);
                         let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
                         Output { name, ty, words, extent: p.slots[slot].extent }
                     })
@@ -64,11 +64,25 @@ impl Program {
                     .into_iter()
                     .map(|(name, slot)| {
                         let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
-                        (name, p.host_words(slot), stored)
+                        (name, p.output_words(slot), stored)
                     })
                     .collect()
             })
         })
+    }
+
+    /// Slot `slot`'s value in its stored form for an output or a producer: the words last read
+    /// back from it again when this frame gave it last frame's value (its writer not run) and
+    /// no run of its writer wrote it since they were read; else read now and kept.
+    fn output_words(&mut self, slot: usize) -> Vec<u32> {
+        let writes = self.unwritten(slot);
+        if let Some((w, words)) = self.read.get(&slot) && Some(*w) == writes {
+            return words.clone();
+        }
+        let words = self.host_words(slot);
+        self.outputs_read += 1;
+        self.read.insert(slot, (self.writes(slot), words.clone()));
+        words
     }
 
     /// Runs `run`, part `name` of the frame outside its functions: with
@@ -121,7 +135,7 @@ impl Program {
         let Some((gives, given)) = self.gives.take() else { return };
         let mut words: HashMap<&str, asynchronous::Words> = HashMap::new();
         for (name, slot) in &given {
-            words.insert(name, (self.host_words(*slot), self.slots[*slot].extent));
+            words.insert(name, (self.output_words(*slot), self.slots[*slot].extent));
         }
         gives.give(|g| match g {
             asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
@@ -211,6 +225,8 @@ impl Program {
         self.downloaded = 0;
         self.rounds_run = 0;
         self.unchanged.ran.clear();
+        self.unchanged.kept.clear();
+        self.outputs_read = 0;
         self.units_run = 0;
         self.times.clear();
         self.part("carry values over", |p| {

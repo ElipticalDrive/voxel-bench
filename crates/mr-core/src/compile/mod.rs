@@ -255,6 +255,11 @@ pub struct Program {
     last: Vec<Slot>,
     /// Per slot, the words it was last read back into on the host (memory kept).
     scratch: Vec<Vec<u32>>,
+    /// Per slot read back for an output or a producer, its writer's runs when it was read and
+    /// the words read: given again while no run wrote it ([`Program::output_words`]).
+    read: HashMap<usize, (u64, Vec<u32>)>,
+    /// How many values this frame read back for its outputs and producers.
+    outputs_read: usize,
     /// Slots whose value the host reads (outputs, inputs of native calls): a unit writing one
     /// reads it back in the wait that checks the unit's end.
     host_reads: HashSet<usize>,

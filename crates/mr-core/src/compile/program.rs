@@ -296,6 +296,8 @@ impl Program {
             slots: (0..slot_count).map(|_| Slot::default()).collect(),
             last: (0..slot_count).map(|_| Slot::default()).collect(),
             scratch: vec![vec![]; slot_count],
+            read: HashMap::new(),
+            outputs_read: 0,
             host_reads: form.host_reads,
             outputs,
             hands_on,
