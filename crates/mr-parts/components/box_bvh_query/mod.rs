@@ -39,7 +39,7 @@ impl<O: Set> RayQuery<O> for Bvh {
         let key = |c: [i32; 3]| [c[2], c[1], c[0]];
         self.0.tree.walk(o, d, tmax, |i| {
             let b = &self.0.blocks[i as usize];
-            if let Some((t, axis, cell)) = crate::box_tree::meet(b, o, d, tmax)
+            if let Some((t, axis, cell)) = crate::box_tree::meet(b.cell, b.extent, o, d, tmax)
                 && best.is_none_or(|(bt, _, bc, _)| t < bt || (t == bt && key(cell) < key(bc)))
             {
                 best = Some((t, axis, cell, b.material));

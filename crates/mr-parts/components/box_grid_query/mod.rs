@@ -41,7 +41,7 @@ impl<O: Set> RayQuery<O> for Walk {
         let key = |c: [i32; 3]| [c[2], c[1], c[0]];
         self.0.grid.walk(o, d, tmax, |i, leave| {
             let b = &self.0.blocks[i as usize];
-            if let Some((t, axis, cell)) = crate::box_tree::meet(b, o, d, tmax.min(leave))
+            if let Some((t, axis, cell)) = crate::box_tree::meet(b.cell, b.extent, o, d, tmax.min(leave))
                 && best.is_none_or(|(bt, _, bc, _)| t < bt || (t == bt && key(cell) < key(bc)))
             {
                 best = Some((t, axis, cell, b.material));

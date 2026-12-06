@@ -137,23 +137,24 @@ pub fn slab(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> 
     (t0 <= t1).then_some((t0, axis))
 }
 
-/// Where the ray from `o` along `d` meets `b` within `[0, tmax]`: the cell of `b` it meets and
+/// Where the ray from `o` along `d` meets the block of least cell `base` and `extent` cells
+/// within `[0, tmax]`: the cell of it the ray meets and
 /// t and the axis entered across (none: it starts inside) as that cell is met on its own. The
 /// cell is found near the point where the ray meets the block: of the block's cells within one
 /// of it along each axis the ray moves on but the one entered across, each met on its own
 /// ([`slab`]), the nearest, of equally near ones the least by (z, y, x), as the walk references
 /// choose among cells.
-pub fn meet(b: &crate::edges::blocks::Block, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>, [i32; 3])> {
-    let lo = b.cell.map(|c| c as f32);
-    let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + b.extent[a] as f32);
+pub fn meet(base: [i32; 3], extent: [u32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>, [i32; 3])> {
+    let lo = base.map(|c| c as f32);
+    let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + extent[a] as f32);
     let (t0, axis) = slab(lo, hi, o, d, tmax)?;
-    let last = |a: usize| b.cell[a] + b.extent[a] as i32 - 1;
+    let last = |a: usize| base[a] + extent[a] as i32 - 1;
     let near = [0, 1, 2].map(|a| {
         if Some(a) == axis {
-            return if d[a] < 0.0 { last(a) } else { b.cell[a] };
+            return if d[a] < 0.0 { last(a) } else { base[a] };
         }
         let v = if d[a] == 0.0 { o[a] } else { o[a] + t0 * d[a] };
-        (v.floor() as i32).clamp(b.cell[a], last(a))
+        (v.floor() as i32).clamp(base[a], last(a))
     });
     let mut best: Option<(f32, Option<usize>, [i32; 3])> = None;
     for k in 0..27 {
@@ -163,7 +164,7 @@ pub fn meet(b: &crate::edges::blocks::Block, o: [f32; 3], d: [f32; 3], tmax: f32
             continue;
         }
         let cell: [i32; 3] = [0, 1, 2].map(|a| near[a] + step[a]);
-        if (0..3).any(|a| cell[a] < b.cell[a] || cell[a] > last(a)) {
+        if (0..3).any(|a| cell[a] < base[a] || cell[a] > last(a)) {
             continue;
         }
         let c = cell.map(|v| v as f32);
