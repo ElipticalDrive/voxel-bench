@@ -95,3 +95,61 @@ fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
     make(&mut other.editor, &format!("knob {} {} 7", node.id, knobs[0]));
     assert_eq!(e.shown().unwrap().doc.text(), other.editor.shown().unwrap().doc.text());
 }
+
+/// The words of the table standing for a value typed (a number, a path, a text, a new name), or
+/// for a name whose kind the word alone does not say (`NAME`, `VALUE`: a node's knob and a
+/// knob's mode, a world's setting, are offered after the node or world; others are new names).
+const TYPED: &[&str] = &["PATH", "N", "SHARE", "X", "Y", "ZOOM", "WORDS", "FPS", "AHEAD", "RIGHT", "UP", "YAW", "PITCH", "NEW", "NAME", "VALUE", "TEXT", "W", "H", "SECONDS", "T", "F", "KEY", "WHAT", "WHERE", "HOW", "FEATURE", "TILE", "...", "filter", "N/compiled/SECONDS", "s"];
+
+/// The arguments whose values the editor holds but the palette does not offer yet, each with why:
+/// the fields of an output's value are known only once the program has given one.
+const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD")];
+
+#[test]
+fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_graph() {
+    let mut app = App::new(&[format!("{ROOT}/graphs/faces-gpu.graph")], None);
+    let e = &mut app.editor;
+    for (name, spec, _) in COMMANDS {
+        make(e, &format!("palette {name}"));
+        let args = palette::args(spec);
+        for (at, arg) in args.iter().enumerate() {
+            let offered: Vec<String> = keys(&listed(e, "")).into_iter().filter(|k| k != AS_IT_IS && k != "-").collect();
+            let word = arg.word.as_str();
+            assert!(TYPED.contains(&word) || NOT_OFFERED.contains(&(name, word)) || !offered.is_empty(), "`{name} {spec}`: nothing offered for {word}");
+            // The last argument is never chosen: the command is not made (no file written).
+            if at + 1 == args.len() {
+                break;
+            }
+            let pick = offered.first().cloned().unwrap_or_else(|| "1".into());
+            e.push(Command::parse(&format!("choose {pick}")).unwrap());
+            e.settle();
+            if e.asked.is_none() {
+                break;
+            }
+        }
+        if e.asked.is_some() {
+            make(e, "dismiss");
+        }
+    }
+}
+
+#[test]
+fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph"), format!("{ROOT}/graphs/columns-gpu.graph")], None);
+    let e = &mut app.editor;
+    let graph = e.shown().unwrap().doc.graph().clone();
+    let moded = |n: &&mr_core::graph::NodeSpec| e.library.component(&n.component).and_then(|a| a.knobs.iter().find(|k| !k.modes.is_empty()).cloned());
+    let (node, knob) = graph.nodes.iter().find_map(|n| moded(&n).map(|k| (n.id.clone(), k))).expect("a node with a knob of modes");
+    make(e, &format!("palette knob {node} {}", knob.name));
+    let modes: Vec<String> = knob.modes.iter().map(|m| m.name.to_string()).chain(["-".to_string()]).collect();
+    assert_eq!(keys(&listed(e, "")), modes);
+    make(e, "dismiss");
+    make(e, "palette select");
+    let names: Vec<String> = e.graphs.iter().map(|o| o.name(&e.graphs)).collect();
+    assert_eq!((keys(&listed(e, "")), names.len()), (names, 2));
+    make(e, "dismiss");
+    make(e, "palette log-kind");
+    let kinds = listed(e, "");
+    assert_eq!(keys(&kinds), mr_editor::said::Kind::ALL.iter().map(|k| k.name().to_string()).collect::<Vec<_>>());
+    assert!(kinds[0].entries.iter().all(|x| !x.doc.is_empty()), "{kinds:?}");
+}

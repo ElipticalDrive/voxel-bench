@@ -2,13 +2,16 @@
 //! keys of the Keys table running it, listed by the picker and narrowed by the words typed there
 //! as any picker's entries are.
 //! A command with arguments asks for each in turn, offering the choices the editor knows (the
-//! panes, places, sides, groups of tabs, the words a command takes, the shown graph's nodes,
-//! inputs, outputs and a node's knobs, the library's components and worlds) and what is typed;
+//! panes, places, sides, groups of tabs, the words a command takes, the open graphs, the
+//! commands, the log's kinds, the shown graph's nodes, inputs, outputs, ports, kernels, an
+//! input's fields, a node's knobs and a knob's modes, the library's components, worlds and
+//! their settings, APIs, devices and stored types) and what is typed;
 //! whole, the line is made as the script makes it.
 use crate::{
     choose::{Choice, Entry, Group, Offer},
     command::{Ask, Command},
     docks::{self, Place, Side},
+    said::Kind,
     script::{COMMANDS, Step},
     ui::{keys, panes::Pane},
 };
@@ -70,14 +73,14 @@ fn listed((name, spec, does): &(&str, &str, &str)) -> Entry {
 }
 
 /// What the palette lists: with nothing chosen every command; else the choices of its argument
-/// at `at`.
-pub fn groups(o: &Offer, line: &str, at: usize) -> Vec<Group> {
+/// at `at` (`graphs`: the open graphs' names, each with its file).
+pub fn groups(o: &Offer, line: &str, at: usize, graphs: &[(String, String)]) -> Vec<Group> {
     let Some(c @ (_, spec, does)) = command(line) else {
         return vec![Group { name: "commands".into(), doc: "every command of the editor".into(), entries: COMMANDS.iter().map(listed).collect() }];
     };
     let Some(arg) = args(spec).into_iter().nth(at) else { return vec![] };
     let plain = |key: &str, doc: &str| Entry { key: key.into(), text: key.into(), doc: doc.into(), ..Entry::default() };
-    let mut entries: Vec<Entry> = choices(o, line, &arg).into_iter().map(|(k, d)| plain(&k, &d)).collect();
+    let mut entries: Vec<Entry> = choices(o, line, &arg, graphs).into_iter().map(|(k, d)| plain(&k, &d)).collect();
     let typed = o.typed.trim();
     if !typed.is_empty() && !entries.iter().any(|e| e.key == typed) {
         entries.insert(0, plain(typed, "as typed"));
@@ -88,10 +91,27 @@ pub fn groups(o: &Offer, line: &str, at: usize) -> Vec<Group> {
     vec![Group { name: format!("{line} {}", arg.word), doc: does.to_string(), entries }]
 }
 
-/// The choices the editor knows for an argument, each with what it is.
-fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
+/// The value `line` gives the argument `word` of its command (each argument one word).
+fn given<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+    let at = args(command(line)?.1).iter().position(|a| a.word == word)?;
+    line.split_whitespace().nth(at + 1)
+}
+
+/// The choices the editor knows for an argument, each with what it is; `graphs`: the open
+/// graphs' names, each with its file.
+fn choices(o: &Offer, line: &str, arg: &Arg, graphs: &[(String, String)]) -> Vec<(String, String)> {
     let named = |names: &mut dyn Iterator<Item = String>, doc: &str| names.map(|n| (n, doc.to_string())).collect::<Vec<_>>();
     let taken_out = || ("-".to_string(), "the value taken out: its declared default, or none".to_string());
+    let node = |id: Option<&str>| o.graph.nodes.iter().find(|n| Some(n.id.as_str()) == id);
+    let ports = |output: bool| {
+        let of = |n: &mr_core::graph::NodeSpec| {
+            let about = o.library.node(o.graph, n);
+            let list = if output { about.outputs } else { about.inputs };
+            list.into_iter().map(|p| (format!("{}.{}", n.id, p.name), p.ty.unwrap_or_default())).collect::<Vec<_>>()
+        };
+        let inputs = o.graph.inputs.iter().filter(|_| output).map(|i| (i.name.clone(), format!("the input node, {}", i.ty)));
+        o.graph.nodes.iter().flat_map(of).chain(inputs).collect::<Vec<_>>()
+    };
     let mut out: Vec<(String, String)> = match arg.word.as_str() {
         w if w.contains('/') => arg.words.iter().map(|w| (w.clone(), String::new())).collect(),
         "PANE" => Pane::all().map(|p| (p.name().to_string(), p.about().title.to_string())).collect(),
@@ -103,23 +123,47 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         "OUTPUT" => named(&mut o.graph.outputs.iter().map(|p| p.0.clone()), "an output node"),
         "COMPONENT" => o.library.components().into_iter().map(|(n, a)| (n.to_string(), a.doc.to_string())).collect(),
         "WORLD" => o.library.worlds.iter().map(|w| (w.name.to_string(), w.doc.to_string())).collect(),
+        "GRAPH" => graphs.to_vec(),
+        "COMMAND" => COMMANDS.iter().map(|c| (c.0.to_string(), c.2.to_string())).collect(),
+        "KIND" => Kind::ALL.iter().map(|k| (k.name().to_string(), k.doc().to_string())).collect(),
+        "KERNEL" => o.graph.kernels.iter().map(|(k, on)| (k.clone(), format!("a kernel on {}", on.join(", ")))).collect(),
+        "API" => o.library.apis.iter().map(|a| (a.to_string(), "an API a node's code may be in".to_string())).collect(),
+        "DEV,DEV" => o.library.devices.iter().map(|d| (d.name.to_string(), format!("a device; APIs: {}", d.apis.join(", ")))).collect(),
+        "TYPE" => o.library.stored_types().into_iter().map(|(t, f)| (t.to_string(), format!("fields: {}", f.join(", ")))).collect(),
+        "A.out" | "C.out" => ports(true),
+        "B.in" | "D.in" => ports(false),
+        // A field of the input named before it.
+        "FIELD" => {
+            let input = o.graph.inputs.iter().find(|i| Some(i.name.as_str()) == given(line, "INPUT"));
+            input.map_or(vec![], |i| o.library.fields(i).into_iter().map(|f| (f.name, format!("now {}", f.value))).collect())
+        }
         "ITEM" => {
             let nodes = o.graph.nodes.iter().map(|n| (format!("node {}", n.id), n.component.clone()));
             let inputs = o.graph.inputs.iter().map(|i| (format!("input {}", i.name), i.ty.clone()));
             let outputs = o.graph.outputs.iter().map(|p| (format!("output {}", p.0), String::new()));
             nodes.chain(inputs).chain(outputs).collect()
         }
-        // A name after a node's id is one of its knobs.
-        "NAME" if args(command(line).map_or("", |c| c.1)).iter().any(|a| a.word == "ID") => {
-            let id = line.split_whitespace().last().unwrap_or("");
-            let node = o.graph.nodes.iter().find(|n| n.id == id);
-            let about = node.and_then(|n| o.library.component(&n.component));
-            about.map_or(vec![], |a| a.knobs.iter().map(|k| (k.name.to_string(), k.doc.to_string())).collect())
+        // A name after a node's id is one of its knobs; after a world, one of its settings.
+        "NAME" if given(line, "ID").is_some() => knobs(o, node(given(line, "ID"))).iter().map(|k| (k.name.to_string(), k.doc.to_string())).collect(),
+        "NAME" if given(line, "WORLD").is_some() => {
+            let world = o.library.worlds.iter().find(|w| Some(w.name) == given(line, "WORLD"));
+            world.map_or(vec![], |w| w.settings.iter().map(|s| (s.0.to_string(), s.2.to_string())).collect())
+        }
+        // A value of a node's knob: the knob's modes by name.
+        "VALUE" if given(line, "ID").is_some() => {
+            let knob = knobs(o, node(given(line, "ID"))).into_iter().find(|k| Some(k.name) == given(line, "NAME"));
+            knob.map_or(vec![], |k| k.modes.iter().map(|m| (m.name.to_string(), format!("a mode of {}: {}", k.name, m.value))).collect())
         }
         _ => vec![],
     };
     out.extend((!arg.word.contains('/') && arg.words.iter().any(|w| w == "-")).then(taken_out));
     out
+}
+
+/// The knobs of a node's component.
+fn knobs(o: &Offer, node: Option<&mr_core::graph::NodeSpec>) -> Vec<mr_core::KnobDecl> {
+    let about = node.and_then(|n| o.library.component(&n.component));
+    about.map_or(vec![], |a| a.knobs.clone())
 }
 
 /// What picking `key` makes: the next argument asked for, or, the command whole, the command.

@@ -532,7 +532,7 @@ fn one(name: &str, doc: &str, entries: Vec<Entry>) -> Vec<Group> {
 pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
     let plain = |key: &str, text: String, doc: String| Entry { key: key.into(), text, doc, ..Entry::default() };
     let all = match choice {
-        Choice::Palette { line, args } => crate::palette::groups(o, line, *args),
+        Choice::Palette { line, args } => crate::palette::groups(o, line, *args, &[]),
         Choice::Node { wire, .. } => {
             let no = |about: &About| {
                 let (list, end, output, what) = match wire.as_ref()? {

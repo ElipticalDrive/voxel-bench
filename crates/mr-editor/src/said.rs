@@ -1,11 +1,11 @@
 //! What happens, as the log says it: of which kind, where and what.
 
 macro_rules! kinds {
-    ($($(#[$doc:meta])* $kind:ident $name:literal,)*) => {
+    ($($(#[doc = $doc:literal])* $kind:ident $name:literal $about:literal,)*) => {
         /// What a line of the log is of.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Kind {
-            $($(#[$doc])* $kind,)*
+            $($(#[doc = $doc])* $kind,)*
         }
 
         impl Kind {
@@ -16,28 +16,29 @@ macro_rules! kinds {
                     $(Kind::$kind => $name,)*
                 }
             }
+
+            /// What its lines say, in a line.
+            pub fn doc(self) -> &'static str {
+                match self {
+                    $(Kind::$kind => $about,)*
+                }
+            }
         }
     };
 }
 
 kinds! {
-    /// A program made anew.
-    Compiled "compiled",
-    /// Why a graph does not compile.
-    Reason "reasons",
-    /// A knob or an input's value refused.
-    Refused "refused",
-    Failure "failures",
-    Restart "restarts",
-    /// A build finished or failed, kept builds removed.
-    Build "builds",
-    Swap "swaps",
-    Check "checks",
-    /// A file written or not.
-    File "files",
-    /// A command that could not be made.
-    Command "commands",
-    Other "other",
+    Compiled "compiled" "a program made anew",
+    Reason "reasons" "why a graph does not compile",
+    Refused "refused" "a knob or an input's value refused",
+    Failure "failures" "a program that failed while running",
+    Restart "restarts" "a renderer started again",
+    Build "builds" "a build finished or failed, kept builds removed",
+    Swap "swaps" "a program swapped in for the one running",
+    Check "checks" "the check of a frame against the reference",
+    File "files" "a file written or not",
+    Command "commands" "a command that could not be made",
+    Other "other" "anything else",
 }
 
 impl Kind {

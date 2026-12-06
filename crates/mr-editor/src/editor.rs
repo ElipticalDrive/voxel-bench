@@ -569,10 +569,16 @@ impl Editor {
         Offer { library: &self.library, graph, recent: &self.recent, around, typed, heads: &self.heads }
     }
 
-    /// What a picker lists, `typed` in its filter: [`choose::groups`], the palette's commands
-    /// that cannot be made now saying why.
+    /// What a picker lists, `typed` in its filter: [`choose::groups`] (the palette's knowing the
+    /// open graphs), the palette's commands that cannot be made now saying why.
     pub fn groups(&self, typed: &str, choice: &Choice) -> Vec<choose::Group> {
-        let mut all = choose::groups(&self.offer(typed), choice);
+        let mut all = match choice {
+            Choice::Palette { line, args } => {
+                let graphs: Vec<(String, String)> = self.graphs.iter().map(|o| (o.name(&self.graphs), o.doc.path.as_ref().map_or("no file".into(), |p| p.display().to_string()))).collect();
+                crate::palette::groups(&self.offer(typed), line, *args, &graphs)
+            }
+            _ => choose::groups(&self.offer(typed), choice),
+        };
         if matches!(choice, Choice::Palette { line, .. } if line.is_empty()) {
             all.iter_mut().flat_map(|g| &mut g.entries).for_each(|e| e.no = self.unable(&e.key));
         }
