@@ -247,7 +247,7 @@ fn a_better_technique_replaces_the_recorded_distribution() {
 /// One output's score: `equal` of 100, the rest differing in kind `kind`.
 fn score(equal: usize, kind: &str) -> Vec<Output> {
     let kinds = if equal < 100 { vec![Kind { name: kind.into(), count: 100 - equal, steps: None }] } else { vec![] };
-    vec![Output { name: "out".into(), equal, total: 100, kinds }]
+    vec![Output { name: "out".into(), equal, total: 100, kinds, changed: vec![] }]
 }
 
 /// The scores of key `k` at seeds from `first`.

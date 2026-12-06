@@ -222,6 +222,22 @@ pub struct Compared {
     pub total: usize,
     /// The differences found, per kind in the order first met.
     pub kinds: Vec<Kind>,
+    /// Per input of the output's type and item count, how many of the output's elements
+    /// differ bit for bit from the input's ([`Changed`]): what the node did to what it was fed.
+    pub changed: Vec<Changed>,
+}
+
+/// How many of an output's elements differ bit for bit from those of an input of its type, of
+/// all compared (over every seed and frame where both held as many): none is a node doing
+/// nothing to that input where it was checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changed {
+    /// The input's name.
+    pub input: String,
+    /// The elements differing.
+    pub count: usize,
+    /// The elements compared.
+    pub total: usize,
 }
 
 /// The differences of one kind: how many elements differ so, and for a kind counted in steps
@@ -242,12 +258,30 @@ pub struct Kind {
 impl Compared {
     /// An output of the stored type `stored`, nothing compared yet.
     pub fn new(output: &str, stored: &Stored) -> Compared {
-        Compared { output: output.into(), measure: stored.measure, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![] }
+        Compared { output: output.into(), measure: stored.measure, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![] }
     }
 
     /// Whether its type states a measure.
     pub fn measured(&self) -> bool {
         self.measure.is_some()
+    }
+
+    /// Counts one frame's elements of the output, `ours`, differing bit for bit from those of
+    /// input `input`, `fed` ([`Changed`]); a frame where they hold not as many is not counted.
+    pub fn add_changed(&mut self, input: &str, ours: &[u32], fed: &[u32]) {
+        let k = match self.changed.iter().position(|c| c.input == input) {
+            Some(k) => k,
+            None => {
+                self.changed.push(Changed { input: input.into(), count: 0, total: 0 });
+                self.changed.len() - 1
+            }
+        };
+        if ours.len() != fed.len() {
+            return;
+        }
+        let c = &mut self.changed[k];
+        c.count += ours.chunks(self.words).zip(fed.chunks(self.words)).filter(|(x, y)| x != y).count();
+        c.total += ours.len().div_ceil(self.words);
     }
 
     /// The differences of kind `name` found, if any.
@@ -1086,6 +1120,17 @@ fn ref_output(port: &str, k: usize) -> String {
     if k == 0 { format!("{port}~reference") } else { format!("{port}~reference~{k}") }
 }
 
+/// The inputs among `inputs` of output `port`'s type, by name: those whose values the output's
+/// are counted changed from ([`Changed`]); none for most outputs (a storage, a query, a ray).
+fn alike_inputs<'a>(port: &'a crate::Port, inputs: &'a [crate::Port]) -> impl Iterator<Item = &'static str> + 'a {
+    inputs.iter().filter(|i| i.ty == port.ty).map(|i| i.name)
+}
+
+/// The name of the graph output showing what input `port` of the checked node was fed.
+fn fed_output(port: &str) -> String {
+    format!("{port}~fed")
+}
+
 /// The graphs comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
 /// rank) at `place` for one seed, in the order to try; outputs named `PORT` and
 /// `PORT~reference` (`PORT~reference~K` for rank `K`). With `whole` the node is placed there;
@@ -1095,7 +1140,7 @@ fn ref_output(port: &str, k: usize) -> String {
 fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
         let sets = contract_graphs(name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
-        return Ok(Candidates { sets, shown: vec![] });
+        return Ok(Candidates { sets, shown: vec![], alike: vec![] });
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut base = Graph::default();
@@ -1130,6 +1175,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     // ones must have one; a stored type's probe judges what its contract leaves free, such as
     // order), stored ones without a probe directly.
     let mut shown: Vec<(usize, Shown)> = vec![];
+    let mut alike = vec![];
     let parts = |p: &crate::Port| p.parts.as_ref().map_or(vec![], |t| t.parts.iter().map(|q| q.name).collect::<Vec<_>>());
     for (o, port) in c.outputs.iter().enumerate() {
         let rk = paired(&c.outputs, o, &r.outputs);
@@ -1147,6 +1193,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
                 names.push((ref_output(port.name, k), parts(&r.outputs[rk])));
             }
             shown.push((o, names));
+            alike.extend(alike_inputs(port, &c.inputs).map(|i| (port.name, i)));
             continue;
         }
         let (probe, pc) = probe.ok_or(format!("no probe of {}", port.ty_name))?;
@@ -1207,7 +1254,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         feeds.push(Feed { input: i, c: input.name, r: ri, refs: refs.clone(), ways });
     }
-    Ok(Candidates { sets: vec![(base, feeds)], shown })
+    Ok(Candidates { sets: vec![(base, feeds)], shown, alike })
 }
 
 /// A node's iterated edges, as [`iterations`] gives them.
@@ -1232,6 +1279,9 @@ struct Candidates {
     /// (theirs and the reference's, directly or through a probe), each with the parts its
     /// type states, by name.
     shown: Vec<(usize, Shown)>,
+    /// Each output of the checked node shown directly with an input of its type: (output,
+    /// input); what the input is fed is shown too ([`fed_output`]), to count what changed.
+    alike: Vec<(&'static str, &'static str)>,
 }
 
 impl Candidates {
@@ -1241,6 +1291,11 @@ impl Candidates {
 
     fn extend(&mut self, other: Candidates) {
         self.sets.extend(other.sets);
+        for a in other.alike {
+            if !self.alike.contains(&a) {
+                self.alike.push(a);
+            }
+        }
         for (o, names) in other.shown {
             match self.shown.iter_mut().find(|(p, _)| *p == o) {
                 Some((_, mine)) => mine.extend(names.into_iter().filter(|n| !mine.contains(n)).collect::<Vec<_>>()),
@@ -1311,6 +1366,11 @@ impl Candidates {
             let (way, id, port) = &feed.ways[w];
             let from = splice(&mut g, way, &format!("i{}w{w}_", feed.input), id);
             g.edges.push(edge((&from, port), ("c", feed.c)));
+            if self.alike.iter().any(|&(_, i)| i == feed.c) {
+                // Asking no part of its own: the feed holds what the nodes read, as without it.
+                g.outputs.push((fed_output(feed.c), End { node: from.clone(), port: port.to_string() }));
+                g.asked.push((fed_output(feed.c), vec![]));
+            }
             for id in &feed.refs {
                 g.edges.push(edge((&from, port), (id, feed.r)));
             }
@@ -1860,6 +1920,13 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
                 ideal.equal += c.equal - equal;
                 ideal.total += c.total - total;
             }
+            let words = |name: &str| outputs.iter().find(|(n, ..)| n == name).map(|(_, w, _)| &w[..]);
+            for &(out, input) in &candidates.alike {
+                let (Some(ours), Some(fed)) = (words(out), words(&fed_output(input))) else { continue };
+                if let Some(c) = ideal.outputs.iter_mut().find(|c| c.output == out) {
+                    c.add_changed(input, ours, fed);
+                }
+            }
         }
         kept = ideal;
         next = seeds.next();
@@ -1885,6 +1952,24 @@ mod tests {
         };
         (out.equal, out.total, out.kinds) = (equal, 100, vec![kind]);
         Ideal { equal, total: 100, outputs: vec![out], ..Default::default() }
+    }
+
+    /// What changed is counted per element bit for bit (equal, wholly different, one element
+    /// different), not where the two hold not as many, and only from inputs of the output's
+    /// type: an output of no input's type has no field.
+    #[test]
+    fn what_an_output_changed_from_an_input_of_its_type_is_counted() {
+        let stored = crate::Stored::new(2, |_| vec![], |_, _| Box::new(()));
+        let mut c = Compared::new("out", &stored);
+        c.add_changed("same", &[1, 2, 3, 4], &[1, 2, 3, 4]);
+        c.add_changed("other", &[1, 2, 3, 4], &[5, 6, 7, 8]);
+        c.add_changed("one", &[1, 2, 3, 4], &[1, 2, 3, 5]);
+        c.add_changed("one", &[1, 2], &[1, 2, 3, 4]);
+        let said = |input: &str| c.changed.iter().find(|d| d.input == input).map(|d| (d.count, d.total));
+        assert_eq!((said("same"), said("other"), said("one")), (Some((0, 2)), Some((2, 2)), Some((1, 2))));
+        let (out, a, b) = (crate::Port::of::<u32>("out"), crate::Port::of::<u32>("a"), crate::Port::of::<f32>("b"));
+        assert_eq!(alike_inputs(&out, &[a.clone(), b.clone(), a]).collect::<Vec<_>>(), ["a", "a"]);
+        assert_eq!(alike_inputs(&crate::Port::of::<i64>("out"), &[b]).count(), 0);
     }
 
     #[test]

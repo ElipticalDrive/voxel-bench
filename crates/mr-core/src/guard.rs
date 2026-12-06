@@ -25,7 +25,12 @@
 //! keys alone, so checks of different components are recorded apart), one line per key and
 //! output, tab-separated:
 //! `KEY  OUTPUT  EQUAL/TOTAL  [KIND=COUNT[ largest STEPS by N0,N1,...]]...` (`by`: how many
-//! differ by 0 steps, 1, 2-3, 4-7, ...), `#` starting a comment. It is written only when asked
+//! differ by 0 steps, 1, 2-3, 4-7, ...), `#` starting a comment, then for an output shown with
+//! an input of its type and item count, per such input, `changed=N/TOTAL of INPUT`: how many of
+//! its values differ bit for bit from the input's ([`crate::check::Changed`]; a file holding one
+//! says so in a third head line). None changed is a failure ([`unchanged`]): the technique and
+//! its reference both did nothing where checked, and the record would read as exact while
+//! comparing the identity with the identity. It is written only when asked
 //! ([`Records::take`], then [`Records::write`] of the components asked); judging never writes.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
@@ -56,6 +61,9 @@ pub struct Output {
     pub total: usize,
     /// The kinds of difference of the others.
     pub kinds: Vec<Kind>,
+    /// Per input of the output's type and item count: (input, elements differing bit for bit
+    /// from the input's, elements compared) ([`crate::check::Changed`]).
+    pub changed: Vec<(String, usize, usize)>,
 }
 
 /// One kind of difference as recorded.
@@ -294,10 +302,33 @@ pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Uns
         Ok(i) if i.compared_none() => (None, Verdict::Unchecked(crate::check::NO_SCORE.into())),
         Ok(i) => {
             let now = recorded(i);
-            let verdict = judge(was, &now);
+            let verdict = match unchanged(&now) {
+                Some(why) => Verdict::Failed(why),
+                None => judge(was, &now),
+            };
             (Some(now), verdict)
         }
     }
+}
+
+/// Why score `now` may not stand, if an output of it changed none of an input's elements of
+/// its type and item count it was compared with: the node and its reference did nothing to what
+/// they were fed, both are the identity there, and a record would read as exact while
+/// comparing nothing the technique does.
+pub fn unchanged(now: &Recorded) -> Option<String> {
+    let said: Vec<String> = now
+        .iter()
+        .flat_map(|o| o.changed.iter().filter(|(_, n, total)| *n == 0 && *total > 0).map(move |(input, _, total)| (o, input, total)))
+        .map(|(o, input, total)| {
+            format!(
+                "{}: changed=0/{total} of {input}: the technique did nothing on the probe (each value of its output equals \
+                 the input's bit for bit), so its record would read as exact while comparing the identity with the identity; \
+                 probe it at knob values that do something (its knobs' defaults or the setting its reference is compared at)",
+                o.name
+            )
+        })
+        .collect();
+    (!said.is_empty()).then(|| said.join("; "))
 }
 
 /// An ideal-ness as recorded.
@@ -309,6 +340,7 @@ pub fn recorded(i: &Ideal) -> Recorded {
             equal: c.equal,
             total: c.total,
             kinds: c.kinds.iter().map(|k| Kind { name: k.name.to_string(), count: k.count, steps: k.largest.map(|l| (l, k.steps.clone())) }).collect(),
+            changed: c.changed.iter().map(|d| (d.input.clone(), d.count, d.total)).collect(),
         })
         .collect()
 }
@@ -419,8 +451,17 @@ pub fn line(o: &Output) -> String {
             s += &format!(" largest {largest} by {}", by.join(","));
         }
     }
+    for (input, n, total) in &o.changed {
+        s += &format!("\t{CHANGED}{n}/{total} of {input}");
+    }
     s
 }
+
+/// What starts a field of the elements changed from an input ([`Output::changed`]).
+const CHANGED: &str = "changed=";
+
+/// The comment line a record holding a field of [`CHANGED`] adds to its head.
+const CHANGED_HEAD: &str = "# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.\n";
 
 impl Records {
     /// Reads a record from its text.
@@ -435,8 +476,14 @@ impl Records {
             let [key, name, share, kinds @ ..] = fields.as_slice() else { return Err(bad("fewer than three fields")) };
             let (equal, total) = share.split_once('/').ok_or_else(|| bad("no EQUAL/TOTAL"))?;
             let number = |s: &str| s.trim().parse::<usize>().map_err(|_| bad("not a number"));
-            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, kinds: vec![] };
+            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, kinds: vec![], changed: vec![] };
             for k in kinds {
+                if let Some(rest) = k.strip_prefix(CHANGED) {
+                    let (share, input) = rest.split_once(" of ").ok_or_else(|| bad("a change without `of`"))?;
+                    let (n, total) = share.split_once('/').ok_or_else(|| bad("a change without N/TOTAL"))?;
+                    out.changed.push((input.to_string(), number(n)?, number(total)?));
+                    continue;
+                }
                 let (kind, rest) = k.split_once('=').ok_or_else(|| bad("a kind without `=`"))?;
                 let (count, steps) = match rest.split_once(" largest ") {
                     Some((c, l)) => {
@@ -496,6 +543,9 @@ impl Records {
     /// The record as text, keys sorted.
     pub fn text(&self) -> String {
         let mut s = String::from("# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.\n# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.\n");
+        if self.scores.values().flatten().any(|o| !o.changed.is_empty()) {
+            s += CHANGED_HEAD;
+        }
         for (key, outputs) in &self.scores {
             for o in outputs {
                 s += &format!("{key}\t{}\n", line(o));
@@ -613,7 +663,7 @@ mod tests {
     fn a_score_that_compared_nothing_is_no_score() {
         let stored = crate::Stored::new(1, |_| vec![], |_, _| Box::new(()));
         let none = Ideal { outputs: vec![Compared::new("out", &stored)], ..Default::default() };
-        let was = vec![Output { name: "out".into(), equal: 3, total: 3, kinds: vec![] }];
+        let was = vec![Output { name: "out".into(), equal: 3, total: 3, kinds: vec![], changed: vec![] }];
         for w in [None, Some(&was)] {
             let (now, v) = verdict(w, &Ok(none.clone()));
             assert!(now.is_none() && matches!(&v, Verdict::Unchecked(why) if why == NO_SCORE), "{v:?}");
@@ -624,11 +674,44 @@ mod tests {
         assert!(now.is_some() && matches!(v, Verdict::New), "{v:?}");
     }
 
+    /// The elements changed from an input stand on the output's line and read back; a line
+    /// without them is as before, byte for byte, and only a file holding one has the head line
+    /// saying what it is.
+    #[test]
+    fn what_changed_stands_on_the_line() {
+        let plain = "a vs b (x)\thits\t3/4\tunequal=1\n";
+        let r = Records::parse(plain).unwrap();
+        assert!(r.text().ends_with(plain) && !r.text().contains(CHANGED_HEAD), "{}", r.text());
+        let changed = "a vs b (x)\tcolours\t4/4\tchanged=3/4 of colours\tchanged=0/4 of under\n";
+        let r = Records::parse(changed).unwrap();
+        assert_eq!(r.scores.values().next().unwrap()[0].changed, [("colours".to_string(), 3, 4), ("under".to_string(), 0, 4)]);
+        assert!(r.text().ends_with(changed) && r.text().contains(CHANGED_HEAD), "{}", r.text());
+        assert_eq!(Records::parse(&r.text()).unwrap(), r);
+    }
+
+    /// An output that changed none of an input's elements fails, recorded or not, with what it
+    /// means and what to do: the technique and its reference are both the identity there.
+    #[test]
+    fn a_score_that_changed_nothing_fails() {
+        let stored = crate::Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let mut out = Compared::new("out", &stored);
+        out.add_any(&[1, 2], &[&[1, 2]]);
+        out.add_changed("in", &[1, 2], &[1, 2]);
+        let ideal = Ideal { equal: 2, total: 2, outputs: vec![out.clone()], ..Default::default() };
+        for was in [None, Some(&recorded(&ideal))] {
+            let (now, v) = verdict(was, &Ok(ideal.clone()));
+            assert!(now.is_some() && matches!(&v, Verdict::Failed(why) if why.contains("changed=0/2 of in") && why.contains("did nothing on the probe") && why.contains("knob values that do something")), "{v:?}");
+        }
+        out.add_changed("in", &[1, 2], &[1, 3]);
+        let (_, v) = verdict(None, &Ok(Ideal { equal: 2, total: 2, outputs: vec![out], ..Default::default() }));
+        assert!(matches!(v, Verdict::New), "{v:?}");
+    }
+
     /// A sample with fewer elements, all of them equal, is worse than the record: lost coverage
     /// is seen; more elements, all equal, are equal to it.
     #[test]
     fn fewer_elements_compared_than_recorded_is_worse() {
-        let out = |equal, total| vec![Output { name: "out".into(), equal, total, kinds: vec![] }];
+        let out = |equal, total| vec![Output { name: "out".into(), equal, total, kinds: vec![], changed: vec![] }];
         let v = judge(Some(&out(4, 4)), &out(2, 2));
         assert!(matches!(&v, Verdict::Worse(why) if why.contains("2 elements compared, was 4")), "{v:?}");
         assert_eq!(judge(Some(&out(4, 4)), &out(4, 4)), Verdict::Equal);
