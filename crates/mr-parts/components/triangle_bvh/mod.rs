@@ -57,6 +57,9 @@ const WGSL: &str = concat!(
     crate::edges::triangles::meet_wgsl!(),
     "
 ",
+    crate::edges::triangles::hit_wgsl!(),
+    "
+",
     crate::box_tree::enters_wgsl!(),
     "
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
@@ -94,17 +97,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     }
     var miss: $type.query;
     if (best < 0) { return miss; }
-    let k = u32(best);
-    let cell = ray_query_cell_behind(ray, bt, f32($knob.behind));
-    var h: $type.query;
-    h.t = bt; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * k + 9u];
-$holds query.orientation
-    let a = $self.corner(k, 0u);
-    let n = triangle_cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);
-    let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);
-    h.nx = m.x; h.ny = m.y; h.nz = m.z;
-$end
-    return h;
+    return $self.hit(u32(best), ray, bt, facing, f32($knob.behind));
 }
 "
 );

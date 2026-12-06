@@ -38,6 +38,31 @@ macro_rules! meet_wgsl {
 }
 pub(crate) use meet_wgsl;
 
+/// The WGSL of the hit on triangle `k` of a list `corner_wgsl!` reads: `fn $self.hit(k, ray, t,
+/// facing, behind) -> $type.query`, the distance `t`, the cell `behind` past it, the material
+/// and, where asked for, the unit normal turned towards the side the ray came from (`facing`:
+/// it met the side the corners' normal points to; [`orientation32`]). Needs `triangle_cross` and
+/// the list's tenth word per triangle as the material.
+macro_rules! hit_wgsl {
+    () => {
+        concat!(
+            "fn $self.hit(k: u32, ray: Ray, t: f32, facing: bool, behind: f32) -> $type.query {\n",
+            "    let cell = ray_query_cell_behind(ray, t, behind);\n",
+            "    var h: $type.query;\n",
+            "    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * k + 9u];\n",
+            "$holds query.orientation\n",
+            "    let a = $self.corner(k, 0u);\n",
+            "    let n = triangle_cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);\n",
+            "    let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);\n",
+            "    h.nx = m.x; h.ny = m.y; h.nz = m.z;\n",
+            "$end\n",
+            "    return h;\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use hit_wgsl;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Triangle {
     /// Its corners a, b, c.
