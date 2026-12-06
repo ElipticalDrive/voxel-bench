@@ -1,0 +1,25 @@
+# The spine with dilation on its finished image inside the graph: its colours through
+# morphology ahead of the output node.
+input view : View w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node store = dense_grid
+node walk = dda
+node prim = primary
+node shade = face_shade
+node post = morphology
+edge world -> store.changes
+edge store.volume -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> prim.view
+edge view -> shade.view
+edge shade.colour -> post.colour
+edge view -> post.view
+output image = post.morphed
