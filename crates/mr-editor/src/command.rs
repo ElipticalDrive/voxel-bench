@@ -6,7 +6,7 @@ use mr_core::graph::{End, INPUT_PORT};
 use crate::{
     boundary::Change,
     choose::Choice,
-    doc::{Edit, EdgeId, Item, Timing},
+    doc::{Edit, EdgeId, FUSIONS, Item, Timing},
     docks::{Group, Place, Side},
     gesture::{Drag, Held, Loose},
     said::Kind,
@@ -369,22 +369,15 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["rebind", a, b, c, d] => Edit::Rebind { edge: edge(a, b)?, to: edge(c, d)? },
         ["timing", a, b, t] => Edit::SetTiming {
             edge: edge(a, b)?,
-            timing: match *t {
-                "in-frame" => Timing::InFrame,
-                "late" => Timing::Late,
-                "async" => Timing::Async,
-                "iterated" => Timing::Iterated,
-                _ => return Err(format!("`{t}` is not in-frame, late, async or iterated")),
-            },
+            timing: Timing::ALL.iter().find(|w| w.1 == *t).map(|w| w.0).ok_or_else(|| {
+                format!("`{t}` is not {}", Timing::ALL.iter().map(|w| w.1).collect::<Vec<_>>().join(", "))
+            })?,
         },
         ["fusion", a, b, f] => Edit::SetFusion {
             edge: edge(a, b)?,
-            fuse: match *f {
-                "rules" => None,
-                "fuse" => Some(true),
-                "apart" => Some(false),
-                _ => return Err(format!("`{f}` is not rules, fuse or apart")),
-            },
+            fuse: FUSIONS.iter().find(|w| w.1 == *f).map(|w| w.0).ok_or_else(|| {
+                format!("`{f}` is not {}", FUSIONS.iter().map(|w| w.1).collect::<Vec<_>>().join(", "))
+            })?,
         },
         ["edge-knob", a, b, knob, v] => Edit::SetEdgeKnob { edge: edge(a, b)?, knob: s(knob), value: number(v)? },
         ["add-gate", a, b] => Edit::AddGate { edge: edge(a, b)? },

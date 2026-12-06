@@ -3,13 +3,14 @@
 //! as any picker's entries are.
 //! A command with arguments asks for each in turn, offering the choices the editor knows (the
 //! panes, places, sides, groups of tabs, the words a command takes, the open graphs, the
-//! commands, the log's kinds, the shown graph's nodes, inputs, outputs, ports, kernels, an
+//! commands, the log's kinds, edges' timings and fusions, the shown graph's nodes, inputs, outputs, ports, kernels, an
 //! input's fields, a node's knobs and a knob's modes, the library's components, worlds and
 //! their settings, APIs, devices and stored types) and what is typed;
 //! whole, the line is made as the script makes it.
 use crate::{
     choose::{Choice, Entry, Group, Offer},
     command::{Ask, Command},
+    doc::{FUSIONS, Timing},
     docks::{self, Place, Side},
     said::Kind,
     script::{COMMANDS, Step},
@@ -132,6 +133,8 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         "API" => o.library.apis.iter().map(|a| (a.to_string(), "an API a node's code may be in".to_string())).collect(),
         "DEV,DEV" => o.library.devices.iter().map(|d| (d.name.to_string(), format!("a device; APIs: {}", d.apis.join(", ")))).collect(),
         "TYPE" => o.library.stored_types().into_iter().map(|(t, f)| (t.to_string(), format!("fields: {}", f.join(", ")))).collect(),
+        "T" => Timing::ALL.iter().map(|t| (t.1.to_string(), t.2.to_string())).collect(),
+        "F" => FUSIONS.iter().map(|f| (f.1.to_string(), f.2.to_string())).collect(),
         "A.out" | "C.out" => ports(true),
         "B.in" | "D.in" => ports(false),
         // A field of the input named before it.

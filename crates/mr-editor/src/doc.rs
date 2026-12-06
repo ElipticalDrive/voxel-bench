@@ -143,6 +143,14 @@ impl Layout {
     }
 }
 
+/// Whether an edge is fused (`Some(true)`), kept apart, or as the rules decide (`None`): each with
+/// its word in a script and what it is.
+pub const FUSIONS: [(Option<bool>, &str, &str); 3] = [
+    (None, "rules", "fused or not as the rules decide"),
+    (Some(true), "fuse", "its two nodes made in one piece of code"),
+    (Some(false), "apart", "its two nodes kept in separate code"),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timing {
     InFrame,
@@ -152,6 +160,14 @@ pub enum Timing {
 }
 
 impl Timing {
+    /// Each timing with its word in a script and what it is.
+    pub const ALL: [(Timing, &str, &str); 4] = [
+        (Timing::InFrame, "in-frame", "handed on within the frame it is made in"),
+        (Timing::Late, "late", "handed on to the next frame"),
+        (Timing::Async, "async", "handed on when it is ready, no frame waiting for it"),
+        (Timing::Iterated, "iterated", "fed back to the node it comes from, round after round"),
+    ];
+
     /// Of an edge.
     pub fn of(e: &EdgeSpec) -> Timing {
         match e {
