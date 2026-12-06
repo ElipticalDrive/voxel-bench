@@ -99,7 +99,9 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
 }
 
 /// The same walk in WGSL.
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    crate::edges::voxel_volume::stepping::hit_wgsl!(),
+    "
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var miss: $type.query;
     var w = volume_dda_enter(ray, $volume.bounds_min(), $volume.bounds_max(), tmax);
@@ -157,20 +159,15 @@ $else
         let m = $volume.material(w.cell);
 $end
         if (m != 0u) {
-            var h: $type.query;
-            h.t = w.t; h.cx = w.cell.x; h.cy = w.cell.y; h.cz = w.cell.z; h.material = m;
-$holds query.orientation
-            let normal = volume_dda_normal(w);
-            h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);
-$end
-            return h;
+            return $self.hit(w, m);
         }
         w = volume_dda_step(w, ray);
         if (!w.inside) { return miss; }
     }
     return miss;
 }
-";
+"
+);
 
 /// The node; its field: the parts its query's hits hold ([`ray_query::held_out`]).
 pub struct Node<C>(u32, PhantomData<C>);

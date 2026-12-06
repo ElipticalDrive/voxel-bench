@@ -318,3 +318,23 @@ fn volume_dda_normal(w: VolumeDda) -> vec3<i32> {
     return n;
 }
 ";
+
+/// The WGSL of the hit a walk reports at the cell its stepping stands in (`w`) of material `m`:
+/// `fn $self.hit(w: VolumeDda, m: u32) -> $type.query`, the distance, the cell, the material
+/// and, where asked for, the face entered across.
+macro_rules! hit_wgsl {
+    () => {
+        concat!(
+            "fn $self.hit(w: VolumeDda, m: u32) -> $type.query {\n",
+            "    var h: $type.query;\n",
+            "    h.t = w.t; h.cx = w.cell.x; h.cy = w.cell.y; h.cz = w.cell.z; h.material = m;\n",
+            "$holds query.orientation\n",
+            "    let normal = volume_dda_normal(w);\n",
+            "    h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);\n",
+            "$end\n",
+            "    return h;\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use hit_wgsl;
