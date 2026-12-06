@@ -401,6 +401,37 @@ pub trait Holding {
     fn run<S: Set>(&mut self, io: &mut Io);
 }
 
+/// The hits of a scatter and their distances (infinite for a miss): `landed` of each item (its
+/// index, the item count, the item, a list to fill with the pixel, the distance and the hit of
+/// each pixel it lands on) over `size` pixels, the nearest hit per pixel winning, of equally
+/// near ones the first.
+pub fn nearest_wins<S: Set, T>(
+    size: usize,
+    items: impl ExactSizeIterator<Item = T>,
+    mut landed: impl FnMut(u32, u32, T, &mut Vec<(u32, f32, Hit<S>)>),
+) -> (Vec<Hit<S>>, Vec<f32>) {
+    let mut near = vec![f32::INFINITY; size];
+    let mut values = vec![Hit::<S>::MISS; size];
+    let mut list = vec![];
+    let count = items.len() as u32;
+    for (i, item) in items.enumerate() {
+        landed(i as u32, count, item, &mut list);
+        for (k, t, hit) in list.drain(..) {
+            if t < near[k as usize] {
+                (near[k as usize], values[k as usize]) = (t, hit);
+            }
+        }
+    }
+    (values, near)
+}
+
+/// The distances at output 0 as its keys if a reader wants them (`None` for a miss).
+pub fn put_distances(io: &mut Io, near: &[f32]) {
+    if io.wants_keys(0) {
+        io.put_keys(0, &near.iter().map(|&t| t.is_finite().then_some(t)).collect::<Vec<_>>());
+    }
+}
+
 /// Runs `node` with its hits holding the parts set in `held`.
 pub fn run<N: Holding>(node: &mut N, held: u32, io: &mut Io) {
     pick(held, Running(node, io))

@@ -94,23 +94,11 @@ impl ray_query::Holding for Node {
         let tris: &triangles::Value = io.input(0);
         let screen = io.extent;
         let size = screen[0] as usize * screen[1] as usize;
-        let mut near = vec![f32::INFINITY; size];
-        let mut values = vec![Hit::<O>::MISS; size];
-        let mut landed = vec![];
-        let count = tris.len() as u32;
-        for (i, tri) in tris.iter().enumerate() {
-            hits(self, i as u32, count, screen, &**cam, tri, &mut landed);
-            // The nearest wins, of equally near ones the first.
-            for (k, t, hit) in landed.drain(..) {
-                if t < near[k as usize] {
-                    (near[k as usize], values[k as usize]) = (t, hit);
-                }
-            }
-        }
+        let (values, near) = ray_query::nearest_wins::<O, _>(size, tris.iter(), |i, count, tri, landed| {
+            hits(self, i, count, screen, &**cam, tri, landed)
+        });
         io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
-        if io.wants_keys(0) {
-            io.put_keys(0, &near.iter().map(|&t| t.is_finite().then_some(t)).collect::<Vec<_>>());
-        }
+        ray_query::put_distances(io, &near);
     }
 }
 
