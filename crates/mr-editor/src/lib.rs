@@ -9,6 +9,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Every glyph or text the canvas draws as a mark, written once: a literal for `concat!` (the
+/// rows of [`explain::MARKS`]) and the constants of [`scene`] drawn from.
+macro_rules! glyph {
+    (warning) => { "⚠" };
+    (gates) => { "⛩" };
+    (observed) => { "👁" };
+    (open) => { "⏷" };
+    (closed) => { "⏵" };
+    (rounds) => { "↻" };
+    (building) => { "◔ building" };
+    (unchanged) => { "◌ unchanged" };
+    (iterated) => { "↻ iterated" };
+}
+
 pub mod boundary;
 pub mod catalogue;
 pub mod choose;

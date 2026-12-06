@@ -237,6 +237,7 @@ the canvas, the legend and this document read one table of marks.
 | a red hollow ring on an input port | it needs a connection and has none |
 | a grey hollow ring | it may go without one |
 | an orange hollow ring | one of its group (`one_of`) is needed, none bound |
+| a red hollow ring on a port its component does not declare | meaning not stated |
 | a red outline, `⚠`, red text under the header | a reason names the node (its whole text), or the library refuses its component's description (why) |
 | `failed at NODE: REASON` in white | the running program failed in the node |
 | a dim knob | it is at its default |
@@ -251,7 +252,6 @@ the canvas, the legend and this document read one table of marks.
 | `fuse`, `apart` | the user's own fusion mark |
 | `⛩ N` | N gates on the edge |
 | `👁 NAME` | the edge is observed under NAME |
-| a red hollow ring on a port its component does not declare | meaning not stated |
 | a white ring around an input port while a wire is dragged | meaning not stated |
 | an arrowhead at a wire's end | meaning not stated |
 | `⏷`/`⏵` and a line over a node's knobs | meaning not stated |

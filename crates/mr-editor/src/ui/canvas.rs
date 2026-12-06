@@ -189,7 +189,7 @@ fn badges(line: &Line) -> Vec<String> {
         Timing::InFrame => None,
         Timing::Late => Some("late"),
         Timing::Async => Some("async"),
-        Timing::Iterated => Some("↻ iterated"),
+        Timing::Iterated => Some(scene::ITERATED),
     };
     // Once per way it was made, each outcome once.
     let mut how: Vec<_> = line.how.iter().filter_map(|h| outcome(&h.how)).collect();
@@ -1062,7 +1062,7 @@ impl Canvas {
         let at = |x: f32, y: f32| r.min + Vec2::new(x, y) * z;
         let mut x = PAD;
         if node.faulty || !node.known {
-            painter.text(at(x, 12.5), Align2::LEFT_CENTER, "⚠", frame.font(TITLE), look(Key::NodeWrong).words);
+            painter.text(at(x, 12.5), Align2::LEFT_CENTER, scene::WARNING, frame.font(TITLE), look(Key::NodeWrong).words);
             x += 17.0;
         }
         painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE), Color32::WHITE);
@@ -1129,7 +1129,7 @@ impl Canvas {
             let mark = look(Key::Fold);
             let colour = if fold.hovered() { Color32::WHITE } else { mark.words };
             painter.line_segment([row.left_top() + Vec2::new(PAD * z, 1.0), row.right_top() + Vec2::new(-PAD * z, 1.0)], Stroke::new(mark.width, mark.line));
-            let mark = if node.folded { "⏵" } else { "⏷" };
+            let mark = if node.folded { scene::CLOSED } else { scene::OPEN };
             painter.text(at(PAD, y + ROW / 2.0 + 1.0), Align2::LEFT_CENTER, format!("{mark} {what}"), frame.font(CHIP), colour);
             if fold.clicked() {
                 done.0.push(Command::Fold { item: node.item.clone(), on: !node.folded });
@@ -1217,7 +1217,7 @@ fn alone(ui: &Ui, node: &Node, r: Rect, frame: &Frame) {
     let wrong = node.faulty || !node.known;
     let mut x = PAD;
     if wrong {
-        painter.text(at(x, 12.5), Align2::LEFT_CENTER, "⚠", frame.font(TITLE * k), look(Key::NodeWrong).words);
+        painter.text(at(x, 12.5), Align2::LEFT_CENTER, scene::WARNING, frame.font(TITLE * k), look(Key::NodeWrong).words);
         x += 17.0;
     }
     painter.text(at(x, 12.5), Align2::LEFT_CENTER, &node.title, frame.font(TITLE * k), if wrong { look(Key::NodeWrong).words } else { Color32::WHITE });
@@ -1345,7 +1345,7 @@ pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
         Sample::Selected => wire(ui, &line(typed, Timing::InFrame, vec![]), &path, &frame, true, false, false),
         Sample::NodeWrong => {
             painter.rect(r.shrink(2.0), 3.0, l.fill, Stroke::new(l.width, l.line), StrokeKind::Inside);
-            painter.text(r.center(), Align2::CENTER_CENTER, "⚠", font, l.words);
+            painter.text(r.center(), Align2::CENTER_CENTER, scene::WARNING, font, l.words);
         }
         Sample::Failed => {
             painter.text(r.center(), Align2::CENTER_CENTER, "failed", font, l.words);
@@ -1355,7 +1355,7 @@ pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
         }
         Sample::Fold => {
             painter.line_segment([r.left_top() + Vec2::new(4.0, 3.0), r.right_top() + Vec2::new(-4.0, 3.0)], Stroke::new(l.width, l.line));
-            painter.text(r.center(), Align2::CENTER_CENTER, "⏷ knobs", font, l.words);
+            painter.text(r.center(), Align2::CENTER_CENTER, format!("{} knobs", scene::OPEN), font, l.words);
         }
         Sample::Node => {
             let b = r.shrink(3.0);

@@ -41,10 +41,23 @@ const FAULT: f32 = 215.0;
 const TYPE: f32 = 150.0;
 const SUMMARY: f32 = 235.0;
 /// What says that code of a node is being built: on its upper edge, taking no room in it.
-pub const BUILDING: &str = "◔ building";
+pub const BUILDING: &str = glyph!(building);
 /// On a box none of whose functions the last frame ran, and on one run in rounds.
-pub const UNCHANGED: &str = "◌ unchanged";
-pub const ROUNDS: &str = "↻";
+pub const UNCHANGED: &str = glyph!(unchanged);
+pub const ROUNDS: &str = glyph!(rounds);
+/// On a node a reason names, and in the legend's sample of it.
+pub const WARNING: &str = glyph!(warning);
+/// Before the number of gates on an edge.
+pub const GATES: &str = glyph!(gates);
+/// Before the name an edge is observed under.
+pub const OBSERVED: &str = glyph!(observed);
+/// Before a node's knobs, shown / folded away.
+pub const OPEN: &str = glyph!(open);
+pub const CLOSED: &str = glyph!(closed);
+/// The badge of an iterated wire.
+pub const ITERATED: &str = glyph!(iterated);
+/// Every glyph and text above, as the scan of the drawing's sources knows them.
+pub const GLYPHS: &[&str] = &[BUILDING, UNCHANGED, ROUNDS, WARNING, GATES, OBSERVED, OPEN, CLOSED, ITERATED];
 /// How much larger a header alone is.
 const ALONE: f32 = 1.25;
 
@@ -456,9 +469,9 @@ impl Scene {
             let name = EdgeId::of(e).to_string();
             let mut marks: Vec<String> = e.fuse.map(|f| if f { "fuse" } else { "apart" }.to_string()).into_iter().collect();
             if !e.gates.is_empty() {
-                marks.push(format!("⛩ {}", e.gates.len()));
+                marks.push(format!("{GATES} {}", e.gates.len()));
             }
-            marks.extend(e.observe.iter().map(|n| format!("👁 {n}")));
+            marks.extend(e.observe.iter().map(|n| format!("{OBSERVED} {n}")));
             let (reasons, timing) = (shown.at(&item), Timing::of(e));
             let how = shown.status.map_or(vec![], |s| s.edges_of(&name).cloned().collect());
             let ty = shown.library.edge_type(g, e);

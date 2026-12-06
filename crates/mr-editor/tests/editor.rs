@@ -1547,7 +1547,11 @@ fn the_document_names_every_pane_key_and_command() {
         has(format!("| {} | {} | {runs} |", g.names(), g.doc));
         g.runs.iter().for_each(|r| assert!(script::COMMANDS.iter().any(|c| c.0 == *r), "{}: no command {r}", g.doc));
     }
-    mr_editor::explain::MARKS.iter().for_each(|m| has(format!("| {} | {} |", m.mark, m.means)));
+    // The table of marks is the generated one, whole: same rows, same order, no other.
+    let generated = mr_editor::explain::table();
+    let at = lines.iter().position(|l| *l == "| Mark | Means |").expect("docs/editor.md has no table of marks");
+    let held = lines[at..].iter().take_while(|l| l.starts_with('|')).copied().collect::<Vec<_>>().join("\n");
+    assert_eq!(held, generated, "docs/editor.md's table of marks is not the generated one; paste:\n{generated}\n");
     // Every command the text form shows is in the table, and the table has no other.
     let shown: std::collections::BTreeSet<&str> = documented().iter().map(|l| l.split(' ').next().unwrap().to_string()).map(|s| &*Box::leak(s.into_boxed_str())).collect();
     let table: std::collections::BTreeSet<&str> = script::COMMANDS.iter().map(|c| c.0).collect();
