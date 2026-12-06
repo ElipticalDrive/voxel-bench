@@ -112,6 +112,7 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
 }
 
 pub mod box_tree;
+pub mod kd_tree;
 pub mod feed;
 pub(crate) mod featured;
 pub mod flown;
