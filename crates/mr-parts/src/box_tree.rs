@@ -3,10 +3,14 @@
 //! centres spread most over, down to leaves of at most [`LEAF`] items. The boxes are widened by
 //! a margin far above their rounding (2^-18 of their size, and 2^-18), so a ray meeting an item
 //! is found to enter every box holding it. Shared by the techniques over items of any kind
-//! (blocks, faces, points, triangles): a leaf holds the items' indices.
+//! (blocks, faces, points, triangles): a leaf holds the items' indices. The node layout, the
+//! margin, the walk and the flattening are shared too by the trees built by other rules ([`sah`],
+//! and the techniques' own: Morton codes, clustering, spatial splits), each keeping only its rule.
+
+pub mod sah;
 
 /// The most items a leaf holds.
-const LEAF: usize = 4;
+pub const LEAF: usize = 4;
 /// A node's `count` where it is an inner node.
 pub const INNER: u32 = u32::MAX;
 
@@ -29,9 +33,43 @@ pub struct Tree {
     pub order: Vec<u32>,
 }
 
-fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+/// The box `lo` .. `hi` widened by the margin.
+pub fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let m = |x: f32| x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0;
     (lo.map(|x| x - m(x)), hi.map(|x| x + m(x)))
+}
+
+/// The surface area of the box `lo` .. `hi` (an empty extent counts 0).
+pub fn area(lo: [f32; 3], hi: [f32; 3]) -> f32 {
+    let e = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(0.0));
+    2.0 * (e[0] * e[1] + e[1] * e[2] + e[2] * e[0])
+}
+
+/// The box `b` grown by one more, `x` (an empty one is `lo > hi`, as [`EMPTY`]).
+pub fn grow(b: &mut [[f32; 3]; 2], x: &[[f32; 3]; 2]) {
+    for a in 0..3 {
+        b[0][a] = b[0][a].min(x[0][a]);
+        b[1][a] = b[1][a].max(x[1][a]);
+    }
+}
+
+/// The box holding nothing.
+pub const EMPTY: [[f32; 3]; 2] = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+
+/// The 30-bit Morton code of a centroid: 10 bits per axis of its place in the centroids' bounds
+/// (size 0: 0), interleaved with x lowest of each triple.
+pub fn morton(c: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> u32 {
+    let spread = |mut v: u32| {
+        v = (v | (v << 16)) & 0x0300_00FF;
+        v = (v | (v << 8)) & 0x0300_F00F;
+        v = (v | (v << 4)) & 0x030C_30C3;
+        (v | (v << 2)) & 0x0924_9249
+    };
+    let q = |a: usize| {
+        let size = hi[a] - lo[a];
+        if size > 0.0 { ((1023.99 * (c[a] - lo[a]) / size) as u32).min(1023) } else { 0 }
+    };
+    spread(q(0)) | spread(q(1)) << 1 | spread(q(2)) << 2
 }
 
 /// The tree over `boxes` (each `[lo, hi]`).

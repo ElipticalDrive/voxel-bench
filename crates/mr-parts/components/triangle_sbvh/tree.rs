@@ -7,50 +7,8 @@
 //! boxes are widened by a margin far above their rounding (2^-18 of their size, and 2^-18), so a
 //! ray meeting a triangle is found to enter every box holding its parts.
 
-use crate::box_tree::box_enter;
-
-/// The most items a leaf holds.
-const LEAF: usize = 4;
-/// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Bound {
-    pub lo: [f32; 3],
-    pub hi: [f32; 3],
-    /// A leaf: its first item in [`Tree::order`]; an inner node: its first child (the other
-    /// follows it).
-    pub first: u32,
-    /// A leaf: how many items it holds; [`INNER`]: an inner node.
-    pub count: u32,
-}
-
-/// The nodes, the root first (a leaf of no items where there are none), and the items' indices
-/// in the order the leaves hold them.
-#[derive(Clone, Debug, Default)]
-pub struct Tree {
-    pub nodes: Vec<Bound>,
-    pub order: Vec<u32>,
-}
-
-fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let m = |x: f32| x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0;
-    (lo.map(|x| x - m(x)), hi.map(|x| x + m(x)))
-}
-
-fn area(lo: [f32; 3], hi: [f32; 3]) -> f32 {
-    let e = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(0.0));
-    2.0 * (e[0] * e[1] + e[1] * e[2] + e[2] * e[0])
-}
-
-fn grow(b: &mut [[f32; 3]; 2], x: &[[f32; 3]; 2]) {
-    for a in 0..3 {
-        b[0][a] = b[0][a].min(x[0][a]);
-        b[1][a] = b[1][a].max(x[1][a]);
-    }
-}
-
-const EMPTY: [[f32; 3]; 2] = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+use crate::box_tree::{Bound, EMPTY, INNER, LEAF, area, grow, widen};
+pub use crate::box_tree::Tree;
 
 /// A reference: a triangle's index and the box of the part of it a node holds.
 type Reference = (u32, [[f32; 3]; 2]);
@@ -331,44 +289,6 @@ fn plane(lo: f32, ext: f32, i: usize) -> f32 {
     lo + ext * i as f32 / BINS as f32
 }
 
-impl Tree {
-    /// The stored form: per node eight words, `lo`, `hi` (as `f32` bits), `first`, `count`.
-    pub fn node_words(&self) -> Vec<u32> {
-        self.nodes
-            .iter()
-            .flat_map(|b| {
-                let [lx, ly, lz] = b.lo.map(f32::to_bits);
-                let [hx, hy, hz] = b.hi.map(f32::to_bits);
-                [lx, ly, lz, hx, hy, hz, b.first, b.count]
-            })
-            .collect()
-    }
-
-    /// Calls `visit` with the items of every leaf the ray from `o` along `d` passes through
-    /// within the limit `visit` returns (the nearest hit so far), with a stack of nodes to visit.
-    #[inline]
-    pub fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32) -> f32) {
-        let mut limit = tmax;
-        let mut stack = [0u32; 64];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let b = &self.nodes[stack[top] as usize];
-            if box_enter(b.lo, b.hi, o, d, limit).is_none() {
-                continue;
-            }
-            if b.count == INNER {
-                stack[top] = b.first;
-                stack[top + 1] = b.first + 1;
-                top += 2;
-            } else {
-                for &i in &self.order[b.first as usize..(b.first + b.count) as usize] {
-                    limit = limit.min(visit(i));
-                }
-            }
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

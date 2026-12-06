@@ -1,29 +1,12 @@
-//! A bounding volume hierarchy over items given by their boxes: each node bounds its items, an
-//! inner node's items split in two at the median of their boxes' centres along the axis the
-//! centres spread most over, down to leaves of at most [`LEAF`] items. The boxes are widened by
-//! a margin far above their rounding (2^-18 of their size, and 2^-18), so a ray meeting an item
-//! is found to enter every box holding it. The nodes are stored reduced (Mahovsky and Wyvill,
+//! The median-split bounding volume hierarchy of [`box_tree`] over items given by their boxes
+//! (each node bounds its items, split at the median of their centres down to leaves of at most
+//! [`LEAF`](box_tree::LEAF) items, the boxes widened so a ray meeting an item enters every box
+//! holding it). The nodes are stored reduced (Mahovsky and Wyvill,
 //! 2006): the root's box in full, every other box as eight-bit steps of 1/255 of its parent's
 //! decoded box on each axis, rounded outward so the decoded box holds the true one; the walk
 //! decodes the children of a node from the node's own decoded box.
 
-use crate::box_tree::box_enter;
-
-/// The most items a leaf holds.
-const LEAF: usize = 4;
-/// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Bound {
-    pub lo: [f32; 3],
-    pub hi: [f32; 3],
-    /// A leaf: its first item in [`Tree::order`]; an inner node: its first child (the other
-    /// follows it).
-    pub first: u32,
-    /// A leaf: how many items it holds; [`INNER`]: an inner node.
-    pub count: u32,
-}
+use crate::box_tree::{self, Bound, INNER, box_enter};
 
 /// The nodes, the root first (a leaf of no items where there are none), and the items' indices
 /// in the order the leaves hold them.
@@ -39,17 +22,10 @@ pub struct Tree {
     pub root: [f32; 6],
 }
 
-fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let m = |x: f32| x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0;
-    (lo.map(|x| x - m(x)), hi.map(|x| x + m(x)))
-}
-
 /// The tree over `boxes` (each `[lo, hi]`).
 pub fn build(boxes: &[[[f32; 3]; 2]]) -> Tree {
-    let mut tree = Tree { nodes: vec![Bound::default()], order: (0..boxes.len() as u32).collect(), ..Tree::default() };
-    if !boxes.is_empty() {
-        split(boxes, &mut tree, 0, boxes.len(), 0);
-    }
+    let box_tree::Tree { nodes, order } = box_tree::build(boxes);
+    let mut tree = Tree { nodes, order, ..Tree::default() };
     tree.quantise();
     tree
 }
@@ -110,34 +86,6 @@ impl Tree {
             }
         }
     }
-}
-
-fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at: usize) {
-    let items = &mut tree.order[start..end];
-    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    let (mut clo, mut chi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    let centre = |i: u32, a: usize| (boxes[i as usize][0][a] + boxes[i as usize][1][a]) * 0.5;
-    for &i in items.iter() {
-        for a in 0..3 {
-            lo[a] = lo[a].min(boxes[i as usize][0][a]);
-            hi[a] = hi[a].max(boxes[i as usize][1][a]);
-            clo[a] = clo[a].min(centre(i, a));
-            chi[a] = chi[a].max(centre(i, a));
-        }
-    }
-    let (lo, hi) = widen(lo, hi);
-    if items.len() <= LEAF {
-        tree.nodes[at] = Bound { lo, hi, first: start as u32, count: items.len() as u32 };
-        return;
-    }
-    let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
-    let mid = items.len() / 2;
-    items.select_nth_unstable_by(mid, |&a, &b| centre(a, axis).total_cmp(&centre(b, axis)).then(a.cmp(&b)));
-    let first = tree.nodes.len();
-    tree.nodes.extend([Bound::default(); 2]);
-    tree.nodes[at] = Bound { lo, hi, first: first as u32, count: INNER };
-    split(boxes, tree, start, start + mid, first);
-    split(boxes, tree, start + mid, end, first + 1);
 }
 
 impl Tree {

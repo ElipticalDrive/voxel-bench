@@ -10,7 +10,7 @@
 //! point along the ray (how far, the knob `behind`), and where asked the triangle's orientation.
 //! The triangles, the tree's nodes and the leaves' order are kept as the node's state, given to
 //! the device as words.
-mod tree;
+use crate::box_tree::sah as tree;
 
 use crate::edges::{
     ray_query::{self, Hit, RayQuery, Set},

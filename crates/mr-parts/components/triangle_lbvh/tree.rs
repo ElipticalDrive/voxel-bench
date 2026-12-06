@@ -6,36 +6,8 @@
 //! a margin far above their rounding (2^-18 of their size, and 2^-18), so a ray meeting an item
 //! is found to enter every box holding it.
 
-use crate::box_tree::box_enter;
-
-/// The most items a leaf holds.
-const LEAF: usize = 4;
-/// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Bound {
-    pub lo: [f32; 3],
-    pub hi: [f32; 3],
-    /// A leaf: its first item in [`Tree::order`]; an inner node: its first child (the other
-    /// follows it).
-    pub first: u32,
-    /// A leaf: how many items it holds; [`INNER`]: an inner node.
-    pub count: u32,
-}
-
-/// The nodes, the root first (a leaf of no items where there are none), and the items' indices
-/// in the order the leaves hold them.
-#[derive(Clone, Debug, Default)]
-pub struct Tree {
-    pub nodes: Vec<Bound>,
-    pub order: Vec<u32>,
-}
-
-fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let m = |x: f32| x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0;
-    (lo.map(|x| x - m(x)), hi.map(|x| x + m(x)))
-}
+use crate::box_tree::{Bound, INNER, LEAF, morton, widen};
+pub use crate::box_tree::Tree;
 
 /// The tree over `boxes` (each `[lo, hi]`).
 pub fn build(boxes: &[[[f32; 3]; 2]]) -> Tree {
@@ -61,21 +33,6 @@ pub fn build(boxes: &[[[f32; 3]; 2]]) -> Tree {
     tree
 }
 
-/// The 30-bit Morton code of a centroid: 10 bits per axis of its place in the centroids' bounds
-/// (size 0: 0), interleaved with x lowest of each triple.
-fn morton(c: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> u32 {
-    let spread = |mut v: u32| {
-        v = (v | (v << 16)) & 0x0300_00FF;
-        v = (v | (v << 8)) & 0x0300_F00F;
-        v = (v | (v << 4)) & 0x030C_30C3;
-        (v | (v << 2)) & 0x0924_9249
-    };
-    let q = |a: usize| {
-        let size = hi[a] - lo[a];
-        if size > 0.0 { ((1023.99 * (c[a] - lo[a]) / size) as u32).min(1023) } else { 0 }
-    };
-    spread(q(0)) | spread(q(1)) << 1 | spread(q(2)) << 2
-}
 
 /// Where the range of sorted `codes` splits: the first index of the second part (the range is
 /// longer than one). Equal first and last codes: the middle; else after the last code agreeing
@@ -118,44 +75,6 @@ fn split(
     split(boxes, codes, tree, start + mid, end, first + 1);
 }
 
-impl Tree {
-    /// The stored form: per node eight words, `lo`, `hi` (as `f32` bits), `first`, `count`.
-    pub fn node_words(&self) -> Vec<u32> {
-        self.nodes
-            .iter()
-            .flat_map(|b| {
-                let [lx, ly, lz] = b.lo.map(f32::to_bits);
-                let [hx, hy, hz] = b.hi.map(f32::to_bits);
-                [lx, ly, lz, hx, hy, hz, b.first, b.count]
-            })
-            .collect()
-    }
-
-    /// Calls `visit` with the items of every leaf the ray from `o` along `d` passes through
-    /// within the limit `visit` returns (the nearest hit so far), with a stack of nodes to visit.
-    #[inline]
-    pub fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32) -> f32) {
-        let mut limit = tmax;
-        let mut stack = [0u32; 64];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let b = &self.nodes[stack[top] as usize];
-            if box_enter(b.lo, b.hi, o, d, limit).is_none() {
-                continue;
-            }
-            if b.count == INNER {
-                stack[top] = b.first;
-                stack[top + 1] = b.first + 1;
-                top += 2;
-            } else {
-                for &i in &self.order[b.first as usize..(b.first + b.count) as usize] {
-                    limit = limit.min(visit(i));
-                }
-            }
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

@@ -8,55 +8,12 @@
 //! by a margin far above their rounding (2^-18 of their size, and 2^-18), so a ray meeting an
 //! item is found to enter every box holding it.
 
-use crate::box_tree::box_enter;
-
-/// The most items a leaf holds.
-const LEAF: usize = 4;
-/// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Bound {
-    pub lo: [f32; 3],
-    pub hi: [f32; 3],
-    /// A leaf: its first item in [`Tree::order`]; an inner node: its first child (the other
-    /// follows it).
-    pub first: u32,
-    /// A leaf: how many items it holds; [`INNER`]: an inner node.
-    pub count: u32,
-}
-
-/// The nodes, the root first (a leaf of no items where there are none), and the items' indices
-/// in the order the leaves hold them.
-#[derive(Clone, Debug, Default)]
-pub struct Tree {
-    pub nodes: Vec<Bound>,
-    pub order: Vec<u32>,
-}
-
-fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let m = |x: f32| x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0;
-    (lo.map(|x| x - m(x)), hi.map(|x| x + m(x)))
-}
+use crate::box_tree::{Bound, INNER, area, grow, morton, sah, widen};
+pub use crate::box_tree::Tree;
 
 /// The deepest tree the walk's stack holds.
 const MAX_DEPTH: usize = 60;
 
-/// The 30-bit Morton code of a centroid: 10 bits per axis of its place in the centroids' bounds
-/// (size 0: 0), interleaved with x lowest of each triple.
-fn morton(c: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> u32 {
-    let spread = |mut v: u32| {
-        v = (v | (v << 16)) & 0x0300_00FF;
-        v = (v | (v << 8)) & 0x0300_F00F;
-        v = (v | (v << 4)) & 0x030C_30C3;
-        (v | (v << 2)) & 0x0924_9249
-    };
-    let q = |a: usize| {
-        let size = hi[a] - lo[a];
-        if size > 0.0 { ((1023.99 * (c[a] - lo[a]) / size) as u32).min(1023) } else { 0 }
-    };
-    spread(q(0)) | spread(q(1)) << 1 | spread(q(2)) << 2
-}
 
 /// A cluster of the agglomeration: its box, its two children (`NONE` for a leaf, whose item is
 /// `left`), and its depth.
@@ -80,7 +37,7 @@ fn union_area(a: &[[f32; 3]; 2], b: &[[f32; 3]; 2]) -> f32 {
 pub fn build(boxes: &[[[f32; 3]; 2]], radius: usize) -> Tree {
     let n = boxes.len();
     if n <= 1 {
-        return build_sah(boxes);
+        return sah::build(boxes);
     }
     let (mut clo, mut chi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
     let centre = |i: usize, a: usize| (boxes[i][0][a] + boxes[i][1][a]) * 0.5;
@@ -157,7 +114,7 @@ pub fn build(boxes: &[[[f32; 3]; 2]], radius: usize) -> Tree {
     }
     let root = list[0];
     if arena[root].depth > MAX_DEPTH {
-        return build_sah(boxes);
+        return sah::build(boxes);
     }
     let mut tree = Tree { nodes: vec![Bound::default()], order: Vec::with_capacity(n) };
     emit(&arena, root, &mut tree, 0);
@@ -186,154 +143,6 @@ fn emit(arena: &[Cluster], c: usize, tree: &mut Tree, at: usize) {
     tree.nodes[at] = Bound { lo, hi, first: first as u32, count: INNER };
     emit(arena, cl.left, tree, first);
     emit(arena, cl.right, tree, first + 1);
-}
-
-/// The tree by the surface area heuristic over binned centroids (a node splits at the cheapest
-/// of the planes between [`BINS`] bins of its items' centres per axis, cost
-/// 1 + 1.5 (A_L N_L + A_R N_R) / A; a leaf where at most [`LEAF`] items remain or no plane costs
-/// less than 1.5 per item).
-fn build_sah(boxes: &[[[f32; 3]; 2]]) -> Tree {
-    let mut tree = Tree { nodes: vec![Bound::default()], order: (0..boxes.len() as u32).collect() };
-    if !boxes.is_empty() {
-        split(boxes, &mut tree, 0, boxes.len(), 0, 0);
-    }
-    tree
-}
-
-/// The bins per axis the build sorts centroids into.
-const BINS: usize = 16;
-/// The depth from which a node splits at the median (the walk's stack holds 64).
-const DEEP: usize = 32;
-
-fn area(lo: [f32; 3], hi: [f32; 3]) -> f32 {
-    let e = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(0.0));
-    2.0 * (e[0] * e[1] + e[1] * e[2] + e[2] * e[0])
-}
-
-/// The box of a bin's items grown by one more (an empty one is `lo > hi`).
-fn grow(b: &mut [[f32; 3]; 2], x: &[[f32; 3]; 2]) {
-    for a in 0..3 {
-        b[0][a] = b[0][a].min(x[0][a]);
-        b[1][a] = b[1][a].max(x[1][a]);
-    }
-}
-
-const EMPTY: [[f32; 3]; 2] = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
-
-fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at: usize, depth: usize) {
-    let items = &mut tree.order[start..end];
-    let mut all = EMPTY;
-    let (mut clo, mut chi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    let centre = |i: u32, a: usize| (boxes[i as usize][0][a] + boxes[i as usize][1][a]) * 0.5;
-    for &i in items.iter() {
-        grow(&mut all, &boxes[i as usize]);
-        for a in 0..3 {
-            clo[a] = clo[a].min(centre(i, a));
-            chi[a] = chi[a].max(centre(i, a));
-        }
-    }
-    let (lo, hi) = widen(all[0], all[1]);
-    if items.len() <= LEAF {
-        tree.nodes[at] = Bound { lo, hi, first: start as u32, count: items.len() as u32 };
-        return;
-    }
-    let n = items.len();
-    let bin = |c: f32, a: usize| ((BINS as f32 * (c - clo[a]) / (chi[a] - clo[a])) as usize).min(BINS - 1);
-    // The best plane: cost, axis, the last bin on the left.
-    let mut best: Option<(f32, usize, usize)> = None;
-    let node_area = area(all[0], all[1]);
-    if depth < DEEP && node_area > 0.0 {
-        for a in (0..3).filter(|&a| chi[a] > clo[a]) {
-            let mut count = [0usize; BINS];
-            let mut bb = [EMPTY; BINS];
-            for &i in items.iter() {
-                let k = bin(centre(i, a), a);
-                count[k] += 1;
-                grow(&mut bb[k], &boxes[i as usize]);
-            }
-            // Right-hand areas and counts of the planes after bin k, then the left sweep.
-            let mut right = [(0usize, 0.0f32); BINS];
-            let (mut acc, mut m) = (EMPTY, 0);
-            for k in (1..BINS).rev() {
-                grow(&mut acc, &bb[k]);
-                m += count[k];
-                right[k - 1] = (m, if m > 0 { area(acc[0], acc[1]) } else { 0.0 });
-            }
-            let (mut acc, mut m) = (EMPTY, 0);
-            for k in 0..BINS - 1 {
-                grow(&mut acc, &bb[k]);
-                m += count[k];
-                let (nr, ar) = right[k];
-                if m == 0 || nr == 0 {
-                    continue;
-                }
-                let cost = 1.0 + (area(acc[0], acc[1]) * m as f32 + ar * nr as f32) / node_area * 1.5;
-                if best.is_none_or(|b| cost < b.0) {
-                    best = Some((cost, a, k));
-                }
-            }
-        }
-        if best.is_some_and(|b| b.0 >= 1.5 * n as f32) {
-            tree.nodes[at] = Bound { lo, hi, first: start as u32, count: n as u32 };
-            return;
-        }
-    }
-    let mid;
-    if let Some((_, a, k)) = best {
-        // Stable partition: the left bins first.
-        let mut left: Vec<u32> = items.iter().copied().filter(|&i| bin(centre(i, a), a) <= k).collect();
-        mid = left.len();
-        left.extend(items.iter().copied().filter(|&i| bin(centre(i, a), a) > k));
-        items.copy_from_slice(&left);
-    } else {
-        let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
-        mid = n / 2;
-        items.select_nth_unstable_by(mid, |&a, &b| centre(a, axis).total_cmp(&centre(b, axis)).then(a.cmp(&b)));
-    }
-    let first = tree.nodes.len();
-    tree.nodes.extend([Bound::default(); 2]);
-    tree.nodes[at] = Bound { lo, hi, first: first as u32, count: INNER };
-    split(boxes, tree, start, start + mid, first, depth + 1);
-    split(boxes, tree, start + mid, end, first + 1, depth + 1);
-}
-
-impl Tree {
-    /// The stored form: per node eight words, `lo`, `hi` (as `f32` bits), `first`, `count`.
-    pub fn node_words(&self) -> Vec<u32> {
-        self.nodes
-            .iter()
-            .flat_map(|b| {
-                let [lx, ly, lz] = b.lo.map(f32::to_bits);
-                let [hx, hy, hz] = b.hi.map(f32::to_bits);
-                [lx, ly, lz, hx, hy, hz, b.first, b.count]
-            })
-            .collect()
-    }
-
-    /// Calls `visit` with the items of every leaf the ray from `o` along `d` passes through
-    /// within the limit `visit` returns (the nearest hit so far), with a stack of nodes to visit.
-    #[inline]
-    pub fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32) -> f32) {
-        let mut limit = tmax;
-        let mut stack = [0u32; 64];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let b = &self.nodes[stack[top] as usize];
-            if box_enter(b.lo, b.hi, o, d, limit).is_none() {
-                continue;
-            }
-            if b.count == INNER {
-                stack[top] = b.first;
-                stack[top + 1] = b.first + 1;
-                top += 2;
-            } else {
-                for &i in &self.order[b.first as usize..(b.first + b.count) as usize] {
-                    limit = limit.min(visit(i));
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

@@ -1,41 +1,14 @@
-//! A bounding volume hierarchy over items given by their boxes, built by the surface area
+//! The tree of [`super`] over items given by their boxes, built by the surface area
 //! heuristic over binned centroids (Wald, IRT 2007): each node bounds its items; an inner node's
 //! items split at the cheapest of the planes between [`BINS`] bins of their centres per axis
 //! (cost 1 + 1.5 (A_L N_L + A_R N_R) / A), a leaf where at most [`LEAF`] items remain or no plane
 //! costs less than 1.5 per item (and from depth [`DEEP`] on at the median, to bound the
 //! depth). The boxes are widened by a margin far above their rounding (2^-18 of their size, and
 //! 2^-18), so a ray meeting an item is found to enter every box holding it.
+//! Shared by the techniques building their trees so (or falling back to it).
 
-use crate::box_tree::box_enter;
-
-/// The most items a leaf holds.
-const LEAF: usize = 4;
-/// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Bound {
-    pub lo: [f32; 3],
-    pub hi: [f32; 3],
-    /// A leaf: its first item in [`Tree::order`]; an inner node: its first child (the other
-    /// follows it).
-    pub first: u32,
-    /// A leaf: how many items it holds; [`INNER`]: an inner node.
-    pub count: u32,
-}
-
-/// The nodes, the root first (a leaf of no items where there are none), and the items' indices
-/// in the order the leaves hold them.
-#[derive(Clone, Debug, Default)]
-pub struct Tree {
-    pub nodes: Vec<Bound>,
-    pub order: Vec<u32>,
-}
-
-fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let m = |x: f32| x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0;
-    (lo.map(|x| x - m(x)), hi.map(|x| x + m(x)))
-}
+pub use super::Tree;
+use super::{Bound, EMPTY, INNER, LEAF, area, grow, widen};
 
 /// The tree over `boxes` (each `[lo, hi]`).
 pub fn build(boxes: &[[[f32; 3]; 2]]) -> Tree {
@@ -50,21 +23,6 @@ pub fn build(boxes: &[[[f32; 3]; 2]]) -> Tree {
 const BINS: usize = 16;
 /// The depth from which a node splits at the median (the walk's stack holds 64).
 const DEEP: usize = 32;
-
-fn area(lo: [f32; 3], hi: [f32; 3]) -> f32 {
-    let e = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(0.0));
-    2.0 * (e[0] * e[1] + e[1] * e[2] + e[2] * e[0])
-}
-
-/// The box of a bin's items grown by one more (an empty one is `lo > hi`).
-fn grow(b: &mut [[f32; 3]; 2], x: &[[f32; 3]; 2]) {
-    for a in 0..3 {
-        b[0][a] = b[0][a].min(x[0][a]);
-        b[1][a] = b[1][a].max(x[1][a]);
-    }
-}
-
-const EMPTY: [[f32; 3]; 2] = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
 
 fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at: usize, depth: usize) {
     let items = &mut tree.order[start..end];
@@ -141,45 +99,6 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
     tree.nodes[at] = Bound { lo, hi, first: first as u32, count: INNER };
     split(boxes, tree, start, start + mid, first, depth + 1);
     split(boxes, tree, start + mid, end, first + 1, depth + 1);
-}
-
-impl Tree {
-    /// The stored form: per node eight words, `lo`, `hi` (as `f32` bits), `first`, `count`.
-    pub fn node_words(&self) -> Vec<u32> {
-        self.nodes
-            .iter()
-            .flat_map(|b| {
-                let [lx, ly, lz] = b.lo.map(f32::to_bits);
-                let [hx, hy, hz] = b.hi.map(f32::to_bits);
-                [lx, ly, lz, hx, hy, hz, b.first, b.count]
-            })
-            .collect()
-    }
-
-    /// Calls `visit` with the items of every leaf the ray from `o` along `d` passes through
-    /// within the limit `visit` returns (the nearest hit so far), with a stack of nodes to visit.
-    #[inline]
-    pub fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32) -> f32) {
-        let mut limit = tmax;
-        let mut stack = [0u32; 64];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let b = &self.nodes[stack[top] as usize];
-            if box_enter(b.lo, b.hi, o, d, limit).is_none() {
-                continue;
-            }
-            if b.count == INNER {
-                stack[top] = b.first;
-                stack[top + 1] = b.first + 1;
-                top += 2;
-            } else {
-                for &i in &self.order[b.first as usize..(b.first + b.count) as usize] {
-                    limit = limit.min(visit(i));
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
