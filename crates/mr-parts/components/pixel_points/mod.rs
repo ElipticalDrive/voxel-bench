@@ -38,26 +38,6 @@ impl DynNode for Node {
     }
 }
 
-/// Where the ray from `o` along `d` covers `p`, if it does: the distance of the closest
-/// approach and the normal of the face the main axis of the ray runs against.
-pub fn cover(p: &Point, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, [i8; 3])> {
-    let dd: f32 = d.iter().map(|v| v * v).sum();
-    if dd == 0.0 {
-        return None;
-    }
-    let t = (0..3).map(|a| (p.centre[a] - o[a]) * d[a]).sum::<f32>() / dd;
-    if !(0.0..=tmax).contains(&t) {
-        return None;
-    }
-    if (0..3).any(|a| (o[a] + t * d[a] - p.centre[a]).abs() > p.size / 2.0) {
-        return None;
-    }
-    let a = (0..3).fold(0, |m, a| if d[a].abs() > d[m].abs() { a } else { m });
-    let mut normal = [0i8; 3];
-    normal[a] = if d[a] > 0.0 { -1 } else { 1 };
-    Some((t, normal))
-}
-
 /// The nearest point along pixel `px`'s ray, for scalar code built together (the camera compiled
 /// in where the build gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
@@ -69,7 +49,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2]
     };
     let mut best: Option<(f32, &Point, [i8; 3])> = None;
     for p in set.iter() {
-        let Some((t, n)) = cover(p, ray.origin, ray.dir, 1000.0) else { continue };
+        let Some((t, n)) = points::cover(p, ray.origin, ray.dir, 1000.0) else { continue };
         if best.is_none_or(|(bt, bp, _)| t < bt || (t == bt && order(p) < order(bp))) {
             best = Some((t, p, n));
         }

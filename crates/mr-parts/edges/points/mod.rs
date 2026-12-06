@@ -96,6 +96,26 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     Box::new(Arc::new(points) as Value)
 }
 
+/// Where the ray from `o` along `d` covers `p`, if it does: the distance of the closest
+/// approach and the normal of the face the main axis of the ray runs against.
+pub fn cover(p: &Point, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, [i8; 3])> {
+    let dd: f32 = d.iter().map(|v| v * v).sum();
+    if dd == 0.0 {
+        return None;
+    }
+    let t = (0..3).map(|a| (p.centre[a] - o[a]) * d[a]).sum::<f32>() / dd;
+    if !(0.0..=tmax).contains(&t) {
+        return None;
+    }
+    if (0..3).any(|a| (o[a] + t * d[a] - p.centre[a]).abs() > p.size / 2.0) {
+        return None;
+    }
+    let a = (0..3).fold(0, |m, a| if d[a].abs() > d[m].abs() { a } else { m });
+    let mut normal = [0i8; 3];
+    normal[a] = if d[a] > 0.0 { -1 } else { 1 };
+    Some((t, normal))
+}
+
 /// For known answers: the cells the set must stand in, each once, in any order.
 pub fn answers(mut want: Vec<Covered>) -> mr_core::known::Expect {
     want.sort_by_key(key);
