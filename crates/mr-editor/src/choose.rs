@@ -365,7 +365,7 @@ fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
 /// (the node type of what feeds the first node every input reaches, from where two inputs
 /// meet), what stands between the inputs that reach it only through that and it (their nodes
 /// fed by them alone, by component), where those run (devices, APIs), and the variant (a
-/// reference among them, nodes after the image's, edges asynchronous, late or iterated).
+/// reference among them, nodes after the image's, edges asynchronous, late, iterated or gated).
 pub const RANKS: [&str; 4] = ["image by", "storage", "runs on", "variant"];
 
 /// A graph's kind at each of [`RANKS`], derived from the graph and what its components
@@ -455,6 +455,7 @@ pub fn kinds(library: &Described, graph: &Graph) -> Vec<String> {
         ("asynchronous", graph.edges.iter().any(|e| e.asynchronous)),
         ("late", graph.edges.iter().any(|e| e.late)),
         ("iterated", graph.edges.iter().any(|e| e.iterated)),
+        ("gated", graph.edges.iter().any(|e| !e.gates.is_empty())),
     ];
     let variant = flags.iter().filter(|f| f.1).map(|f| f.0).collect::<Vec<_>>().join(", ");
     vec![image, storage, runs, if variant.is_empty() { "plain".into() } else { variant }]

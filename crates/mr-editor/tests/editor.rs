@@ -2432,3 +2432,17 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
     assert_eq!(start.clicked(By::Nodes).clicked(By::Nodes), Sort { by: By::Nodes, down: true });
     assert_eq!(start.clicked(By::Name), Sort { by: By::Name, down: true });
 }
+
+/// A graph with a gate on an edge is filed under the variant `gated`, found by the edge's gates
+/// alone; the same graph without it is not.
+#[test]
+fn a_graph_holding_a_gate_is_filed_under_the_variant_gated() {
+    let library = Described::new(&mr_parts::library());
+    let text = fs::read_to_string(format!("{ROOT}/graphs/spine.graph")).unwrap();
+    let variant = |text: &str| choose::kinds(&library, &Content::parse(text).unwrap().graph).pop().unwrap();
+    assert!(!variant(&text).contains("gated"), "{}", variant(&text));
+    let mut done = false;
+    let gated: Vec<String> = text.lines().map(|l| if !done && l.starts_with("edge ") && !l.contains(" gate") && !l.contains("observe") { done = true; format!("{l} gate latency=5") } else { l.to_string() }).collect();
+    assert!(done);
+    assert!(variant(&gated.join("\n")).contains("gated"), "{}", variant(&gated.join("\n")));
+}

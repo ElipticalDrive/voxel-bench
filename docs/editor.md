@@ -117,7 +117,7 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   `tiled_hits`), what stands between it and the inputs that reach that node only through it
   (the components fed by those inputs alone, `dense_grid → dda`), where those run (devices,
   APIs stated) and the variant (a reference among them, `post`: nodes after that first node,
-  edges `asynchronous`, `late`, `iterated`; else `plain`). Each branch shows its name and how
+  edges `asynchronous`, `late`, `iterated`, with a gate on an edge (`gated`; the edges' own gates, not a name); else `plain`). Each branch shows its name and how
   many files are under it; kinds all its files share are joined into its line. A click or Enter
   opens or folds a branch, Right opens and Left folds it (at a file, its branch). The words
   typed and the chips narrow the tree: branches of no match are gone, the rest open. A file of
