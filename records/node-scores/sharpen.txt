@@ -1,4 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-sharpen vs sharpen_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	sharpened	11220/12276	x=444 largest 1 by 0,444	z=312 largest 2 by 0,308,4	y=316 largest 2 by 0,304,12
-sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	sharpened	11328/12276	x=396 largest 1 by 0,396	z=260 largest 2 by 0,256,4	y=308 largest 2 by 0,296,12
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+sharpen vs sharpen_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	sharpened	11220/12276	x=444 largest 1 by 0,444	z=312 largest 2 by 0,308,4	y=316 largest 2 by 0,304,12	changed=9548/12276 of colour
+sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	sharpened	11328/12276	x=396 largest 1 by 0,396	z=260 largest 2 by 0,256,4	y=308 largest 2 by 0,296,12	changed=9548/12276 of colour

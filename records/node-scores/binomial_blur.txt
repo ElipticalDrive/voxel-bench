@@ -1,4 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-binomial_blur vs binomial_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	blurred	3140/12276	z=4508 largest 2 by 0,4204,304	y=4388 largest 3 by 0,4124,264	x=4480 largest 2 by 0,4208,272
-binomial_blur vs binomial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	blurred	3140/12276	z=4508 largest 2 by 0,4204,304	y=4388 largest 3 by 0,4124,264	x=4480 largest 2 by 0,4208,272
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+binomial_blur vs binomial_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	blurred	3140/12276	z=4508 largest 2 by 0,4204,304	y=4388 largest 3 by 0,4124,264	x=4480 largest 2 by 0,4208,272	changed=12276/12276 of colour
+binomial_blur vs binomial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	blurred	3140/12276	z=4508 largest 2 by 0,4204,304	y=4388 largest 3 by 0,4124,264	x=4480 largest 2 by 0,4208,272	changed=12276/12276 of colour

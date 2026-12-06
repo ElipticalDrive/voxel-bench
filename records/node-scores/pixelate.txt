@@ -1,4 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-pixelate vs pixelate_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	pixelated	12276/12276
-pixelate vs pixelate_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	pixelated	12276/12276
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+pixelate vs pixelate_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	pixelated	12276/12276	changed=11412/12276 of colour
+pixelate vs pixelate_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	pixelated	12276/12276	changed=11412/12276 of colour

@@ -1,4 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-reinhard_tone vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	4580/12276	x=3384 largest 2 by 0,3336,48	y=3360 largest 2 by 0,3300,60	z=3496 largest 2 by 0,3412,84
-reinhard_tone vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	3668/12276	x=4016 largest 3 by 0,3856,160	y=4168 largest 2 by 0,3996,172	z=3996 largest 2 by 0,3772,224
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+reinhard_tone vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	4580/12276	x=3384 largest 2 by 0,3336,48	y=3360 largest 2 by 0,3300,60	z=3496 largest 2 by 0,3412,84	changed=12276/12276 of colour
+reinhard_tone vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	3668/12276	x=4016 largest 3 by 0,3856,160	y=4168 largest 2 by 0,3996,172	z=3996 largest 2 by 0,3772,224	changed=12276/12276 of colour

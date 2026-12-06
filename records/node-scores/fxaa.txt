@@ -1,4 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-fxaa vs fxaa_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	smoothed	11032/12276	x=488 largest 3 by 0,484,4	z=412 largest 1 by 0,412	y=620 largest 1 by 0,620
-fxaa vs fxaa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	smoothed	11136/12276	y=568 largest 8 by 0,548,12,4,4	x=436 largest 6 by 0,428,4,4	z=412 largest 1 by 0,412
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+fxaa vs fxaa_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	smoothed	11032/12276	x=488 largest 3 by 0,484,4	z=412 largest 1 by 0,412	y=620 largest 1 by 0,620	changed=3184/12276 of colour
+fxaa vs fxaa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	smoothed	11136/12276	y=568 largest 8 by 0,548,12,4,4	x=436 largest 6 by 0,428,4,4	z=412 largest 1 by 0,412	changed=3184/12276 of colour
