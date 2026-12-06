@@ -50,6 +50,14 @@ fn pane_viewport(p: Pane) -> egui::ViewportId {
 }
 
 /// A group in words.
+/// What the hint over a collapsed dock (its strip, the dock peeked) says: the dock and the panes
+/// it holds; the gestures are those the Keys table has for a strip.
+pub fn collapsed(editor: &Editor, side: Side) -> super::hint::Under {
+    let names: Vec<String> = side.groups().iter().flat_map(|g| &editor.docks.tabs(*g).panes).map(|p| p.label()).collect();
+    let name = Side::ALL.iter().find(|s| s.0 == side).map_or("", |s| s.1);
+    super::hint::Under::at(&[keys::At::Strip], format!("the {name} dock, collapsed: {}", names.join(", ")))
+}
+
 fn said(g: Group) -> &'static str {
     match g {
         Group::Left => "the left dock",
@@ -231,7 +239,11 @@ impl Ui {
                 self.docks.tabs.extend([(left, g, i, r.min.x), (right, g, i + 1, r.max.x)]);
             }
         }
-        self.pane(editor, ui, shown, body);
+        let under = match at {
+            At::Peek(g) => Some(collapsed(editor, g.side())),
+            _ => None,
+        };
+        self.pane(editor, ui, shown, body, under.as_ref());
     }
 
     /// What a group offers at its right.
@@ -263,16 +275,18 @@ impl Ui {
     }
 
     /// A pane in `rect`.
-    fn pane(&mut self, editor: &mut Editor, ui: &mut egui::Ui, p: Pane, rect: Rect) {
+    /// `under`: what the hint line along it says where nothing in it is marked (a peeked dock).
+    fn pane(&mut self, editor: &mut Editor, ui: &mut egui::Ui, p: Pane, rect: Rect, under: Option<&super::hint::Under>) {
         let about = p.about();
         let inner = if about.bare { rect } else { rect.shrink2(Vec2::new(6.0, 4.0)) };
         // Of one id wherever it is: what it keeps (scrolled, focused) goes along.
         let mut child = ui.new_child(UiBuilder::new().id(Id::new(("pane", p.name()))).max_rect(inner).layout(Layout::top_down(Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         (about.draw)(self, editor, &mut child);
-        // A value row under the pointer: the hint line along the pane.
+        // What is marked under the pointer (its own place of the Keys table): the hint line along
+        // the pane; else `under`, of the panes' place.
         if editor.hints {
-            super::hint::draw(&child, rect, keys::On::Rows, None);
+            super::hint::draw(&child, rect, keys::On::Panes, under);
         }
         // Pressed in, where nothing lies over it, it is the active pane.
         let pressed = ui.input(|i| i.pointer.any_pressed().then_some(i.pointer.press_origin()).flatten());
@@ -301,7 +315,6 @@ impl Ui {
             self.docks.resting.take_if(|(s, _)| *s == side);
             return;
         }
-        let names: Vec<String> = side.groups().iter().flat_map(|g| &editor.docks.tabs(*g).panes).map(|p| p.label()).collect();
         if keys::OPEN_DOCK.clicked_at_all(&r) {
             editor.push(Command::Collapse(side, false));
             (self.docks.peek, self.docks.resting) = (None, None);
@@ -317,7 +330,7 @@ impl Ui {
             _ => self.docks.resting = Some((side, now)),
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(PEEK_DELAY / 3.0));
-        r.on_hover_text(format!("{} (a click keeps it open)", names.join(", ")));
+        r.on_hover_text(collapsed(editor, side).words(keys::On::Panes, egui::Modifiers::NONE));
     }
 
     /// A collapsed dock shown over the rest until the pointer leaves it.
@@ -416,7 +429,7 @@ impl Ui {
                 if back {
                     editor.push(Command::Dock(t.pane, Place::Group(t.back)));
                 }
-                self.pane(editor, ui, t.pane, body);
+                self.pane(editor, ui, t.pane, body, None);
                 if t.pane == Pane::GRAPH {
                     self.asked(editor, ui, true);
                 }
@@ -431,7 +444,7 @@ impl Ui {
         ui.allocate_rect(all, Sense::hover());
         ui.painter().rect_filled(all, 0.0, ui.visuals().panel_fill);
         if let Some(p) = editor.alone() {
-            self.pane(editor, ui, p, all);
+            self.pane(editor, ui, p, all, None);
         }
     }
 }

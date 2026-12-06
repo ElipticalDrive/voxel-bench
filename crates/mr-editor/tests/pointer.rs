@@ -1394,6 +1394,25 @@ fn the_explain_pane_says_what_the_pointer_is_over() {
 /// Over a name in the Status, Log or Cost list (a node's, an edge's, a line naming one), the hint
 /// line names it and lists what the Keys table has for a list's name.
 #[test]
+fn the_hint_line_over_a_collapsed_docks_strip_and_the_dock_peeked() {
+    use mr_editor::ui::keys::{self, At, On};
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let docs: Vec<_> = keys::ALL.iter().filter(|g| g.on == On::Panes && g.at.contains(&At::Strip)).map(|g| g.doc).collect();
+    assert!(docs.len() >= 2, "{docs:?}");
+    // The pointer rests on the right dock's strip until the dock peeks open.
+    let strip = pos2(h.size.x - 4.0, h.size.y / 2.0);
+    (0..40).for_each(|_| h.at(strip));
+    let line = h.texts.iter().find(|t| t.0.starts_with("the right dock, collapsed: ")).map(|t| t.0.clone());
+    let line = line.unwrap_or_else(|| panic!("no hint line over the peeked dock in {:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>()));
+    let panes = h.app.editor.docks.tabs(mr_editor::docks::Group::Right).panes.clone();
+    assert!(panes.iter().all(|p| line.contains(&p.label())), "{line}");
+    assert!(docs.iter().all(|d| line.contains(d)), "{line}");
+    // The keys of the command a click on the strip runs are among them.
+    assert!(keys::of("collapse").iter().all(|k| line.contains(k.as_str())), "{line}");
+}
+
+#[test]
 fn the_hint_line_over_a_name_in_the_status_log_and_cost_lists() {
     use mr_editor::ui::keys::{self, At, On};
     let mut h = Hand::new("spine.graph", CANVAS);
