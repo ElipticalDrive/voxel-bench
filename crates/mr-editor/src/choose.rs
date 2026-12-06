@@ -180,6 +180,8 @@ pub struct Offer<'a> {
     pub typed: &'a str,
     /// What was read of the graph files listed.
     pub heads: &'a Heads,
+    /// The open graphs.
+    pub open: &'a [crate::editor::Open],
 }
 
 /// What was read of each graph file, or why it does not read.
@@ -532,7 +534,7 @@ fn one(name: &str, doc: &str, entries: Vec<Entry>) -> Vec<Group> {
 pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
     let plain = |key: &str, text: String, doc: String| Entry { key: key.into(), text, doc, ..Entry::default() };
     let all = match choice {
-        Choice::Palette { line, args } => crate::palette::groups(o, line, *args, &[]),
+        Choice::Palette { line, args } => crate::palette::groups(o, line, *args),
         Choice::Node { wire, .. } => {
             let no = |about: &About| {
                 let (list, end, output, what) = match wire.as_ref()? {

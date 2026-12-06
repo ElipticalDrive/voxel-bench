@@ -73,14 +73,14 @@ fn listed((name, spec, does): &(&str, &str, &str)) -> Entry {
 }
 
 /// What the palette lists: with nothing chosen every command; else the choices of its argument
-/// at `at` (`graphs`: the open graphs' names, each with its file).
-pub fn groups(o: &Offer, line: &str, at: usize, graphs: &[(String, String)]) -> Vec<Group> {
+/// at `at`.
+pub fn groups(o: &Offer, line: &str, at: usize) -> Vec<Group> {
     let Some(c @ (_, spec, does)) = command(line) else {
         return vec![Group { name: "commands".into(), doc: "every command of the editor".into(), entries: COMMANDS.iter().map(listed).collect() }];
     };
     let Some(arg) = args(spec).into_iter().nth(at) else { return vec![] };
     let plain = |key: &str, doc: &str| Entry { key: key.into(), text: key.into(), doc: doc.into(), ..Entry::default() };
-    let mut entries: Vec<Entry> = choices(o, line, &arg, graphs).into_iter().map(|(k, d)| plain(&k, &d)).collect();
+    let mut entries: Vec<Entry> = choices(o, line, &arg).into_iter().map(|(k, d)| plain(&k, &d)).collect();
     let typed = o.typed.trim();
     if !typed.is_empty() && !entries.iter().any(|e| e.key == typed) {
         entries.insert(0, plain(typed, "as typed"));
@@ -97,9 +97,8 @@ fn given<'a>(line: &'a str, word: &str) -> Option<&'a str> {
     line.split_whitespace().nth(at + 1)
 }
 
-/// The choices the editor knows for an argument, each with what it is; `graphs`: the open
-/// graphs' names, each with its file.
-fn choices(o: &Offer, line: &str, arg: &Arg, graphs: &[(String, String)]) -> Vec<(String, String)> {
+/// The choices the editor knows for an argument, each with what it is.
+fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
     let named = |names: &mut dyn Iterator<Item = String>, doc: &str| names.map(|n| (n, doc.to_string())).collect::<Vec<_>>();
     let taken_out = || ("-".to_string(), "the value taken out: its declared default, or none".to_string());
     let node = |id: Option<&str>| o.graph.nodes.iter().find(|n| Some(n.id.as_str()) == id);
@@ -123,7 +122,10 @@ fn choices(o: &Offer, line: &str, arg: &Arg, graphs: &[(String, String)]) -> Vec
         "OUTPUT" => named(&mut o.graph.outputs.iter().map(|p| p.0.clone()), "an output node"),
         "COMPONENT" => o.library.components().into_iter().map(|(n, a)| (n.to_string(), a.doc.to_string())).collect(),
         "WORLD" => o.library.worlds.iter().map(|w| (w.name.to_string(), w.doc.to_string())).collect(),
-        "GRAPH" => graphs.to_vec(),
+        "GRAPH" => {
+            let file = |o: &crate::editor::Open| o.doc.path.as_ref().map_or("no file".into(), |p| p.display().to_string());
+            o.open.iter().map(|g| (g.name(o.open), file(g))).collect()
+        }
         "COMMAND" => COMMANDS.iter().map(|c| (c.0.to_string(), c.2.to_string())).collect(),
         "KIND" => Kind::ALL.iter().map(|k| (k.name().to_string(), k.doc().to_string())).collect(),
         "KERNEL" => o.graph.kernels.iter().map(|(k, on)| (k.clone(), format!("a kernel on {}", on.join(", ")))).collect(),

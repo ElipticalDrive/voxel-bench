@@ -924,7 +924,7 @@ fn graphs_are_built_anew_from_nothing() {
 fn the_picker_filters_and_lists_what_fits_first() {
     let library = Described::new(&mr_parts::library());
     let g = graph("spine.graph");
-    let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), typed: "", heads: &Default::default() };
+    let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), typed: "", heads: &Default::default(), open: &[] };
     let entries = |choice: &Choice| choose::groups(&offer, choice).into_iter().flat_map(|g| g.entries).collect::<Vec<_>>();
     // Every component once, under its node type.
     let all = entries(&Choice::Node { at: [0.0; 2], wire: None });
@@ -1944,10 +1944,10 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
     let recent = [bare.clone()];
     let g = graph("spine.graph");
     let none = Default::default();
-    let unread = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &none };
+    let unread = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &none, open: &[] };
     let listed = choose::listed(&unread, &Choice::File { beside: false });
     let heads: choose::Heads = listed.into_iter().map(|p| (p.clone(), choose::head(&p))).collect();
-    let offer = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &heads };
+    let offer = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &heads, open: &[] };
     let groups = choose::groups(&offer, &Choice::File { beside: false });
     let entries: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
     assert_eq!(entries.len(), shipped().len() + 1);
@@ -1982,7 +1982,7 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
 fn open_picker(library: &Described, g: &Graph) -> (choose::Heads, Vec<choose::Group>) {
     let none = Default::default();
     let choice = Choice::File { beside: false };
-    let unread = Offer { library, graph: g, recent: &[], around: &Around::default(), typed: "", heads: &none };
+    let unread = Offer { library, graph: g, recent: &[], around: &Around::default(), typed: "", heads: &none, open: &[] };
     let heads: choose::Heads = choose::listed(&unread, &choice).into_iter().map(|p| (p.clone(), choose::head(&p))).collect();
     let groups = choose::groups(&Offer { heads: &heads, ..unread }, &choice);
     (heads, groups)
