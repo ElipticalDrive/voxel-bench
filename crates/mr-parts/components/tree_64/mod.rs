@@ -395,11 +395,7 @@ impl Layout for Tree {
         if old == material {
             return;
         }
-        if material == 0 {
-            self.cells.remove(&cell);
-        } else {
-            self.cells.insert(cell, material);
-        }
+        world_changes::put(&mut self.cells, cell, material);
         if (old == 0) != (material == 0) {
             self.counts.count(cell, old == 0);
         }

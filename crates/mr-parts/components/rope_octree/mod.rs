@@ -344,11 +344,7 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 impl Layout for Octree {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        if material == 0 {
-            self.cells.remove(&cell);
-        } else {
-            self.cells.insert(cell, material);
-        }
+        world_changes::put(&mut self.cells, cell, material);
     }
     fn settle(&mut self, _: &Self::By) {
         self.rebuild();

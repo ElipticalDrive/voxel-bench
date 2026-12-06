@@ -17,6 +17,15 @@ impl From<([i32; 3], u16)> for Change {
     }
 }
 
+/// Applies a change to a map of the cells set: `material` 0 empties `cell`, any other sets it.
+pub fn put(cells: &mut std::collections::HashMap<[i32; 3], u16>, cell: [i32; 3], material: u16) {
+    if material == 0 {
+        cells.remove(&cell);
+    } else {
+        cells.insert(cell, material);
+    }
+}
+
 /// What a world-changes edge carries: this frame's items, each cell at most once.
 pub type Value = Arc<Vec<Change>>;
 

@@ -37,11 +37,7 @@ impl Layout for Runs {
     type By = world_changes::Value;
     /// The cell kept among the cells; the rest waits for the batch.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        if material == 0 {
-            self.cells.remove(&cell);
-        } else {
-            self.cells.insert(cell, material);
-        }
+        world_changes::put(&mut self.cells, cell, material);
     }
     /// The changes applied: the columns they touch written again alone where every non-empty
     /// change is inside the bounds, else (or where unused runs grew to half of all) all made

@@ -85,11 +85,7 @@ impl Layout for Bricks {
     type By = world_changes::Value;
     /// The cell kept among the cells; the rest waits for the batch.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        if material == 0 {
-            self.cells.remove(&cell);
-        } else {
-            self.cells.insert(cell, material);
-        }
+        world_changes::put(&mut self.cells, cell, material);
     }
     /// The changes applied where every non-empty one is inside the bounds (else, or where the
     /// unused words grew to half of all, all made afresh): each brick they touch encoded again
