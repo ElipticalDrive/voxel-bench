@@ -174,6 +174,8 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
             let knob = knobs(o, node(given(line, "ID"))).into_iter().find(|k| Some(k.name) == given(line, "NAME"));
             knob.map_or(vec![], |k| k.modes.iter().map(|m| (m.name.to_string(), format!("a mode of {}: {}", k.name, m.value))).collect())
         }
+        "WHAT" if line.split_whitespace().next() == Some("ask") => forms(o, line, crate::command::ASKS),
+        "WHERE" if line.split_whitespace().next() == Some("menu") => forms(o, line, crate::command::MENUS),
         _ => vec![],
     };
     out.extend((!arg.word.contains('/') && arg.words.iter().any(|w| w == "-")).then(taken_out));
@@ -181,6 +183,23 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
 }
 
 /// The knobs of a node's component.
+/// The forms of a table of first words over the loaded graph: a word taking nothing, else each
+/// choice of its one argument after it; a word whose arguments are offered no choices (a place,
+/// a new name, two ports) is left to be typed.
+fn forms(o: &Offer, line: &str, table: &[(&str, &str, &str)]) -> Vec<(String, String)> {
+    let one = |(first, spec, doc): &(&str, &str, &str)| -> Vec<(String, String)> {
+        match spec.split_whitespace().collect::<Vec<_>>()[..] {
+            [] => vec![(first.to_string(), doc.to_string())],
+            [word] => {
+                let arg = Arg { word: word.to_string(), words: vec![], optional: false };
+                choices(o, line, &arg).into_iter().filter(|c| c.0 != "-").map(|(c, _)| (format!("{first} {c}"), doc.to_string())).collect()
+            }
+            _ => vec![],
+        }
+    };
+    table.iter().flat_map(one).collect()
+}
+
 fn knobs(o: &Offer, node: Option<&mr_core::graph::NodeSpec>) -> Vec<mr_core::KnobDecl> {
     let about = node.and_then(|n| o.library.component(&n.component));
     about.map_or(vec![], |a| a.knobs.clone())

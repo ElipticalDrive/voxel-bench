@@ -418,6 +418,45 @@ fn loose(words: &[&str]) -> Result<Loose, String> {
 }
 
 /// A picker to be opened: what is chosen, then `filter` and what it starts as.
+/// The pickers `ask` opens: the first word, the arguments after it (the palette's words for
+/// them, `X Y` a place) and what is picked.
+pub const ASKS: &[(&str, &str, &str)] = &[
+    ("node", "X Y", "a component for a new node at a place (then `from A.out` or `into B.in`: wired)"),
+    ("component", "ID", "another component for a node"),
+    ("input", "X Y", "a type for a new input node at a place"),
+    ("input-type", "INPUT", "another type for an input node"),
+    ("output", "X Y", "what a new output node at a place shows"),
+    ("output-from", "OUTPUT", "what an output node shows"),
+    ("kernel", "ID", "the kernel a node runs"),
+    ("api", "ID", "the API a node's code is in"),
+    ("on", "ID", "the devices a node runs on"),
+    ("devices", "KERNEL", "the devices driving a kernel"),
+    ("new-kernel", "NEW", "the devices of a new kernel of that name"),
+    ("file", "", "a graph file to open"),
+    ("file-beside", "", "a graph file to open beside the shown one"),
+    ("copy", "", "a graph to copy into the shown one"),
+    ("world", "INPUT", "the world an input of a world's type holds"),
+    ("worlds", "", "a world to see"),
+    ("goes", "OUTPUT", "where an output goes"),
+    ("reference", "", "a reference to compare with"),
+];
+
+/// The menus `menu` opens: the first word, the arguments after it and what the menu is of.
+pub const MENUS: &[(&str, &str, &str)] = &[
+    ("background", "X Y", "the canvas's background at a place"),
+    ("node", "ID", "a node"),
+    ("input", "INPUT", "an input node"),
+    ("output", "OUTPUT", "an output node"),
+    ("edge", "A.out B.in", "a wire"),
+    ("out", "A.out", "an output port"),
+    ("in", "B.in", "an input port"),
+];
+
+/// The first words of `table`, for a refusal.
+fn firsts(table: &[(&str, &str, &str)]) -> String {
+    table.iter().map(|t| t.0).collect::<Vec<_>>().join(", ")
+}
+
 fn ask(words: &[&str]) -> Result<Ask, String> {
     let at = words.iter().position(|w| *w == "filter").unwrap_or(words.len());
     let filter = words.get(at + 1..).map_or(String::new(), |f| f.join(" "));
@@ -442,7 +481,7 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
         ["worlds"] => Choice::Worlds,
         ["goes", n] => Choice::Goes { output: named(n) },
         ["reference"] => Choice::Reference,
-        w => return Err(format!("nothing to choose: `{}`", w.join(" "))),
+        w => return Err(format!("nothing to choose: `{}` (one of {} with its arguments)", w.join(" "), firsts(ASKS))),
     };
     let at = match choice {
         Choice::Node { at, .. } | Choice::Input { at } | Choice::Output { at } => Some(at),
@@ -556,7 +595,7 @@ impl Command {
             ["menu", "out", e] => Command::Ask(Ask::menu(Of::Port { end: end(e)?, output: true }, None)),
             ["menu", "in", e] => Command::Ask(Ask::menu(Of::Port { end: end(e)?, output: false }, None)),
             ["menu", "background", x, y] => Command::Ask(Ask::menu(Of::Background(place(x, y)?), Some(place(x, y)?))),
-            ["menu", w @ ..] => Command::Ask(Ask::menu(Of::Item(item(w)?), None)),
+            ["menu", w @ ..] => Command::Ask(Ask::menu(Of::Item(item(w).map_err(|_| format!("no menu of `{}`: one of {} with its arguments", w.join(" "), firsts(MENUS)))?), None)),
             ["dismiss"] => Command::Dismiss,
             ["palette", w @ ..] => Command::Ask(Ask::pick(Choice::Palette { line: w.join(" "), args: w.len().saturating_sub(1) }, None)),
             ["choose", _, ..] => Command::Choose(rest.into()),

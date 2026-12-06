@@ -99,12 +99,13 @@ fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
 /// The words of the table standing for a value typed (a number, a path, a text, a new name), or
 /// for a name whose kind the word alone does not say (`NAME`, `VALUE`: a node's knob and a
 /// knob's mode, a world's setting, are offered after the node or world; others are new names).
-const TYPED: &[&str] = &["PATH", "N", "SHARE", "X", "Y", "ZOOM", "WORDS", "FPS", "AHEAD", "RIGHT", "UP", "YAW", "PITCH", "NEW", "NAME", "VALUE", "TEXT", "W", "H", "SECONDS", "KEY", "WHAT", "WHERE", "TILE", "...", "filter", "N/compiled/SECONDS", "s"];
+const TYPED: &[&str] = &["PATH", "N", "SHARE", "X", "Y", "ZOOM", "WORDS", "FPS", "AHEAD", "RIGHT", "UP", "YAW", "PITCH", "NEW", "NAME", "VALUE", "TEXT", "W", "H", "SECONDS", "KEY", "TILE", "...", "filter", "N/compiled/SECONDS", "s"];
 
 /// The arguments whose values the editor holds but the palette does not offer yet, each with why:
 /// the fields of an output's value are known only once the program has given one; an edge's knobs
-/// are its timing's, and the edge the first ports offered name is none or has no knobs.
-const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD"), ("edge-knob", "KNOB")];
+/// are its timing's, and the edge the first ports offered name is none or has no knobs; a wire
+/// held is named with a place to drag it to, which is typed.
+const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD"), ("edge-knob", "KNOB"), ("drag", "WHAT")];
 
 #[test]
 fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_graph() {
@@ -153,4 +154,28 @@ fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
     let kinds = listed(e, "");
     assert_eq!(keys(&kinds), mr_editor::said::Kind::ALL.iter().map(|k| k.name().to_string()).collect::<Vec<_>>());
     assert!(kinds[0].entries.iter().all(|x| !x.doc.is_empty()), "{kinds:?}");
+}
+
+/// `ask` and `menu` offer each form of their tables (command::ASKS, command::MENUS) over the
+/// loaded graph, and each form offered is a command the editor takes.
+#[test]
+fn the_palette_offers_the_pickers_and_menus_of_the_loaded_graph_each_a_command() {
+    use mr_editor::command::{ASKS, MENUS};
+    let mut app = App::new(&[format!("{ROOT}/graphs/faces-gpu.graph")], None);
+    let e = &mut app.editor;
+    for (name, table) in [("ask", ASKS), ("menu", MENUS)] {
+        make(e, &format!("palette {name}"));
+        let offered: Vec<String> = keys(&listed(e, "")).into_iter().filter(|k| k != AS_IT_IS).collect();
+        make(e, "dismiss");
+        for (first, spec, _) in table.iter() {
+            let ours = offered.iter().filter(|k| k.split(' ').next() == Some(*first)).count();
+            assert!(ours > 0 || spec.contains(' ') || ["NEW", "X Y"].contains(spec), "`{name} {first} {spec}`: nothing offered");
+        }
+        for k in &offered {
+            let line = format!("{name} {k}");
+            assert!(Command::parse(&line).is_ok(), "`{line}` offered, not taken: {:?}", Command::parse(&line).err());
+        }
+    }
+    assert!(Command::parse("ask nothing").unwrap_err().contains("component"));
+    assert!(Command::parse("menu nothing").unwrap_err().contains("background"));
 }
