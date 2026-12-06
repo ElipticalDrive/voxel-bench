@@ -682,9 +682,9 @@ mod tests {
         let plain = "a vs b (x)\thits\t3/4\tunequal=1\n";
         let r = Records::parse(plain).unwrap();
         assert!(r.text().ends_with(plain) && !r.text().contains(CHANGED_HEAD), "{}", r.text());
-        let changed = "a vs b (x)\tcolours\t4/4\tchanged=3/4 of colours\tchanged=0/4 of under\n";
+        let changed = "a vs b (x)\tvalues\t4/4\tchanged=3/4 of over\tchanged=0/4 of under\n";
         let r = Records::parse(changed).unwrap();
-        assert_eq!(r.scores.values().next().unwrap()[0].changed, [("colours".to_string(), 3, 4), ("under".to_string(), 0, 4)]);
+        assert_eq!(r.scores.values().next().unwrap()[0].changed, [("over".to_string(), 3, 4), ("under".to_string(), 0, 4)]);
         assert!(r.text().ends_with(changed) && r.text().contains(CHANGED_HEAD), "{}", r.text());
         assert_eq!(Records::parse(&r.text()).unwrap(), r);
     }
