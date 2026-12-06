@@ -86,7 +86,7 @@ graph step by step, up to a picture in the view: each step says what to do and w
 library's own words for what it names, and goes on once the graph or its program is as the step
 says, however it was done. `do it for me` makes the step's script lines, `back` shows the step
 before (it stays until the graph changes), `leave` closes it. The tour is a file of steps
-(`crates/mr-editor/tours/`), its format in `tour.rs`.
+(`tours/`, beside `graphs/`), its format in `tour.rs`.
 
 **The toolbar,** left to right:
 

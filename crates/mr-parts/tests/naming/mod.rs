@@ -18,8 +18,9 @@ pub const SKIP: &[&str] = &[
 /// Code of the tree that is not ours: third-party crates, patched copies (vendor/README.md).
 /// Copied with the tree (it builds from them), never scanned.
 pub const THIRD_PARTY: &[&str] = &["vendor"];
-/// Not code: documentation, graphs (which may name components), lock files, licences, images.
-pub const NOT_CODE: &[&str] = &["md", "graph", "lock", "ppm", "png", "txt"];
+/// Not code: documentation, graphs and tours (data, which may name components), lock files,
+/// licences, images.
+pub const NOT_CODE: &[&str] = &["md", "graph", "tour", "lock", "ppm", "png", "txt"];
 
 pub fn root() -> PathBuf {
     fs::canonicalize(ROOT).unwrap()

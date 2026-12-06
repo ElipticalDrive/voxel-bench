@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// The tour shipped, started by `tour` alone.
-pub const SHIPPED: &str = include_str!("../tours/first.tour");
+pub const SHIPPED: &str = include_str!("../../../tours/first.tour");
 
 /// An end of a wire as a condition names it.
 #[derive(Clone, Debug, PartialEq)]
