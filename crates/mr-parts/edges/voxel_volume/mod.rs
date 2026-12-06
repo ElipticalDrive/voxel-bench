@@ -209,6 +209,20 @@ pub fn within(cell: [i32; 3], min: [i32; 3], size: [i32; 3]) -> Option<[i32; 3]>
     (0..3).all(|a| r[a] >= 0 && r[a] < size[a]).then_some(r)
 }
 
+/// The bounds of `cells`, `(min, max)` as [`VoxelVolume::bounds`] says them: the least box
+/// holding every cell (zeros when there is none).
+pub fn enclosing(mut cells: impl Iterator<Item = [i32; 3]>) -> ([i32; 3], [i32; 3]) {
+    let Some(first) = cells.next() else { return ([0; 3], [0; 3]) };
+    let (mut lo, mut hi) = (first, first.map(|v| v + 1));
+    for c in cells {
+        for a in 0..3 {
+            lo[a] = lo[a].min(c[a]);
+            hi[a] = hi[a].max(c[a] + 1);
+        }
+    }
+    (lo, hi)
+}
+
 /// Hands `value`, a provider's own volume (what its element function makes), over on output
 /// `port` as its dynamic form.
 #[inline]

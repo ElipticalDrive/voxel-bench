@@ -16,16 +16,7 @@ pub struct Cells(BTreeMap<[i32; 3], u16>);
 
 impl VoxelVolume for Cells {
     fn bounds(&self) -> ([i32; 3], [i32; 3]) {
-        let mut cells = self.0.keys();
-        let Some(&first) = cells.next() else { return ([0; 3], [0; 3]) };
-        let (mut lo, mut hi) = (first, first.map(|v| v + 1));
-        for c in cells {
-            for a in 0..3 {
-                lo[a] = lo[a].min(c[a]);
-                hi[a] = hi[a].max(c[a] + 1);
-            }
-        }
-        (lo, hi)
+        voxel_volume::enclosing(self.0.keys().copied())
     }
     fn material(&self, cell: [i32; 3]) -> u16 {
         self.0.get(&cell).copied().unwrap_or(0)
