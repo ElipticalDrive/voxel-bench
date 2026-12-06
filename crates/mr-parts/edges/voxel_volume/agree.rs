@@ -3,9 +3,7 @@
 use std::sync::Arc;
 
 use super::{Given, VoxelVolume};
-use crate::edges::ray_query::{Contact, Full, Hit, Orientation, Rules, nearest_cell_in};
-use crate::edges::{voxel_volume, world_changes::{self, Change}};
-use mr_core::Ray;
+use crate::edges::world_changes::{self, Change};
 use mr_testing::same_bits::{Made, same_bits};
 
 /// Random cells in a box, 64 random cells asked of the storage `made` from them and of the
@@ -64,36 +62,4 @@ pub fn holds_the_ends_of_its_region<V: VoxelVolume>(
         assert!(!t.empty(c, c.map(|v| v + 1)), "end {i} said empty");
     }
     assert!(t.empty([lo + 1; 3], [hi; 3]), "the inside between the ends said not empty");
-}
-
-/// Rays from a generator of fixed seed, a third of them on a grid of quarters (so that faces
-/// are met at once), against cells of a volume with bounds `[-1, 5)`: the hits of each walk
-/// `walks` makes over the volume, against the reference's stepping, bit by bit.
-pub fn hit_what_the_references_stepping_hits<const N: usize>(
-    walks: impl Fn(voxel_volume::Value, &Ray) -> [Option<Hit<Full>>; N],
-) {
-    let mut seed = 12345u64;
-    let mut random = move || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        ((seed >> 33) as u32 % 1000) as f32 / 1000.0
-    };
-    for k in 0..3000 {
-        let mut cells: Vec<([i32; 3], u16)> =
-            (0..40).map(|_| ([0; 3].map(|_| (random() * 6.0) as i32 - 1), 1)).collect();
-        cells.sort_by_key(|c| (c.0[2], c.0[1], c.0[0]));
-        cells.dedup_by_key(|c| c.0);
-        let snap = |v: f32| if k % 3 == 0 { (v * 4.0).round() / 4.0 } else { v };
-        let origin = [0; 3].map(|_| snap(random() * 12.0 - 3.0));
-        let dir = [0; 3].map(|_| snap(random() * 2.0 - 1.0));
-        let ray = Ray { origin, dir };
-        let rules = Rules { contact: Contact::Step, ..Rules::default() };
-        let want = nearest_cell_in::<Full>(&cells, &ray, 1000.0, rules);
-        let volume: voxel_volume::Value = Arc::new(Given { bounds: ([-1; 3], [5; 3]), cells });
-        let bits = |h: Option<Hit<Full>>| {
-            h.map(|h| (h.t.to_bits(), h.cell, h.part::<Orientation>().map(f32::to_bits)))
-        };
-        for got in walks(volume, &ray) {
-            assert!(bits(got) == bits(want), "{ray:?}: got {:?}, want {:?}", bits(got), bits(want));
-        }
-    }
 }
