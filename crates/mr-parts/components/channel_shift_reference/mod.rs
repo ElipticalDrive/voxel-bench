@@ -20,7 +20,8 @@ struct Node {
 fn plane(colours: &[Rgb], [w, h]: [usize; 2], k: usize, by: isize) -> Vec<f32> {
     let flat: Vec<f32> = (0..w * h).map(|i| colours.get(i).map_or(0.0, |c| c[k])).collect();
     let mut out = Vec::with_capacity(w * h);
-    for row in flat.chunks(w) {
+    // A frame without columns has no rows to move (and chunks of none are refused).
+    for row in flat.chunks(w.max(1)) {
         let n = by.unsigned_abs().min(w);
         if by >= 0 {
             out.extend(std::iter::repeat_n(row[0], n));
