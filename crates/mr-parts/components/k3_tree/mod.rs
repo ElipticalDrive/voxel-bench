@@ -114,10 +114,7 @@ impl VoxelVolume for Tree {
         (self.min, [0, 1, 2].map(|a| self.min[a] + self.size[a]))
     }
     fn material(&self, cell: [i32; 3]) -> u16 {
-        let r = [0, 1, 2].map(|a| cell[a].wrapping_sub(self.min[a]));
-        if (0..3).any(|a| r[a] < 0 || r[a] >= self.size[a]) {
-            return 0;
-        }
+        let Some(r) = voxel_volume::within(cell, self.min, self.size) else { return 0 };
         let mut p = 0;
         for level in (1..=self.levels).rev() {
             let Some(rank) = self.rank(p + digit(r, level)) else { return 0 };

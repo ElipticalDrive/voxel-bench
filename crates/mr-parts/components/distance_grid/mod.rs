@@ -178,10 +178,7 @@ impl VoxelVolume for Grid {
         (self.min, [0, 1, 2].map(|a| self.min[a] + self.size[a]))
     }
     fn material(&self, cell: [i32; 3]) -> u16 {
-        let r = [0, 1, 2].map(|a| cell[a].wrapping_sub(self.min[a]));
-        if (0..3).any(|a| r[a] < 0 || r[a] >= self.size[a]) {
-            return 0;
-        }
+        let Some(r) = voxel_volume::within(cell, self.min, self.size) else { return 0 };
         self.words[self.index(r)] as u16
     }
     /// The middle cell of the box inside the bounds is empty and its distance reaches the box.
@@ -246,10 +243,7 @@ impl Layout for Grid {
         if was.is_some() != (material != 0) {
             self.extent.count(cell, material != 0);
         }
-        let r = [0, 1, 2].map(|a| cell[a].wrapping_sub(self.min[a]));
-        if (0..3).any(|a| r[a] < 0 || r[a] >= self.size[a]) {
-            return;
-        }
+        let Some(r) = voxel_volume::within(cell, self.min, self.size) else { return };
         let i = self.index(r);
         if material == 0 { self.clear(i) } else { self.set(i, material) }
     }

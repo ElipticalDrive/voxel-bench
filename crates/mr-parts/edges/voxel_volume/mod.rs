@@ -198,6 +198,14 @@ impl<T: VoxelVolume> VoxelVolume for Indirect<T> {
     }
 }
 
+/// The offset of `cell` from the least cell `min` of a box of `size` cells, if it lies inside
+/// (the offset a storage over a box indexes by).
+#[inline]
+pub fn within(cell: [i32; 3], min: [i32; 3], size: [i32; 3]) -> Option<[i32; 3]> {
+    let r = [0, 1, 2].map(|a| cell[a].wrapping_sub(min[a]));
+    (0..3).all(|a| r[a] >= 0 && r[a] < size[a]).then_some(r)
+}
+
 /// Hands `value`, a provider's own volume (what its element function makes), over on output
 /// `port` as its dynamic form.
 #[inline]

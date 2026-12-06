@@ -128,8 +128,7 @@ impl VoxelVolume for Cells {
         (self.min, [0, 1, 2].map(|a| self.min[a] + self.size[a]))
     }
     fn material(&self, cell: [i32; 3]) -> u16 {
-        let r = [0, 1, 2].map(|a| cell[a].wrapping_sub(self.min[a]));
-        if (0..3).any(|a| r[a] < 0 || r[a] >= self.size[a]) {
+        if voxel_volume::within(cell, self.min, self.size).is_none() {
             return 0;
         }
         let c = code(cell.map(|v| v + HALF));
