@@ -37,6 +37,12 @@ fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
     assert_eq!(keys(&all), COMMANDS.iter().map(|c| c.0.to_string()).collect::<Vec<_>>());
     let undo = all[0].entries.iter().find(|x| x.key == "undo").unwrap();
     assert_eq!((undo.no.as_deref(), &undo.marks[..]), (Some("nothing to undo"), &["Ctrl+Z".to_string()][..]), "{undo:?}");
+    // Every key it shows is that of an entry of the Keys table running the command.
+    for x in &all[0].entries {
+        let runs: Vec<String> = mr_editor::ui::keys::ALL.iter().filter(|g| g.runs.contains(&x.key.as_str())).map(|g| g.names()).collect();
+        assert_eq!(x.marks, runs, "{}", x.key);
+    }
+    assert!(all[0].entries.iter().filter(|x| !x.marks.is_empty()).count() > 20);
     // Words typed narrow it: each entry left has them in its words.
     let narrowed = keys(&listed(e, "dock pane"));
     assert!(narrowed.contains(&"dock".to_string()) && narrowed.len() < 5, "{narrowed:?}");

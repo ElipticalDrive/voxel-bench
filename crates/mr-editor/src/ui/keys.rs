@@ -81,6 +81,8 @@ pub struct Gesture {
     pub at: &'static [At],
     pub by: &'static [By],
     pub doc: &'static str,
+    /// The commands of the script's table it runs, where it runs one.
+    pub runs: &'static [&'static str],
 }
 
 const NONE: Modifiers = Modifiers::NONE;
@@ -91,74 +93,76 @@ const RIGHT: PointerButton = PointerButton::Secondary;
 const MIDDLE: PointerButton = PointerButton::Middle;
 
 macro_rules! gestures {
-    ($($name:ident: $on:ident $(($($at:ident),*))? [$($by:expr),*] $doc:literal;)*) => {
-        $(pub const $name: Gesture = Gesture { on: On::$on, at: &[$($(At::$at),*)?], by: &[$($by),*], doc: $doc };)*
+    ($($name:ident: $on:ident $(($($at:ident),*))? [$($by:expr),*] $doc:literal $(=> $($runs:literal),+)?;)*) => {
+        $(pub const $name: Gesture = Gesture {
+            on: On::$on, at: &[$($(At::$at),*)?], by: &[$($by),*], doc: $doc, runs: &[$($($runs),+)?]
+        };)*
         /// Every gesture.
         pub const ALL: &[Gesture] = &[$($name),*];
     };
 }
 
 gestures! {
-    SAVE: Window [By::Key(COMMAND, Key::S)] "save the shown graph (not while a tile has the keyboard)";
-    UNDO: Window [By::Key(COMMAND, Key::Z)] "undo";
-    REDO: Window [By::Key(COMMAND.plus(SHIFT), Key::Z), By::Key(COMMAND, Key::Y)] "redo";
-    RESTART: Window [By::Key(NONE, Key::F5)] "restart the shown graph's renderer";
-    WORLDS: Window [By::Key(COMMAND, Key::W)] "pick the world feeding the shown graph's inputs";
-    PAUSE: Window [By::Key(COMMAND, Key::P)] "pause every renderer (no frames, edits wait), or run it again";
-    FULLSCREEN: Window [By::Key(NONE, Key::F11)] "the active pane (pressed in last) fullscreen, or not";
-    LARGER: Window [By::Key(COMMAND, Key::Plus), By::Key(COMMAND, Key::Equals)] "a larger interface";
-    SMALLER: Window [By::Key(COMMAND, Key::Minus)] "a smaller interface";
-    UNSCALED: Window [By::Key(COMMAND, Key::Num0)] "the interface at its own size";
-    PALETTE: Window [By::Key(COMMAND, Key::K)] "the palette: every command, found by words typed";
+    SAVE: Window [By::Key(COMMAND, Key::S)] "save the shown graph (not while a tile has the keyboard)" => "save";
+    UNDO: Window [By::Key(COMMAND, Key::Z)] "undo" => "undo";
+    REDO: Window [By::Key(COMMAND.plus(SHIFT), Key::Z), By::Key(COMMAND, Key::Y)] "redo" => "redo";
+    RESTART: Window [By::Key(NONE, Key::F5)] "restart the shown graph's renderer" => "restart";
+    WORLDS: Window [By::Key(COMMAND, Key::W)] "pick the world feeding the shown graph's inputs" => "worlds";
+    PAUSE: Window [By::Key(COMMAND, Key::P)] "pause every renderer (no frames, edits wait), or run it again" => "pause", "run";
+    FULLSCREEN: Window [By::Key(NONE, Key::F11)] "the active pane (pressed in last) fullscreen, or not" => "fullscreen";
+    LARGER: Window [By::Key(COMMAND, Key::Plus), By::Key(COMMAND, Key::Equals)] "a larger interface" => "scale";
+    SMALLER: Window [By::Key(COMMAND, Key::Minus)] "a smaller interface" => "scale";
+    UNSCALED: Window [By::Key(COMMAND, Key::Num0)] "the interface at its own size" => "scale";
+    PALETTE: Window [By::Key(COMMAND, Key::K)] "the palette: every command, found by words typed" => "palette";
 
-    MOVE_PANE: Panes (Tab) [By::Drag(NONE, LEFT)] "a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own";
+    MOVE_PANE: Panes (Tab) [By::Drag(NONE, LEFT)] "a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own" => "tab", "dock";
     PANE_MENU: Panes (Tab) [By::Click(NONE, RIGHT)] "a tab: where its pane can go";
     PEEK: Panes (Strip) [By::Rest] "a dock's strip: shows the dock until the pointer leaves";
-    OPEN_DOCK: Panes (Strip) [By::Click(NONE, LEFT)] "a dock's strip: opens the dock";
-    SIZE_DOCK: Panes (Gap) [By::Drag(NONE, LEFT)] "the gap beside a dock: its size";
+    OPEN_DOCK: Panes (Strip) [By::Click(NONE, LEFT)] "a dock's strip: opens the dock" => "collapse";
+    SIZE_DOCK: Panes (Gap) [By::Drag(NONE, LEFT)] "the gap beside a dock: its size" => "dock-size";
 
-    PICK: Canvas (Node, Wire, Background) [By::Click(NONE, LEFT)] "select a node or wire; on the background, none";
-    PICK_ALSO: Canvas (Node, Wire) [By::Click(SHIFT, LEFT)] "select it too, or not any more";
+    PICK: Canvas (Node, Wire, Background) [By::Click(NONE, LEFT)] "select a node or wire; on the background, none" => "pick";
+    PICK_ALSO: Canvas (Node, Wire) [By::Click(SHIFT, LEFT)] "select it too, or not any more" => "pick-also";
     PICK_ALL: Canvas (Background) [By::Drag(SHIFT, LEFT)] "on the background: select what a rectangle holds";
-    PAN: Canvas (Background) [By::Drag(NONE, LEFT), By::Drag(NONE, MIDDLE), By::Drag(NONE, RIGHT)] "on the background: move the view";
-    ZOOM: Canvas [By::Wheel, By::Pinch] "zoom about the pointer";
-    FIT: Canvas (Background) [By::DoubleClick(LEFT)] "on the background: the whole graph";
-    MOVE_NODE: Canvas (Node) [By::Drag(NONE, LEFT)] "a node: move it and what is selected with it";
-    RENAME: Canvas (Node) [By::DoubleClick(LEFT)] "a node: rename it";
+    PAN: Canvas (Background) [By::Drag(NONE, LEFT), By::Drag(NONE, MIDDLE), By::Drag(NONE, RIGHT)] "on the background: move the view" => "look";
+    ZOOM: Canvas [By::Wheel, By::Pinch] "zoom about the pointer" => "zoom";
+    FIT: Canvas (Background) [By::DoubleClick(LEFT)] "on the background: the whole graph" => "fit";
+    MOVE_NODE: Canvas (Node) [By::Drag(NONE, LEFT)] "a node: move it and what is selected with it" => "move";
+    RENAME: Canvas (Node) [By::DoubleClick(LEFT)] "a node: rename it" => "rename-node";
     WIRE: Canvas (Port) [By::Drag(NONE, LEFT)] "from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node";
     DROP_WIRE: Canvas (Dragged) [By::Key(NONE, Key::Escape)] "let go of the wire dragged";
-    MENU: Canvas (Node, Wire, Port, Background) [By::Click(NONE, RIGHT)] "what can be done with a node, wire, port or the background";
-    DELETE: Canvas [By::Key(NONE, Key::Delete)] "remove what is selected";
-    COPY: Canvas [By::Copy] "copy what is selected";
-    PASTE: Canvas [By::Paste] "paste what was copied";
-    DUPLICATE: Canvas [By::Key(COMMAND, Key::D)] "another of what is selected";
+    MENU: Canvas (Node, Wire, Port, Background) [By::Click(NONE, RIGHT)] "what can be done with a node, wire, port or the background" => "menu";
+    DELETE: Canvas [By::Key(NONE, Key::Delete)] "remove what is selected" => "delete";
+    COPY: Canvas [By::Copy] "copy what is selected" => "copy";
+    PASTE: Canvas [By::Paste] "paste what was copied" => "paste";
+    DUPLICATE: Canvas [By::Key(COMMAND, Key::D)] "another of what is selected" => "duplicate";
 
     FLY: View [By::Click(NONE, LEFT)] "gives the tile the keyboard, for the keys below";
     LOOK: View [By::Drag(NONE, LEFT), By::Drag(NONE, RIGHT), By::Drag(NONE, MIDDLE)] "look around";
-    SPEED: View [By::Wheel] "the speed flown at";
-    AHEAD: View (Keyboard) [By::Key(NONE, Key::W)] "fly ahead";
-    BACK: View (Keyboard) [By::Key(NONE, Key::S)] "fly backwards";
-    TO_LEFT: View (Keyboard) [By::Key(NONE, Key::A)] "fly to the left";
-    TO_RIGHT: View (Keyboard) [By::Key(NONE, Key::D)] "fly to the right";
-    UP: View (Keyboard) [By::Key(NONE, Key::Space)] "fly up";
-    DOWN: View (Keyboard) [By::Modifier(SHIFT)] "fly down";
+    SPEED: View [By::Wheel] "the speed flown at" => "speed";
+    AHEAD: View (Keyboard) [By::Key(NONE, Key::W)] "fly ahead" => "fly";
+    BACK: View (Keyboard) [By::Key(NONE, Key::S)] "fly backwards" => "fly";
+    TO_LEFT: View (Keyboard) [By::Key(NONE, Key::A)] "fly to the left" => "fly";
+    TO_RIGHT: View (Keyboard) [By::Key(NONE, Key::D)] "fly to the right" => "fly";
+    UP: View (Keyboard) [By::Key(NONE, Key::Space)] "fly up" => "fly";
+    DOWN: View (Keyboard) [By::Modifier(SHIFT)] "fly down" => "fly";
     FASTER: View (Keyboard) [By::Modifier(Modifiers::CTRL)] "held: five times as fast";
-    TURN_LEFT: View (Keyboard) [By::Key(NONE, Key::ArrowLeft)] "turn left";
-    TURN_RIGHT: View (Keyboard) [By::Key(NONE, Key::ArrowRight)] "turn right";
-    TURN_UP: View (Keyboard) [By::Key(NONE, Key::ArrowUp)] "look up";
-    TURN_DOWN: View (Keyboard) [By::Key(NONE, Key::ArrowDown)] "look down";
+    TURN_LEFT: View (Keyboard) [By::Key(NONE, Key::ArrowLeft)] "turn left" => "fly";
+    TURN_RIGHT: View (Keyboard) [By::Key(NONE, Key::ArrowRight)] "turn right" => "fly";
+    TURN_UP: View (Keyboard) [By::Key(NONE, Key::ArrowUp)] "look up" => "fly";
+    TURN_DOWN: View (Keyboard) [By::Key(NONE, Key::ArrowDown)] "look down" => "fly";
     LARGE: View (Keyboard) [
         By::Key(NONE, Key::Num1), By::Key(NONE, Key::Num2), By::Key(NONE, Key::Num3),
         By::Key(NONE, Key::Num4), By::Key(NONE, Key::Num5), By::Key(NONE, Key::Num6),
         By::Key(NONE, Key::Num7), By::Key(NONE, Key::Num8), By::Key(NONE, Key::Num9)
-    ] "that tile large, or all";
-    NEXT: View (Keyboard) [By::Key(NONE, Key::Tab)] "the next tile large";
-    EXACT: View (Keyboard) [By::Key(NONE, Key::Z)] "one frame pixel per screen pixel, or scaled to fit";
-    OVERLAYS: View (Keyboard) [By::Key(NONE, Key::O)] "the tiles' texts, or not";
-    HOLD: View (Keyboard) [By::Key(NONE, Key::P)] "hold the worlds' values, or let them go on";
-    CHECK: View (Keyboard) [By::Key(NONE, Key::C)] "check the frame shown against the reference renderer";
-    RESTART_TILE: View (Keyboard) [By::Key(NONE, Key::R)] "restart the tile's renderer";
-    LEAVE: View (Keyboard) [By::Key(NONE, Key::Escape)] "leave fullscreen, the large tile, then give the keyboard back";
+    ] "that tile large, or all" => "large";
+    NEXT: View (Keyboard) [By::Key(NONE, Key::Tab)] "the next tile large" => "large";
+    EXACT: View (Keyboard) [By::Key(NONE, Key::Z)] "one frame pixel per screen pixel, or scaled to fit" => "exact";
+    OVERLAYS: View (Keyboard) [By::Key(NONE, Key::O)] "the tiles' texts, or not" => "overlays";
+    HOLD: View (Keyboard) [By::Key(NONE, Key::P)] "hold the worlds' values, or let them go on" => "hold";
+    CHECK: View (Keyboard) [By::Key(NONE, Key::C)] "check the frame shown against the reference renderer" => "check";
+    RESTART_TILE: View (Keyboard) [By::Key(NONE, Key::R)] "restart the tile's renderer" => "restart";
+    LEAVE: View (Keyboard) [By::Key(NONE, Key::Escape)] "leave fullscreen, the large tile, then give the keyboard back" => "dismiss";
 
     TYPE: Rows (Row) [By::Click(NONE, LEFT)] "type a value, or change it where there are few";
     SWITCH: Rows (Mark) [By::Click(NONE, LEFT)] "a field's mark: typed, or what drives it";
@@ -172,13 +176,13 @@ gestures! {
     PAGE_UP: Picker [By::Key(NONE, Key::PageUp)] "a page back";
     FOLD: Picker [By::Key(NONE, Key::ArrowLeft)] "in the tree of graph files: fold the branch (at a file, its branch)";
     UNFOLD: Picker [By::Key(NONE, Key::ArrowRight)] "in the tree of graph files: open the branch";
-    CHOOSE: Picker [By::Key(NONE, Key::Enter), By::Click(NONE, LEFT)] "pick the entry";
+    CHOOSE: Picker [By::Key(NONE, Key::Enter), By::Click(NONE, LEFT)] "pick the entry" => "choose";
     CLOSE: Picker [By::Key(NONE, Key::Escape)] "close it";
 
-    GO_TO: Lists [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it on the canvas";
-    ADD: Lists [By::Drag(NONE, LEFT)] "a component of the library: onto the canvas, a node of it there";
+    GO_TO: Lists [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it on the canvas" => "pick";
+    ADD: Lists [By::Drag(NONE, LEFT)] "a component of the library: onto the canvas, a node of it there" => "add-at";
 
-    APPLY: Text [By::Key(COMMAND, Key::Enter)] "the graph as the text says, as one edit";
+    APPLY: Text [By::Key(COMMAND, Key::Enter)] "the graph as the text says, as one edit" => "replace";
 }
 
 impl By {
@@ -242,6 +246,12 @@ pub fn here(on: On, now: &[At], mods: Modifiers) -> (Vec<String>, Vec<&'static s
         g.by.iter().filter(|b| !held(b) && g.on == on).for_each(|b| b.held().iter().enumerate().for_each(|(i, h)| more[i] |= h));
     }
     (said, HELD.iter().zip(more).filter(|h| h.1).map(|h| *h.0).collect())
+}
+
+/// The keys and gestures running the script's command `name`, in words: those of every entry
+/// of [`ALL`] naming it.
+pub fn of(name: &str) -> Vec<String> {
+    ALL.iter().filter(|g| g.runs.contains(&name)).map(Gesture::names).collect()
 }
 
 impl Gesture {

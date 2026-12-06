@@ -69,7 +69,7 @@ fn worlds(editor: &mut Editor, ui: &mut egui::Ui) {
     let chosen = |w: &str| open.around.worlds.iter().any(|c| c.1 == w);
     let names: Vec<_> = all.iter().filter(|(w, _)| chosen(w.name)).map(|(w, _)| w.name).collect();
     let title = if names.is_empty() { "none chosen".into() } else { names.join(", ") };
-    let tip = format!("the world: pick one to feed every input of the shown graph it can ({})", keys::WORLDS.names());
+    let tip = format!("the world: pick one to feed every input of the shown graph it can ({})", keyed("worlds"));
     if ui.add_enabled(!all.is_empty(), egui::Button::new(format!("🌍 {title}"))).on_hover_text(tip).clicked() {
         editor.push(Command::Ask(Ask::pick(Choice::Worlds, None)));
     }
@@ -141,16 +141,16 @@ impl Toolbar {
             if ui.button("📄 Copy").on_hover_text("open a graph as a copy: of no file, saving asks where and never writes the file read").clicked() {
                 editor.push(Command::Ask(Ask::pick(Choice::Copy, None)));
             }
-            if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).on_hover_text(keys::SAVE.names()).clicked() {
+            if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).on_hover_text(keyed("save")).clicked() {
                 editor.push(Command::Save);
             }
             if ui.add_enabled(some, egui::Button::new("Save as")).clicked() {
                 self.save_as = Some(path.as_ref().map_or("graphs/".into(), |p| p.to_string_lossy().into_owned()));
             }
-            if ui.add_enabled(undo, egui::Button::new("⟲")).on_hover_text(format!("undo ({})", keys::UNDO.names())).clicked() {
+            if ui.add_enabled(undo, egui::Button::new("⟲")).on_hover_text(format!("undo ({})", keyed("undo"))).clicked() {
                 editor.push(Command::Undo);
             }
-            if ui.add_enabled(redo, egui::Button::new("⟳")).on_hover_text(format!("redo ({})", keys::REDO.names())).clicked() {
+            if ui.add_enabled(redo, egui::Button::new("⟳")).on_hover_text(format!("redo ({})", keyed("redo"))).clicked() {
                 editor.push(Command::Redo);
             }
             ui.separator();
@@ -158,14 +158,14 @@ impl Toolbar {
             ui.separator();
             worlds(editor, ui);
             sources(editor, ui);
-            if ui.button("⌨ commands").on_hover_text(format!("the palette: every command, found by words typed ({})", keys::PALETTE.names())).clicked() {
+            if ui.button("⌨ commands").on_hover_text(format!("the palette: every command, found by words typed ({})", keyed("palette"))).clicked() {
                 editor.push(crate::palette::open());
             }
             let (mark, said) = if editor.paused { ("▶", "run") } else { ("⏸", "pause") };
-            if ui.button(mark).on_hover_text(format!("{said} every renderer (Ctrl+P)")).clicked() {
+            if ui.button(mark).on_hover_text(format!("{said} every renderer ({})", keyed(said))).clicked() {
                 editor.push(Command::Pause(!editor.paused));
             }
-            if ui.add_enabled(some, egui::Button::new("↻")).on_hover_text("restart the shown graph's renderer (F5)").clicked() {
+            if ui.add_enabled(some, egui::Button::new("↻")).on_hover_text(format!("restart the shown graph's renderer ({})", keys::RESTART.names())).clicked() {
                 editor.push(Command::Restart(Which::Shown));
             }
             if let Some(fps) = self.cap.draw(ui, "cap fps", editor.cap, "the frame cap, in frames per second; empty: none") {
@@ -251,4 +251,9 @@ impl Toolbar {
             self.save_as = None;
         }
     }
+}
+
+/// The keys of the Keys table running the script's command `name`.
+fn keyed(name: &str) -> String {
+    keys::of(name).join(", ")
 }

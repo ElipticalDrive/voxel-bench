@@ -458,7 +458,9 @@ lines shown on the clipboard. A line that names a node or edge, a click selects 
 
 ## Keys and gestures
 
-The Keys pane lists the same table. `Ctrl` is the platform's command key.
+The Keys pane lists the same table. `Ctrl` is the platform's command key. Runs names the
+commands of the script (below) a gesture runs; the palette shows a command's keys from this
+column, and so do the toolbar's tips.
 
 Along the canvas's bottom edge, the hint line names what the pointer is over (a node with its
 component, a port with its type, a wire with its type, the background) and lists the canvas's
@@ -476,112 +478,112 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 
 **Everywhere**
 
-| Key or gesture | Does |
-|---|---|
-| Ctrl+S | save the shown graph (not while a tile has the keyboard) |
-| Ctrl+Z | undo |
-| Ctrl+Shift+Z, Ctrl+Y | redo |
-| F5 | restart the shown graph's renderer |
-| Ctrl+W | pick the world feeding the shown graph's inputs |
-| Ctrl+P | pause every renderer (no frames, edits wait), or run it again |
-| F11 | the active pane (pressed in last) fullscreen, or not |
-| Ctrl+Plus, Ctrl+Equals | a larger interface |
-| Ctrl+Minus | a smaller interface |
-| Ctrl+0 | the interface at its own size |
-| Ctrl+K | the palette: every command, found by words typed |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| Ctrl+S | save the shown graph (not while a tile has the keyboard) | `save` |
+| Ctrl+Z | undo | `undo` |
+| Ctrl+Shift+Z, Ctrl+Y | redo | `redo` |
+| F5 | restart the shown graph's renderer | `restart` |
+| Ctrl+W | pick the world feeding the shown graph's inputs | `worlds` |
+| Ctrl+P | pause every renderer (no frames, edits wait), or run it again | `pause`, `run` |
+| F11 | the active pane (pressed in last) fullscreen, or not | `fullscreen` |
+| Ctrl+Plus, Ctrl+Equals | a larger interface | `scale` |
+| Ctrl+Minus | a smaller interface | `scale` |
+| Ctrl+0 | the interface at its own size | `scale` |
+| Ctrl+K | the palette: every command, found by words typed | `palette` |
 
 **Panes**
 
-| Key or gesture | Does |
-|---|---|
-| left drag | a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own |
-| right click | a tab: where its pane can go |
-| rest | a dock's strip: shows the dock until the pointer leaves |
-| left click | a dock's strip: opens the dock |
-| left drag | the gap beside a dock: its size |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| left drag | a tab: among the tabs of its group or another; to another dock; over the centre, into a window of its own | `tab`, `dock` |
+| right click | a tab: where its pane can go |  |
+| rest | a dock's strip: shows the dock until the pointer leaves |  |
+| left click | a dock's strip: opens the dock | `collapse` |
+| left drag | the gap beside a dock: its size | `dock-size` |
 
 **The graph's canvas**
 
-| Key or gesture | Does |
-|---|---|
-| left click | select a node or wire; on the background, none |
-| Shift+left click | select it too, or not any more |
-| Shift+left drag | on the background: select what a rectangle holds |
-| left drag, middle drag, right drag | on the background: move the view |
-| wheel, pinch | zoom about the pointer |
-| left double click | on the background: the whole graph |
-| left drag | a node: move it and what is selected with it |
-| left double click | a node: rename it |
-| left drag | from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node |
-| Escape | let go of the wire dragged |
-| right click | what can be done with a node, wire, port or the background |
-| Delete | remove what is selected |
-| Ctrl+C | copy what is selected |
-| Ctrl+V | paste what was copied |
-| Ctrl+D | another of what is selected |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| left click | select a node or wire; on the background, none | `pick` |
+| Shift+left click | select it too, or not any more | `pick-also` |
+| Shift+left drag | on the background: select what a rectangle holds |  |
+| left drag, middle drag, right drag | on the background: move the view | `look` |
+| wheel, pinch | zoom about the pointer | `zoom` |
+| left double click | on the background: the whole graph | `fit` |
+| left drag | a node: move it and what is selected with it | `move` |
+| left double click | a node: rename it | `rename-node` |
+| left drag | from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node |  |
+| Escape | let go of the wire dragged |  |
+| right click | what can be done with a node, wire, port or the background | `menu` |
+| Delete | remove what is selected | `delete` |
+| Ctrl+C | copy what is selected | `copy` |
+| Ctrl+V | paste what was copied | `paste` |
+| Ctrl+D | another of what is selected | `duplicate` |
 
 **A tile of the view**
 
-| Key or gesture | Does |
-|---|---|
-| left click | gives the tile the keyboard, for the keys below |
-| left drag, right drag, middle drag | look around |
-| wheel | the speed flown at |
-| W | fly ahead |
-| S | fly backwards |
-| A | fly to the left |
-| D | fly to the right |
-| Space | fly up |
-| Shift | fly down |
-| Ctrl | held: five times as fast |
-| Left | turn left |
-| Right | turn right |
-| Up | look up |
-| Down | look down |
-| 1, 2, 3, 4, 5, 6, 7, 8, 9 | that tile large, or all |
-| Tab | the next tile large |
-| Z | one frame pixel per screen pixel, or scaled to fit |
-| O | the tiles' texts, or not |
-| P | hold the worlds' values, or let them go on |
-| C | check the frame shown against the reference renderer |
-| R | restart the tile's renderer |
-| Escape | leave fullscreen, the large tile, then give the keyboard back |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| left click | gives the tile the keyboard, for the keys below |  |
+| left drag, right drag, middle drag | look around |  |
+| wheel | the speed flown at | `speed` |
+| W | fly ahead | `fly` |
+| S | fly backwards | `fly` |
+| A | fly to the left | `fly` |
+| D | fly to the right | `fly` |
+| Space | fly up | `fly` |
+| Shift | fly down | `fly` |
+| Ctrl | held: five times as fast |  |
+| Left | turn left | `fly` |
+| Right | turn right | `fly` |
+| Up | look up | `fly` |
+| Down | look down | `fly` |
+| 1, 2, 3, 4, 5, 6, 7, 8, 9 | that tile large, or all | `large` |
+| Tab | the next tile large | `large` |
+| Z | one frame pixel per screen pixel, or scaled to fit | `exact` |
+| O | the tiles' texts, or not | `overlays` |
+| P | hold the worlds' values, or let them go on | `hold` |
+| C | check the frame shown against the reference renderer | `check` |
+| R | restart the tile's renderer | `restart` |
+| Escape | leave fullscreen, the large tile, then give the keyboard back | `dismiss` |
 
 **Values and names typed**
 
-| Key or gesture | Does |
-|---|---|
-| left click | type a value, or change it where there are few |
-| left click | a field's mark: typed, or what drives it |
-| Enter | set what was typed (so does a click elsewhere) |
-| Escape | leave it as it was |
-| right click | back to its default |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| left click | type a value, or change it where there are few |  |
+| left click | a field's mark: typed, or what drives it |  |
+| Enter | set what was typed (so does a click elsewhere) |  |
+| Escape | leave it as it was |  |
+| right click | back to its default |  |
 
 **A picker**
 
-| Key or gesture | Does |
-|---|---|
-| Down | the next entry |
-| Up | the one before |
-| PageDown | a page on |
-| PageUp | a page back |
-| Left | in the tree of graph files: fold the branch (at a file, its branch) |
-| Right | in the tree of graph files: open the branch |
-| Enter, left click | pick the entry |
-| Escape | close it |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| Down | the next entry |  |
+| Up | the one before |  |
+| PageDown | a page on |  |
+| PageUp | a page back |  |
+| Left | in the tree of graph files: fold the branch (at a file, its branch) |  |
+| Right | in the tree of graph files: open the branch |  |
+| Enter, left click | pick the entry | `choose` |
+| Escape | close it |  |
 
 **The graph's text**
 
-| Key or gesture | Does |
-|---|---|
-| Ctrl+Enter | the graph as the text says, as one edit |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| Ctrl+Enter | the graph as the text says, as one edit | `replace` |
 
 **The status, the library, the log**
 
-| Key or gesture | Does |
-|---|---|
-| left click | a node's or edge's name, a line of the log naming one: select it on the canvas |
-| left drag | a component of the library: onto the canvas, a node of it there |
+| Key or gesture | Does | Runs |
+|---|---|---|
+| left click | a node's or edge's name, a line of the log naming one: select it on the canvas | `pick` |
+| left drag | a component of the library: onto the canvas, a node of it there | `add-at` |
 
 ## Preferences and what is kept
 

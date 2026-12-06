@@ -1533,7 +1533,9 @@ fn the_document_names_every_pane_key_and_command() {
         assert!(text.contains(about.doc), "pane {}: {}", about.title, about.doc);
     }
     for g in keys::ALL {
-        has(format!("| {} | {} |", g.names(), g.doc));
+        let runs = g.runs.iter().map(|r| format!("`{r}`")).collect::<Vec<_>>().join(", ");
+        has(format!("| {} | {} | {runs} |", g.names(), g.doc));
+        g.runs.iter().for_each(|r| assert!(script::COMMANDS.iter().any(|c| c.0 == *r), "{}: no command {r}", g.doc));
     }
     mr_editor::explain::MARKS.iter().for_each(|m| has(format!("| {} | {} |", m.mark, m.means)));
     // Every command the text form shows is in the table, and the table has no other.

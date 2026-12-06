@@ -1,5 +1,6 @@
-//! The palette: every command of the script's table ([`COMMANDS`]) with what it does and its
-//! key, listed by the picker and narrowed by the words typed there as any picker's entries are.
+//! The palette: every command of the script's table ([`COMMANDS`]) with what it does and the
+//! keys of the Keys table running it, listed by the picker and narrowed by the words typed there
+//! as any picker's entries are.
 //! A command with arguments asks for each in turn, offering the choices the editor knows (the
 //! panes, places, sides, groups of tabs, the words a command takes, the shown graph's nodes,
 //! inputs, outputs and a node's knobs, the library's components and worlds) and what is typed;
@@ -14,37 +15,6 @@ use crate::{
 
 /// The key of the entry that makes the command without its optional arguments left.
 pub const AS_IT_IS: &str = "⏎";
-
-/// The keys running a command of the table: the palette names them beside it.
-pub const KEYS: &[(&str, keys::Gesture)] = &[
-    ("save", keys::SAVE),
-    ("undo", keys::UNDO),
-    ("redo", keys::REDO),
-    ("restart", keys::RESTART),
-    ("pause", keys::PAUSE),
-    ("run", keys::PAUSE),
-    ("worlds", keys::WORLDS),
-    ("fullscreen", keys::FULLSCREEN),
-    ("scale", keys::LARGER),
-    ("pick", keys::PICK),
-    ("pick-also", keys::PICK_ALSO),
-    ("fit", keys::FIT),
-    ("zoom", keys::ZOOM),
-    ("menu", keys::MENU),
-    ("delete", keys::DELETE),
-    ("copy", keys::COPY),
-    ("paste", keys::PASTE),
-    ("duplicate", keys::DUPLICATE),
-    ("speed", keys::SPEED),
-    ("large", keys::LARGE),
-    ("exact", keys::EXACT),
-    ("overlays", keys::OVERLAYS),
-    ("hold", keys::HOLD),
-    ("check", keys::CHECK),
-    ("dismiss", keys::LEAVE),
-    ("choose", keys::CHOOSE),
-    ("palette", keys::PALETTE),
-];
 
 /// The palette opened, nothing chosen yet.
 pub fn open() -> Command {
@@ -95,7 +65,7 @@ fn command(line: &str) -> Option<&'static (&'static str, &'static str, &'static 
 
 /// The entry listing a command of the table.
 fn listed((name, spec, does): &(&str, &str, &str)) -> Entry {
-    let marks = KEYS.iter().filter(|k| k.0 == *name).map(|k| k.1.names()).collect();
+    let marks = keys::of(name);
     Entry { key: name.to_string(), text: format!("{name} {spec}").trim_end().into(), doc: does.to_string(), marks, ..Entry::default() }
 }
 
