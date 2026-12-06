@@ -5,7 +5,7 @@
 //! first cell with a hit ends the walk. Each block is met by the slab method as the blocks'
 //! reference meets its cells (`block_walk`: closed along the axes the ray moves on, half-open
 //! along one it does not; a ray starting inside hits at 0): of the block's cells next to the
-//! point where the ray meets it, each met on its own, the nearest ([`meet`]); the nearest wins,
+//! point where the ray meets it, each met on its own, the nearest ([`crate::box_tree::meet`]); the nearest wins,
 //! of equally near ones the first in (z, y, x) order of the cells. The grid and the blocks are
 //! the node's state, given to the device as words; the walk in scalar code and WGSL alike.
 mod grid;
@@ -13,72 +13,10 @@ mod grid;
 use std::sync::Arc;
 
 use crate::edges::{
-    blocks::{self, Block},
+    blocks,
     ray_query::{self, Hit, RayQuery, Set},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
-
-/// The ray's span inside the box `lo .. hi` within `[0, tmax]` by the slab method, closed along
-/// the axes it moves on, half-open along one it does not: where it starts (0 where it starts
-/// inside) and the axis entered across there (of axes entered at once the first; none: it
-/// starts inside).
-fn slab(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>)> {
-    let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
-    for a in 0..3 {
-        if d[a] == 0.0 {
-            if o[a] < lo[a] || o[a] >= hi[a] {
-                return None;
-            }
-            continue;
-        }
-        let (ta, tb) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
-        let near = ta.min(tb);
-        if near > t0 {
-            (t0, axis) = (near, Some(a));
-        }
-        t1 = t1.min(ta.max(tb));
-    }
-    (t0 <= t1).then_some((t0, axis))
-}
-
-/// Where the ray from `o` along `d` meets `b` within `[0, tmax]`: the cell of `b` it meets and
-/// t and the axis entered across (none: it starts inside) as that cell is met on its own. The
-/// cell is found near the point where the ray meets the block: of the block's cells within one
-/// of it along each axis the ray moves on but the one entered across, each met on its own
-/// ([`slab`]), the nearest, of equally near ones the least by (z, y, x), as the walk references
-/// choose among cells.
-pub fn meet(b: &Block, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>, [i32; 3])> {
-    let lo = b.cell.map(|c| c as f32);
-    let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + b.extent[a] as f32);
-    let (t0, axis) = slab(lo, hi, o, d, tmax)?;
-    let last = |a: usize| b.cell[a] + b.extent[a] as i32 - 1;
-    let near = [0, 1, 2].map(|a| {
-        if Some(a) == axis {
-            return if d[a] < 0.0 { last(a) } else { b.cell[a] };
-        }
-        let v = if d[a] == 0.0 { o[a] } else { o[a] + t0 * d[a] };
-        (v.floor() as i32).clamp(b.cell[a], last(a))
-    });
-    let mut best: Option<(f32, Option<usize>, [i32; 3])> = None;
-    for k in 0..27 {
-        let step = [k % 3, k / 3 % 3, k / 9].map(|s| s - 1);
-        let fixed = |a: usize| Some(a) == axis || d[a] == 0.0;
-        if (0..3).any(|a| step[a] != 0 && fixed(a)) {
-            continue;
-        }
-        let cell: [i32; 3] = [0, 1, 2].map(|a| near[a] + step[a]);
-        if (0..3).any(|a| cell[a] < b.cell[a] || cell[a] > last(a)) {
-            continue;
-        }
-        let c = cell.map(|v| v as f32);
-        let Some((t, entered)) = slab(c, c.map(|v| v + 1.0), o, d, tmax) else { continue };
-        let key = |c: [i32; 3]| [c[2], c[1], c[0]];
-        if best.is_none_or(|(bt, _, bc)| t < bt || (t == bt && key(cell) < key(bc))) {
-            best = Some((t, entered, cell));
-        }
-    }
-    best.or(Some((t0, axis, near)))
-}
 
 /// The blocks and the grid over them.
 pub struct Kept {
@@ -103,7 +41,7 @@ impl<O: Set> RayQuery<O> for Walk {
         let key = |c: [i32; 3]| [c[2], c[1], c[0]];
         self.0.grid.walk(o, d, tmax, |i, leave| {
             let b = &self.0.blocks[i as usize];
-            if let Some((t, axis, cell)) = meet(b, o, d, tmax.min(leave))
+            if let Some((t, axis, cell)) = crate::box_tree::meet(b, o, d, tmax.min(leave))
                 && best.is_none_or(|(bt, _, bc, _)| t < bt || (t == bt && key(cell) < key(bc)))
             {
                 best = Some((t, axis, cell, b.material));
@@ -123,77 +61,9 @@ const WGSL: &str = "
 @group(0) @binding($bind.2) var<storage, read_write> $self.items: array<u32>;
 @group(0) @binding($bind.3) var<storage, read_write> $self.blocks: array<vec4<i32>>;
 
-// The ray's span inside the box lo .. hi within [0, tmax] (slab in the scalar code): where it
-// starts and the axis entered across there (-1: none); t < 0: it does not meet it.
-fn $self.slab(lo: vec3<f32>, hi: vec3<f32>, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
-    var t0 = 0.0;
-    var t1 = tmax;
-    var axis = -1;
-    for (var a = 0; a < 3; a++) {
-        if (d[a] == 0.0) {
-            if (o[a] < lo[a] || o[a] >= hi[a]) { return vec2<f32>(-1.0, 0.0); }
-            continue;
-        }
-        let ta = (lo[a] - o[a]) / d[a];
-        let tb = (hi[a] - o[a]) / d[a];
-        let near = min(ta, tb);
-        if (near > t0) { t0 = near; axis = a; }
-        t1 = min(t1, max(ta, tb));
-    }
-    if (!(t0 <= t1)) { return vec2<f32>(-1.0, 0.0); }
-    return vec2<f32>(t0, f32(axis));
-}
-
-// Where the ray meets block k within [0, tmax]: t and the axis entered across (-1: none, it
-// starts inside) as the cell met (into *cell) is met on its own; t < 0: it does not meet it.
-// The cell: of the block's cells within one of the point where the ray meets the block along
-// each axis the ray moves on but the one entered across, the nearest, of equally near ones the
-// least by (z, y, x) (meet in the scalar code).
+// Where the ray meets block k within [0, tmax] (ray_query_block_meet on the block's cell and extent).
 fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32, cell: ptr<function, vec3<i32>>) -> vec2<f32> {
-    let base = $self.blocks[2u * k].xyz;
-    let ext = $self.blocks[2u * k + 1u].xyz;
-    let top = base + ext - vec3<i32>(1);
-    let lo = vec3<f32>(base);
-    let e = $self.slab(lo, lo + vec3<f32>(ext), o, d, tmax);
-    if (e.x < 0.0) { return e; }
-    let axis = i32(e.y);
-    var near = base;
-    for (var a = 0; a < 3; a++) {
-        if (a == axis) {
-            if (d[a] < 0.0) { near[a] = top[a]; }
-            continue;
-        }
-        var v = o[a];
-        if (d[a] != 0.0) { v = o[a] + e.x * d[a]; }
-        near[a] = floor_within(v, base[a], top[a]);
-    }
-    var best = vec2<f32>(-1.0, 0.0);
-    var bc = near;
-    for (var j = 0; j < 27; j++) {
-        let step = vec3<i32>(j % 3, j / 3 % 3, j / 9) - vec3<i32>(1);
-        let c = near + step;
-        var skip = any(c < base) || any(c > top);
-        for (var a = 0; a < 3; a++) {
-            if (step[a] != 0 && (a == axis || d[a] == 0.0)) { skip = true; }
-        }
-        if (skip) { continue; }
-        let m = $self.slab(vec3<f32>(c), vec3<f32>(c) + vec3<f32>(1.0), o, d, tmax);
-        if (m.x >= 0.0 && (best.x < 0.0 || m.x < best.x || (m.x == best.x && $self.before(c, bc)))) {
-            best = m;
-            bc = c;
-        }
-    }
-    if (best.x < 0.0) {
-        *cell = near;
-        return e;
-    }
-    *cell = bc;
-    return best;
-}
-
-// Whether cell `a` comes before cell `b` in (z, y, x) order.
-fn $self.before(a: vec3<i32>, b: vec3<i32>) -> bool {
-    return a.z < b.z || (a.z == b.z && (a.y < b.y || (a.y == b.y && a.x < b.x)));
+    return ray_query_block_meet($self.blocks[2u * k].xyz, $self.blocks[2u * k + 1u].xyz, o, d, tmax, cell);
 }
 
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
@@ -242,7 +112,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
             let i = $self.items[j];
             var cell = vec3<i32>(0);
             let e = $self.meet(i, o, d, limit, &cell);
-            if (e.x >= 0.0 && (best < 0 || e.x < bt || (e.x == bt && $self.before(cell, bcell)))) {
+            if (e.x >= 0.0 && (best < 0 || e.x < bt || (e.x == bt && ray_query_before(cell, bcell)))) {
                 best = i32(i);
                 bt = e.x;
                 baxis = i32(e.y);
@@ -383,6 +253,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edges::blocks::Block;
 
     fn next(s: &mut u64) -> u32 {
         *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

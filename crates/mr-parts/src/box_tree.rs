@@ -114,6 +114,68 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
     split(boxes, tree, start + mid, end, first + 1);
 }
 
+/// The ray's span inside the box `lo .. hi` within `[0, tmax]` by the slab method, closed along
+/// the axes it moves on, half-open along one it does not: where it starts (0 where it starts
+/// inside) and the axis entered across there (of axes entered at once the first; none: it
+/// starts inside).
+pub fn slab(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>)> {
+    let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
+    for a in 0..3 {
+        if d[a] == 0.0 {
+            if o[a] < lo[a] || o[a] >= hi[a] {
+                return None;
+            }
+            continue;
+        }
+        let (ta, tb) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
+        let near = ta.min(tb);
+        if near > t0 {
+            (t0, axis) = (near, Some(a));
+        }
+        t1 = t1.min(ta.max(tb));
+    }
+    (t0 <= t1).then_some((t0, axis))
+}
+
+/// Where the ray from `o` along `d` meets `b` within `[0, tmax]`: the cell of `b` it meets and
+/// t and the axis entered across (none: it starts inside) as that cell is met on its own. The
+/// cell is found near the point where the ray meets the block: of the block's cells within one
+/// of it along each axis the ray moves on but the one entered across, each met on its own
+/// ([`slab`]), the nearest, of equally near ones the least by (z, y, x), as the walk references
+/// choose among cells.
+pub fn meet(b: &crate::edges::blocks::Block, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>, [i32; 3])> {
+    let lo = b.cell.map(|c| c as f32);
+    let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + b.extent[a] as f32);
+    let (t0, axis) = slab(lo, hi, o, d, tmax)?;
+    let last = |a: usize| b.cell[a] + b.extent[a] as i32 - 1;
+    let near = [0, 1, 2].map(|a| {
+        if Some(a) == axis {
+            return if d[a] < 0.0 { last(a) } else { b.cell[a] };
+        }
+        let v = if d[a] == 0.0 { o[a] } else { o[a] + t0 * d[a] };
+        (v.floor() as i32).clamp(b.cell[a], last(a))
+    });
+    let mut best: Option<(f32, Option<usize>, [i32; 3])> = None;
+    for k in 0..27 {
+        let step = [k % 3, k / 3 % 3, k / 9].map(|s| s - 1);
+        let fixed = |a: usize| Some(a) == axis || d[a] == 0.0;
+        if (0..3).any(|a| step[a] != 0 && fixed(a)) {
+            continue;
+        }
+        let cell: [i32; 3] = [0, 1, 2].map(|a| near[a] + step[a]);
+        if (0..3).any(|a| cell[a] < b.cell[a] || cell[a] > last(a)) {
+            continue;
+        }
+        let c = cell.map(|v| v as f32);
+        let Some((t, entered)) = slab(c, c.map(|v| v + 1.0), o, d, tmax) else { continue };
+        let key = |c: [i32; 3]| [c[2], c[1], c[0]];
+        if best.is_none_or(|(bt, _, bc)| t < bt || (t == bt && key(cell) < key(bc))) {
+            best = Some((t, entered, cell));
+        }
+    }
+    best.or(Some((t0, axis, near)))
+}
+
 /// Where the ray from `o` along `d` enters the box `lo` .. `hi` within `[0, limit]`, `limit`
 /// taken a little longer than given (so an item met at `limit` is not passed by): the distance
 /// (0 where it starts inside), or none. The box entry of the techniques walking trees of boxes;

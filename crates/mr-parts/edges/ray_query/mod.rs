@@ -198,7 +198,8 @@ pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
 
 /// The WGSL every ray query port declares: [`cell_behind`] as `ray_query_cell_behind(ray, t,
 /// behind)` and [`crate::box_tree::box_enter`] as `ray_query_box_enter(lo, hi, o, d, limit)`
-/// (-1: none).
+/// (-1: none), and the blocks' slab and meet ([`crate::box_tree::meet`]) as `ray_query_slab`,
+/// `ray_query_block_meet` and `ray_query_before`.
 pub const WGSL: &str = "// A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> $type.PORT (material 0: nothing hit)
 
 // The cell of a hit at t along the ray: the point `behind` past it (ray_query::cell_behind).
@@ -224,6 +225,77 @@ fn ray_query_box_enter(lo: vec3<f32>, hi: vec3<f32>, o: vec3<f32>, d: vec3<f32>,
     }
     if (near <= far) { return near; }
     return -1.0;
+}
+
+// The ray's span inside the box lo .. hi within [0, tmax] (box_tree::slab): where it
+// starts and the axis entered across there (-1: none); t < 0: it does not meet it.
+fn ray_query_slab(lo: vec3<f32>, hi: vec3<f32>, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
+    var t0 = 0.0;
+    var t1 = tmax;
+    var axis = -1;
+    for (var a = 0; a < 3; a++) {
+        if (d[a] == 0.0) {
+            if (o[a] < lo[a] || o[a] >= hi[a]) { return vec2<f32>(-1.0, 0.0); }
+            continue;
+        }
+        let ta = (lo[a] - o[a]) / d[a];
+        let tb = (hi[a] - o[a]) / d[a];
+        let near = min(ta, tb);
+        if (near > t0) { t0 = near; axis = a; }
+        t1 = min(t1, max(ta, tb));
+    }
+    if (!(t0 <= t1)) { return vec2<f32>(-1.0, 0.0); }
+    return vec2<f32>(t0, f32(axis));
+}
+
+// Where the ray meets the block of cells base .. base + ext within [0, tmax]: t and the axis entered across (-1: none, it
+// starts inside) as the cell met (into *cell) is met on its own; t < 0: it does not meet it.
+// The cell: of the block's cells within one of the point where the ray meets the block along
+// each axis the ray moves on but the one entered across, the nearest, of equally near ones the
+// least by (z, y, x) (box_tree::meet).
+fn ray_query_block_meet(base: vec3<i32>, ext: vec3<i32>, o: vec3<f32>, d: vec3<f32>, tmax: f32, cell: ptr<function, vec3<i32>>) -> vec2<f32> {
+    let top = base + ext - vec3<i32>(1);
+    let lo = vec3<f32>(base);
+    let e = ray_query_slab(lo, lo + vec3<f32>(ext), o, d, tmax);
+    if (e.x < 0.0) { return e; }
+    let axis = i32(e.y);
+    var near = base;
+    for (var a = 0; a < 3; a++) {
+        if (a == axis) {
+            if (d[a] < 0.0) { near[a] = top[a]; }
+            continue;
+        }
+        var v = o[a];
+        if (d[a] != 0.0) { v = o[a] + e.x * d[a]; }
+        near[a] = floor_within(v, base[a], top[a]);
+    }
+    var best = vec2<f32>(-1.0, 0.0);
+    var bc = near;
+    for (var j = 0; j < 27; j++) {
+        let step = vec3<i32>(j % 3, j / 3 % 3, j / 9) - vec3<i32>(1);
+        let c = near + step;
+        var skip = any(c < base) || any(c > top);
+        for (var a = 0; a < 3; a++) {
+            if (step[a] != 0 && (a == axis || d[a] == 0.0)) { skip = true; }
+        }
+        if (skip) { continue; }
+        let m = ray_query_slab(vec3<f32>(c), vec3<f32>(c) + vec3<f32>(1.0), o, d, tmax);
+        if (m.x >= 0.0 && (best.x < 0.0 || m.x < best.x || (m.x == best.x && ray_query_before(c, bc)))) {
+            best = m;
+            bc = c;
+        }
+    }
+    if (best.x < 0.0) {
+        *cell = near;
+        return e;
+    }
+    *cell = bc;
+    return best;
+}
+
+// Whether cell `a` comes before cell `b` in (z, y, x) order.
+fn ray_query_before(a: vec3<i32>, b: vec3<i32>) -> bool {
+    return a.z < b.z || (a.z == b.z && (a.y < b.y || (a.y == b.y && a.x < b.x)));
 }
 ";
 
