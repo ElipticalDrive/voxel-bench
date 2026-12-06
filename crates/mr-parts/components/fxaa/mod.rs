@@ -11,14 +11,13 @@
 //! d / (d1 + d2), d the nearer end's distance; otherwise it is given back. A pixel beyond the
 //! frame's edge is the edge's own; one past the colours' end is black. `contrast` 1 or `search`
 //! 0 gives the input back exactly. One function per pixel reading the 3x3 window and the
-//! search's (`Access::AtAny`), all in f32; it differs from its f64 reference by rounding steps,
-//! and by a lot where the rows' and the columns' measures tie: at a pixel brighter than its
-//! neighbours' pairs (n + s < 2m, w + e < 2m) whose window's outer rows and columns all bend
-//! upward (each middle luma below its ends' mean) the two are the same sum of the nine lumas
-//! grouped otherwise, equal in real numbers. The reference's f64 sums mostly come out equal
-//! and run the edge along the rows (>=); the f32 sums differ by a unit in the last place
-//! either way, so the edge runs along the columns for about half of those pixels and they blend
-//! toward another neighbour (about 1 % of random colours' pixels).
+//! search's (`Access::AtAny`), all in f32; it differs from its f64 reference by rounding steps
+//! (a few units in the last place). The rows' measure less the columns' is one sum over the nine
+//! lumas whose terms are exact (coefficients 0 or powers of two, in the reference's order), so
+//! where the two tie in real numbers (a peak over both pairs whose window's outer lines all
+//! bend upward: every coefficient 0) it is exactly 0 here, in the WGSL and in the reference
+//! alike, and the edge runs along the rows; a rounding can still turn a comparison whose
+//! operands differ by a unit in the last place.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -54,13 +53,17 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
         return c;
     }
     let (nw, ne, sw, se) = (l(-1, -1), l(1, -1), l(-1, 1), l(1, 1));
-    let rows =
-        (nw + sw - 2.0 * w).abs() + (n + s - 2.0 * m).abs() * 2.0 + (ne + se - 2.0 * e).abs();
-    let columns =
-        (nw + ne - 2.0 * n).abs() + (w + e - 2.0 * m).abs() * 2.0 + (sw + se - 2.0 * s).abs();
+    // The rows' measure minus the columns', as one sum whose terms are exact (coefficients 0
+    // or powers of two), so that a tie in real numbers is exactly 0 (the reference's order).
+    let sign = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
+    let (a1, a2, a3) = (sign(nw + sw - 2.0 * w), sign(n + s - 2.0 * m), sign(ne + se - 2.0 * e));
+    let (b1, b2, b3) = (sign(nw + ne - 2.0 * n), sign(w + e - 2.0 * m), sign(sw + se - 2.0 * s));
+    let rows_less_columns = (a1 - b1) * nw + (a3 - b1) * ne + (a1 - b3) * sw + (a3 - b3) * se
+        + 2.0 * (a2 + b1) * n + 2.0 * (a2 + b3) * s - 2.0 * (a1 + b2) * w - 2.0 * (a3 + b2) * e
+        + 4.0 * (b2 - a2) * m;
     // Along the edge, and across it toward its side.
     let (along, across, l1, l2) =
-        if rows >= columns { ([1, 0], [0, 1], n, s) } else { ([0, 1], [1, 0], w, e) };
+        if rows_less_columns >= 0.0 { ([1, 0], [0, 1], n, s) } else { ([0, 1], [1, 0], w, e) };
     let (g1, g2) = (l1 - m, l2 - m);
     let (side, lside) = if g1.abs() >= g2.abs() { (-1, l1) } else { (1, l2) };
     let step = 0.25 * g1.abs().max(g2.abs());
@@ -117,13 +120,20 @@ fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let ne = $self.luma(px, 1, -1, screen);
     let sw = $self.luma(px, -1, 1, screen);
     let se = $self.luma(px, 1, 1, screen);
-    let rows = abs(nw + sw - 2.0 * w) + abs(n + s - 2.0 * m) * 2.0 + abs(ne + se - 2.0 * e);
-    let columns = abs(nw + ne - 2.0 * n) + abs(w + e - 2.0 * m) * 2.0 + abs(sw + se - 2.0 * s);
+    let a1 = select(-1.0, 1.0, nw + sw - 2.0 * w >= 0.0);
+    let a2 = select(-1.0, 1.0, n + s - 2.0 * m >= 0.0);
+    let a3 = select(-1.0, 1.0, ne + se - 2.0 * e >= 0.0);
+    let b1 = select(-1.0, 1.0, nw + ne - 2.0 * n >= 0.0);
+    let b2 = select(-1.0, 1.0, w + e - 2.0 * m >= 0.0);
+    let b3 = select(-1.0, 1.0, sw + se - 2.0 * s >= 0.0);
+    let rows_less_columns = (a1 - b1) * nw + (a3 - b1) * ne + (a1 - b3) * sw + (a3 - b3) * se
+        + 2.0 * (a2 + b1) * n + 2.0 * (a2 + b3) * s - 2.0 * (a1 + b2) * w - 2.0 * (a3 + b2) * e
+        + 4.0 * (b2 - a2) * m;
     var along = vec2<i32>(0, 1);
     var across = vec2<i32>(1, 0);
     var l1 = w;
     var l2 = e;
-    if rows >= columns {
+    if rows_less_columns >= 0.0 {
         along = vec2<i32>(1, 0);
         across = vec2<i32>(0, 1);
         l1 = n;

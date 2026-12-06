@@ -40,17 +40,22 @@ impl Node {
         if self.search == 0 || hi - lo <= self.floor.max(self.contrast * (hi.abs() + lo.abs())) {
             return c;
         }
-        // Second differences of a line of three lumas through the window, at an offset `o` from
-        // the pixel across the line, the line along `(ax, ay)`.
-        let second = |ax: i64, ay: i64, o: i64| {
-            let (ox, oy) = (ay * o, ax * o);
-            (l(x + ox - ax, y + oy - ay) + l(x + ox + ax, y + oy + ay) - 2.0 * l(x + ox, y + oy)).abs()
-        };
-        // The rows' measure: second differences down the three columns.
-        let rows = second(0, 1, -1) + 2.0 * second(0, 1, 0) + second(0, 1, 1);
-        let columns = second(1, 0, -1) + 2.0 * second(1, 0, 0) + second(1, 0, 1);
-        let ((ax, ay), (cx, cy)) = if rows >= columns { ((1, 0), (0, 1)) } else { ((0, 1), (1, 0)) };
-        let m = l(x, y);
+        // The rows' measure (second differences down the three columns, the middle twice)
+        // minus the columns' (across the three rows), as one sum over the nine lumas with their
+        // combined coefficients (0 or a power of two) in one order, so that where the two are
+        // equal in real numbers it is exactly 0: m a peak over both pairs and all four outer
+        // lines bending upward make every coefficient 0.
+        let (nw, n, ne) = (l(x - 1, y - 1), l(x, y - 1), l(x + 1, y - 1));
+        let (w, m, e) = (l(x - 1, y), l(x, y), l(x + 1, y));
+        let (sw, s, se) = (l(x - 1, y + 1), l(x, y + 1), l(x + 1, y + 1));
+        let sign = |v: f64| if v >= 0.0 { 1.0 } else { -1.0 };
+        let (a1, a2) = (sign(nw + sw - 2.0 * w), sign(n + s - 2.0 * m));
+        let (a3, b1) = (sign(ne + se - 2.0 * e), sign(nw + ne - 2.0 * n));
+        let (b2, b3) = (sign(w + e - 2.0 * m), sign(sw + se - 2.0 * s));
+        let rows_less_columns = (a1 - b1) * nw + (a3 - b1) * ne + (a1 - b3) * sw + (a3 - b3) * se
+            + 2.0 * (a2 + b1) * n + 2.0 * (a2 + b3) * s - 2.0 * (a1 + b2) * w - 2.0 * (a3 + b2) * e
+            + 4.0 * (b2 - a2) * m;
+        let ((ax, ay), (cx, cy)) = if rows_less_columns >= 0.0 { ((1, 0), (0, 1)) } else { ((0, 1), (1, 0)) };
         let (g1, g2) = (l(x - cx, y - cy) - m, l(x + cx, y + cy) - m);
         let side = if g1.abs() >= g2.abs() { -1 } else { 1 };
         let (sx, sy) = (side * cx, side * cy);
@@ -141,3 +146,4 @@ pub fn component() -> Component {
         )
     }
 }
+

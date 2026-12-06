@@ -9,10 +9,20 @@
 //! 1/2 - 1/4 toward black, 3/4 k. Pixel 4 likewise mirrored; pixel 3 has its ends at 2 and 2
 //! (blend 0); the dark pixels' nearer ends lie on their own side (none). Every one is exact in
 //! f32.
+//!
+//! A peak: greys (luma the grey) 0.875 0.25 0.875 over 0.5 0.625 0.5 over 0.375 0.25 0.375. The
+//! middle pixel (range 0.375 against 0.109) is a peak over both pairs and the window's outer
+//! lines all bend upward (0.25, 1.25, 0.25, 0.25 over their middles' doubles), so the rows' and
+//! the columns' measures tie (both 2) and the edge runs along the rows: side north, mean
+//! 0.4375, step 0.09375; both ways the sides' mean is 0.6875 at 1, an end, so the blend is
+//! 1/2 - 1/2 = 0 and the pixel stays. Along the columns (the tie broken the other way) it would
+//! be blended toward the west by 7/18. Only the middle pixel is asked.
+use std::sync::Arc;
+
 use crate::edges::camera_data::View;
-use crate::edges::field;
+use crate::edges::field::{self, Field};
 use crate::image::Rgb;
-use mr_core::known::Known;
+use mr_core::known::{Expect, Frame, Known, given};
 
 fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, out: Vec<Rgb>) -> Known {
     field::map::case(name, View { w, h, ..View::EMPTY }, colours, out)
@@ -24,5 +34,21 @@ pub fn answers() -> Vec<Known> {
         case("one pixel", 1, 1, vec![[3.0, 0.5, 1.0]], vec![[3.0, 0.5, 1.0]]),
         case("a straight edge", 3, 2, vec![z, z, z, k, k, k], vec![z, z, z, k, k, k]),
         case("a step", 6, 2, vec![z, z, z, z, z, z, z, z, k, k, k, z], vec![z, z, z, z, z, z, z, z, q, k, q, z]),
+        peak(),
     ]
+}
+
+/// A peak whose rows' and columns' measures tie: its middle pixel stays.
+fn peak() -> Known {
+    let colours: Vec<Rgb> =
+        [0.875, 0.25, 0.875, 0.5, 0.625, 0.5, 0.375, 0.25, 0.375].map(|v| [v; 3]).to_vec();
+    let middle = |out: &field::Value<Rgb>| match out.values.get(4) {
+        Some(&c) if c == [0.625; 3] => vec![],
+        got => vec![format!("the middle pixel is {got:?}, expected [0.625; 3]")],
+    };
+    let input: field::Value<Rgb> = Arc::new(Field { values: colours });
+    let grid = View { w: 3, h: 3, ..View::EMPTY };
+    let expect = vec![Some(Expect::asked(middle))];
+    let frame = Frame { inputs: vec![given(input), given(grid)], expect };
+    Known { name: "a peak whose measures tie", frames: vec![frame] }
 }
