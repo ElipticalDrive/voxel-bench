@@ -24,6 +24,20 @@ macro_rules! corner_wgsl {
 }
 pub(crate) use corner_wgsl;
 
+/// The WGSL of the meeting of one triangle of a list `corner_wgsl!` reads: `fn $self.meet(k, o, d,
+/// tmax) -> vec2<f32>`, where the ray meets triangle `k` within `[0, tmax]` (`triangle_meet`).
+macro_rules! meet_wgsl {
+    () => {
+        concat!(
+            "// Where the ray meets triangle k within [0, tmax] (triangle_meet).\n",
+            "fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {\n",
+            "    return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use meet_wgsl;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Triangle {
     /// Its corners a, b, c.

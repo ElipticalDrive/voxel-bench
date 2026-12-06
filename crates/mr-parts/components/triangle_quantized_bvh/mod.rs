@@ -56,10 +56,9 @@ const WGSL: &str = concat!(
 ",
     crate::edges::triangles::corner_wgsl!(),
     "
-// Where the ray meets triangle k within [0, tmax] (triangle_meet).
-fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
-    return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
-}
+",
+    crate::edges::triangles::meet_wgsl!(),
+    "
 
 // The step q of the parent box plo, phi on axis a (tree::decode).
 fn $self.decode(q: u32, plo: f32, phi: f32) -> f32 {
