@@ -518,7 +518,7 @@ fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
     // `Way::Across` and `Way::Around` as drawn) on its boxes and wires: its many back edges.)
     let before = |name: &str| match name {
         "discover-incremental" | "discover-incremental-gpu" => 35,
-        _ if ["discover-gpu", "discover", "reference-post", "spine-post"].contains(&name) => 3,
+        _ if ["discover-gpu", "discover", "reference-fxaa", "reference-post", "spine-fxaa", "spine-post"].contains(&name) => 3,
         _ => 1,
     };
     let library = Described::new(&mr_parts::library());
