@@ -30,19 +30,13 @@ use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, 
 /// The longest search a knob gives.
 const LONGEST: u32 = 64;
 
-/// The luma of colour `c`.
-#[inline]
-fn luma(c: Rgb) -> f32 {
-    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
-}
-
 /// The smoothed colour of pixel `px` of `colours`, a frame `size` large, with the knobs of `node`.
 #[inline]
 fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     let at = |dx: i32, dy: i32| field::clamped_at(colours, px, [dx, dy], size);
-    let l = |dx: i32, dy: i32| luma(at(dx, dy));
+    let l = |dx: i32, dy: i32| field::luma(at(dx, dy));
     let c = at(0, 0);
-    let (m, n, s, w, e) = (luma(c), l(0, -1), l(0, 1), l(-1, 0), l(1, 0));
+    let (m, n, s, w, e) = (field::luma(c), l(0, -1), l(0, 1), l(-1, 0), l(1, 0));
     let hi = m.max(n).max(s).max(w).max(e);
     let lo = m.min(n).min(s).min(w).min(e);
     if node.search == 0 || hi - lo <= node.floor.max(node.contrast * (hi.abs() + lo.abs())) {
@@ -88,12 +82,8 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
 
 const WGSL: &str = concat!(
     "\n",
-    field::clamped_wgsl!("colour"),
-    "fn $self.luma(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> f32 {
-    let c = $self.at(px, dx, dy, screen);
-    return 0.299 * c.x + 0.587 * c.y + 0.114 * c.z;
-}
-fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
+    field::luma_wgsl!("colour"),
+    "fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let search = i32(clamp($knob.search, 0.0, 64.0));
     let c = $self.at(px, 0, 0, screen);
     let m = $self.luma(px, 0, 0, screen);

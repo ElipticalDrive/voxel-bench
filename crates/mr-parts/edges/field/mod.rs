@@ -102,6 +102,29 @@ macro_rules! clamped_wgsl {
 }
 pub(crate) use clamped_wgsl;
 
+/// The luma of colour `c`, 0.299 r + 0.587 g + 0.114 b, added in this order (fxaa, the edge
+/// outline). The scalar side of [`luma_wgsl!`].
+#[inline]
+pub fn luma(c: crate::image::Rgb) -> f32 {
+    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+}
+
+/// The WGSL of [`luma`] at a pixel of a colour field read at any index, its input port named
+/// `$port`: `fn $self.luma(px, dx, dy, screen) -> f32`, the luma of `$self.at` (with
+/// [`clamped_wgsl!`]).
+macro_rules! luma_wgsl {
+    ($port:literal) => {
+        concat!(
+            $crate::edges::field::clamped_wgsl!($port),
+            "fn $self.luma(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> f32 {\n",
+            "    let c = $self.at(px, dx, dy, screen);\n",
+            "    return 0.299 * c.x + 0.587 * c.y + 0.114 * c.z;\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use luma_wgsl;
+
 /// The value at index `i` of a whole grid's field.
 #[inline]
 pub fn at<T>(v: &Value<T>, i: usize) -> &T {
