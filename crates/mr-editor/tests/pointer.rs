@@ -1525,7 +1525,7 @@ fn every_mark_is_painted_as_its_row_says() {
     let prim = prim_id();
     let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
     h.settle();
-    check(&h, "a graph at rest", &[Mark::InFrame, Mark::Arrow, Mark::Fold, Mark::Typed, Mark::Chip, Mark::KnobDefault]);
+    check(&h, "a graph at rest", &[Mark::InFrame, Mark::Arrow, Mark::Fold, Mark::KnobDefault]);
     h.run(&format!("pick node {prim}"));
     h.settle();
     check(&h, "a node picked", &[Mark::Picked]);
@@ -1548,55 +1548,76 @@ fn every_mark_is_painted_as_its_row_says() {
     check(&h, "a wire dragged over a port that refuses it", &[Mark::DropRefused]);
     h.at(fit);
     h.frames(2);
-    check(&h, "a wire dragged over a port that takes it", &[Mark::DropSaid, Mark::PortHovered]);
+    h.at(EMPTY);
+    h.frames(2);
+    check(&h, "a wire dragged over the background", &[Mark::DropSaid]);
     h.key(Key::Escape);
     h.button(EMPTY, LEFT, false);
     h.frames(3);
+    h.at(fit);
+    h.frames(2);
+    check(&h, "the pointer over a port, no wire dragged", &[Mark::PortHovered]);
     // A box dragged on the background.
     h.time += 1.0;
     h.at(EMPTY);
+    h.mods = Modifiers::SHIFT;
     h.button(EMPTY, LEFT, true);
     (1..=4).for_each(|k| h.at(EMPTY + vec2(30.0, -20.0) * k as f32));
     h.frames(1);
     check(&h, "a box dragged", &[Mark::Lasso]);
     h.button(EMPTY, LEFT, false);
+    h.mods = Modifiers::NONE;
     h.frames(3);
     // A port with nothing bound.
     h.run(&format!("unbind view {cam}.view"));
     h.settle();
     check(&h, "an input unbound", &[Mark::Needed]);
+    h.run(&format!("on {prim} 0"));
+    h.settle();
+    check(&h, "a node with devices stated", &[Mark::Chip]);
+    // Marks reached by a state a script makes of a fresh copy of the spine, by the commands of the
+    // row, one line each: the draw list of the settled frame must hold each mark of the row as
+    // its look says.
+    let by_script: &[(&[Mark], &[&str])] = &[
+        (&[Mark::Typed, Mark::Undeclared, Mark::NodeWrong, Mark::Wrong], &["bind cam.nowhere prim.nothing"]),
+        (&[Mark::Late], &["timing cam.camera prim.camera late"]),
+        (&[Mark::Async], &["timing cam.camera prim.camera async"]),
+        (&[Mark::Selected], &["pick edge cam.camera prim.camera"]),
+        (&[Mark::KnobChanged], &["knob prim tmax 500"]),
+        (&[Mark::RowRefused], &["knob prim tmax nonsense"]),
+        (&[Mark::Gates], &["add-gate cam.camera prim.camera"]),
+        (&[Mark::Observed], &["observe cam.camera prim.camera seen"]),
+        (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"]),
+        (&[Mark::Dropped], &["unbind colours shade.materials"]),
+        (&[Mark::Kernel], &["add-kernel k0 0", "kernel prim k0"]),
+        (&[Mark::Nowhere], &["add-kernel k0 nodevice"]),
+    ];
+    for (keys, lines) in by_script {
+        let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
+        h.settle();
+        lines.iter().for_each(|l| h.run(l));
+        h.settle();
+        check(&h, &lines.join("; "), keys);
+    }
     let unscripted = "reachable, no scene of this test yet";
     let unreached: &[(Mark, &str)] = &[
         (Mark::FailedNode, "a program that fails: the pose set as inside.rs does (pitch -0.5) did not make this window's session fail in 120 s, why is not found"),
         (Mark::Failed, "the same failed program, its state line"),
         (Mark::Optional, unscripted),
-        (Mark::OneOf, unscripted),
-        (Mark::Undeclared, unscripted),
-        (Mark::NodeWrong, unscripted),
-        (Mark::KnobChanged, unscripted),
-        (Mark::Late, unscripted),
-        (Mark::Async, unscripted),
-        (Mark::Wrong, unscripted),
-        (Mark::Selected, unscripted),
-        (Mark::Outcome, unscripted),
-        (Mark::Fusion, unscripted),
-        (Mark::Gates, unscripted),
-        (Mark::Observed, unscripted),
-        (Mark::Dropped, unscripted),
+        (Mark::OneOf, "no shipped component declares a `one_of` group"),
         (Mark::Building, unscripted),
         (Mark::Rounds, unscripted),
         (Mark::Unchanged, unscripted),
-        (Mark::Kernel, unscripted),
-        (Mark::RowRefused, unscripted),
-        (Mark::Nowhere, unscripted),
     ];
     for m in MARKS.iter() {
         assert!(shown.contains(&m.key) || unreached.iter().any(|u| u.0 == m.key), "{:?} is neither painted by a scene nor listed", m.key);
     }
-    // Rows whose look the draw list of the scene does not show, found by this test and not yet
-    // looked into (the row or the drawing is wrong, or the scene does not reach the mark as
-    // drawn): the test fails when one is mended, so that the entry goes.
-    let disputed = [Mark::Typed, Mark::Chip, Mark::DropRefused, Mark::DropSaid, Mark::PortHovered, Mark::Lasso];
+    // Rows whose look the draw list of the scene does not show: the edge of the words beside a
+    // dragged wire is drawn at 0.6 of the row's colour, a selected wire's white is a halo of 0.45
+    // alpha around a wire in its type's colour, and the black under a typed value is not drawn
+    // (docs/editor.md states none of these in numbers): the test fails when one is mended, so
+    // that the entry goes.
+    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::RowRefused];
     let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
     assert_eq!(keys, disputed, "{problems:#?}");
 }
