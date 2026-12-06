@@ -14,7 +14,7 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
-    blocks::{self, Block},
+    blocks,
     camera::{self, Camera},
     camera_data,
     faces::{self, Face},
@@ -39,53 +39,6 @@ impl DynNode for Node {
     }
 }
 
-/// Where the ray from `o` along `d` enters `b` from outside, within `tmax`: the distance and
-/// the face entered, as a face of the cell of the box it belongs to.
-pub fn enter(b: &Block, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Face)> {
-    let lo = b.cell.map(|c| c as f32);
-    let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + b.extent[a] as f32);
-    let (mut near, mut far) = (f32::NEG_INFINITY, f32::INFINITY);
-    let mut entries = [f32::NEG_INFINITY; 3];
-    for a in 0..3 {
-        if d[a] == 0.0 {
-            if o[a] < lo[a] || o[a] > hi[a] {
-                return None;
-            }
-            continue;
-        }
-        let (t1, t2) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
-        entries[a] = t1.min(t2);
-        near = near.max(entries[a]);
-        far = far.min(t1.max(t2));
-    }
-    if near > far || !(0.0..=tmax).contains(&near) {
-        return None;
-    }
-    // Of the axes entered at the nearest t (an edge or corner), the face of least order.
-    (0..3)
-        .filter(|&a| entries[a] == near)
-        .map(|a| {
-            let mut cell = b.cell;
-            let mut normal = [0i8; 3];
-            if d[a] > 0.0 {
-                normal[a] = -1;
-            } else {
-                normal[a] = 1;
-                cell[a] += b.extent[a] as i32 - 1;
-            }
-            for c in (0..3).filter(|&c| c != a) {
-                let v = if d[c] == 0.0 { o[c] } else { o[c] + near * d[c] };
-                let mut i = v.floor() as i32;
-                if v == i as f32 {
-                    i -= 1;
-                }
-                cell[c] = i.clamp(b.cell[c], b.cell[c] + b.extent[c] as i32 - 1);
-            }
-            (near, Face { cell, normal, material: b.material })
-        })
-        .min_by_key(|(_, f)| faces::tie_key(f))
-}
-
 /// The nearest box along pixel `px`'s ray, for scalar code built together (the camera compiled
 /// in where the build gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
@@ -93,7 +46,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2]
     let ray = cam.ray(px, screen);
     let mut best: Option<(f32, Face)> = None;
     for b in set.iter() {
-        let Some((t, f)) = enter(b, ray.origin, ray.dir, 1000.0) else { continue };
+        let Some((t, f)) = b.enter(ray.origin, ray.dir, 1000.0) else { continue };
         if best.is_none_or(|(bt, bf)| t < bt || (t == bt && faces::tie_key(&f) < faces::tie_key(&bf))) {
             best = Some((t, f));
         }
@@ -168,7 +121,7 @@ mod tests {
             if d == [0.0; 3] {
                 continue;
             }
-            let b = Block { cell, extent: [1, 1, 1], material: 1 };
+            let b = blocks::Block { cell, extent: [1, 1, 1], material: 1 };
             let mut want: Option<(f32, Face)> = None;
             for a in 0..3 {
                 for n in [-1i8, 1] {
@@ -181,7 +134,7 @@ mod tests {
                     }
                 }
             }
-            let got = enter(&b, o, d, 1000.0);
+            let got = b.enter(o, d, 1000.0);
             // Only a ray starting inside the cell differs (its faces are all behind it).
             match (got, want) {
                 (Some((t, f)), Some((wt, wf))) => {

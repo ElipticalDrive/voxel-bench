@@ -11,7 +11,6 @@ use crate::edges::{
     blocks::{self, Block},
     camera::{self, Camera},
     camera_data,
-    faces::{self, Face},
     field::{self, Field},
     ray_query::{self, Hit, Set},
 };
@@ -21,53 +20,6 @@ pub struct Node {
     tmax: f32,
     /// The parts its hits hold.
     held: u32,
-}
-
-/// Where the ray from `o` along `d` enters `b` from outside, within `tmax`: the distance and
-/// the face entered, as a face of the cell of the box it belongs to.
-pub fn enter(b: &Block, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Face)> {
-    let lo = b.cell.map(|c| c as f32);
-    let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + b.extent[a] as f32);
-    let (mut near, mut far) = (f32::NEG_INFINITY, f32::INFINITY);
-    let mut entries = [f32::NEG_INFINITY; 3];
-    for a in 0..3 {
-        if d[a] == 0.0 {
-            if o[a] < lo[a] || o[a] > hi[a] {
-                return None;
-            }
-            continue;
-        }
-        let (t1, t2) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
-        entries[a] = t1.min(t2);
-        near = near.max(entries[a]);
-        far = far.min(t1.max(t2));
-    }
-    if near > far || !(0.0..=tmax).contains(&near) {
-        return None;
-    }
-    // Of the axes entered at the nearest t (an edge or corner), the face of least order.
-    (0..3)
-        .filter(|&a| entries[a] == near)
-        .map(|a| {
-            let mut cell = b.cell;
-            let mut normal = [0i8; 3];
-            if d[a] > 0.0 {
-                normal[a] = -1;
-            } else {
-                normal[a] = 1;
-                cell[a] += b.extent[a] as i32 - 1;
-            }
-            for c in (0..3).filter(|&c| c != a) {
-                let v = if d[c] == 0.0 { o[c] } else { o[c] + near * d[c] };
-                let mut i = v.floor() as i32;
-                if v == i as f32 {
-                    i -= 1;
-                }
-                cell[c] = i.clamp(b.cell[c], b.cell[c] + b.extent[c] as i32 - 1);
-            }
-            (near, Face { cell, normal, material: b.material })
-        })
-        .min_by_key(|(_, f)| faces::tie_key(f))
 }
 
 /// The block's eight corners.
@@ -150,7 +102,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     for y in y0..y1 {
         for x in x0..x1 {
             let ray = cam.ray([x, y], screen);
-            if let Some((t, f)) = enter(block, ray.origin, ray.dir, node.tmax) {
+            if let Some((t, f)) = block.enter(ray.origin, ray.dir, node.tmax) {
                 let hit = Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from));
                 hits.push((y * screen[0] + x, t, hit));
             }
