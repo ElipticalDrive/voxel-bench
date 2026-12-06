@@ -176,6 +176,7 @@ fn lay(ui: &mut Ui, salt: &str, columns: &[Column], (titles, rows): (&Vec<Cell>,
             {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 ui.painter().hline(under.x_range(), under.bottom(), Stroke::new(1.0, colour(ui, cell)));
+                super::hint::mark(ui, keys::On::Lists, super::hint::Under::at(&[keys::At::Named], cell.text.clone()));
                 if keys::GO_TO.clicked(&r) {
                     clicked = Some((item.clone(), n - 1));
                 }

@@ -131,11 +131,18 @@ impl Picker {
         let width = self.width.min(ui.ctx().content_rect().width() - 2.0 * MARGIN);
         let mut open = true;
         let mut picked = None;
+        let hints = editor.hints;
         let shown = Popup::new(ui.id().with(("picker", count)), ui.ctx().clone(), pos, ui.layer_id())
             .open_bool(&mut open)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(width)
-            .show(|ui| picked = self.inside(ui, &choice, width));
+            .show(|ui| {
+                picked = self.inside(ui, &choice, width);
+                // An entry under the pointer: the hint line along the picker.
+                if hints {
+                    super::hint::draw(ui, ui.min_rect(), super::keys::On::Picker, None);
+                }
+            });
         if let (Some(shown), Some(card)) = (shown, &self.card) {
             card_beside(ui, shown.response.rect, card);
         }
@@ -284,6 +291,7 @@ impl Picker {
                             }
                             if response.hovered() {
                                 hovered = Some(*k);
+                                super::hint::mark(ui, super::keys::On::Picker, super::hint::Under::at(&[], e.text.clone()));
                             }
                             if Card::of(e).is_some() && response.hovered() {
                                 // Beside the list, which stays as it is.

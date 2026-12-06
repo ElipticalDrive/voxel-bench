@@ -55,6 +55,9 @@ pub enum At {
     Row,
     Mark,
     Typing,
+    /// In a list, a name naming a node or edge; a component of the library.
+    Named,
+    Component,
 }
 
 /// One way to make a gesture.
@@ -179,8 +182,8 @@ gestures! {
     CHOOSE: Picker [By::Key(NONE, Key::Enter), By::Click(NONE, LEFT)] "pick the entry" => "choose";
     CLOSE: Picker [By::Key(NONE, Key::Escape)] "close it";
 
-    GO_TO: Lists [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it on the canvas" => "pick";
-    ADD: Lists [By::Drag(NONE, LEFT)] "a component of the library: onto the canvas, a node of it there" => "add-at";
+    GO_TO: Lists (Named) [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it on the canvas" => "pick";
+    ADD: Lists (Component) [By::Drag(NONE, LEFT)] "a component of the library: onto the canvas, a node of it there" => "add-at";
 
     APPLY: Text [By::Key(COMMAND, Key::Enter)] "the graph as the text says, as one edit" => "replace";
 }

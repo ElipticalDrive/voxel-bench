@@ -1,4 +1,4 @@
-//! The hint line: along a pane's bottom edge, what the pointer is over and the gestures and keys
+//! The hint line: along a pane's or picker's bottom edge, what the pointer is over and the gestures and keys
 //! the Keys table has for exactly that, now (with what is held, during a drag); and how to begin
 //! in an empty graph.
 use egui::{Align2, Color32, FontId, Modifiers, Rect, Stroke, StrokeKind, Ui, Vec2};
@@ -35,30 +35,35 @@ impl Under {
     }
 }
 
-/// Where the value row under the pointer is kept until a hint line takes it.
-fn row_id() -> egui::Id {
-    egui::Id::new("hint row")
+/// Where what is under the pointer within a pane or picker is kept until a hint line takes it.
+fn marked_id() -> egui::Id {
+    egui::Id::new("hint marked")
+}
+
+/// The pointer is over `under`, of the place `on`, within the pane or picker drawn: the hint line
+/// along it says so.
+pub fn mark(ui: &Ui, on: On, under: Under) {
+    ui.data_mut(|d| d.insert_temp(marked_id(), Some((on, under))));
 }
 
 /// The pointer is over the value row `name`, at its mark or not.
-pub fn row(ui: &Ui, name: &str, mark: bool) {
-    let at: &'static [At] = match (mark, ui.ctx().egui_wants_keyboard_input()) {
+pub fn row(ui: &Ui, name: &str, on_mark: bool) {
+    let at: &'static [At] = match (on_mark, ui.ctx().egui_wants_keyboard_input()) {
         (true, false) => &[At::Row, At::Mark],
         (true, true) => &[At::Row, At::Mark, At::Typing],
         (false, false) => &[At::Row],
         (false, true) => &[At::Row, At::Typing],
     };
-    let under = Under::at(at, format!("the row of {name}"));
-    ui.data_mut(|d| d.insert_temp(row_id(), Some(under)));
+    mark(ui, On::Rows, Under::at(at, format!("the row of {name}")));
 }
 
-/// The hint line over `under` in `on`, along `rect`'s bottom edge; over a value row drawn in
-/// `rect` (marked by [`row`] this frame), over that row.
+/// The hint line over `under` in `on`, along `rect`'s bottom edge; over what was marked in
+/// `rect` this frame ([`mark`]), over that.
 pub fn draw(ui: &Ui, rect: Rect, on: On, under: Option<&Under>) {
-    let row = ui.data_mut(|d| d.remove_temp::<Option<Under>>(row_id()).flatten());
+    let marked = ui.data_mut(|d| d.remove_temp::<Option<(On, Under)>>(marked_id()).flatten());
     let inside = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| rect.contains(p));
-    let (on, under) = match row.as_ref().filter(|_| inside) {
-        Some(row) => (On::Rows, row),
+    let (on, under) = match marked.as_ref().filter(|_| inside) {
+        Some((on, marked)) => (*on, marked),
         None => match under {
             Some(under) => (on, under),
             None => return,
@@ -70,6 +75,11 @@ pub fn draw(ui: &Ui, rect: Rect, on: On, under: Option<&Under>) {
     let strip = Rect::from_min_max(rect.left_bottom() - Vec2::new(0.0, g.size().y + 6.0), rect.right_bottom());
     painter.rect_filled(strip, 0.0, Color32::from_black_alpha(200));
     painter.galley(strip.min + Vec2::new(6.0, 3.0), g, Color32::from_gray(200));
+}
+
+/// What the Keys table has for `at` of `on`, nothing held, one per line: for a hover's text.
+pub fn lines(on: On, at: &[At]) -> String {
+    keys::here(on, at, Modifiers::NONE).0.join("\n")
 }
 
 /// How an entry of the canvas's background menu is reached, in words.

@@ -471,7 +471,10 @@ port does not fit. Along a tile of the view's bottom edge, under the pointer or 
 keyboard, it lists the view's gestures, its keys only while the tile has the keyboard. A tab
 resting under the pointer says what its pane is and the table's gestures of a tab. Over a value's
 row (on the canvas or in a pane), the line along that pane names the row and lists the table's
-gestures of values: those of its mark over the mark, Enter and Esc while a value is typed. An
+gestures of values: those of its mark over the mark, Enter and Esc while a value is typed. Over
+an entry of a picker the line along the picker lists the picker's gestures; over a name in the
+status, the log or the cost, or a component of the library, the line along the pane lists the
+lists' gestures made there. The gap beside a dock lists its gestures as it rests. An
 empty graph says in the canvas's middle how to begin: the background's
 menu (add a node, add an input node), a component dragged from the library, 📂 Open. The
 Knobs, Inputs and Log panes with nothing to list say what they would list and how it gets there.

@@ -125,6 +125,7 @@ impl Ui {
     /// The gap beside a dock, dragged to size it.
     fn gap(&mut self, editor: &mut Editor, ui: &egui::Ui, side: Side, gap: Rect, all: Rect) {
         let (r, to) = sizer(ui, gap, Id::new(("dock size", side)), side != Side::Bottom);
+        let r = r.on_hover_text(super::hint::lines(keys::On::Panes, &[keys::At::Gap]));
         if keys::SIZE_DOCK.dragged(&r)
             && let Some(to) = to
         {
@@ -150,6 +151,7 @@ impl Ui {
                 self.group(editor, ui, at(*a), upper);
                 self.group(editor, ui, at(*b), lower);
                 let (r, to) = sizer(ui, gap, Id::new(("dock split", peek)), false);
+                let r = r.on_hover_text(super::hint::lines(keys::On::Panes, &[keys::At::Gap]));
                 if keys::SIZE_DOCK.dragged(&r)
                     && let Some(to) = to
                 {

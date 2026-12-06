@@ -1322,6 +1322,14 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     let row = line(&h, "the row of tmax");
     assert!(row.contains(keys::TYPE.doc) && row.contains(keys::DEFAULT.doc) && !row.contains(keys::TAKE.doc), "{row}");
     h.run("collapse right on");
+    // A picker's entry: the table's gestures of a picker.
+    h.run("palette");
+    h.frames(3);
+    h.at(h.find("open PATH").center());
+    h.frames(2);
+    let entry = line(&h, "open PATH  ·  ");
+    assert!(entry.contains(keys::CHOOSE.doc) && entry.contains(keys::CLOSE.doc), "{entry}");
+    h.key(Key::Escape);
     // Hidden by the preference.
     h.run("hints off");
     h.at(EMPTY);
