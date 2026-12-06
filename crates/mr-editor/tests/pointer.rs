@@ -1390,3 +1390,35 @@ fn the_explain_pane_says_what_the_pointer_is_over() {
     h.frames(2);
     assert!(says(&h, &selected), "{:?}", shown(&h));
 }
+
+/// Over a name in the Status, Log or Cost list (a node's, an edge's, a line naming one), the hint
+/// line names it and lists what the Keys table has for a list's name.
+#[test]
+fn the_hint_line_over_a_name_in_the_status_log_and_cost_lists() {
+    use mr_editor::ui::keys::{self, At, On};
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let removed = cam_id();
+    h.run(&format!("remove-node {removed}"));
+    h.run("collapse right off");
+    h.run("collapse bottom off");
+    let docs: Vec<_> = keys::ALL.iter().filter(|g| g.on == On::Lists && g.at.contains(&At::Named)).map(|g| g.doc).collect();
+    assert!(!docs.is_empty());
+    let mut found = vec![];
+    for pane in ["status", "log", "cost"] {
+        h.run(&format!("front {pane}"));
+        h.frames(3);
+        let names: Vec<_> = h.texts.iter().filter(|t| t.1.min.x > 0.0).cloned().collect();
+        for (text, at) in names {
+            h.at(at.center());
+            h.frames(2);
+            let said = format!("{text}  ·  ");
+            if let Some(line) = h.texts.iter().find(|t| t.0.starts_with(&said)) {
+                assert!(docs.iter().all(|d| line.0.contains(d)), "{pane}: {}", line.0);
+                found.push(pane);
+                break;
+            }
+        }
+    }
+    assert_eq!(found, ["status", "log", "cost"], "a name with its hint line in every list");
+}
