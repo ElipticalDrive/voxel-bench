@@ -30,13 +30,20 @@ impl std::fmt::Display for Look {
 }
 
 impl Look {
+    /// The first word of each look in a script with what it is.
+    pub const WORDS: [(&str, &str); 3] = [
+        ("image", "a picture, one element a pixel"),
+        ("by", "by FIELD: a ramp of one field of each element"),
+        ("table", "the elements' fields as rows"),
+    ];
+
     /// Reads its text form.
     pub fn parse(words: &[&str]) -> Result<Look, String> {
         match words {
             ["image"] => Ok(Look::Image),
             ["by", name] => Ok(Look::Field(name.to_string())),
             ["table"] => Ok(Look::Table),
-            _ => Err(format!("`{}` is not image, by FIELD or table", words.join(" "))),
+            _ => Err(format!("`{}` is not {}", words.join(" "), Look::WORDS.map(|w| w.0).join(", "))),
         }
     }
 }

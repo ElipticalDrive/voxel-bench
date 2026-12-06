@@ -724,10 +724,10 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `rebind` | `A.out B.in C.out D.in` | take an edge to the last two ends |
 | `timing` | `A.out B.in T` | in-frame, late, async or iterated |
 | `fusion` | `A.out B.in F` | rules (none), fuse or apart |
-| `edge-knob` | `A.out B.in NAME VALUE or -` | set an edge's knob |
+| `edge-knob` | `A.out B.in KNOB VALUE or -` | set an edge's knob |
 | `add-gate` | `A.out B.in` | add a gate to an edge |
 | `remove-gate` | `A.out B.in N` | remove gate N (counted from 0) |
-| `gate-knob` | `A.out B.in N NAME VALUE or -` | set a gate's knob |
+| `gate-knob` | `A.out B.in N KNOB VALUE or -` | set a gate's knob |
 | `observe` | `A.out B.in NAME or -` | observe an edge under a name (`-`: stop) |
 | `add-kernel` | `NAME DEV,DEV` | add a kernel with its devices |
 | `remove-kernel` | `KERNEL` | remove a kernel |
@@ -749,7 +749,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `worlds` | `WORLD` | one world feeds every input of the graph it can feed |
 | `setting` | `WORLD NAME VALUE or -` | set one of a world's settings |
 | `goes` | `OUTPUT WHERE` | where an output goes: view, nowhere or file PATH |
-| `show-as` | `OUTPUT HOW` | image, by FIELD, table or `-` (as its type is): how a value is shown |
+| `show-as` | `OUTPUT HOW or -` | image, by FIELD, table or `-` (as its type is): how a value is shown |
 | `max` | `OUTPUT FIELD VALUE` | a ramp's largest value (`-`: the 99th percentile of each frame) |
 | `show-edge` | `A.out B.in` | observe an edge and show it in the view |
 | `show-port` | `A.out` | show what an output port hands on |
@@ -758,7 +758,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `write` | `OUTPUT on/off` | whether an output's file is written every frame |
 | `write-one` | `OUTPUT` | write the frame shown to the output's file |
 | `isolate` | `thread/process` | how the graph is run |
-| `option` | `NAME VALUE or -` | a compile option |
+| `option` | `OPTION VALUE or -` | a compile option |
 | `check` | `on/off/now` | the check after each compile; `now`: of the frame shown |
 | `reference` | `PATH or -` | the reference graph (`-`: the default) |
 | `describe` | `TEXT` | the graph's description (`\n` ends a line) |

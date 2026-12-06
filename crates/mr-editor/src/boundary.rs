@@ -124,6 +124,13 @@ pub fn sink(to: &Sink) -> String {
     }
 }
 
+/// The first word of each place an output goes in a script with what it is.
+pub const SINKS: [(&str, &str); 3] = [
+    ("view", "shown in a tile of the view"),
+    ("nowhere", "made, neither shown nor written"),
+    ("file", "file PATH: written to a file"),
+];
+
 /// Reads [`sink`].
 pub fn parse_sink(text: &str) -> Result<Sink, String> {
     match text.trim() {
@@ -131,7 +138,7 @@ pub fn parse_sink(text: &str) -> Result<Sink, String> {
         "nowhere" => Ok(Sink::Nowhere),
         t => match t.strip_prefix("file ").map(str::trim) {
             Some(p) if !p.is_empty() => Ok(Sink::File(p.into())),
-            _ => Err(format!("`{t}` is not view, file PATH or nowhere")),
+            _ => Err(format!("`{t}` is not {}", SINKS.map(|s| s.0).join(", "))),
         },
     }
 }

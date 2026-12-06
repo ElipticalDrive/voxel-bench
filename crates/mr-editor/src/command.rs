@@ -233,7 +233,7 @@ impl Queue {
 }
 
 /// `node.port`; a bare name is an input node's output.
-fn end(word: &str) -> Result<End, String> {
+pub fn end(word: &str) -> Result<End, String> {
     let (node, port) = word.split_once('.').unwrap_or((word, INPUT_PORT));
     if node.is_empty() || port.is_empty() {
         return Err(format!("`{word}` is not node.port"));

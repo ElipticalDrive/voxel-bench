@@ -3,7 +3,7 @@
 //! as any picker's entries are.
 //! A command with arguments asks for each in turn, offering the choices the editor knows (the
 //! panes, places, sides, groups of tabs, the words a command takes, the open graphs, the
-//! commands, the log's kinds, edges' timings and fusions, the shown graph's nodes, inputs, outputs, ports, kernels, an
+//! commands, the log's kinds, edges' timings, fusions and knobs, gates' knobs, the compile options, the shown graph's nodes, inputs, outputs, ports, kernels, an
 //! input's fields, a node's knobs and a knob's modes, the library's components, worlds and
 //! their settings, APIs, devices and stored types) and what is typed;
 //! whole, the line is made as the script makes it.
@@ -135,6 +135,21 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         "TYPE" => o.library.stored_types().into_iter().map(|(t, f)| (t.to_string(), format!("fields: {}", f.join(", ")))).collect(),
         "T" => Timing::ALL.iter().map(|t| (t.1.to_string(), t.2.to_string())).collect(),
         "F" => FUSIONS.iter().map(|f| (f.1.to_string(), f.2.to_string())).collect(),
+        "HOW" => crate::values::Look::WORDS.iter().map(|w| (w.0.to_string(), w.1.to_string())).collect(),
+        "FEATURE" => o.library.features.iter().map(|(n, f)| (n.to_string(), f.doc.to_string())).collect(),
+        // Where an output goes (after the output); else what a menu is opened on.
+        "WHERE" if given(line, "OUTPUT").is_some() => crate::boundary::SINKS.iter().map(|s| (s.0.to_string(), s.1.to_string())).collect(),
+        "OPTION" => mr_core::Options::KNOBS.iter().map(|k| (k.knob.name.to_string(), k.knob.doc.to_string())).collect(),
+        // A gate's knob (after its N), else one the edge's timing declares.
+        "KNOB" => {
+            let end = |w: &str| given(line, w).and_then(|e| crate::command::end(e).ok());
+            let edge = o.graph.edges.iter().find(|e| Some(&e.from) == end("A.out").as_ref() && Some(&e.to) == end("B.in").as_ref());
+            let declared = match given(line, "N") {
+                Some(_) => mr_core::gate::KNOBS,
+                None => edge.map_or(&[][..], |e| e.declared_knobs()),
+            };
+            declared.iter().map(|k| (k.name.to_string(), k.doc.to_string())).collect()
+        }
         "A.out" | "C.out" => ports(true),
         "B.in" | "D.in" => ports(false),
         // A field of the input named before it.
