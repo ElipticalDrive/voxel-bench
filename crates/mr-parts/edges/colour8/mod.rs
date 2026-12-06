@@ -11,6 +11,12 @@ impl Rgb8 {
     pub const fn of(c: [u8; 3]) -> Rgb8 {
         Rgb8(c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16)
     }
+    /// The colour `c` dithered to 8 bits per channel by the threshold `t` in [0, 1): each channel
+    /// taken into [0, 1] becomes the level `floor(255 c + t)`.
+    #[inline]
+    pub fn dithered(c: &[f32; 3], t: f32) -> Rgb8 {
+        Rgb8::of(c.map(|c| (c.clamp(0.0, 1.0) * 255.0 + t).floor().min(255.0) as u8))
+    }
     /// Its levels: red, green, blue.
     pub const fn levels(self) -> [u8; 3] {
         [self.0 as u8, (self.0 >> 8) as u8, (self.0 >> 16) as u8]
@@ -40,3 +46,20 @@ impl Element for Rgb8 {
             .collect()
     });
 }
+
+/// The WGSL of [`Rgb8::dithered`] for a component whose `fn $self.noise(px: vec2<u32>) -> f32` is
+/// the threshold at a pixel: `fn $self.dithered(px, screen, c: Rgb) -> u32`, the packed levels.
+macro_rules! dithered_wgsl {
+    () => {
+        concat!(
+            "fn $self.channel(c: f32, n: f32) -> u32 {\n",
+            "    return u32(min(floor(clamp(c, 0.0, 1.0) * 255.0 + n), 255.0));\n",
+            "}\n",
+            "fn $self.dithered(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> u32 {\n",
+            "    let n = $self.noise(px);\n",
+            "    return $self.channel(c.x, n) | ($self.channel(c.y, n) << 8u) | ($self.channel(c.z, n) << 16u);\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use dithered_wgsl;

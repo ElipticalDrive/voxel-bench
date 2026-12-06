@@ -21,28 +21,31 @@ fn bayer(px: [u32; 2]) -> u32 {
     (v & 1) << 3 | (y & 1) << 2 | (v & 2) | (y >> 1 & 1)
 }
 
+/// The threshold at pixel `px`.
+#[inline]
+fn noise(px: [u32; 2]) -> f32 {
+    (bayer(px) as f32 + 0.5) / 16.0
+}
+
 /// The colour `c` at pixel `px` dithered to 8 bits per channel.
 #[inline]
 fn level(px: [u32; 2], c: &Rgb) -> Rgb8 {
-    let t = (bayer(px) as f32 + 0.5) / 16.0;
-    let l = c.map(|c| (c.clamp(0.0, 1.0) * 255.0 + t).floor().min(255.0) as u8);
-    Rgb8::of(l)
+    Rgb8::dithered(c, noise(px))
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 fn $self.bayer(px: vec2<u32>) -> u32 {
     let v = px.x ^ px.y;
     let y = px.y;
     return ((v & 1u) << 3u) | ((y & 1u) << 2u) | (v & 2u) | ((y >> 1u) & 1u);
 }
-fn $self.channel(c: f32, t: f32) -> u32 {
-    return u32(min(floor(clamp(c, 0.0, 1.0) * 255.0 + t), 255.0));
+fn $self.noise(px: vec2<u32>) -> f32 {
+    return (f32($self.bayer(px)) + 0.5) / 16.0;
 }
-fn $self.dithered(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> u32 {
-    let t = (f32($self.bayer(px)) + 0.5) / 16.0;
-    return $self.channel(c.x, t) | ($self.channel(c.y, t) << 8u) | ($self.channel(c.z, t) << 16u);
-}
-";
+",
+    crate::edges::colour8::dithered_wgsl!()
+);
 
 pub struct Node;
 

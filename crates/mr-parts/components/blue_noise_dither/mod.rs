@@ -42,12 +42,11 @@ fn noise(px: [u32; 2]) -> f32 {
 /// The colour `c` at pixel `px` dithered to 8 bits per channel.
 #[inline]
 fn level(px: [u32; 2], c: &Rgb) -> Rgb8 {
-    let n = noise(px);
-    let l = c.map(|c| (c.clamp(0.0, 1.0) * 255.0 + n).floor().min(255.0) as u8);
-    Rgb8::of(l)
+    Rgb8::dithered(c, noise(px))
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 var<private> $self.ranks = array<u32, 64>(
     3849671631u, 225689673u, 2522754116u, 2725163202u, 2619995199u, 2488598019u, 433564145u, 502147713u,
     3381048423u, 3174344289u, 4118040862u, 2505428283u, 3879276256u, 1826587162u, 3037121161u, 3205138528u,
@@ -63,14 +62,9 @@ fn $self.noise(px: vec2<u32>) -> f32 {
     let r = ($self.ranks[i >> 2u] >> ((i & 3u) * 8u)) & 255u;
     return (f32(r) + 0.5) / 256.0;
 }
-fn $self.channel(c: f32, n: f32) -> u32 {
-    return u32(min(floor(clamp(c, 0.0, 1.0) * 255.0 + n), 255.0));
-}
-fn $self.dithered(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> u32 {
-    let n = $self.noise(px);
-    return $self.channel(c.x, n) | ($self.channel(c.y, n) << 8u) | ($self.channel(c.z, n) << 16u);
-}
-";
+",
+    crate::edges::colour8::dithered_wgsl!()
+);
 
 pub struct Node;
 

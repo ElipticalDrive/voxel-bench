@@ -25,24 +25,18 @@ fn noise(px: [u32; 2]) -> f32 {
 /// The colour `c` at pixel `px` dithered to 8 bits per channel.
 #[inline]
 fn level(px: [u32; 2], c: &Rgb) -> Rgb8 {
-    let n = noise(px);
-    let l = c.map(|c| (c.clamp(0.0, 1.0) * 255.0 + n).floor().min(255.0) as u8);
-    Rgb8::of(l)
+    Rgb8::dithered(c, noise(px))
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 fn $self.noise(px: vec2<u32>) -> f32 {
     let v = fract(0.06711056 * f32(px.x) + 0.00583715 * f32(px.y));
     return fract(52.9829189 * v);
 }
-fn $self.channel(c: f32, n: f32) -> u32 {
-    return u32(min(floor(clamp(c, 0.0, 1.0) * 255.0 + n), 255.0));
-}
-fn $self.dithered(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> u32 {
-    let n = $self.noise(px);
-    return $self.channel(c.x, n) | ($self.channel(c.y, n) << 8u) | ($self.channel(c.z, n) << 16u);
-}
-";
+",
+    crate::edges::colour8::dithered_wgsl!()
+);
 
 pub struct Node;
 
