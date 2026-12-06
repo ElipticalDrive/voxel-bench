@@ -86,15 +86,10 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     [0, 1, 2].map(|k| c[k] + o * (cs[k] - c[k]))
 }
 
-const WGSL: &str = "
-fn $self.at(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> vec3<f32> {
-    let q = clamped_px(px, vec2<i32>(dx, dy), screen);
-    let i = q.y * screen.x + q.x;
-    if i >= $count.colour { return vec3<f32>(0.0); }
-    let c = $any.colour(i);
-    return vec3<f32>(c.x, c.y, c.z);
-}
-fn $self.luma(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> f32 {
+const WGSL: &str = concat!(
+    "\n",
+    field::clamped_wgsl!("colour"),
+    "fn $self.luma(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> f32 {
     let c = $self.at(px, dx, dy, screen);
     return 0.299 * c.x + 0.587 * c.y + 0.114 * c.z;
 }
@@ -171,7 +166,7 @@ fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let r = c + o * (cs - c);
     return Rgb(r.x, r.y, r.z);
 }
-";
+");
 
 pub struct Node {
     /// The knob `contrast`.

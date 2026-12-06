@@ -82,6 +82,24 @@ pub fn clamped_at<T: Copy + Default>(values: &[T], px: [u32; 2], d: [i32; 2], si
     values.get((y * size[0] + x) as usize).copied().unwrap_or_default()
 }
 
+/// The WGSL of [`clamped_at`] over a colour field read at any index, its input port named
+/// `$port`: `fn $self.at(px, dx, dy, screen) -> vec3<f32>`, the colour `dx`, `dy` away from `px`
+/// clamped to the frame, black past the field's end.
+macro_rules! clamped_wgsl {
+    ($port:literal) => {
+        concat!(
+            "fn $self.at(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> vec3<f32> {\n",
+            "    let q = clamped_px(px, vec2<i32>(dx, dy), screen);\n",
+            "    let i = q.y * screen.x + q.x;\n",
+            "    if i >= $count.", $port, " { return vec3<f32>(0.0); }\n",
+            "    let c = $any.", $port, "(i);\n",
+            "    return vec3<f32>(c.x, c.y, c.z);\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use clamped_wgsl;
+
 /// The value at index `i` of a whole grid's field.
 #[inline]
 pub fn at<T>(v: &Value<T>, i: usize) -> &T {
