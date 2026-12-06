@@ -1,9 +1,10 @@
 //! The 3x3 window of a pixel over a colour field, written once for the techniques reading it
 //! whole (median, dilation, erosion, the binomial blur) and their references: its function
-//! ([`function`]) and run ([`run`]; both also of any per-pixel technique reading the colours at any index, the
-//! mosaic), its nine values in Rust ([`gather`]) and in WGSL ([`window_wgsl!`]), each a pixel
-//! beyond the frame's edge the edge's own and one past the colours' end black, and, for the
-//! references, its values gathered in another way ([`rows`]) and per channel in ascending order
+//! ([`function`]) and run ([`run`]; both also of any per-pixel technique reading the colours
+//! at any index, the mosaic, the fringes), the whole number a knob asks for ([`whole`]), its
+//! nine values in Rust ([`gather`]) and in WGSL ([`window_wgsl!`]), each a pixel beyond the
+//! frame's edge the edge's own and one past the colours' end black, and, for the references,
+//! its values gathered in another way ([`rows`]) and per channel in ascending order
 //! ([`sorted`]).
 use std::sync::Arc;
 
@@ -30,6 +31,13 @@ pub fn run(io: &mut Io, mut f: impl FnMut([u32; 2], &[Rgb], [u32; 2]) -> Rgb) {
     let size = io.extent;
     let out = Field::from_fn(size, io.rows, |px| f(px, &colours.values, size));
     io.put::<Value<Rgb>>(0, Arc::new(out));
+}
+
+/// The whole number a knob `n` asks for: its whole part, taken in f32 as the WGSL reads it,
+/// clamped to `lo ..= hi` (`lo` where it is not a number). The mosaic's side, the fringes'
+/// offset.
+pub fn whole(n: f64, lo: u32, hi: u32) -> u32 {
+    ((n as f32).floor().clamp(lo as f32, hi as f32) as u32).max(lo)
 }
 
 /// The nine values of the window around `px` in a frame `size` large, row by row from the top

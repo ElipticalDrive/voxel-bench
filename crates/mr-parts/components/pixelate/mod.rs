@@ -14,7 +14,7 @@ pub const MOST: u32 = 64;
 /// The block side the knob `n` asks for: its whole part (taken in f32, as the WGSL reads it)
 /// clamped to 1 ..= [`MOST`].
 pub fn side(n: f64) -> u32 {
-    ((n as f32).floor().clamp(1.0, MOST as f32) as u32).max(1)
+    field::window::whole(n, 1, MOST)
 }
 
 /// The colour of pixel `px` of `colours`, a frame `size` large, in blocks of side `n`.
