@@ -16,6 +16,16 @@ impl Tile {
     pub fn size(&self) -> [u32; 2] {
         [self.x1 - self.x0, self.y1 - self.y0]
     }
+    /// Its quarters (halves for a tile one pixel wide or high), none empty: split at the middle,
+    /// rounded up, in x and in y.
+    pub fn quarters(&self) -> impl Iterator<Item = Tile> {
+        let (xm, ym) = ((self.x0 + self.x1).div_ceil(2), (self.y0 + self.y1).div_ceil(2));
+        let t = *self;
+        [(t.x0, xm), (xm, t.x1)]
+            .into_iter()
+            .flat_map(move |(x0, x1)| [(t.y0, ym), (ym, t.y1)].map(|(y0, y1)| Tile { x0, y0, x1, y1 }))
+            .filter(|q| q.x0 < q.x1 && q.y0 < q.y1)
+    }
 }
 
 /// What a tiles edge carries: this frame's (or round's) set.

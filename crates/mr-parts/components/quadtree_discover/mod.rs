@@ -38,16 +38,6 @@ fn clip(t: &Tile, r: [u32; 4]) -> Option<Tile> {
     (c.x0 < c.x1 && c.y0 < c.y1).then_some(c)
 }
 
-/// The tile's quarters (halves for a tile one pixel wide or high), none empty.
-fn quarters(t: &Tile) -> impl Iterator<Item = Tile> {
-    let (xm, ym) = ((t.x0 + t.x1).div_ceil(2), (t.y0 + t.y1).div_ceil(2));
-    let t = *t;
-    [(t.x0, xm), (xm, t.x1)]
-        .into_iter()
-        .flat_map(move |(x0, x1)| [(t.y0, ym), (ym, t.y1)].map(|(y0, y1)| Tile { x0, y0, x1, y1 }))
-        .filter(|q| q.x0 < q.x1 && q.y0 < q.y1)
-}
-
 /// The same in WGSL, `sight` once, `discover` one call per tile; children land in any order.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.seen: array<u32, 4>;
@@ -128,7 +118,7 @@ pub fn discover<I, O, C, Q>(
         let hit = query.cast(&cam.ray([t.x0, t.y0], screen), node.tmax).map_or(Hit::MISS, Hit::to);
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
-        children.extend(quarters(&t));
+        children.extend(t.quarters());
     }
 }
 ray_query::holdings!(discover<C: Camera, Q: RayQuery<I>>(node: &Node, i: u32, count: u32,

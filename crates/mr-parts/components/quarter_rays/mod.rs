@@ -21,20 +21,6 @@ use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, O
 /// The parts its hits hold.
 pub struct Node(u32);
 
-/// `t`'s quarters, none empty: split at the middle, rounded up, in x and in y.
-fn quarters(t: Tile) -> Vec<Tile> {
-    let (xm, ym) = ((t.x0 + t.x1).div_ceil(2), (t.y0 + t.y1).div_ceil(2));
-    let mut out = vec![];
-    for (x0, x1) in [(t.x0, xm), (xm, t.x1)] {
-        for (y0, y1) in [(t.y0, ym), (ym, t.y1)] {
-            if x0 < x1 && y0 < y1 {
-                out.push(Tile { x0, y0, x1, y1 });
-            }
-        }
-    }
-    out
-}
-
 /// Tile `tile` cut to the `screen`: a pixel cast (its hit scattered there), a larger tile
 /// quartered into `children`; for scalar code built together (camera and query compiled in
 /// where the build gives them as their providers' own values) and its node's own `call` alike.
@@ -59,7 +45,7 @@ pub fn quarter<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
         let hit = query.cast(&cam.ray([t.x0, t.y0], screen), 1000.0).map_or(Hit::MISS, Hit::to);
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
-        children.extend(quarters(t));
+        children.extend(t.quarters());
     }
 }
 ray_query::holdings!(quarter<C: Camera, Q: RayQuery<I>>(node: &Node, i: u32, count: u32,

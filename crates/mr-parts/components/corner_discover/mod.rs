@@ -47,16 +47,6 @@ fn clip(t: &Tile, r: [u32; 4]) -> Option<Tile> {
     (c.x0 < c.x1 && c.y0 < c.y1).then_some(c)
 }
 
-/// The tile's quarters (halves for a tile one pixel wide or high), none empty.
-fn quarters(t: &Tile) -> impl Iterator<Item = Tile> {
-    let (xm, ym) = ((t.x0 + t.x1).div_ceil(2), (t.y0 + t.y1).div_ceil(2));
-    let t = *t;
-    [(t.x0, xm), (xm, t.x1)]
-        .into_iter()
-        .flat_map(move |(x0, x1)| [(t.y0, ym), (ym, t.y1)].map(|(y0, y1)| Tile { x0, y0, x1, y1 }))
-        .filter(|q| q.x0 < q.x1 && q.y0 < q.y1)
-}
-
 /// The face of `hit` (met along `ray`): of the sides of its cell the ray can cross going in, the
 /// one whose plane the point met lies nearest, among those exposed in the volume (the cell
 /// beside it empty); none where no such side is exposed.
@@ -313,7 +303,7 @@ pub fn discover<I, O, C, V, Q>(
             }
         }
     } else {
-        children.extend(quarters(&t));
+        children.extend(t.quarters());
     }
 }
 ray_query::holdings!(discover<C: Camera, V: VoxelVolume, Q: RayQuery<I>>(node: &Node, i: u32,
