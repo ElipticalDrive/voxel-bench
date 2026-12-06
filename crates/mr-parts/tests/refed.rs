@@ -62,3 +62,37 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
     eprintln!("{storages} storages, {knobs} knob values");
     assert!(storages >= 2 && knobs >= 1, "{storages} storages, {knobs} knob values");
 }
+
+/// A renderer started anew ([`Isolated::restart`]) while its world is fed edits shows the whole
+/// world again, as at its first frame, when its feeder starts anew with it (as `fly`'s window
+/// does): the restart replays the last value set, a list of edits, and the frame after gives
+/// the whole world in its place. Without the feeder started anew, the storage would hold the
+/// edits only: the restart alone does not refill it.
+#[test]
+fn a_renderer_started_anew_is_given_the_whole_world() {
+    use mr_core::{Isolated, Renderer};
+    let _keep = mr_core::Keep::new();
+    let g = graph("spine.graph");
+    if let Err(e) = Program::compile(&g, &mr_parts::library()) {
+        assert!(unopened(&e), "{e:?}");
+        eprintln!("SKIPPED: {e:?}");
+        return;
+    }
+    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let mut feeder = mr_testing::feeder(&inputs);
+    feeder.set(mr_testing::world(&g), "edits", 20.0).unwrap();
+    let made = g.clone();
+    let mut r = Renderer::start("restarted", move || Program::compile(&made, &mr_parts::library()));
+    let driven = mr_parts::sized(&g, SCREEN).unwrap();
+    let shoot = |r: &Renderer, feeder: &mut mr_parts::Feeder| {
+        let values = driven.iter().cloned().chain(feeder.values()).collect();
+        let shot = r.shoot_with(vec![], values, true).wait().unwrap();
+        mr_parts::images(&shot.outputs.unwrap(), Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1
+    };
+    let first = shoot(&r, &mut feeder);
+    let edited = (0..3).map(|_| shoot(&r, &mut feeder)).last().unwrap();
+    assert_ne!(edited.matching(&first), 1.0, "the edits change the image");
+    assert_eq!(r.restart().wait(), Ok(vec![]));
+    feeder.restart();
+    assert_eq!(shoot(&r, &mut feeder).matching(&first), 1.0, "the image after the restart");
+}

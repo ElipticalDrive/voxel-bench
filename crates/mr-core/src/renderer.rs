@@ -295,7 +295,9 @@ pub trait Isolated {
     /// and inputs refused this time and why (the program runs without them; they are kept for
     /// the next restart), or why there is no running program: the failure later answers give
     /// too, until a restart succeeds. A failed restart keeps them all, so it may be tried
-    /// again.
+    /// again. An input's last value is set again as it was: a world's last edits, not the
+    /// world; the caller gives its worlds whole again from the next frame, as at the first
+    /// (a feeder started anew).
     fn restart(&mut self) -> Reply<Vec<String>>;
 
     /// Everything the renderer reports ([`Status`]), in one call, as of the work handed to it
