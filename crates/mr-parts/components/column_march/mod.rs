@@ -18,9 +18,11 @@ use crate::edges::{
     ray_query::{self, Hit, Set},
     camera_data::{self, View},
 };
-use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Ray, Read, Write};
+use mr_core::{Access, Combine, Component, Declare, Domain, DynNode, FnDecl, InPort, Io, KnobDecl, Mode, Out, OutPort, Ray};
 
 pub struct Node {
+    /// Its ports.
+    p: Ports,
     tmax: f32,
     project: bool,
     /// How far a ray may stray from its column's plane in exact mode.
@@ -420,9 +422,10 @@ ray_query::holdings!(hits<C: Camera, H: Heightfield>(node: &Node, px: [u32; 2], 
 
 impl Node {
     fn run<O: Set>(&self, io: &mut Io) {
-        let cam: &camera::Value = io.input(0);
-        let field: &heightfield::Value = io.input(1);
-        let size: &View = io.input(2);
+        let p = self.p;
+        let cam: &camera::Value = io.read(p.camera);
+        let field: &heightfield::Value = io.read(p.heightfield);
+        let size: &View = io.read(p.view);
         let (w, h) = (size.w as usize, size.h as usize);
         let mut values = vec![Hit::<O>::MISS; w * h];
         let mut landed = vec![];
@@ -432,7 +435,7 @@ impl Node {
                 values[k as usize] = hit;
             }
         }
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
+        io.write::<field::Value<Hit<O>>>(p.hits, Arc::new(Field { values }));
     }
 }
 
@@ -459,11 +462,35 @@ impl DynNode for Node {
     }
 }
 
+/// Its ports and its one function, declared once: what its facts and its code name them by.
+#[derive(Clone, Copy)]
+struct Ports {
+    camera: InPort,
+    heightfield: InPort,
+    view: InPort,
+    hits: OutPort,
+}
+
+impl Ports {
+    fn declare(d: &mut Declare) -> Ports {
+        let camera = d.input(camera::port("camera").within(camera::level("in_plane"), &[("tilt", 0.0)]));
+        let heightfield = d.input(heightfield::port("heightfield"));
+        let view = d.input(camera_data::port("view"));
+        let hits = d.output(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION));
+        d.function(FnDecl {
+            reads: vec![camera.read(Access::Calls), heightfield.read(Access::Calls), view.read(Access::AtAny)],
+            writes: vec![hits.write(Out::Scatter(Combine::Unique, view.extent(camera_data::pixels)))],
+            pure: true,
+            apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new("hits", Domain::Grid(view.extent(camera_data::columns)))
+        });
+        Ports { camera, heightfield, view, hits }
+    }
+}
+
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        inputs: vec![camera::port("camera").within(camera::level("in_plane"), &[("tilt", 0.0)]), heightfield::port("heightfield"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
             knob("chunk", 32.0, "pixels of a screen column walked together on the GPU (at least 1; the image is the same, the call's memory and the walks' number differ)"),
@@ -475,22 +502,12 @@ pub fn component() -> Component {
                 ..Default::default()
             },
         ],
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::Calls },
-                Read::Input { input: 1, how: Access::Calls },
-                Read::Input { input: 2, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: camera_data::pixels }) }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::columns }))
-        }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
-        ..Component::new(
+        ..Component::declared(
             "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, held: ray_query::held_out(k, 0) })),
+            Ports::declare,
+            |k, p| Box::new(Node { p, tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, held: ray_query::held_out(k, p.hits.index()) }),
         )
     }
 }

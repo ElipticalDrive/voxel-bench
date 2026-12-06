@@ -16,7 +16,7 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume},
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Access, Component, Declare, Domain, DynNode, FnDecl, Func, InPort, Io, Out, OutPort, Read, Write};
 
 /// The most squares a box is asked of at one level.
 const MOST: i64 = 64;
@@ -188,8 +188,9 @@ fn $self.filled.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-#[derive(Default)]
 pub struct Node {
+    /// Its ports and functions.
+    p: Ports,
     /// Non-empty cells per (x, z), by height.
     cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
     mips: Arc<Mips>,
@@ -211,29 +212,30 @@ pub fn filled(node: &Node) -> Arc<Mips> {
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                for c in changes.iter() {
-                    let key = [c.cell[0], c.cell[2]];
-                    if c.material == 0 {
-                        if let Some(ys) = self.cells.get_mut(&key) {
-                            ys.remove(&c.cell[1]);
-                            if ys.is_empty() {
-                                self.cells.remove(&key);
-                            }
+        let p = self.p;
+        if f == p.update {
+            let changes: &world_changes::Value = io.read(p.changes);
+            for c in changes.iter() {
+                let key = [c.cell[0], c.cell[2]];
+                if c.material == 0 {
+                    if let Some(ys) = self.cells.get_mut(&key) {
+                        ys.remove(&c.cell[1]);
+                        if ys.is_empty() {
+                            self.cells.remove(&key);
                         }
-                    } else {
-                        self.cells.entry(key).or_default().insert(c.cell[1], c.material);
                     }
-                }
-                if !changes.is_empty() {
-                    self.mips = Arc::new(Mips::from_cells(&self.cells));
-                    self.version += 1;
+                } else {
+                    self.cells.entry(key).or_default().insert(c.cell[1], c.material);
                 }
             }
-            1 => heightfield::give(io, 0, heightfield(self)),
-            _ => voxel_volume::give(io, 1, filled(self)),
+            if !changes.is_empty() {
+                self.mips = Arc::new(Mips::from_cells(&self.cells));
+                self.version += 1;
+            }
+        } else if f == p.heightfield_fn {
+            heightfield::give(io, p.heightfield.index(), heightfield(self))
+        } else if f == p.filled_fn {
+            voxel_volume::give(io, p.filled.index(), filled(self))
         }
     }
     fn words_version(&self) -> u64 {
@@ -258,33 +260,54 @@ impl DynNode for Node {
     }
 }
 
-pub fn component() -> Component {
-    let open = |name, port, apis| FnDecl {
-        reads: vec![Read::State],
-        writes: vec![Write::Output { port, how: Out::Callable }],
-        pure: true,
-        apis,
-        ..FnDecl::new(name, Domain::Open)
-    };
-    Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled").offers("empty")],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+/// Its ports and functions, declared once: what its facts and its code name them by.
+#[derive(Clone, Copy)]
+struct Ports {
+    changes: InPort,
+    heightfield: OutPort,
+    filled: OutPort,
+    update: Func,
+    heightfield_fn: Func,
+    filled_fn: Func,
+}
+
+impl Ports {
+    fn declare(d: &mut Declare) -> Ports {
+        let changes = d.input(world_changes::port("changes").asynchronous());
+        let heightfield = d.output(heightfield::port("heightfield"));
+        let filled = d.output(voxel_volume::port("filled").offers("empty"));
+        let open = |name, port: OutPort| FnDecl {
+            reads: vec![Read::State],
+            writes: vec![port.write(Out::Callable)],
+            pure: true,
+            apis: vec!["scalar", "wgsl"],
+            ..FnDecl::new(name, Domain::Open)
+        };
+        Ports {
+            changes,
+            heightfield,
+            filled,
+            update: d.function(FnDecl {
+                reads: vec![changes.read(Access::AtAny), Read::State],
                 writes: vec![Write::State],
                 pure: true,
                 apis: vec!["scalar"],
                 ..FnDecl::new("update", Domain::Once)
-            },
-            open("heightfield", 0, vec!["scalar", "wgsl"]),
-            open("filled", 1, vec!["scalar", "wgsl"]),
-        ],
+            }),
+            heightfield_fn: d.function(open("heightfield", heightfield)),
+            filled_fn: d.function(open("filled", filled)),
+        }
+    }
+}
+
+pub fn component() -> Component {
+    Component {
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
         meta: &[("is", "technique")],
-        ..Component::new(
+        ..Component::declared(
             "The world's top surface with max-height mipmaps: one solid column per (x, z), and per square of 2^l columns their lowest bottom and highest top, answering whether a box is empty.",
-            mr_core::node_maker(|_| Box::new(Node::default())),
+            Ports::declare,
+            |_, p| Box::new(Node { p, cells: BTreeMap::new(), mips: Arc::default(), version: 0 }),
         )
     }
 }
