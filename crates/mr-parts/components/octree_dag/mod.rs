@@ -101,28 +101,9 @@ impl VoxelVolume for Dag {
     }
     /// Every child the box meets that is set is empty, going down into the set ones.
     fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
-        if self.levels == 0 {
-            return true;
-        }
-        let mut stack = vec![(self.min, self.root as usize, self.levels)];
-        while let Some((org, node, level)) = stack.pop() {
-            let side = 1i64 << (level - 1);
-            for d in 0..8 {
-                let e = self.nodes[8 * node + d];
-                if e == 0 {
-                    continue;
-                }
-                let at = [0, 1, 2].map(|a| org[a] as i64 + side * ((d >> a) & 1) as i64);
-                if (0..3).any(|a| at[a] >= hi[a] as i64 || at[a] + side <= lo[a] as i64) {
-                    continue;
-                }
-                if level == 1 {
-                    return false;
-                }
-                stack.push((at.map(|v| v as i32), e as usize - 1, level - 1));
-            }
-        }
-        true
+        let child = |node, d| (self.nodes[8 * node + d] as usize).checked_sub(1);
+        let root = self.root as usize;
+        voxel_volume::octants::empty_with(self.min, root, self.levels, 1, child, lo, hi)
     }
 }
 

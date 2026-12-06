@@ -12,25 +12,39 @@ pub fn digit(r: [i32; 3], level: u32) -> usize {
 /// node + 1; `levels` of them from the root cube at `org`) that the box `lo .. hi` meets is
 /// empty, found by going down where one is not.
 pub fn empty(nodes: &[u32], org: [i32; 3], levels: u32, lo: [i32; 3], hi: [i32; 3]) -> bool {
+    let child = |node: usize, d: usize| (nodes[node * 8 + d] as usize).checked_sub(1);
+    empty_with(org, 0, levels, 1, child, lo, hi)
+}
+
+/// The same for any tree whose nodes have `2^bits` children a side (`bits` 1: eight children,
+/// 2: sixty-four) in the order x lowest: `child(node, d)` is the node child `d` of `node` names,
+/// `None` for an empty one; the root is `root`, a cube of `levels` levels at `org`.
+pub fn empty_with(
+    org: [i32; 3],
+    root: usize,
+    levels: u32,
+    bits: u32,
+    child: impl Fn(usize, usize) -> Option<usize>,
+    lo: [i32; 3],
+    hi: [i32; 3],
+) -> bool {
     if levels == 0 {
         return true;
     }
-    let mut stack = vec![(org, 0usize, levels)];
+    let mut stack = vec![(org, root, levels)];
     while let Some((org, node, level)) = stack.pop() {
-        let half = 1 << (level - 1);
-        for i in 0..8 {
-            let at = [0, 1, 2].map(|a| org[a] + if i >> a & 1 == 1 { half } else { 0 });
-            if (0..3).any(|a| at[a] >= hi[a] || at[a] + half <= lo[a]) {
-                continue;
-            }
-            let e = nodes[node * 8 + i];
-            if e == 0 {
+        let side = 1i64 << (bits * (level - 1));
+        for d in 0..1usize << (3 * bits) {
+            let Some(c) = child(node, d) else { continue };
+            let at = [0, 1, 2]
+                .map(|a| org[a] as i64 + side * ((d >> (bits * a as u32)) & ((1 << bits) - 1)) as i64);
+            if (0..3).any(|a| at[a] >= hi[a] as i64 || at[a] + side <= lo[a] as i64) {
                 continue;
             }
             if level == 1 {
                 return false;
             }
-            stack.push((at, e as usize - 1, level - 1));
+            stack.push((at.map(|v| v as i32), c, level - 1));
         }
     }
     true

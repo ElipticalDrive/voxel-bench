@@ -122,25 +122,8 @@ impl VoxelVolume for Tree {
     }
     /// Every child the box meets that is set is empty, going down into the set ones.
     fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
-        if self.levels == 0 {
-            return true;
-        }
-        let mut stack = vec![(self.min, 0usize, self.levels)];
-        while let Some((org, p, level)) = stack.pop() {
-            let side = 1i64 << (level - 1);
-            for d in 0..8 {
-                let Some(rank) = self.rank(p + d) else { continue };
-                let at = [0, 1, 2].map(|a| org[a] as i64 + side * ((d >> a) & 1) as i64);
-                if (0..3).any(|a| at[a] >= hi[a] as i64 || at[a] + side <= lo[a] as i64) {
-                    continue;
-                }
-                if level == 1 {
-                    return false;
-                }
-                stack.push((at.map(|v| v as i32), 8 * rank, level - 1));
-            }
-        }
-        true
+        let child = |p, d| self.rank(p + d).map(|rank| 8 * rank);
+        voxel_volume::octants::empty_with(self.min, 0, self.levels, 1, child, lo, hi)
     }
 }
 
