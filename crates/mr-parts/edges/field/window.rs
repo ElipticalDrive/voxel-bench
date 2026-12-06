@@ -1,6 +1,7 @@
 //! The 3x3 window of a pixel over a colour field, written once for the techniques reading it
 //! whole (median, dilation, erosion) and their references: its function ([`function`]) and run
-//! ([`run`]), its nine values in Rust ([`gather`]) and in WGSL ([`window_wgsl!`]), each a pixel
+//! ([`run`]; both also of any per-pixel technique reading the colours at any index, the
+//! mosaic), its nine values in Rust ([`gather`]) and in WGSL ([`window_wgsl!`]), each a pixel
 //! beyond the frame's edge the edge's own and one past the colours' end black, and, for the
 //! references, its values per channel in ascending order gathered in another way ([`sorted`]).
 use std::sync::Arc;
