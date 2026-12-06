@@ -9,7 +9,8 @@
 //! ```text
 //! say Words shown, `{doc COMPONENT}` the first sentence of its documentation,
 //! say `{knob COMPONENT.KNOB}` a knob's, `{type COMPONENT.PORT}` the type a port carries,
-//! say `{world WORLD}` the first sentence of a world's.
+//! say `{world WORLD}` the first sentence of a world's, `{menu KEY}` the label of the background
+//! say menu's entry (`node`, `input`, `output`).
 //! do a line of the script (several: done in turn)
 //! done node COMPONENT
 //! done input TYPE
@@ -211,7 +212,8 @@ fn sentence(text: &str) -> String {
 }
 
 /// A step's words with what it names of the library put in: `{doc C}`, `{knob C.K}`,
-/// `{type C.P}`, `{world W}`; what the library has not is left as written.
+/// `{type C.P}`, `{world W}`, and the menu's labels, `{menu KEY}`; what neither has is left as
+/// written.
 pub fn words(say: &str, library: &Described) -> String {
     let mut out = String::new();
     let mut rest = say;
@@ -240,6 +242,7 @@ fn put(inner: &str, library: &Described) -> Option<String> {
             a.outputs.iter().chain(&a.inputs).find(|x| x.name == p)?.ty.clone()
         }
         "world" => library.worlds.iter().find(|w| w.name == name).map(|w| sentence(w.doc)),
+        "menu" => crate::ui::menu::ENTRIES.iter().find(|e| e.0 == name).map(|e| e.1.to_string()),
         _ => None,
     }
 }

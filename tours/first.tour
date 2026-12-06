@@ -1,8 +1,8 @@
 # A guided first graph: a camera and a world, one voxel storage, a walk, primary rays and
 # shading (graphs/spine.graph), ending with a picture in the view. The words in braces are the library's own.
 
-say Add an input node of the type View: right-click the canvas's background, choose "add an input
-say node" and pick its type, View.
+say Add an input node of the type View: right-click the canvas's background, choose "{menu input}"
+say and pick its type, View.
 do ask input 0 0
 do choose View
 done input View
@@ -77,7 +77,7 @@ done world Arc<Vec<Change>>
 done world Arc<Vec<Material>>
 done world Lights
 
-say Right-click the background, choose "add an output node" and pick what it shows: the
+say Right-click the background, choose "{menu output}" and pick what it shows: the
 say shading's port "colour".
 do ask output 1100 0
 do choose shade.colour

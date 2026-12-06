@@ -51,6 +51,8 @@ fn every_step_of_the_shipped_tour_parses_and_names_what_the_library_has() {
             }
         }
     }
+    // A menu's entry named by its key reads as the menu's own label.
+    assert_eq!(tour::words("choose \"{menu input}\"", &e.library), "choose \"add an input node\"");
     assert!(tour::parse("say words\ndo no-such-command\ndone runs").is_err());
     assert!(tour::parse("say words\ndone no-such-condition").is_err());
     assert!(tour::parse("say words\ndo new").is_err(), "a step with no condition");

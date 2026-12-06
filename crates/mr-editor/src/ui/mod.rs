@@ -12,7 +12,7 @@ pub mod knobs;
 mod library;
 mod lines;
 mod log;
-mod menu;
+pub(crate) mod menu;
 pub mod panes;
 mod picker;
 mod preferences;
