@@ -87,15 +87,17 @@ pub struct Mark {
     pub colour: Color32,
 }
 
-/// The label of a paused run.
-pub const PAUSED: &str = "⏸ paused (Ctrl+P runs)";
+/// The label of a paused run, with the keys that run it again.
+pub fn paused() -> String {
+    format!("⏸ paused ({} runs)", keys::of("run").join(", "))
+}
 
 /// How a run in `state` is marked, `paused` by the user, wherever its picture or its control is:
 /// nothing while it runs as shown. A failure stays until compiled anew, paused or not.
 pub fn mark(state: &State, paused: bool) -> Option<Mark> {
     let (label, colour) = match state {
         State::Failed(f) => (format!("failed at {}: {}", f.at, f.reason.lines().next().unwrap_or("")), RED),
-        _ if paused => (PAUSED.into(), BLUE),
+        _ if paused => (self::paused(), BLUE),
         State::Runs { .. } => return None,
         State::Building => ("building…".into(), GREEN),
         State::Compiling { .. } | State::NotAsShown(_) | State::NothingRuns(_) => (state.to_string(), colour(state)),

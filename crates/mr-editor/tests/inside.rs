@@ -621,7 +621,8 @@ fn paused_an_edit_waits_until_it_runs_again() {
         frame(&mut app, vec![]);
         assert!(t.elapsed() < Duration::from_secs(120), "no frame");
     }
-    let paused = mr_editor::ui::PAUSED;
+    let paused = mr_editor::ui::paused();
+    assert_eq!(paused, "⏸ paused (Ctrl+P runs)", "the keys that run it, as the keys say");
     assert!(!frame(&mut app, vec![]).iter().any(|t| t.0 == paused));
     // Ctrl+P pauses; the view says so.
     let key = |pressed| egui::Event::Key { key: egui::Key::P, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::COMMAND };
