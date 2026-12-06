@@ -21,13 +21,6 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The shipped graphs, by file name.
-fn shipped() -> Vec<(String, Graph)> {
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(root().join("graphs")).unwrap().map(|e| e.unwrap().path()).collect();
-    paths.sort();
-    paths.into_iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), Graph::parse(&std::fs::read_to_string(&p).unwrap()).unwrap())).collect()
-}
-
 /// The port of `to` standing where `from`'s port `port` stood: of the same type and the same
 /// rank among `from`'s ports of that type.
 fn port_of(from: &Component, to: &Component, port: &str) -> Option<String> {
@@ -269,7 +262,7 @@ fn records() -> Records {
 /// meaning says.
 #[test]
 fn every_component_of_a_nodes_type_stands_in_its_place() {
-    let t = swaps(&mr_parts::library(), &shipped(), &records());
+    let t = swaps(&mr_parts::library(), &mr_testing::shipped(), &records());
     println!("{} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
     assert!(t.failed.is_empty(), "{:#?}", t.failed);
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
@@ -287,7 +280,7 @@ fn one_component_stands_in_its_place() {
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
     let mut nodes = 0;
-    for (file, g) in &shipped() {
+    for (file, g) in &mr_testing::shipped() {
         for at in 0..g.nodes.len() {
             let before = (t.compared, t.ran, t.lacking, t.failed.len());
             node_swaps(&lib, &made, &records, (file, g, at), Some(&name), &mut t);
@@ -354,7 +347,7 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
     let lib = mr_parts::library();
     let made = lib.made();
     let records = records();
-    let graphs = shipped();
+    let graphs = mr_testing::shipped();
     let (file, g, at, name) = graphs
         .iter()
         .flat_map(|(f, g)| g.nodes.iter().enumerate().map(move |(at, n)| (f, g, at, n.component.clone())))
@@ -385,7 +378,7 @@ fn planted(lib: &Library, name: &str) -> Library {
 /// node: its graph file, graph, node, name and the placements it is exact at.
 fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, Graph, usize, String, Vec<String>) {
     let made = lib.made();
-    shipped()
+    mr_testing::shipped()
         .into_iter()
         .flat_map(|(f, g)| (0..g.nodes.len()).map(move |at| (f.clone(), g.clone(), at)))
         .find_map(|(f, g, at)| {

@@ -12,14 +12,18 @@ use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [160, 100];
 
-/// The image a fed program of `g` shows at its second frame, after `change` between the frames.
-fn image(g: &Graph, change: impl FnOnce(&mut Program) -> Result<(), String>) -> Result<Image, String> {
+/// The images a fed program of `g` shows at its second frame, after `change` between the frames.
+fn images(g: &Graph, change: impl FnOnce(&mut Program) -> Result<(), String>) -> Result<Vec<(String, Image)>, String> {
     let lib = mr_parts::library();
     let mut p = Program::compile(g, &lib).map(mr_testing::fed).map_err(|e| format!("{e:?}"))?;
     frame(&mut p, SCREEN).map_err(|e| e.to_string())?;
     change(&mut p)?;
-    let images = frame(&mut p, SCREEN).map_err(|e| e.to_string())?;
-    Ok(images.into_iter().find(|(n, _)| n == "image").expect("an image").1)
+    frame(&mut p, SCREEN).map_err(|e| e.to_string())
+}
+
+/// [`images`]' output `image`.
+fn image(g: &Graph, change: impl FnOnce(&mut Program) -> Result<(), String>) -> Result<Image, String> {
+    Ok(images(g, change)?.into_iter().find(|(n, _)| n == "image").expect("an image").1)
 }
 
 #[test]
@@ -95,4 +99,54 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
     assert_eq!(r.restart().wait(), Ok(vec![]));
     feeder.restart();
     assert_eq!(shoot(&r, &mut feeder).matching(&first), 1.0, "the image after the restart");
+}
+
+/// A knob changed live on any node of a shipped graph remakes it as a program compiled with the
+/// value makes it: for every shipped graph, every node, every knob its component declares, set
+/// to another value, the images of the frame after `Program::set_knob` equal those of a program
+/// compiled with that knob value from the start (both changed after the first frame). A value
+/// a fresh program refuses is skipped, saying so.
+#[test]
+fn a_knob_set_live_on_any_node_of_a_shipped_graph_shows_as_compiled() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let (mut graphs, mut knobs, mut differ) = (0, 0, vec![]);
+    for (name, g) in mr_testing::shipped() {
+        if let Err(e) = Program::compile(&g, &lib) {
+            assert!(unopened(&e), "{name}: {e:?}");
+            eprintln!("SKIPPED {name}: {e:?}");
+            continue;
+        }
+        graphs += 1;
+        for node in &g.nodes {
+            let Some(c) = lib.component(&node.component) else { continue };
+            for k in &c.knobs {
+                for value in mr_testing::other_values(k) {
+                    let what = format!("{name}: {}, knob `{}` at {value}", node.id, k.name);
+                    let mut fresh = g.clone();
+                    let n = fresh.nodes.iter_mut().find(|n| n.id == node.id).unwrap();
+                    n.knobs.retain(|(name, _)| name != k.name);
+                    n.knobs.push((k.name.into(), value));
+                    let expected = match images(&fresh, |_| Ok(())) {
+                        Ok(i) => i,
+                        Err(e) => {
+                            eprintln!("SKIPPED {what}: a fresh program refuses it: {e}");
+                            continue;
+                        }
+                    };
+                    let got = images(&g, |p| p.set_knob(&node.id, k.name, value)).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    for ((o, got), (_, expected)) in got.iter().zip(&expected) {
+                        let m = got.matching(expected);
+                        if m != 1.0 {
+                            differ.push(format!("{what}: output `{o}` matches {m}"));
+                        }
+                    }
+                    knobs += 1;
+                }
+            }
+        }
+    }
+    eprintln!("{graphs} graphs, {knobs} knob values");
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+    assert!(graphs >= 2 && knobs >= 1, "{graphs} graphs, {knobs} knob values");
 }

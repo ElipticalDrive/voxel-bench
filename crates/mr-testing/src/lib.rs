@@ -16,6 +16,14 @@ pub fn graph_text(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+/// The shipped graphs, by file name, in its order.
+pub fn shipped() -> Vec<(String, Graph)> {
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(GRAPHS).unwrap().map(|e| e.unwrap().path()).collect();
+    paths.retain(|p| p.extension().is_some_and(|x| x == "graph"));
+    paths.sort();
+    paths.into_iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).map(|n| (n.clone(), graph(&n))).collect()
+}
+
 /// The shipped graph `name`, parsed.
 pub fn graph(name: &str) -> Graph {
     Graph::parse(&graph_text(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
