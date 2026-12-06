@@ -76,7 +76,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var miss: $type.query;
     var w = volume_dda_enter(ray, $volume.bounds_min(), $volume.bounds_max(), tmax);
     if (!w.inside) { return miss; }
-    let limit = (w.hi.x - w.lo.x) + (w.hi.y - w.lo.y) + (w.hi.z - w.lo.z) + 1;
+    let limit = volume_dda_limit(w);
 $if volume.empty
     var asked = vec3<i32>(-2147483647 - 1);
     let shift = vec3<u32>(countTrailingZeros(u32($volume.empty_side())));

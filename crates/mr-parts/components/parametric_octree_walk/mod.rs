@@ -271,7 +271,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
 $holds query.orientation
     var normal = volume_dda_normal(w);
 $end
-    let limit = (hi.x - lo.x) + (hi.y - lo.y) + (hi.z - lo.z) + 1;
+    let limit = volume_dda_limit(w);
     let sg = select(vec3<i32>(1), vec3<i32>(-1), d < vec3<f32>(0.0));
     let extent = max(hi.x - lo.x, max(hi.y - lo.y, hi.z - lo.z));
     var root = 1u;

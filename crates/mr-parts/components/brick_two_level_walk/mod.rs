@@ -91,7 +91,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     if (!w.inside) { return miss; }
     let lo = w.lo;
     let hi = w.hi;
-    let limit = (hi.x - lo.x) + (hi.y - lo.y) + (hi.z - lo.z) + 1;
+    let limit = volume_dda_limit(w);
 $if volume.empty
     let size = max(i32($knob.size), 1);
     var asked = vec3<i32>(-2147483647 - 1);

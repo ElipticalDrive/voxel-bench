@@ -184,7 +184,8 @@ pub fn port(name: &'static str) -> Port {
 /// (`inside` false when the ray misses the bounds), `volume_dda_step(w, ray)` and
 /// `volume_dda_jump(w, ray, clo, chi)` the walk one step or one jump on (`inside` false when it
 /// leaves; `volume_dda_step_masked(w, ray)` the step choosing its axis by masks, with no
-/// branch), `volume_dda_normal(w)` the face last crossed.
+/// branch), `volume_dda_normal(w)` the face last crossed,
+/// `volume_dda_limit(w)` the most steps a walk takes (as [`Dda::limit`]).
 pub const WGSL: &str = "
 struct VolumeDda { t: f32, t_out: f32, cell: vec3<i32>, axis: i32, step: vec3<i32>, lo: vec3<i32>, hi: vec3<i32>, inside: bool }
 struct VolumeEntry { t_in: f32, t_out: f32, axis: i32, inside: bool }
@@ -248,6 +249,9 @@ fn volume_dda_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> Volume
     w.t = t; w.t_out = t1; w.cell = cell; w.axis = axis; w.step = step; w.lo = lo; w.hi = hi;
     w.inside = true;
     return w;
+}
+fn volume_dda_limit(w: VolumeDda) -> i32 {
+    return (w.hi.x - w.lo.x) + (w.hi.y - w.lo.y) + (w.hi.z - w.lo.z) + 1;
 }
 fn volume_dda_step(w0: VolumeDda, ray: Ray) -> VolumeDda {
     var w = w0;

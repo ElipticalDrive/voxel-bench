@@ -97,7 +97,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     if (!w.inside) { return miss; }
     let lo = w.lo;
     let hi = w.hi;
-    let limit = (hi.x - lo.x) + (hi.y - lo.y) + (hi.z - lo.z) + 1;
+    let limit = volume_dda_limit(w);
 $if volume.empty
     let extent = max(hi.x - lo.x, max(hi.y - lo.y, hi.z - lo.z));
     var root = 1u;

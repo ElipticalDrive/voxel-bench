@@ -112,7 +112,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     let hi = w.hi;
     let o = ray.origin;
     let d = ray.dir;
-    let limit = (hi.x - lo.x) + (hi.y - lo.y) + (hi.z - lo.z) + 1;
+    let limit = volume_dda_limit(w);
 $if volume.empty
     var asked: array<vec2<i32>, 5>;
     for (var l = 0; l < 5; l++) { asked[l] = vec2<i32>(-2147483647 - 1); }
