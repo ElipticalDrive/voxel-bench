@@ -13,7 +13,7 @@
 use std::{any::TypeId, collections::HashSet};
 
 use crate::edits::edits;
-use crate::random::hash;
+use crate::random::{hash, hash3};
 use crate::edges::{
     lights::Lights,
     materials::{self, Material},
@@ -22,11 +22,6 @@ use crate::edges::{
 
 #[cfg(test)]
 mod tests;
-
-/// A hash of `seed` and three integers.
-fn hash3(seed: u32, a: i32, b: i32, c: i32) -> u32 {
-    hash(hash(hash(seed.wrapping_mul(0x9e37_79b9) ^ a as u32).wrapping_add(b as u32)) ^ c as u32)
-}
 
 /// The share `h`'s low 16 bits stand for, in [0, 1).
 fn share(h: u32) -> f64 {

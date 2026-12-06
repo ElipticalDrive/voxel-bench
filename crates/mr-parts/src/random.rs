@@ -18,6 +18,11 @@ pub fn hash(mut x: u32) -> u32 {
     x ^ x >> 16
 }
 
+/// A well mixed word of a seed and a cell `(a, b, c)`.
+pub fn hash3(seed: u32, a: i32, b: i32, c: i32) -> u32 {
+    hash(hash(hash(seed.wrapping_mul(0x9e37_79b9) ^ a as u32).wrapping_add(b as u32)) ^ c as u32)
+}
+
 /// Whether the draw of random word `w` is a special one.
 pub fn special(w: u32) -> bool {
     w.is_multiple_of(SPECIAL)
