@@ -7,12 +7,8 @@
 //! Lossy by design: equal to the reference's plain blend where the history lies inside the
 //! neighbourhood's range. Reads the colours at any index (`Access::AtAny`); the late edge gives
 //! `last` (a grid of black in the first frame).
-use std::sync::Arc;
 
-use crate::edges::{
-    camera_data,
-    field::{self, Field},
-};
+use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -78,16 +74,7 @@ pub fn blended(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let last: &field::Value<Rgb> = io.input(1);
-        let (size, rows) = (io.extent, io.rows);
-        let lasts = last.rows(size[0], rows);
-        let mut at = 0;
-        let out = Field::from_fn(size, rows, |px| {
-            at += 1;
-            clamped(&colours.values, px, size, &lasts[at - 1], self.w)
-        });
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::history::run(io, |px, c, size, last| clamped(c, px, size, last, self.w));
     }
 }
 
