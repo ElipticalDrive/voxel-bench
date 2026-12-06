@@ -36,13 +36,7 @@ impl DynNode for Node {
         if f == 0 {
             let changes: &world_changes::Value = io.input(0);
             let cells = Arc::make_mut(&mut self.0);
-            for c in changes.iter() {
-                if c.material == 0 {
-                    cells.0.remove(&c.cell);
-                } else {
-                    cells.0.insert(c.cell, c.material);
-                }
-            }
+            world_changes::keep(&mut cells.0, changes);
         } else {
             voxel_volume::give(io, 0, volume(self));
         }

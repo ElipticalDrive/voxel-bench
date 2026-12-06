@@ -60,13 +60,7 @@ pub fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Quad> {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes: &world_changes::Value = io.input(0);
-        for c in changes.iter() {
-            if c.material == 0 {
-                self.0.remove(&c.cell);
-            } else {
-                self.0.insert(c.cell, c.material);
-            }
-        }
+        world_changes::keep(&mut self.0, changes);
         io.put::<quads::Value>(0, Arc::new(merge(&self.0)));
     }
 }

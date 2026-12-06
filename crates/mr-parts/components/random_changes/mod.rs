@@ -66,13 +66,7 @@ impl DynNode for Node {
             let cleared: Vec<Change> = layer.map(|&cell| Change { cell, material: 0 }).collect();
             changes.extend(cleared);
         }
-        for c in &changes {
-            if c.material == 0 {
-                self.world.remove(&c.cell);
-            } else {
-                self.world.insert(c.cell, c.material);
-            }
-        }
+        world_changes::keep(&mut self.world, &changes);
         self.frame += 1;
         io.put::<world_changes::Value>(0, Arc::new(changes));
     }

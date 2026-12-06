@@ -20,13 +20,7 @@ struct Node(BTreeMap<[i32; 3], u16>);
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes: &world_changes::Value = io.input(0);
-        for c in changes.iter() {
-            if c.material == 0 {
-                self.0.remove(&c.cell);
-            } else {
-                self.0.insert(c.cell, c.material);
-            }
-        }
+        world_changes::keep(&mut self.0, changes);
         let mut out = vec![];
         for (&cell, &material) in &self.0 {
             if SIDES.iter().any(|s| !self.0.contains_key(&[0, 1, 2].map(|a| cell[a] + s[a]))) {

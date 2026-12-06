@@ -26,6 +26,17 @@ pub fn put(cells: &mut std::collections::HashMap<[i32; 3], u16>, cell: [i32; 3],
     }
 }
 
+/// Applies `changes` to a map of the cells set, in order (see [`put`]).
+pub fn keep(cells: &mut std::collections::BTreeMap<[i32; 3], u16>, changes: &[Change]) {
+    for c in changes {
+        if c.material == 0 {
+            cells.remove(&c.cell);
+        } else {
+            cells.insert(c.cell, c.material);
+        }
+    }
+}
+
 /// Changes of material 1 at `cells` as a value of the port, for tests of regions.
 pub fn of_cells(cells: &[[i32; 3]]) -> mr_core::Value {
     let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
