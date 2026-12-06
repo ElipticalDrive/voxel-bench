@@ -102,8 +102,8 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     for y in y0..y1 {
         for x in x0..x1 {
             let ray = cam.ray([x, y], screen);
-            if let Some((t, f)) = block.enter(ray.origin, ray.dir, node.tmax) {
-                let hit = Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from));
+            if let Some((t, cell, normal)) = block.enter(ray.origin, ray.dir, node.tmax) {
+                let hit = Hit::new(t, cell, block.material).orientation(|| normal.map(f32::from));
                 hits.push((y * screen[0] + x, t, hit));
             }
         }

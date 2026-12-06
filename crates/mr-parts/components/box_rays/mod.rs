@@ -46,7 +46,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2]
     let ray = cam.ray(px, screen);
     let mut best: Option<(f32, Face)> = None;
     for b in set.iter() {
-        let Some((t, f)) = b.enter(ray.origin, ray.dir, 1000.0) else { continue };
+        let Some((t, f)) = b.enter(ray.origin, ray.dir, 1000.0).map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material })) else { continue };
         if best.is_none_or(|(bt, bf)| t < bt || (t == bt && faces::tie_key(&f) < faces::tie_key(&bf))) {
             best = Some((t, f));
         }
@@ -134,7 +134,7 @@ mod tests {
                     }
                 }
             }
-            let got = b.enter(o, d, 1000.0);
+            let got = b.enter(o, d, 1000.0).map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material }));
             // Only a ray starting inside the cell differs (its faces are all behind it).
             match (got, want) {
                 (Some((t, f)), Some((wt, wf))) => {

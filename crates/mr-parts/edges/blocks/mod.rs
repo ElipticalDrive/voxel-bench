@@ -5,7 +5,6 @@
 //! the world can be seen; a cell is covered at most once.
 use std::sync::Arc;
 
-use crate::edges::faces::{self, Face};
 use mr_core::{ApiType, Field, Number, Port, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,8 +19,9 @@ pub struct Block {
 
 impl Block {
     /// Where the ray from `o` along `d` enters it from outside, within `tmax`: the distance and
-    /// the face entered, as a face of the cell of the box it belongs to.
-    pub fn enter(&self, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Face)> {
+    /// the face entered as a face of the cell of the box it belongs to: that cell and the
+    /// face's normal (of faces entered at once, the least by cell (z, y, x), then normal).
+    pub fn enter(&self, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, [i32; 3], [i8; 3])> {
         let lo = self.cell.map(|c| c as f32);
         let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + self.extent[a] as f32);
         let (mut near, mut far) = (f32::NEG_INFINITY, f32::INFINITY);
@@ -61,9 +61,9 @@ impl Block {
                     }
                     cell[c] = i.clamp(self.cell[c], self.cell[c] + self.extent[c] as i32 - 1);
                 }
-                (near, Face { cell, normal, material: self.material })
+                (near, cell, normal)
             })
-            .min_by_key(|(_, f)| faces::tie_key(f))
+            .min_by_key(|&(_, cell, normal)| ([cell[2], cell[1], cell[0]], normal))
     }
 
     /// The cells it covers as (cell, material), x innermost, z outermost.

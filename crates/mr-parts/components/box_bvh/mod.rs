@@ -57,7 +57,9 @@ pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32;
     let ray = cam.ray(px, screen);
     let mut best: Option<(f32, Face)> = None;
     node.tree.walk(ray.origin, ray.dir, node.tmax, |i| {
-        if let Some((t, f)) = set[i as usize].enter(ray.origin, ray.dir, node.tmax)
+        let b = &set[i as usize];
+        if let Some((t, f)) = b.enter(ray.origin, ray.dir, node.tmax)
+            .map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material }))
             && best.is_none_or(|(bt, bf)| t < bt || (t == bt && faces::tie_key(&f) < faces::tie_key(&bf)))
         {
             best = Some((t, f));
@@ -177,7 +179,7 @@ mod tests {
                     let ray = cam.ray([x, y], [view.w, view.h]);
                     let want = set
                         .iter()
-                        .filter_map(|b| b.enter(ray.origin, ray.dir, 1000.0))
+                        .filter_map(|b| b.enter(ray.origin, ray.dir, 1000.0).map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material })))
                         .min_by(|a, b| a.0.total_cmp(&b.0).then(faces::tie_key(&a.1).cmp(&faces::tie_key(&b.1))));
                     match want {
                         None => assert_eq!(got.material, 0, "round {round} px {x},{y}"),
