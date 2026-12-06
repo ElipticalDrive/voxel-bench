@@ -11,7 +11,14 @@
 //! d / (d1 + d2), d the nearer end's distance; otherwise it is given back. A pixel beyond the
 //! frame's edge is the edge's own; one past the colours' end is black. `contrast` 1 or `search`
 //! 0 gives the input back exactly. One function per pixel reading the 3x3 window and the
-//! search's (`Access::AtAny`), all in f32; it differs from its f64 reference by rounding steps.
+//! search's (`Access::AtAny`), all in f32; it differs from its f64 reference by rounding steps,
+//! and by a lot where the rows' and the columns' measures tie: at a pixel brighter than its
+//! neighbours' pairs (n + s < 2m, w + e < 2m) whose window's outer rows and columns all bend
+//! upward (each middle luma below its ends' mean) the two are the same sum of the nine lumas
+//! grouped otherwise, equal in real numbers. The reference's f64 sums mostly come out equal
+//! and run the edge along the rows (>=); the f32 sums differ by a unit in the last place
+//! either way, so the edge runs along the columns for about half of those pixels and they blend
+//! toward another neighbour (about 1 % of random colours' pixels).
 use std::sync::Arc;
 
 use crate::edges::{
