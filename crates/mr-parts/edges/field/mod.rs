@@ -4,6 +4,7 @@
 //! `Field<u32>` never bind to each other), and what is written here is written once for all
 //! of them.
 pub mod map;
+pub mod window;
 
 use std::sync::Arc;
 
