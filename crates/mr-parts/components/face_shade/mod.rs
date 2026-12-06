@@ -1,6 +1,7 @@
 //! Shading by material and face direction only, by the look the world states: no shadows. Sky
-//! where nothing was hit. Without lighting: the material's colour as it is, black on a miss
-//! (the lights are then neither bound nor read).
+//! where nothing was hit. Without the feature `lighting` (its output's knob `lighting=0`): the
+//! material's colour as it is, black on a miss; the port `lights` then does not exist, so
+//! nothing need feed it (with the feature, it must be connected).
 use std::marker::PhantomData;
 use std::sync::Arc;
 
