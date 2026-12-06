@@ -36,6 +36,45 @@ pub fn empty(nodes: &[u32], org: [i32; 3], levels: u32, lo: [i32; 3], hi: [i32; 
     true
 }
 
+/// A tree of eight-word nodes made from cells (see [`empty`] for the form): the lowest cell,
+/// the size of the box holding them all, the levels of the root cube (the least that holds the
+/// box), the nodes, the root first. `None` for no cells.
+pub struct Built {
+    pub min: [i32; 3],
+    pub size: [i32; 3],
+    pub levels: u32,
+    pub nodes: Vec<u32>,
+}
+
+/// The tree of eight-word nodes holding `cells` (material at the cell), the root cube's
+/// origin the lowest cell.
+pub fn build(cells: impl Iterator<Item = ([i32; 3], u16)>) -> Option<Built> {
+    let mut cells: Vec<_> = cells.collect();
+    cells.sort_unstable();
+    let lo = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])))?;
+    let hi = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])))?;
+    let size = [0, 1, 2].map(|i| hi[i] - lo[i] + 1);
+    let mut levels = 1;
+    while (0..3).any(|a| size[a] as i64 > 1 << levels) {
+        levels += 1;
+    }
+    let mut nodes = vec![0; 8];
+    for (c, m) in cells {
+        let c = [0, 1, 2].map(|a| c[a] - lo[a]);
+        let mut node = 0;
+        for level in (2..=levels).rev() {
+            let slot = node * 8 + digit(c, level);
+            if nodes[slot] == 0 {
+                nodes.extend([0; 8]);
+                nodes[slot] = (nodes.len() / 8) as u32;
+            }
+            node = nodes[slot] as usize - 1;
+        }
+        nodes[node * 8 + digit(c, 1)] = m as u32;
+    }
+    Some(Built { min: lo, size, levels, nodes })
+}
+
 /// [`digit`] in WGSL, for a component's storage: `fn $self.digit(r, level) -> u32`.
 macro_rules! digit_wgsl {
     () => {

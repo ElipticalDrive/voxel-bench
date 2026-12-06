@@ -76,37 +76,13 @@ fn within(r: [i32; 3], org: [i32; 3], side: i64) -> bool {
 impl Octree {
     /// The nodes made afresh from the cells.
     fn rebuild(&mut self) {
-        let mut cells: Vec<_> = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
-        cells.sort_unstable();
-        let lo = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
-        let hi = cells.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
-        let (Some(lo), Some(hi)) = (lo, hi) else {
+        let Some(built) = voxel_volume::octants::build(self.cells.iter().map(|(&c, &m)| (c, m))) else {
             (self.min, self.size, self.org, self.levels) = ([0; 3], [0; 3], [0; 3], 0);
             (self.nodes, self.ropes) = (vec![], vec![]);
             return;
         };
-        self.min = lo;
-        self.size = [0, 1, 2].map(|i| hi[i] - lo[i] + 1);
-        let mut levels = 1;
-        while (0..3).any(|a| self.size[a] as i64 > 1 << levels) {
-            levels += 1;
-        }
-        self.levels = levels;
-        self.org = lo;
-        self.nodes = vec![0; 8];
-        for (c, m) in cells {
-            let c = [0, 1, 2].map(|a| c[a] - lo[a]);
-            let mut node = 0;
-            for level in (2..=levels).rev() {
-                let slot = node * 8 + octant(c, level - 1);
-                if self.nodes[slot] == 0 {
-                    self.nodes.extend([0; 8]);
-                    self.nodes[slot] = (self.nodes.len() / 8) as u32;
-                }
-                node = self.nodes[slot] as usize - 1;
-            }
-            self.nodes[node * 8 + octant(c, 0)] = m as u32;
-        }
+        (self.min, self.size, self.org) = (built.min, built.size, built.min);
+        (self.levels, self.nodes) = (built.levels, built.nodes);
         self.make_ropes();
     }
 
