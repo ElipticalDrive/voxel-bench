@@ -72,6 +72,16 @@ pub fn parted<F: Family>(name: &'static str) -> Port {
     Port { name, ..parted_variant::<F>(0) }
 }
 
+/// The value of the pixel `d` away from `px` in a frame `size` large, the pixel clamped to
+/// the frame (a border pixel repeats outward); the default where `values` ends short. The
+/// scalar side of `clamped_px` in WGSL.
+#[inline]
+pub fn clamped_at<T: Copy + Default>(values: &[T], px: [u32; 2], d: [i32; 2], size: [u32; 2]) -> T {
+    let near = |p: u32, d: i32, n: u32| (p as i32 + d).clamp(0, n as i32 - 1) as u32;
+    let (x, y) = (near(px[0], d[0], size[0]), near(px[1], d[1], size[1]));
+    values.get((y * size[0] + x) as usize).copied().unwrap_or_default()
+}
+
 /// The value at index `i` of a whole grid's field.
 #[inline]
 pub fn at<T>(v: &Value<T>, i: usize) -> &T {

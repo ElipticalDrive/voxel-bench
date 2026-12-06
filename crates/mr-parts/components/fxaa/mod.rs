@@ -39,12 +39,8 @@ fn luma(c: Rgb) -> f32 {
 /// The smoothed colour of pixel `px` of `colours`, a frame `size` large, with the knobs of `node`.
 #[inline]
 fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
-    let at = |dx: i64, dy: i64| {
-        let x = (px[0] as i64 + dx).clamp(0, size[0] as i64 - 1);
-        let y = (px[1] as i64 + dy).clamp(0, size[1] as i64 - 1);
-        colours.get((y * size[0] as i64 + x) as usize).copied().unwrap_or_default()
-    };
-    let l = |dx: i64, dy: i64| luma(at(dx, dy));
+    let at = |dx: i32, dy: i32| field::clamped_at(colours, px, [dx, dy], size);
+    let l = |dx: i32, dy: i32| luma(at(dx, dy));
     let c = at(0, 0);
     let (m, n, s, w, e) = (luma(c), l(0, -1), l(0, 1), l(-1, 0), l(1, 0));
     let hi = m.max(n).max(s).max(w).max(e);
@@ -68,9 +64,9 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     let (side, lside) = if g1.abs() >= g2.abs() { (-1, l1) } else { (1, l2) };
     let step = 0.25 * g1.abs().max(g2.abs());
     let mean = 0.5 * (lside + m);
-    let end = |way: i64| {
+    let end = |way: i32| {
         let mut found = (node.search, 0.0);
-        for i in 1..=node.search as i64 {
+        for i in 1..=node.search as i32 {
             let (x, y) = (way * i * along[0], way * i * along[1]);
             let d = 0.5 * (l(x, y) + l(x + side * across[0], y + side * across[1])) - mean;
             found = (i as u32, d);
@@ -92,9 +88,8 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
 
 const WGSL: &str = "
 fn $self.at(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> vec3<f32> {
-    let x = u32(clamp(i32(px.x) + dx, 0, i32(screen.x) - 1));
-    let y = u32(clamp(i32(px.y) + dy, 0, i32(screen.y) - 1));
-    let i = y * screen.x + x;
+    let q = clamped_px(px, vec2<i32>(dx, dy), screen);
+    let i = q.y * screen.x + q.x;
     if i >= $count.colour { return vec3<f32>(0.0); }
     let c = $any.colour(i);
     return vec3<f32>(c.x, c.y, c.z);

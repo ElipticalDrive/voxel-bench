@@ -39,14 +39,11 @@ fn from_ycocg(y: [f32; 3]) -> Rgb {
 /// YCoCg.
 #[inline]
 fn clamped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32) -> Rgb {
-    let near = |p: u32, d: i32, n: u32| (p as i32 + d).clamp(0, n as i32 - 1) as u32;
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
     for dy in -1..=1 {
-        let y = near(px[1], dy, size[1]);
         for dx in -1..=1 {
-            let x = near(px[0], dx, size[0]);
-            let c = to_ycocg(&colours.get((y * size[0] + x) as usize).copied().unwrap_or_default());
+            let c = to_ycocg(&field::clamped_at(colours, px, [dx, dy], size));
             for k in 0..3 {
                 lo[k] = lo[k].min(c[k]);
                 hi[k] = hi[k].max(c[k]);
@@ -78,10 +75,9 @@ fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     var lo = vec3<f32>(FAR);
     var hi = vec3<f32>(-FAR);
     for (var j = 0; j < 3; j++) {
-        let y = u32(clamp(i32(px.y) + j - 1, 0, i32(screen.y) - 1));
         for (var i = 0; i < 3; i++) {
-            let x = u32(clamp(i32(px.x) + i - 1, 0, i32(screen.x) - 1));
-            let c = $self.ycocg($self.colour_at(x, y, screen));
+            let q = clamped_px(px, vec2<i32>(i - 1, j - 1), screen);
+            let c = $self.ycocg($self.colour_at(q.x, q.y, screen));
             lo = min(lo, c);
             hi = max(hi, c);
         }

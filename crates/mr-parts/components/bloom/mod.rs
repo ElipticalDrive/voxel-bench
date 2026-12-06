@@ -22,14 +22,11 @@ const KERNEL: [f32; 5] = [1.0, 4.0, 6.0, 4.0, 1.0];
 /// The bloomed colour of pixel `px` of `colours`, a frame `size` large, at threshold `t`.
 #[inline]
 fn glow(colours: &[Rgb], px: [u32; 2], size: [u32; 2], t: f32) -> Rgb {
-    let near = |p: u32, d: i32, n: u32| (p as i32 + d).clamp(0, n as i32 - 1) as u32;
     let mut sum = [0.0_f32; 3];
     for (j, kj) in KERNEL.iter().enumerate() {
-        let y = near(px[1], j as i32 - 2, size[1]);
         let mut row = [0.0_f32; 3];
         for (i, ki) in KERNEL.iter().enumerate() {
-            let x = near(px[0], i as i32 - 2, size[0]);
-            let c = colours.get((y * size[0] + x) as usize).copied().unwrap_or_default();
+            let c = field::clamped_at(colours, px, [i as i32 - 2, j as i32 - 2], size);
             row = [0, 1, 2].map(|k| row[k] + ki * (c[k] - t).max(0.0));
         }
         sum = [0, 1, 2].map(|k| sum[k] + kj * row[k]);
@@ -50,11 +47,10 @@ fn $self.bloomed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let kernel = array<f32, 5>(1.0, 4.0, 6.0, 4.0, 1.0);
     var sum = vec3<f32>(0.0);
     for (var j = 0; j < 5; j++) {
-        let y = u32(clamp(i32(px.y) + j - 2, 0, i32(screen.y) - 1));
         var row = vec3<f32>(0.0);
         for (var i = 0; i < 5; i++) {
-            let x = u32(clamp(i32(px.x) + i - 2, 0, i32(screen.x) - 1));
-            row = row + kernel[i] * $self.bright(x, y, screen, t);
+            let q = clamped_px(px, vec2<i32>(i - 2, j - 2), screen);
+            row = row + kernel[i] * $self.bright(q.x, q.y, screen, t);
         }
         sum = sum + kernel[j] * row;
     }

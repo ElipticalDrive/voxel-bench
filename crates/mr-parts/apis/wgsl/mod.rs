@@ -119,7 +119,10 @@ const PRELUDE: &str = concat!(
     crate::far!(),
     ";\n",
     "// floor(v) as an integer kept within lo ..= hi (a cell coordinate within a range).\n",
-    "fn floor_within(v: f32, lo: i32, hi: i32) -> i32 { return clamp(i32(floor(v)), lo, hi); }\n"
+    "fn floor_within(v: f32, lo: i32, hi: i32) -> i32 { return clamp(i32(floor(v)), lo, hi); }\n",
+    "// The pixel d away from px in a frame of size screen, clamped to the frame (field::clamped_at).\n",
+    "fn clamped_px(px: vec2<u32>, d: vec2<i32>, screen: vec2<u32>) -> vec2<u32> {\n",
+    "    return vec2<u32>(clamp(vec2<i32>(px) + d, vec2<i32>(0), vec2<i32>(screen) - vec2<i32>(1)));\n}\n"
 );
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
