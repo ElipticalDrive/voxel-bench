@@ -1,0 +1,4 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+agx_tone vs agx_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	0/12276	x=12104 largest 124 by 0,380,728,1404,2692,3528,2744,628	y=12076 largest 120 by 0,464,768,1540,2712,3420,2588,584	z=12084 largest 124 by 0,408,900,1472,2744,3624,2404,532
+agx_tone vs agx_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	0/12276	x=12132 largest 122 by 0,388,644,1312,2544,3720,2960,564	y=12108 largest 110 by 0,392,720,1384,2672,3700,2760,480	z=12084 largest 125 by 0,444,792,1460,2576,3588,2748,476
