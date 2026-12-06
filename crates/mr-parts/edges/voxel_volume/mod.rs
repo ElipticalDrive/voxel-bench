@@ -10,6 +10,8 @@ pub mod kept;
 pub mod octants;
 pub mod stepping;
 #[cfg(test)]
+pub mod agree;
+#[cfg(test)]
 mod ranks;
 
 pub trait VoxelVolume {
