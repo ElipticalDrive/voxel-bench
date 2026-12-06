@@ -513,7 +513,8 @@ fn wires_of_a_moved_node_are_routed_as_laid_out_ones() {
 #[test]
 fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
     // The bound follows from the layout alone (`layout::crossings_allowed`): the crossings of the
-    // wires going ahead as ordered, and one for each wire going back with each wire it passes.
+    // wires going ahead as ordered, and for each wire going back one with every other wire that
+    // shares a column and a stretch of height (between its ports) with it.
     let library = Described::new(&mr_parts::library());
     let (mut total, mut was, mut slowest) = (0, 0, Duration::ZERO);
     for path in shipped() {
@@ -528,12 +529,20 @@ fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
             .iter()
             .map(|l| layout::Wire { from: (l.ends.0, l.start[1] - s.nodes[l.ends.0].at[1]), to: (l.ends.1, l.end[1] - s.nodes[l.ends.1].at[1]), ahead: l.timing == Timing::InFrame })
             .collect();
-        let ends: Vec<(usize, usize)> = s.lines.iter().map(|l| l.ends).collect();
-        let allowed = layout::crossings_allowed(&layout::lay(&boxed, &wired), &ends);
+        let laid = layout::lay(&boxed, &wired);
+        let allowed = layout::crossings_allowed(&laid, &wired);
         assert!(n <= allowed, "{name}: {n} > {allowed}\n{ways:?}");
         (total, was) = (total + n, was + allowed);
         let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
         let wires: Vec<[[f32; 2]; 2]> = s.lines.iter().map(|l| [l.start, l.end]).collect();
+        // A routing made worse on purpose, each wire going around its own vertical line past the
+        // middle of the graph, is rejected wherever wires go back: the bound is not slack.
+        if wired.iter().any(|w| laid.column[w.to.0] <= laid.column[w.from.0]) {
+            let trunk = s.lines.iter().map(|l| l.start[0] + l.end[0]).sum::<f32>() / (2 * s.lines.len()) as f32;
+            let at = |i: usize| trunk + 7.0 * i as f32;
+            let worse: Vec<Vec<[f32; 2]>> = s.lines.iter().enumerate().map(|(i, l)| vec![l.start, [at(i), l.start[1]], [at(i), l.end[1]], l.end]).collect();
+            assert!(layout::crossings(&worse) > allowed, "{name}: a naive routing is not rejected");
+        }
         // The quickest of the runs: what the routing costs, not how busy the machine is.
         let mut quickest = Duration::MAX;
         for _ in 0..20 {

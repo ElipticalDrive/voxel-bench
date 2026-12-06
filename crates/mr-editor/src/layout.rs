@@ -250,18 +250,26 @@ fn tops(rows: &[Vec<usize>], pieces: &[Vec<Piece>], vertices: &[Vertex]) -> Vec<
 /// The most crossings the routed wires may have, from the layout alone: those of the wires going
 /// ahead as ordered (`Laid::crossings`; the router crosses a wire only where it must, so no
 /// more than that between them), and for each wire going back (its end in a column no further
-/// right than its start) one crossing with each other wire whose columns overlap its own:
-/// it goes around them once.
-pub fn crossings_allowed(laid: &Laid, ends: &[(usize, usize)]) -> usize {
-    let span = |e: &(usize, usize)| {
-        let (a, b) = (laid.column[e.0], laid.column[e.1]);
+/// right than its start) one crossing with each other wire that shares a column and a stretch of
+/// height with it: it goes around them once. A wire's height is that between its two ports.
+pub fn crossings_allowed(laid: &Laid, wires: &[Wire]) -> usize {
+    let span = |w: &Wire| {
+        let (a, b) = (laid.column[w.from.0], laid.column[w.to.0]);
         (a.min(b), a.max(b))
     };
-    let back = ends.iter().enumerate().filter(|(_, e)| laid.column[e.1] <= laid.column[e.0]);
+    let height = |w: &Wire| {
+        let (a, b) = (laid.at[w.from.0][1] + w.from.1, laid.at[w.to.0][1] + w.to.1);
+        (a.min(b), a.max(b))
+    };
+    let back = wires.iter().enumerate().filter(|(_, w)| laid.column[w.to.0] <= laid.column[w.from.0]);
     let around: usize = back
-        .map(|(i, e)| {
-            let (a, b) = span(e);
-            ends.iter().enumerate().filter(|(j, m)| *j != i && span(m).0 <= b && span(m).1 >= a).count()
+        .map(|(i, w)| {
+            let ((a, b), (t, u)) = (span(w), height(w));
+            let meets = |m: &Wire| {
+                let ((c, d), (v, x)) = (span(m), height(m));
+                c <= b && d >= a && v < u && x > t
+            };
+            wires.iter().enumerate().filter(|(j, m)| *j != i && meets(m)).count()
         })
         .sum();
     laid.crossings + around
